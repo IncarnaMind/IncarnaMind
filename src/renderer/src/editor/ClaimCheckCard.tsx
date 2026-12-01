@@ -133,6 +133,7 @@ import {
   sentenceOf,
   uncoveredOf,
 } from "../unsupportedFixes";
+import { recordUsage } from "../usage";
 import {
   type CitationDecision,
   citationDecision,
@@ -623,6 +624,7 @@ export const ClaimMark = memo(function ClaimMark({
           // A focus that came back shows no card: Space or Enter shows it, and goes in.
           hold("focus", true, true);
           setClaimFocus(place, id);
+          if (!pinned) recordUsage({ event: "check_mark_opened", fields: {} });
           sawCheck();
         }}
         onKeyUp={(event) => {
@@ -736,14 +738,21 @@ export const ClaimMark = memo(function ClaimMark({
               added={added}
               onAdd={() => {
                 addAsCitation(editor, claim, onPage);
+                recordUsage({ event: "check_fix_applied", fields: {} });
                 done(true);
               }}
               onWiden={() => {
-                if (decision.kind === "widen") widenCitation(editor, decision);
+                if (decision.kind === "widen") {
+                  widenCitation(editor, decision);
+                  recordUsage({ event: "check_fix_applied", fields: {} });
+                }
                 done(true);
               }}
               onReplace={() => {
-                if (decision.kind === "replace") replaceCitation(editor, decision, onPage);
+                if (decision.kind === "replace") {
+                  replaceCitation(editor, decision, onPage);
+                  recordUsage({ event: "check_fix_applied", fields: {} });
+                }
                 done(true);
               }}
               partCitations={{
@@ -754,14 +763,17 @@ export const ClaimMark = memo(function ClaimMark({
                     useNotices
                       .getState()
                       .showError(new Error(translateNow("error.check.partChanged")));
+                  else recordUsage({ event: "check_fix_applied", fields: {} });
                   done(true);
                 },
                 onWiden: (part) => {
                   widenCitation(editor, part);
+                  recordUsage({ event: "check_fix_applied", fields: {} });
                   done(true);
                 },
                 onReplace: (part) => {
                   replaceCitation(editor, part, onPage);
+                  recordUsage({ event: "check_fix_applied", fields: {} });
                   done(true);
                 },
               }}

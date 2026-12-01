@@ -18,6 +18,7 @@ import {
   type NoteChangeApplied,
   type NoteSelectionBlock,
 } from "../api";
+import type { CheckReportUsage } from "../ownAiUsage";
 
 export { ASKED_CHECK_MS };
 
@@ -159,7 +160,7 @@ export interface CallHears {
 export type RunCall = Pick<
   AgentActivity,
   "tool" | "summary" | "outcome" | "problem" | "count" | "effects" | "documentIds"
-> & { saved?: AgentSavedFile };
+> & { saved?: AgentSavedFile; checkReport?: CheckReportUsage };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */
 export type AskedInFront = NoteChangeApplied;

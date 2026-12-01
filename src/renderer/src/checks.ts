@@ -47,6 +47,7 @@ import { keptPlace } from "./editor/keptPlace";
 import { type BlockPlace, pendingIn, placeOnAccept, positionOf } from "./editor/proposalReview";
 import { resolveProposalsIn, useEdits } from "./editWithAi";
 import { modelInUseOf } from "./modelInUse";
+import { recordUsage } from "./usage";
 
 /** Why a check gave no marks, or what it left out, for the check badge's card. */
 export type CheckProblem =
@@ -260,6 +261,7 @@ export const setCheckCardOpen = (place: string, open: boolean) =>
   setFor("cardOpen", place, open ? true : null);
 
 export function setOpenClaim(place: string, id: string | null): void {
+  const opened = id !== null && useChecks.getState().openClaim[place] !== id;
   useChecks.setState((state) => {
     if (id === null) {
       if (!(place in state.openClaim)) return state;
@@ -272,6 +274,7 @@ export function setOpenClaim(place: string, id: string | null): void {
       peekingClaim: state.peekingClaim[place] === id ? state.peekingClaim : restPeeking,
     };
   });
+  if (opened) recordUsage({ event: "check_mark_opened", fields: {} });
 }
 
 export function setPeekingClaim(place: string, id: string | null): void {

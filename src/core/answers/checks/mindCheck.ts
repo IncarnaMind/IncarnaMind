@@ -63,9 +63,11 @@ import { InvalidInputError, isRecord } from "../../errors";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { parseMindId } from "../../minds";
+import { type CheckVerdictSummary, verdictSummaryOfMarks } from "../../ownAiUsage";
 import type { PreparedChatModel } from "../../providers/chat";
 import { recordCiteSpans } from "../../recordCites/parser";
 import { type Slots, slots } from "../../runs/stop";
+import type { CheckOutcome } from "../../usageEvents";
 import type { CheckedCitation } from "./claimCheck";
 import type { DecisionReader } from "./decisionFirst";
 import { sortedByDecision } from "./decisionSort";
@@ -130,10 +132,17 @@ class NotAsked extends Error {
   }
 }
 
+/** Summary of one finished `checkMind` run, for `check_run` usage tracking (#4048). */
+export interface MindCheckUsage {
+  outcome: CheckOutcome;
+  durationMs: number;
+  verdicts: CheckVerdictSummary;
+}
+
 /** A Note's Check run for an outside agent (see `checkOutside`), or why nothing was sent. */
 export type OutsideCheck =
   | { asked: false; reason: NotAskedReason }
-  | { asked: true; result: CheckMindResult };
+  | { asked: true; result: CheckMindResult; usage?: MindCheckUsage };
 
 export interface MindCheckOptions extends RunChecksOptions {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
@@ -195,6 +204,8 @@ export interface MindCheckOptions extends RunChecksOptions {
   decision?(service: ExternalService | null): Promise<DecisionReader | null>;
   /** A sentence's reading by that model, in front of its check (#3118). */
   firstReading?: Parameters<typeof readingsFirst>[0];
+  /** Called when a User-started button `checkMind` finishes, for `check_run` usage data (#4048). */
+  onCheckRun?(run: MindCheckUsage): void;
 }
 
 const MODES: readonly CheckMindMode[] = ["all", "changed", "added"];
@@ -1307,8 +1318,33 @@ export function createMindCheck(options: MindCheckOptions) {
         });
       }
       const tracked = options.track(parsed.requestId, parsed.mindId);
+      const runStartedAt = options.now().getTime();
       try {
-        return await check(parsed, tracked.signal, reach, outsideLists);
+        const result = await check(parsed, tracked.signal, reach, outsideLists);
+        if (
+          reach === undefined &&
+          (result.kind === "checked" ||
+            result.kind === "cancelled" ||
+            result.kind === "failed" ||
+            result.kind === "nothing")
+        ) {
+          const verdicts = content.read(parsed.mindId, (blocks) =>
+            verdictSummaryOfMarks(
+              markedSentences(blocks).filter((mark) => mark.check.request === parsed.requestId),
+            ),
+          );
+          options.onCheckRun?.({
+            outcome:
+              result.kind === "cancelled"
+                ? "stopped"
+                : result.kind === "failed"
+                  ? "failed"
+                  : "done",
+            durationMs: Math.max(0, options.now().getTime() - runStartedAt),
+            verdicts,
+          });
+        }
+        return result;
       } finally {
         tracked.done();
         const current = checking.get(parsed.mindId);
@@ -1338,8 +1374,32 @@ export function createMindCheck(options: MindCheckOptions) {
     ): Promise<OutsideCheck> {
       options.requireMind(mindId);
       const input = { requestId: randomUUID(), mindId, mode: "changed" };
+      const startedAt = options.now().getTime();
       try {
-        return { asked: true, result: await windowCheck.checkMind(input, reach, outsideLists) };
+        const result = await windowCheck.checkMind(input, reach, outsideLists);
+        const usage: MindCheckUsage | undefined =
+          result.kind === "checked" ||
+          result.kind === "cancelled" ||
+          result.kind === "failed" ||
+          result.kind === "nothing"
+            ? {
+                outcome:
+                  result.kind === "cancelled"
+                    ? "stopped"
+                    : result.kind === "failed"
+                      ? "failed"
+                      : "done",
+                durationMs: Math.max(0, options.now().getTime() - startedAt),
+                verdicts: content.read(mindId, (blocks) =>
+                  verdictSummaryOfMarks(
+                    markedSentences(blocks).filter(
+                      (mark) => mark.check.request === input.requestId,
+                    ),
+                  ),
+                ),
+              }
+            : undefined;
+        return { asked: true, result, ...(usage && { usage }) };
       } catch (error) {
         if (error instanceof NotAsked) return { asked: false, reason: error.reason };
         throw error;

@@ -426,6 +426,7 @@ import {
   organizeReviewCount,
 } from "./organizeReview";
 import { createOutputFiles, fingerprintOf } from "./outputFiles";
+import { checkRunFields, createOutsideAiUsageTracker } from "./ownAiUsage";
 import { PAPER as PAGE_PAPER } from "./pageDefaults";
 import { nativePageSetup } from "./pageSetup";
 import { createPrivacy, type NetworkTrafficRegistry } from "./privacy";
@@ -532,6 +533,7 @@ import { createSpeakerModel } from "./transcription/speakerModel";
 import { inToldSpelling, wordsInToldSpelling } from "./transcription/spelling";
 import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
 import { createUsageData } from "./usageData";
+import { aiProgramOf } from "./usageEvents";
 import { addedCounts, trackUsage } from "./usageTracking";
 import { createWindowCommands } from "./windowCommands";
 import { createWindowPresence, type HostWindow } from "./windowPresence";
@@ -1320,6 +1322,19 @@ export function createCore(adapters: CoreAdapters): Core {
     settings,
     sender: adapters.usageData,
     localOnly: () => embedding.localOnly(),
+  });
+  const AI_CONNECTED_KEY = "usageData.aiConnected";
+  const recordAiConnected = (client: string | null) => {
+    const first = settings.readDeviceValue(AI_CONNECTED_KEY) !== true;
+    if (first) settings.writeDeviceValue(AI_CONNECTED_KEY, true);
+    usageData.record({
+      event: "ai_connected",
+      fields: { program: aiProgramOf(client), first },
+    });
+  };
+  const outsideUsage = createOutsideAiUsageTracker({
+    record: (event) => usageData.record(event),
+    now: () => (adapters.now?.() ?? new Date()).getTime(),
   });
   const modelSpend = createModelSpend({
     db,
@@ -3423,6 +3438,17 @@ export function createCore(adapters: CoreAdapters): Core {
   const checks = createChecks({
     repliesOut,
     onRunning: (event) => events.emit("check.running", event),
+    onCheckRun: (run) =>
+      usageData.record({
+        event: "check_run",
+        fields: checkRunFields({
+          startedBy: "button",
+          program: "in-app",
+          outcome: run.outcome,
+          durationMs: run.durationMs,
+          verdicts: run.verdicts,
+        }),
+      }),
     replyTarget: {
       content: replyContent,
       scopeMindId: (turnId) => replyTurns?.mindIdOfTurn(turnId) ?? null,
@@ -7479,13 +7505,18 @@ export function createCore(adapters: CoreAdapters): Core {
       handOver: (input) => handOver.handOver(input),
       handedCheck: (mindId, waitMs, reach) => handOver.handedCheck(mindId, waitMs, reach),
       wordFile: (source, at, reaches) => agentWordFiles.write(source, at, reaches),
-      saveWordFile: (source, fileName, data, asks) =>
-        agentWordFiles.save(
+      saveWordFile: async (source, fileName, data, asks) => {
+        const saved = await agentWordFiles.save(
           fileName,
           data,
           source.kind === "note" ? folderOfNote(source.mindId) : source.folderId,
           asks,
-        ),
+        );
+        if (saved.kind === "saved" && !saved.alreadySaved) {
+          recordExport({ format: "docx", includeQuestions: false });
+        }
+        return saved;
+      },
       deckDocument: (id) => {
         const handedById = handedFiles.get(id);
         const docId = handedById?.documentId ?? id;
@@ -7520,6 +7551,10 @@ export function createCore(adapters: CoreAdapters): Core {
     called: (activity) => events.emit("agents.activity", activity),
     requested: (request) => events.emit("agents.request", request),
     askedCheckEnded: (end) => events.emit("agents.askedCheckEnded", end),
+    outsideUsage,
+    onHandedFile: (kind, from) =>
+      usageData.record({ event: "file_handed_over", fields: { kind, from } }),
+    onOutsideMindCheck: (fields) => usageData.record({ event: "check_run", fields }),
     reportError: (error) => console.error(error),
   });
   agentsLocalModeChanged = () => agents.localModeChanged();
@@ -7962,6 +7997,8 @@ export function createCore(adapters: CoreAdapters): Core {
       events.emit("agents.replyCheck", end);
     },
     titleOf: hostedTitleOf,
+    clock: () => (adapters.now?.() ?? new Date()).getTime(),
+    onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
@@ -8003,6 +8040,8 @@ export function createCore(adapters: CoreAdapters): Core {
     checksWritten: () => settings.get().user.checkAssistantWrites,
     newId: () => crypto.randomUUID(),
     now,
+    onTurnEnded: (fields) => usageData.record({ event: "ai_request_ended", fields }),
+    onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
@@ -10499,7 +10538,11 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getAgents: async () => agents.settings(),
     setAgentsEnabled: (enabled) => agents.setEnabled(enabled),
-    connectAgent: (input) => agents.connect(input),
+    connectAgent: async (input) => {
+      const connected = await agents.connect(input);
+      recordAiConnected(connected.pairing.client);
+      return connected;
+    },
     updateAgent: async (pairingId, input) => agents.update(pairingId, input),
     disconnectAgent: (pairingId) => agentSetup.disconnect(pairingId),
     replaceAgentSkill: (pairingId) => agentSetup.replaceSkill(pairingId),
@@ -10529,7 +10572,12 @@ export function createCore(adapters: CoreAdapters): Core {
     cancelClaudeCodeInstall: () => claudeCodeInstall.cancel(),
     resetClaudeCodeInstall: () => claudeCodeInstall.reset(),
     previewAgentSetup: async (client) => agentSetup.preview(client),
-    setUpAgent: (input) => agentSetup.setUp(input),
+    setUpAgent: async (input) => {
+      const before = new Set(agents.settings().pairings.map((each) => each.id));
+      const out = await agentSetup.setUp(input);
+      if (!before.has(out.pairing.id)) recordAiConnected(out.pairing.client);
+      return out;
+    },
     undoAgentSetup: (pairingId) => agentSetup.undo(pairingId),
     copyAgentSetup: (pairingId) => agentSetup.settingsFor(pairingId),
     openAgentInstallAgain: (pairingId) => agentSetup.openInstallAgain(pairingId),

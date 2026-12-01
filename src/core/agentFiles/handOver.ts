@@ -462,6 +462,7 @@ export function createHandOver(deps: HandOverDeps) {
     version: version.number,
     mindId: version.mindId,
     unread: version.unread,
+    fresh: false,
     undo,
     settle,
   });
@@ -869,6 +870,7 @@ export function createHandOver(deps: HandOverDeps) {
     const documentId = done.file.documentId;
     return {
       ...done,
+      fresh: true,
       undo: () => inTurn(() => takeBack(file, made)),
       settle: () => {
         if (documentId !== null) store.settleNotCited(documentId);

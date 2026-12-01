@@ -267,6 +267,8 @@ export interface ChecksOptions
   waiting?(id: string, until: number | null): void;
   /** Emitted when a Note Check starts or finishes so every open window shows it with Stop (#3937). */
   onRunning?(event: NoteCheckRunningEvent): void;
+  /** Called when a User-started button `checkMind` finishes, for `check_run` usage data (#4048). */
+  onCheckRun?: MindCheckOptions["onCheckRun"];
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
   /** The Mind's current title (empty when untitled), used to omit matching headings (#3973). */

@@ -58,7 +58,14 @@ import {
   type RestoreDiscardedResult,
 } from "../api";
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
+import {
+  type CheckVerdictTracker,
+  checkRunFields,
+  conversationRequestOutcome,
+  createCheckVerdictTracker,
+} from "../ownAiUsage";
 import type { Database } from "../storage";
+import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from "../usageEvents";
 import type { AgentNoteFolderParts } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
@@ -220,6 +227,10 @@ export interface OwnAiConversationsOptions {
   checksWritten?(): boolean;
   newId(): string;
   now(): string;
+  /** Called when a Note conversation turn ends, for `ai_request_ended` usage data (#4048). */
+  onTurnEnded?(fields: UsageEventFields<"ai_request_ended">): void;
+  /** Called when a check run inside a Note conversation finishes, for `check_run` usage data (#4048). */
+  onCheckRun?(fields: UsageEventFields<"check_run">): void;
   lifetime: AbortSignal;
   log: Logger;
   /** How long a run may send nothing before the line says so; QUIET_MS by default. */
@@ -784,6 +795,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     turn: { conversationId: string; mindId: string; pairingId: string; turnId: string },
     outcome: Pick<NoteTurnEvent, "state" | "problem">,
     rest: Partial<Omit<NoteTurnEvent, "state" | "problem">> = {},
+    usage?: {
+      program: AiProgram;
+      startedAt: string;
+      wroteNote: boolean;
+      madeNote: boolean;
+      carriedCitations: boolean;
+    },
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
@@ -850,6 +868,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       lastEnded.set(turn.conversationId, told);
       options.turned(told);
       options.changed?.(turn.conversationId);
+      if (usage) {
+        const endState =
+          outcome.state === "failed"
+            ? "failed"
+            : outcome.state === "stopped"
+              ? "stopped"
+              : "landed";
+        const elapsedMs = Math.max(0, Date.parse(options.now()) - Date.parse(usage.startedAt));
+        options.onTurnEnded?.({
+          where: "note_conversation",
+          program: usage.program,
+          outcome: conversationRequestOutcome(endState, outcome.problem),
+          duration: durationBand(elapsedMs),
+          wrote_note: usage.wroteNote,
+          made_note: usage.madeNote,
+          carried_citations: usage.carriedCitations || citations.length > 0,
+        });
+      }
       return told;
     } catch (error) {
       options.log.warn("agents.ownAiConversation.endFailed", {
@@ -1315,6 +1351,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         endTurn(
           { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: openId },
           { state: "failed", problem: "failed" },
+          {},
+          {
+            program: aiProgramOf(pairing.client),
+            startedAt: options.now(),
+            wroteNote: false,
+            madeNote: false,
+            carriedCitations: false,
+          },
         );
       } else if (dropped || heldDropped) {
         toldHeld(conversation.id);
@@ -1671,7 +1715,34 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: of.turnId },
         outcome,
         told,
+        {
+          program: aiProgramOf(pairing.client),
+          startedAt: of.startedAt,
+          wroteNote: of.wroteNote || of.applied.length > 0 || of.waiting.size > 0,
+          madeNote: of.made.length > 0,
+          carriedCitations: of.wroteCitations,
+        },
       );
+      if (of.checks.size > 0 && !options.lifetime.aborted) {
+        const endedAt = Date.parse(options.now());
+        for (const entry of of.checks.values()) {
+          options.onCheckRun?.(
+            checkRunFields({
+              startedBy: "conversation",
+              program: aiProgramOf(pairing.client),
+              outcome:
+                outcome.state === "stopped"
+                  ? "stopped"
+                  : entry.hadReport && outcome.state === "landed"
+                    ? "done"
+                    : "failed",
+              durationMs: endedAt - entry.startedAt,
+              verdicts: entry.verdicts.summary(),
+            }),
+          );
+        }
+        of.checks.clear();
+      }
       lastEnd = ended ?? told;
     };
     // Requests whose AI took a later one while a call of theirs still ran, and their ends.
@@ -2075,6 +2146,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       endTurn(
         { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId },
         lost ? { state: "failed", problem: lost } : { state: "stopped", problem: null },
+        {},
+        {
+          program: aiProgramOf(pairing.client),
+          startedAt: latest.startedAt,
+          wroteNote: false,
+          madeNote: false,
+          carriedCitations: false,
+        },
       );
       handOn(next);
       return;
@@ -2088,6 +2167,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (call.outcome === "done" && call.effects.some((each) => each.action === "write"))
         of.wrote = true;
       if (call.outcome === "done" && call.tool === "create_mind") {
+        if ((call.documentIds?.length ?? 0) > 0) of.wroteCitations = true;
         const wrote = call.effects.find(
           (each) => each.action === "write" && each.scope.kind === "mind",
         );
@@ -2096,6 +2176,50 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           of.made.push({ mindId: createdId, title: call.summary });
           touchNote(conversation.id, createdId, call.summary, options.now());
           options.changed?.(conversation.id);
+        }
+      }
+      if (call.outcome === "done" && call.tool === "propose_changes") {
+        of.wroteNote = true;
+        if ((call.documentIds?.length ?? 0) > 0) of.wroteCitations = true;
+      }
+      if (call.outcome === "done" && call.tool === "check_mind_yourself") {
+        const target = call.effects.find(({ scope }) => scope.kind === "mind")?.scope;
+        const checkedId = target?.kind === "mind" && target.mindId !== "" ? target.mindId : null;
+        if (checkedId !== null && !of.checks.has(checkedId)) {
+          of.checks.set(checkedId, {
+            startedAt: Date.parse(options.now()),
+            verdicts: createCheckVerdictTracker(),
+            hadReport: false,
+          });
+        }
+      }
+      if (call.outcome === "done" && call.tool === "report_check" && call.checkReport) {
+        const { mindId: checkedId, verdicts, finished, unkept } = call.checkReport;
+        let entry = of.checks.get(checkedId);
+        if (!entry) {
+          entry = {
+            startedAt: Date.parse(options.now()),
+            verdicts: createCheckVerdictTracker(),
+            hadReport: false,
+          };
+          of.checks.set(checkedId, entry);
+        }
+        entry.hadReport = true;
+        entry.verdicts.record(verdicts);
+        if (finished) {
+          if (unkept > 0) entry.verdicts.addUnkept(unkept);
+          of.checks.delete(checkedId);
+          if (!options.lifetime.aborted) {
+            options.onCheckRun?.(
+              checkRunFields({
+                startedBy: "conversation",
+                program: aiProgramOf(pairing.client),
+                outcome: "done",
+                durationMs: Date.parse(options.now()) - entry.startedAt,
+                verdicts: entry.verdicts.summary(),
+              }),
+            );
+          }
         }
       }
       if (call.outcome === "done" && call.tool === "propose_changes" && call.count) {
@@ -3108,6 +3232,12 @@ interface Taken {
   closing: (() => void) | null;
   /** The changes it applied in the Note asked from, by their request ids. */
   own: Set<string>;
+  /** Whether `propose_changes` succeeded during this turn (#4048). */
+  wroteNote: boolean;
+  /** Whether `propose_changes` or `create_mind` carried verified Citations (#4048). */
+  wroteCitations: boolean;
+  /** Checks run via `check_mind_yourself` + `report_check` in this turn, keyed by Note id (#4048). */
+  checks: Map<string, { startedAt: number; verdicts: CheckVerdictTracker; hadReport: boolean }>;
 }
 
 const taking = (turnId: string, startedAt: string): Taken => ({
@@ -3128,6 +3258,9 @@ const taking = (turnId: string, startedAt: string): Taken => ({
   calls: 0,
   closing: null,
   own: new Set(),
+  wroteNote: false,
+  wroteCitations: false,
+  checks: new Map(),
 });
 
 /**

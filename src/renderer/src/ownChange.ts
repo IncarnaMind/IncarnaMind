@@ -25,6 +25,7 @@ import { checksHandedFile } from "./handedFiles";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
 import { useNotices } from "./notices";
+import { recordUsage } from "./usage";
 
 /**
  * Whether the change of `claim`'s check can be made now, and where: the one test the card, ⌘K and
@@ -138,5 +139,6 @@ export function acceptChange(
       },
     ])
     .catch((error: unknown) => useNotices.getState().showError(error));
+  recordUsage({ event: "check_fix_applied", fields: {} });
   return true;
 }

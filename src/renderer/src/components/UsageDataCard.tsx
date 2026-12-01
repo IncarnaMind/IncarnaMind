@@ -10,6 +10,7 @@ export const USAGE_DATA_DETAILS_URL =
   "https://github.com/IncarnaMind/IncarnaMind/blob/main/docs/privacy.md#usage-data";
 
 const EXAMPLES: readonly MessageKey[] = [
+  "usageData.example.ownAiCheck",
   "usageData.example.question",
   "usageData.example.answer",
   "usageData.example.documents",

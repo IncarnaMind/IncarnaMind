@@ -153,6 +153,8 @@ export interface HandOverDone {
   mindId: string | null;
   /** Why no Note was made of it: the file can't be read as its kind, in plain words. */
   unread: string | null;
+  /** True when this call kept a new file or new version, false for an identical-bytes poll (#4048). */
+  fresh?: boolean;
   /** Takes back what this hand-over made, for a refusal after it (#3751); nothing new, nothing to do. */
   undo(): Promise<void>;
   /** Ends any unsettled Not cited mark once the call is accepted (#3860). */
@@ -205,6 +207,8 @@ export interface HandedFileToolContext {
    * Null for an agent the User runs, whose files are its own.
    */
   within: string | null;
+  /** Called once a new file or new version lands through `hand_over_file`, for `file_handed_over` usage data (#4048). */
+  onHandedFile?(kind: HandedFile["kind"]): void;
 }
 
 export const WRITES_LIBRARY: Effect = { action: "write", scope: { kind: "library" } };
@@ -415,6 +419,9 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         }
         const { also, saved } = await planned.kept();
         done.settle();
+        if (tool === "hand_over_file" && done.fresh !== false) {
+          context.onHandedFile?.(done.file.kind);
+        }
         return {
           ...(saved && { saved }),
           result: {

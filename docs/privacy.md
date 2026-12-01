@@ -138,7 +138,7 @@ Outside `src/core`, the main process makes four connections of its own: update c
 
 ## Usage data
 
-Usage data is a small set of anonymous product events, such as "a Question was asked with a local model" or "an Answer took 6 seconds and has 3 Citations, each quote found". Once a week it also says roughly what that week's model calls cost, as a range, and the kind of route that paid. It shows which features are used and where people get stuck. It never holds your files or what you write.
+Usage data is a small set of anonymous product events, such as "Claude Code checked 6–20 sentences in 15–60 seconds: 8 supported, 1 contradicted" or "a Question was asked with a local model". Once a week it also says roughly what that week's model calls cost, as a range, and the kind of route that paid. It shows which features are used and where people get stuck. It never holds your files or what you write.
 
 ### When it's sent
 
@@ -180,11 +180,17 @@ Every field is a value from a closed list, a whole number, or true/false: there'
 | `documents_added` | `documents`: how many new Documents; `already_added`: files that were in already; `skipped`: files that couldn't be added; `pdf`, `docx`, `pptx`, `xlsx`, `csv`, `markdown`, `text`, `image`, `rtf`, `html`, `web`, `transcript`: the new Documents by format (`image`: pictures; `web`: web pages saved by their address; `transcript`: WebVTT Transcripts, a Meeting's or a file's). Never their names or addresses |
 | `folder_linked` | No fields: you linked a folder. Never its name or path |
 | `organize_run` | `documents`: how many Documents; `all`: whether it was all of them; `model`: the kind of model, `chat`, `jev`, `auto` or `ollama` |
-| `mind_exported` | `format`: `markdown`, `docx`, `pdf`, `source-pack`, `html` or `share-page` (a web page to share); `questions`: whether Questions were included |
+| `mind_exported` | `format`: `markdown`, `docx`, `pdf`, `source-pack`, `html` or `share-page` (a web page to share); `questions`: whether Questions were included. Also covers Word files your own AI saves with `save_as_word` (`format: "docx"`, `questions: false`) |
 | `connector_used` | `remote`: whether the Connector is remote. Sent once per Connector and Answer. Never its name: every Connector is one you added |
 | `skill_used` | `skill`: a built-in Skill's name (`chronology`, `cim-red-flags`, `covenant-summary`, `credit-memo-outline`, `deposition-summary`, `earnings-review`, `literature-review`, `mind-to-report`, `summarise-document`), `meeting-template` for any built-in meeting template, or `own` for one you added, whatever its name; `forced`: whether the Question asked for it. Sent once per Skill and Answer |
 | `error_occurred` | `area`: `answer`, `document` or `connector`; `kind`: the kind of error, such as `rate-limit`, `password-protected`, `forms-unread` or `timed-out`. Never its message |
 | `settings_page_viewed` | `page`: which page of Settings, `general`, `ai`, `meetings`, `connectors`, `skills` or `privacy` |
+| `ai_connected` | `program`: which AI program was connected (`claude-desktop`, `claude-code`, `codex`, `cursor`, `vscode`, `opencode`, `openclaw`, `antigravity`, `gemini-cli`, `devin`, `cline`, `kilo-code`, `zed`, `trae`, `qoder`, `codebuddy`, `qwen-code`, `kimi-code`, `workbuddy`, `minimax-code` or `other`); `first`: whether this is the first AI connected on this install |
+| `ai_request_ended` | `where`: where it was asked (`note_conversation` or `outside_agent`); `program`: which AI program (the same closed list as `ai_connected`); `outcome`: how it ended (`answered`, `stopped`, `failed` or `refused`); `duration`: how long it took, in seconds bands (`under_5`, `5_15`, `15_60`, `60_300` or `over_300`); `wrote_note`: whether it wrote into an existing Note; `made_note`: whether it made a new Note; `carried_citations`: whether what it wrote carried Citations. Never the request's words, a Note's title or anything it wrote |
+| `check_run` | Sent only for a check you started — never for background contradiction watches or automatic checks on handed-over files. `started_by`: how it was started (`button`, `conversation` or `outside_agent`); `program`: which AI program (the same closed list as `ai_connected`, or `in-app` for a model set up in the app); `sentences`: how many sentences were checked, in bands (`0`, `1_5`, `6_20`, `21_50` or `over_50`); `outcome`: how it ended (`done`, `stopped` or `failed`); `duration`: how long it took, in seconds bands (`under_5`, `5_15`, `15_60`, `60_300` or `over_300`); `supported`, `contradicted`, `unsupported`, `not_found`, `not_checked`: counts by verdict |
+| `check_mark_opened` | No fields: you opened a check mark's card to read its verdict |
+| `check_fix_applied` | No fields: you applied a fix from a check result |
+| `file_handed_over` | `kind`: the kind of file handed over to your Library (`pptx`, `xlsx`, `docx` or `pdf`); `from`: where it came from (`note_conversation` or `outside_agent`). Never the file's name or path |
 
 Every event also carries:
 

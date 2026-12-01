@@ -64,6 +64,7 @@ import type { Language } from "../../language";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
+import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { explanationLanguage } from "./explanations";
 import {
   type FigureOccurrence,
@@ -382,6 +383,8 @@ function firstCiteOf(check: ClaimCheckAttributes): EvidenceUnkeptResult["cite"] 
 
 export interface LandedCheck {
   marked: number;
+  /** Landed verdicts of this report by sentence id, for `check_run` usage counts (#4048). */
+  verdicts?: CheckVerdictEntry[];
   /** Supported or contradicted on no Citation IncarnaMind could confirm: marked Not checked. */
   unconfirmed: number[];
   unreported: number[];
@@ -1868,6 +1871,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           return "stands";
         };
         let marked = 0;
+        const verdicts: CheckVerdictEntry[] = [];
         const writeUnkeptMark = (
           n: number,
           sentence: Line,
@@ -1893,6 +1897,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           );
           if (workbookItem) deleteCellSkips(sentence.blockId, workbookItem.sentenceIndex);
           markSentence(sentence.element, sentence.from, sentence.to, notCheckedMark);
+          verdicts.push({ id, verdict: "not_checked" });
           marked++;
           landedResult.add(n);
           clearUnrepaired(id);
@@ -2180,6 +2185,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             clearUnrepaired(item.id);
             runPrevInvalid?.delete(item.id);
             landedResult.add(item.each.n);
+            verdicts.push({ id: item.id, verdict: "nothing_to_check" });
             continue;
           }
           if (item.kind === "unkept") {
@@ -2250,6 +2256,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
           markSentence(item.sentence.element, item.sentence.from, item.sentence.to, item.fullMark);
           marked++;
+          verdicts.push({ id: item.id, verdict: verdictKindOf(item.result) });
           landedResult.add(item.each.n);
           clearUnrepaired(item.id);
           runPrevInvalid?.delete(item.id);
@@ -2303,6 +2310,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ok: true,
           value: {
             marked,
+            verdicts,
             unconfirmed,
             unreported,
             changed,

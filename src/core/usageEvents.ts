@@ -16,6 +16,7 @@
  * Pure module, with no imports but types: the renderer may import it too.
  */
 import type {
+  AgentClientId,
   ChatProviderKind,
   CitationCheck,
   ConnectorErrorKind,
@@ -23,6 +24,7 @@ import type {
   DocumentKind,
   ExampleGroup,
   ExportFormat,
+  HandedFile,
   ProviderErrorKind,
   WorkKind,
 } from "./api";
@@ -209,6 +211,94 @@ export const DOCUMENT_FORMATS = [
   "transcript",
 ] as const satisfies readonly DocumentKind[];
 
+/** The AI programs a User can connect (mirrors `AGENT_CLIENT_IDS`), with "other" for the rest (#4048). */
+export const AI_PROGRAMS = [
+  "claude-desktop",
+  "claude-code",
+  "codex",
+  "cursor",
+  "vscode",
+  "opencode",
+  "openclaw",
+  "antigravity",
+  "gemini-cli",
+  "devin",
+  "cline",
+  "kilo-code",
+  "zed",
+  "trae",
+  "qoder",
+  "codebuddy",
+  "qwen-code",
+  "kimi-code",
+  "workbuddy",
+  "minimax-code",
+  "other",
+] as const satisfies readonly AgentClientId[];
+
+export type AiProgram = (typeof AI_PROGRAMS)[number];
+
+/** Program that ran a check: one of the User's own AI programs, or an in-app model (#4048). */
+export const CHECK_PROGRAMS = [...AI_PROGRAMS, "in-app"] as const;
+export type CheckProgram = (typeof CHECK_PROGRAMS)[number];
+
+/** Where an own-AI request or handed-over file came from (#4048). */
+export const AI_REQUEST_PLACES = ["note_conversation", "outside_agent"] as const;
+export type AiRequestPlace = (typeof AI_REQUEST_PLACES)[number];
+
+/** How an own-AI request ended (#4048). */
+export const AI_REQUEST_OUTCOMES = ["answered", "stopped", "failed", "refused"] as const;
+export type AiRequestOutcome = (typeof AI_REQUEST_OUTCOMES)[number];
+
+/** How a check run was started (#4048). */
+export const CHECK_STARTED_BY = ["button", "conversation", "outside_agent"] as const;
+export type CheckStartedBy = (typeof CHECK_STARTED_BY)[number];
+
+/** How a check run ended (#4048). */
+export const CHECK_OUTCOMES = ["done", "stopped", "failed"] as const;
+export type CheckOutcome = (typeof CHECK_OUTCOMES)[number];
+
+/** File kinds an AI can hand over to the Library (#4048). */
+export const HANDED_FILE_KINDS = [
+  "pptx",
+  "xlsx",
+  "docx",
+  "pdf",
+] as const satisfies readonly HandedFile["kind"][];
+
+/** Duration in seconds, bucketed so timing cannot single out a Note or Document (#4048). */
+export const DURATION_BANDS = ["under_5", "5_15", "15_60", "60_300", "over_300"] as const;
+export type DurationBand = (typeof DURATION_BANDS)[number];
+
+/** Checked sentence count, bucketed so size cannot single out a Note or Document (#4048). */
+export const SENTENCE_BANDS = ["0", "1_5", "6_20", "21_50", "over_50"] as const;
+export type SentenceBand = (typeof SENTENCE_BANDS)[number];
+
+const AI_PROGRAM_SET: ReadonlySet<string> = new Set(AI_PROGRAMS);
+
+/** Maps any stored pairing client id to its closed-list program value, or "other". */
+export const aiProgramOf = (client: string | null | undefined): AiProgram =>
+  client && AI_PROGRAM_SET.has(client) ? (client as AiProgram) : "other";
+
+/** Maps a duration in milliseconds to its closed-list seconds band. */
+export function durationBand(durationMs: number): DurationBand {
+  const seconds = Math.max(0, durationMs) / 1000;
+  if (seconds < 5) return "under_5";
+  if (seconds < 15) return "5_15";
+  if (seconds < 60) return "15_60";
+  if (seconds < 300) return "60_300";
+  return "over_300";
+}
+
+/** Maps a sentence count to its closed-list band. */
+export function sentenceBand(sentences: number): SentenceBand {
+  if (sentences <= 0) return "0";
+  if (sentences <= 5) return "1_5";
+  if (sentences <= 20) return "6_20";
+  if (sentences <= 50) return "21_50";
+  return "over_50";
+}
+
 // The lists above follow their types: a new kind fails the type-check until it is listed.
 const _inStep: [
   Exactly<typeof LANGUAGES, Language>,
@@ -220,7 +310,9 @@ const _inStep: [
   Exactly<typeof DOCUMENT_ERRORS, DocumentFailureReason>,
   Exactly<typeof CONNECTOR_ERRORS, ConnectorErrorKind>,
   Exactly<typeof DOCUMENT_FORMATS, DocumentKind>,
-] = [true, true, true, true, true, true, true, true, true];
+  Exactly<typeof AI_PROGRAMS, AgentClientId>,
+  Exactly<typeof HANDED_FILE_KINDS, HandedFile["kind"]>,
+] = [true, true, true, true, true, true, true, true, true, true, true];
 void _inStep;
 
 /**
@@ -315,6 +407,40 @@ export const USAGE_EVENTS = {
   },
   /** The User opened a Settings page. */
   settings_page_viewed: { page: oneOf(SETTINGS_PAGES) },
+  /** The User connected one of their own AI programs (#4048). */
+  ai_connected: { program: oneOf(AI_PROGRAMS), first: flag },
+  /** An own-AI request ended: where, which program, how it ended, duration band, and what it wrote (#4048). */
+  ai_request_ended: {
+    where: oneOf(AI_REQUEST_PLACES),
+    program: oneOf(AI_PROGRAMS),
+    outcome: oneOf(AI_REQUEST_OUTCOMES),
+    duration: oneOf(DURATION_BANDS),
+    wrote_note: flag,
+    made_note: flag,
+    carried_citations: flag,
+  },
+  /** A User-started check run ended: how it started, which program, banded size/duration, outcome, and verdict counts (#4048). */
+  check_run: {
+    started_by: oneOf(CHECK_STARTED_BY),
+    program: oneOf(CHECK_PROGRAMS),
+    sentences: oneOf(SENTENCE_BANDS),
+    outcome: oneOf(CHECK_OUTCOMES),
+    duration: oneOf(DURATION_BANDS),
+    supported: count,
+    contradicted: count,
+    unsupported: count,
+    not_found: count,
+    not_checked: count,
+  },
+  /** The User opened a check mark's card to read its verdict (#4048). */
+  check_mark_opened: {},
+  /** The User applied a fix from a check result (#4048). */
+  check_fix_applied: {},
+  /** An AI handed over a file to the Library (#4048). Word files saved via `save_as_word` are covered by `mind_exported`. */
+  file_handed_over: {
+    kind: oneOf(HANDED_FILE_KINDS),
+    from: oneOf(AI_REQUEST_PLACES),
+  },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, UsageField>>>>;
 
 // `work_picked` has one flag for each kind of work, and nothing else.
@@ -331,6 +457,8 @@ export const UI_USAGE_EVENTS = [
   "example_opened",
   "citation_opened",
   "settings_page_viewed",
+  "check_mark_opened",
+  "check_fix_applied",
 ] as const satisfies readonly (keyof typeof USAGE_EVENTS)[];
 
 /**

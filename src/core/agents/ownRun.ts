@@ -24,6 +24,8 @@ import type {
   ReplyCheckEnd,
 } from "../api";
 import { TranslatableError } from "../errors";
+import { checkRunFields, createCheckVerdictTracker } from "../ownAiUsage";
+import { aiProgramOf, type UsageEventFields } from "../usageEvents";
 import {
   CHECK_RUN_TOOLS,
   type CheckRefusalCause,
@@ -138,6 +140,10 @@ export interface OwnAiChecksOptions {
   progressed?(progress: OwnAiCheckProgress): void;
   replyEnded?(end: ReplyCheckEnd): void;
   titleOf(mindId: string): string;
+  /** Clock in milliseconds, for `check_run` duration bands (#4048); defaults to `Date.now`. */
+  clock?(): number;
+  /** Called when a button-started check settles, for `check_run` usage data (#4048). */
+  onCheckRun?(fields: UsageEventFields<"check_run">): void;
   lifetime: AbortSignal;
   log: Logger;
 }
@@ -291,6 +297,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const stop = new AbortController();
     const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
     const signal = AbortSignal.any([options.lifetime, stop.signal, deadline]);
+    const clock = options.clock ?? Date.now;
+    const startedAtMs = clock();
+    const verdicts = createCheckVerdictTracker();
     let over = false;
     const stopped = () => signal.aborted || over;
     const at = new Date().toISOString();
@@ -349,6 +358,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         landed = true;
         // A report's count is the marks it made.
         if ((call.count ?? 0) > 0) marks = true;
+        if (call.checkReport) verdicts.record(call.checkReport.verdicts);
       }
       if (
         call.tool === "check_mind_yourself" &&
@@ -416,7 +426,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         !signal.aborted && !lost
           ? (options.finalizeUnkept?.(target.targetId, share, runPrefix) ?? 0)
           : 0;
-      if (unkept > 0) landed = true;
+      if (unkept > 0) {
+        landed = true;
+        verdicts.addUnkept(unkept);
+      }
       const now = progressOf();
       const remaining = now ? Math.max(0, now.total - now.done) : 0;
       const notChecked = remaining + unkept;
@@ -452,9 +465,31 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           told({ kind: "link" });
         } else {
           options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
+          if (!options.lifetime.aborted) {
+            options.onCheckRun?.(
+              checkRunFields({
+                startedBy: "button",
+                program: aiProgramOf(pairing.client),
+                outcome: "failed",
+                durationMs: clock() - startedAtMs,
+                verdicts: verdicts.summary(),
+              }),
+            );
+          }
           told({ kind: "problem", pairing, problem: outcome.problem ?? "failed" });
         }
         return;
+      }
+      if (!options.lifetime.aborted) {
+        options.onCheckRun?.(
+          checkRunFields({
+            startedBy: "button",
+            program: aiProgramOf(pairing.client),
+            outcome: outcome.outcome === "landed" ? "done" : outcome.outcome,
+            durationMs: clock() - startedAtMs,
+            verdicts: verdicts.summary(),
+          }),
+        );
       }
       if (outcome.outcome === "failed" || failed !== null) {
         options.log.warn("agents.ownCheckEnded", {

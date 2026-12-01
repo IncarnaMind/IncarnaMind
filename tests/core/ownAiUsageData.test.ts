@@ -1,0 +1,1007 @@
+import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { beforeAll, describe, expect, test } from "vitest";
+import {
+  COMMON_FIELDS,
+  durationBand,
+  InvalidInputError,
+  sentenceBand,
+  USAGE_EVENTS,
+  type UsageDataSender,
+  type UsageEventFields,
+  type UsageEventMessage,
+} from "../../src/core";
+import type { OwnAiRunner } from "../../src/core/adapters";
+import { agentSocketPath } from "../../src/core/agents";
+import type { NoteTurnEvent } from "../../src/core/api";
+import { InvalidUsageEventError, parseUsageEvent } from "../../src/core/usageEvents";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { agentSocketAnswers } from "../helpers/agentClients";
+import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import {
+  createMemoryKeychain,
+  createTempDataFolder,
+  manualClock,
+  nextEvent,
+  startCore,
+} from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { DECK, PLANS, SURVEY } from "../helpers/handedFiles";
+import { connectToMind } from "../helpers/mindClient";
+import { note, writeMind } from "../helpers/minds";
+import { plainDeck } from "../helpers/pptx";
+
+function fakeSender({ testerBuild = false } = {}) {
+  const sent: UsageEventMessage[] = [];
+  const sender: UsageDataSender = {
+    service: { id: "https://analytics.example.com", name: "PostHog (analytics.example.com)" },
+    testerBuild,
+    appVersion: "1.2.3",
+    setEnabled: () => undefined,
+    capture: (message) => {
+      sent.push(message);
+    },
+    captureOnce: () => undefined,
+  };
+  return { sender, sent };
+}
+
+const fieldsOf = (sent: readonly UsageEventMessage[], event: string) =>
+  sent.filter((message) => message.event === event).map((message) => message.properties);
+
+const structured = <T>(result: unknown): T => {
+  const { isError, structuredContent, content } = result as {
+    isError?: boolean;
+    structuredContent?: unknown;
+    content?: { text?: string }[];
+  };
+  expect(isError ?? false, content?.[0]?.text).toBe(false);
+  return structuredContent as T;
+};
+
+async function citeQuote(
+  agent: {
+    callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
+  },
+  query: string,
+  quote: string,
+): Promise<string> {
+  const { passages } = structured<{ passages: { passageId: string }[] }>(
+    await agent.callTool({ name: "search", arguments: { query } }),
+  );
+  const { citations } = structured<{ citations: { cite: string | null }[] }>(
+    await agent.callTool({
+      name: "cite",
+      arguments: { citations: passages.map(({ passageId }) => ({ passageId, quote })) },
+    }),
+  );
+  const found = citations.find((each) => each.cite !== null)?.cite;
+  if (!found) throw new Error(`No Passage holds "${quote}".`);
+  return found;
+}
+
+describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  test("bands bucket seconds and sentences without exact counts", () => {
+    expect(durationBand(0)).toBe("under_5");
+    expect(durationBand(4_999)).toBe("under_5");
+    expect(durationBand(5_000)).toBe("5_15");
+    expect(durationBand(14_999)).toBe("5_15");
+    expect(durationBand(15_000)).toBe("15_60");
+    expect(durationBand(59_999)).toBe("15_60");
+    expect(durationBand(60_000)).toBe("60_300");
+    expect(durationBand(299_999)).toBe("60_300");
+    expect(durationBand(300_000)).toBe("over_300");
+
+    expect(sentenceBand(0)).toBe("0");
+    expect(sentenceBand(1)).toBe("1_5");
+    expect(sentenceBand(5)).toBe("1_5");
+    expect(sentenceBand(6)).toBe("6_20");
+    expect(sentenceBand(20)).toBe("6_20");
+    expect(sentenceBand(21)).toBe("21_50");
+    expect(sentenceBand(50)).toBe("21_50");
+    expect(sentenceBand(51)).toBe("over_50");
+  });
+
+  test("no field of any own-AI event can hold free text, and word_made is not in the catalog", async () => {
+    expect(Object.keys(USAGE_EVENTS)).not.toContain("word_made");
+
+    const connected: UsageEventFields<"ai_connected"> = {
+      // @ts-expect-error: program must be from the closed list, not free text.
+      program: "My Secret Agent",
+      first: true,
+    };
+    const requestEnded: UsageEventFields<"ai_request_ended"> = {
+      where: "note_conversation",
+      program: "claude-code",
+      outcome: "answered",
+      // @ts-expect-error: duration is a band, not an exact number of seconds.
+      duration: 12,
+      wrote_note: true,
+      made_note: false,
+      carried_citations: true,
+    };
+    const checkRun: UsageEventFields<"check_run"> = {
+      started_by: "button",
+      program: "claude-code",
+      // @ts-expect-error: sentences is a band, not an exact number.
+      sentences: 14,
+      outcome: "done",
+      duration: "15_60",
+      supported: 10,
+      contradicted: 2,
+      unsupported: 1,
+      not_found: 1,
+      not_checked: 0,
+    };
+    const handed: UsageEventFields<"file_handed_over"> = {
+      // @ts-expect-error: kind must be from the closed list, not a filename.
+      kind: "Board_Deck_Q4.pptx",
+      from: "outside_agent",
+    };
+    void [connected, requestEnded, checkRun, handed];
+
+    const rejected: [string, unknown][] = [
+      ["ai_connected", { program: "My Secret Agent", first: true }],
+      ["ai_connected", { program: "claude-code", first: "yes" }],
+      ["ai_connected", { program: "claude-code", first: true, name: "Claude" }],
+      [
+        "ai_request_ended",
+        {
+          where: "note_conversation",
+          program: "claude-code",
+          outcome: "answered",
+          duration: 12,
+          wrote_note: true,
+          made_note: false,
+          carried_citations: true,
+        },
+      ],
+      [
+        "ai_request_ended",
+        {
+          where: "note_conversation",
+          program: "claude-code",
+          outcome: "answered",
+          duration: "5_15",
+          wrote_note: true,
+          made_note: false,
+          carried_citations: true,
+          prompt: "Draft the board memo",
+        },
+      ],
+      [
+        "check_run",
+        {
+          started_by: "button",
+          program: "claude-code",
+          sentences: 12,
+          outcome: "done",
+          duration: "15_60",
+          supported: 10,
+          contradicted: 2,
+          unsupported: 0,
+          not_found: 0,
+          not_checked: 0,
+        },
+      ],
+      [
+        "check_run",
+        {
+          started_by: "button",
+          program: "claude-code",
+          sentences: "6_20",
+          outcome: "done",
+          duration: "15_60",
+          supported: 10,
+          contradicted: 2,
+          unsupported: 0,
+          not_found: 0,
+          not_checked: 0,
+          title: "Secret Note",
+        },
+      ],
+      ["check_mark_opened", { sentence: "The north quay holds 42 boats." }],
+      ["check_fix_applied", { replacement: "19 boats" }],
+      ["file_handed_over", { kind: "/Users/alice/Deck.pptx", from: "outside_agent" }],
+      ["file_handed_over", { kind: "pptx", from: "outside_agent", title: "Harbour review" }],
+    ];
+    for (const [event, fields] of rejected) {
+      expect(() => parseUsageEvent(event, fields), `${event} ${JSON.stringify(fields)}`).toThrow(
+        InvalidUsageEventError,
+      );
+    }
+
+    const core = startCore(await createTempDataFolder(), { usageData: fakeSender().sender });
+    try {
+      await expect(
+        core.recordUsage({
+          event: "check_mark_opened",
+          fields: { title: "Secret" },
+        } as never),
+      ).rejects.toThrow(InvalidInputError);
+      await expect(
+        core.recordUsage({
+          event: "check_fix_applied",
+          fields: { text: "Secret" },
+        } as never),
+      ).rejects.toThrow(InvalidInputError);
+    } finally {
+      core.close();
+    }
+  });
+
+  test("with consent on: ai_connected, ai_request_ended, check_run, check_mark_opened, check_fix_applied, file_handed_over and save_as_word (mind_exported)", async () => {
+    const clock = manualClock("2026-11-01T12:00:00.000Z");
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const files = await createSourceFolder();
+    const outputDir = await createTempDataFolder();
+    const socketPath = agentSocketPath(dataDir, process.platform);
+    const { sender, sent } = fakeSender();
+    let mode: "write" | "new-note" | "check-in-conv" | "hand-over" | "stop" | "fail" = "write";
+    let stopReached: (() => void) | null = null;
+    const waitingStop = new Promise<void>((resolve) => {
+      stopReached = resolve;
+    });
+
+    const convFolders = await realpath(await createSourceFolder());
+    const ownAi: OwnAiRunner = {
+      installed: async (client) => client === "claude-code",
+      status: async () => ({ kind: "ready", version: "2.0.0" }),
+      folder: async (key: string) => join(convFolders, key),
+      choosesModes: (client: string) => client === "claude-code",
+      purge: async () => true,
+      run: async (request) => {
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
+        try {
+          // Button-started sealed check (`checkWithOwnAi`).
+          if (Array.isArray(request.tools) && request.tools.includes("check_mind_yourself")) {
+            const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+            const task = structured<{
+              task: string;
+              sentences: { n: number; text: string }[];
+            }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+            const cite1 = await citeQuote(agent, "north quay", "The north quay holds 42 boats");
+            const cite2 = await citeQuote(agent, "south quay", "the south quay holds 19 boats");
+            clock.advance(20_000);
+            structured(
+              await agent.callTool({
+                name: "report_check",
+                arguments: {
+                  mindId,
+                  task: task.task,
+                  results: [
+                    {
+                      n: 1,
+                      verdict: "supported",
+                      cites: [cite1],
+                      explanation: "Matches the survey.",
+                    },
+                    {
+                      n: 2,
+                      verdict: "contradicted",
+                      cites: [cite2],
+                      explanation: "Survey says 19 boats, not 17.",
+                    },
+                    {
+                      n: 3,
+                      verdict: "not found",
+                      cites: [],
+                      explanation: "No document mentions dolphins.",
+                    },
+                  ],
+                },
+              }),
+            );
+            return { kind: "finished", reply: "Checked." };
+          }
+          // Note conversation turns.
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          if (mode === "write") {
+            const read = structured<{ version: string }>(
+              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+            );
+            const cite = await citeQuote(agent, "north quay", "The north quay holds 42 boats");
+            structured(
+              await agent.callTool({
+                name: "propose_changes",
+                arguments: {
+                  mindId,
+                  version: read.version,
+                  changes: [
+                    {
+                      paragraph: "¶1+",
+                      text: `The north quay holds 42 boats. ${cite}`,
+                    },
+                  ],
+                },
+              }),
+            );
+            clock.advance(8_000);
+            return { kind: "finished", reply: "Updated the note." };
+          }
+          if (mode === "new-note") {
+            structured(
+              await agent.callTool({
+                name: "create_mind",
+                arguments: {
+                  title: "Fresh Summary",
+                  markdown: "A quick standalone summary without citations.",
+                },
+              }),
+            );
+            clock.advance(2_000);
+            return { kind: "finished", reply: "Created Fresh Summary." };
+          }
+          if (mode === "check-in-conv") {
+            const task = structured<{ task: string; sentences: { n: number }[] }>(
+              await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+            );
+            const cite = await citeQuote(agent, "north quay", "The north quay holds 42 boats");
+            clock.advance(6_000);
+            structured(
+              await agent.callTool({
+                name: "report_check",
+                arguments: {
+                  mindId,
+                  task: task.task,
+                  results: [
+                    {
+                      n: 1,
+                      verdict: "supported",
+                      cites: [cite],
+                      explanation: "Matches the survey.",
+                    },
+                  ],
+                },
+              }),
+            );
+            return { kind: "finished", reply: "Checked inside conversation." };
+          }
+          if (mode === "hand-over") {
+            const folder = join(convFolders, request.conversation?.key ?? "");
+            await mkdir(folder, { recursive: true });
+            const deckPath = join(folder, "Conv deck.pptx");
+            await writeFile(
+              deckPath,
+              plainDeck([{ title: "Conv deck" }, { lines: ["The north quay holds 42 boats."] }]),
+            );
+            structured(
+              await agent.callTool({ name: "hand_over_file", arguments: { path: deckPath } }),
+            );
+            return { kind: "finished", reply: "Handed over the deck." };
+          }
+          if (mode === "stop") {
+            stopReached?.();
+            await new Promise<void>((resolve) => {
+              if (request.signal.aborted) resolve();
+              else request.signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+            return { kind: "finished", reply: "" };
+          }
+          return { kind: "failed", reason: "service" };
+        } finally {
+          await agent.close();
+        }
+      },
+    };
+
+    const core = startCore(dataDir, {
+      now: clock.now,
+      keychain: createMemoryKeychain(),
+      usageData: sender,
+      agents: await agentsAdapter(dataDir),
+      ownAi,
+      canvasFiles: createCanvasFiles(join(dataDir, "Canvases")),
+      createChatModel: () => checkingModel(PLANS),
+      paths: { documents: outputDir },
+    });
+    try {
+      await core.updatePrivacySettings({ usageData: true });
+      await core.setOutputLocation(outputDir);
+      await core.setAgentsEnabled(true);
+      await agentSocketAnswers(socketPath);
+
+      const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+      const added = await addAndProcess(core, [
+        await writeSourceFile(sources, "Harbour survey.md", SURVEY),
+      ]);
+      for (const document of added) await core.assignDocumentGroup(document.id, coast.id);
+
+      // 1. ai_connected: first connection true, second false, unknown client -> "other".
+      const claude = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [coast.id],
+        propose: true,
+      });
+      const codex = await core.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [coast.id],
+        propose: false,
+      });
+      const custom = await core.connectAgent({
+        name: "Custom MCP",
+        folderIds: [coast.id],
+        propose: false,
+      });
+      expect(fieldsOf(sent, "ai_connected")).toEqual([
+        expect.objectContaining({ program: "claude-code", first: true }),
+        expect.objectContaining({ program: "codex", first: false }),
+        expect.objectContaining({ program: "other", first: false }),
+      ]);
+      await core.disconnectAgent(custom.pairing.id);
+
+      // Set up a Note in Coast for Note conversation & button Check.
+      const mind = await core.createMind({ title: "Harbour memo", folderId: coast.id });
+      const mindClient = await connectToMind(core, mind.id);
+      writeMind(mindClient, [
+        note("The north quay holds 42 boats."),
+        note("The south quay holds 17 boats."),
+        note("Dolphins visit the outer breakwater."),
+      ]);
+      await mindClient.settled();
+      mindClient.doc.destroy();
+
+      // 2. check_run (started_by: "button", own AI).
+      const checkDone = nextEvent(core, "agents.ownCheck");
+      const started = await core.checkWithOwnAi(mind.id, claude.pairing.id);
+      expect(started.kind).toBe("started");
+      expect((await checkDone).outcome).toBe("landed");
+      expect(fieldsOf(sent, "check_run")).toEqual([
+        expect.objectContaining({
+          started_by: "button",
+          program: "claude-code",
+          sentences: "1_5",
+          outcome: "done",
+          duration: "15_60",
+          supported: 1,
+          contradicted: 1,
+          unsupported: 0,
+          not_found: 1,
+          not_checked: 0,
+        }),
+      ]);
+
+      // 3. ai_request_ended (where: "note_conversation"): write with citations, new note, check in conv, hand over, stop, fail.
+      const waitTurnEnd = () =>
+        new Promise<NoteTurnEvent>((resolve) => {
+          const off = core.on("agents.noteTurn", (ev) => {
+            if (ev.state !== "working") {
+              off();
+              resolve(ev);
+            }
+          });
+        });
+
+      // 3a. Write into existing Note with citations (8s -> 5_15).
+      mode = "write";
+      let done = waitTurnEnd();
+      const ask1 = await core.askInNote({
+        mindId: mind.id,
+        pairingId: claude.pairing.id,
+        words: "Add the north quay boat count.",
+      });
+      expect(ask1.kind).toBe("started");
+      expect(await done).toMatchObject({ state: "landed", problem: null });
+
+      // 3b. Make a new Note without citations (2s -> under_5).
+      mode = "new-note";
+      done = waitTurnEnd();
+      await core.askInNote({
+        mindId: mind.id,
+        pairingId: claude.pairing.id,
+        conversationId: ask1.kind === "started" ? ask1.conversationId : undefined,
+        words: "Create a standalone summary note.",
+      });
+      expect((await done).state).toBe("landed");
+
+      // 3c. Run check_mind_yourself + report_check inside conversation on a fresh Note.
+      const checkNote = await core.createMind({ title: "Conv check note", folderId: coast.id });
+      const checkNoteClient = await connectToMind(core, checkNote.id);
+      writeMind(checkNoteClient, [note("The north quay holds 42 boats.")]);
+      await checkNoteClient.settled();
+      checkNoteClient.doc.destroy();
+      mode = "check-in-conv";
+      done = waitTurnEnd();
+      await core.askInNote({
+        mindId: checkNote.id,
+        pairingId: claude.pairing.id,
+        words: "Check this note.",
+      });
+      expect((await done).state).toBe("landed");
+
+      // 3d. Hand over a file from a Note conversation.
+      mode = "hand-over";
+      done = waitTurnEnd();
+      await core.askInNote({
+        mindId: mind.id,
+        pairingId: claude.pairing.id,
+        words: "Make a deck and hand it over.",
+      });
+      expect((await done).state).toBe("landed");
+
+      // 3e. Stop a turn mid-flight -> outcome: "stopped".
+      mode = "stop";
+      const stoppedEv = waitTurnEnd();
+      const stopAsk = await core.askInNote({
+        mindId: mind.id,
+        pairingId: claude.pairing.id,
+        words: "Take a while.",
+      });
+      await waitingStop;
+      if (stopAsk.kind === "started") await core.stopInNote(stopAsk.conversationId);
+      expect((await stoppedEv).state).toBe("stopped");
+
+      // 3f. Failed turn -> outcome: "failed".
+      mode = "fail";
+      const failedEv = waitTurnEnd();
+      await core.askInNote({
+        mindId: mind.id,
+        pairingId: claude.pairing.id,
+        words: "Trigger failure.",
+      });
+      expect((await failedEv).state).toBe("failed");
+
+      const convRequests = fieldsOf(sent, "ai_request_ended").filter(
+        (each) => each.where === "note_conversation",
+      );
+      expect(convRequests).toEqual([
+        expect.objectContaining({
+          where: "note_conversation",
+          program: "claude-code",
+          outcome: "answered",
+          duration: "5_15",
+          wrote_note: true,
+          made_note: false,
+          carried_citations: true,
+        }),
+        expect.objectContaining({
+          where: "note_conversation",
+          program: "claude-code",
+          outcome: "answered",
+          duration: "under_5",
+          wrote_note: false,
+          made_note: true,
+          carried_citations: false,
+        }),
+        expect.objectContaining({
+          where: "note_conversation",
+          program: "claude-code",
+          outcome: "answered",
+          duration: "5_15",
+          wrote_note: false,
+          made_note: false,
+          carried_citations: false,
+        }),
+        expect.objectContaining({
+          where: "note_conversation",
+          program: "claude-code",
+          outcome: "answered",
+          wrote_note: false,
+          made_note: false,
+          carried_citations: false,
+        }),
+        expect.objectContaining({
+          where: "note_conversation",
+          program: "claude-code",
+          outcome: "stopped",
+        }),
+        expect.objectContaining({
+          where: "note_conversation",
+          program: "claude-code",
+          outcome: "failed",
+        }),
+      ]);
+
+      // Conversation check_run emitted once with started_by: "conversation".
+      expect(
+        fieldsOf(sent, "check_run").filter((each) => each.started_by === "conversation"),
+      ).toEqual([
+        expect.objectContaining({
+          started_by: "conversation",
+          program: "claude-code",
+          sentences: "1_5",
+          outcome: "done",
+          duration: "5_15",
+          supported: 1,
+          contradicted: 0,
+          unsupported: 0,
+          not_found: 0,
+          not_checked: 0,
+        }),
+      ]);
+
+      // 4. Outside agent: create_mind with citations, hand_over_file (+ poll dedup), save_as_word (mind_exported), outside check_run, and refused write.
+      const provider = await core.saveChatProvider({ kind: "ollama", modelId: "test" });
+      await core.updateSettings({
+        user: { chatModel: { providerId: provider.id, modelId: "test" } },
+      });
+
+      const outsideWriter = await connectLegacyAgent(claude.launch);
+      const outsideCite = await citeQuote(
+        outsideWriter,
+        "north quay",
+        "The north quay holds 42 boats",
+      );
+      const created = structured<{ mindId: string }>(
+        await outsideWriter.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Outside Note",
+            folderId: coast.id,
+            markdown: `The north quay holds 42 boats. ${outsideCite}`,
+          },
+        }),
+      );
+
+      // Outside agent checks the Note it created -> started_by: "outside_agent".
+      const outsideTask = structured<{ task: string }>(
+        await outsideWriter.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: created.mindId },
+        }),
+      );
+      clock.advance(4_000);
+      structured(
+        await outsideWriter.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: created.mindId,
+            task: outsideTask.task,
+            results: [
+              {
+                n: 1,
+                verdict: "supported",
+                cites: [outsideCite],
+                explanation: "Matches the survey.",
+              },
+            ],
+          },
+        }),
+      );
+
+      // hand_over_file from outside agent (and identical-bytes poll must NOT double-count!).
+      // Note: the automatic background check on the handed-over file must NOT emit check_run!
+      const checkCountBeforeHandOver = fieldsOf(sent, "check_run").length;
+      const deckFile = join(files, "Outside deck.pptx");
+      await writeFile(deckFile, DECK);
+      structured(
+        await outsideWriter.callTool({
+          name: "hand_over_file",
+          arguments: { path: deckFile, folderId: coast.id },
+        }),
+      );
+      structured(
+        await outsideWriter.callTool({
+          name: "hand_over_file",
+          arguments: { path: deckFile, folderId: coast.id },
+        }),
+      );
+      expect(fieldsOf(sent, "check_run")).toHaveLength(checkCountBeforeHandOver);
+
+      // save_as_word -> covered by mind_exported (format: "docx", questions: false), not a new event.
+      structured(
+        await outsideWriter.callTool({
+          name: "save_as_word",
+          arguments: { mindId: created.mindId },
+        }),
+      );
+      await outsideWriter.close();
+
+      // Refused outside agent write (read-only Codex pairing).
+      const outsideReadOnly = await connectLegacyAgent(codex.launch);
+      const refused = await outsideReadOnly.callTool({
+        name: "create_mind",
+        arguments: { title: "Denied", folderId: coast.id, markdown: "Cannot write." },
+      });
+      expect((refused as { isError?: boolean }).isError).toBe(true);
+      await outsideReadOnly.close();
+
+      // Wait briefly for socket close handlers to flush outside bursts.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(
+        fieldsOf(sent, "ai_request_ended").filter((each) => each.where === "outside_agent"),
+      ).toEqual([
+        expect.objectContaining({
+          where: "outside_agent",
+          program: "claude-code",
+          outcome: "answered",
+          wrote_note: false,
+          made_note: true,
+          carried_citations: true,
+        }),
+        expect.objectContaining({
+          where: "outside_agent",
+          program: "codex",
+          outcome: "refused",
+          wrote_note: false,
+          made_note: false,
+          carried_citations: false,
+        }),
+      ]);
+
+      expect(
+        fieldsOf(sent, "check_run").filter((each) => each.started_by === "outside_agent"),
+      ).toEqual([
+        expect.objectContaining({
+          started_by: "outside_agent",
+          program: "claude-code",
+          sentences: "1_5",
+          outcome: "done",
+          duration: "under_5",
+          supported: 1,
+          contradicted: 0,
+          unsupported: 0,
+          not_found: 0,
+          not_checked: 0,
+        }),
+      ]);
+
+      expect(fieldsOf(sent, "file_handed_over")).toEqual([
+        expect.objectContaining({ kind: "pptx", from: "note_conversation" }),
+        expect.objectContaining({ kind: "pptx", from: "outside_agent" }),
+      ]);
+
+      expect(fieldsOf(sent, "mind_exported")).toEqual([
+        expect.objectContaining({ format: "docx", questions: false }),
+      ]);
+
+      // 5. check_mark_opened and check_fix_applied via core.recordUsage.
+      await core.recordUsage({ event: "check_mark_opened", fields: {} });
+      await core.recordUsage({ event: "check_fix_applied", fields: {} });
+      expect(fieldsOf(sent, "check_mark_opened")).toHaveLength(1);
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(1);
+
+      // Every single sent message strictly matches the catalog and contains zero user content.
+      for (const message of sent) {
+        expect(Object.keys(message.properties).sort()).toEqual(
+          [...Object.keys(USAGE_EVENTS[message.event]), ...Object.keys(COMMON_FIELDS)].sort(),
+        );
+        const eventFields = Object.fromEntries(
+          Object.keys(USAGE_EVENTS[message.event]).map((key) => [key, message.properties[key]]),
+        );
+        expect(() => parseUsageEvent(message.event, eventFields)).not.toThrow();
+      }
+      const serialized = JSON.stringify(sent);
+      for (const secret of [
+        "Harbour",
+        "Fresh Summary",
+        "Outside Note",
+        "Conv deck",
+        "Outside deck",
+        "north quay",
+        "Dolphins",
+        dataDir,
+        files,
+      ]) {
+        expect(serialized).not.toContain(secret);
+      }
+    } finally {
+      core.close();
+    }
+  });
+
+  test("with consent off or in local mode, no own-AI event is sent", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const files = await createSourceFolder();
+    const socketPath = agentSocketPath(dataDir, process.platform);
+    const { sender, sent } = fakeSender();
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready", version: "2.0.0" }),
+      choosesModes: (client: string) => client === "claude-code",
+      purge: async () => true,
+      run: async (request) => {
+        request.started?.();
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+    const core = startCore(dataDir, {
+      keychain: createMemoryKeychain(),
+      usageData: sender,
+      agents: await agentsAdapter(dataDir),
+      ownAi,
+      canvasFiles: createCanvasFiles(join(dataDir, "Canvases")),
+    });
+    try {
+      // Consent off (default on release build).
+      await core.setAgentsEnabled(true);
+      await agentSocketAnswers(socketPath);
+      const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+      const added = await addAndProcess(core, [
+        await writeSourceFile(sources, "Harbour survey.md", SURVEY),
+      ]);
+      for (const document of added) await core.assignDocumentGroup(document.id, coast.id);
+      const claude = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [coast.id],
+        propose: true,
+      });
+      const mind = await core.createMind({ title: "Quiet memo", folderId: coast.id });
+      const done = new Promise<NoteTurnEvent>((resolve) => {
+        const off = core.on("agents.noteTurn", (ev) => {
+          if (ev.state !== "working") {
+            off();
+            resolve(ev);
+          }
+        });
+      });
+      const quietAsk = await core.askInNote({
+        mindId: mind.id,
+        pairingId: claude.pairing.id,
+        words: "Say hello.",
+      });
+      expect(quietAsk.kind).toBe("started");
+      expect(await done).toMatchObject({ state: "landed", problem: null });
+
+      const agent = await connectLegacyAgent(claude.launch);
+      const deckFile = join(files, "Quiet deck.pptx");
+      await writeFile(deckFile, DECK);
+      structured(
+        await agent.callTool({
+          name: "hand_over_file",
+          arguments: { path: deckFile, folderId: coast.id },
+        }),
+      );
+      await agent.close();
+      await core.recordUsage({ event: "check_mark_opened", fields: {} });
+      await core.recordUsage({ event: "check_fix_applied", fields: {} });
+
+      expect(sent).toEqual([]);
+
+      // Turn consent on, then turn local mode on -> usage data stops and sends nothing.
+      await core.updatePrivacySettings({ usageData: true });
+      await core.setLocalOnly(true);
+      const before = sent.length;
+      await core.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [coast.id],
+        propose: false,
+      });
+      await core.recordUsage({ event: "check_mark_opened", fields: {} });
+      await core.recordUsage({ event: "check_fix_applied", fields: {} });
+      expect(sent).toHaveLength(before);
+    } finally {
+      core.close();
+    }
+  });
+
+  test("button Check emits check_run for both in-app models and link-route outside checks without spurious outside request bursts", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const socketPath = agentSocketPath(dataDir, process.platform);
+    const clock = manualClock("2026-04-15T10:00:00.000Z");
+    const { sender, sent } = fakeSender();
+    const core = startCore(dataDir, {
+      now: clock.now,
+      keychain: createMemoryKeychain(),
+      usageData: sender,
+      agents: await agentsAdapter(dataDir),
+      canvasFiles: createCanvasFiles(join(dataDir, "Canvases")),
+      createChatModel: () => checkingModel(PLANS),
+    });
+    try {
+      await core.updatePrivacySettings({ usageData: true });
+      await core.setAgentsEnabled(true);
+      await agentSocketAnswers(socketPath);
+
+      const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+      const added = await addAndProcess(core, [
+        await writeSourceFile(sources, "Harbour survey.md", SURVEY),
+      ]);
+      for (const document of added) await core.assignDocumentGroup(document.id, coast.id);
+
+      const provider = await core.saveChatProvider({ kind: "ollama", modelId: "local-check" });
+      await core.updateSettings({
+        user: { chatModel: { providerId: provider.id, modelId: "local-check" } },
+      });
+
+      // 1. In-app model Check button.
+      const inAppMind = await core.createMind({ title: "In-app check", folderId: coast.id });
+      const inAppClient = await connectToMind(core, inAppMind.id);
+      writeMind(inAppClient, [
+        note("The north quay holds 42 boats."),
+        note("The south quay holds 17 boats."),
+      ]);
+      await inAppClient.settled();
+      inAppClient.doc.destroy();
+
+      await core.checkMind({
+        mindId: inAppMind.id,
+        requestId: "req-in-app-check",
+        mode: "all",
+      });
+
+      expect(fieldsOf(sent, "check_run")).toEqual([
+        expect.objectContaining({
+          started_by: "button",
+          program: "in-app",
+          sentences: "1_5",
+          outcome: "done",
+          supported: 1,
+          contradicted: 1,
+          unsupported: 0,
+          not_found: 0,
+          not_checked: 0,
+        }),
+      ]);
+
+      // 2. Link-route Check button (`askAgent({ ask: { kind: "check" } })`).
+      const claude = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [coast.id],
+        propose: true,
+      });
+      const linkMind = await core.createMind({ title: "Link check", folderId: coast.id });
+      const linkClient = await connectToMind(core, linkMind.id);
+      writeMind(linkClient, [note("The north quay holds 42 boats.")]);
+      await linkClient.settled();
+      linkClient.doc.destroy();
+
+      await core.askAgent({
+        pairingId: claude.pairing.id,
+        mindId: linkMind.id,
+        ask: { kind: "check" },
+      });
+
+      const agent = await connectLegacyAgent(claude.launch);
+      structured(await agent.callTool({ name: "read_request", arguments: {} }));
+      const task = structured<{ task: string }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: linkMind.id } }),
+      );
+      const cite = await citeQuote(agent, "north quay", "The north quay holds 42 boats");
+      clock.advance(12_000);
+      structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: linkMind.id,
+            task: task.task,
+            results: [
+              {
+                n: 1,
+                verdict: "supported",
+                cites: [cite],
+                explanation: "Matches the survey.",
+              },
+            ],
+          },
+        }),
+      );
+      await agent.close();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(fieldsOf(sent, "check_run")).toHaveLength(2);
+      expect(fieldsOf(sent, "check_run")[1]).toEqual(
+        expect.objectContaining({
+          started_by: "button",
+          program: "claude-code",
+          sentences: "1_5",
+          outcome: "done",
+          duration: "5_15",
+          supported: 1,
+          contradicted: 0,
+          unsupported: 0,
+          not_found: 0,
+          not_checked: 0,
+        }),
+      );
+      expect(fieldsOf(sent, "ai_request_ended")).toEqual([]);
+    } finally {
+      core.close();
+    }
+  });
+});

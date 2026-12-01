@@ -27,6 +27,7 @@ import {
   misnamesFigure,
   uncoveredOf,
 } from "./unsupportedFixes";
+import { recordUsage } from "./usage";
 
 /** The most of a quote or of what the check said that goes with the request, in characters. */
 const MOST_SAID = 600;
@@ -229,6 +230,7 @@ export async function fixSentence(
   );
   const at = range();
   if (!made || !at || editor.isDestroyed) return "not-made";
+  recordUsage({ event: "check_fix_applied", fields: {} });
   const step = undoStackOf(editor)?.undoStack.at(-1) ?? null;
   if (step) restoreOnUndo(editor, step, claim.check, range);
   // The core checks the words it holds: the accepted rewrite reaches it first.
