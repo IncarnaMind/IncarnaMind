@@ -11016,11 +11016,7 @@ export function createAgentAccess(
                 reportRunKey,
                 "handed",
                 null,
-                // The rules alone, with no sentence, leave the report to say what to report again.
-                ({ mindId: _mindId, title: _title, ...given }) => ({
-                  ...(given.sentences.length > 0 ? redoReport : baseReport),
-                  ...given,
-                }),
+                ({ mindId: _mindId, title: _title, ...given }) => ({ ...redoReport, ...given }),
                 redo,
               );
             } catch (error) {
@@ -11032,6 +11028,9 @@ export function createAgentAccess(
                 drawError = t("agents.check.nextPageFailed", { call: callFor(moreAgainPending) });
               }
             }
+          }
+          if (page?.kind === "alone") {
+            throw new Error("A report's result never carries the rules alone.");
           }
           // What was left may all have been too long to give.
           const ended = !againUntracked && (!morePending || page?.kind === "none");
@@ -11074,7 +11073,7 @@ export function createAgentAccess(
           const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
           if (share && !again && !next && task === heldTask) heldTask = null;
           const endedUnkept = evidenceUnkept.filter((each) => each.ended).length;
-          const shown = page?.kind === "page" || page?.kind === "alone" ? page : null;
+          const shown = page?.kind === "page" ? page : null;
           const drawnWaits = more?.ok === true && more.value.waits === true;
           // Rules drawn for sentences that all turned out too long, or left to the next call, were
           // never given.
@@ -11102,7 +11101,7 @@ export function createAgentAccess(
                       : baseReport;
           return {
             result,
-            rules: { mindId: mind.id, sent: given, alone: page?.kind === "alone" },
+            rules: { mindId: mind.id, sent: given },
             count: Math.max(0, marked - endedUnkept),
             documentIds: [
               ...new Set([
