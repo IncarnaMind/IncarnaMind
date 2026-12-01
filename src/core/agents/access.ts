@@ -212,6 +212,8 @@ import {
   HANDLE,
   HeldParagraph,
   type KeptParagraph,
+  type MovedNames,
+  movedNames,
   type NamedChange,
   type NamedNote,
   type NamedOptions,
@@ -658,6 +660,8 @@ export interface AgentProposed extends AgentToldCitations {
   waitingInNote: number;
   /** What a next change is built on; the Note's text isn't sent back (#3941): `read_mind` reads it. */
   version: string;
+  /** What the change did to the names the agent read, when it moved any (#3970). */
+  moved?: string;
   /** The last paragraph's name in this version (e.g. "¶7"), or null when the Note has none (#3941). */
   lastParagraph: string | null;
   /** Sentences of the text with no Citation in them, each named by its paragraph, at most `MAX_UNCITED`. */
@@ -1179,6 +1183,34 @@ const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] = [
   ["object", "agents.check.changeObject"],
   ["too-long", "agents.check.changeTooLong"],
 ];
+
+/** The words for a stretch of names a change moved, by how far it reaches and which way. */
+const MOVED_LINES: Readonly<
+  Record<"on" | "range", Readonly<Record<"higher" | "lower", MessageKey>>>
+> = {
+  on: { higher: "agents.propose.moved.on.higher", lower: "agents.propose.moved.on.lower" },
+  range: {
+    higher: "agents.propose.moved.range.higher",
+    lower: "agents.propose.moved.range.lower",
+  },
+};
+
+/** What a change did to the names the agent read, a sentence a stretch; null when it moved none. */
+function movedLine(stretches: readonly MovedNames[], t: Say): string | null {
+  if (stretches.length === 0) return null;
+  return stretches
+    .map(({ from, to, by }) => {
+      const count = Math.abs(by);
+      if (to === from) {
+        return t("agents.propose.moved.one", { from, now: `¶${Number(from.slice(1)) + by}` });
+      }
+      const way = by > 0 ? "higher" : "lower";
+      return to === null
+        ? t(MOVED_LINES.on[way], { from, count })
+        : t(MOVED_LINES.range[way], { from, to, count });
+    })
+    .join(" ");
+}
 
 /**
  * The line `next` gives for results to explain again in the language of the text checked: a
@@ -9321,6 +9353,7 @@ export function createAgentAccess(
             summary,
             aiUse,
             stateVector,
+            readBefore: note.paragraphs,
             moved,
             holds,
             earlier,
@@ -9487,6 +9520,9 @@ export function createAgentAccess(
           : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
         const lastParagraph = written.now.paragraphs.at(-1)?.name ?? null;
+        // First, where it can't be missed: a later change by a name read before this one would
+        // land in another paragraph (#3970).
+        const moved = movedLine(movedNames(written.readBefore, written.now.paragraphs), t);
         const paragraphByBlock = new Map(
           written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
         );
@@ -9511,6 +9547,7 @@ export function createAgentAccess(
             citations,
             leftOut(written.refused),
             (told, refused) => ({
+              ...(moved !== null && { moved }),
               mindId: mind.id,
               status: applied ? ("applied" as const) : ("waiting" as const),
               waiting: applied ? 0 : written.waiting + written.earlier,

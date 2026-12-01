@@ -2388,7 +2388,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           arguments: {
             mindId,
             version: first.version,
-            changes: [{ paragraph: "¶3", text: "- Fares rose by a tenth." }],
+            changes: [{ paragraph: "¶2", text: "- Fares rose by a tenth." }],
           },
         }),
       );
@@ -2403,7 +2403,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const end = await ended();
     const yours = translate("en", "agents.mind.yours");
     expect(again?.status).toBe("applied");
-    expect(again?.markdown).toContain(`¶3${yours} - Fares rose by a tenth.`);
+    // The heading put in the paragraph's place reads under its name, so the second change names it.
+    expect(again?.markdown).toContain(`¶2${yours} - Fares rose by a tenth.`);
     expect(again?.markdown).not.toContain("Draft fares");
     expect((end?.applied ?? []).reduce((sum, each) => sum + each.changed + each.added, 0)).toBe(1);
     await core.applyAskedChanges({
@@ -9928,5 +9929,362 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     await core.undoAskedChanges(row?.undoId ?? "");
     await client.settled();
     expect(tableOf(client)).toEqual(before);
+  });
+});
+
+describe("the names a run reads after its own change, in a Note's conversation (#3970)", () => {
+  const BULLETS = [
+    "Order life jackets for the new boat.",
+    "Paint the hull before May.",
+    "Train two more deckhands.",
+    "Book the slipway in March.",
+  ];
+  const SKIPPER = "Hire a second skipper for the summer timetable.";
+  const list = (items: string[]) => ({
+    type: "bulletList",
+    content: items.map((text) => ({ type: "listItem", content: [note(text)] })),
+  });
+  const cells = (type: string, texts: string[]) => ({
+    type: "tableRow",
+    content: texts.map((text) => ({ type, content: [note(text)] })),
+  });
+  const BOAT = [
+    heading(2, "Boat"),
+    note("The new boat arrives in April."),
+    list(BULLETS),
+    note("The crew meets on Fridays."),
+    {
+      type: "table",
+      attrs: { id: "3f0e7b1c-1111-4a2b-9c3d-1234567890ab" },
+      content: [cells("tableHeader", ["Item", "Cost"]), cells("tableCell", ["Paint", "400"])],
+    },
+    note("Fares rose by a tenth."),
+  ];
+  /** The Note as the run first reads it: the names each test's changes use. */
+  const READ = [
+    "¶0 ## Boat",
+    "¶1 The new boat arrives in April.",
+    "¶2 - Order life jackets for the new boat.",
+    "¶3 - Paint the hull before May.",
+    "¶4 - Train two more deckhands.",
+    "¶5 - Book the slipway in March.",
+    "¶6 The crew meets on Fridays.",
+    "¶7",
+    "| ¶8 Item | ¶9 Cost |",
+    "| --- | --- |",
+    "| ¶10 Paint | ¶11 400 |",
+    "¶12 Fares rose by a tenth.",
+  ];
+  const removed = translate("en", "agents.mind.yoursRemoved");
+
+  type Change = { paragraph: string; text?: string; remove?: true };
+  type Result = Record<string, unknown>;
+  /** A call's changes, or how to make them from what the call before returned. */
+  type Call = Change[] | ((previous: Result) => Change[]);
+  interface Called {
+    result?: Result;
+    refusal?: string;
+    /** The Note as read named after the call. */
+    after: string[];
+  }
+  const linesOf = (markdown: string) => markdown.split("\n").filter((line) => line !== "");
+
+  /**
+   * A run asked in the Note "Boat" that reads it named, then makes each call on the version the
+   * call before returned (the one it read first, `stale`), reading the Note again after each.
+   */
+  async function inBoat(calls: Call[], { stale = false }: { stale?: boolean } = {}) {
+    const called: Called[] = [];
+    let first: string[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const read = async () =>
+        structured<{ markdown: string; version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+      const opened = await read();
+      first = linesOf(opened.markdown);
+      let version = opened.version;
+      let previous: Result = {};
+      for (const call of calls) {
+        const answer = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: stale ? opened.version : version,
+            changes: typeof call === "function" ? call(previous) : call,
+          },
+        })) as { isError?: boolean; structuredContent?: Result; content?: { text?: string }[] };
+        const after = linesOf((await read()).markdown);
+        if (answer.isError) {
+          called.push({ refusal: answer.content?.[0]?.text ?? "", after });
+          continue;
+        }
+        previous = answer.structuredContent ?? {};
+        if (typeof previous.version === "string") version = previous.version;
+        called.push({ result: previous, after });
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    writeMind(client, BOAT);
+    await client.settled();
+    const typesOf = () => {
+      const types: string[] = [];
+      readMind(client).forEach((block) => types.push(block.type.name));
+      return types;
+    };
+    const types = typesOf();
+    await core.askInNote({ mindId, words: "change the boat notes" });
+    await ended();
+    await client.settled();
+    expect(first).toEqual(READ);
+    return {
+      called,
+      shown: shownWithChanges(client),
+      types,
+      typesNow: typesOf(),
+    };
+  }
+
+  /** Where a name read before the call is now, as the call's `moved` says. */
+  function movedTo(name: string, moved: unknown): string {
+    const n = Number(name.slice(1));
+    for (const sentence of String(moved ?? "").split(/(?<=\.) /)) {
+      const one = /^The paragraph you read as ¶(\d+) is now ¶(\d+)\.$/.exec(sentence);
+      if (one && Number(one[1]) === n) return `¶${one[2]}`;
+      const stretch =
+        /^Names you read from ¶(\d+) (?:to ¶(\d+) )?(?:on )?are now (\d+) (higher|lower)\.$/.exec(
+          sentence,
+        );
+      if (!stretch) continue;
+      const from = Number(stretch[1]);
+      const to = stretch[2] === undefined ? Number.POSITIVE_INFINITY : Number(stretch[2]);
+      const by = Number(stretch[3]) * (stretch[4] === "higher" ? 1 : -1);
+      if (n >= from && n <= to) return `¶${n + by}`;
+    }
+    return name;
+  }
+
+  /** Each paragraph with words, by its name: a table's cells too. */
+  const named = (lines: readonly string[]) =>
+    lines.flatMap((line) =>
+      [...line.matchAll(/¶(\d+)[✓✗]? ([^|]+)/g)].map((match) => ({
+        name: `¶${match[1]}`,
+        words: (match[2] ?? "").trim(),
+      })),
+    );
+
+  // protects=a paragraph's rewrite under its name is written in that paragraph, whatever its words say, and names no other: what the User sees is its words struck and the new ones beside them; fails_when=words unlike the old are added as a new paragraph and the old one is kept under a name, moving every name after it
+  it("writes a paragraph's new words in its place, whatever they say", async () => {
+    const { called, shown } = await inBoat([
+      [{ paragraph: "¶6", text: "Tickets go on sale in the harbour office." }],
+    ]);
+    const [done] = called;
+    expect(done?.result).not.toHaveProperty("moved");
+    expect(done?.result?.lastParagraph).toBe("¶12");
+    expect(done?.after).toContain("¶6✓ Tickets go on sale in the harbour office.");
+    expect(shown).toContain(
+      "[-The crew meets on Fridays.-]{+Tickets go on sale in the harbour office.+}",
+    );
+  });
+
+  // protects=a list item's rewrite with words much like its own stays that item, its changed words marked in it; fails_when=it moves a name or leaves the list
+  it("writes a list item's like words in it", async () => {
+    const { called, shown } = await inBoat([
+      [{ paragraph: "¶3", text: "Paint the hull before June." }],
+    ]);
+    expect(called[0]?.result).not.toHaveProperty("moved");
+    expect(called[0]?.after).toContain("¶3✓ - Paint the hull before June.");
+    expect(shown).toContain("Paint the hull before [-May-]{+June+}.");
+  });
+
+  // protects=a list item rewritten with new words and no "- " is written in that item, as a paragraph's rewrite is, and stays in its list; fails_when=the words land above the whole list as a paragraph of their own and the item is kept, under a name, struck through
+  it("writes a list item's new words in it, with or without its marker", async () => {
+    for (const text of [SKIPPER, `- ${SKIPPER}`]) {
+      const { called, shown, types, typesNow } = await inBoat([[{ paragraph: "¶3", text }]]);
+      const [done] = called;
+      expect(done?.result).not.toHaveProperty("moved");
+      expect(done?.result?.lastParagraph).toBe("¶12");
+      expect(done?.after).toContain(`¶3✓ - ${SKIPPER}`);
+      expect(done?.after).toContain("¶4 - Train two more deckhands.");
+      expect(done?.after.join("\n")).not.toContain(removed);
+      // The User sees it as a paragraph's rewrite: in the item, its words struck and the new beside.
+      expect(shown).toContain(`[-Paint the hull before May.-]{+${SKIPPER}+}`);
+      expect(typesNow).toEqual(types);
+    }
+  });
+
+  // protects=a rewrite of one paragraph in several writes the first in its place and adds the rest after it, which moves the names after it, as `moved` says; fails_when=the first is added and the paragraph kept, or `moved` is missing
+  it("writes the first of several paragraphs in its place and adds the rest after it", async () => {
+    const { called } = await inBoat([
+      [{ paragraph: "¶3", text: `${SKIPPER}\n\nHire a cook for the crossings.` }],
+    ]);
+    const [done] = called;
+    expect(done?.result?.moved).toBe("Names you read from ¶4 on are now 1 higher.");
+    expect(done?.after).toContain(`¶3✓ - ${SKIPPER}`);
+    expect(done?.after).toContain("¶4✓ - Hire a cook for the crossings.");
+    expect(done?.after).toContain("¶5 - Train two more deckhands.");
+  });
+
+  // protects=a paragraph replaced whole by other Blocks gives its name to the first of them, and `moved` says how far the names after it went; the paragraph the User sees struck through reads under no name; fails_when=the old paragraph keeps a name the agent can write into, or the names after move unsaid
+  it("gives a paragraph replaced by several Blocks' name to the first of them", async () => {
+    const { called, shown } = await inBoat([
+      [{ paragraph: "¶6", text: "## Crew\n\n- Meets on Fridays.\n- Brings lunch." }],
+    ]);
+    const [done] = called;
+    expect(done?.result?.moved).toBe("Names you read from ¶7 on are now 2 higher.");
+    expect(done?.result?.lastParagraph).toBe("¶14");
+    expect(done?.after.slice(6, 9)).toEqual([
+      "¶6✓ ## Crew",
+      "¶7✓ - Meets on Fridays.",
+      "¶8✓ - Brings lunch.",
+    ]);
+    expect(done?.after.join("\n")).not.toContain("The crew meets on Fridays.");
+    expect(done?.after.join("\n")).not.toContain(removed);
+    expect(done?.after).toContain("¶14 Fares rose by a tenth.");
+    expect(shown).toContain("- The crew meets on Fridays.");
+  });
+
+  // protects=a change sent later to the name a replaced paragraph gave the first new Block rewrites that Block only; fails_when=it writes into the paragraph replaced, or into the Blocks after
+  it("rewrites only the first new Block when its name is sent again", async () => {
+    const { called, shown } = await inBoat([
+      [{ paragraph: "¶6", text: "## Crew\n\n- Meets on Fridays.\n- Brings lunch." }],
+      [{ paragraph: "¶6", text: "## Crew and rota" }],
+    ]);
+    const again = called[1];
+    expect(again?.result).not.toHaveProperty("moved");
+    expect(again?.after.slice(6, 9)).toEqual([
+      "¶6✓ ## Crew and rota",
+      "¶7✓ - Meets on Fridays.",
+      "¶8✓ - Brings lunch.",
+    ]);
+    expect(again?.after.join("\n")).not.toContain("The crew meets on Fridays.");
+    expect(shown).toContain("- The crew meets on Fridays.");
+  });
+
+  // protects=taking out the first new Block of a replacement takes out only it: the paragraph it replaced stays taken out, now by that removal, and reads as taken out under the name, so no name moves; fails_when=the replaced paragraph comes back, the other new Blocks go with it, or names move
+  it("keeps the replaced paragraph out when the first new Block is taken out", async () => {
+    const { called, shown } = await inBoat([
+      [{ paragraph: "¶6", text: "## Crew\n\n- Meets on Fridays.\n- Brings lunch." }],
+      [{ paragraph: "¶6", remove: true }],
+    ]);
+    const again = called[1];
+    expect(again?.result).not.toHaveProperty("moved");
+    expect(again?.after.slice(6, 9)).toEqual([
+      `¶6${removed}`,
+      "¶7✓ - Meets on Fridays.",
+      "¶8✓ - Brings lunch.",
+    ]);
+    expect(again?.after.join("\n")).not.toContain("The crew meets on Fridays.");
+    expect(again?.after.join("\n")).not.toContain("Crew");
+    expect(shown).toContain("- The crew meets on Fridays.");
+    expect(shown.join("\n")).not.toContain("+ Crew");
+  });
+
+  // protects=a paragraph taken out keeps its name, read as taken out, and a change sent to it puts it back in its place; fails_when=its name goes and the names after move, or the change lands elsewhere
+  it("keeps a removed paragraph's name, and puts it back when written to", async () => {
+    const { called, shown } = await inBoat([
+      [{ paragraph: "¶6", remove: true }],
+      [{ paragraph: "¶6", text: "The crew meets on Thursdays." }],
+    ]);
+    const [out, back] = called;
+    expect(out?.result).not.toHaveProperty("moved");
+    expect(out?.after).toContain(`¶6${removed}`);
+    expect(out?.after).toContain("¶12 Fares rose by a tenth.");
+    expect(back?.result).not.toHaveProperty("moved");
+    expect(back?.after).toContain("¶6✓ The crew meets on Thursdays.");
+    expect(shown).toContain("The crew meets on [-Fridays-]{+Thursdays+}.");
+  });
+
+  // protects=a table cell whose words the run took out keeps its name, read as taken out, and a change sent to it writes the cell again; fails_when=the emptied cell loses its name and every name after it moves one down unsaid
+  it("keeps the name of a cell it emptied", async () => {
+    const { called, shown } = await inBoat([
+      [{ paragraph: "¶10", remove: true }],
+      [{ paragraph: "¶10", text: "Varnish" }],
+    ]);
+    const [out, back] = called;
+    expect(out?.result).not.toHaveProperty("moved");
+    expect(out?.result?.lastParagraph).toBe("¶12");
+    expect(out?.after).toContain(`| ¶10${removed} | ¶11 400 |`);
+    expect(out?.after).toContain("¶12 Fares rose by a tenth.");
+    expect(back?.after).toContain("| ¶10✓ Varnish | ¶11 400 |");
+    expect(shown).toContain("[-Paint-]{+Varnish+}");
+  });
+
+  // protects=a removal, a rewrite and an add in one call move only the names after the add, and `moved` comes first in the result; fails_when=the rewrite or the removal moves names too, or `moved` is missing or not first
+  it("moves only the names after what one call adds, and says so first", async () => {
+    const { called } = await inBoat([
+      [
+        { paragraph: "¶2", remove: true },
+        { paragraph: "¶3", text: SKIPPER },
+        { paragraph: "¶5+", text: "- Check the moorings." },
+      ],
+    ]);
+    const [done] = called;
+    expect(Object.keys(done?.result ?? {})[0]).toBe("moved");
+    expect(done?.result?.moved).toBe("Names you read from ¶6 on are now 1 higher.");
+    expect(done?.result?.lastParagraph).toBe("¶13");
+    expect(done?.after.slice(2, 8)).toEqual([
+      `¶2${removed}`,
+      `¶3✓ - ${SKIPPER}`,
+      "¶4 - Train two more deckhands.",
+      "¶5 - Book the slipway in March.",
+      "¶6✓ - Check the moorings.",
+      "¶7 The crew meets on Fridays.",
+    ]);
+  });
+
+  // protects=a call on the version read before the run's own change is refused with words that say which version to use; fails_when=it writes by names that moved
+  it("refuses a change on the version before its own", async () => {
+    const { called } = await inBoat(
+      [[{ paragraph: "¶1+", text: "The boat is blue." }], [{ paragraph: "¶12", text: "x" }]],
+      { stale: true },
+    );
+    expect(called[1]?.refusal).toBe(translate("en", "agents.problem.changedByYou"));
+  });
+
+  // protects=a run that writes again on the version a call returned, by a name read before it, lands where it meant when it reads the name as `moved` says; fails_when=`moved` is missing or wrong, so the name lands in another paragraph (a table cell)
+  it("lands a later change where it meant, by the names moved says", async () => {
+    const { called, shown } = await inBoat([
+      [{ paragraph: "¶1+", text: "The boat is blue." }],
+      (previous) => [{ paragraph: movedTo("¶12", previous.moved), text: "Fares rose by a fifth." }],
+    ]);
+    expect(called[0]?.result?.moved).toBe("Names you read from ¶2 on are now 1 higher.");
+    expect(called[1]?.after).toContain("¶13✓ Fares rose by a fifth.");
+    expect(called[1]?.after).toContain("| ¶11 Paint | ¶12 400 |");
+    expect(shown).toContain("Fares rose by a [-tenth-]{+fifth+}.");
+  });
+
+  // protects=`moved` is exact for every stretch of names a call moves by a different step: one name alone, a stretch to a name, and the rest; fails_when=a stretch is left out, runs past where its step ends, or says the wrong step
+  it("says each stretch of names moved, exactly", async () => {
+    const { called } = await inBoat([
+      [
+        { paragraph: "¶1+", text: "The boat is blue." },
+        { paragraph: "¶2+", text: "- Buy rope." },
+        { paragraph: "¶11+", text: "| Rope | 80 |" },
+      ],
+    ]);
+    const [done] = called;
+    expect(done?.result?.moved).toBe(
+      "The paragraph you read as ¶2 is now ¶3. Names you read from ¶3 to ¶11 are now 2 higher. Names you read from ¶12 on are now 4 higher.",
+    );
+    const now = new Map(named(done?.after ?? []).map(({ name, words }) => [words, name]));
+    for (const { name, words } of named(READ)) {
+      expect(now.get(words), words).toBe(movedTo(name, done?.result?.moved));
+    }
+  });
+
+  // protects=taking back a paragraph the run added moves the names after it down, as `moved` says; fails_when=the names move unsaid
+  it("says names moved down when it takes back what it added", async () => {
+    const { called } = await inBoat([
+      [{ paragraph: "¶1+", text: "The boat is blue." }],
+      [{ paragraph: "¶2", remove: true }],
+    ]);
+    expect(called[1]?.result?.moved).toBe("Names you read from ¶3 on are now 1 lower.");
+    expect(called[1]?.after.slice(1, 3)).toEqual([
+      "¶1 The new boat arrives in April.",
+      "¶2 - Order life jackets for the new boat.",
+    ]);
   });
 });

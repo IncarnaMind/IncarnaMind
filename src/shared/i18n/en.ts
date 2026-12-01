@@ -9235,6 +9235,11 @@ export const en = {
     "It waits for the User in the note, and so do your earlier changes in this request: together they rewrite most of their own text, so they can choose Apply or Discard.",
   "agents.propose.windowGoneWithEarlier":
     "It waits for the User in the note, and so do your earlier changes in this request: the window they asked from has closed or reloaded, so they accept or reject them there.",
+  "agents.propose.moved.on.higher": "Names you read from {from} on are now {count} higher.",
+  "agents.propose.moved.on.lower": "Names you read from {from} on are now {count} lower.",
+  "agents.propose.moved.range.higher": "Names you read from {from} to {to} are now {count} higher.",
+  "agents.propose.moved.range.lower": "Names you read from {from} to {to} are now {count} lower.",
+  "agents.propose.moved.one": "The paragraph you read as {from} is now {now}.",
   "agents.propose.ownOutsideSelection":
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
   "agents.propose.firstAdd":

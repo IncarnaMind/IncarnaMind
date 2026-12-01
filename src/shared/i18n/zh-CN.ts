@@ -8603,6 +8603,13 @@ export const zhCN = {
     "它和你在本次请求中先前的修改一起在笔记里等用户确认：这些修改合起来会改写用户自己写的大部分内容，由用户选择应用或放弃。",
   "agents.propose.windowGoneWithEarlier":
     "它和你在本次请求中先前的修改一起在笔记里等用户确认：用户提出请求的窗口已经关闭或重新加载，由用户在笔记里接受或拒绝这些修订。",
+  "agents.propose.moved.on.higher": "你读到的 {from} 及之后的段落名称，数字现在都加了 {count}。",
+  "agents.propose.moved.on.lower": "你读到的 {from} 及之后的段落名称，数字现在都减了 {count}。",
+  "agents.propose.moved.range.higher":
+    "你读到的 {from} 到 {to} 的段落名称，数字现在都加了 {count}。",
+  "agents.propose.moved.range.lower":
+    "你读到的 {from} 到 {to} 的段落名称，数字现在都减了 {count}。",
+  "agents.propose.moved.one": "你读到的 {from} 段现在是 {now}。",
   "agents.propose.ownOutsideSelection":
     "{paragraph} 已有你在本次请求中对用户选中文字的修改，请求结束后写入笔记。超出这些文字的修改要等用户确认，不能替换它：只改选中的文字，单独调用一次。",
   "agents.propose.firstAdd":
