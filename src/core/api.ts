@@ -8724,8 +8724,12 @@ export interface ClaimCheckBasis {
  * "file": a file's line, its claim and what frames it there, a deck's slide or the headings it is
  * under (#3412). "framing": a Note's sentence, what frames it in the Note (#3986): the headings it
  * is under, the lines that lead into it, a table's caption, header row and its row and column.
+ * "rows": a workbook's figure, the rows of its sheets the agent that checked it read it by, with
+ * its own row as given (`workbookReadBy`, #3986). A result that has it keeps "file" too, which a
+ * reading that knows "rows" leaves aside, and a build before it reads as before: every unit, note
+ * or heading row of the workbook.
  */
-export type JudgedWithKind = "file" | "framing";
+export type JudgedWithKind = "file" | "framing" | "rows";
 
 /** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
 export type JudgedWith = Partial<Record<JudgedWithKind, string>>;

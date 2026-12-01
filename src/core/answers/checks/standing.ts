@@ -25,6 +25,8 @@ import {
   workbookCellSpans,
   workbookFramingSheets,
   workbookItemKey,
+  workbookReadBy,
+  workbookReadByRows,
 } from "../../../shared/workbookTable";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -511,6 +513,34 @@ export function judgedWithOf(
   return fingerprintOf(standsOn(sentence, verification, skipped, resolvedBasis, tableCache));
 }
 
+/**
+ * What a file's line would be judged with now, of the kinds its result recorded: a workbook's
+ * figure whose result names the rows it was read by, by those rows (#3986); else by the file.
+ */
+function fileNow(
+  sentence: SelectedSentence,
+  recorded: JudgedWith,
+  verification: Verification | null,
+  skipped: ReadonlySet<string>,
+  resolvedBasis: ResolvedWorkbookBasis | undefined,
+  tableCache: TableCache,
+): JudgedWith {
+  const item =
+    recorded.rows !== undefined
+      ? resolvedBasis?.items.get(
+          workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
+        )
+      : undefined;
+  if (item && recorded.rows !== undefined && resolvedBasis) {
+    return {
+      rows: workbookReadBy(item, workbookReadByRows(recorded.rows), resolvedBasis.sheetRows()),
+    };
+  }
+  return recorded.file !== undefined
+    ? { file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache) }
+    : {};
+}
+
 const verificationIn = (blocks: Y.XmlFragment): Verification | null =>
   blocks.doc ? (readVerification(blocks.doc.getMap<unknown>(MIND_SETTINGS_FIELD)) ?? null) : null;
 
@@ -531,7 +561,7 @@ export function judgedNow(
   const marks = markedSentences(blocks).filter(({ check }) => check.judgedWith !== undefined);
   if (marks.length === 0) return judged;
   const framing = framingReader(title);
-  let fileOf: ((mark: (typeof marks)[number]) => string | undefined) | undefined;
+  let fileOf: ((mark: (typeof marks)[number], recorded: JudgedWith) => JudgedWith) | undefined;
   const fileReader = () => {
     const verification = verificationIn(blocks);
     const skipped = skippedOverride ?? skippedIn(blocks);
@@ -546,26 +576,25 @@ export function judgedNow(
       if (list) list.push(sentence);
       else sentencesByElement.set(sentence.element, [sentence]);
     }
-    return ({ element, from, to }: (typeof marks)[number]) => {
+    return ({ element, from, to }: (typeof marks)[number], recorded: JudgedWith) => {
       const sentence = sentencesByElement
         .get(element)
         ?.find((each) => each.from < to && each.to > from);
       return sentence
-        ? judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache)
-        : undefined;
+        ? fileNow(sentence, recorded, verification, skipped, resolvedBasis, tableCache)
+        : {};
     };
   };
   for (const mark of marks) {
     const { check } = mark;
     if (judged.has(check.id) || !check.judgedWith) continue;
     const now: JudgedWith = {};
-    if (check.judgedWith.file !== undefined) {
+    if (check.judgedWith.file !== undefined || check.judgedWith.rows !== undefined) {
       fileOf ??= fileReader();
-      const file = fileOf(mark);
-      if (file !== undefined) now.file = file;
+      Object.assign(now, fileOf(mark, check.judgedWith));
     }
     if (check.judgedWith.framing !== undefined) now.framing = framing(mark.element);
-    if (now.file !== undefined || now.framing !== undefined) judged.set(check.id, now);
+    if (Object.keys(now).length > 0) judged.set(check.id, now);
   }
   return judged;
 }
@@ -638,9 +667,8 @@ export function readingOf(
         note: note({ blockId: sentence.blockId, from: sentence.from }),
         noteText: () => noteTextOf(sentence),
         judgedWith: () => ({
-          ...(check.judgedWith?.file !== undefined && {
-            file: judgedWithOf(sentence, verification, skipped, basis(), tableCache),
-          }),
+          ...(check.judgedWith &&
+            fileNow(sentence, check.judgedWith, verification, skipped, basis(), tableCache)),
           ...(check.judgedWith?.framing !== undefined && { framing: framing(sentence.element) }),
         }),
       }),

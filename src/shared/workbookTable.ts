@@ -48,8 +48,29 @@ export const WORKBOOK_UNIT_SYMBOL =
   /^[(\s（]*(?:[£$€¥](?:k|m|bn|b)?|%|bps|千元|万元|亿元|GBP|USD|EUR|CNY|RMB)[)\s）]*$/i;
 
 const ROW_LINE = /^Row (\d+): /;
+const SHEET_HEADER_NAME = /^Sheet "(.+)"(?: \([A-Z]+\d+:[A-Z]+\d+\))?:$/;
 const OMITTED_ROWS_FOOTER = /^… \(\d+ more rows omitted\)$/;
 const CELL_SKIP_KEY = /^cell:(.+):(\d+):([0-9a-z]{1,11})$/;
+
+/** Extracts the sheet name from a `Sheet "Name":` or `Sheet "Name" (A1:B2):` header line. */
+export function sheetNameOfHeader(headerLine: string): string | null {
+  return SHEET_HEADER_NAME.exec(headerLine)?.[1] ?? null;
+}
+
+/** A sheet's name as a cell reference writes it, `PL` or `'My Sheet'`, unquoted. */
+function unquotedSheetName(written: string): string {
+  return written.length >= 2 && written.startsWith("'") && written.endsWith("'")
+    ? written.slice(1, -1).replace(/''/g, "'")
+    : written;
+}
+
+/** Extracts the unquoted sheet name from a cell reference like `PL!B2` or `'My Sheet'!B2`. */
+export function sheetNameOfCellRef(cellRef: string | undefined): string | null {
+  if (!cellRef) return null;
+  const bang = cellRef.lastIndexOf("!");
+  if (bang <= 0) return null;
+  return unquotedSheetName(cellRef.slice(0, bang));
+}
 
 /** A text cell that clearly states a figure ("GBP 500,000", "USD 1 million", "14 days"), never a bare year heading. */
 export function isWorkbookTextFigure(shown: string): boolean {
@@ -328,6 +349,8 @@ export interface WorkbookItemBasis {
 export interface ResolvedWorkbookBasis {
   /** Basis for every eligible per-cell workbook sentence, keyed by `workbookItemKey(blockId, occurrence, text)`. */
   items: ReadonlyMap<string, WorkbookItemBasis>;
+  /** Each numbered row of the sheets as `sheets` gives them, by "Sheet!row" (#3986). */
+  sheetRows(): ReadonlyMap<string, string>;
   /** Item keys (`workbookItemKey`) whose skips stand under the file-alone single-pass resolver. */
   activeSkippedItems: ReadonlySet<string>;
   /** Exact `workbookSkipKey(...)` strings valid under the file-alone single-pass resolver. */
@@ -851,7 +874,18 @@ export function resolveWorkbookSheets(
   importedPages?: ReadonlySet<string>,
 ): Record<string, ResolvedWorkbookSheet> | undefined {
   if (!storedSheets) return undefined;
-  const prepared = prepareWorkbook(tables, storedSheets, importedPages);
+  return sheetsOf(
+    prepareWorkbook(tables, storedSheets, importedPages),
+    storedSheets,
+    importedPages,
+  );
+}
+
+function sheetsOf(
+  prepared: PreparedWorkbook,
+  storedSheets: Readonly<Record<string, string>>,
+  importedPages: ReadonlySet<string> | undefined,
+): Record<string, ResolvedWorkbookSheet> {
   const result: Record<string, ResolvedWorkbookSheet> = {};
 
   for (const [page, storedText] of Object.entries(storedSheets)) {
@@ -1037,6 +1071,98 @@ export function workbookFramingSheets(
   );
 }
 
+/**
+ * Each numbered row of a workbook's sheets as `sheets` gives it (#3986), by "Sheet!row" with the
+ * sheet's name as its header gives it: the rows an agent can name as what it read a figure by.
+ */
+function sheetRowsOf(sheets: Readonly<Record<string, ResolvedWorkbookSheet>>): Map<string, string> {
+  const rows = new Map<string, string>();
+  for (const { text } of Object.values(sheets)) {
+    let sheet: string | null = null;
+    for (const line of text.split("\n")) {
+      sheet = sheetNameOfHeader(line) ?? sheet;
+      const row = ROW_LINE.exec(line)?.[1];
+      if (sheet !== null && row !== undefined && !rows.has(`${sheet}!${row}`)) {
+        rows.set(`${sheet}!${row}`, line);
+      }
+    }
+  }
+  return rows;
+}
+
+const ROW_NAMED = /^\$?[A-Z]{0,3}\$?(\d+)(?::\$?[A-Z]{0,3}\$?(\d+))?$/i;
+
+/** "SHEET!row" for a row an agent named ("Sheet!5", "Sheet!A5", "Sheet!5:5", or 5 on `sheet`). */
+function rowNamed(named: unknown, sheet: string | null): string | null {
+  const text = typeof named === "number" ? String(named) : typeof named === "string" ? named : "";
+  const bang = text.lastIndexOf("!");
+  const onSheet = bang >= 0 ? unquotedSheetName(text.slice(0, bang).trim()) : sheet;
+  const row = ROW_NAMED.exec(text.slice(bang + 1).trim());
+  if (!onSheet || !row?.[1] || (row[2] !== undefined && Number(row[2]) !== Number(row[1]))) {
+    return null;
+  }
+  return `${onSheet.toUpperCase()}!${Number(row[1])}`;
+}
+
+/** The rows an agent named as what figures were read by: by figure, or by each figure's sheet. */
+export interface WorkbookRowsNamed {
+  rows?: readonly unknown[];
+  rowsBySheet?: Readonly<Record<string, readonly unknown[]>>;
+}
+
+/**
+ * Of the rows an agent named for the per-cell figure in `cellRef` (#3986), its own or else its
+ * sheet's, each `sheets` gives, once, by the name `sheetRows` keys it by; the figure's own row is
+ * always read already and is left out. `notGiven`: each named that `sheets` doesn't give, as named.
+ */
+export function workbookRowsNamed(
+  sheetRows: ReadonlyMap<string, string>,
+): (named: WorkbookRowsNamed, cellRef: string) => { rows: string[]; notGiven: string[] } {
+  const given = new Map([...sheetRows.keys()].map((row) => [row.toUpperCase(), row]));
+  return ({ rows: own, rowsBySheet }, cellRef) => {
+    const sheet = sheetNameOfCellRef(cellRef);
+    const named =
+      own ??
+      Object.entries(rowsBySheet ?? {}).find(
+        ([name]) => unquotedSheetName(name.trim()).toUpperCase() === sheet?.toUpperCase(),
+      )?.[1] ??
+      [];
+    const ownRow = rowNamed(cellRef, sheet);
+    const rows = new Set<string>();
+    const notGiven: string[] = [];
+    for (const each of named) {
+      const key = rowNamed(each, sheet);
+      const row = key === null ? undefined : given.get(key);
+      if (row === undefined) notGiven.push(String(each));
+      else if (key !== ownRow) rows.add(row);
+    }
+    return { rows: [...rows].sort(), notGiven };
+  };
+}
+
+/**
+ * A per-cell figure's record of what its result was read by (#3986): a digest of what the agent
+ * is given for it, its claim (its cell, figure, row label and column heading) and its row with
+ * the column headings, and of each row it named, as `sheets` gives it now (none once it is gone);
+ * then the rows' names, one a line. Marks keep it (`JudgedWith.rows`), so what goes into it stays
+ * as it is: "rows:v1".
+ */
+export function workbookReadBy(
+  item: Pick<WorkbookItemBasis, "claim" | "rowText">,
+  rows: readonly string[],
+  sheetRows: ReadonlyMap<string, string>,
+): string {
+  const read = rows.map((row) => [row, sheetRows.get(row) ?? null]);
+  const digest = workbookFingerprint(
+    `rows:v1\n${item.claim}`,
+    JSON.stringify([item.rowText, read]),
+  );
+  return [digest, ...rows].join("\n");
+}
+
+/** The rows a `workbookReadBy` record names. */
+export const workbookReadByRows = (record: string): string[] => record.split("\n").slice(1);
+
 function rowNeighboursFor(item: IndexedItem): string {
   const selfNumeric = isNumericCell(item.cell);
   const headerless = item.table.headings.every((heading) => heading.trim() === "");
@@ -1190,6 +1316,8 @@ interface ItemBasis {
  */
 export interface WorkbookBases {
   readonly items: readonly ItemBasis[];
+  /** Each numbered row of the sheets as `sheets` gives them, by "Sheet!row" (#3986). */
+  sheetRows(): ReadonlyMap<string, string>;
 }
 
 /**
@@ -1239,7 +1367,16 @@ export function workbookBases(
       }
     }
   }
-  return { items };
+  let sheetRows: Map<string, string> | undefined;
+  return {
+    items,
+    sheetRows: () => {
+      sheetRows ??= storedSheets
+        ? sheetRowsOf(sheetsOf(prepared, storedSheets, importedPages))
+        : new Map();
+      return sheetRows;
+    },
+  };
 }
 
 function resolveFileAlone(
@@ -1275,6 +1412,7 @@ function resolveFileAlone(
 
   return {
     items,
+    sheetRows: bases.sheetRows,
     activeSkippedItems,
     validSkipKeys,
     isSkipped: (blockId, occurrence, text) =>

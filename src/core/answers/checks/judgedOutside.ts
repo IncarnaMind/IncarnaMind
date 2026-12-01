@@ -33,10 +33,13 @@ import {
   resolveWorkbookSheets,
   unmarkedRowAboveChanged,
   type WorkbookBases,
+  type WorkbookRowsNamed,
   type WorkbookSheetFraming,
   type WorkbookTableInput,
   workbookBases,
   workbookItemKey,
+  workbookReadBy,
+  workbookRowsNamed,
 } from "../../../shared/workbookTable";
 import {
   ANSWER_BLOCK,
@@ -124,7 +127,8 @@ export type Worked =
       versions?: readonly CheckedVersion[];
     };
 
-export interface JudgedSentence {
+/** One result of a report, with the rows of `sheets` a workbook's figure was read by (#3986). */
+export interface JudgedSentence extends WorkbookRowsNamed {
   /** The sentence's number in the task. */
   n: number;
   verdict: JudgedVerdict;
@@ -383,6 +387,8 @@ export interface LandedCheck {
   unknown: number[];
   /** Each change given that wasn't kept, and why. */
   changesNotKept: { n: number; why: ChangeNotKept }[];
+  /** Rows the agent named as what a figure was read by that `sheets` doesn't give, as named (#3986). */
+  rowsNotGiven?: string[];
   /**
    * The results marked with an explanation in another language than the Note's, the first time in
    * this check a sentence's is, with the Note's language to report them again in (#3886).
@@ -1766,6 +1772,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const unknownSet = new Set<number>();
         const explainAgain: number[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
+        const rowsNotGiven = new Set<string>();
+        let rowsNamed: ReturnType<typeof workbookRowsNamed> | undefined;
+        const readByOf = (named: WorkbookRowsNamed, cellRef: string, by: ResolvedWorkbookBasis) => {
+          rowsNamed ??= workbookRowsNamed(by.sheetRows());
+          return rowsNamed(named, cellRef);
+        };
         const evidenceUnkept: EvidenceUnkeptResult[] = [];
         const reported = new Set<number>();
         const landedResult = new Set<number>();
@@ -1947,6 +1959,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 )
               : undefined;
           const workbookBasisHash = workbookItem?.basisHash;
+          const readBy =
+            workbookItem?.cellRef !== undefined && handoutEval && (each.rows || each.rowsBySheet)
+              ? readByOf(each, workbookItem.cellRef, handoutEval)
+              : undefined;
+          for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
           const mark: ClaimCheckAttributes = {
             id: randomUUID(),
             request,
@@ -1973,6 +1990,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   file:
                     workbookBasisHash ??
                     judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
+                  ...(workbookItem &&
+                    handoutEval &&
+                    readBy &&
+                    readBy.rows.length > 0 && {
+                      rows: workbookReadBy(workbookItem, readBy.rows, handoutEval.sheetRows()),
+                    }),
                 }
               : { framing: framing(sentence.element) },
           };
@@ -2219,6 +2242,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             changed,
             unknown,
             changesNotKept,
+            rowsNotGiven: [...rowsNotGiven],
             explainIn:
               language !== null && explainAgain.length > 0
                 ? { language, sentences: explainAgain }

@@ -7,6 +7,8 @@
 import {
   MAX_CROSS_SHEET_CLASS2_BYTES,
   selectCanonicalClass2Prefix,
+  sheetNameOfCellRef,
+  sheetNameOfHeader,
 } from "../../shared/workbookTable";
 import { estimateTokens } from "../answers/context";
 
@@ -19,7 +21,6 @@ export const SHEET_RESULT_MAX_BYTES = 32_000;
 const MAX_SINGLE_ENTRY_CHARS = 4_000;
 const utf8 = new TextEncoder();
 
-const SHEET_HEADER_NAME = /^Sheet "(.+)"(?: \([A-Z]+\d+:[A-Z]+\d+\))?:$/;
 const ROW_NUM_PREFIX = /^Row (\d+): /;
 
 /** Estimated tokens and UTF-8 bytes of a JSON-serialized Tool result. */
@@ -38,22 +39,7 @@ export function fitsSheetResultBound(
   return tokens <= maxTokens && bytes <= maxBytes;
 }
 
-/** Extracts the unquoted sheet name from a cell reference like `PL!B2` or `'My Sheet'!B2`. */
-export function sheetNameOfCellRef(cellRef: string | undefined): string | null {
-  if (!cellRef) return null;
-  const bang = cellRef.lastIndexOf("!");
-  if (bang <= 0) return null;
-  let name = cellRef.slice(0, bang);
-  if (name.startsWith("'") && name.endsWith("'") && name.length >= 2) {
-    name = name.slice(1, -1).replace(/''/g, "'");
-  }
-  return name;
-}
-
-/** Extracts the sheet name from a `Sheet "Name":` or `Sheet "Name" (A1:B2):` header line. */
-export function sheetNameOfHeader(headerLine: string): string | null {
-  return SHEET_HEADER_NAME.exec(headerLine)?.[1] ?? null;
-}
+export { sheetNameOfCellRef, sheetNameOfHeader };
 
 /** Default English continuation notice (used by standalone unit tests; `access.ts` uses i18n). */
 export const sheetContinuationNotice = (nextOffset: number): string =>

@@ -714,7 +714,11 @@ export interface AgentReportInput {
     otherwise?: string[];
     /** The change that makes the sentence state what its quotes say (#3715). */
     change?: ClaimChange;
+    /** The rows of `sheets` this workbook figure was read by, where they aren't its sheet's (#3986). */
+    rows?: string[];
   }[];
+  /** For a workbook, the rows of `sheets` its figures were read by, by each figure's sheet (#3986). */
+  rows?: Record<string, string[]>;
 }
 
 export interface AgentReported {
@@ -730,6 +734,8 @@ export interface AgentReported {
   unreported: number[];
   /** Sentences whose enclosing framing changed before this report, left unmarked to draw again (#3973). */
   changed?: number[];
+  /** Rows named as what figures were read by that `sheets` doesn't give, left out (#3986). */
+  rowsNotGiven?: string[];
   /** What to do about those, or with the next sentences; null when there is nothing. */
   next: string | null;
   /**
@@ -990,6 +996,9 @@ const READY_QUOTE_CHARS = 300;
 const EXPLANATION_CHARS = 1_000;
 /** The longest Location a result names: a heading's path, a page, a time. */
 const LOCATION_CHARS = 200;
+/** The most rows named that `sheets` doesn't give a report tells back, each as long as this at most. */
+const ROWS_NOT_GIVEN = 20;
+const ROW_NAME_CHARS = 100;
 
 const FOR_CHAT =
   "In external chat outside IncarnaMind, replace each found token with its document name and location if given. Keep the exact tokens in Notes, Note-conversation replies, and check drafts.";
@@ -8502,6 +8511,12 @@ export function createAgentAccess(
             }
             return confirmed.get(token) ?? null;
           };
+          const rowsBySheet: Record<string, readonly unknown[]> = {};
+          if (isRecord(input.rows)) {
+            for (const [sheet, rows] of Object.entries(input.rows)) {
+              if (Array.isArray(rows)) rowsBySheet[sheet] = rows;
+            }
+          }
           const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
               return [];
@@ -8545,6 +8560,8 @@ export function createAgentAccess(
                     : null,
                 otherwise,
                 change,
+                ...(Array.isArray(each.rows) && { rows: each.rows }),
+                ...(Object.keys(rowsBySheet).length > 0 && { rowsBySheet }),
               },
             ];
           });
@@ -8648,7 +8665,11 @@ export function createAgentAccess(
             explainIn,
             evidenceUnkept,
             left,
+            rowsNotGiven = [],
           } = landed.value;
+          const rowsTold = rowsNotGiven
+            .slice(0, ROWS_NOT_GIVEN)
+            .map((row) => clip(row, ROW_NAME_CHARS));
           const trackedAgain = recheckDone.get(mind.id);
           let moreAgainPending = false;
           if (trackedAgain) {
@@ -8813,6 +8834,7 @@ export function createAgentAccess(
               unconfirmed,
               unreported,
               ...(changed.length > 0 && { changed }),
+              ...(rowsTold.length > 0 && { rowsNotGiven: rowsTold }),
               next: fullNext,
             };
             if (resultFits(fullReport)) return fullReport;
@@ -8846,6 +8868,7 @@ export function createAgentAccess(
                 unconfirmed: unconfirmed.slice(0, uCount),
                 unreported: unreported.slice(0, rCount),
                 ...(cCount > 0 && { changed: changed.slice(0, cCount) }),
+                ...(rowsTold.length > 0 && { rowsNotGiven: rowsTold }),
                 next: nextText,
               };
             };

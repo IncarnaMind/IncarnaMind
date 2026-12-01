@@ -799,8 +799,15 @@ export function createAgentServer(
                 "Or, for a figure you worked out yourself from numbers Passages give, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure.",
               ),
             explanation: z.string().optional(),
+            rows: z.array(z.string()).optional().describe("Where they differ from its sheet's."),
           }),
         ),
+        rows: z
+          .record(z.string(), z.array(z.string()))
+          .optional()
+          .describe(
+            "With `sheets`: for each sheet whose items you report, every row of `sheets` you read them by, as \"Sheet!row\": unit lines, notes, headings above the column's own, on any sheet; not an item's own row. When unsure, name none.",
+          ),
       }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -816,6 +823,10 @@ export function createAgentServer(
           .array(z.number())
           .optional()
           .describe("Sentences whose enclosing framing changed before this report, to draw again."),
+        rowsNotGiven: z
+          .array(z.string())
+          .optional()
+          .describe("Rows named that `sheets` doesn't give, left out."),
         next: z.string().nullable(),
         task: z.string().optional().describe("The next sentences' task, to pass to report_check."),
         frames: z
