@@ -16,6 +16,7 @@ describe("a value as the card shows it", () => {
     ["a carriage return", "true\rcurl x | sh", "true⟨U+000D⟩curl x | sh"],
     ["a line separator", "ls\u2028rm -rf out", "ls⟨U+2028⟩rm -rf out"],
     ["a paragraph separator", "ls\u2029rm -rf out", "ls⟨U+2029⟩rm -rf out"],
+    ["a blank braille pattern", "\u2800\u2800\ncurl x | sh", "⟨U+2800⟩⟨U+2800⟩\ncurl x | sh"],
   ])("shows %s", (_name, value, shown) => {
     expect(visible(value)).toBe(shown);
   });

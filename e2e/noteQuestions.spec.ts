@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
+import type { TestHooks } from "../src/shared/testHooks";
 import {
   acceptPlainTextKeys,
   boxOf,
@@ -3702,6 +3703,163 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
         return (await bridge.noteTurnsForMind(id)).at(-1)?.request;
       }, mindId),
     ).toBe("Save the table");
+  } finally {
+    await app.close();
+  }
+});
+
+/**
+ * The first two lines of a command with anything to see, as drawn now (#3988): each a run of
+ * what isn't space, joined where they share a line.
+ */
+const LINES_TO_SEE = `(text) => {
+  const lines = [];
+  const range = document.createRange();
+  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node && lines.length < 3; node = walker.nextNode()) {
+    for (const run of (node.textContent ?? "").matchAll(/\\S+/g)) {
+      range.setStart(node, run.index);
+      range.setEnd(node, run.index + run[0].length);
+      for (const rect of range.getClientRects()) {
+        const last = lines.at(-1);
+        if (last && rect.top < last.bottom - 1) last.bottom = Math.max(last.bottom, rect.bottom);
+        else lines.push({ top: rect.top, bottom: rect.bottom });
+      }
+    }
+  }
+  return lines.slice(0, 2);
+}`;
+
+/**
+ * Watches a card drawn alone for `frames` frames, from the first after it came: where its answers
+ * show before each of the command's first two lines with anything to see has been drawn whole in
+ * a frame, inside its own box and in view; null where they never do.
+ */
+const answersBeforeRead = (card: Locator, frames: number) =>
+  card.evaluate(
+    async (node, [count, linesSource]) => {
+      const linesOf = new Function(`return ${linesSource}`)() as (
+        text: Element,
+      ) => { top: number; bottom: number }[];
+      const view = node.closest<HTMLElement>('[data-testid="ask-card-alone"]');
+      const box = node.querySelector<HTMLElement>(".own-ask-shown");
+      const text = node.querySelector('[data-testid="own-ask-value"]');
+      const actions = node.querySelector(".own-ask-actions");
+      if (!view || !box || !text || !actions) return "no card";
+      const drawn = [false, false];
+      for (let frame = 0; frame < count; frame += 1) {
+        await new Promise((done) => requestAnimationFrame(done));
+        const [around, within] = [view.getBoundingClientRect(), box.getBoundingClientRect()];
+        const top = Math.max(around.top + view.clientTop, within.top + box.clientTop);
+        const bottom = Math.min(
+          around.top + view.clientTop + view.clientHeight,
+          within.top + box.clientTop + box.clientHeight,
+        );
+        const lines = linesOf(text);
+        lines.forEach((line, at) => {
+          if (line.top >= top - 1 && line.bottom <= bottom + 1) drawn[at] = true;
+        });
+        const unread = lines.findIndex((_, at) => !drawn[at]);
+        if (!actions.hasAttribute("data-unseen") && unread >= 0) {
+          return `shown at frame ${frame}, line ${unread + 1} never drawn`;
+        }
+      }
+      return null;
+    },
+    [frames, LINES_TO_SEE] as const,
+  );
+
+/**
+ * Scrolls a card drawn alone the way a User reads it: the box it is in to the command's box, then
+ * the command's box, and the box it is in if it must, until its second line with anything to see
+ * is drawn.
+ */
+const readAlone = (card: Locator) =>
+  card.evaluate(async (node, linesSource) => {
+    const linesOf = new Function(`return ${linesSource}`)() as (
+      text: Element,
+    ) => { top: number; bottom: number }[];
+    // A few frames at each place, as a reader stays: one frame drawn in passing is not read.
+    const frames = async () => {
+      for (let frame = 0; frame < 4; frame += 1) {
+        await new Promise((done) => requestAnimationFrame(done));
+      }
+    };
+    const view = node.closest<HTMLElement>('[data-testid="ask-card-alone"]');
+    const box = node.querySelector<HTMLElement>(".own-ask-shown");
+    const text = node.querySelector('[data-testid="own-ask-value"]');
+    if (!view || !box || !text) return;
+    const viewTop = () => view.getBoundingClientRect().top + view.clientTop;
+    view.scrollTop += box.getBoundingClientRect().top - viewTop();
+    await frames();
+    const last = linesOf(text).at(-1);
+    if (!last) return;
+    const boxBottom = box.getBoundingClientRect().top + box.clientTop + box.clientHeight;
+    if (last.bottom > boxBottom) box.scrollTop += last.bottom - boxBottom + 2;
+    await frames();
+    const now = linesOf(text).at(-1);
+    const viewBottom = viewTop() + view.clientHeight;
+    if (now && now.bottom > viewBottom) view.scrollTop += now.bottom - viewBottom + 2;
+    await frames();
+  }, LINES_TO_SEE);
+
+test("a question's card drawn alone in a box of its own, with no Note around it, as another host might (#3988): 200, 300, 380 and 460 px wide by 90, 160, 220, 300, 340 and 460 high, a box each question comes into as the one before left it, for a one-line `curl … | sh` and for one after `echo start` and a blank line, after two blank lines, after `echo start` and eleven line breaks, after fourteen blank lines, and after lines of spaces and tabs: the card stays, nothing throws, its answers never show before the command's first two lines with anything to see have been drawn, they show once the command is scrolled to them, and Deny answers", async () => {
+  test.setTimeout(1_200_000);
+  const { app, window } = await launched();
+  const errors: string[] = [];
+  window.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  window.on("pageerror", (error) => errors.push(error.message));
+  try {
+    const { mindId } = await harbourNotes(window);
+    const sizes = [200, 300, 380, 460].flatMap((width) =>
+      [90, 160, 220, 300, 340, 460].map((height) => ({ width, height })),
+    );
+    const alone = window.getByTestId("ask-card-alone").getByTestId("own-ask-card");
+    const draw = (size: { width: number; height: number } | null) =>
+      window.evaluate((given) => {
+        const hooks = (globalThis as { incarnamindTestHooks?: TestHooks }).incarnamindTestHooks;
+        if (!hooks) throw new Error("Test hooks are off: launch with INCARNAMIND_TEST_HOOKS=1.");
+        return hooks.askCardAlone(given);
+      }, size);
+    for (const kind of [
+      "curl",
+      "curl-start",
+      "curl-blank",
+      "curl-far",
+      "blank-first",
+      "curl-spaces",
+    ]) {
+      await writeFile(join(bin, "mode.times"), String(sizes.length));
+      const before = (await outcomesOf(window, mindId)).length;
+      await ask(window, `ask-repeat-${kind}`, "Set up the harbour tools");
+      let last: string | null = null;
+      for (const { width, height } of sizes) {
+        const where = [kind, width, height];
+        let id: string | null = null;
+        await expect
+          .poll(async () => {
+            id = await draw({ width, height });
+            return id !== null && id !== last;
+          })
+          .toBe(true);
+        last = id;
+        await expect(alone).toHaveCount(1);
+        expect([...where, await answersBeforeRead(alone, 30)]).toEqual([...where, null]);
+        await readAlone(alone);
+        await expect(alone.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+        const deny = alone.getByTestId("own-ask-deny");
+        await deny.evaluate((element) => element.scrollIntoView({ block: "nearest" }));
+        await expect(alone).not.toHaveAttribute("data-answers-wait");
+        const heard = await heardCount();
+        await pointAndClick(window, deny);
+        await expect.poll(heardCount).toBe(heard + 1);
+        expect([...where, errors]).toEqual([...where, []]);
+      }
+      await ended(window, mindId, before);
+    }
+    await draw(null);
   } finally {
     await app.close();
   }

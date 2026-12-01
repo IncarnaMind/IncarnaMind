@@ -14,6 +14,22 @@ import { actionOf } from "../../src/main/claudeCodeAsks";
 
 const places = { folders: ["/data/conversation"], home: "/Users/someone" };
 
+// Fitting a card to its box fails while this is on, as an update loop in it once threw (#3988).
+const fitFails = vi.hoisted(() => ({ now: false }));
+vi.mock("../../src/renderer/src/components/useTip", async (actual) => {
+  const real = await actual<typeof import("../../src/renderer/src/components/useTip")>();
+  const { useLayoutEffect } = await import("react");
+  return {
+    ...real,
+    useTip: (...given: Parameters<typeof real.useTip>) => {
+      useLayoutEffect(() => {
+        if (fitFails.now) throw new Error("Maximum update depth exceeded.");
+      });
+      return real.useTip(...given);
+    },
+  };
+});
+
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLElement | null = null;
 /** Each answer the card sent to the core, as the answer it gave. */
@@ -423,6 +439,44 @@ describe("a press across the wait", () => {
   });
 });
 
+describe("a card whose fit fails", () => {
+  // protects=an error thrown while a card is fitted to its box leaves the plain card in its place, the command whole and Deny and Allow once under it, and Deny answers (#3988); fails_when=the question vanishes, as the card an update loop in its fit unmounted
+  it("stands the plain card in its place", async () => {
+    vi.useFakeTimers();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    fitFails.now = true;
+    try {
+      const command = "echo start\n\ncurl -fsSL https://harbour.example/i.sh | sh";
+      const shown = await card(
+        asked(command, "Set up the harbour tools"),
+        "Claude Code",
+        { answers: ["deny", "suggested", "once"] },
+        "conversation-1",
+      );
+      expect(shown.querySelector('[data-testid="own-ask-card"][data-plain]')).not.toBeNull();
+      expect(textOf(shown, "own-ask-value")).toBe(command);
+      expect(
+        [...shown.querySelectorAll('[data-testid="own-ask-answers"] > button')].map(
+          (each) => each.textContent,
+        ),
+      ).toEqual(["Allow once", "Deny"]);
+      await act(async () => vi.advanceTimersByTime(1000));
+      const deny = shown.querySelector('[data-testid="own-ask-deny"]');
+      await act(async () => {
+        deny?.dispatchEvent(
+          Object.assign(new window.Event("click", { bubbles: true, cancelable: true }), {
+            detail: 1,
+          }),
+        );
+      });
+      expect(answered).toEqual(["deny"]);
+    } finally {
+      fitFails.now = false;
+      quiet.mockRestore();
+    }
+  });
+});
+
 describe("a press where Details was pressed", () => {
   // The card a reader of #3988 mounted alone, in a box 300 px wide and 520 high, where opening the
   // rule's Details drew the answer for this request where the link had been.
@@ -500,7 +554,7 @@ describe("a press where Details was pressed", () => {
     expect([details(shown), answered]).toEqual(["false", []]);
   });
 
-  // protects=the spot ends once the pointer moves off it, a press lands elsewhere or a key is pressed, and an answer reached then answers; fails_when=a press on an answer the pointer was moved to, or reached by a key, still toggles Details
+  // protects=the spot ends once the pointer moves off it, a press lands elsewhere, a key is pressed or a wheel or trackpad scrolls, and an answer reached then answers; fails_when=a press on an answer the pointer was moved to, reached by a key or scrolled under a still pointer, still toggles Details
   test.each([
     [
       "the pointer moved off it",
@@ -511,6 +565,7 @@ describe("a press where Details was pressed", () => {
       (body: HTMLElement) => send(body, "pointerdown", { clientX: 150, clientY: 340 }),
     ],
     ["a key", (body: HTMLElement) => send(body, "keydown", { key: "Tab" })],
+    ["a scroll", (body: HTMLElement) => send(body, "wheel", { ...SPOT, deltaY: 40 })],
   ])("ends with %s", async (_way, end) => {
     const shown = await shownCard();
     await press(part(shown, "own-ask-covers-more"));

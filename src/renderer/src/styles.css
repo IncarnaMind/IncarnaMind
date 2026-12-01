@@ -4374,6 +4374,11 @@
     max-height: min(calc(12 * var(--text-small--line-height) + 12px), 33vh);
     overflow-x: hidden;
     overflow-y: auto;
+    /*
+     * Where a scrollbar takes room, the command keeps its width as its box starts or stops
+     * scrolling: else a run drawn whole, or in pieces, can each undo the other without end (#3988).
+     */
+    scrollbar-gutter: stable;
     overscroll-behavior: contain;
     font-size: var(--text-small);
     line-height: var(--text-small--line-height);
