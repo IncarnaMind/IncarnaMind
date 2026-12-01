@@ -1716,8 +1716,8 @@ export interface DirectCheck {
   givenAt: Map<string, number>;
   /**
    * The checks of this Note by this AI that came before it, the latest first, so a report of one
-   * heard late is still known as its own (#3948); past `DIRECT_CHECKS_BEFORE`, it is told its
-   * sentences aren't in the check.
+   * heard late is still known as its own (#3948); past `DIRECT_CHECKS_BEFORE`, its report is
+   * refused as a task IncarnaMind doesn't hold.
    */
   before: DirectCheck[];
 }
