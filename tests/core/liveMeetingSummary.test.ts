@@ -4,6 +4,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, test, vi } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import type { CoreAdapters } from "../../src/core/adapters";
+import { type StatIdentity, statIdentity } from "../../src/core/documents/files";
 import { readVtt, writeVtt } from "../../src/core/documents/formats/vtt";
 import { TranslatableError } from "../../src/core/errors";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
@@ -102,6 +103,71 @@ test("a ready draft is returned by Stop while the last confirmed decision is sti
     next.close();
   }
 });
+
+// protects=the original speech under a summary item, opened right after Stop or a restart, shows the lines it quotes (#1741); fails_when=it is looked up in the Transcript as the Library last read it, before the file Stop saved
+test.each(["Stop", "a restart"] as const)(
+  "an item's original speech waits for the saved Transcript to be read, right after %s (#1741)",
+  async (moment) => {
+    const held = { on: false, waiting: [] as (() => void)[] };
+    const stat: StatIdentity = async (path) => {
+      if (held.on && path.endsWith(".vtt")) {
+        await new Promise<void>((go) => held.waiting.push(go));
+      }
+      return statIdentity(path);
+    };
+    const release = () => {
+      held.on = false;
+      for (const go of held.waiting.splice(0)) go();
+    };
+    const run = vi.fn<NonNullable<CoreAdapters["summarizeWithMeetingAgent"]>>(async ({ prompt }) =>
+      prompt.includes(friday)
+        ? launchReply("Launch on Friday.", friday, 1)
+        : launchReply("Launch on Monday.", monday, null),
+    );
+    const { dir, core, adapters, meeting, push, summary } = await startLiveAgentMeeting(
+      run,
+      true,
+      [monday, friday],
+      "codex",
+      { linkedFolders: { stat } },
+    );
+    const quoted = async (asked: ReturnType<typeof core.getMeetingSummaryItemSources>) =>
+      (await asked)?.sources.map(({ text }) => text);
+    try {
+      push(2500);
+      await vi.waitFor(async () => expect((await summary())?.text).toBe("Launch on Monday."));
+      push(2000);
+      await until(core, meeting.id, (m) => m.lines >= 2);
+      // The summary has its last lines before the Library takes in the file Stop saved.
+      held.on = true;
+      await core.stopMeeting(meeting.id);
+      await vi.waitFor(async () =>
+        expect(await summary()).toMatchObject({ state: "ready", text: "Launch on Friday." }),
+      );
+      await vi.waitFor(() => expect(held.waiting).not.toHaveLength(0));
+      if (moment === "Stop") {
+        const asked = core.getMeetingSummaryItemSources(meeting.id, 1);
+        release();
+        expect(await quoted(asked)).toEqual([monday, friday]);
+        return;
+      }
+    } finally {
+      core.close();
+    }
+    // A quit while that reading waited: the next start takes the file in again.
+    held.waiting.splice(0);
+    const next = startCore(dir, adapters);
+    try {
+      await vi.waitFor(() => expect(held.waiting).not.toHaveLength(0));
+      const asked = next.getMeetingSummaryItemSources(meeting.id, 1);
+      release();
+      expect(await quoted(asked)).toEqual([monday, friday]);
+    } finally {
+      release();
+      next.close();
+    }
+  },
+);
 
 test("original speech keeps its time through a repeat and does not follow relocated words", async () => {
   const run = vi.fn(async ({ prompt }: { prompt: string }) =>

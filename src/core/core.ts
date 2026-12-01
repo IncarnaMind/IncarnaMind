@@ -261,7 +261,7 @@ import {
 } from "./documents";
 import { createEvidence, parseCheckedDocument, passageResult } from "./documents/evidence";
 import { pdfIsLocked, pdfOpensWith, pdfTablePages } from "./documents/extract";
-import { hashBytes, kindOf, statIdentity } from "./documents/files";
+import { hashBytes, isGone, kindOf, statIdentity } from "./documents/files";
 import { openWordPackage } from "./documents/formats/docxPackage";
 import { readPageSetup } from "./documents/formats/docxPages";
 import { extractPptx } from "./documents/formats/pptx";
@@ -7536,9 +7536,31 @@ export function createCore(adapters: CoreAdapters): Core {
     return doc;
   }
 
+  /**
+   * Resolves once a stopped Meeting's Transcript Document has read the file Stop saved. Its summary
+   * goes on from the saved lines before that reading (#1741), and its items' sources are looked up
+   * in the Document: an earlier version lacks the last lines they quote.
+   */
+  async function savedTranscriptRead(meetingId: string, documentId: string): Promise<void> {
+    const doc = meetingSummaryDocument(meetingId, documentId);
+    if (!doc || meetings.get(meetingId).transcript?.state !== "saved") return;
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(doc.path);
+    } catch (error) {
+      if (isGone(error)) return;
+      throw error;
+    }
+    if (hashBytes(bytes) !== documents.currentVersion(documentId)) {
+      await documents.checkNow(doc.path);
+    }
+    await processed(documentId);
+  }
+
   async function meetingItemSources(meetingId: string, itemId: number) {
     const documentId = meetings.transcriptOf(meetingId);
     if (!documentId) return null;
+    await savedTranscriptRead(meetingId, documentId);
     const line = meetings.summaryItemEvidence(meetingId, itemId)?.line;
     if (line) {
       const sources = await candidateReviews.transcriptActionSources(meetingId, documentId, line);
