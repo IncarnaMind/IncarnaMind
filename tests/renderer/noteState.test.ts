@@ -493,7 +493,12 @@ describe("Reading a note's state from its Yjs document (Home and Export)", () =>
       const doc = source(sentences);
       const { health: readHealth, state } = read(doc);
       expect(readHealth.uncheckable).toHaveLength(1);
-      expect(state).toMatchObject({ kind: "checked", tone: "neutral", cantCheck: 1, needsCheck: 0 });
+      expect(state).toMatchObject({
+        kind: "checked",
+        tone: "neutral",
+        cantCheck: 1,
+        needsCheck: 0,
+      });
       const when = formatDateTime(CHECKED_AT, language);
       const parts = noteStateParts(
         state ?? fail(),

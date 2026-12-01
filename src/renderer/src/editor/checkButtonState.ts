@@ -160,7 +160,14 @@ export function checkButtonOf(
   }
   if (state.kind === "checked" || state.kind === "not-yet-cited") {
     const words = t("health.state.checked.noTime");
-    return { ...base, kind: "checked", words, title: titled(words), tone: state.tone, mark: state.mark };
+    return {
+      ...base,
+      kind: "checked",
+      words,
+      title: titled(words),
+      tone: state.tone,
+      mark: state.mark,
+    };
   }
   const words = parts[0] ?? t("health.label");
   return {
@@ -254,6 +261,8 @@ export function verifyButtonOf(
   // What needs a look, what isn't checked and the ✓ are the Note's state, which Home's row reads
   // too, so the two can't say otherwise (#3986).
   const { state } = input;
+  const left = state ? notCheckedOf(state) : 0;
+  const notChecked = t("verify.notChecked", { count: format(left) });
   const lookCount = state?.look ?? 0;
   if (lookCount > 0) {
     const look = t(lookCount === 1 ? "verify.needLook.one" : "verify.needLook", {
@@ -265,14 +274,12 @@ export function verifyButtonOf(
       words: look,
       count: null,
       short: format(lookCount),
-      title: `${checked} · ${look}`,
+      title: [checked, look, ...(left > 0 ? [notChecked] : [])].join(" · "),
       tone: "warning",
       mark: "unsupported",
     };
   }
-  const left = state ? notCheckedOf(state) : 0;
   if (left > 0) {
-    const notChecked = t("verify.notChecked", { count: format(left) });
     return {
       ...base,
       kind: "said",

@@ -474,12 +474,7 @@ function VerifyBadge({
       justChecked,
       toCheck,
       marked,
-      state: noteStateOf(
-        health,
-        unread.length,
-        narrowUnread.length,
-        differsOf(verification),
-      ),
+      state: noteStateOf(health, unread.length, narrowUnread.length, differsOf(verification)),
     },
     t,
     language,
