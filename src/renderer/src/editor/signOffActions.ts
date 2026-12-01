@@ -32,6 +32,7 @@ import {
   signOffsOf,
   versionsOf,
 } from "../../../shared/signOffs";
+import { useFigureRows } from "../figureRows";
 import { translateNow } from "../i18n";
 import type { WordsInLine } from "../lineNames";
 import { useAppStore } from "../store";
@@ -39,7 +40,7 @@ import { type Undoable, useUndo } from "../undo";
 import { sentenceAround } from "./citationSentence";
 import { claimSpans } from "./claimChecks";
 import { asOneStep, offerEditorUndo, undoStackOf } from "./editorUndo";
-import { FigureRowsContext, SignOffsContext } from "./mindContext";
+import { FigureRowsContext, MindIdContext, SignOffsContext } from "./mindContext";
 import { mindEditor } from "./openEditors";
 
 /** Who a mark is by: Settings' name for them, and their person id. */
@@ -146,6 +147,8 @@ export function citationSignOff(
   personId: string | null,
 ): SignOffNow | null {
   if (typeof pos === "string") {
+    if (!records.some((record) => record.target.kind === "citation" && record.target.id === pos))
+      return null;
     const owner = partCitationOwner(doc, pos);
     return owner ? partSignOff(records, owner.sentence, owner.citation, versions, personId) : null;
   }
@@ -205,7 +208,7 @@ export function signOffCounts(
     else changed++;
   };
   const seen = new Set<string>();
-  if (records.some((record) => record.target.kind === "citation"))
+  if (records.some((record) => record.target.kind === "citation")) {
     doc.descendants((node, pos) => {
       if (node.type.name !== CITATION_NODE) return;
       const attributes = node.attrs as CitationAttributes;
@@ -215,24 +218,28 @@ export function signOffCounts(
       }
       count(citationSignOff(records, doc, pos, attributes, versions, personId));
     });
-  // Each part's Citation is read with the sentence it is of, here at hand: looking its owner up
-  // again for each one would read every check once per Citation (#3943).
-  for (const claim of claimSpans(doc))
-    for (const part of claim.check.parts ?? [])
-      for (const citation of partCitations(part)) {
-        if (!("id" in citation) || typeof citation.id !== "string" || seen.has(citation.id))
-          continue;
-        seen.add(citation.id);
-        count(partSignOff(records, claim.sentence.text, citation, versions, personId));
-      }
+    // Each part's Citation is read with the sentence it is of, here at hand: looking its owner up
+    // again for each one would read every check once per Citation (#3943).
+    for (const claim of claimSpans(doc))
+      for (const part of claim.check.parts ?? [])
+        for (const citation of partCitations(part)) {
+          if (!("id" in citation) || typeof citation.id !== "string" || seen.has(citation.id))
+            continue;
+          seen.add(citation.id);
+          count(partSignOff(records, claim.sentence.text, citation, versions, personId));
+        }
+  }
   for (const row of rows ?? []) count(row.signOff);
   return { checked, changed };
 }
 
 /** The Note's counts of the User's own checks, kept up to date as the text and the marks change. */
 export function useSignOffCounts(editor: Editor): { checked: number; changed: number } {
+  const mindId = useContext(MindIdContext);
   const records = useContext(SignOffsContext);
-  const rows = useContext(FigureRowsContext);
+  const contextRows = useContext(FigureRowsContext);
+  const storeRows = useFigureRows((state) => (mindId ? (state.byMind[mindId] ?? null) : null));
+  const rows = contextRows ?? storeRows;
   const personId = usePersonId();
   const versions = useDocumentVersions();
   return useEditorState({
