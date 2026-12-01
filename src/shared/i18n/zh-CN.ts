@@ -8404,6 +8404,8 @@ export const zhCN = {
   "agents.problem.read-only":
     "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
   "agents.problem.stopped": "用户已在 IncarnaMind 中停止这个请求，没有写入任何内容。",
+  "agents.problem.noLongerShared":
+    "这篇笔记已不再共享给此智能体，这个请求已停止，没有写入任何内容。",
   "agents.problem.changed": "智能体读取后，这篇笔记有了改动。重新读取，再提出修改。",
   "agents.problem.waiting": "{paragraph} 已有修订待处理。先在 IncarnaMind 中接受或拒绝。",
   "agents.problem.busy": "IncarnaMind 正在写入 {paragraph}。写完后再试。",

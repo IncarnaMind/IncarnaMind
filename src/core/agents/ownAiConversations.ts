@@ -2126,6 +2126,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           // Applied in the Note while a request works on it: never between one's end and the next.
           asked: (change) => of.applied.push(change),
           stopped: () => signal.aborted || over,
+          unshared: () => lost === "access",
           applies: () => !windowless.has(of.turnId),
           called: (call) => heardCall(of, call),
           ended: () => {

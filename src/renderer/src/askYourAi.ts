@@ -24,6 +24,13 @@ const NO_CLIENTS: readonly string[] = [];
 const keyOf = (mindId: string | null, documentId?: string) =>
   documentId ? `${mindId}/${documentId}` : (mindId ?? "");
 
+/**
+ * What was held when a read finds the same: a Note's every mark and line shows the agents and the
+ * requests, and a new list each time they are read again drew them all again (#3943).
+ */
+const sameAsHeld = <T>(held: T, read: T): T =>
+  JSON.stringify(held) === JSON.stringify(read) ? held : read;
+
 const useAskable = create<{
   byMind: Readonly<Record<string, readonly AgentPairing[]>>;
   /** The User's own command-line AIs that can run here in the background, as last read. */
@@ -71,10 +78,14 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
       Promise.all([core.listAgentsToAsk(mindId, documentId), core.ownAiRunsHere()]).then(
         ([agents, runsHere]) => {
           if (!current) return;
-          useAskable.setState(({ byMind }) => ({
-            byMind: { ...byMind, [keyOf(mindId, documentId)]: agents },
-            runsHere,
-          }));
+          useAskable.setState((held) => {
+            const key = keyOf(mindId, documentId);
+            const kept = sameAsHeld(held.byMind[key] ?? NONE, agents);
+            return {
+              byMind: kept === held.byMind[key] ? held.byMind : { ...held.byMind, [key]: kept },
+              runsHere: sameAsHeld(held.runsHere, runsHere),
+            };
+          });
         },
         useAppStore.getState().reportError,
       );
@@ -118,7 +129,10 @@ export function useReadAgentRequests(mindId: string): void {
     let current = true;
     core.listAgentRequests(mindId).then((list) => {
       if (!current) return;
-      useRequests.setState(({ byMind }) => ({ byMind: { ...byMind, [mindId]: list } }));
+      useRequests.setState(({ byMind }) => {
+        const kept = sameAsHeld(byMind[mindId] ?? NO_REQUESTS, list);
+        return { byMind: kept === byMind[mindId] ? byMind : { ...byMind, [mindId]: kept } };
+      });
     }, useAppStore.getState().reportError);
     const stop = core.on("agents.request", (request) => {
       if (request.mindId === mindId) keepRequest({ ...request, mindId });
