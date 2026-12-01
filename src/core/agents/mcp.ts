@@ -166,22 +166,24 @@ const checkCounts = z.object({
   ownViews: z.number(),
 });
 
+const claimResult = z.enum([
+  "supported",
+  "citation-not-found",
+  "unsupported",
+  "contradicted",
+  "not-found",
+  "not-checked",
+  "needs-recheck",
+  "changed",
+]);
+
 const checkedNote = checkCounts.extend({
   models: z.array(z.string()),
   claims: z.array(
     z.object({
       sentence: z.string(),
       group: z.enum(["needLook", "notChecked", "canBeCited"]).describe("The count it is in."),
-      result: z.enum([
-        "supported",
-        "citation-not-found",
-        "unsupported",
-        "contradicted",
-        "not-found",
-        "not-checked",
-        "needs-recheck",
-        "changed",
-      ]),
+      result: claimResult,
       reason: z
         .string()
         .nullable()
@@ -936,6 +938,13 @@ export function createAgentServer(
         counts: checkCounts
           .optional()
           .describe("When this report ends the check, the Note's results as its page counts them."),
+        toLook: z
+          .array(z.object({ n: z.number(), words: z.string(), result: claimResult }))
+          .optional()
+          .describe(
+            "With counts, the sentences that need a look, in Note order: n is the place among its checked sentences, words their start.",
+          ),
+        toLookMore: z.number().optional().describe("How many more need a look than toLook lists."),
       }),
       // It marks the Note's sentences and changes none of its words; nothing goes to a model.
       annotations: {

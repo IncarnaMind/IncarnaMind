@@ -34,6 +34,8 @@ interface Page extends Given {
   more?: string;
   documentId?: string;
   counts?: Record<string, number>;
+  toLook?: { n: number; words: string; result: string }[];
+  toLookMore?: number;
   notRead?: string;
 }
 
@@ -92,6 +94,7 @@ const report = (agent: Agent, mindId: string, given: Page) =>
   page(agent, "report_check", { mindId, task: given.task, results: notFound(given) });
 
 const EARLIER = "Earlier in this check";
+const STANDS = translate("en", "agents.check.countedStands");
 
 /**
  * What one check gave out, under which tasks, the last given last, and which of its sentences a
@@ -674,8 +677,8 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
     }
   }, 120_000);
 
-  // protects=the report that ends a check asked for in chat gives the Note's results as its page counts them, all its pages together, and says to tell the User those numbers; fails_when=the last result has no counts, counts only its own page, or a report mid-check carries counts
-  it("gives the whole check's counts in the result of the report that ends it", async () => {
+  // protects=the report that ends a check asked for in chat gives the Note's results as its page counts them, all its pages together, says to tell the User those numbers, that every result of its earlier pages stands as much as its last, and names the first 20 sentences that need a look across the whole Note and how many more; fails_when=the last result has no counts, counts only its own page, lists only its own page's sentences, leaves out that the earlier pages' results stand, or a report mid-check carries counts
+  it("gives the whole check's counts, and what needs a look, in the result of the report that ends it", async () => {
     const { core, agent, mindId } = await library(PIERS);
     try {
       const first = await page(agent, "check_mind_yourself", { mindId });
@@ -703,6 +706,47 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         ownViews: PIERS.length - firstCount,
       });
       expect(next.next).toContain("Tell the User these numbers, not a count of your own.");
+      expect(next.next).toContain(STANDS);
+      // The first page's sentences were reported not found: the last page's, own views, need none.
+      expect(firstCount).toBeGreaterThan(20);
+      expect(next.toLook?.map(({ n, result }) => [n, result])).toEqual(
+        Array.from({ length: 20 }, (_, at) => [at + 1, "not-found"]),
+      );
+      for (const { n, words } of next.toLook ?? []) {
+        expect(words.endsWith("…")).toBe(true);
+        expect(words.length).toBeLessThan(60);
+        expect(PIERS[n - 1]?.startsWith(words.slice(0, -1))).toBe(true);
+      }
+      expect(next.toLookMore).toBe(firstCount - 20);
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=a check of one page ends with the sentences that need a look, whole when short, and no word of earlier pages; fails_when=the list is missing, cuts a short sentence, counts more than it lists, or the result speaks of earlier pages it never gave
+  it("names what needs a look when a check of one page ends, and no earlier pages", async () => {
+    const quays = ["Quay 1 opened in 1901.", "Quay 2 opened in 1902.", "Quay 3 opened in 1903."];
+    const { core, agent, mindId } = await library(quays);
+    try {
+      const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+      const done = (
+        await page(agent, "report_check", {
+          mindId,
+          task: first.task,
+          results: (first.sentences ?? []).map(({ n, text }) => ({
+            n,
+            verdict: text === quays[1] ? "own view" : "not found",
+          })),
+        })
+      ).given;
+      expect(done.counts).toMatchObject({ needLook: 2, ownViews: 1 });
+      expect(done.toLook).toEqual([
+        { n: 1, words: quays[0], result: "not-found" },
+        { n: 3, words: quays[2], result: "not-found" },
+      ]);
+      expect(done.toLookMore).toBeUndefined();
+      expect(done.next).not.toContain(STANDS);
     } finally {
       await agent.close();
       await core.close();

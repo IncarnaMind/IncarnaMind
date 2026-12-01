@@ -8502,6 +8502,8 @@ export const zhCN = {
   "agents.check.sheetsDone": "工作簿的所有部分都已给出，请判断各句并调用 report_check。",
   "agents.check.counted":
     "这次核对已完成：counts 是笔记页面现在统计的结果。请把这些数字告诉用户，不要自己另行计数。",
+  "agents.check.countedStands":
+    "这次核对的每个结果都有效，之前各页的与最后一页的一样：每个结果都是基于 IncarnaMind 给出的句子判断的，即使这些句子可能已不在你的上下文中。请就整篇笔记回复用户。",
   "agents.check.countedUnseen.one":
     "这次核对已完成：counts 是你能看到的笔记结果。其中 1 个句子由用户用你无法读取的文档核对过：counts 把它计为未核对，但用户的页面会显示它的结果。请把这些数字告诉用户，并说明页面上会显示这一句的结果，不要自己另行计数。",
   "agents.check.countedUnseen.other":

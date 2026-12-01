@@ -88,7 +88,7 @@ import type { NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
-import { estimateTokens, tokensOfParts } from "../answers/context";
+import { estimateTokens, tokenParts, tokensOfParts } from "../answers/context";
 import { saidBetween, withCueMarks } from "../answers/cueMarks";
 import { repeatedLength, withoutOverlap } from "../answers/documentText";
 import {
@@ -878,6 +878,26 @@ export interface AgentReported {
   more?: string;
   /** When a check that answers the User ends, its Note's results as the page counts them. */
   counts?: AgentCheckCounts;
+  /** With `counts`, the first `LOOK_LISTED` sentences the page says need a look, in Note order (#3948). */
+  toLook?: AgentLookSentence[];
+  /** How many more need a look than `toLook` lists. */
+  toLookMore?: number;
+}
+
+/** A sentence a Note's page says needs a look, named for the reply to the User (#3948). */
+export interface AgentLookSentence {
+  /** Its place among the Note's checked sentences, in Note order, from 1. */
+  n: number;
+  /** Its first words. */
+  words: string;
+  result: AgentCheckedClaim["result"];
+}
+
+/** What the report that ends a check asked for in chat gives for the reply to the User. */
+interface CheckEnd {
+  counts: AgentCheckCounts;
+  toLook: AgentLookSentence[];
+  toLookMore?: number;
 }
 
 /** Sentences drawn from a shared check, with the workbook sheets this connection is still to be given (#3974). */
@@ -1141,6 +1161,31 @@ export const MAX_CHECKS_AN_HOUR = 20;
 const MAX_REPORTED_SENTENCES = 2000;
 
 /** The call for the next sentences, which in a check of every sentence again must say so. */
+/**
+ * How many sentences that need a look the report that ends a check names: a model that lost its
+ * context named only its last page's to the User (#3948).
+ */
+const LOOK_LISTED = 20;
+/** About how many tokens of a sentence's first words name it there. */
+const LOOK_WORDS_TOKENS = 10;
+
+const firstWords = (text: string): string => {
+  let wide = 0;
+  let other = 0;
+  let end = 0;
+  for (const char of text) {
+    const part = tokenParts(char);
+    if (tokensOfParts(wide + part.wide, other + part.other) > LOOK_WORDS_TOKENS) break;
+    wide += part.wide;
+    other += part.other;
+    end += char.length;
+  }
+  if (end >= text.length) return text;
+  const start = text.slice(0, end);
+  const space = start.lastIndexOf(" ");
+  return `${(space > 0 ? start.slice(0, space) : start).trimEnd()}…`;
+};
+
 const callFor = (again: boolean) =>
   again ? "check_mind_yourself (again: true)" : "check_mind_yourself";
 /**
@@ -7137,6 +7182,20 @@ export function createAgentAccess(
     return { record, granted, inScope, libVersion };
   };
 
+  /** The counts and the sentences that need a look, for the reply to the User when a check ends. */
+  const checkEnd = (record: AgentCheckRecord): CheckEnd => {
+    const look = record.sentences.flatMap((item, at) =>
+      toldRow(item) === "look"
+        ? [{ n: at + 1, words: firstWords(item.text), result: CLAIM_RESULTS[item.result] }]
+        : [],
+    );
+    return {
+      counts: countedNote(record),
+      toLook: look.slice(0, LOOK_LISTED),
+      ...(look.length > LOOK_LISTED && { toLookMore: look.length - LOOK_LISTED }),
+    };
+  };
+
   /** How many of a Note's sentences its page counts in each result, as this agent may be told. */
   const countedNote = (record: AgentCheckRecord): AgentCheckCounts => {
     const counted = (row: CheckRow) =>
@@ -10875,7 +10934,7 @@ export function createAgentAccess(
             lastDirectTaskByMind.delete(mind.id);
           }
           const title = mindName(mind);
-          const reportOf = (said: readonly string[], counts?: AgentCheckCounts): AgentReported => {
+          const reportOf = (said: readonly string[], end?: CheckEnd): AgentReported => {
             const fullNext = said.length > 0 ? said.join("\n") : null;
             const fullReport: AgentReported = {
               mindId: mind.id,
@@ -10885,7 +10944,7 @@ export function createAgentAccess(
               unreported,
               ...(changed.length > 0 && { changed }),
               next: fullNext,
-              ...(counts && { counts }),
+              ...end,
             };
             if (resultFits(fullReport)) return fullReport;
             const buildReported = (
@@ -10919,7 +10978,7 @@ export function createAgentAccess(
                 unreported: unreported.slice(0, rCount),
                 ...(cCount > 0 && { changed: changed.slice(0, cCount) }),
                 next: nextText,
-                ...(counts && { counts }),
+                ...end,
               };
             };
             const nextMax = fullNext?.length ?? 0;
@@ -11054,7 +11113,13 @@ export function createAgentAccess(
             checkEnds && task !== NOTHING_LEFT_TASK && grant?.kind !== "check"
               ? (await reachedRecord(mind.id)).record
               : undefined;
-          const counts = record && countedNote(record);
+          const end = record && checkEnd(record);
+          // A model that lost its context told the User its earlier pages' results were in doubt, from
+          // the last result alone, which its reply is written after (#3948).
+          const pagesGiven = [...(check?.tasks.values() ?? [])].filter(
+            (numbers) => numbers.size > 0,
+          ).length;
+          const standsLine = pagesGiven > 1 ? [t("agents.check.countedStands")] : [];
           // What the User checked against Documents this AI can't read counts as not checked here,
           // though their page shows its result (#3465): the line says so, so no count is contradicted.
           const unseen = record ? record.sentences.filter(beyondReach).length : 0;
@@ -11081,8 +11146,8 @@ export function createAgentAccess(
           const marksTooLong =
             page?.kind === "waits" || page?.kind === "none" ? page.tooLongNotice : undefined;
           const after = marksTooLong !== undefined ? [...lines, marksTooLong] : lines;
-          const result = counts
-            ? reportOf([...after, countedLine], counts)
+          const result = end
+            ? reportOf([...after, countedLine, ...standsLine], end)
             : next && share
               ? packDrawn(mind.id, pairing.id, next, share.left, withDraw)
               : shown

@@ -35,7 +35,8 @@
         "notChecked": 1,
         "canBeCited": 1,
         "ownViews": 0
-      }
+      },
+      "toLook": []
     }
   },
   {
@@ -241,7 +242,8 @@
         "notChecked": 1,
         "canBeCited": 1,
         "ownViews": 0
-      }
+      },
+      "toLook": []
     }
   },
   {
@@ -447,7 +449,8 @@
         "notChecked": 1,
         "canBeCited": 1,
         "ownViews": 0
-      }
+      },
+      "toLook": []
     }
   },
   {

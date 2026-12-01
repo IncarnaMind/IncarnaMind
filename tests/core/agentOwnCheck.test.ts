@@ -54,6 +54,8 @@ import type { ModelCall } from "../helpers/models";
 import { xlsxPackage } from "../helpers/office";
 
 const COUNTED = translate("en", "agents.check.counted");
+/** The done line of a check that gave its sentences under more than one task. */
+const COUNTED_PAGES = `${COUNTED}\n${translate("en", "agents.check.countedStands")}`;
 const TIDES = [
   "# Tides",
   "",
@@ -1128,6 +1130,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       unreported: [],
       next: COUNTED,
       counts: { supported: 0, needLook: 0, notChecked: 2, canBeCited: 0, ownViews: 0 },
+      toLook: [],
     });
 
     // Settled for both check_mind_yourself and read_mind; never becomes Supported or keeps change.
@@ -2094,7 +2097,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ]),
       );
-      expect(done).toMatchObject({ marked: 1, unreported: [], next: COUNTED });
+      expect(done).toMatchObject({ marked: 1, unreported: [], next: COUNTED_PAGES });
     });
 
     it("A2:A3 vertical label merge works for fresh per-cell checks and lands changes on each anchor cleanly", async () => {
@@ -3092,7 +3095,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       }
       expect(totalSentences).toBe(301);
       expect(totalMarked).toBe(250);
-      expect(lastReport).toMatchObject({ unreported: [], next: COUNTED });
+      expect(lastReport).toMatchObject({ unreported: [], next: COUNTED_PAGES });
       // Target < 1000 ms total across bounded batches (down from 49,500 ms O(N²) regression).
       expect(taskMs).toBeLessThan(1_000);
       expect(landMs).toBeLessThan(1_000);
@@ -3888,7 +3891,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           { n: b45.n, verdict: "nothing to check" },
         ]),
       );
-      expect(r3).toMatchObject({ marked: 0, unreported: [], next: COUNTED });
+      expect(r3).toMatchObject({ marked: 0, unreported: [], next: COUNTED_PAGES });
       expect(
         (await shownClaimsOf(mindId, client)).map((c) => [c.sentence.text, c.shown.state]),
       ).toEqual([["100", "supported"]]);

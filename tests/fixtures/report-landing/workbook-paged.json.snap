@@ -5172,14 +5172,21 @@
       "marked": 0,
       "unconfirmed": [],
       "unreported": [],
-      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.\nEvery result of this check stands, its earlier pages’ as much as its last: each was judged on sentences IncarnaMind gave, though they may no longer be in your context. Answer for the whole note.",
       "counts": {
         "supported": 0,
         "needLook": 1,
         "notChecked": 0,
         "canBeCited": 1,
         "ownViews": 0
-      }
+      },
+      "toLook": [
+        {
+          "n": 2,
+          "words": "12000",
+          "result": "not-found"
+        }
+      ]
     }
   },
   {

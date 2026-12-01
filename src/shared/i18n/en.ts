@@ -9093,6 +9093,8 @@ export const en = {
     "All workbook sheet parts have been given; judge the sentences and call report_check.",
   "agents.check.counted":
     "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+  "agents.check.countedStands":
+    "Every result of this check stands, its earlier pages’ as much as its last: each was judged on sentences IncarnaMind gave, though they may no longer be in your context. Answer for the whole note.",
   "agents.check.countedUnseen.one":
     "This check is done: counts gives the note’s results as you may see them. The User checked 1 of its sentences against Documents you can’t read: counts has it as not checked, though the User’s page shows its result. Tell the User these numbers, and that their page shows that one’s result, not a count of your own.",
   "agents.check.countedUnseen.other":

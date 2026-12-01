@@ -50,6 +50,8 @@ function refusal(result: unknown): string {
 
 /** A PNG of one pixel: a file is told by its bytes, whatever its name says. */
 const COUNTED = translate("en", "agents.check.counted");
+/** The done line of a check that gave its sentences under more than one task. */
+const COUNTED_PAGES = `${COUNTED}\n${translate("en", "agents.check.countedStands")}`;
 const PNG = Uint8Array.from(
   Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -1013,7 +1015,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     ]);
     expect(
       await report(again.task, [{ n: 1, verdict: "supported", cites: [pears] }]),
-    ).toMatchObject({ marked: 1, unconfirmed: [], next: COUNTED });
+    ).toMatchObject({ marked: 1, unconfirmed: [], next: COUNTED_PAGES });
     expect(await pageRows(core, made.mindId)).not.toHaveProperty("toCheck");
 
     // A later chat asking whether it's right learns it is checked, with what the Note's page shows.
