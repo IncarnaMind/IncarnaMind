@@ -8353,6 +8353,15 @@ export const zhCN = {
     "这些文档在前面的部分读取之后、本部分之前有了改动：{names}。用 read_passages 并把 documentIds 设为 rereadIds，从第 1 部分起重新读取它们。",
   "agents.read.planGone":
     "这些文档的第 {part} 部分没有可用的 plan：未提供，或已不再保留。请不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+  "agents.read.handles.with":
+    "这个 plan 是带 cited 建立的，所以各部分都带 [cite:…] 标识。如不需要，请以 cited: false、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+  "agents.read.handles.without":
+    "这个 plan 是不带 cited 建立的，所以各部分不带 [cite:…] 标识。如需引用，请以 cited: true、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+  "agents.read.gone": "本部分不含 {names}：统计各部分之后已被删除、移走或不再共享。",
+  "agents.read.goneAsked":
+    "统计这些部分之后已被删除或不再共享：{names}。请用不含它们的 documentIds、不带 plan 重新读取第 1 部分。",
+  "agents.read.passageUnknown":
+    "该文档中没有段落“{passageId}”。去掉 passageId 即可从头读取该文档，或使用 search 或 read_passages 返回的 passageId。",
   "agents.read.partsOrOne":
     "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
   "agents.read.unread": "未读取：“{document}”（{why}）。",
@@ -8439,6 +8448,14 @@ export const zhCN = {
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
   "agents.check.framingChanged":
     "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留。请重新调用 check_mind_yourself 核对。",
+  "agents.check.rowsNotRead":
+    "无法读取 rows 中的：{rows}。请按 sheets 中的行名写出数字所在的行，例如“{example}”，不要写标签；无法读取的行对每个数字都生效。",
+  "agents.check.rowsNotListed":
+    "无法读取 rows 中的：{rows}。sheets 上方那行没有把它们列为无数字的行。只回答那行列出的行，并使用那行给出的行名。",
+  "agents.check.rowsNotAnswered":
+    "无法读取 rows 中的：{rows}。每一行只给一个答案：“all”或它适用的数字列表；在此之前，这些行对每个数字都生效。",
+  "agents.check.rowsNotMap":
+    "无法读取 rows：请发送一个对象，为 sheets 上方那行列出的每一行写“all”或它适用的数字。在此之前，这些行对每个数字都生效。",
   "agents.check.framingChanged.one":
     "第 {sentences} 句上方的上下文在交回前已变动，这条结果未保留。请重新调用 check_mind_yourself 核对。",
   "agents.check.framingChanged.shared":
@@ -8668,6 +8685,8 @@ export const zhCN = {
     "未添加：该句引用标识无效或已过期，请带 cited: true 重新读取该段落。",
   "agents.propose.citationHandleOutOfReach":
     "未添加：该段落已不再共享或已变更，请带 cited: true 重新读取文档。",
+  "agents.propose.citationHandleChanged":
+    "未添加：读取之后该文档有了改动，这句话已不在原来的位置。请带 cited: true 重新读取。",
   "agents.propose.citationMalformed":
     "未添加：引用标记格式有误。请使用 cited: true 返回的句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的引用标识。",
   "agents.propose.citationTooManyFiles":
@@ -9482,6 +9501,8 @@ export const zhCN = {
   "noteAsk.problem.unreadable": "{agent} 未完成就停止了。",
   "noteAsk.problem.service": "{agent} 未完成就停止了。",
   "noteAsk.problem.too-much": "{agent} 写出的内容超过了 IncarnaMind 为一次请求保留的上限，已停止。",
+  "noteAsk.problem.too-long":
+    "{agent} 已停止：文档超出了这个 AI 模型一次能读取的量。减少要问的文档，或换一个能读取更多内容的模型。",
   "noteAsk.kept": "{why}在此之前完成的内容都已保留。",
   "noteAsk.problem.read-only": "{agent} 只能读取。允许它提出修改吗？",
   "error.agent.meetingUnavailable": "这场会议的转写稿暂时无法读取。",

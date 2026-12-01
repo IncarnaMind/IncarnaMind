@@ -20,7 +20,12 @@ import {
   createPassageCiteRegistry,
   MAX_ENTRIES_PER_PAIRING,
 } from "../../src/core/agents/passageCites";
-import { DEFAULT_RESULT_BOUND, resultSize } from "../../src/core/agents/resultBound";
+import {
+  DEFAULT_RESULT_BOUND,
+  partBoundFor,
+  type ResultBound,
+  resultSize,
+} from "../../src/core/agents/resultBound";
 import type { CitationSource } from "../../src/core/documents/index";
 import { buildPassages } from "../../src/core/documents/passages";
 import type { WindowedPassage } from "../../src/core/documents/search";
@@ -38,8 +43,35 @@ const PLANS_KEPT = 16;
 /** More plans than one connection keeps, so the one being read is pushed out. */
 const PUSHING_PLANS = PLANS_KEPT + 1;
 
-/** Plain lines; dialogue whose sentences end in a quote mark or a bracket; lines longer than a part. */
-type Style = "plain" | "quoted" | "long";
+/**
+ * Plain lines; dialogue whose sentences end in a quote mark or a bracket; lines longer than a part;
+ * minutes, each motion followed by the same short sentences as every other.
+ */
+type Style = "plain" | "quoted" | "long" | "repeated";
+
+/** The words a Library's lines are in: English, Chinese, or the two line by line. */
+type Script = "english" | "chinese" | "mixed";
+
+/**
+ * The bound parts are read in, the words, how many times longer than at the default bound a
+ * Document's lines run, and the most Documents a Folder starts with.
+ */
+interface Setting {
+  bound: ResultBound;
+  script: Script;
+  scale: number;
+  most: number;
+}
+
+const DEFAULT_SETTING: Setting = {
+  bound: DEFAULT_RESULT_BOUND,
+  script: "english",
+  scale: 1,
+  most: 12,
+};
+
+/** How many runs in each script at the bound of the Claude Code a Note's conversation starts. */
+const STARTED_RUNS = Number(process.env.STARTED_PARTS_RUNS ?? 40);
 
 interface Held {
   id: string;
@@ -61,32 +93,44 @@ interface Held {
  * one in the Passages the Library builds, each repeating up to 200 of its 500 tokens of the one
  * before, inside a line split into words too; a Transcript in lines said once each.
  */
-function library(seed: number) {
+function library(seed: number, setting: Setting) {
   const rand = random(seed);
   const between = (low: number, high: number) => low + Math.floor(rand.next() * (high - low + 1));
   const held = new Map<string, Held>();
   let made = 0;
-  const lineOf = (tag: string, at: number, style: Style) =>
+  const english = (tag: string, at: number, style: Style) =>
     style === "long"
       ? `${tag} line ${at}: ${`the harbour office counted ${at * 7} sailings at berth ${at % 9} and the duty manager noted each one `.repeat(60)}end.`
       : style === "quoted"
         ? `${tag} Q-${String(at).padStart(4, "0")} "Ok." "No." "Yes." (Sure.)(Fine.)"Right.""Go." "Stop."`
-        : `${tag} line ${at}: the harbour office counted ${at * 7 + 3} sailings at berth ${at % 9}.`;
+        : style === "repeated"
+          ? `${tag} motion ${at} on berth ${at % 9} was put to the vote. Carried. Yes. No change.`
+          : `${tag} line ${at}: the harbour office counted ${at * 7 + 3} sailings at berth ${at % 9}.`;
+  const chinese = (tag: string, at: number, style: Style) =>
+    style === "long"
+      ? `${tag} 第${at}行：${`港务办公室在${at % 9}号泊位统计了${at * 7}次航行，值班经理逐一记下，`.repeat(60)}完。`
+      : style === "quoted"
+        ? `${tag} 问-${String(at).padStart(4, "0")} “好。”“不。”“是。”（当然。）（好的。）“对。”“走。” “停。”`
+        : style === "repeated"
+          ? `${tag} 第${at}项动议在${at % 9}号泊位付诸表决。通过。是。不变。`
+          : `${tag} 第${at}行：港务办公室在${at % 9}号泊位统计了${at * 7 + 3}次航行。`;
+  const lineOf = (tag: string, at: number, style: Style) =>
+    setting.script === "chinese" || (setting.script === "mixed" && at % 2 === 1)
+      ? chinese(tag, at, style)
+      : english(tag, at, style);
   const add = (excluded: boolean) => {
     made += 1;
     const id = `d${made}`;
     const kind = rand.next() < 0.2 ? "transcript" : "markdown";
+    const roll = kind === "markdown" && rand.next() < 0.08 ? null : rand.next();
     const style: Style =
-      kind === "markdown" && rand.next() < 0.08 ? "long" : rand.next() < 0.3 ? "quoted" : "plain";
+      roll === null ? "long" : roll < 0.3 ? "quoted" : roll < 0.45 ? "repeated" : "plain";
     const size = rand.next();
     const count =
       style === "long"
         ? between(2, 24)
-        : size < 0.5
-          ? between(5, 40)
-          : size < 0.85
-            ? between(40, 300)
-            : between(300, 1_200);
+        : setting.scale *
+          (size < 0.5 ? between(5, 40) : size < 0.85 ? between(40, 300) : between(300, 1_200));
     const per = style === "long" ? between(8, 10) : between(2, 16);
     const document: Held = {
       id,
@@ -103,7 +147,7 @@ function library(seed: number) {
     held.set(id, document);
     return document;
   };
-  for (let at = between(2, 12); at > 0; at -= 1) add(false);
+  for (let at = between(2, setting.most); at > 0; at -= 1) add(false);
 
   /** A version's Passages, under ids of one length, as the store's are. */
   const versions = new Map<string, { version: number; passages: WindowedPassage[] }>();
@@ -255,6 +299,7 @@ function library(seed: number) {
           const document = held.get(documentId);
           return document ? passagesOf(document).slice(from, to + 1) : [];
         },
+        partBound: () => setting.bound,
       },
     );
     return { access, passageCites };
@@ -341,8 +386,11 @@ const before = (a: Place, b: Place) => a[0] - b[0] || a[1] - b[1];
  * and the app starting again; ended within a stated number of calls. The problems it found, and
  * what it read.
  */
-async function run(seed: number): Promise<{ problems: string[]; said: string }> {
-  const { rand, held, connect, change, passagesOf } = library(seed);
+async function run(
+  seed: number,
+  setting: Setting = DEFAULT_SETTING,
+): Promise<{ problems: string[]; said: string }> {
+  const { rand, held, connect, change, passagesOf } = library(seed, setting);
   let { access, passageCites } = connect();
   const citedOften = rand.pick([0, 0.5, 1]);
   const often = rand.pick([0, 0.05, 0.15, 0.3]);
@@ -384,9 +432,14 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     calls += 1;
     if (calls > cap()) throw new Error(`no end after ${calls - 1} calls`);
     const result = await ask();
-    const size = resultSize(result);
-    if (size.bytes > DEFAULT_RESULT_BOUND.bytes || size.tokens > DEFAULT_RESULT_BOUND.tokens) {
+    const bound = name.startsWith("read_passages part") ? setting.bound : DEFAULT_RESULT_BOUND;
+    const size = resultSize(result, bound);
+    if (size.bytes > bound.bytes || size.tokens > bound.tokens) {
       problems.push(`${name} over the bound: ${size.bytes} bytes, ${size.tokens} tokens`);
+    }
+    const characters = JSON.stringify(result).length;
+    if (bound.declaredChars !== undefined && characters > bound.declaredChars) {
+      problems.push(`${name} over the characters it declares: ${characters}`);
     }
     return result;
   };
@@ -408,6 +461,33 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
         }
       }
     }
+  };
+
+  /**
+   * A part's Document as its Passages: those given, or its one text with handles cut where the
+   * handles start to name another Passage, what comes before the first handle with the first. Lines
+   * longer than a Passage end in pieces no handle names: then its last Passage is not known.
+   */
+  const piecesOf = (document: AgentPartResult["documents"][number]) => {
+    if (document.passages) return document.passages;
+    const unknown = held.get(document.documentId)?.style === "long";
+    const text = document.text ?? "";
+    const pieces: AgentReadResult["passages"] = [];
+    let start = 0;
+    let passageId: string | null = null;
+    for (const found of text.matchAll(HANDLE)) {
+      const at = passageCites.lookup("pairing", found[1] ?? "", Number(found[2]))?.passageId;
+      if (at === undefined || at === passageId) continue;
+      if (passageId !== null) {
+        pieces.push({ passageId, location: null, text: text.slice(start, found.index) });
+        start = found.index ?? start;
+      }
+      passageId = at;
+    }
+    if (passageId !== null) pieces.push({ passageId, location: null, text: text.slice(start) });
+    else if (text !== "") pieces.push({ passageId: "", location: null, text });
+    if (unknown) pieces.push({ passageId: "", location: null, text: "" });
+    return pieces;
   };
 
   /** A Passage's place in its Document, from its id or a `next` that names it. */
@@ -637,6 +717,13 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
             await called("read_passages part 1, lost", asking).catch(() => undefined);
           }
           const read = await called("read_passages part", asking);
+          // A part of a plan says so when the call's cited is not the plan's, and only then.
+          const served = plan !== undefined ? planCited : null;
+          if ((read.handles !== undefined) !== (served !== null && citing !== served)) {
+            problems.push(
+              `part ${part} of a plan ${served ? "with" : "without"} cited, asked with ${citing}, ${read.handles ? "says" : "doesn't say"} so`,
+            );
+          }
           if (part === 1) {
             if (plan !== undefined && read.plan !== plan) {
               problems.push(`part 1 asked with plan ${plan} came from plan ${read.plan}`);
@@ -692,12 +779,20 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
       const rest = Array.from({ length: of - 1 }, (_, at) => at + 2);
       if (inOneTurn) rest.sort(() => rand.next() - 0.5);
       const settle = async (part: number, read: AgentPartResult): Promise<boolean> => {
-        const passages = read.documents.flatMap((each) => each.passages);
+        if (read.documents.some((each) => (each.text !== undefined) !== planCited)) {
+          problems.push(
+            `part ${part} of a plan ${planCited ? "with" : "without"} cited mixes up its shape`,
+          );
+        }
+        const given = new Map(read.documents.map((each) => [each.documentId, piecesOf(each)]));
+        const passages = [...given.values()].flat();
         quoting("read_passages part", passages);
         const handles = passages.some((each) => each.text.match(HANDLE));
         // Lines longer than a Passage come in pieces no handle stands before.
         const quotable = read.documents.some(
-          (each) => each.passages.length > 0 && held.get(each.documentId)?.style !== "long",
+          (each) =>
+            (given.get(each.documentId) ?? []).length > 0 &&
+            held.get(each.documentId)?.style !== "long",
         );
         if (planCited ? quotable && !handles : handles) {
           problems.push(
@@ -706,13 +801,14 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
         }
         guard(part, read, asked, planCited);
         for (const document of read.documents) {
-          take(document.documentId, [part, 0], document.passages);
+          const pieces = given.get(document.documentId) ?? [];
+          take(document.documentId, [part, 0], pieces);
           const said = heard(
             `part ${part}`,
             document.documentId,
             document.state,
             document.next,
-            document.passages,
+            pieces,
           );
           saids.set(`${part} ${document.documentId}`, said);
           if (
@@ -926,4 +1022,23 @@ describe("reading a Folder's Documents by parts while they change (#3970)", () =
     }
     expect(failures).toEqual([]);
   });
+
+  // protects=at the bound of the Claude Code a Note's conversation starts, a part as large as the Tool declares, the same reading of English, Chinese and mixed Documents gives each Document there throughout and not edited exactly once, and every part within its bytes, its tokens counted at their most and the characters read_passages declares, as its JSON is sent; fails_when=a larger part drops or repeats a sentence, or a part passes either bound or the declared characters in any script, so Claude Code saves it to a file
+  it.each(["english", "chinese", "mixed"] as const)(
+    "reads each Document once in parts as large as the started Claude Code takes, in %s",
+    async (script) => {
+      const setting: Setting = {
+        bound: partBoundFor("claude-code", true),
+        script,
+        scale: 6,
+        most: 6,
+      };
+      const failures: string[] = [];
+      for (let seed = PARTS_SEED; seed < PARTS_SEED + STARTED_RUNS; seed += 1) {
+        const { problems, said } = await run(seed, setting);
+        if (problems.length > 0) failures.push(`seed ${seed} (${said}): ${problems.join("; ")}`);
+      }
+      expect(failures).toEqual([]);
+    },
+  );
 });

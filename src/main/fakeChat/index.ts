@@ -301,6 +301,7 @@ const slowCheck = {
   holdSort: false,
   holdCite: false,
   holdAsked: false,
+  holdCellStart: false,
   holdCellFinish: false,
   waiting: [] as (() => void)[],
   /** What each step in `waiting` is: a step of a sentence's check Run, or another. */
@@ -624,7 +625,10 @@ export const createFakeChatModel: ChatModelFactory = (spec) => {
             if (headings >= 2) await holdUntilStopped();
             if (part.delta.includes("##")) headings++;
           }
-          if (slow && part.type === "stream-start") await wait(SLOW_STEP_MS);
+          if (slow && part.type === "stream-start") {
+            if (slowCheck.holdCellStart && isCell(prompt)) await held("other");
+            else await wait(SLOW_STEP_MS);
+          }
           // A slow cell's words stand a moment before its Answer ends, for a test to see them.
           if (
             slow &&
