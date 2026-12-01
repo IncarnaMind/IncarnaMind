@@ -30,6 +30,7 @@ import {
   type NoteHeldEdit,
   type NoteRequestStart,
   type NoteSelectionBlock,
+  type NoteStep,
   type NoteSuggested,
   type NoteTurn,
   type NoteTurnEvent,
@@ -740,7 +741,13 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(doings).toEqual(
       expect.arrayContaining([
         { kind: "call", tool: "read_passages", summary: "Harbour", count: 1 },
-        { kind: "call", tool: "read_passages", summary: "Report, Second", count: 2 },
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report, Second",
+          count: 2,
+          readBatch: { first: "Report", second: "Second", total: 2 },
+        },
       ]),
     );
     for (const doing of doings) {
@@ -753,10 +760,118 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const readStep = last?.steps?.find(
       (step) => step.kind === "call" && step.tool === "read_passages",
     );
-    expect(readStep).toBeDefined();
-    expect(readStep && "documentId" in readStep ? readStep.documentId : undefined).toBeUndefined();
-    expect(readStep && "part" in readStep ? readStep.part : undefined).toBeUndefined();
+    expect(readStep).toEqual({
+      kind: "call",
+      tool: "read_passages",
+      summary: "Harbour",
+      done: true,
+    });
   });
+
+  // protects=read_passages(documentIds) bounds its live doing and finished step summary to two Document names plus the remainder at 1, 2, 3 and 40 Documents, in both en and zh-CN (#3977); fails_when=all 40 names are joined into one string or clipped mid-word
+  it.each([
+    {
+      language: "en" as const,
+      expected: [
+        { summary: "Doc 01", readBatch: undefined },
+        {
+          summary: "Doc 01, Doc 02",
+          readBatch: { first: "Doc 01", second: "Doc 02", total: 2 },
+        },
+        {
+          summary: "Doc 01, Doc 02 and 1 more",
+          readBatch: { first: "Doc 01", second: "Doc 02", total: 3 },
+        },
+        {
+          summary: "Doc 01, Doc 02 and 38 more",
+          readBatch: { first: "Doc 01", second: "Doc 02", total: 40 },
+        },
+      ],
+    },
+    {
+      language: "zh-CN" as const,
+      expected: [
+        { summary: "Doc 01", readBatch: undefined },
+        {
+          summary: "Doc 01、Doc 02",
+          readBatch: { first: "Doc 01", second: "Doc 02", total: 2 },
+        },
+        {
+          summary: "Doc 01、Doc 02 等 3 个文档",
+          readBatch: { first: "Doc 01", second: "Doc 02", total: 3 },
+        },
+        {
+          summary: "Doc 01、Doc 02 等 40 个文档",
+          readBatch: { first: "Doc 01", second: "Doc 02", total: 40 },
+        },
+      ],
+    },
+  ])(
+    "bounds read_passages(documentIds) step names at 1, 2, 3 and 40 Documents in $language",
+    async ({ language, expected }) => {
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+      let docIds: string[] = [];
+      const run = runner(async (agent, request) => {
+        for (const size of [1, 2, 3, 40]) {
+          const subset = docIds.slice(0, size);
+          request.progress?.({
+            kind: "tool",
+            name: "read_passages",
+            input: { documentIds: subset },
+          });
+          await pause();
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { documentIds: subset, part: 1 },
+          });
+          await pause();
+        }
+        return { kind: "finished", reply: "Read all sets." };
+      });
+      const { core, mindId, harbourId, sources, turns, ended } = await written(run.adapter);
+      await core.updateSettings({ user: { language } });
+      const paths = await Promise.all(
+        Array.from({ length: 40 }, (_, index) => {
+          const tag = String(index + 1).padStart(2, "0");
+          return writeSourceFile(sources, `Doc ${tag}.md`, `# Doc ${tag}\n\nNote ${tag}.\n`);
+        }),
+      );
+      const added = await addAndProcess(core, paths);
+      for (const doc of added) await core.assignDocumentGroup(doc.id, harbourId);
+      docIds = added.map((doc) => doc.id);
+
+      await core.askInNote({ mindId, words: "read the sets" });
+      await ended();
+
+      const working = turns.filter((turn) => turn.state === "working");
+      const last = working.at(-1);
+      expect(last?.documentsFound).toBe(40);
+      const readSteps = (last?.steps ?? []).filter(
+        (step): step is Extract<NoteStep, { kind: "call" }> =>
+          step.kind === "call" && step.tool === "read_passages",
+      );
+      expect(readSteps).toHaveLength(4);
+      for (const [index, want] of expected.entries()) {
+        expect(readSteps[index]?.summary).toBe(want.summary);
+        expect(readSteps[index]?.readBatch).toEqual(want.readBatch);
+      }
+      const doings = working
+        .map((turn) => turn.doing)
+        .filter(
+          (doing): doing is Extract<NonNullable<typeof doing>, { kind: "call" }> =>
+            doing?.kind === "call" && doing.tool === "read_passages",
+        );
+      for (const want of expected) {
+        expect(doings).toContainEqual(
+          expect.objectContaining({
+            tool: "read_passages",
+            summary: want.summary,
+            ...(want.readBatch ? { readBatch: want.readBatch } : {}),
+          }),
+        );
+      }
+    },
+  );
 
   // protects=asked at the foot of the User's own Note, the AI that adds there in several calls goes on after its own last words with ¶+, as in a Note of its own (#3970); fails_when=the second call is refused as a first add, so the AI guesses a paragraph number or stops
   it("goes on after its own last addition at the foot of the User's Note", async () => {

@@ -893,4 +893,185 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     // Must be the VERY LAST item in the list (never between rows).
     expect(list?.lastElementChild?.querySelector('[data-testid="own-first"]')).toBe(notices[0]);
   });
+
+  // protects=opened step labels for read_passages(documentIds) stay bounded to two names plus the rest at 1, 2, 3 and 40 Documents in both EN and zh-CN, without quoting the remainder (#3977); fails_when=40 names render or the count falls inside quotes
+  test.each([
+    {
+      language: "en" as const,
+      expected: [
+        "Read “Report 01”",
+        "Read “Report 01” and “Report 02”",
+        "Read “Report 01”, “Report 02” and 1 more",
+        "Read “Report 01”, “Report 02” and 38 more",
+      ],
+      grouped40: "Report 01, Report 02 and 38 more",
+      live40: "Reading “Report 01”, “Report 02” and 38 more",
+    },
+    {
+      language: "zh-CN" as const,
+      expected: [
+        "读了“Report 01”",
+        "读了“Report 01”和“Report 02”",
+        "读了“Report 01”、“Report 02”等 3 个文档",
+        "读了“Report 01”、“Report 02”等 40 个文档",
+      ],
+      grouped40: "Report 01、Report 02 等 40 个文档",
+      live40: "正在读“Report 01”、“Report 02”等 40 个文档",
+    },
+  ])(
+    "renders bounded read_passages(documentIds) step labels at 1, 2, 3 and 40 Documents in $language",
+    async ({ language, expected, grouped40, live40 }) => {
+      setLanguage(language);
+      const batch40: Extract<NoteStep, { kind: "call" }> = {
+        kind: "call",
+        tool: "read_passages",
+        summary: "Report 01, Report 02 and 38 more",
+        done: true,
+        readBatch: { first: "Report 01", second: "Report 02", total: 40 },
+      };
+      const cases: Extract<NoteStep, { kind: "call" }>[] = [
+        { kind: "call", tool: "read_passages", summary: "Report 01", documentId: "doc-1" },
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report 01, Report 02",
+          done: true,
+          readBatch: { first: "Report 01", second: "Report 02", total: 2 },
+        },
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report 01, Report 02 and 1 more",
+          done: true,
+          readBatch: { first: "Report 01", second: "Report 02", total: 3 },
+        },
+        batch40,
+      ];
+
+      for (const [index, step] of cases.entries()) {
+        const turnId = `turn-batch-${language}-${index}`;
+        const turn = makeTurn(turnId, { outcome: "landed", reply: "Done." });
+        await act(async () => {
+          useNoteTrails.setState({
+            byTurn: {
+              [turnId]: {
+                conversationId: CONV_ID,
+                mindId: MIND_ID,
+                state: "landed",
+                doing: null,
+                steps: [step],
+                model: null,
+                startedAt: "2026-11-29T10:00:00.000Z",
+                endedAt: "2026-11-29T10:00:05.000Z",
+                fresh: false,
+                renewed: false,
+                documentsFound: step.readBatch?.total ?? 1,
+                mode: null,
+                askingSince: null,
+                waitedMs: 0,
+                changed: 0,
+              },
+            },
+          });
+        });
+        await renderTurns([turn]);
+        await act(async () => {
+          (
+            container.querySelector(
+              '[data-testid="note-column-steps-toggle"]',
+            ) as HTMLButtonElement | null
+          )?.click();
+        });
+        const label = container.querySelector(
+          '[data-testid="note-column-steps-list"] .note-column-step-label',
+        )?.textContent;
+        expect(label).toBe(expected[index]);
+      }
+
+      // Grouped multi-step read row also uses the bounded batch label inside its expanded list,
+      // and the live working line formats the 40-Document batch identically while running.
+      const turnGroup = makeTurn(`turn-group-${language}`, { outcome: "working" });
+      await act(async () => {
+        useNoteTrails.setState({
+          byTurn: {
+            [turnGroup.id]: {
+              conversationId: CONV_ID,
+              mindId: MIND_ID,
+              state: "working",
+              doing: {
+                kind: "call",
+                tool: "read_passages",
+                summary: "Report 01, Report 02 and 38 more",
+                count: 1,
+                readBatch: { first: "Report 01", second: "Report 02", total: 40 },
+              },
+              steps: [],
+              model: null,
+              startedAt: "2026-11-29T10:00:00.000Z",
+              endedAt: null,
+              fresh: false,
+              renewed: false,
+              documentsFound: 0,
+              mode: null,
+              askingSince: null,
+              waitedMs: 0,
+              changed: 0,
+            },
+          },
+        });
+      });
+      await renderTurns([turnGroup]);
+      expect(container.querySelector(".note-column-live-text")?.textContent).toBe(live40);
+
+      const turnGroupedDone = makeTurn(`turn-grouped-done-${language}`, {
+        outcome: "landed",
+        reply: "Done.",
+      });
+      await act(async () => {
+        useNoteTrails.setState({
+          byTurn: {
+            [turnGroupedDone.id]: {
+              conversationId: CONV_ID,
+              mindId: MIND_ID,
+              state: "landed",
+              doing: null,
+              steps: [
+                batch40,
+                { kind: "call", tool: "read_passages", summary: "Appendix", documentId: "doc-41" },
+              ],
+              model: null,
+              startedAt: "2026-11-29T10:00:00.000Z",
+              endedAt: "2026-11-29T10:00:06.000Z",
+              fresh: false,
+              renewed: false,
+              documentsFound: 41,
+              mode: null,
+              askingSince: null,
+              waitedMs: 0,
+              changed: 0,
+            },
+          },
+        });
+      });
+      await renderTurns([turnGroupedDone]);
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="note-column-steps-toggle"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="note-column-reads-toggle"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      const items = [...container.querySelectorAll('[data-testid="note-column-read-doc"]')].map(
+        (el) => el.textContent,
+      );
+      expect(items).toEqual([grouped40, "Appendix"]);
+    },
+  );
 });

@@ -19,6 +19,7 @@ import {
   doneCallText,
   failedCallText,
   ownToolText,
+  readBatchText,
 } from "./ownAskWords";
 
 type Translate = ReturnType<typeof useT>;
@@ -170,6 +171,9 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (!going && step.done === false) {
     return failedCallText(step.tool, step.summary, t);
   }
+  if (step.tool === "read_passages" && step.readBatch) {
+    return readBatchText(step.readBatch, going ? "doing" : "did", t);
+  }
   if (!going) return doneCallText(step.tool, step.summary, t);
   const started = step.summary === "" ? AGENT_STARTED[step.tool] : undefined;
   if (started) return t(started);
@@ -314,16 +318,21 @@ function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[]
       </button>
       {expanded && (
         <ul data-testid="note-column-reads-list" className="note-column-reads-list">
-          {documents.map((doc) => (
-            <li
-              key={doc.key}
-              data-testid="note-column-read-doc"
-              title={doc.summary || undefined}
-              className="note-column-read-doc"
-            >
-              {doc.summary || t("noteColumn.readDoc.any")}
-            </li>
-          ))}
+          {documents.map((doc) => {
+            const label = doc.readBatch
+              ? readBatchText(doc.readBatch, "item", t)
+              : doc.summary || t("noteColumn.readDoc.any");
+            return (
+              <li
+                key={doc.key}
+                data-testid="note-column-read-doc"
+                title={doc.readBatch || doc.summary ? label : undefined}
+                className="note-column-read-doc"
+              >
+                {label}
+              </li>
+            );
+          })}
         </ul>
       )}
     </li>
@@ -360,8 +369,9 @@ export function GroupedStepsList({
         if (row.kind === "reads") {
           const [only] = row.documents;
           if (row.documents.length === 1 && only) {
-            const label =
-              only.summary !== ""
+            const label = only.readBatch
+              ? readBatchText(only.readBatch, "did", t)
+              : only.summary !== ""
                 ? t("noteAsk.did.read_passages", { summary: only.summary })
                 : t("noteColumn.readDoc.any");
             return (

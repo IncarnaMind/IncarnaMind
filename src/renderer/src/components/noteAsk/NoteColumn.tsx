@@ -37,7 +37,7 @@ import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
 import { EndAction, FailureLine, keptLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
-import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
+import { AGENT_DOING, AGENT_STARTED, backgroundWords, readBatchText } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
@@ -1039,9 +1039,11 @@ function LiveSteps({
         <span className="note-column-live-text">
           {liveRead.count > 1
             ? t("noteColumn.readingDocs", { count: liveRead.count })
-            : liveRead.summary !== ""
-              ? t("noteAsk.doing.read_passages", { summary: liveRead.summary, agent })
-              : t("noteAsk.doing.read_passages.any")}
+            : liveRead.readBatch
+              ? readBatchText(liveRead.readBatch, "doing", t)
+              : liveRead.summary !== ""
+                ? t("noteAsk.doing.read_passages", { summary: liveRead.summary, agent })
+                : t("noteAsk.doing.read_passages.any")}
         </span>
       );
     }

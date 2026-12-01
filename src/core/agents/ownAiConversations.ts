@@ -14,6 +14,7 @@
  */
 
 import { clockTime } from "../../shared/clock";
+import { translate } from "../../shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import type {
   Logger,
@@ -49,6 +50,7 @@ import {
   type NoteDoing,
   type NoteHeldEdit,
   type NoteQuestion,
+  type NoteReadBatch,
   type NoteRequestInput,
   type NoteRequestStart,
   type NoteStep,
@@ -58,10 +60,12 @@ import {
   type RestoreDiscardedResult,
 } from "../api";
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
+import { LANGUAGE_NAMES } from "../language";
 import type { Database } from "../storage";
 import type { AgentNoteFolderParts } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
+import { summarizeReadNames } from "./readParts";
 
 /**
  * A control character in a model's name, which reaches the agent's command line as `--model`: on
@@ -1563,44 +1567,62 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
         Math.min(1_000, quietMs / 4),
       );
+    const uiLanguage = () =>
+      options.language?.() === LANGUAGE_NAMES["zh-CN"] ? ("zh-CN" as const) : ("en" as const);
     /**
      * What a call's whole input names that the line says while it runs: a search's words, or the
      * Document or Folder a read reaches, by its name; null where the call names it only as it runs.
      */
-    const namedIn = (tool: AgentToolName, input: Record<string, unknown>): string | null => {
-      if (tool === "search") return typeof input.query === "string" ? input.query : null;
-      if (tool === "create_mind") return typeof input.title === "string" ? input.title : null;
+    const namedIn = (
+      tool: AgentToolName,
+      input: Record<string, unknown>,
+    ): { summary: string; readBatch?: NoteReadBatch } | null => {
+      const one = (summary: string | null) => (summary !== null ? { summary } : null);
+      if (tool === "search") return one(typeof input.query === "string" ? input.query : null);
+      if (tool === "create_mind") return one(typeof input.title === "string" ? input.title : null);
       if (tool === "read_mind" || tool === "propose_changes") {
-        return input.mindId === mindId ? options.titleOf(mindId) : null;
+        return one(input.mindId === mindId ? options.titleOf(mindId) : null);
       }
       if (tool !== "read_passages" || !options.documentNamed) return null;
       const passageId = [input.passageId, input.from].find((each) => typeof each === "string");
-      if (typeof passageId === "string") return options.documentNamed(pairing.id, { passageId });
+      if (typeof passageId === "string")
+        return one(options.documentNamed(pairing.id, { passageId }));
       if (typeof input.documentId === "string") {
-        return options.documentNamed(pairing.id, { documentId: input.documentId });
+        return one(options.documentNamed(pairing.id, { documentId: input.documentId }));
       }
       if (Array.isArray(input.documentIds)) {
-        const names = [
-          ...new Set(
-            input.documentIds.flatMap((id) => {
-              if (typeof id !== "string") return [];
-              const name = options.documentNamed?.(pairing.id, { documentId: id });
-              return name ? [name] : [];
-            }),
-          ),
-        ];
-        return names.length > 0 ? names.join(", ") : null;
+        const names = input.documentIds.flatMap((id) => {
+          if (typeof id !== "string") return [];
+          const name = options.documentNamed?.(pairing.id, { documentId: id });
+          return name ? [name] : [];
+        });
+        if (names.length === 0) return null;
+        const lang = uiLanguage();
+        return summarizeReadNames(names, (key, params) => translate(lang, key, params));
       }
-      return typeof input.folderId === "string"
-        ? options.documentNamed(pairing.id, { folderId: input.folderId })
-        : null;
+      return one(
+        typeof input.folderId === "string"
+          ? options.documentNamed(pairing.id, { folderId: input.folderId })
+          : null,
+      );
     };
-    const doingCall = (of: Taken, tool: AgentToolName, summary: string) => {
+    const doingCall = (
+      of: Taken,
+      tool: AgentToolName,
+      summary: string,
+      readBatch?: NoteReadBatch,
+    ) => {
       const seen = of.named.get(tool) ?? new Set<string>();
       if (summary !== "") seen.add(summary);
       of.named.set(tool, seen);
       of.calledSince = true;
-      of.doing = { kind: "call", tool, summary, count: seen.size };
+      of.doing = {
+        kind: "call",
+        tool,
+        summary,
+        count: seen.size,
+        ...(readBatch && { readBatch }),
+      };
     };
     const outcomeOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> =>
       end.kind === "failed"
@@ -1924,7 +1946,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         else {
           const named = namedIn(step.name, step.input);
           if (named === null) return;
-          doingCall(now, step.name, named);
+          doingCall(now, step.name, named.summary, named.readBatch);
         }
       } else if (step.kind === "writing") {
         if (!isAgentTool(step.tool)) return;
@@ -2129,7 +2151,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       if (call.outcome === "done" || call.tool !== "read_passages") {
-        doingCall(of, call.tool, call.summary);
+        doingCall(of, call.tool, call.summary, call.readBatch);
       }
       const ids = call.documentIds ?? [];
       const uniqueIds = [...new Set(ids)];
@@ -2160,6 +2182,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           tool: call.tool,
           summary: call.summary,
           done: call.outcome === "done",
+          ...(call.readBatch && { readBatch: call.readBatch }),
           ...(other && call.outcome === "done" && { mindId: other }),
           ...(other && call.tool === "propose_changes" && call.count && { waiting: call.count }),
           ...(call.saved && call.outcome === "done" && { file: call.saved }),

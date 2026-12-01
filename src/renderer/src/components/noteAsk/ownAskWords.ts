@@ -8,6 +8,7 @@ import type {
   NoteAction,
   NoteDoing,
   NoteKept,
+  NoteReadBatch,
   NoteRule,
   NoteSuggested,
 } from "../../../../core/api";
@@ -135,7 +136,33 @@ const AGENT_FAILED_ANY: Partial<Record<AgentToolName, MessageKey>> = {
   propose_deck_changes: "noteColumn.failed.propose_deck_changes",
 };
 
-/** Plain localized wording when an IncarnaMind Tool call failed or could not read a Document. */
+/** Localized label for a multi-Document `read_passages` call, bounded to two names plus the rest (#3977). */
+export function readBatchText(
+  batch: NoteReadBatch,
+  kind: "did" | "doing" | "item",
+  t: Translate,
+): string {
+  const params = {
+    first: batch.first,
+    second: batch.second,
+    count: Math.max(0, batch.total - 2),
+    total: batch.total,
+  };
+  if (kind === "doing") {
+    return t(
+      batch.total > 2 ? "noteAsk.doing.read_passages.more" : "noteAsk.doing.read_passages.two",
+      params,
+    );
+  }
+  if (kind === "item") {
+    return t(batch.total > 2 ? "noteColumn.readDoc.more" : "noteColumn.readDoc.two", params);
+  }
+  return t(
+    batch.total > 2 ? "noteAsk.did.read_passages.more" : "noteAsk.did.read_passages.two",
+    params,
+  );
+}
+
 /** What the step list says of a done call: what it named, or plain words when the name is empty. */
 export function doneCallText(tool: AgentToolName, summary: string, t: Translate): string {
   const unnamed = summary.trim() === "" ? AGENT_DID_ANY[tool] : undefined;
@@ -215,6 +242,9 @@ export function doingOf(
   const started = AGENT_STARTED[doing.tool];
   if (doing.tool === "read_passages" && doing.count > 1) {
     return t("noteColumn.readingDocs", { count: doing.count });
+  }
+  if (doing.tool === "read_passages" && doing.readBatch) {
+    return readBatchText(doing.readBatch, "doing", t);
   }
   if (doing.summary === "" && started) return t(started);
   return t(key, { summary: doing.summary, agent: ask.agent });

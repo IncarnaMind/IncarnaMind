@@ -1,9 +1,10 @@
-import type { NoteDoing, NoteStep } from "../../../../core/api";
+import type { NoteDoing, NoteReadBatch, NoteStep } from "../../../../core/api";
 
 export interface GroupedDocumentRead {
   readonly key: string;
   readonly documentId?: string;
   readonly summary: string;
+  readonly readBatch?: NoteReadBatch;
 }
 
 export type GroupedStepRow =
@@ -33,12 +34,17 @@ function addUniqueRead(target: GroupedDocumentRead[], step: CallStep): void {
       key,
       ...(step.documentId !== undefined && { documentId: step.documentId }),
       summary: step.summary,
+      ...(step.readBatch && { readBatch: step.readBatch }),
     });
     return;
   }
   const current = target[existing];
   if (current && current.summary === "" && step.summary !== "") {
-    target[existing] = { ...current, summary: step.summary };
+    target[existing] = {
+      ...current,
+      summary: step.summary,
+      ...(step.readBatch && { readBatch: step.readBatch }),
+    };
   }
 }
 
@@ -115,7 +121,7 @@ export function trailingReadRun(steps: readonly NoteStep[]): GroupedDocumentRead
 export function liveReadRun(
   steps: readonly NoteStep[],
   doing: NoteDoing | null,
-): { count: number; summary: string } | null {
+): { count: number; summary: string; readBatch?: NoteReadBatch } | null {
   if (doing?.kind === "call" && doing.tool === "read_passages") {
     let runStart = steps.length;
     const trailingCalls: CallStep[] = [];
@@ -157,13 +163,20 @@ export function liveReadRun(
     }
     const fromDoing = Math.max(0, doing.count - priorSummaries.size);
     const count = Math.max(trailingCount, fromDoing);
-    const summary = doing.summary || trailing.at(-1)?.summary || "";
-    return { count, summary };
+    const lastTrailing = trailing.at(-1);
+    const summary = doing.summary || lastTrailing?.summary || "";
+    const readBatch = doing.summary ? doing.readBatch : lastTrailing?.readBatch;
+    return { count, summary, ...(readBatch && { readBatch }) };
   }
   if (doing === null || doing.kind === "thinking") {
     const trailing = trailingReadRun(steps);
     if (trailing.length === 0) return null;
-    return { count: trailing.length, summary: trailing.at(-1)?.summary ?? "" };
+    const lastTrailing = trailing.at(-1);
+    return {
+      count: trailing.length,
+      summary: lastTrailing?.summary ?? "",
+      ...(lastTrailing?.readBatch && { readBatch: lastTrailing.readBatch }),
+    };
   }
   return null;
 }

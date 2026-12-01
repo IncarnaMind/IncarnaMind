@@ -4,8 +4,36 @@
  * every part of a Folder at once. Each Passage is weighed as the read writes it, so what a plan
  * counts for a part is what the part holds.
  */
+import type { MessageParams } from "../../shared/i18n";
+import type { NoteReadBatch } from "../api";
 import { MAX_ENTRIES_PER_PAIRING } from "./passageCites";
 import { type JsonSize, joinedFits, type ResultBound, sizesAdded } from "./resultBound";
+
+export type ReadDocSummaryKey = "noteColumn.readDoc.two" | "noteColumn.readDoc.more";
+
+/**
+ * Bounds the Document names of a multi-Document `read_passages` call to at most two names plus
+ * how many more were read (#3977), returning both a localized summary string and the structured
+ * batch for step labels.
+ */
+export function summarizeReadNames(
+  names: readonly string[],
+  say: (key: ReadDocSummaryKey, params: MessageParams) => string,
+): { summary: string; readBatch?: NoteReadBatch } {
+  const unique = [...new Set(names.filter((name) => name !== ""))];
+  const [first, second] = unique;
+  if (!first) return { summary: "" };
+  if (!second) return { summary: first };
+  const total = unique.length;
+  const readBatch: NoteReadBatch = { first, second, total };
+  if (total === 2) {
+    return { summary: say("noteColumn.readDoc.two", { first, second }), readBatch };
+  }
+  return {
+    summary: say("noteColumn.readDoc.more", { first, second, count: total - 2, total }),
+    readBatch,
+  };
+}
 
 /** A Passage as a part weighs it: its entry's JSON as a read writes it. */
 export interface PartPassage {

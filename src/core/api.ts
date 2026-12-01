@@ -14104,6 +14104,13 @@ export interface NoteHeldEditInput {
   edit: NoteHeldEdit;
 }
 
+/** A multi-Document read's first two names and total count, so step labels stay bounded (#3977). */
+export interface NoteReadBatch {
+  first: string;
+  second: string;
+  total: number;
+}
+
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
@@ -14116,6 +14123,8 @@ export type NoteStep =
       kind: "call";
       tool: AgentToolName;
       summary: string;
+      /** Bounded names and total count when a single read covered two or more Documents (#3977). */
+      readBatch?: NoteReadBatch;
       /** The Document it read, for a read. */
       documentId?: string;
       /** How much of that Document it has read by now, in percent, when it isn't all of it. */
@@ -14175,7 +14184,7 @@ export interface NoteModels {
  * condensing its conversation so far, which it does without a word.
  */
 export type NoteDoing =
-  | { kind: "call"; tool: AgentToolName; summary: string; count: number }
+  | { kind: "call"; tool: AgentToolName; summary: string; count: number; readBatch?: NoteReadBatch }
   /** A step with a tool of its own (#3653). */
   | { kind: "own"; action: NoteAction }
   | { kind: "said"; text: string }

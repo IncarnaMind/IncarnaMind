@@ -38,6 +38,7 @@ const NAMES: ReadonlySet<string> = new Set([
   "connector",
   "page",
   "region",
+  "second",
 ]);
 
 // A space only where the template's own Chinese meets a value: "约 ¥{amount}" stays "约 ¥0.12".

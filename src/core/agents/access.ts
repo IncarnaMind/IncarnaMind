@@ -115,6 +115,7 @@ import {
   NOT_IN_A_FOLDER_ID,
   NOTE_TAB_NODE,
   type NoteCitation,
+  type NoteReadBatch,
   type RecordAiUseInput,
 } from "../api";
 import { citedTokens } from "../canvases/markers";
@@ -227,6 +228,7 @@ import {
   type PartDocument,
   type PartSegment,
   planParts,
+  summarizeReadNames,
 } from "./readParts";
 import {
   AgentRefusedError,
@@ -2198,6 +2200,8 @@ interface Done<T> {
   summary?: string;
   /** The file it saved in the Output location, for the step a Note's conversation shows (#3751). */
   saved?: AgentSavedFile;
+  /** Bounded Document names and total count for a multi-Document read step (#3977). */
+  readBatch?: NoteReadBatch;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
 }
@@ -2834,6 +2838,7 @@ export function createAgentAccess(
       rest: Partial<AgentActivity>,
       requestId?: string,
       saved?: AgentSavedFile,
+      readBatch?: NoteReadBatch,
     ) => {
       const activity = {
         pairingId,
@@ -2852,7 +2857,11 @@ export function createAgentAccess(
       } catch (error) {
         deps.reportError(error);
       }
-      const heard = { ...activity, ...(saved && { saved }) };
+      const heard = {
+        ...activity,
+        ...(saved && { saved }),
+        ...(readBatch && { readBatch }),
+      };
       if (hears) hears.called(heard);
       else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
     };
@@ -2891,6 +2900,7 @@ export function createAgentAccess(
         },
         done.requestId,
         done.saved,
+        done.readBatch,
       );
       return bounded;
     } catch (error) {
@@ -3946,7 +3956,7 @@ export function createAgentAccess(
     pairing: AdmittedPairing,
     reach: ReadonlySet<string>,
     input: AgentReadInput,
-  ): Promise<{ result: AgentPartResult; passages: number }> => {
+  ): Promise<{ result: AgentPartResult; passages: number; folderName: string | null }> => {
     const citing = input.cited === true;
     if (
       (input.folderId !== undefined && input.documentIds !== undefined) ||
@@ -4188,7 +4198,11 @@ export function createAgentAccess(
     };
     const total = read.reduce((sum, each) => sum + each.planned.length + each.grown.length, 0);
     const { count } = fitWhileBound(total, (taken) => build(taken, true), partBound);
-    return { result: build(count, false), passages: count };
+    const folderName =
+      "folderId" in asked
+        ? (deps.folders().find((each) => each.id === asked.folderId)?.name ?? "").trim() || null
+        : null;
+    return { result: build(count, false), passages: count, folderName };
   };
 
   /** The phrases a search takes (#3970): each taken apart at its sentence ends, none twice. */
@@ -6774,14 +6788,20 @@ export function createAgentAccess(
     readParts(input) {
       return call("read_passages", "", [READ_DOCUMENTS], async (pairing) => {
         const reach = new Set(scopeOf(pairing, undefined));
-        const { result, passages } = await readPart(pairing, reach, input);
+        const { result, passages, folderName } = await readPart(pairing, reach, input);
+        const named = folderName
+          ? { summary: folderName }
+          : summarizeReadNames(
+              result.documents.map((each) => each.document),
+              t,
+            );
         return {
           result,
           bound: partBound,
           count: passages,
           documentIds: result.documents.map((each) => each.documentId),
-          // The Documents it read, by their names: what the Note's line says it is reading (#3677).
-          summary: result.documents.map((each) => each.document).join(", "),
+          summary: named.summary,
+          ...(named.readBatch && { readBatch: named.readBatch }),
         };
       });
     },
