@@ -1093,9 +1093,10 @@ print(json.dumps(seen))
           ].join("\n"),
         );
         expect(analyses[0]?.end).toEqual({ kind: "disk-unmeasured" });
-        // Through the leader, or a thread of it once the leader's is denied too.
+        // Through the leader, or a thread of it once the leader's is denied too; refused on its fd
+        // folder, or on one fd or its maps when it turns not dumpable after the folder was listed.
         expect(reports[0]).toMatch(
-          /failed \(EACCES\): \/proc\/\d+\/(task\/\d+\/)?fd .*NSpid \d+ \d+ \d+\)$/,
+          /failed \(EACCES\): \/proc\/\d+\/(task\/\d+\/)?(fd|fd\/\d+|maps) .*NSpid \d+ \d+ \d+\)$/,
         );
       },
       60_000,
