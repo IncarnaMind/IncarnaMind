@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { DOMParser } from "linkedom";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   keyboardTakesOver,
   onKeyboardTakesOver,
@@ -82,4 +83,28 @@ describe("the keyboard taking a card from the pointer", () => {
     keyboardTakesOver({}, 1_000);
     expect(pointerMayAsk()).toBe(false);
   });
+
+  test("keyboard takeover before any hover listener attaches document tracking so the next pointer move unlocks hover", () => {
+    const doc = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+    const win = doc.defaultView;
+    vi.stubGlobal("document", doc);
+    try {
+      resetPointer();
+      // Keyboard takes over before any card has subscribed via onKeyboardTakesOver.
+      keyboardTakesOver({}, 1_000);
+      expect(pointerMayAsk()).toBe(false);
+      // Moving the pointer later must clear heldBack through the document listener.
+      const move = new win.Event("pointermove", { bubbles: true });
+      Object.assign(move, { clientX: 120, clientY: 80, buttons: 0 });
+      doc.dispatchEvent(move);
+      expect(pointerMayAsk()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      resetPointer();
+    }
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });

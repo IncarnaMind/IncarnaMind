@@ -484,13 +484,14 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
               const hex = nextCheckId.toString(16).padStart(8, "0");
               const state = pick(CHECK_STATES);
               const worked = state === "supported" && rand() < 0.5;
-              rooms.set(id, 19 + (nextCheckId % 8));
+              const updateRooms = rand() < 0.5;
+              if (updateRooms) rooms.set(id, 19 + (nextCheckId % 8));
               doc.transact(() => {
                 ytext.format(0, ytext.length, {
                   [`${CLAIM_CHECK_MARK}--${hex}`]: makeCheck(id, ytext.toString(), state, worked),
                 });
               });
-              setClaimRooms(editor.view, new Map(rooms));
+              if (updateRooms) setClaimRooms(editor.view, new Map(rooms));
             }
           } else if (op === 5 && count > 0) {
             // Remove existing check mark(s) in a paragraph via Yjs format null.
@@ -574,6 +575,205 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
         editor.destroy();
         doc.destroy();
       }
+    }
+  });
+
+  // protects=a check landing NOT followed by setClaimRooms, edits and remote checks inside a table, and heading-to-paragraph retypes keep incremental claims and decorations identical to a fresh rebuild (#3943); fails_when=a landing check relies on a trailing setClaimRooms rebuild, table cell changes drop sibling decorations, or retyping a heading diverges from a fresh build; no_claim=DOM painting.
+  test("table edits, check landing without setClaimRooms, and heading-to-paragraph retype stay equal to a fresh rebuild", () => {
+    stubEditorDom();
+    const doc = new Y.Doc();
+    const hText = "Revenue summary for 2025.";
+    const cellAText = "North basin volume hit 61,200 TEU.";
+    const cellBText = "South basin remained steady at 18,400 TEU.";
+    const tailText = "Closing unsupported sentence.";
+    const initial: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: "heading",
+          attrs: { level: 2, id: "h1" },
+          content: [{ type: "text", text: hText }],
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Region" }] }],
+                },
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Detail" }] }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "cell-a" },
+                      content: [
+                        {
+                          type: "text",
+                          text: cellAText,
+                          marks: [
+                            {
+                              type: CLAIM_CHECK_MARK,
+                              attrs: makeCheck("chk-cell-a", cellAText, "contradicted"),
+                            },
+                          ],
+                        },
+                        { type: CITATION_NODE, attrs: unsureCitation("61,200") },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "cell-b" },
+                      content: [{ type: "text", text: cellBText }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "tail" },
+          content: [
+            {
+              type: "text",
+              text: tailText,
+              marks: [
+                {
+                  type: CLAIM_CHECK_MARK,
+                  attrs: makeCheck("chk-tail", tailText, "unsupported"),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const seed = new Editor({
+      element: null,
+      extensions: [...noteExtensions(), ClaimChecks, UncheckedFigures],
+    });
+    prosemirrorToYXmlFragment(
+      seed.schema.nodeFromJSON(initial),
+      doc.getXmlFragment(MIND_CONTENT_FIELD),
+    );
+    seed.destroy();
+
+    const editor = new Editor({
+      element: document.createElement("div"),
+      extensions: [
+        ...noteExtensions(),
+        ClaimChecks,
+        UncheckedFigures,
+        Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+      ],
+    });
+    const rooms = new Map([
+      ["chk-cell-a", 19],
+      ["chk-tail", 21],
+    ]);
+    setClaimInline(editor.view, true);
+    setClaimRooms(editor.view, rooms);
+    setClaimEveryResult(editor.view, true);
+
+    try {
+      assertMatchesFresh(editor, true, rooms, true, "table+heading initial");
+
+      // 1. Land a check on cell-b WITHOUT calling setClaimRooms afterwards.
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const tableEl = blocks.get(1);
+      expect(tableEl instanceof Y.XmlElement && tableEl.nodeName === "table").toBe(true);
+      if (tableEl instanceof Y.XmlElement) {
+        const dataRow = tableEl.get(1);
+        const cellB = dataRow instanceof Y.XmlElement ? dataRow.get(1) : null;
+        const cellBParagraph = cellB instanceof Y.XmlElement ? cellB.get(0) : null;
+        const cellBTextNode = cellBParagraph instanceof Y.XmlElement ? cellBParagraph.get(0) : null;
+        expect(cellBTextNode instanceof Y.XmlText).toBe(true);
+        if (cellBTextNode instanceof Y.XmlText) {
+          doc.transact(() => {
+            cellBTextNode.format(0, cellBTextNode.length, {
+              "claimCheck--cc000001": makeCheck(
+                "chk-cell-b",
+                cellBTextNode.toString(),
+                "unsupported",
+              ),
+            });
+          });
+        }
+      }
+      assertMatchesFresh(editor, true, rooms, true, "table check landing without setClaimRooms");
+
+      // 2. Local edit inside cell-b, then Undo and Redo.
+      let cellBPos = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isTextblock && node.textContent.includes("South basin")) {
+          cellBPos = pos + 1;
+          return false;
+        }
+        return true;
+      });
+      expect(cellBPos).toBeGreaterThan(0);
+      editor.commands.insertContentAt(cellBPos, "Updated ");
+      assertMatchesFresh(editor, true, rooms, true, "after local table cell edit");
+      expect(editor.commands.undo()).toBe(true);
+      assertMatchesFresh(editor, true, rooms, true, "after table cell Undo");
+      expect(editor.commands.redo()).toBe(true);
+      assertMatchesFresh(editor, true, rooms, true, "after table cell Redo");
+
+      // 3. Retype the opening heading to a paragraph, land a check without setClaimRooms, then retype back to heading.
+      expect(editor.chain().setTextSelection(2).setParagraph().run()).toBe(true);
+      expect(editor.state.doc.child(0).type.name).toBe("paragraph");
+      assertMatchesFresh(editor, true, rooms, true, "after heading-to-paragraph retype");
+
+      const firstBlock = blocks.get(0);
+      const firstText = firstBlock instanceof Y.XmlElement ? firstBlock.get(0) : null;
+      expect(firstText instanceof Y.XmlText).toBe(true);
+      if (firstText instanceof Y.XmlText) {
+        doc.transact(() => {
+          firstText.format(0, firstText.length, {
+            "claimCheck--cc000002": makeCheck(
+              "chk-retyped",
+              firstText.toString(),
+              "supported",
+              true,
+            ),
+          });
+        });
+      }
+      assertMatchesFresh(
+        editor,
+        true,
+        rooms,
+        true,
+        "after check landing on retyped paragraph without setClaimRooms",
+      );
+
+      expect(editor.chain().setTextSelection(2).setHeading({ level: 2 }).run()).toBe(true);
+      expect(editor.state.doc.child(0).type.name).toBe("heading");
+      assertMatchesFresh(editor, true, rooms, true, "after paragraph-to-heading retype");
+      expect(editor.commands.undo()).toBe(true);
+      assertMatchesFresh(editor, true, rooms, true, "after retype Undo");
+    } finally {
+      editor.destroy();
+      doc.destroy();
     }
   });
 });
