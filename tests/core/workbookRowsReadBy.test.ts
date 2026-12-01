@@ -255,6 +255,9 @@ const FUEL_RECORDS = [
 ];
 const ALL_ASK = ["14000: needs-recheck", "2200: needs-recheck", "14000: needs-recheck"];
 
+/** `fuelBudget`'s units row and fuel note narrowed to Fuel; the VAT note to its sheet. */
+const FUEL_NOTE = { "Budget!8": ["Budget!4"], "Budget!9": ["Budget!4"], "Costs!8": "all" };
+
 /** The note row applies to Moorings alone; the units row and the costs note to their sheets. */
 const NARROWED = { "Inputs!5": "all", "Inputs!6": ["Inputs!3"], "Costs!4": "all" };
 
@@ -321,8 +324,12 @@ describe("A workbook's figure, read by the rows without figures that apply to it
     expect(replies.flatMap((reply) => reply.rowsNotGiven ?? []).sort()).toEqual(
       ["Inputs!5", "Inputs!6", "Rent"].sort(),
     );
-    expect(String(replies[0]?.next)).toContain(
-      "Not read in rows: Inputs!5, Inputs!6, Rent. Name a figure by its row as sheets names it, such as “Inputs!2”, not by its label",
+    const next = String(replies[0]?.next);
+    expect(next).toContain(
+      'Not read in rows: Inputs!5, Inputs!6. Give each row one answer, "all" or a list of the figures it applies to;',
+    );
+    expect(next).toContain(
+      "Not read in rows: Rent, Inputs!5. Name a figure by its row as sheets names it, such as “Inputs!2”, not by its label",
     );
     for (const [from, to] of [
       ["£ thousands", "£ millions"],
@@ -552,21 +559,40 @@ describe("lines of a workbook's sheets that no report can name (#3986)", () => {
     expect(await note.marks()).toEqual(ALL_ASK);
   });
 
-  // protects=a row added in the Note whose first cell reads like a row of the file is still no row of it: it applies to every figure, and the file's own row keeps its place in the figures it applies to; fails_when=the added row takes the file row's name, so an edit to either leaves a figure Supported
-  test("a row added in the Note that reads like a row of the file takes no row's place", async () => {
-    const note = await workbookNote();
-    note.addRow("Moorings", ["Row 5: Units", "£ millions"]);
-    await note.check({ rows: NARROWED });
+  // protects=a row added in the Note whose first cell reads "Row 8: …" is shown as typed, never under the name of the file's row 8, and that row of the file is no longer one the agent answers for, so an answer about either counts for every figure; fails_when=the agent is shown two rows named Budget!8, and its answer about the added one narrows the file's units row, so editing the units row leaves Rent Supported
+  test("a row added in the Note is shown as typed, and the row it reads like isn't answered for", async () => {
+    const note = await workbookNote(fuelBudget);
+    note.addRow("Fuel includes harbour dues.", ["Row 8: Fuel excludes duty."]);
+    const { sheets, replies } = await note.check({ rows: FUEL_NOTE });
+    const given = sheets.slice(1).join("\n");
+    expect(given).toContain("Budget!9: Fuel includes harbour dues.\nRow 8: Fuel excludes duty.");
+    expect(given).toContain("\nRow 8: Units | £ thousands");
+    expect(given).not.toContain("Budget!8:");
+    expect(sheets[0]).toMatch(/^Rows without figures: Budget!9, Costs!8\. /);
+    expect(replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual(["Budget!8"]);
     expect(await note.marks()).toEqual(CHECKED);
-    note.edit("£ thousands", "£ billions");
-    expect(await note.marks()).toEqual([
-      "14000: needs-recheck",
-      "2200: needs-recheck",
-      "14000: supported",
-    ]);
-    await note.check({ rows: NARROWED });
-    note.edit("£ millions", "£ hundreds");
+    note.edit("£ thousands", "£ millions");
     expect(await note.marks()).toEqual(ALL_ASK);
+  });
+
+  // protects=a row added in the Note that repeats a row of the file, as the file gives it or as sheets does, or begins with its name, can't be told from it, so that row isn't answered for and both count for every figure: it only ever asks more; fails_when=an answer meant for either narrows the file's row, so an edit to either leaves a figure Supported
+  test("a row added in the Note that repeats a row of the file only ever asks more", async () => {
+    for (const cells of [
+      ["Budget!8: Units", "£ thousands"],
+      ["Row 8: Units", "£ thousands"],
+      ["budget!8: Fuel excludes duty."],
+    ]) {
+      const note = await workbookNote(fuelBudget);
+      note.addRow("Units", cells);
+      const { replies } = await note.check({ rows: FUEL_NOTE });
+      expect(replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual(["Budget!8"]);
+      expect(await note.marks()).toEqual(CHECKED);
+      note.edit("£ thousands", "£ millions");
+      expect(await note.marks()).toEqual(ALL_ASK);
+      await note.check({ rows: FUEL_NOTE });
+      note.edit(String(cells[0]), `${cells[0]} again`);
+      expect(await note.marks()).toEqual(ALL_ASK);
+    }
   });
 
   // protects=a cell found nothing to check keeps its skip by the same record as a figure, so a row added in the Note asks it again too; fails_when=only the added row's cells are asked after a row is added in the Note
@@ -629,23 +655,46 @@ describe('"all" and a malformed rows, read as every figure (#3986)', () => {
   test("an answer that can't be read lands the report, said back, and counts for every figure", async () => {
     const note = await workbookNote();
     let note6 = "Figures are budgets.";
-    for (const [answer, said] of [
-      [null, "Inputs!6"],
-      [4, "Inputs!6"],
-      [true, "Inputs!6"],
-      [{ applies: "all" }, "Inputs!6"],
-      [[["Inputs!3"]], '["Inputs!3"]'],
-      [["Inputs!3", null], "null"],
+    for (const [answer, said, advice] of [
+      [null, "Inputs!6", "Give each row one answer"],
+      [4, "Inputs!6", "Give each row one answer"],
+      [true, "Inputs!6", "Give each row one answer"],
+      [{ applies: "all" }, "Inputs!6", "Give each row one answer"],
+      [[["Inputs!3"]], '["Inputs!3"]', "Name a figure by its row"],
+      [["Inputs!3", null], "null", "Name a figure by its row"],
     ] as const) {
       const { replies } = await note.check({
         rows: { "Inputs!5": "all", "Inputs!6": answer, "Costs!4": "all" },
       });
       expect(replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual([said]);
+      expect(String(replies[0]?.next)).toContain(`Not read in rows: ${said}. ${advice}`);
       expect(await note.marks()).toEqual(CHECKED);
       const edited = `${note6.slice(0, -1)}, again.`;
       note.edit(note6, edited);
       note6 = edited;
       expect(await note.marks()).toEqual(ALL_ASK);
+    }
+  });
+
+  // protects=one row answered under two or more spellings narrows nothing: it applies to every figure and every spelling is said back, whichever comes first; fails_when=the last spelling wins, so a figure the other one named stays Supported after the row changes, and the reply is silent
+  test("a row answered under two spellings applies to every figure, and is said back", async () => {
+    for (const rows of [
+      { "Cover!3": ["Budget!2"], "'Cover'!3": ["Budget!3"] },
+      { "Cover!3": "all", "cover!3": ["Budget!3"] },
+      { "cover!3": ["Budget!3"], "Cover!3": "all" },
+      { "Cover!3": ["Budget!2"], " Cover ! 3 ": ["Budget!3"] },
+      { "Cover!3": ["Budget!3"], "'Cover'!3": ["Budget!3"], "COVER!3": ["Budget!2"] },
+    ]) {
+      const note = await workbookNote(coverBudget);
+      const { replies } = await note.check({ rows });
+      const keys = Object.keys(rows);
+      expect(replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual(keys);
+      expect(String(replies[0]?.next)).toContain(
+        `Not read in rows: ${keys.join(", ")}. Give each row one answer,`,
+      );
+      expect(await note.marks()).toEqual(["14000: supported", "2200: supported"]);
+      note.edit("All amounts in £ thousands.", "All amounts in £ millions.");
+      expect(await note.marks()).toEqual(["14000: needs-recheck", "2200: needs-recheck"]);
     }
   });
 
@@ -724,6 +773,7 @@ describe("a figure's record of the rows it was read by, as marks keep it", () =>
       withFigures: ["Inputs!2", "Inputs!3"],
       figureCells: ["Inputs!B2", "Inputs!B3"],
       unnamed: ['Sheet "Inputs" (A1:B6):', "Note | In £ millions."],
+      asTyped: ["Row 5: Units | £ millions"],
     };
     expect(workbookReadBy(item, ["Inputs!5"], sheetRows, kinds)).toBe("ko4sxqtofw\nInputs!5");
   });

@@ -72,12 +72,14 @@ export function rowsWithoutFiguresOf(
  * "Budget!8" in place of "Row 8", so naming a row is a copy; above a check's first part, its rows
  * without figures and the one question `rows` answers of them, with one on a sheet that holds
  * figures as "all", where there is one, and a shape, not an answer, for the other form (#3986).
- * The rows' own lines, which what figures were judged with keeps, stay as they are.
+ * The rows' own lines, which what figures were judged with keeps, stay as they are, and so do the
+ * lines `asTyped` holds, which no report can name: a row added in the Note never takes a row's name.
  */
 export function sheetsAsGiven(
   sheets: readonly string[],
   first: boolean,
   { listed, forAll }: RowsWithoutFigures = { listed: [] },
+  asTyped: ReadonlySet<string> = new Set(),
 ): string[] {
   const named = sheets.map((sheet) => {
     let name: string | null = null;
@@ -85,7 +87,7 @@ export function sheetsAsGiven(
       .split("\n")
       .map((line) => {
         name = sheetNameOfHeader(line) ?? name;
-        return givenRowLine(line, name);
+        return asTyped.has(line) ? line : givenRowLine(line, name);
       })
       .join("\n");
   });
@@ -113,6 +115,8 @@ export interface SheetFramingInput {
   rowsWithoutFigures?: readonly string[];
   /** Whether the sheet holds a figure, so "all" on one of its rows is its own figures (#3986). */
   holdsFigures?: boolean;
+  /** Its lines shown as they are, since no report can name them (#3986). */
+  asTyped?: readonly string[];
 }
 
 export interface OmittedSheetClass2 {
@@ -131,6 +135,8 @@ export interface SheetFramingPlan {
   class2RangeBySheet: ReadonlyMap<string, readonly [number, number]>;
   /** Cross-sheet Class 2 sheets omitted past the 4-part cap (still reachable via `sheetsFrom`). */
   omittedCrossSheet: readonly OmittedSheetClass2[];
+  /** The sheets' lines every part shows as they are (`SheetFramingInput.asTyped`, #3986). */
+  asTyped?: ReadonlySet<string>;
 }
 
 function safePrefix(text: string, maxChars: number): string {
@@ -327,6 +333,7 @@ export function buildSheetFramingPlan(
     autoEnd,
     class2RangeBySheet,
     omittedCrossSheet,
+    asTyped: new Set(sheets.flatMap((sheet) => sheet.asTyped ?? [])),
   };
 }
 
@@ -407,7 +414,12 @@ export function packWorkbookSheets(options: {
   const maxTokens = options.maxTokens ?? SHEET_RESULT_MAX_TOKENS;
   const maxBytes = options.maxBytes ?? SHEET_RESULT_MAX_BYTES;
   const given = (candidateSheets: readonly string[]): string[] =>
-    sheetsAsGiven(candidateSheets, options.from === undefined, options.withoutFigures);
+    sheetsAsGiven(
+      candidateSheets,
+      options.from === undefined,
+      options.withoutFigures,
+      options.plan?.asTyped,
+    );
   const fits = (candidateSheets: string[], sheetsNext: number | undefined): boolean =>
     fitsSheetResultBound(
       options.buildResult(given(candidateSheets), sheetsNext),

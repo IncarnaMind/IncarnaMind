@@ -10199,6 +10199,7 @@ export function createAgentAccess(
             left,
             rowsNotGiven = [],
             rowsNotListed = [],
+            rowsNotAnswered = [],
             rowExample,
           } = landed.value;
           const told = (rows: readonly string[]) =>
@@ -10208,8 +10209,11 @@ export function createAgentAccess(
               ? told([JSON.stringify(input.rows)])
               : [];
           const rowsUnlisted = told(rowsNotListed);
+          const rowsUnanswered = told(rowsNotAnswered);
           const rowsUnread = told(rowsNotGiven);
-          const rowsTold = [...rowsNotMap, ...rowsUnlisted, ...rowsUnread].slice(0, ROWS_NOT_GIVEN);
+          const rowsTold = [
+            ...new Set([...rowsNotMap, ...rowsUnlisted, ...rowsUnanswered, ...rowsUnread]),
+          ].slice(0, ROWS_NOT_GIVEN);
           const trackedAgain = recheckDone.get(mind.id);
           let moreAgainPending = false;
           if (trackedAgain) {
@@ -10298,6 +10302,9 @@ export function createAgentAccess(
             ...(rowsNotMap.length > 0 ? [t("agents.check.rowsNotMap")] : []),
             ...(rowsUnlisted.length > 0
               ? [t("agents.check.rowsNotListed", { rows: rowsUnlisted.join(", ") })]
+              : []),
+            ...(rowsUnanswered.length > 0
+              ? [t("agents.check.rowsNotAnswered", { rows: rowsUnanswered.join(", ") })]
               : []),
             ...(rowsUnread.length > 0 && rowExample !== undefined
               ? [

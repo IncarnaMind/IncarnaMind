@@ -367,11 +367,17 @@ export interface WorkbookRowKinds {
   figureCells: readonly string[];
   /**
    * Every other line that frames the figures: those of the sheets that are no numbered row of the
-   * file (a row added in the Note, a sheet's heading line) and the framing rows of a table on no
-   * sheet. No report can name them, so each applies to every figure, as before rows were asked; a
-   * row added in the Note with a figure in it frames nothing, as before.
+   * file (a row added in the Note, a sheet's heading line), a row without figures that a row added
+   * in the Note reads like, and the framing rows of a table on no sheet. No report can name them,
+   * so each applies to every figure, as before rows were asked; a row added in the Note with a
+   * figure in it frames nothing, as before.
    */
   unnamed: readonly string[];
+  /**
+   * Lines that read like a numbered row of the file but that no report can name, which `sheets`
+   * shows as they are: rows added in the Note, and a row of the file one of them reads like.
+   */
+  asTyped: readonly string[];
 }
 
 export interface WorkbookItemBasis {
@@ -909,6 +915,8 @@ export type WorkbookSheetFraming = Pick<
   rowsWithoutFigures: readonly string[];
   /** Whether it holds a figure, so "all" on one of its rows is its own figures. */
   holdsFigures: boolean;
+  /** Its lines that `sheets` shows as they are (`WorkbookRowKinds.asTyped`). */
+  asTyped: readonly string[];
 };
 
 /**
@@ -938,10 +946,12 @@ function sheetsOf(
   importedPages: ReadonlySet<string> | undefined,
 ): Record<string, ResolvedWorkbookSheet> {
   const added = addedRowLines(prepared);
+  const texts = sheetTextsOf(prepared, storedSheets, importedPages);
+  const claimed = rowsReadLikeBy(Object.values(texts), added);
   return Object.fromEntries(
-    Object.entries(sheetTextsOf(prepared, storedSheets, importedPages)).map(([page, sheet]) => [
+    Object.entries(texts).map(([page, sheet]) => [
       page,
-      { ...sheet, rowKinds: rowKindsIn(prepared, page, sheet.text, added) },
+      { ...sheet, rowKinds: rowKindsIn(prepared, page, sheet.text, added, claimed) },
     ]),
   );
 }
@@ -963,6 +973,33 @@ function addedRowLines(prepared: PreparedWorkbook): Map<string, boolean> {
 }
 
 /**
+ * The rows of the file, as "SHEET!ROW", that a row added in the Note reads like: it begins with
+ * the row's name, as the file gives it ("Row 8: …" on its sheet) or as `sheets` does ("Budget!8:
+ * …"). An agent can't tell the two apart, so neither is a row it answers for (#3986).
+ */
+function rowsReadLikeBy(
+  sheets: readonly { text: string }[],
+  added: ReadonlyMap<string, boolean>,
+): Set<string> {
+  const claimed = new Set<string>();
+  for (const { text } of sheets) {
+    let sheet: string | null = null;
+    for (const line of text.split("\n")) {
+      sheet = sheetNameOfHeader(line) ?? sheet;
+      if (!added.has(line)) continue;
+      const row = ROW_LINE.exec(line)?.[1];
+      const head = line.indexOf(": ");
+      const named =
+        row !== undefined
+          ? sheet !== null && `${sheet.toUpperCase()}!${row}`
+          : head > 0 && rowNamed(line.slice(0, head), null);
+      if (named) claimed.add(named);
+    }
+  }
+  return claimed;
+}
+
+/**
  * The rows of one sheet's text by kind (#3986): those that hold no figure (unit lines, notes,
  * headings above the column headings, and every row of a sheet not imported); its column headings
  * and framing rows that hold a figure; every row that holds a figure; and its other lines.
@@ -972,6 +1009,7 @@ function rowKindsIn(
   page: string,
   text: string,
   added: ReadonlyMap<string, boolean>,
+  claimed: ReadonlySet<string>,
 ): WorkbookRowKinds {
   const byRow = new Map<number, IndexedRow>();
   for (const table of prepared.tablesByPage.get(page) ?? []) {
@@ -984,6 +1022,7 @@ function rowKindsIn(
   const withFigures = new Set<string>();
   const figureCells = new Set<string>();
   const unnamed: string[] = [];
+  const asTyped: string[] = [];
   let sheet: string | null = null;
   for (const line of text.split("\n")) {
     sheet = sheetNameOfHeader(line) ?? sheet;
@@ -991,12 +1030,18 @@ function rowKindsIn(
     const frames = added.get(line);
     if (sheet === null || row === undefined || frames !== undefined) {
       if (frames !== false) unnamed.push(line);
+      if (row !== undefined && frames !== undefined) asTyped.push(line);
       continue;
     }
     const name = `${sheet}!${row}`;
     const tracked = byRow.get(Number(row));
     const figures = tracked?.items.filter((item) => isNumericCell(item.cell)) ?? [];
     const figured = figures.length > 0;
+    if (!figured && !tracked?.row.isHeader && claimed.has(name.toUpperCase())) {
+      unnamed.push(line);
+      asTyped.push(line);
+      continue;
+    }
     if (figured) withFigures.add(name);
     for (const { cell } of figures) if (cell.cellRef) figureCells.add(cell.cellRef);
     if (tracked?.row.isHeader || (figured && tracked?.isFramingRow)) everyFigure.add(name);
@@ -1008,6 +1053,7 @@ function rowKindsIn(
     withFigures: [...withFigures],
     figureCells: [...figureCells],
     unnamed,
+    asTyped,
   };
 }
 
@@ -1274,7 +1320,8 @@ export interface WorkbookRowsApplying {
  * every entry names a figure by its row or its cell (`figureRowNamed`); any other answer, a row
  * left out among them, applies it to every figure, as before rows were asked, so no answer makes a
  * row apply to nothing: "all" on a sheet with no figure, such as a cover's unit line, too.
- * `unread`: what of an answer can't be read, as the report wrote it.
+ * `unread`: what of a list can't be read, as the report wrote it; `unanswered`: whether the
+ * answer is neither "all" nor a list of figures.
  */
 function rowAnswer(
   answer: unknown,
@@ -1284,7 +1331,7 @@ function rowAnswer(
     cells: ReadonlySet<string>;
     sheets: ReadonlySet<string>;
   },
-): { applies: (own: string) => boolean; unread: string[] } {
+): { applies: (own: string) => boolean; unread: string[]; unanswered: boolean } {
   const sheet = row.slice(0, row.lastIndexOf("!"));
   if (answer === "all") {
     const ofSheet = `${sheet.toUpperCase()}!`;
@@ -1293,6 +1340,7 @@ function rowAnswer(
         ? (own) => own.startsWith(ofSheet)
         : () => true,
       unread: [],
+      unanswered: false,
     };
   }
   const named = Array.isArray(answer)
@@ -1304,16 +1352,17 @@ function rowAnswer(
         .map((each) => (typeof each === "string" ? each : JSON.stringify(each)))
     : [];
   if (Array.isArray(answer) && named.length > 0 && unread.length === 0) {
-    return { applies: (own) => named.includes(own), unread };
+    return { applies: (own) => named.includes(own), unread, unanswered: false };
   }
-  const whole = answer === undefined || unread.length > 0 ? [] : [row];
-  return { applies: () => true, unread: [...unread, ...whole] };
+  return { applies: () => true, unread, unanswered: answer !== undefined && unread.length === 0 };
 }
 
 /**
  * The rows without figures that apply to the per-cell figure in `cellRef`, by what a report's
- * `rows` says of each (`rowAnswer`, #3986). `notGiven`: what of an answer can't be read, as the
- * report wrote it; `notListed`: each key that isn't a row without figures.
+ * `rows` says of each (`rowAnswer`, #3986). `notGiven`: what of a list can't be read, as the
+ * report wrote it; `notListed`: each key that isn't a row without figures; `notAnswered`: each row
+ * whose answer is neither "all" nor a list of figures, and each spelling of a row answered more
+ * than once. Two answers for one row narrow nothing, so it applies to every figure.
  */
 export function workbookRowsApplying({
   withoutFigures,
@@ -1326,6 +1375,7 @@ export function workbookRowsApplying({
   rows: string[];
   notGiven: string[];
   notListed: string[];
+  notAnswered: string[];
 } {
   const rows = new Set(withFigures.map((row) => row.toUpperCase()));
   const figures = {
@@ -1341,20 +1391,31 @@ export function workbookRowsApplying({
   return (said, cellRef) => {
     const own = rowNamed(cellRef, sheetNameOfCellRef(cellRef));
     const answers = new Map<string, unknown>();
+    const spellings = new Map<string, string[]>();
     const notListed: string[] = [];
     for (const [named, value] of Object.entries(said)) {
       const key = rowNamed(named, null);
       const row = withoutFigures.find((each) => each.toUpperCase() === key);
       if (row === undefined) notListed.push(named);
-      else answers.set(row, value);
+      else {
+        answers.set(row, value);
+        spellings.set(row, [...(spellings.get(row) ?? []), named]);
+      }
     }
     const notGiven: string[] = [];
+    const notAnswered: string[] = [];
     const applying = withoutFigures.filter((row) => {
-      const { applies, unread } = rowAnswer(answers.get(row), row, figures);
+      const keys = spellings.get(row) ?? [];
+      if (keys.length > 1) {
+        notAnswered.push(...keys);
+        return true;
+      }
+      const { applies, unread, unanswered } = rowAnswer(answers.get(row), row, figures);
       notGiven.push(...unread);
+      if (unanswered) notAnswered.push(row);
       return own === null || applies(own);
     });
-    return { rows: applying, notGiven, notListed };
+    return { rows: applying, notGiven, notListed, notAnswered };
   };
 }
 
@@ -1621,6 +1682,7 @@ export function workbookBases(
         framingEveryFigure: inOrder.flatMap((each) => each.framingEveryFigure),
         withFigures: inOrder.flatMap((each) => each.withFigures),
         figureCells: inOrder.flatMap((each) => each.figureCells),
+        asTyped: inOrder.flatMap((each) => each.asTyped),
         unnamed: [
           ...inOrder.flatMap((each) => each.unnamed),
           ...prepared.tables.flatMap(({ sheetPage, crossSheetFramingText }) =>

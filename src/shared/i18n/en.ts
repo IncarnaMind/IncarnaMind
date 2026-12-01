@@ -9029,6 +9029,8 @@ export const en = {
     "Not read in rows: {rows}. Name a figure by its row as sheets names it, such as “{example}”, not by its label; a row whose answer isn’t read counts for every figure.",
   "agents.check.rowsNotListed":
     "Not read in rows: {rows}, which the line above sheets doesn’t list as rows without figures. Answer only for the rows it lists, by the names it gives them.",
+  "agents.check.rowsNotAnswered":
+    'Not read in rows: {rows}. Give each row one answer, "all" or a list of the figures it applies to; until then, each counts for every figure.',
   "agents.check.rowsNotMap":
     'rows wasn’t read: send an object that gives each row the line above sheets lists "all" or the figures it applies to. Until then, each of those rows counts for every figure.',
   "agents.check.framingChanged.one":

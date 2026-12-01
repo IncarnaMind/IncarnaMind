@@ -393,6 +393,8 @@ export interface LandedCheck {
   rowsNotGiven?: string[];
   /** The keys of `rows` that aren't rows without figures, as the agent wrote them (#3986). */
   rowsNotListed?: string[];
+  /** Rows answered with neither "all" nor a list, and each spelling of one answered twice (#3986). */
+  rowsNotAnswered?: string[];
   /** A row with a figure as `sheets` names it, for the reply to show a figure's row by (#3986). */
   rowExample?: string;
   /**
@@ -618,7 +620,8 @@ function workbookSheetsOf(
         return entry &&
           (entry.class1Lines.length > 0 ||
             entry.class2Lines.length > 0 ||
-            entry.rowKinds.withoutFigures.length > 0)
+            entry.rowKinds.withoutFigures.length > 0 ||
+            entry.rowKinds.asTyped.length > 0)
           ? [
               {
                 headerLine: entry.headerLine,
@@ -626,6 +629,7 @@ function workbookSheetsOf(
                 class2Lines: entry.class2Lines,
                 rowsWithoutFigures: entry.rowKinds.withoutFigures,
                 holdsFigures: entry.rowKinds.withFigures.length > 0,
+                asTyped: entry.rowKinds.asTyped,
               },
             ]
           : [];
@@ -1786,6 +1790,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const changesNotKept: LandedCheck["changesNotKept"] = [];
         const rowsNotGiven = new Set<string>();
         const rowsNotListed = new Set<string>();
+        const rowsNotAnswered = new Set<string>();
         let applying: ReturnType<typeof workbookRowsApplying> | undefined;
         let rowExample: string | undefined;
         const readByOf = (
@@ -1984,6 +1989,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               : undefined;
           for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
           for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
+          for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
           const mark: ClaimCheckAttributes = {
             id: randomUUID(),
             request,
@@ -2137,6 +2143,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     : undefined;
                 for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
                 for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
+                for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
                 if (readBy)
                   addSkip(
                     workbookSkipKey(
@@ -2287,6 +2294,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             changesNotKept,
             rowsNotGiven: [...rowsNotGiven],
             rowsNotListed: [...rowsNotListed],
+            rowsNotAnswered: [...rowsNotAnswered],
             ...(rowsNotGiven.size > 0 && rowExample !== undefined && { rowExample }),
             explainIn:
               language !== null && explainAgain.length > 0
