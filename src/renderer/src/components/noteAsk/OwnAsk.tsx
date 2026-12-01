@@ -797,6 +797,7 @@ function useFit(
   named: RefObject<HTMLElement | null>,
   answers: RefObject<HTMLElement | null>,
   key: string,
+  settled: RefObject<() => void>,
 ) {
   const [fit, setFit] = useState<{ room: number | null; tight: Tight }>({ room: null, tight: 0 });
   const [seen, setSeen] = useState({ shown: true, reachable: true, short: false });
@@ -979,7 +980,8 @@ function useFit(
       .join(" ");
     const pass = passes.current;
     if (pass.outside !== outside) Object.assign(pass, { outside, count: 0 });
-    if (room !== fit.room || tight !== fit.tight || says !== said) pass.count += 1;
+    const changed = room !== fit.room || tight !== fit.tight || says !== said;
+    if (changed) pass.count += 1;
     if (pass.count <= FIT_PASSES) {
       setFit((was) => (was.room === room && was.tight === tight ? was : { room, tight }));
       setSaid(says);
@@ -1015,6 +1017,10 @@ function useFit(
     // through the box's own foot to its edge, which a sticky fade alone stops short of.
     setStyle(element, "--own-ask-foot", `${foot}px`);
     markMoreBelow(element, edge);
+    // The box's room is settled for this render: what depends on it is measured now, before it is
+    // drawn. A frame later, the box of the thing itself would show taller without its line count,
+    // its second line read there, then given up (#3942).
+    if (!changed || pass.count > FIT_PASSES) settled.current();
   };
   // After each change of the card: a line shown or gone, or a step given up, moves what it needs.
   useLayoutEffect(() => measure.current());
@@ -1038,8 +1044,7 @@ function useFit(
     observer.observe(element);
     // Moved in its box by what is above it, with no scroll and no change of size (at the top of the
     // box nothing anchors the scroll): its fade comes or goes as it comes to reach past the box's
-    // edge, the line this watches, or stops. Only its fade: its fit measured from here as well, a
-    // frame after it is drawn, showed its answers with its command's second line out of view.
+    // edge, the line this watches, or stops.
     const crossing = new IntersectionObserver(
       () => markMoreBelow(element, shownIn(scroller).edge),
       { root: scroller, rootMargin: "-100% 0px 0px 0px" },
@@ -1300,6 +1305,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
       namedLine.current,
     ),
   );
+  const settledCut = useRef(() => {});
   const fit = useFit(
     read,
     command,
@@ -1311,6 +1317,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     namedLine,
     actions,
     `${question.id}\u0000${open}\u0000${change}\u0000${language}`,
+    settledCut,
   );
   const lastingGone = fit.tight >= 2;
   const isLasting = (kind: NoteAnswer) => kind === "suggested" || kind === "request";
@@ -1342,6 +1349,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     [mindId],
   );
   const cut = useCut(shownBox, `${question.id}\u0000${open}`);
+  settledCut.current = cut.measure;
   const isCut = open && (cut.above || cut.below);
   const linesId = useId();
   // On one row Deny comes first and Allow once last, as the app's approval cards put them; one under
