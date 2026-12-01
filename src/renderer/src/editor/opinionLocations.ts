@@ -2,7 +2,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE } from "../../../core/api";
 import { omittedOpinions, readOpinionSentences } from "../../../shared/opinions";
-import { verificationOf } from "../../../shared/verification";
+import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
 import { claimPlaces, claimSpans } from "./claimChecks";
 
 type BlockSentence = {
@@ -63,24 +63,28 @@ export function opinionLocations(doc: ProseMirrorNode, blockIds: ReadonlySet<str
   return sentences;
 }
 
-/** The opinions left out, by the page they were read from: each edit reads the page once, whoever asks. */
+/**
+ * The opinions left out, by the page they were read from and the workbook record its marks are
+ * read with, which is written without changing the page: each edit reads the page once, whoever asks.
+ */
 const computed = new WeakMap<
   ProseMirrorNode,
-  { stored: string; opinions: ReturnType<typeof readOpinions> }
+  { stored: string; workbook: WorkbookCheck | null; opinions: ReturnType<typeof readOpinions> }
 >();
 
 export function opinionsIn(note: ProseMirrorNode, doc: Y.Doc) {
   const stored = JSON.stringify(readOpinionSentences(doc));
+  const workbook = verificationOf(doc)?.workbook ?? null;
   const known = computed.get(note);
-  if (known?.stored === stored) return known.opinions;
-  const opinions = readOpinions(note, doc);
-  computed.set(note, { stored, opinions });
+  if (known?.stored === stored && known.workbook === workbook) return known.opinions;
+  const opinions = readOpinions(note, doc, workbook);
+  computed.set(note, { stored, workbook, opinions });
   return opinions;
 }
 
-function readOpinions(note: ProseMirrorNode, doc: Y.Doc) {
+function readOpinions(note: ProseMirrorNode, doc: Y.Doc, workbook: WorkbookCheck | null) {
   const stored = readOpinionSentences(doc);
-  const claims = claimSpans(note, verificationOf(doc)?.workbook ?? null);
+  const claims = claimSpans(note, workbook);
   // Only the Blocks an opinion can be in are placed: every key would place the whole Note again.
   // A check's opinion is one of its parts it left out, with no verdict (`omittedOpinions`).
   const blockIds = new Set([

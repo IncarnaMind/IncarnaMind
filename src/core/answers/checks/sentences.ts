@@ -891,12 +891,31 @@ function rowLabelReader(
 }
 
 /**
+ * `read` of a top-level Block as the Note's workbook record has it (`perCellWorkbookCells`), kept
+ * while the Block stays the same, for each record: a record is written without touching any Block,
+ * and `perBlock` alone would keep what the one before it said.
+ */
+function perBlockAndRecord<T>(
+  read: (block: Y.XmlElement, workbook: WorkbookCells | null) => T,
+): (block: Y.XmlElement) => T {
+  const kept = perBlock((_block: Y.XmlElement) => new WeakMap<object, { value: T }>());
+  return (block) => {
+    const workbook = perCellWorkbookCells(block.doc);
+    const reads = kept(block);
+    const known = reads.get(workbook ?? NO_WORKBOOK);
+    if (known) return known.value;
+    const value = read(block, workbook);
+    reads.set(workbook ?? NO_WORKBOOK, { value });
+    return value;
+  };
+}
+
+/**
  * Every check's mark in one of the Mind's top-level Blocks, in order. A mark an earlier check left
  * on a workbook row's label isn't one: the label is no item of a check (#3506), so nothing that
  * reads the Note's checks reads it, though it stays in the Note.
  */
-const marksOfBlock = perBlock((block): readonly MarkedSentence[] => {
-  const workbook = perCellWorkbookCells(block.doc);
+const marksOfBlock = perBlockAndRecord((block, workbook): readonly MarkedSentence[] => {
   const found = new Map<string, MarkedSentence>();
   for (const { element } of textBlocksOf(block, { charts: true })) {
     const marks = marksOfElement(element);
@@ -1144,8 +1163,8 @@ type CheckedSentence = MarkedSentence & {
   sentences: { from: number; to: number };
 };
 
-const checkedOfBlock = perBlock((block): readonly CheckedSentence[] => {
-  const isPerCellWorkbook = perCellWorkbookReader(block.doc);
+const checkedOfBlock = perBlockAndRecord((block, workbook): readonly CheckedSentence[] => {
+  const isPerCellWorkbook = () => workbook !== null;
   return marksOfBlock(block).map((marked) => {
     const { element, from, to } = marked;
     if (element.nodeName === CHART_NODE)

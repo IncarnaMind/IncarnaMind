@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import {
+  checkedSentences,
   everySentence,
   markedSentences,
   markSentence,
 } from "../../src/core/answers/checks/sentences";
-import { EXPORT_FORMATS, MIND_SETTINGS_FIELD } from "../../src/core/api";
+import { type ClaimCheckAttributes, EXPORT_FORMATS, MIND_SETTINGS_FIELD } from "../../src/core/api";
 import { verifyButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { framingKnown } from "../../src/renderer/src/homeNoteStates";
@@ -21,7 +22,7 @@ import { readClaimCheck } from "../../src/shared/claimChecks";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 import { countingCheckOf } from "../../src/shared/markKeys";
 import { mindCheckOf, writeMindCheck } from "../../src/shared/mindCheck";
-import { isVerifiedBlock, verificationOf } from "../../src/shared/verification";
+import { isVerifiedBlock, verificationOf, writeVerification } from "../../src/shared/verification";
 import { workbookSkipKey } from "../../src/shared/workbookTable";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
@@ -51,6 +52,14 @@ const ROWS = { "Inputs!5": "all", "Inputs!6": "all", "Costs!4": "all" };
  * with, checked with `ROWS`, when a label was an item of a check (before #3506).
  */
 const MAIN_LABEL_JUDGED_WITH = { file: "24z25w4op96", rows: "1fb72xgukq\nInputs!5\nInputs!6" };
+/** The check main stored on the label "Rent" (Inputs!A2), as it stored a text item's: `note`'s. */
+const mainLabelCheck = (note: ClaimCheckAttributes): ClaimCheckAttributes => ({
+  ...note,
+  id: "earlier-label-check",
+  text: "Rent",
+  parts: note.parts?.map((part) => ({ ...part, span: { start: 0, end: 4 } })),
+  judgedWith: MAIN_LABEL_JUDGED_WITH,
+});
 const MOORINGS = "Moorings for 2026 cost 2200.";
 
 interface Given {
@@ -318,6 +327,53 @@ async function workbookNote(build: (book: WorkbookBuilder) => void) {
   return { core, client, given, check, edit, read, exported };
 }
 
+/**
+ * The harbour budget checked, then main's mark on its label "Rent" (Inputs!A2), and a way to write
+ * the Note's workbook record alone, no Block touched: only a record that names the cells reads the
+ * Note cell by cell (#3920), and only then is the label no item.
+ */
+async function labelMarkedByMain() {
+  const note = await workbookNote(harbourBudget);
+  await note.check({ rows: ROWS });
+  const before = await note.read("en");
+  const exportedBefore = await note.exported();
+  const blocks = note.client.blocks;
+  const rent = everySentence(blocks).find((each) => each.text === "Rent");
+  const vatNote = markedSentences(blocks).find((each) => each.check.text === "Costs exclude VAT.");
+  const verification = verificationOf(note.client.doc);
+  const workbook = verification?.workbook;
+  if (!rent || !vatNote) throw new Error("The Note lost its cells.");
+  if (!verification || !workbook?.cells) throw new Error("The Note isn't checked cell by cell.");
+  note.client.doc.transact(() => {
+    markSentence(rent.element, rent.from, rent.to, mainLabelCheck(vatNote.check));
+  });
+  await note.client.settled();
+
+  const { cells, ...notCellByCell } = workbook;
+  const settings = note.client.doc.getMap(MIND_SETTINGS_FIELD);
+  const record = async (namesCells: boolean) => {
+    writeVerification(settings, {
+      ...verification,
+      workbook: namesCells ? { ...notCellByCell, cells } : notCellByCell,
+    });
+    await note.client.settled();
+  };
+  /** Whether the two walks every reader of the Note's checks goes through read the label's mark. */
+  const labelRead = () =>
+    [markedSentences(blocks), checkedSentences(blocks)].map((marks) =>
+      marks.some((each) => each.check.id === "earlier-label-check"),
+    );
+  /**
+   * Read with a record that names no cells, no check reads as it was judged: each export says the
+   * six items' checks and the label's, seven, need a re-check.
+   */
+  const exportsReadTheLabel = async () => {
+    for (const said of Object.values(await note.exported()))
+      expect(said).toMatchObject({ needsRecheck: 7 });
+  };
+  return { note, before, exportedBefore, record, labelRead, exportsReadTheLabel };
+}
+
 /** Whether `element` still holds the mark of the check `id`, read from its text as stored. */
 const holdsMark = (element: Y.XmlElement, id: string): boolean =>
   element
@@ -437,13 +493,12 @@ describe("A workbook's row label, no item of its Note's check (#3506)", () => {
     const checked = mindCheckOf(note.client.doc);
     if (!checked) throw new Error("The Note holds no check.");
     note.client.doc.transact(() => {
-      markSentence(inputsRent.element, inputsRent.from, inputsRent.to, {
-        ...vatNote.check,
-        id: "earlier-label-check",
-        text: "Rent",
-        parts: vatNote.check.parts?.map((part) => ({ ...part, span: { start: 0, end: 4 } })),
-        judgedWith: MAIN_LABEL_JUDGED_WITH,
-      });
+      markSentence(
+        inputsRent.element,
+        inputsRent.from,
+        inputsRent.to,
+        mainLabelCheck(vatNote.check),
+      );
       markSentence(costsRent.element, costsRent.from, costsRent.to, {
         ...figure.check,
         id: "copied-label-check",
@@ -477,6 +532,33 @@ describe("A workbook's row label, no item of its Note's check (#3506)", () => {
 
     await note.check({ rows: ROWS, again: true });
     await unread();
+  });
+
+  // protects=a workbook record written alone, with no Block touched, is read at once by every reader of the Note's checks: a label's old mark read while the record named no cells goes the moment it names them again, on the page, the button and in every export; fails_when=a reader keeps what it read under the earlier record until a Block changes
+  test("a label's old mark goes as soon as the record names the cells again, with no cell touched", async () => {
+    const { note, before, exportedBefore, record, labelRead, exportsReadTheLabel } =
+      await labelMarkedByMain();
+    await record(false);
+    expect(labelRead()).toEqual([true, true]);
+    await exportsReadTheLabel();
+
+    await record(true);
+    expect(labelRead()).toEqual([false, false]);
+    expect(await note.read("en")).toEqual(before);
+    expect(await note.exported()).toEqual(exportedBefore);
+  });
+
+  // protects=a workbook record that stops naming the cells, written alone, is read at once: a label's old mark read by nothing under the record that named them is read again, as any check's, on the page and in every export; fails_when=a reader keeps what it read under the earlier record until a Block changes
+  test("a label's old mark comes back as soon as the record stops naming the cells", async () => {
+    const { note, exportedBefore, record, labelRead, exportsReadTheLabel } =
+      await labelMarkedByMain();
+    expect(labelRead()).toEqual([false, false]);
+    expect(await note.exported()).toEqual(exportedBefore);
+
+    await record(false);
+    expect(labelRead()).toEqual([true, true]);
+    expect((await note.read("en")).drawn).toContain("Rent");
+    await exportsReadTheLabel();
   });
 
   // protects=in a label cell of two sentences, a mark an earlier check left on the sentence that only labels its row is read by nothing, while the cell's other sentence keeps its own result, as the check's items read each sentence; fails_when=the label sentence's mark is drawn, counted or exported, or the other sentence's result is dropped with it
