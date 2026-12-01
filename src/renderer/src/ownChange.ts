@@ -19,6 +19,7 @@ import {
 } from "./editor/changePlacement";
 import { type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
+import { addMarkAllowed } from "./editor/figurePlaces";
 import { useEdits } from "./editWithAi";
 import { checksHandedFile } from "./handedFiles";
 import { translateNow } from "./i18n";
@@ -100,8 +101,8 @@ export function acceptChange(
     }
     tr.insertText(edit.text, edit.from, edit.to);
     const end = edit.from + edit.text.length;
-    if (checked) tr.addMark(edit.from, end, checked);
-    if (generated) tr.addMark(edit.from, end, generated.create());
+    if (checked) addMarkAllowed(tr, edit.from, end, checked);
+    if (generated) addMarkAllowed(tr, edit.from, end, generated.create());
   }
   core
     .saveCheckpoint(mindId, "accept")

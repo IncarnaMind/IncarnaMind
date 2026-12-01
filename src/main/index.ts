@@ -71,6 +71,7 @@ import { watchSummaryClosing } from "./meetings/summaryClosing";
 import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
 import { createSystemNotifications } from "./notifications";
 import { createOpenNoteEditor } from "./openNoteEditor";
+import { whenPageLoaded } from "./pageLoaded";
 import { chooseExecutor, createElectronAdapters, homeFolder, systemBrowser } from "./platform";
 import { acquireInstance } from "./singleInstance";
 import {
@@ -440,9 +441,9 @@ function showFront(): BrowserWindow | null {
 function showFrontAndSend(channel: string, ...message: unknown[]): void {
   const window = showFront();
   if (!window) return;
-  const send = () => window.webContents.send(channel, ...message);
-  if (window.webContents.isLoading()) window.webContents.once("did-finish-load", send);
-  else send();
+  whenPageLoaded(window.webContents, () => {
+    if (!window.isDestroyed()) window.webContents.send(channel, ...message);
+  });
 }
 
 // An app link the system hands over (ADR-0033) goes to the core, which shows its item or keeps it
@@ -535,13 +536,9 @@ function exposeCore(core: Core): void {
         return;
       }
       if (!target.isDestroyed()) {
-        if (target.webContents.isLoading()) {
-          target.webContents.once("did-finish-load", () => {
-            if (!target.isDestroyed()) target.webContents.send(EVENT_CHANNEL, name, payload);
-          });
-        } else {
-          target.webContents.send(EVENT_CHANNEL, name, payload);
-        }
+        whenPageLoaded(target.webContents, () => {
+          if (!target.isDestroyed()) target.webContents.send(EVENT_CHANNEL, name, payload);
+        });
       }
       if (brings) showFront();
       return;

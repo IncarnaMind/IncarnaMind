@@ -5,6 +5,7 @@ import type { Editor, JSONContent } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import {
   addDocuments,
+  checkChanged,
   checkNote,
   useLocalChatModel as chooseScriptedModel,
   createDataFolder,
@@ -260,12 +261,16 @@ const markOffsets = (window: Page) =>
     return offsets;
   });
 
-/** `markOffsets` once the frame after the next is drawn: the margin places its marks in a frame. */
-const drawnOffsets = async (window: Page) => {
-  await window.evaluate(
+/** The frame after the next drawn: the margin places its marks in a frame. */
+const framesDrawn = (window: Page) =>
+  window.evaluate(
     () =>
       new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(null)))),
   );
+
+/** `markOffsets` once the frame after the next is drawn. */
+const drawnOffsets = async (window: Page) => {
+  await framesDrawn(window);
   return markOffsets(window);
 };
 
@@ -358,4 +363,178 @@ test("the marks of a table's cell follow their sentences when typing in the next
   expect(typed, "every mark is level with its sentence as the key is drawn").toEqual(
     await drawnOffsets(window),
   );
+});
+
+/** The id of the check on the first `words` in the Note. */
+const checkOn = (window: Page, words: string) =>
+  editorOf(window).evaluate((dom, text) => {
+    let id = "";
+    (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+      if (!id && node.isText && node.text?.includes(text))
+        id = String(node.marks.find((mark) => mark.type.name === "claimCheck")?.attrs.id ?? "");
+      return !id;
+    });
+    return id;
+  }, words);
+
+/**
+ * How many marks are drawn, and the checks whose mark is more than a pixel off its sentence's line,
+ * with how far: its first line in the margin, its last when the margin has folded and the mark
+ * stands after the sentence's last word.
+ */
+const level = async (window: Page) => {
+  await framesDrawn(window);
+  const offsets = await window.evaluate(() => {
+    const offsets: Record<string, number> = {};
+    for (const mark of document.querySelectorAll<HTMLElement>('[data-testid="claim-mark"]')) {
+      const id = mark.dataset.claim ?? "";
+      const lines = [...document.querySelectorAll(`[data-claim-check="${id}"]`)].flatMap(
+        (words) => [...words.getClientRects()],
+      );
+      const line = mark.classList.contains("claim-mark--inline") ? lines.at(-1) : lines[0];
+      if (!line) continue;
+      const box = mark.getBoundingClientRect();
+      offsets[id] = Math.round(box.top + box.height / 2 - (line.top + line.height / 2));
+    }
+    return offsets;
+  });
+  return {
+    marks: Object.keys(offsets).length,
+    offLevel: Object.entries(offsets).flatMap(([id, offset]) =>
+      Math.abs(offset) > 1 ? [`${id} ${offset}px`] : [],
+    ),
+  };
+};
+
+test("every mark stays level with its sentence after a paste above, an undo, a table row added above and a zoom, and as a card opens, the selection moves and a check lands", async () => {
+  test.setTimeout(240_000);
+  const { app, window } = await aNewNote();
+  const cell = (content: JSONContent[]): JSONContent => ({
+    type: "tableCell",
+    content: [paragraph(content)],
+  });
+  await checked(window, [
+    paragraph([{ type: "text", text: "Tide notes" }]),
+    paragraph([{ type: "text", text: LOG }]),
+    {
+      type: "table",
+      content: [
+        {
+          type: "tableRow",
+          content: [
+            cell(await citingSpring(window, NEAP)),
+            cell([{ type: "text", text: "The ferry leaves the quay at 6 every morning." }]),
+          ],
+        },
+      ],
+    },
+    paragraph(await citingSpring(window, HARBOUR)),
+    paragraph([{ type: "text", text: SPRING }]),
+  ]);
+  await showEveryCheckResult(window);
+  await motionSettled(window);
+  const count = await marks(window).count();
+  expect(count, "every sentence has its mark").toBeGreaterThanOrEqual(4);
+  const drawn = { marks: count, offLevel: [] };
+  expect(await level(window), "every mark is level with its sentence").toEqual(drawn);
+  const [neap, harbour] = await Promise.all([
+    checkOn(window, "Neap tides"),
+    checkOn(window, "Harbours publish"),
+  ]);
+  const tops = await lineTops(window);
+  const editor = editorOf(window);
+
+  // Two paragraphs pasted above every check move every sentence down, and every mark with it.
+  await caretAt(window, "Tide notes", "before");
+  await editor.evaluate((dom) =>
+    (dom as unknown as { editor: Editor }).editor.view.pasteHTML(
+      "<p>Read the tables before going out.</p><p>Ask the harbour office when in doubt.</p>",
+    ),
+  );
+  await expect
+    .poll(async () => (await lineTops(window))[harbour] ?? 0)
+    .toBeGreaterThan((tops[harbour] ?? 0) + 20);
+  await expect.poll(() => level(window), { message: "after a paste above" }).toEqual(drawn);
+  await undoInNote(window);
+  await expect.poll(() => lineTops(window)).toEqual(tops);
+  await expect.poll(() => level(window), { message: "after the paste is undone" }).toEqual(drawn);
+
+  // Words pasted into the line above wrap it onto a second line.
+  await caretAt(window, "Tide notes");
+  await editor.evaluate((dom) =>
+    (dom as unknown as { editor: Editor }).editor.view.pasteText(
+      " for the harbour team, the lifeboat crew and every skipper who keeps a boat at the quay over the winter",
+    ),
+  );
+  await expect
+    .poll(async () => (await lineTops(window))[harbour] ?? 0)
+    .toBeGreaterThan((tops[harbour] ?? 0) + 10);
+  await expect.poll(() => level(window), { message: "after words pasted above" }).toEqual(drawn);
+  await undoInNote(window);
+  await expect.poll(() => lineTops(window)).toEqual(tops);
+
+  // A row added above the table's checked sentence moves it and everything under the table.
+  await caretAt(window, "Neap tides");
+  await window.keyboard.press("ControlOrMeta+Alt+ArrowUp");
+  await expect(editor.locator("tr")).toHaveCount(2);
+  await expect
+    .poll(async () => (await lineTops(window))[neap] ?? 0)
+    .toBeGreaterThan((tops[neap] ?? 0) + 10);
+  await expect.poll(() => level(window), { message: "after a row added above" }).toEqual(drawn);
+  await undoInNote(window);
+  await expect(editor.locator("tr")).toHaveCount(1);
+  await expect.poll(() => level(window), { message: "after the row is undone" }).toEqual(drawn);
+
+  // A zoom changes no text, only how large the window draws it: the margin hears it from its
+  // observers. At 1.25 the pane narrows past where the margin folds into the text.
+  const browserWindow = await app.browserWindow(window);
+  const width = await window.evaluate(() => innerWidth);
+  try {
+    await browserWindow.evaluate((win) => win.webContents.setZoomFactor(1.25));
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBeLessThan(width);
+    await expect(marks(window).first()).toHaveClass(/claim-mark--inline/);
+    await expect.poll(() => level(window), { message: "zoomed in" }).toEqual(drawn);
+  } finally {
+    await browserWindow.evaluate((win) => win.webContents.setZoomFactor(1));
+  }
+  await expect.poll(() => window.evaluate(() => innerWidth)).toBe(width);
+  await expect(marks(window).first()).not.toHaveClass(/claim-mark--inline/);
+  await expect.poll(() => level(window), { message: "zoomed back" }).toEqual(drawn);
+
+  // A card opening and the selection taking in a checked sentence change how marks show, and no
+  // mark's place.
+  await openCard(window, marks(window).and(window.locator(`[data-claim="${harbour}"]`)));
+  expect(await level(window), "with a card open").toEqual(drawn);
+  await window.keyboard.press("Escape");
+  await expect(window.getByTestId("claim-card")).toHaveCount(0);
+  await editor.evaluate((dom, words) => {
+    const { editor: tiptap } = dom as unknown as { editor: Editor };
+    let from = -1;
+    tiptap.state.doc.descendants((node, pos) => {
+      const index = from < 0 && node.isText ? (node.text ?? "").indexOf(words) : -1;
+      if (index >= 0) from = pos + index;
+      return from < 0;
+    });
+    tiptap
+      .chain()
+      .focus()
+      .setTextSelection({ from, to: tiptap.state.doc.resolve(from).end() })
+      .run();
+  }, "Harbours publish");
+  await expect(marks(window).and(window.locator(`[data-claim="${harbour}"]`))).toHaveAttribute(
+    "data-selected",
+    "true",
+  );
+  expect(await level(window), "with a checked sentence selected").toEqual(drawn);
+
+  // A sentence written and checked: its mark lands level with it, and every other stays.
+  await caretAt(window, "at full moon.");
+  await window.keyboard.press("Enter");
+  await window.keyboard.type("Neap tides come a week after spring tides.");
+  await checkChanged(window);
+  await expect(marks(window)).toHaveCount(count + 1, { timeout: 30_000 });
+  await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
+  await expect
+    .poll(() => level(window), { message: "after a check lands" })
+    .toEqual({ marks: count + 1, offLevel: [] });
 });

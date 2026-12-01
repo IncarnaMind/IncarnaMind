@@ -11,6 +11,7 @@ import { EditorState } from "@tiptap/pm/state";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes, MIND_SETTINGS_FIELD } from "../../src/core";
+import { fitsSheetResultBound } from "../../src/core/agents/sheetParts";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
   createWorkbookSnapshotPool,
@@ -75,6 +76,7 @@ interface Task {
   task: string;
   how: string;
   sentences: { n: number; text: string; cell?: string; row?: string; column?: string }[];
+  more?: string;
 }
 
 interface Reported {
@@ -968,6 +970,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     expect(reported.next?.split("\n")).toEqual([
       "No change was kept for sentence 1, 3: a sentence with that verdict takes none. Nothing more is needed for it.",
       "No change was kept for sentence 4: its words to replace aren’t in the sentence exactly once. To give one, report that sentence again with the same verdict and replace copied exactly from the sentence’s words.",
+      `Sentence 4: “${SOURCES}”`,
     ]);
 
     const client = await connectToMind(core, mindId);
@@ -1026,13 +1029,131 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     );
     expect(reported.next?.split("\n")).toEqual([
       "No change was kept for sentence 1: it holds a [cite:…] token. A change is the sentence’s words only, and its Citations stay where they are. To give one, report that sentence again with the same verdict and the change without the token.",
+      `Sentence 1: “${SPRING}”`,
       "No change was kept for sentence 2: it runs over a line break. A change is words of one sentence, on one line. To give one, report that sentence again with the same verdict and the change on one line.",
+      `Sentence 2: “${NEAP}”`,
       "No change was kept for sentence 3: it holds the character that stands for a Citation or figure in the sentence. To give one, report that sentence again with the same verdict and only the words around it.",
+      `Sentence 3: “${PENGUINS}”`,
       "No change was kept for sentence 4: it is longer than one sentence can be (1000 characters). To give one, report that sentence again with the same verdict and a change of that sentence alone.",
+      `Sentence 4: “${SOURCES}”`,
     ]);
     const client = await connectToMind(core, mindId);
     await client.settled();
     for (const span of claimSpans(readMind(client))) expect(span.check.change).toBeUndefined();
+  });
+
+  // protects=when report_check refuses a change because replace isn't in sentence n once (e.g. an agent passes Document numbers as sentence numbers), next quotes each refused sentence's held text in EN and ZH (never for takes-none or same) so the wrong sentence number is immediately identifiable, and 11 long refused sentences clip at 200 chars and stay inside DEFAULT_RESULT_BOUND (#3973); fails_when=changeNotOnce omits held sentence text, leaks beyond 200 chars, or overflows the result bound.
+  it("quotes held sentence text on actionable change refusals in EN and ZH and keeps 11 long refused sentences inside the result bound (#3973)", async () => {
+    // 1. Document-numbers-as-sentence-numbers scenario (11 sentences, wrong n for 3 changes):
+    const docSentences = [
+      "Larkmoor carried 41,200 passengers in 2025.",
+      "79.6% of sailings left on time.",
+      "Larkmoor logged 12 safety incidents in 2025.",
+      "Pellin carried 33,638 passengers in 2025.",
+      "77.4% of sailings left on time.",
+      "Pellin logged 9 safety incidents in 2025.",
+      "Corvane carried 52,110 passengers in 2025.",
+      "81.2% of sailings left on time.",
+      "Corvane logged 15 safety incidents in 2025.",
+      "Fenholm carried 18,400 passengers in 2025.",
+      "84.0% of sailings left on time.",
+    ];
+    const { core, agent } = await paired();
+    const { mindId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Terminals", markdown: docSentences.join("\n\n") },
+      }),
+    );
+    const given = await task(agent, mindId);
+    const twice = await cited(agent, "Spring tides happen twice a month");
+    const reportedEn = structured<Reported>(
+      await report(agent, mindId, given.task, [
+        // Agent sends Document numbers 2, 5, 8 instead of the passenger-count sentences 4, 7, 10:
+        {
+          n: 2,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "33,638", with: "23,638" },
+        },
+        {
+          n: 5,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "52,110", with: "42,110" },
+        },
+        {
+          n: 8,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "18,400", with: "14,400" },
+        },
+        // Non-actionable refusal ("same") asks for nothing more and does not quote sentence text.
+        {
+          n: 1,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "41,200", with: "41,200" },
+        },
+      ]),
+    );
+    const enLines = reportedEn.next?.split("\n") ?? [];
+    expect(enLines).toContain("Sentence 2: “79.6% of sailings left on time.”");
+    expect(enLines).toContain("Sentence 5: “77.4% of sailings left on time.”");
+    expect(enLines).toContain("Sentence 8: “81.2% of sailings left on time.”");
+    expect(reportedEn.next).not.toContain("Sentence 1:");
+
+    // Same refusal in Simplified Chinese formats as "第 {n} 句：“{text}”".
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const reportedZh = structured<Reported>(
+      await report(agent, mindId, given.task, [
+        {
+          n: 2,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "33,638", with: "23,638" },
+        },
+      ]),
+    );
+    expect(reportedZh.next).toContain("第 2 句：“79.6% of sailings left on time.”");
+    await core.updateSettings({ user: { language: "en" } });
+
+    // 2. 11 long sentences (>300 chars each) refused together: each clipped at 200 chars and whole reply stays inside DEFAULT_RESULT_BOUND.
+    const longSentences = Array.from(
+      { length: 11 },
+      (_, idx) =>
+        `Terminal ${idx + 1} recorded ${"long harbour traffic details ".repeat(14)}in 2025.`,
+    );
+    const longCreated = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Long sentences", markdown: longSentences.join("\n\n") },
+      }),
+    );
+    const longGiven = await task(agent, longCreated.mindId);
+    const longReported = structured<Reported>(
+      await report(
+        agent,
+        longCreated.mindId,
+        longGiven.task,
+        longGiven.sentences.map(({ n }) => ({
+          n,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "nonexistent figure", with: "other" },
+        })),
+      ),
+    );
+    const quotedLines = (longReported.next?.split("\n") ?? []).filter((line) =>
+      line.startsWith("Sentence "),
+    );
+    expect(quotedLines).toHaveLength(11);
+    for (const line of quotedLines) {
+      expect(line).toMatch(/^Sentence \d+: “.{1,200}”$/);
+      expect(line).toContain("…");
+    }
+    const serialized = JSON.stringify(longReported);
+    expect(Buffer.byteLength(serialized, "utf8")).toBeLessThanOrEqual(32_000);
   });
 
   // protects=an agent's library unsettled mark is settled for check_mind_yourself and read_mind, never becomes Supported, never leaks unshared Folder changes to the agent, re-queues on shared Folder changes, and handles a failed missing-column run_analysis cleanly (#2525); fails_when=check_mind_yourself loops on library unsettled, unshared Folder edits re-queue the agent, or a failed run masks library unsettled.
@@ -1407,7 +1528,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mindId);
 
       const given = await task(agent, mindId);
-      expect(given.sentences).toEqual([
+      expect(given.sentences).toMatchObject([
         { n: 1, text: "Merged" },
         { n: 2, text: "Margin", cell: "Merged!A2", column: "Metric" },
         { n: 3, text: "42%", cell: "Merged!B2", row: "Margin", column: "2026" },
@@ -1634,7 +1755,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mindId);
 
       const given = await task(agent, mindId);
-      expect(given.sentences).toEqual([
+      expect(given.sentences).toMatchObject([
         { n: 1, text: "Terms" },
         { n: 2, text: "Break clause", cell: "Terms!A2", column: "Topic" },
         {
@@ -1759,7 +1880,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         excluded: [],
         checkedAt: "2026-11-28T09:00:00.000Z",
         outside: true,
-        judgedWith: fingerprintOf(basis),
+        judgedWith: { file: fingerprintOf(basis) },
       });
       client.doc.transact(() => {
         markSentence(
@@ -2026,7 +2147,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mindId);
 
       const given = await task(agent, mindId);
-      expect(given.sentences).toEqual([
+      expect(given.sentences).toMatchObject([
         { n: 1, text: "Terms" },
         { n: 2, text: "Payment terms", cell: "Terms!A2", column: "Topic" },
         {
@@ -2056,7 +2177,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(partial.unreported).toEqual([4]);
 
       const remaining = await task(agent, mindId);
-      expect(remaining.sentences).toEqual([
+      expect(remaining.sentences).toMatchObject([
         {
           n: 1,
           text: "Payment is due in 30 days.",
@@ -2116,8 +2237,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const c3Fresh = freshTask.sentences.find(
         (each) => each.text === "300" && each.column === "2027",
       );
-      expect(b3Fresh).toEqual({ n: 5, text: "200", cell: "Vert!B3", column: "2026" });
-      expect(c3Fresh).toEqual({ n: 6, text: "300", cell: "Vert!C3", column: "2027" });
+      expect(b3Fresh).toMatchObject({ n: 5, text: "200", cell: "Vert!B3", column: "2026" });
+      expect(c3Fresh).toMatchObject({ n: 6, text: "300", cell: "Vert!C3", column: "2027" });
       if (!a2Fresh || !b2Fresh || !c2Fresh || !b3Fresh || !c3Fresh) {
         throw new Error("Expected Vert cells missing.");
       }
@@ -2200,11 +2321,11 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(wbTask.how).not.toContain("every cell on that row is nothing to check");
       expect(wbTask.how).not.toContain("a drafting or review notice");
       expect(wbTask.how).not.toContain("an internal cross-reference");
-      expect(wbTask.sheets?.[0]).toContain(
+      expect(wbTask.sheets?.join("\n")).toContain(
         "Preliminary working schedule for internal committee review",
       );
       // Every non-empty cell emits (including col A) while covered merge cells (B3, B4:G4, C8) do not.
-      expect(wbTask.sentences).toEqual([
+      expect(wbTask.sentences).toMatchObject([
         { n: 1, text: "Schedule" },
         {
           n: 2,
@@ -2391,7 +2512,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mindId);
 
       const given = await task(agent, mindId);
-      expect(given.sentences).toEqual([
+      expect(given.sentences).toMatchObject([
         { n: 1, text: "Annual revenue summary" },
         { n: 2, text: "Overview", cell: "Annual revenue summary!A2", column: "Topic" },
         {
@@ -2430,6 +2551,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         documents: docs,
         kept: [],
         folderId: folder.id,
+        title: "",
         t: (key, params) => translate("en", key, params),
         model: () => null,
         readQuote: (attrs) => attrs.quote ?? null,
@@ -2734,7 +2856,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
 
       // Call 2: land Budget!C2 (partial mid-row completion) -> existing marks stay standing!
       const task2 = await task(agent, mindId);
-      expect(task2.sentences).toEqual([
+      expect(task2.sentences).toMatchObject([
         { n: 1, text: "150", cell: "Budget!C2", row: "Revenue", column: "Q2" },
       ]);
       await report(agent, mindId, task2.task, [{ n: 1, verdict: "supported", cites: [finCite] }]);
@@ -2772,8 +2894,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const liveRecheck = structured<Task & { sheets?: string[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
-      expect(liveRecheck.sheets?.[0]).toContain("Row 2: Revenue | 110 | £m");
-      expect(liveRecheck.sheets?.[0]).not.toContain("Row 2: Revenue | 110 | £k");
+      expect(liveRecheck.sheets?.join("\n")).toContain("Units!2: Revenue | 110 | £m");
+      expect(liveRecheck.sheets?.join("\n")).not.toContain("Units!2: Revenue | 110 | £k");
       expect(liveRecheck.sentences.map((each) => each.cell)).toEqual([
         "Units!A2",
         "Units!B2",
@@ -2863,9 +2985,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Budget!A2",
         "Budget!B2",
       ]);
-      expect(afterEditTask.sheets?.[0]).toContain("Row 3: 2026 | 110");
-      expect(afterEditTask.sheets?.[0]).toContain("Row 4:  | Other income | 110");
-      expect(afterEditTask.sheets?.[1]).toContain("Row 2: Revenue | 250 | 150");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Units!3: 2026 | 110");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Units!4:  | Other income | 110");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Budget!2: Revenue | 250 | 150");
     });
 
     it("P1-1, P1-2, and O(N) perf: preserves fresh col-A marks across calls, keeps Call-1 marks standing with Accept live when Call 2 skips numeric year sibling, and lands 300 cells well under 1 s (#3920)", async () => {
@@ -3038,27 +3160,45 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Every metric value in the schedule is 42.",
       );
 
-      const tTaskStart = performance.now();
-      const bigTask = await task(agent, bigVer.mind.id);
-      const taskMs = performance.now() - tTaskStart;
-      expect(bigTask.sentences).toHaveLength(301);
+      // Bounded check_mind_yourself (#3941) pages a 301-sentence workbook across small results.
+      let totalSentences = 0;
+      let totalMarked = 0;
+      let taskMs = 0;
+      let landMs = 0;
+      let batches = 0;
+      let lastReport: Reported | null = null;
+      while (batches < 20) {
+        const tTaskStart = performance.now();
+        const bigTask = await task(agent, bigVer.mind.id);
+        taskMs += performance.now() - tTaskStart;
+        expect(fitsSheetResultBound(bigTask)).toBe(true);
+        if (bigTask.sentences.length === 0) break;
+        batches += 1;
+        totalSentences += bigTask.sentences.length;
 
-      const tLandStart = performance.now();
-      const bigReport = structured<Reported>(
-        await report(
-          agent,
-          bigVer.mind.id,
-          bigTask.task,
-          bigTask.sentences.map((each) =>
-            each.row
-              ? { n: each.n, verdict: "supported", cites: [metricCite] }
-              : { n: each.n, verdict: "nothing to check" },
+        const tLandStart = performance.now();
+        const bigReport = structured<Reported>(
+          await report(
+            agent,
+            bigVer.mind.id,
+            bigTask.task,
+            bigTask.sentences.map((each) =>
+              each.row
+                ? { n: each.n, verdict: "supported", cites: [metricCite] }
+                : { n: each.n, verdict: "nothing to check" },
+            ),
           ),
-        ),
-      );
-      const landMs = performance.now() - tLandStart;
-      expect(bigReport).toMatchObject({ marked: 250, unreported: [], next: null });
-      // Target < 1000 ms (down from 49,500 ms O(N²) regression).
+        );
+        landMs += performance.now() - tLandStart;
+        expect(bigReport.unreported).toEqual([]);
+        totalMarked += bigReport.marked;
+        lastReport = bigReport;
+        if (!bigTask.more) break;
+      }
+      expect(totalSentences).toBe(301);
+      expect(totalMarked).toBe(250);
+      expect(lastReport).toMatchObject({ unreported: [], next: null });
+      // Target < 1000 ms total across bounded batches (down from 49,500 ms O(N²) regression).
       expect(taskMs).toBeLessThan(1_000);
       expect(landMs).toBeLessThan(1_000);
     });
@@ -3130,7 +3270,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         );
 
         const given = await task(agent, mindId);
-        expect(given.sentences).toEqual([
+        expect(given.sentences).toMatchObject([
           { n: 1, text: "120", cell: "S!B2", row: "Revenue", column: "2025" },
         ]);
 
@@ -3379,7 +3519,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       ]);
       const b3After = afterCall2[0];
       if (!b3After) throw new Error("B3 mark missing.");
-      expect(b3After.check.judgedWith).toBe(b3JudgedWithBefore);
+      expect(b3After.check.judgedWith).toEqual(b3JudgedWithBefore);
       expect(placeChange(EditorState.create({ doc: readMind(client) }), b3After)).toEqual({
         ok: false,
         why: "none",
@@ -3523,7 +3663,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       // B2 ("Finance team") skip is withdrawn -> re-sent in next task, AND counted in noteHealth & checkRecord!
       await askCheck(mindId);
       const afterTask = await task(agent, mindId);
-      expect(afterTask.sentences).toEqual([
+      expect(afterTask.sentences).toMatchObject([
         { n: 1, text: "Approved by", cell: "Signoff!A2", column: "Role" },
         {
           n: 2,
@@ -3549,6 +3689,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         documents: docs,
         kept: [],
         folderId: folder.id,
+        title: "",
         t: (key, params) => translate("en", key, params),
         model: () => null,
         readQuote: (attrs) => attrs.quote ?? null,
@@ -4325,6 +4466,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           documents: docs,
           kept: [],
           folderId: folder.id,
+          title: "",
           t: (key, params) => translate("en", key, params),
           model: () => null,
           readQuote: (attrs) => attrs.quote ?? null,

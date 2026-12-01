@@ -33,6 +33,7 @@
  * Citations as tokens. Every call is recorded for the pairing's activity list.
  */
 
+import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { ownTextLength, turnWaits, waitsForUser } from "../../shared/askedChanges";
 import type { NodeJSON } from "../../shared/blockJson";
@@ -45,7 +46,7 @@ import {
 } from "../../shared/citations";
 import { CHANGE_CHARS, givenChange } from "../../shared/claimChange";
 import { formatFullDateTime } from "../../shared/dates";
-import { unitsOf } from "../../shared/i18n/join";
+import { gap, unitsOf } from "../../shared/i18n/join";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import { LIBRARY_FACTS, libraryRow, sourceWords } from "../../shared/libraryFacts";
 import { isListedMind } from "../../shared/listedMinds";
@@ -80,14 +81,17 @@ import type {
   JudgedSentence,
   LandedCheck,
   NotJudgedReason,
+  SheetDeliveryRecord,
+  SheetDeliveryStore,
 } from "../answers/checks/judgedOutside";
+import { NOTHING_LEFT_TASK } from "../answers/checks/judgedOutside";
 import type { NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
-import { estimateTokens } from "../answers/context";
+import { estimateTokens, tokensOfParts } from "../answers/context";
 import { saidBetween, withCueMarks } from "../answers/cueMarks";
-import { withoutOverlap } from "../answers/documentText";
+import { repeatedLength, withoutOverlap } from "../answers/documentText";
 import {
   type AgentActivity,
   type AgentCitationShown,
@@ -98,10 +102,12 @@ import {
   type AgentToolName,
   ALL_SHARED_ID,
   BLOCK_ID_ATTRIBUTE,
+  CITATION_NODE,
   type Citation,
   type CitationLocation,
   type CitationRecheck,
   type ClaimChange,
+  type DocumentStatus,
   type Effect,
   GENERATED_MARK,
   type LibrarySource,
@@ -117,7 +123,7 @@ import type { CheckRecord } from "../checkRecord";
 import { plainText } from "../conversations/search";
 import type { CitationSource } from "../documents";
 import { keywordTerms } from "../documents/keywords";
-import { notReadSummary } from "../documents/notRead";
+import { MAX_NAMED_PARTIAL, notReadSummary } from "../documents/notRead";
 import type { WindowedPassage } from "../documents/search";
 import type { SearchToolParameters } from "../documents/searchTool";
 import { isRecord } from "../errors";
@@ -129,10 +135,11 @@ import { isKnownKind } from "../mindAccess";
 import type { Footnote } from "../mindText";
 import { insertBlocks } from "../noteAdding";
 import { callMarkupIn } from "../tools/callMarkup";
-import { type Looking, lookingText } from "./ask";
+import { type Looking, lookingParts } from "./ask";
 import {
   type AskedChecks,
   type CallHears,
+  type CheckRefusalCause,
   type RunGrant,
   replyTurnIdOf,
   type SelectedInBlock,
@@ -143,6 +150,7 @@ import {
   type AgentCanvasText,
   type CanvasesInput,
   type CanvasToolDeps,
+  canvasReached,
   createCanvasTools,
 } from "./canvases";
 import {
@@ -168,12 +176,30 @@ import {
 } from "./inlineCitations";
 import { howToJudge, OWN_VERDICTS, type OwnVerdict } from "./ownCheck";
 import {
+  citeSpansOf,
   createPassageCiteRegistry,
   formatCitedTimedText,
   formatCitedWindow,
+  HANDLE_STAND_IN,
+  type PassageCiteLookup,
   type PassageCiteRegistry,
+  type PassagePlace,
+  type PassageSentenceSpan,
   sentenceSpansOf,
+  sentenceTag,
 } from "./passageCites";
+import {
+  type DocumentHits,
+  documentHits,
+  MAX_PHRASE_CHARS,
+  MAX_PHRASE_PARTS,
+  MAX_PHRASES,
+  mayHold,
+  type Phrase,
+  type PlacedSentence,
+  phrasesFrom,
+  wordSet,
+} from "./phraseMatches";
 import {
   HELD_PICTURE,
   holdPictures,
@@ -197,6 +223,13 @@ import {
   settledOf,
 } from "./proposals";
 import {
+  MAX_PARTED_CHARS,
+  MAX_PARTED_PASSAGES,
+  type PartDocument,
+  type PartSegment,
+  planParts,
+} from "./readParts";
+import {
   AgentRefusedError,
   MAX_PATH_CHARS,
   NotReachedError,
@@ -204,7 +237,34 @@ import {
   text,
   whole,
 } from "./refusals";
-import type { AgentRequests, RequestNamed } from "./requests";
+import type { AgentRequests, KeptRequest, RequestNamed, RequestPaged } from "./requests";
+import {
+  DEFAULT_RESULT_BOUND,
+  ensureResultFits,
+  fitWhile as fitWhileBound,
+  type JsonSize,
+  joinedFits,
+  jsonSize,
+  type ResultBound,
+  resultFits as resultFitsBound,
+  resultSize,
+  safeSlice,
+  sizesAdded,
+} from "./resultBound";
+import {
+  addCoveredRange,
+  buildSheetFramingPlan,
+  firstUncoveredOffset,
+  flattenFramingSheets,
+  orderFramingSheets,
+  packWorkbookSheets,
+  rowsWithoutFiguresOf,
+  type SheetFramingInput,
+  type SheetFramingPlan,
+  type SheetLineEntry,
+  sheetEntryKeys,
+  sheetNameOfCellRef,
+} from "./sheetParts";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
@@ -224,11 +284,18 @@ import {
 
 export interface AgentSearchInput {
   /** What to look for, in the words a Document would use. */
-  query: string;
+  query?: string;
+  /**
+   * Or the words of the sentences to find in every Document in scope (#3970): each sentence that
+   * holds one comes back with its handle, grouped by Document.
+   */
+  phrases?: string[];
   /** Only these of the pairing's Folders; all of them when absent. */
   folderIds?: string[];
   /** Which page of results, from 1. */
   page?: number;
+  /** 0-based hit offset to continue from when an earlier page was trimmed to fit (#3941). */
+  from?: number;
   /** Prefix each complete sentence with a pairing-scoped `[cite:…]` handle for one-call Note writing (#3753). */
   cited?: boolean;
 }
@@ -252,17 +319,31 @@ export interface AgentPassage {
 export interface AgentSearchResult {
   passages: AgentPassage[];
   page: number;
-  /** There are more results on the next page. */
+  /** There are more results on the next page or from `nextFrom`. */
   more: boolean;
+  /** Present when hits on this page didn't fit (#3941): pass as `from` so none are skipped. */
+  nextFrom?: number;
   /** Present when the User has more than the agent reaches (`holdsMore`): one line, naming nothing. */
   notShared?: string;
   /** Present when built-in example Documents exist in the Library but aren't lent to this connection (#3918). */
   examplesNote?: string;
+  /** When not every Passage on this page fits (#3941): how many didn't fit, and how to read them. */
+  left?: string;
   /** Present when any Document in the searched scope was read in part (#3962). */
   notRead?: string;
+  /** Present when any Document in it has no Passages yet: still being read, failed or no text. */
+  unread?: string;
 }
 
 export interface AgentReadInput {
+  /** Or read a part of the Documents filed in this Folder, as `list_minds` counts its parts (#3970). */
+  folderId?: string;
+  /** Or read a part of these Documents, in this order (#3970). */
+  documentIds?: string[];
+  /** Which part of the Folder's or the Documents', from 1. */
+  part?: number;
+  /** The plan part 1 or `list_minds` gave: each part after the first is read from it (#3970). */
+  plan?: string;
   /** Read around this Passage. */
   passageId?: string;
   /** Or read this Document from its start, whole or its first part (`READ_PART_TOKENS`). */
@@ -286,10 +367,101 @@ export interface AgentReadResult {
   previous: string | null;
   /** The Passage after the last one read, to read on; null at the end. */
   next: string | null;
-  /** In a part before a Document's last: that it isn't the whole, what is left, to read on (#3586). */
-  left?: string;
+  /**
+   * Whether this gives all of the Document, its end, or where the rest is: how many more Passages
+   * `next` leads to, which later parts hold it (#3586, #3970).
+   */
+  state: string;
   /** Present when parts of this Document weren't read for search (#3962). */
   notRead?: string;
+}
+
+/** A part of many Documents (#3970). */
+export interface AgentPartResult {
+  part: number;
+  /** How many parts the Documents take: each is asked for by its number. */
+  parts: number;
+  /** The plan the parts are read from, read in its `cited` whatever a later part asks (#3970). */
+  plan: string;
+  documents: {
+    documentId: string;
+    document: string;
+    /** Its Passages, in a part of a plan made without `cited`. */
+    passages?: AgentReadResult["passages"];
+    /**
+     * Its text as one, a `[cite:…]` handle before each sentence, in a part of a plan made with
+     * `cited`: the handles say which Passage each sentence is in (#3970).
+     */
+    text?: string;
+    /** Where to read on when the part didn't hold all it should of the Document. */
+    next?: string;
+    /** As a read of one Document says it: all of it, its end, or where the rest is (#3970). */
+    state: string;
+  }[];
+  /** Said when the call's `cited` is not its plan's, whose `cited` the parts come in (#3970). */
+  handles?: string;
+  /** The Documents this part held as counted that are deleted, moved or not shared since. */
+  gone?: string;
+  notRead?: string;
+  /** The Documents asked for that aren't read, still being read, failed or with no text. */
+  unread?: string;
+  /** The Documents read, changed or moved since these parts were counted, so not in them (#3970). */
+  since?: string;
+  /** Their ids, for `read_passages` by `documentIds`. */
+  sinceIds?: string[];
+  /** Documents split over parts that changed before this part after their earlier parts were read. */
+  reread?: string;
+  /** Their ids, to read them again by `documentIds` from part 1. */
+  rereadIds?: string[];
+}
+
+/** A Note's Folder, as the request from the Note's conversation names it (#3970). */
+export interface AgentNoteFolderParts {
+  folderId: string;
+  /** Empty for the Documents in no Folder. */
+  name: string;
+  documents: number;
+  /** How many parts hold its Documents' whole text; none when they hold more than a plan reads. */
+  parts?: number;
+  /** The plan its parts are read with, `cited`, when they are more than one. */
+  plan?: string;
+  /** Its Documents hold more than the Folder's line counts into parts (#3970): they are searched. */
+  tooMuch?: true;
+  /** Its Documents not read, still being read, failed or with no text. */
+  unread?: string;
+}
+
+/** A sentence a phrase search found, with what a Citation of it needs. */
+export interface AgentPhraseSentence {
+  /** The `[cite:…]` to put after a claim it supports; none where the Document isn't cited. */
+  cite?: string;
+  /** The sentence, word for word. */
+  quote: string;
+  /** Where it is; left out where it is where the sentence before it is. */
+  location?: string;
+}
+
+/** What a phrase search found in every Document in scope (#3970). */
+export interface AgentPhraseResult {
+  /** Each phrase, how many Documents hold it and how many don't. */
+  phrases: { phrase: string; documents: number; without: number }[];
+  documents: {
+    documentId: string;
+    document: string;
+    sentences?: AgentPhraseSentence[];
+    /** How many more of its sentences hold a phrase. */
+    more?: number;
+    /** The phrases none of its sentences holds. */
+    missing?: string[];
+  }[];
+  more: boolean;
+  nextFrom?: number;
+  notShared?: string;
+  examplesNote?: string;
+  notRead?: string;
+  /** The Documents in scope not read, still being read, failed or with no text, and how many were. */
+  unread?: string;
+  left?: string;
 }
 
 export interface AgentCiteInput {
@@ -309,6 +481,8 @@ export interface AgentCited {
   location: string | null;
   /** When not found: the Passage's text, to copy the quote from exactly; never a file's. */
   text: string | null;
+  /** When not found in a file read in part: which pages, form fields or sheets weren't read (#3995). */
+  notRead?: string;
 }
 
 export interface AgentCiteResult {
@@ -319,7 +493,11 @@ export interface AgentCiteResult {
 
 export interface AgentCheckInput {
   /** A draft, with the Citations IncarnaMind gave as they were given. */
-  text: string;
+  text?: string;
+  /** Or the Note, Canvas or file a write made, whose Citations that need a look it didn't all list. */
+  written?: string;
+  /** The first of them to list, as the result before said. */
+  from?: number;
 }
 
 export interface AgentCheckedCitation {
@@ -339,6 +517,23 @@ export interface AgentCheckResult {
   citations: AgentCheckedCitation[];
   /** Sentences of the draft with no Citation in them, at most `MAX_UNCITED`. */
   uncited: string[];
+  /** How to cite in a chat outside IncarnaMind. */
+  forChat: string;
+  /** When not every Citation fits in one result (#3941): how many are left, and the call for them. */
+  left?: string;
+}
+
+/** A Canvas published, its Citations told as a write tells them (#3941): only those not given listed. */
+export type AgentCanvasTold = AgentCanvasPublished & Omit<AgentToldCitations, "citations">;
+
+/** What a write says of its Citations (#3941): the found ones counted, the rest listed while they fit. */
+export interface AgentToldCitations {
+  /** Each Citation that needs a look (not found, unknown, unchecked or not attached), in order. */
+  citations: AgentCheckedCitation[];
+  /** How many were found in their Documents: nothing to do for those. */
+  found: number;
+  /** When not all of them fit: how many are left, and the call that lists them. */
+  left?: string;
 }
 
 export interface AgentShowInput {
@@ -365,6 +560,16 @@ export interface AgentMindList {
     path?: string;
     /** How many Documents are filed in it, not in the Folders inside it, each listed apart. */
     documents: number;
+    /**
+     * How many parts `read_passages` reads them in, by `folderId` and `part` (#3970), holding the
+     * Documents read so far; none when none is read yet, when there is too much to read whole, or
+     * once the Folders listed before it took all the text a listing weighs.
+     */
+    parts?: number;
+    /** The plan those parts are read from, with `cited`, when there are two or more (#3970). */
+    plan?: string;
+    /** Its Documents not read, still being read, failed or with no text, and how many were. */
+    unread?: string;
     /** Its Documents by name, the first `MAX_LISTED_DOCUMENTS`: never their text (#3363, #3364). */
     documentList: { id: string; name: string; kind: string; notRead?: string }[];
     /**
@@ -386,6 +591,8 @@ export interface AgentMindList {
   notShared?: string;
   /** As `AgentSearchResult.examplesNote`. */
   examplesNote?: string;
+  /** When not every Note fits (#3941): how many older ones are left, and the call that lists them. */
+  left?: string;
 }
 
 /** A Meeting or voice memo a Note holds, as `list_minds` marks the Note (#3384). */
@@ -416,6 +623,8 @@ export interface AgentMindText {
   offset: number;
   /** Where the next part starts; null when this is the end. */
   nextOffset: number | null;
+  /** When there is more (#3941): how much, and the call that reads on. */
+  left?: string;
   /** With `named`: the Note as read, which `propose_changes` names its changes against. */
   version?: string;
   /** In a Note this agent wrote: how many of its sentences hold no check result yet (#3432). */
@@ -439,7 +648,7 @@ export interface AgentProposeInput {
   changes: AgentChange[];
 }
 
-export interface AgentProposed {
+export interface AgentProposed extends AgentToldCitations {
   mindId: string;
   /**
    * "applied": the changes are in the Note, one step the User can undo: at once in a Note this
@@ -451,13 +660,11 @@ export interface AgentProposed {
   waiting: number;
   /** How many changes wait for the User in the Note in all, this agent's and any before them. */
   waitingInNote: number;
-  /** The Note as it is now, read by name as `read_mind` with `named` reads it: its next change names these. */
-  markdown: string;
-  nextOffset: number | null;
+  /** What a next change is built on; the Note's text isn't sent back (#3941): `read_mind` reads it. */
   version: string;
-  /** Each token in the text, checked again against its Document as it is now. */
-  citations: AgentCheckedCitation[];
-  /** Sentences of the text with no Citation in them, at most `MAX_UNCITED`. */
+  /** The last paragraph's name in this version (e.g. "¶7"), or null when the Note has none (#3941). */
+  lastParagraph: string | null;
+  /** Sentences of the text with no Citation in them, each named by its paragraph, at most `MAX_UNCITED`. */
   uncited: string[];
   /** Each picture or chart that isn't in the Note, and why: the Note has a line saying so (#3413). */
   refused: VisualLeftOut[];
@@ -482,12 +689,10 @@ export interface AgentCreateInput {
   folderId?: string;
 }
 
-export interface AgentCreated {
+export interface AgentCreated extends AgentToldCitations {
   mindId: string;
   title: string;
   folder: string;
-  /** Each token in the text, checked again against its Document as it is now. */
-  citations: AgentCheckedCitation[];
   /** Sentences of the text with no Citation in them, at most `MAX_UNCITED`. */
   uncited: string[];
   /** Each picture or chart that isn't in the Note, and why: the Note has a line saying so (#3413). */
@@ -510,6 +715,10 @@ export interface AgentCheckMindInput {
 export interface AgentCheckYourselfInput extends AgentCheckMindInput {
   /** Every sentence, its result or not: the agent judges the Note again. */
   again?: boolean;
+  /** Row offset from `sheetsNext` to read the next part of a large workbook's sheets before judging (#3974). */
+  sheetsFrom?: number;
+  /** Optional task id when reading remaining sheet parts with `sheetsFrom` (#3974). */
+  task?: string;
 }
 
 /** A claim of a checked Note that needs a look, isn't checked or can be cited. */
@@ -558,6 +767,8 @@ export interface AgentCheckedNote {
   ownViews: number;
   /** The first `MAX_CHECKED_CLAIMS` of the sentences that need a look, then those not checked, then those that can be cited, each in the Note's order. */
   claims: AgentCheckedClaim[];
+  /** When not every claim fits (#3941): how many more are in the Note. */
+  left?: string;
 }
 
 export interface AgentMindCheck extends AgentCheckedNote {
@@ -571,13 +782,25 @@ export interface AgentMindCheck extends AgentCheckedNote {
   stopped: string | null;
 }
 
+/** Deduplicated structural frame shared by sentences in a check response (#3973). */
+export interface AgentCheckFrame {
+  id: number;
+  heading?: string;
+  above?: string;
+  table?: string;
+  headers?: string;
+  rowLine?: string;
+}
+
 /** A sentence to judge, with the Passages a check started by IncarnaMind reads first (#3946). */
 export interface AgentCheckSentence {
   n: number;
   text: string;
+  frame?: number;
   cell?: string;
   row?: string;
   column?: string;
+  rowText?: string;
   /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
   passages?: string[];
   /** The [cite:…] of each quote it cites, as `report_check` takes it. */
@@ -597,6 +820,8 @@ export interface AgentCheckTask {
   task: string;
   /** How to judge the sentences and hand the results back; with none, that none is left. */
   how: string;
+  /** Distinct Note framing entries referenced by `sentences[].frame`, sent once per result (#3973). */
+  frames?: AgentCheckFrame[];
   sentences: AgentCheckSentence[];
   /** In a check IncarnaMind started, the Passages its sentences name (#3946). */
   passages?: AgentCheckPassage[];
@@ -604,10 +829,14 @@ export interface AgentCheckTask {
   left?: number;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
+  /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
+  sheetsNext?: number;
   /** Present when any Document in the Note's scope was read in part (#3962). */
   notRead?: string;
   /** With no sentence left, the results the Note holds (#3465). */
   checked?: AgentCheckedNote;
+  /** When not every sentence or sheet fits (#3941): how many remain, and the call for them. */
+  more?: string;
 }
 
 export interface AgentReportInput {
@@ -634,6 +863,12 @@ export interface AgentReportInput {
     /** The change that makes the sentence state what its quotes say (#3715). */
     change?: ClaimChange;
   }[];
+  /**
+   * For a workbook, what each row of `sheets` without figures applies to: "all", every figure on
+   * its sheet, or the figures it applies to, by their rows or cells (#3986). Any value is taken:
+   * what can't be read is said back, and its rows count for every figure.
+   */
+  rows?: unknown;
 }
 
 export interface AgentReported {
@@ -647,6 +882,10 @@ export interface AgentReported {
    */
   unconfirmed: number[];
   unreported: number[];
+  /** Sentences whose enclosing framing changed before this report, left unmarked to draw again (#3973). */
+  changed?: number[];
+  /** What of `rows` couldn't be read, as the agent wrote it (#3986). */
+  rowsNotGiven?: string[];
   /** What to do about those, or with the next sentences; null when there is nothing. */
   next: string | null;
   /**
@@ -654,18 +893,60 @@ export interface AgentReported {
    * task and Passages, as `check_mind_yourself` gives them (#3946).
    */
   task?: string;
+  frames?: AgentCheckFrame[];
   sentences?: AgentCheckSentence[];
   passages?: AgentCheckPassage[];
   left?: number;
   /** Updated workbook sheet context when the sheets changed since the last draw (#3920). */
   sheets?: string[];
+  /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
+  sheetsNext?: number;
+}
+
+/** Sentences drawn from a shared check, with the workbook sheets this connection is still to be given (#3974). */
+interface DrawnTask {
+  task: string;
+  frames?: AgentCheckFrame[];
+  sentences: AgentCheckSentence[];
+  passages: AgentCheckPassage[];
+  /** How to judge them, when it depends on whether any is framed (#3973). */
+  how?: string;
+  sheets?: string[];
+  framingSheets?: string[];
+  sheetFraming?: readonly SheetFramingInput[];
+  /** Sheets this connection was given whole for an earlier task, which count as given for this one. */
+  inheritedSheets?: {
+    sheetsKey: string;
+    framingSheets: readonly string[];
+    plan?: SheetFramingPlan;
+    requiredEnd: number;
+    totalEntries: number;
+  };
+}
+
+/** What a draw puts in a Tool's result: its sentences, and the part of its sheets that fits (#3974). */
+interface DrawnPart {
+  task: string;
+  frames?: AgentCheckFrame[];
+  sentences: AgentCheckSentence[];
+  passages: AgentCheckPassage[];
+  left: number;
+  how?: string;
+  sheets?: string[];
+  sheetsNext?: number;
+  /** Sheets whose rows past the cap are left to read with `sheetsFrom`, one line each. */
+  sheetNotes?: readonly string[];
 }
 
 /** Code to run over a sheet's or CSV file's rows, or the Library's lists, as `run_analysis` takes it. */
 export interface AgentAnalysisInput {
-  title: string;
-  inputs: unknown;
-  code: string;
+  title?: string;
+  inputs?: unknown;
+  code?: string;
+  /** An earlier run's id from `left`, to read more of its report (#3941). */
+  runId?: string;
+  /** Where to read on from in that run's report. */
+  offset?: number;
 }
 
 export interface AgentAskInput {
@@ -674,9 +955,11 @@ export interface AgentAskInput {
   folderIds?: string[];
 }
 
-/** Which of the pairing's waiting requests `read_request` reads: the one about this Note, by name. */
+/** Which of the pairing's waiting requests `read_request` reads, or which continuation page (#3941). */
 export interface AgentReadRequestInput {
   note?: string;
+  requestId?: string;
+  from?: number;
 }
 
 export interface AgentReadRequest {
@@ -685,6 +968,12 @@ export interface AgentReadRequest {
   title: string;
   /** What the User asked, beyond the line they sent: which Note, which sentences, what to do. */
   request: string;
+  /** Present when the request continues on later pages (#3941). */
+  requestId?: string;
+  /** Next character offset to pass as `from` on `read_request` when more remains (#3941). */
+  nextFrom?: number;
+  /** How much of the request remains and the `read_request` call that reads it. */
+  left?: string;
 }
 
 export interface AgentAnswer {
@@ -695,12 +984,27 @@ export interface AgentAnswer {
   citations: { cite: string; document: string; location: string | null; quote: string }[];
   /** Citations whose quote wasn't found, or can't be checked: marked in the text, with no token. */
   unchecked: number;
+  /** When the Answer doesn't fit in one result (#3941): how much was left out. */
+  left?: string;
 }
 
 /** Everything an outside agent can do: the methods of the core interface every transport uses. */
 export interface AgentAccess {
+  /** Result-size bound for the connected AI program (#3941). */
+  readonly resultBound?: ResultBound;
+  /** The bound of a part of many Documents' text for the connected AI program (#3970). */
+  readonly partBound?: ResultBound;
+  /**
+   * The Folder a Note is in as the request from its conversation names it, with the parts its
+   * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
+   */
+  noteFolderParts(mindId: string): AgentNoteFolderParts | null;
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
+  /** `search` with `phrases`: each sentence holding one, in every Document in scope (#3970). */
+  searchPhrases(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentPhraseResult>;
   readPassages(input: AgentReadInput): Promise<AgentReadResult>;
+  /** `read_passages` with `folderId` or `documentIds`: one part of many Documents (#3970). */
+  readParts(input: AgentReadInput): Promise<AgentPartResult>;
   cite(input: AgentCiteInput): Promise<AgentCiteResult>;
   checkCitations(input: AgentCheckInput): Promise<AgentCheckResult>;
   /**
@@ -722,7 +1026,8 @@ export interface AgentAccess {
   showCitation(input: AgentShowInput): Promise<AgentShown>;
   listSorting(after?: string): Promise<SortingBatch>;
   proposeSorting(proposals: SortingProposal[]): Promise<SortingTaken>;
-  listMinds(): Promise<AgentMindList>;
+  /** `after`: the last Note a list before named in its `left`, to list the older ones. */
+  listMinds(input?: { after?: unknown }): Promise<AgentMindList>;
   readMind(input: AgentReadMindInput): Promise<AgentMindText>;
   ask(input: AgentAskInput, signal?: AbortSignal): Promise<AgentAnswer>;
   /**
@@ -741,13 +1046,13 @@ export interface AgentAccess {
   /** Runs code over what the agent may read, in IncarnaMind's sandbox (#3363). */
   runAnalysis(input: AgentAnalysisInput, signal?: AbortSignal): Promise<AgentAnalysed>;
   /** Publishes a Canvas where the agent may write (#3406): its version 1. */
-  publishCanvas(input: CanvasesInput): Promise<AgentCanvasPublished>;
+  publishCanvas(input: CanvasesInput): Promise<AgentCanvasTold>;
   /** A Canvas the agent reaches, its newest version's HTML a part at a time. */
   readCanvas(input: { canvasId?: unknown; offset?: unknown }): Promise<AgentCanvasText>;
   /** A Canvas's next version, built on the one the agent read. */
   updateCanvas(
     input: CanvasesInput & { canvasId?: unknown; version?: unknown },
-  ): Promise<AgentCanvasPublished>;
+  ): Promise<AgentCanvasTold>;
   /** What the User asked this agent from IncarnaMind beyond the line they sent, read once (#3419). */
   readRequest(input: AgentReadRequestInput): Promise<AgentReadRequest>;
   /**
@@ -759,7 +1064,7 @@ export interface AgentAccess {
    * Writes a Word file of a Note or of the agent's Markdown with IncarnaMind's Word export, and
    * keeps it as a file the agent handed over (#3751).
    */
-  saveAsWord(input: SaveAsWordInput): Promise<AgentWordFile>;
+  saveAsWord(input: SaveAsWordInput): Promise<AgentWordFile & AgentToldCitations>;
   /** Reads a PowerPoint deck as slides and shapes with stable ids and version (#149 part 2). */
   readDeck(input: ReadDeckToolInput): Promise<object>;
   /** Proposes targeted changes to named shapes, cells, notes or chart series of a deck (#149 part 2). */
@@ -807,11 +1112,11 @@ export const MIND_PAGE_CHARS = 20_000;
 /** The longest search, quote, Question or draft accepted, in characters. */
 const MAX_QUERY_CHARS = 1_000;
 const MAX_QUOTE_CHARS = 2_000;
-const MAX_DRAFT_CHARS = 100_000;
+export const MAX_DRAFT_CHARS = 100_000;
 /** The most changes one `propose_changes` call makes. */
 export const MAX_CHANGES = 50;
 /** The longest text of one change, in characters. */
-const MAX_CHANGE_CHARS = 20_000;
+export const MAX_CHANGE_CHARS = 20_000;
 /** The most versions of a Note a pairing was told that a change may still be built on. */
 const MAX_TOLD = 8;
 /** The longest name of a Note an agent writes. */
@@ -831,13 +1136,23 @@ const FIRST_DRAW = 3;
 const NEXT_DRAW = 10;
 /** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
 const SEARCHED_PASSAGES = 3;
-/**
- * The most of a drawn task's result, in UTF-8 bytes: Claude Code keeps a tool's result of about
- * 50 KB in a file, which a sealed check may not read (#3946).
- */
-const DRAWN_RESULT_BYTES = 36_000;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
 export const MAX_LISTED_DOCUMENTS = 50;
+/** The part plans one connection keeps (#3970). */
+const MAX_PART_PLANS = 16;
+/** The places a follow from a part's planned segment reads on from that one connection keeps. */
+const MAX_SEGMENT_PLACES = 1_000;
+/** Passages whose size and repeated start one connection keeps: more than a listing weighs. */
+const MAX_SERVED_SIZES = 20_000;
+/** How many parts' worth of a grown end a part reads at most, whatever of it shows (#3970). */
+const MAX_TAIL_PARTS = 4;
+/**
+ * The most Passage text `list_minds` weighs into parts, all Folders together (#3970): over a
+ * hundred parts even in English, more than one turn asks for, so a large Library lists quickly.
+ */
+const MAX_LISTED_PART_CHARS = 4_000_000;
+/** The most Documents one page of a phrase search weighs (#3970). */
+const MAX_PHRASE_PAGE_DOCUMENTS = 400;
 /** How many times `check_mind` reads its record while what the agent reaches changes under it. */
 const MAX_RECORD_READS = 3;
 
@@ -855,6 +1170,14 @@ const SUMMARY_CHARS = 300;
 const READY_QUOTE_CHARS = 300;
 /** The longest explanation of a check's result kept: one sentence, which the card shows whole. */
 const EXPLANATION_CHARS = 1_000;
+/** The longest Location a result names: a heading's path, a page, a time. */
+const LOCATION_CHARS = 200;
+/** The most of `rows` a report tells back it couldn't read, each as long as this at most. */
+const ROWS_NOT_GIVEN = 20;
+const ROW_NAME_CHARS = 100;
+
+const FOR_CHAT =
+  "In external chat outside IncarnaMind, replace each found token with its document name and location if given. Keep the exact tokens in Notes, Note-conversation replies, and check drafts.";
 
 const WORKINGS_NOT_CITED =
   "That Passage is from the User's own working file, which is read but never cited.";
@@ -871,6 +1194,18 @@ const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] = [
   ["object", "agents.check.changeObject"],
   ["too-long", "agents.check.changeTooLong"],
 ];
+
+/** Reasons a change wasn't kept that ask the agent to re-report that sentence (#3973). */
+const ACTIONABLE_CHANGE_NOT_KEPT: ReadonlySet<ChangeNotKept> = new Set([
+  "not-once",
+  "citation",
+  "line-break",
+  "object",
+  "too-long",
+]);
+
+/** Max characters quoted per refused sentence in `report_check` feedback (#3973). */
+const REFUSED_SENTENCE_CHARS = 200;
 
 /**
  * The line `next` gives for results to explain again in the language of the text checked: a
@@ -913,6 +1248,8 @@ export interface ToldVersions {
     settled: string;
     kept: ReadonlyMap<string, KeptParagraph>;
     blocks: ReadonlyMap<number, string>;
+    /** The Block the pairing's change that returned this version ended on, where it added a run. */
+    endedAt?: string;
   }[];
 }
 
@@ -1019,6 +1356,10 @@ export interface AgentAccessDeps {
   ): { id: string; name: string; kind: string; notRead?: string }[];
   /** Live non-missing Documents among `documentIds` with unread visible parts, in one query (#3962). */
   unreadPartial?(documentIds?: readonly string[]): { id: string; name: string; notRead: string }[];
+  /** The Documents among `documentIds` with no Passages to read, in that order (#3970). */
+  withoutPassages?(
+    documentIds: readonly string[],
+  ): { id: string; name: string; status: DocumentStatus }[];
   /** The live Documents' names: what a Citation is shown with, when its Document was renamed since. */
   liveDocuments(): readonly LiveDocument[];
   /** Reads a Mind's Blocks, leaving it unloaded if it was. */
@@ -1061,7 +1402,8 @@ export interface AgentAccessDeps {
   ): Promise<OutsideCheck>;
   /**
    * A Note's sentences that hold no result yet, or with `every` all it judges, results or not, when
-   * its Check searches none but `documentIds`.
+   * its Check searches none but `documentIds`; with `runKey`, none that run ended with evidence it
+   * couldn't keep.
    */
   checkTask(
     mindId: string,
@@ -1069,7 +1411,21 @@ export interface AgentAccessDeps {
     every?: boolean,
     libraryVersion?: string | null,
     draw?: { share: CheckShare; most: number },
+    peek?: boolean,
+    runKey?: string,
   ): Judged<CheckTask>;
+  /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
+  checkSheets?(
+    mindId: string,
+    documentIds: ReadonlySet<string>,
+    libraryVersion?: string | null,
+  ): Judged<{
+    sheets: string[];
+    framingSheets: string[];
+    sheetFraming?: readonly SheetFramingInput[];
+  }>;
+  /** Core-owned per-task sheet delivery store shared across connections of a run (#3974). */
+  sheetDelivery?: SheetDeliveryStore;
   /** Marks a task's sentences with what the agent `agent` judged of them. */
   landJudged(
     mindId: string,
@@ -1079,11 +1435,28 @@ export interface AgentAccessDeps {
     judged: readonly JudgedSentence[],
     libraryVersion?: string | null,
     share?: CheckShare,
+    runKey?: string,
   ): Judged<LandedCheck>;
+  /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
+  finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
+  /** Clears per-run refusal history when a new check starts on the same connection (#3961). */
+  clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
   trim(mindId: string, task: string, share: CheckShare, kept: number): void;
+  /** Keeps only the listed sentence numbers on an own-check task (for bounded pages, #3941). */
+  keepTaskOnly(mindId: string, task: string, ns: readonly number[]): void;
+  /** Marks sentences that exceed one bounded result as Not checked ("too-long") (#3941). */
+  markTooLong(
+    mindId: string,
+    documentIds: ReadonlySet<string>,
+    agent: string,
+    task: string,
+    ns: readonly number[],
+    libraryVersion?: string | null,
+    share?: CheckShare,
+  ): Judged<number>;
   /**
    * What a Note's checks found, sentence by sentence, as its check record lists them for an agent
    * that reaches `reach` and the Library lists at `libraryVersion` (null when it has no grant).
@@ -1106,10 +1479,24 @@ export interface AgentAccessDeps {
   /** Whether what is written is checked as it lands (Settings › AI), else it waits for the User's Check. */
   checksWritten(): boolean;
   citations: AgentCitations;
+  /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
+  resultBound?(pairingId: string): ResultBound;
+  /**
+   * The connected AI program's bound of a part of many Documents (#3970), else `resultBound`'s;
+   * `started`: IncarnaMind started the program for a Note's conversation.
+   */
+  partBound?(pairingId: string, started: boolean): ResultBound;
+  /**
+   * By pairing and handle, the plans counted for the requests the app hands over from a Note, which
+   * the run's own connection reads with (#3970).
+   */
+  handedPlans?: Map<string, Map<string, PartPlan>>;
   /** The requests the User made of their own AI, kept for each agent to read once (./requests). */
-  requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind">;
+  requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind"> &
+    Partial<Pick<AgentRequests, "byId">>;
   /** The checks the User asked of an agent, for a Note it may not have written (./askedChecks). */
-  askedChecks: Pick<AskedChecks, "holds" | "end">;
+  askedChecks: Pick<AskedChecks, "holds" | "end" | "recordReportRefusal" | "clearReportRefusals"> &
+    Partial<Pick<AskedChecks, "runId">>;
   /** Keeps a call for the pairing's activity list, with the request it read. */
   record(activity: Omit<AgentActivity, "id" | "at" | "request">, requestId?: string): void;
   /** A message in the interface language. */
@@ -1227,8 +1614,37 @@ const CLAIM_GROUPS: readonly (readonly [readonly CheckRow[], AgentCheckedClaim["
 
 const READ_DOCUMENTS: Effect = { action: "read", scope: { kind: "documents" } };
 
+/** Between a Passage's id and where a part ended inside it, in a part's `next` (#3941). */
+const PIECE = "~";
+
+/** Where a piece of a long Passage ends at or before `end`: after a sentence or a space when near. */
+function pieceEnd(text: string, end: number): number {
+  if (end >= text.length) return text.length;
+  const near = Math.max(0, end - 200);
+  for (let at = end; at > near; at--) {
+    if (STOPS.has(text[at - 1] ?? "") || /\s/.test(text[at - 1] ?? "")) return at;
+  }
+  return end;
+}
+
 const clip = (text: string, max: number) =>
-  text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+  text.length <= max ? text : `${safeSlice(text, max - 1).trimEnd()}…`;
+
+const joinLeft = (...parts: (string | undefined)[]): string | undefined => {
+  const kept = parts.filter((part): part is string => Boolean(part));
+  return kept.length > 0 ? kept.join("\n") : undefined;
+};
+
+/** A Citation the AI has something to do about: not found, unknown, unchecked, changed, or not attached. */
+const needsLook = (citation: AgentCheckedCitation) =>
+  citation.check !== "found" || citation.changed || citation.text !== undefined;
+
+/** A Citation as a result tells it (#3941): its quote to its sentence, a Passage's text to its window. */
+const brief = (citation: AgentCheckedCitation): AgentCheckedCitation => ({
+  ...citation,
+  quote: citation.quote === null ? null : clip(citation.quote, READY_QUOTE_CHARS),
+  ...(citation.text !== undefined && { text: clip(citation.text, PASSAGE_CHARS + 200) }),
+});
 
 /** A text's sentences, each trimmed, line by line: a heading or list item is one of its own. */
 export const sentencesOf = (text: string): string[] =>
@@ -1286,13 +1702,15 @@ function bestSentence(text: string, terms: readonly string[]): string | null {
 }
 
 /**
- * The sentences of `texts` that make a claim with no Citation `counts`, at most `MAX_UNCITED`,
- * each without the mark of a list item or quote it is in. Headings and table rows aren't
- * sentences that make claims of their own.
+ * The sentences of `texts` that make a claim with no Citation `counts`, returning at most
+ * `MAX_UNCITED` and how many more were omitted. Headings and table rows aren't claims of their own.
  */
-function uncitedIn(texts: readonly string[], counts: (token: string) => boolean): string[] {
+function uncitedIn(
+  texts: readonly string[],
+  counts: (token: string) => boolean,
+): { listed: string[]; more: number } {
   const CITED = "\u0000";
-  return texts
+  const all = texts
     .flatMap((each) =>
       sentencesOf(
         marksBeforeTheirStop(
@@ -1308,9 +1726,11 @@ function uncitedIn(texts: readonly string[], counts: (token: string) => boolean)
         ),
       ),
     )
-    .filter((sentence) => !sentence.includes(CITED) && makesAClaim(sentence))
-    .slice(0, MAX_UNCITED)
-    .map((sentence) => clip(sentence, 200));
+    .filter((sentence) => !sentence.includes(CITED) && makesAClaim(sentence));
+  return {
+    listed: all.slice(0, MAX_UNCITED).map((sentence) => clip(sentence, 200)),
+    more: Math.max(0, all.length - MAX_UNCITED),
+  };
 }
 
 /**
@@ -1440,7 +1860,7 @@ function changeText(value: unknown, name: string, t: Say): string {
   if (value.length > MAX_CHANGE_CHARS + inlinePictureChars(value)) {
     throw new AgentRefusedError(
       "invalid",
-      t("agents.propose.textTooLong", { name, max: MAX_CHANGE_CHARS }),
+      t("agents.propose.textTooLong", { name, max: MAX_CHANGE_CHARS, changes: MAX_CHANGES }),
     );
   }
   return value.trim();
@@ -1454,7 +1874,7 @@ function refuseCallMarkup(value: string, argument: string, t: Say): void {
   }
 }
 
-function parseChanges(value: unknown, t: Say): AskedChange[] {
+function parseChanges(value: unknown, t: Say, lastName?: () => string | null): AskedChange[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHANGES) {
     throw new AgentRefusedError("invalid", t("agents.propose.list", { max: MAX_CHANGES }));
   }
@@ -1463,7 +1883,13 @@ function parseChanges(value: unknown, t: Say): AskedChange[] {
     const name = typeof change.paragraph === "string" ? change.paragraph.trim() : "";
     const read = PARAGRAPH_NAME.exec(name);
     if (!read) {
-      throw new AgentRefusedError("invalid", t("agents.propose.name", { name: clip(name, 20) }));
+      const last = lastName?.() ?? null;
+      throw new AgentRefusedError(
+        "invalid",
+        last !== null
+          ? t("agents.propose.name.last", { name: clip(name, 20), last })
+          : t("agents.propose.name", { name: clip(name, 20) }),
+      );
     }
     const n = read[1] === undefined ? null : Number(read[1]);
     if (change.remove !== undefined && typeof change.remove !== "boolean") {
@@ -1562,11 +1988,17 @@ function countedBy(blocks: Y.XmlFragment, requests: Iterable<string>): ChangeCou
 function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): NamedChange[] {
   const titled = note.paragraphs[0]?.name === "¶0";
   const count = note.paragraphs.length - (titled ? 1 : 0);
+  const last = note.paragraphs.at(-1)?.name ?? null;
   const named = new Set<number>();
   let before: number | null = null;
   return asked.map((change): NamedChange => {
     const n = change.n ?? before;
-    if (n === null) throw new AgentRefusedError("invalid", t("agents.propose.firstAdd"));
+    if (n === null) {
+      throw new AgentRefusedError(
+        "invalid",
+        last !== null ? t("agents.propose.firstAdd.after", { last }) : t("agents.propose.firstAdd"),
+      );
+    }
     const at = note.paragraphs.findIndex((paragraph) => paragraph.name === `¶${n}`);
     if (at < 0) {
       // "¶0+" adds at the top, in a Note with no title as in one with nothing yet (#3747).
@@ -1578,10 +2010,12 @@ function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): N
         "invalid",
         note.paragraphs.length === 0
           ? t("agents.propose.noParagraphs", { name: change.name })
-          : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
-              name: change.name,
-              count,
-            }),
+          : titled && count === 0
+            ? t("agents.propose.outOfRange.titleOnly", { name: change.name })
+            : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
+                name: change.name,
+                count,
+              }),
       );
     }
     before = n;
@@ -1594,6 +2028,189 @@ function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): N
       ? { kind: "remove", at }
       : { kind: "rewrite", at, text: change.text };
   });
+}
+
+/** A sentence a phrase search looks in, with the Passage it is read from and its handle's span. */
+interface CountedDocument {
+  version: string;
+  /** Each Passage by its place and a fingerprint of its words: a new version renumbers them all. */
+  passages: readonly { position: number; words: string }[];
+}
+
+function samePlan(a: PartPlan, b: PartPlan): boolean {
+  return JSON.stringify([a.ids, a.plan]) === JSON.stringify([b.ids, b.plan]);
+}
+
+/** A short fingerprint of a Passage's words, to tell one that changed from one only stored again. */
+function wordsPrint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < text.length; at += 1) {
+    hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193);
+  }
+  return `${text.length}:${(hash >>> 0).toString(36)}`;
+}
+
+/** The Documents a plan's parts were asked for by. */
+type PartsAsked = { folderId: string } | { documentIds: string[] };
+
+/** Parts of many Documents as planned, and the Documents read when they were (#3970). */
+export interface PartPlan {
+  /** What a part names it by: random, so one from before the app started again names no other. */
+  handle: string;
+  asked: PartsAsked;
+  /** Whether its Passages are served, and were weighed, with their sentences' handles. */
+  cited: boolean;
+  /** Counted by `list_minds`, which counts again what changed since. */
+  listed: boolean;
+  ids: readonly string[];
+  /** Each Document's name as counted, to say which one is gone since. */
+  names: ReadonlyMap<string, string>;
+  plan: PartSegment[][];
+  /** Each Document split over parts as counted: its version, and its Passages' words in order. */
+  split: ReadonlyMap<string, CountedDocument>;
+  /** Each Document's last Passage as counted, and its length: what is past it grew since. */
+  ends: ReadonlyMap<string, { position: number; chars: number }>;
+  /** The split Documents a part has named as changed before it: each once a plan. */
+  reread: Set<string>;
+}
+
+/** Parts of a plan, `from` to `to`. */
+interface PartRange {
+  from: number;
+  to: number;
+}
+
+/** Later parts of the plan named by `plan`, which hold the rest of a Document. */
+interface LaterParts extends PartRange {
+  plan: string;
+}
+
+/**
+ * What a read says of a Document it gives (#3970): all of it; its end, after what came before or
+ * what `parts` gave; the rest in later `parts`; or `count` more Passages by `next`, then the rest
+ * in later `parts` or none.
+ */
+type DocumentState =
+  | { kind: "whole" }
+  | { kind: "end" }
+  | { kind: "endAfter"; parts: PartRange }
+  | { kind: "later"; parts: LaterParts }
+  | { kind: "nextLater"; count: number; parts: LaterParts }
+  | { kind: "next"; count: number; total: number };
+
+/** A number as long as a state's numbers get: a plan holds fewer Passages than this. */
+const WIDEST = 99_999;
+
+/** How long a plan's handle is: random, among 32 to the power of it. */
+const PLAN_HANDLE_LENGTH = 6;
+const SOME_PLAN = "p".repeat(PLAN_HANDLE_LENGTH);
+
+const ANY_STATE: readonly DocumentState[] = [
+  { kind: "whole" },
+  { kind: "end" },
+  { kind: "endAfter", parts: { from: 1, to: 2 } },
+  { kind: "later", parts: { from: 1, to: 2, plan: SOME_PLAN } },
+  { kind: "nextLater", count: 0, parts: { from: 1, to: 2, plan: SOME_PLAN } },
+  { kind: "next", count: 0, total: 0 },
+];
+
+const larger = (a: JsonSize, b: JsonSize): JsonSize => ({
+  wide: Math.max(a.wide, b.wide),
+  other: Math.max(a.other, b.other),
+  ascii: Math.max(a.ascii, b.ascii),
+  bytes: Math.max(a.bytes, b.bytes),
+});
+
+/** The Transcript versions whose text before each Passage one connection keeps counted. */
+const MAX_COUNTED_VERSIONS = 8;
+
+/** A Passage a part gives, and the window of its text it gives. */
+interface PartEntry {
+  passage: WindowedPassage;
+  window: { start: number; end: number };
+  /** The rest of a Passage that grew past its counted end, after the planned window of it. */
+  rest?: true;
+}
+
+/** Entries in reading order, a Passage's planned window and its rest joined into one. */
+function joinedWindows(entries: readonly PartEntry[]): PartEntry[] {
+  const joined: PartEntry[] = [];
+  for (const entry of entries) {
+    const before = joined.at(-1);
+    if (
+      before?.passage.passageId === entry.passage.passageId &&
+      before.window.end === entry.window.start
+    ) {
+      joined[joined.length - 1] = {
+        passage: before.passage,
+        window: { start: before.window.start, end: entry.window.end },
+      };
+    } else {
+      joined.push(entry);
+    }
+  }
+  return joined;
+}
+
+interface PhraseSentence extends PlacedSentence {
+  from: WindowedPassage;
+  span: PassageSentenceSpan | null;
+}
+
+/** A Document with no Passages to read, and why in a word (#3970). */
+interface Unread {
+  id: string;
+  name: string;
+  why: "reading" | "failed" | "noText";
+}
+
+const UNREAD_WHY = ["reading", "failed", "noText"] as const;
+/** The statuses of a Document whose text is still to come. */
+const BEING_READ: ReadonlySet<DocumentStatus> = new Set([
+  "queued",
+  "extracting",
+  "waiting-for-model",
+  "embedding",
+]);
+/** How long a phrase search scans before it lets a Stop through. */
+const PHRASE_SCAN_SLICE_MS = 50;
+/** How many Documents not read a line names before it counts the rest. */
+const MAX_UNREAD_NAMED = 10;
+/** The Passages read at a time past a Document's counted end, while a part still has room. */
+const TAIL_BATCH = 32;
+/**
+ * The most Documents read after a part was counted that the part gives by id; past it, the part
+ * says how to count every part anew.
+ */
+const MAX_SINCE_IDS = 50;
+/** The most of each name such a line shows. */
+const MAX_UNREAD_NAME = 100;
+
+/** Where a call that only adds put its last words: after `anchor`, or at the top when null. */
+interface Adds {
+  anchor: string | null;
+  before: ReadonlySet<string>;
+}
+
+function addsOf(placed: readonly NamedChange[], note: NamedNote): Adds | null {
+  const last = placed.at(-1);
+  if (last?.kind !== "add" || placed.some((change) => change.kind !== "add")) return null;
+  const anchor = last.after === null ? null : (note.paragraphs[last.after]?.blockId ?? null);
+  if (last.after !== null && anchor === null) return null;
+  return { anchor, before: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)) };
+}
+
+/** The Block a call that only adds ended on: the last of those it added after its last anchor. */
+function endOfAdded(adds: Adds, now: NamedNote): string | null {
+  const ids = now.paragraphs.map((paragraph) => paragraph.blockId);
+  const from = adds.anchor === null ? 0 : ids.indexOf(adds.anchor) + 1;
+  if (from === 0 && adds.anchor !== null) return null;
+  let ended: string | null = null;
+  for (const id of ids.slice(from)) {
+    if (adds.before.has(id)) break;
+    ended = id;
+  }
+  return ended;
 }
 
 /** What a call returns, with what its activity row says of it. */
@@ -1610,6 +2227,8 @@ interface Done<T> {
   saved?: AgentSavedFile;
   /** The file it handed over to the Library, for the step a Note's conversation shows (#3653). */
   handed?: AgentHandedFileInfo;
+  /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
+  bound?: ResultBound;
 }
 
 type ReachDeps = Pick<
@@ -1941,6 +2560,11 @@ export function createAgentAccess(
     lentExamples(reach, pairing, { grant, askedIn }),
   );
   const deps: AgentAccessDeps = { ...reach, lent };
+  const bound = deps.resultBound?.(pairingId) ?? DEFAULT_RESULT_BOUND;
+  const partBound = deps.partBound?.(pairingId, grant?.kind === "conversation") ?? bound;
+  const resultFits = (value: object) => resultFitsBound(value, bound);
+  const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>
+    fitWhileBound(total, build, bound);
   const passageCites = deps.passageCites ?? createPassageCiteRegistry();
   const t: Say = (key, params) => deps.say(key, params);
   /**
@@ -1987,18 +2611,179 @@ export function createAgentAccess(
   });
   const leftOut = (refused: readonly VisualRefused[]): VisualLeftOut[] =>
     refused.map((each) => ({ item: each.item, reason: reasonOf(each) }));
+  /** Whatever of `citations` from `from` fits beside the rest of `build`'s result, then the line for the rest. */
+  const listWhileFits = <R extends object>(
+    citations: readonly AgentCheckedCitation[],
+    from: number,
+    leftLine: (count: number, next: number) => string,
+    build: (listed: AgentCheckedCitation[], left: string | undefined) => R,
+  ): R =>
+    fitWhile(Math.max(0, citations.length - from), (count) => {
+      const next = from + count;
+      return build(
+        citations.slice(from, next),
+        next < citations.length ? leftLine(citations.length - next, next) : undefined,
+      );
+    }).result;
+  type WrittenTarget =
+    | { kind: "note"; id: string }
+    | { kind: "canvas"; id: string }
+    | { kind: "word"; mindId: string | null };
+  const writtenLeft = (target: WrittenTarget) => (count: number, next: number) => {
+    if (target.kind === "word" && target.mindId === null) {
+      return t(count === 1 ? "agents.written.leftDraft.one" : "agents.written.leftDraft.other", {
+        count,
+      });
+    }
+    const id = target.kind === "word" ? (target.mindId ?? "") : target.id;
+    return target.kind === "canvas"
+      ? t(count === 1 ? "agents.written.leftCanvas.one" : "agents.written.leftCanvas.other", {
+          count,
+          written: id,
+          from: next,
+        })
+      : t(count === 1 ? "agents.written.left.one" : "agents.written.left.other", {
+          count,
+          written: id,
+          from: next,
+        });
+  };
+  const refusedLeftLine = (target: WrittenTarget, omitted: number) => {
+    if (omitted <= 0) return undefined;
+    if (target.kind === "note") {
+      return t(
+        omitted === 1 ? "agents.write.refusedLeftNote.one" : "agents.write.refusedLeftNote.other",
+        { count: omitted, mindId: target.id },
+      );
+    }
+    if (target.kind === "canvas") {
+      return t(
+        omitted === 1
+          ? "agents.write.refusedLeftCanvas.one"
+          : "agents.write.refusedLeftCanvas.other",
+        { count: omitted, canvasId: target.id },
+      );
+    }
+    return target.mindId !== null
+      ? t(
+          omitted === 1 ? "agents.write.refusedLeftNote.one" : "agents.write.refusedLeftNote.other",
+          { count: omitted, mindId: target.mindId },
+        )
+      : t(omitted === 1 ? "agents.write.refusedLeft.one" : "agents.write.refusedLeft.other", {
+          count: omitted,
+        });
+  };
+  const unattachedLeftLine = (target: WrittenTarget, count: number) => {
+    if (count <= 0) return undefined;
+    const mindId =
+      target.kind === "note" ? target.id : target.kind === "word" ? target.mindId : null;
+    return mindId !== null
+      ? t(
+          count === 1 ? "agents.written.unattachedNote.one" : "agents.written.unattachedNote.other",
+          {
+            count,
+            mindId,
+          },
+        )
+      : t(count === 1 ? "agents.written.leftDraft.one" : "agents.written.leftDraft.other", {
+          count,
+        });
+  };
+  /**
+   * What a write says of its Citations: the found ones counted, and each that needs a look listed
+   * in order, short, while the result fits; `target` names where to read any that didn't fit.
+   * For Notes/Word files, only Citations stored in the Note point to `check_citations({ written })`;
+   * unattached ones (stripped inline quotes or unknown tokens) point truthfully to `read_mind` / draft.
+   */
+  const tellCitations = <R extends object, Refused = VisualLeftOut>(
+    target: WrittenTarget,
+    citations: readonly AgentCheckedCitation[],
+    refused: readonly Refused[],
+    build: (told: AgentToldCitations, keptRefused: Refused[]) => R,
+    extraLeft?: string,
+  ): R => {
+    const needing = citations.filter(needsLook).map(brief);
+    const found = citations.length - needing.length;
+    const allStored = target.kind === "canvas";
+    const isStored = (each: AgentCheckedCitation) =>
+      allStored || (each.check !== "unknown" && each.check !== "found" && each.text === undefined);
+    const citeLeftFor = (listedCount: number): string | undefined => {
+      if (listedCount >= needing.length) return undefined;
+      const shownStored = allStored
+        ? listedCount
+        : needing.slice(0, listedCount).filter(isStored).length;
+      const omitted = needing.slice(listedCount);
+      const storedRemaining = allStored ? omitted.length : omitted.filter(isStored).length;
+      const unattachedRemaining = omitted.length - storedRemaining;
+      return joinLeft(
+        storedRemaining > 0 ? writtenLeft(target)(storedRemaining, shownStored) : undefined,
+        unattachedLeftLine(target, unattachedRemaining),
+      );
+    };
+    const withAll = (listed: AgentCheckedCitation[], keptRefused: Refused[], citeLeft?: string) => {
+      const left = joinLeft(
+        extraLeft,
+        citeLeft,
+        refusedLeftLine(target, refused.length - keptRefused.length),
+      );
+      return build({ citations: listed, found, ...(left !== undefined && { left }) }, keptRefused);
+    };
+    const minCitations = Math.min(needing.length, 5);
+    const keptRefusedCount = resultFits(withAll(needing.slice(0, minCitations), [...refused]))
+      ? refused.length
+      : fitWhile(refused.length, (r) =>
+          withAll(needing.slice(0, minCitations), refused.slice(0, r), citeLeftFor(minCitations)),
+        ).count;
+    const keptRefused = refused.slice(0, keptRefusedCount);
+    const { result: fittedResult } = fitWhile(needing.length, (n) =>
+      withAll(needing.slice(0, n), keptRefused, citeLeftFor(n)),
+    );
+    let result = fittedResult;
+    if (!resultFits(result)) {
+      const citeLeft = citeLeftFor(0);
+      result = fitWhile(keptRefused.length, (r) =>
+        withAll([], keptRefused.slice(0, r), citeLeft),
+      ).result;
+    }
+    return result;
+  };
+  /** A Canvas's Citations as a write tells them: one IncarnaMind never gave this agent is listed. */
+  const tellCanvas = (published: AgentCanvasPublished): AgentCanvasTold =>
+    tellCitations(
+      { kind: "canvas", id: published.canvasId },
+      published.citations.map(
+        (each): AgentCheckedCitation => ({
+          cite: each.cite,
+          check: each.found ? "found" : "unknown",
+          document: null,
+          location: null,
+          quote: null,
+          changed: false,
+        }),
+      ),
+      published.refused,
+      ({ citations, ...told }, keptRefused) => ({
+        ...published,
+        citations: citations.map((each) => ({ cite: each.cite, found: false })),
+        refused: keptRefused,
+        ...told,
+      }),
+    );
   const label = (
     location: CitationLocation | null,
     pageFrom: number | null,
     pageTo: number | null,
     documentId?: string | null,
     quote?: string,
-  ) =>
-    citedLocation(
+  ) => {
+    const where = citedLocation(
       { location, pageFrom, pageTo, documentId, ...(quote && { quote }) },
       t,
       location?.kind === "time" && documentId ? deps.liveDocuments() : null,
     );
+    // A heading is a Location's words, and one line with no breaks can be a whole Document (#3941).
+    return where === null ? null : clip(where, LOCATION_CHARS);
+  };
 
   function sortingScope(pairing: AdmittedPairing) {
     const reached = reachedFolders(deps, pairing);
@@ -2035,6 +2820,34 @@ export function createAgentAccess(
   }
 
   /** Runs a call: admits the pairing, then records what came of it. */
+  const MAX_SHOWN_NAME = 200;
+  const clipLabel = (value: string, max = MAX_SHOWN_NAME): string =>
+    value.length <= max ? value : `${safeSlice(value, max)}…`;
+  const describeCut = (fields: readonly string[], target: Record<string, unknown>): string => {
+    const whereKey =
+      "mindId" in target || "folders" in target
+        ? "agents.result.whereNote"
+        : "documentId" in target ||
+            "passageId" in target ||
+            "passages" in target ||
+            "slides" in target
+          ? "agents.result.whereDocument"
+          : "canvasId" in target
+            ? "agents.result.whereCanvas"
+            : "agents.result.whereApp";
+    return t("agents.result.shortened", {
+      fields: fields.join(", "),
+      where: t(whereKey),
+    });
+  };
+  const fitResult = <R extends object>(result: R, largest: ResultBound = bound): R =>
+    ensureResultFits(result, largest, describeCut);
+  // These three return full raw citations from their helper and apply `tellCitations` + `fitResult` outside `call`.
+  const RAW_BEFORE_TELL: ReadonlySet<AgentToolName> = new Set([
+    "save_as_word",
+    "publish_canvas",
+    "update_canvas",
+  ]);
   async function call<T>(
     tool: AgentToolName,
     summary: string,
@@ -2071,7 +2884,7 @@ export function createAgentAccess(
       }
       const heard = { ...activity, ...(saved && { saved }), ...(handed && { handed }) };
       if (hears) hears.called(heard);
-      else if (grant?.kind === "conversation") grant.called?.(heard);
+      else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
     };
     let pairing: AdmittedPairing;
     if (grant?.kind === "check" && grant.stopped?.()) {
@@ -2095,6 +2908,9 @@ export function createAgentAccess(
     hears = (grant?.kind === "conversation" && grant.calling?.(tool)) || null;
     try {
       const done = await run(pairing, hears);
+      const bounded = RAW_BEFORE_TELL.has(tool)
+        ? done.result
+        : (fitResult(done.result as object, done.bound) as T);
       record(
         "done",
         {
@@ -2107,7 +2923,7 @@ export function createAgentAccess(
         done.saved,
         done.handed,
       );
-      return done.result;
+      return bounded;
     } catch (error) {
       if (error instanceof StoppedCall) throw error;
       const failedName = failureSummary?.() ?? "";
@@ -2130,10 +2946,13 @@ export function createAgentAccess(
   /**
    * Refused once the run a call is part of was stopped while the call read what it needed: the
    * answer goes to the AI alone, and the User, who pressed Stop, sees no line for it (ADR-0034).
+   * A conversation stopped because its Note is no longer shared tells the AI that instead.
    */
   const notStopped = (hears: CallHears | null) => {
     if (hears?.stopped() || (grant?.kind === "check" && grant.stopped?.())) {
-      throw new StoppedCall(t("agents.problem.stopped"));
+      throw new StoppedCall(
+        t(hears?.unshared?.() ? "agents.problem.noLongerShared" : "agents.problem.stopped"),
+      );
     }
   };
 
@@ -2232,6 +3051,45 @@ export function createAgentAccess(
     return passage;
   };
 
+  // What the text before each Passage of the Transcript versions counted last comes to (#3970).
+  const counted = new Map<string, readonly string[]>();
+  /**
+   * What a Transcript version's text before each of its Passages comes to, by position; null when
+   * the version stored now is another.
+   */
+  const textBefore = (documentId: string, contentHash: string): readonly string[] | null => {
+    const key = `${documentId} ${contentHash}`;
+    const known = counted.get(key);
+    if (known) return known;
+    const passages = deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
+    if (passages.some((each, at) => each.contentHash !== contentHash || each.position !== at)) {
+      return null;
+    }
+    const before = [""];
+    for (const passage of passages) {
+      const last = before.at(-1) ?? "";
+      before.push(createHash("sha256").update(`${last}\u0000${passage.text}`).digest("hex"));
+    }
+    counted.set(key, before);
+    for (const oldest of counted.keys()) {
+      if (counted.size <= MAX_COUNTED_VERSIONS) break;
+      counted.delete(oldest);
+    }
+    return before;
+  };
+  /** Where a Passage is in its Document, which its handles keep (#3970). */
+  const placeOf = (passage: WindowedPassage): PassagePlace => {
+    const before =
+      passage.documentKind === "transcript"
+        ? textBefore(passage.documentId, passage.contentHash)?.[passage.position]
+        : undefined;
+    return {
+      documentId: passage.documentId,
+      position: passage.position,
+      ...(before !== undefined && { before }),
+    };
+  };
+
   const passageReading = (
     passage: WindowedPassage,
     window = { start: 0, end: passage.text.length },
@@ -2276,15 +3134,340 @@ export function createAgentAccess(
           .flatMap((doc) => (doc.notRead ? [{ name: doc.name, notRead: doc.notRead }] : []));
 
   /**
-   * A part of a Document, from the Passage at `position` on: its Passages in reading order, each
-   * without what it repeats of the one before (Passages overlap), as many as fit in
-   * `READ_PART_TOKENS` as the result is sent, and always one.
+   * The Documents among these with no Passages to read, and why in a word: a Document still being
+   * read, one that failed and one with no text are never read as one that lacks what is asked
+   * (#3970).
+   */
+  const unreadOf = (documentIds: readonly string[]): Unread[] =>
+    (deps.withoutPassages?.(documentIds) ?? []).map((each) => ({
+      id: each.id,
+      name: each.name,
+      why: BEING_READ.has(each.status) ? "reading" : each.status === "failed" ? "failed" : "noText",
+    }));
+
+  /** One line: how many of `total` Documents were read, and those not, by why; null when all were. */
+  const unreadLine = (unread: readonly Unread[], total: number): string | null => {
+    if (unread.length === 0) return null;
+    const language = deps.language();
+    let named = 0;
+    const groups = UNREAD_WHY.flatMap((why) => {
+      const names = unread
+        .filter((each) => each.why === why)
+        .slice(0, Math.max(0, MAX_UNREAD_NAMED - named))
+        .map((each) => `“${clipLabel(each.name, MAX_UNREAD_NAME)}”`);
+      named += names.length;
+      return names.length === 0
+        ? []
+        : [
+            t("agents.unread.group", {
+              names: unitsOf(names, language),
+              why: t(`agents.unread.why.${why}`),
+            }),
+          ];
+    });
+    const more = unread.length - named;
+    return t("agents.unread.line", {
+      read: total - unread.length,
+      total,
+      names: [...groups, ...(more > 0 ? [t("agents.unread.more", { count: more })] : [])].join(
+        language === "zh-CN" ? "；" : "; ",
+      ),
+    });
+  };
+
+  /** Two sentences said one after the other. */
+  /**
+   * The Documents read after a part's plan was counted, so not in it (#3970): by name with their ids
+   * to read them by, or, past what one answer lists, how to count every part anew; null when none.
+   */
+  const sinceOf = (
+    readSince: readonly string[],
+    listed: boolean,
+  ): { since: string; sinceIds?: string[] } | null => {
+    if (readSince.length === 0) return null;
+    if (readSince.length > MAX_SINCE_IDS) {
+      return {
+        since: t("agents.read.since.many", {
+          count: readSince.length,
+          restart: t(listed ? "agents.read.since.relist" : "agents.read.since.again"),
+        }),
+      };
+    }
+    const language = deps.language();
+    const names = deps
+      .documentsNamed(readSince.slice(0, MAX_UNREAD_NAMED))
+      .map((each) => `“${clipLabel(each.name, MAX_UNREAD_NAME)}”`);
+    const more = readSince.length - names.length;
+    return {
+      since: t("agents.read.since.line", {
+        names: [...names, ...(more > 0 ? [t("agents.unread.more", { count: more })] : [])].join(
+          language === "zh-CN" ? "、" : ", ",
+        ),
+      }),
+      sinceIds: [...readSince],
+    };
+  };
+
+  const joinSaid = (first: string, second: string) =>
+    `${first}${gap(deps.language(), first, second)}${second}`;
+
+  /** A Passage as a read gives it: `window` of its text, with handles when `cited`. */
+  const readEntry = (
+    pairing: AdmittedPairing,
+    passage: WindowedPassage,
+    window: { start: number; end: number },
+    cited: boolean,
+    measuring = false,
+  ): AgentReadResult["passages"][number] => {
+    const reading = passageReading(passage, window);
+    let textShown = passage.text.slice(window.start, window.end);
+    let timedShown = reading.timedText;
+    if (cited && !deps.notCited(passage.passageId)) {
+      // Measured with a handle as long as a real one, so a Passage the result leaves out takes none.
+      const indexed = measuring
+        ? {
+            handle: HANDLE_STAND_IN,
+            pairingId: pairing.id,
+            passageId: passage.passageId,
+            contentHash: passage.contentHash,
+            spans: citeSpansOf(passage.text),
+          }
+        : passageCites.indexPassage(
+            pairing.id,
+            passage.passageId,
+            passage.contentHash,
+            passage.text,
+            placeOf(passage),
+          );
+      textShown = formatCitedWindow(passage.text, window.start, window.end, indexed);
+      if (timedShown !== undefined) {
+        timedShown = formatCitedTimedText(timedShown, indexed);
+      }
+    }
+    return {
+      passageId: passage.passageId,
+      location: reading.location,
+      ...(timedShown !== undefined && { timedText: timedShown }),
+      text: textShown,
+    };
+  };
+
+  /** A Passage's words as a part with handles gives them in its Document's one text (#3970). */
+  const wordsOfEntry = (entry: AgentReadResult["passages"][number]) =>
+    entry.timedText ?? entry.text;
+
+  /**
+   * How many Passages `documentId` holds from position `from` on, found a Passage at a time by
+   * halving, so a Document grown by thousands is counted without reading them (#3970).
+   */
+  const passagesFrom = (documentId: string, from: number): number => {
+    const holds = (position: number) =>
+      deps.passagesBetween(documentId, position, position).length > 0;
+    if (!holds(from)) return 0;
+    let low = from;
+    let high = from + 1;
+    while (holds(high)) {
+      low = high;
+      high = from + (high - from) * 2;
+    }
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      if (holds(middle)) low = middle;
+      else high = middle;
+    }
+    return low - from + 1;
+  };
+
+  const servedSizes = new Map<string, JsonSize>();
+  const repeatedLengths = new Map<string, number>();
+
+  /**
+   * What a Passage repeats of the one before, kept by their ids: each listing weighs every
+   * Passage again, and the Passage builder's pieces are slow to find it with (#3970).
+   */
+  const repeatedOf = (previous: WindowedPassage | undefined, passage: WindowedPassage) => {
+    if (!previous || previous.documentId !== passage.documentId) return 0;
+    const key = `${previous.passageId}${PIECE}${passage.passageId}`;
+    const kept = repeatedLengths.get(key);
+    if (kept !== undefined) return kept;
+    const length = repeatedLength(previous, passage);
+    if (repeatedLengths.size >= MAX_SERVED_SIZES) repeatedLengths.clear();
+    repeatedLengths.set(key, length);
+    return length;
+  };
+
+  /**
+   * A Passage's size in a part, `cited` as its plan serves it (#3970): its entry as `readEntry`
+   * writes it, or with `cited` its words in its Document's one text, the line break before them
+   * in place of the quotes around them.
+   */
+  const servedSize = (
+    pairing: AdmittedPairing,
+    passage: WindowedPassage,
+    window: { start: number; end: number },
+    cited: boolean,
+  ): JsonSize => {
+    // A Passage's words never change under its id, so each listing weighs only what is new.
+    const key = `${passage.passageId}${PIECE}${window.start}${PIECE}${window.end}${PIECE}${cited}${PIECE}${deps.notCited(passage.passageId)}`;
+    const kept = servedSizes.get(key);
+    if (kept) return kept;
+    const entry = readEntry(pairing, passage, window, cited, true);
+    const size = jsonSize(cited ? [wordsOfEntry(entry)] : entry);
+    if (servedSizes.size >= MAX_SERVED_SIZES) servedSizes.clear();
+    servedSizes.set(key, size);
+    return size;
+  };
+
+  const partsSaid = ({ from, to }: PartRange) =>
+    from === to ? t("agents.read.parts.one", { from }) : t("agents.read.parts.other", { from, to });
+
+  /** What a read says of a Document: all of it, its end, or where the rest is (#3970). */
+  const stateSaid = (state: DocumentState): string => {
+    switch (state.kind) {
+      case "whole":
+        return t("agents.read.state.whole");
+      case "end":
+        return t("agents.read.state.end");
+      case "endAfter":
+        return t("agents.read.state.endAfter", { parts: partsSaid(state.parts) });
+      case "later":
+        return t("agents.read.state.later", {
+          parts: partsSaid(state.parts),
+          plan: state.parts.plan,
+        });
+      case "nextLater":
+        return t("agents.read.state.nextLater", {
+          count: state.count,
+          parts: partsSaid(state.parts),
+          plan: state.parts.plan,
+        });
+      case "next":
+        return t(state.count === 1 ? "agents.read.left.one" : "agents.read.left.other", {
+          count: state.count,
+          total: state.total,
+        });
+    }
+  };
+
+  /**
+   * A line no shorter than any of `states` says with any numbers, to weigh one before it is
+   * known: the longest in every measure, else all of them; one Passage left as well as many, as a
+   * language may say one at more length.
+   */
+  const widestSaid = (...states: DocumentState[]): string => {
+    const parts = { from: WIDEST, to: WIDEST + 1, plan: SOME_PLAN };
+    const said = states.flatMap((state) => {
+      switch (state.kind) {
+        case "endAfter":
+        case "later":
+          return [stateSaid({ kind: state.kind, parts })];
+        case "nextLater":
+          return [stateSaid({ kind: state.kind, count: WIDEST, parts })];
+        case "next":
+          return [
+            stateSaid({ kind: "next", count: 1, total: WIDEST }),
+            stateSaid({ kind: "next", count: WIDEST, total: WIDEST }),
+          ];
+        default:
+          return [stateSaid(state)];
+      }
+    });
+    const sizes = said.map((each) => jsonSize({ each }));
+    const most = sizes.reduce(larger);
+    const longest = said.find((_, at) => {
+      const size = sizes[at];
+      return (
+        size?.wide === most.wide &&
+        size.other === most.other &&
+        size.ascii === most.ascii &&
+        size.bytes === most.bytes
+      );
+    });
+    return longest ?? said.join(" ");
+  };
+
+  /**
+   * The most a part's line on its partly read Documents adds to it, any of `partial` named in it:
+   * each measure the most of the longest it names, as a name's bytes and tokens can differ.
+   */
+  const notReadRoom = (partial: readonly { name: string; notRead: string }[]): JsonSize => {
+    if (partial.length === 0) return { wide: 0, other: 0, ascii: 0, bytes: 0 };
+    const sizes = partial.map((each) => jsonSize({ notRead: notReadSummary([each]) ?? "" }));
+    const most = (measure: (size: JsonSize) => number) =>
+      sizes
+        .map(measure)
+        .sort((a, b) => b - a)
+        .slice(0, MAX_NAMED_PARTIAL)
+        .reduce((sum, each) => sum + each, 0);
+    const more = jsonSize({ more: `; and ${partial.length} more` });
+    return {
+      wide: most((size) => size.wide) + more.wide,
+      other: most((size) => size.other) + more.other,
+      ascii: most((size) => size.ascii) + more.ascii,
+      bytes: most((size) => size.bytes) + more.bytes,
+    };
+  };
+
+  /** The most any of `states` adds to a result, weighed at its widest. */
+  const stateRoom = (states: readonly DocumentState[]): JsonSize =>
+    jsonSize({ state: widestSaid(...states) });
+
+  /**
+   * Where a follow from a part's planned segment reads on, by its `next`: the Document, the place
+   * and its words, so a follow reads on in a version of it that only grew since (#3970).
+   */
+  const segmentPlaces = new Map<
+    string,
+    { documentId: string; position: number; words: string; until: string | null }
+  >();
+
+  /**
+   * The `next` of a planned segment that isn't its Document's last, at character `at` of
+   * `passage`: a follow from it reads to the segment's last Passage, `until`, and no further, as
+   * the later `parts` give the rest, which it names (#3970). Kept, unless only measured, to read
+   * on from.
+   */
+  const segmentNext = (
+    passage: WindowedPassage,
+    at: number,
+    until: number,
+    parts: LaterParts | undefined,
+    measuring: boolean,
+  ): string => {
+    const later = parts ? `${PIECE}${parts.from}${PIECE}${parts.to}${PIECE}${parts.plan}` : "";
+    const next = `${passage.passageId}${PIECE}${at}${PIECE}${until}${later}`;
+    if (measuring) return next;
+    segmentPlaces.delete(next);
+    const last = deps.passagesBetween(passage.documentId, until, until)[0];
+    segmentPlaces.set(next, {
+      documentId: passage.documentId,
+      position: passage.position,
+      words: wordsPrint(passage.text),
+      until: last ? wordsPrint(last.text) : null,
+    });
+    for (const old of segmentPlaces.keys()) {
+      if (segmentPlaces.size <= MAX_SEGMENT_PLACES) break;
+      segmentPlaces.delete(old);
+    }
+    return next;
+  };
+
+  /**
+   * A part of a Document, from the Passage at `position` on (from its character `from` when a part
+   * before ended inside it): its Passages in reading order, each without what it repeats of the one
+   * before (Passages overlap), as many as fit in the bound as the result is sent, and always some;
+   * up to the Passage at `until` when given, a planned segment's last, whose later `parts` give
+   * the rest. A Passage longer than a part, as in a Document with no paragraph breaks, is read a
+   * piece at a time (#3941).
    */
   const partOf = (
     pairing: AdmittedPairing,
     documentId: string,
     position: number,
     cited: boolean,
+    from = 0,
+    until?: number,
+    parts?: LaterParts,
   ): AgentReadResult => {
     const passages: AgentReadResult["passages"] = [];
     let behind = position > 0 ? deps.passagesBetween(documentId, position - 1, position - 1) : [];
@@ -2292,90 +3475,133 @@ export function createAgentAccess(
     let document: string | null = null;
     let next: string | null = null;
     let nextAt = 0;
-    let size = 0;
-    const leftLine = (count: number, total: number) =>
-      t(count === 1 ? "agents.read.left.one" : "agents.read.left.other", { count, total });
+    let size = { tokens: 0, bytes: 0 };
+    const onward = (passage: WindowedPassage, at: number, measuring = false) =>
+      until !== undefined
+        ? segmentNext(passage, at, until, parts, measuring)
+        : at > 0
+          ? `${passage.passageId}${PIECE}${at}`
+          : passage.passageId;
+    const widest = widestSaid(...ANY_STATE);
+    const room = jsonSize({ state: widest });
+    const entryOf = (passage: WindowedPassage, window: { start: number; end: number }) =>
+      readEntry(pairing, passage, window, cited);
+    const fits = (cost: { tokens: number; bytes: number }) =>
+      size.tokens + cost.tokens <= bound.tokens && size.bytes + cost.bytes <= bound.bytes;
     const notRead = partialFor([documentId])[0]?.notRead ?? null;
-    for (let at = position; next === null; at += PART_BATCH) {
-      const batch = deps.passagesBetween(documentId, at, at + PART_BATCH - 1);
+    for (let at = position; next === null && at <= (until ?? at); at += PART_BATCH) {
+      const batch = deps.passagesBetween(
+        documentId,
+        at,
+        Math.min(at + PART_BATCH - 1, until ?? Number.MAX_SAFE_INTEGER),
+      );
       const first = batch[0];
       if (!first) break;
       if (document === null) {
         document = first.documentName;
-        size = estimateTokens(
-          JSON.stringify({
-            documentId,
-            document,
-            passages,
-            previous,
-            next: first.passageId,
-            left: leftLine(99_999, 99_999),
-            ...(notRead !== null && { notRead }),
-          }),
-        );
+        const opening = resultSize({
+          documentId,
+          document,
+          passages,
+          previous,
+          next: onward(first, first.text.length, true),
+          ...(notRead !== null && { notRead }),
+        });
+        size = {
+          tokens: opening.tokens + tokensOfParts(room.wide, room.other),
+          bytes: opening.bytes + room.bytes,
+        };
       }
       const shown = new Map(
-        withoutOverlap([...behind, ...batch]).map((each) => [each.passageId, each.text]),
+        withoutOverlap([...behind, ...batch], repeatedOf).map((each) => [
+          each.passageId,
+          each.text,
+        ]),
       );
       for (const passage of batch) {
         const rawText = shown.get(passage.passageId);
         if (rawText === undefined) continue;
         const window = {
-          start: passage.text.length - rawText.length,
+          start: Math.max(
+            passage.text.length - rawText.length,
+            passage.position === position ? from : 0,
+          ),
           end: passage.text.length,
         };
-        const reading = passageReading(passage, window);
-        let textShown = rawText;
-        let timedShown = reading.timedText;
-        if (cited && !deps.notCited(passage.passageId)) {
-          const indexed = passageCites.indexPassage(
-            pairing.id,
-            passage.passageId,
-            passage.contentHash,
-            passage.text,
-          );
-          textShown = formatCitedWindow(passage.text, window.start, window.end, indexed);
-          if (timedShown !== undefined) {
-            timedShown = formatCitedTimedText(timedShown, indexed);
+        const entry = entryOf(passage, window);
+        const cost = resultSize(entry);
+        if (fits(cost)) {
+          passages.push(entry);
+          size = { tokens: size.tokens + cost.tokens + 1, bytes: size.bytes + cost.bytes + 1 };
+          continue;
+        }
+        next = onward(passage, 0);
+        nextAt = passage.position;
+        if (passages.length === 0) {
+          const span = window.end - window.start;
+          const endFor = (chars: number) => {
+            const raw = Math.min(window.end, window.start + Math.max(1, chars));
+            if (raw >= window.end) return window.end;
+            const snapped = pieceEnd(passage.text, raw);
+            const bounded = snapped > window.start ? snapped : raw;
+            const code = passage.text.charCodeAt(bounded - 1);
+            return bounded > window.start + 1 && code >= 0xd800 && code <= 0xdbff
+              ? bounded - 1
+              : bounded;
+          };
+          const piece = fitWhile(span, (chars) => {
+            const end = endFor(chars);
+            return {
+              documentId,
+              document,
+              passages: [entryOf(passage, { start: window.start, end })],
+              previous,
+              next: onward(passage, end, true),
+              state: widest,
+              ...(notRead !== null && { notRead }),
+            };
+          });
+          const end = endFor(piece.count);
+          passages.push(entryOf(passage, { start: window.start, end }));
+          if (end < window.end) {
+            next = onward(passage, end);
+          } else {
+            next = null;
+            continue;
           }
         }
-        const entry = {
-          passageId: passage.passageId,
-          location: reading.location,
-          ...(timedShown !== undefined && { timedText: timedShown }),
-          text: textShown,
-        };
-        const cost = estimateTokens(JSON.stringify(entry)) + 1;
-        if (passages.length > 0 && size + cost > READ_PART_TOKENS) {
-          next = passage.passageId;
-          nextAt = passage.position;
-          break;
-        }
-        passages.push(entry);
-        size += cost;
+        break;
       }
       behind = batch.slice(-1);
     }
     if (document === null) throw new NotReachedError(t("agents.problem.not-found"));
-    if (next === null) {
-      return {
-        documentId,
-        document,
-        passages,
-        previous,
-        next,
-        ...(notRead !== null && { notRead }),
-      };
-    }
     // An agent that writes from a part it skimmed or stopped at is told, as it reads, what it hasn't.
-    const rest = deps.passagesBetween(documentId, nextAt, Number.MAX_SAFE_INTEGER).length;
+    const later =
+      until !== undefined &&
+      parts !== undefined &&
+      deps.passagesBetween(documentId, until + 1, until + 1).length > 0
+        ? parts
+        : undefined;
+    let state: DocumentState;
+    if (next === null) {
+      state = later
+        ? { kind: "later", parts: later }
+        : position === 0 && from === 0
+          ? { kind: "whole" }
+          : { kind: "end" };
+    } else if (until !== undefined && later) {
+      state = { kind: "nextLater", count: until - nextAt + 1, parts: later };
+    } else {
+      const rest = passagesFrom(documentId, nextAt);
+      state = { kind: "next", count: rest, total: nextAt + rest };
+    }
     return {
       documentId,
       document,
       passages,
       previous,
       next,
-      left: leftLine(rest, nextAt + rest),
+      state: stateSaid(state),
       ...(notRead !== null && { notRead }),
     };
   };
@@ -2394,6 +3620,16 @@ export function createAgentAccess(
       await refresh;
       stillReaching([documentId]);
     }
+    const [unread] = unreadOf([documentId]);
+    if (unread) {
+      throw new AgentRefusedError(
+        "not-read",
+        t("agents.read.unread", {
+          document: clipLabel(unread.name),
+          why: t(`agents.unread.why.${unread.why}`),
+        }),
+      );
+    }
     return partOf(pairing, documentId, 0, cited);
   };
 
@@ -2408,11 +3644,45 @@ export function createAgentAccess(
     given: unknown,
     cited: boolean,
   ): AgentReadResult => {
-    const from = text(given, "from", 200);
-    const passage = deps.passage(from);
+    const next = text(given, "from", 200);
+    const [from = "", piece, end, first, last, plan] = next.split(PIECE);
+    const at = piece === undefined ? 0 : Number.parseInt(piece, 10);
+    const numberIn = (said: string | undefined) => {
+      const value = said === undefined ? Number.NaN : Number.parseInt(said, 10);
+      return Number.isSafeInteger(value) ? value : undefined;
+    };
+    const segmentEnd = numberIn(end);
+    const laterFrom = numberIn(first);
+    const laterTo = numberIn(last);
+    const later =
+      laterFrom !== undefined && laterTo !== undefined && plan !== undefined
+        ? { from: laterFrom, to: laterTo, plan }
+        : undefined;
+    const live = deps.passage(from);
+    // Every version stores each Passage again under a new id: a planned segment's follow reads on
+    // in a version that only grew, where the words at its place and at its segment's end still
+    // stand, so a Passage added or taken out between them can't shift what it gives (#3970).
+    const kept = live || segmentEnd === undefined ? undefined : segmentPlaces.get(next);
+    const wordsAt = (position: number) => {
+      const found = kept && deps.passagesBetween(kept.documentId, position, position)[0];
+      return found ? { found, words: wordsPrint(found.text) } : null;
+    };
+    const start = kept && wordsAt(kept.position);
+    const stands =
+      start?.words === kept?.words &&
+      (segmentEnd === undefined || (wordsAt(segmentEnd)?.words ?? null) === kept?.until);
+    const passage = live ?? (start && stands ? start.found : null);
     if (passage && reach.has(passage.documentId))
-      return partOf(pairing, passage.documentId, passage.position, cited);
-    const earlier = passage ? null : deps.citationSource(from);
+      return partOf(
+        pairing,
+        passage.documentId,
+        passage.position,
+        cited,
+        Number.isFinite(at) && at > 0 && at < passage.text.length ? at : 0,
+        segmentEnd,
+        later,
+      );
+    const earlier = live ? null : deps.citationSource(from);
     if (earlier && !earlier.documentDeleted && reach.has(earlier.documentId)) {
       throw new AgentRefusedError(
         "changed",
@@ -2420,6 +3690,788 @@ export function createAgentAccess(
       );
     }
     throw new NotReachedError(t("agents.problem.not-found"));
+  };
+
+  /** The Documents each phrase search has told, page by page in order, to resume it (#3970). */
+  const phrasePages = new Map<string, string[]>();
+  /**
+   * Each Folder's parts as the last `list_minds` counted them: a part read with its plan is served
+   * from it, whatever was read or changed since, which each part names (#3970).
+   */
+  let listedPlans = new Map<string, PartPlan>();
+  /**
+   * The plans each part 1 read without one made, by handle, and those `list_minds` counted again
+   * since, the one read last kept longest: another part 1 of the same Documents, by another
+   * reader or a retry, makes its own, so no part is served from a plan its part 1 didn't give.
+   */
+  const plans = new Map<string, PartPlan>();
+  const keepPlan = (plan: PartPlan) => {
+    plans.delete(plan.handle);
+    plans.set(plan.handle, plan);
+    for (const old of plans.keys()) {
+      if (plans.size <= MAX_PART_PLANS) break;
+      plans.delete(old);
+    }
+  };
+  /** Keeps a plan counted for a request the app hands over, for the run's connection to read with. */
+  const handOver = (plan: PartPlan) => {
+    if (!deps.handedPlans) return;
+    const handed = deps.handedPlans.get(pairingId) ?? new Map<string, PartPlan>();
+    handed.delete(plan.handle);
+    handed.set(plan.handle, plan);
+    for (const old of handed.keys()) {
+      if (handed.size <= MAX_PART_PLANS) break;
+      handed.delete(old);
+    }
+    deps.handedPlans.set(pairingId, handed);
+  };
+  const planNamed = (handle: string): PartPlan | undefined => {
+    const kept = plans.get(handle);
+    if (kept) {
+      keepPlan(kept);
+      return kept;
+    }
+    return (
+      [...listedPlans.values()].find((each) => each.handle === handle) ??
+      deps.handedPlans?.get(pairingId)?.get(handle)
+    );
+  };
+  const planHandle = () => {
+    const taken = (handle: string) =>
+      plans.has(handle) ||
+      [...listedPlans.values()].some((each) => each.handle === handle) ||
+      deps.handedPlans?.get(pairingId)?.has(handle) === true;
+    let handle = randomCiteCode(PLAN_HANDLE_LENGTH);
+    while (taken(handle)) handle = randomCiteCode(PLAN_HANDLE_LENGTH);
+    return handle;
+  };
+  const askedKey = (asked: PartsAsked) =>
+    "folderId" in asked ? `folder:${asked.folderId}` : asked.documentIds.join(",");
+
+  /** Each Passage in reading order with the window of its text without what the one before said. */
+  const windowsOf = (passages: readonly WindowedPassage[]): PartEntry[] => {
+    const shown = new Map(
+      withoutOverlap(passages, repeatedOf).map((each) => [each.passageId, each.text]),
+    );
+    return passages.flatMap((passage) => {
+      const kept = shown.get(passage.passageId);
+      if (kept === undefined) return [];
+      return [
+        { passage, window: { start: passage.text.length - kept.length, end: passage.text.length } },
+      ];
+    });
+  };
+
+  /**
+   * The parts `documentIds` are read in, in this order, and the Passage text weighed; no plan past
+   * `room` or `MAX_PARTED_CHARS` of it, or past `MAX_PARTED_PASSAGES`. Every Passage is weighed as
+   * a part writes it, `cited` or not as the plan serves it, beside the lines every part of the
+   * plan carries, `unread` among them, so a part holds what was counted for it while the
+   * Documents stay as they were (#3970).
+   */
+  const partsOf = (
+    pairing: AdmittedPairing,
+    documentIds: readonly string[],
+    unread: string | null,
+    made: Pick<PartPlan, "asked" | "cited" | "listed">,
+    room = MAX_PARTED_CHARS,
+  ): { plan: PartPlan | null; chars: number } => {
+    const settled = stateRoom([
+      { kind: "whole" },
+      { kind: "endAfter", parts: { from: 1, to: 2 } },
+      { kind: "later", parts: { from: 1, to: 2, plan: SOME_PLAN } },
+    ]);
+    // Grown since the count, a Document's end says so, with a next to read on from.
+    const grown = stateRoom([{ kind: "next", count: 0, total: 0 }]);
+    const more = {
+      wide: Math.max(0, grown.wide - settled.wide),
+      other: Math.max(0, grown.other - settled.other),
+      ascii: Math.max(0, grown.ascii - settled.ascii),
+      bytes: Math.max(0, grown.bytes - settled.bytes),
+    };
+    const weighed: PartDocument[] = [];
+    const names = new Map<string, string>();
+    const counted = new Map<string, CountedDocument>();
+    const ends = new Map<string, { position: number; chars: number }>();
+    let chars = 0;
+    let count = 0;
+    for (const documentId of documentIds) {
+      const passages = deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
+      const first = passages[0];
+      if (!first) continue;
+      for (const passage of passages) chars += passage.text.length;
+      count += passages.length;
+      counted.set(documentId, {
+        version: first.contentHash,
+        passages: passages.map(({ position, text }) => ({ position, words: wordsPrint(text) })),
+      });
+      const last = passages.at(-1) ?? first;
+      ends.set(documentId, { position: last.position, chars: last.text.length });
+      names.set(documentId, first.documentName);
+      if (chars > Math.min(room, MAX_PARTED_CHARS) || count > MAX_PARTED_PASSAGES) {
+        return { plan: null, chars };
+      }
+      const opening = jsonSize({
+        documentId,
+        document: first.documentName,
+        ...(made.cited ? { text: "" } : { passages: [] }),
+      });
+      const longest = (measure: (passage: WindowedPassage) => number) =>
+        Math.max(...passages.map(measure));
+      const next = `${"0".repeat(longest((each) => each.passageId.length))}${PIECE}${longest((each) => each.text.length)}`;
+      weighed.push({
+        documentId,
+        size: sizesAdded([opening, settled]),
+        ending: sizesAdded([more, jsonSize({ next })]),
+        passages: windowsOf(passages).map(({ passage, window }) => ({
+          passageId: passage.passageId,
+          position: passage.position,
+          size: servedSize(pairing, passage, window, made.cited),
+        })),
+      });
+    }
+    const frame = jsonSize({
+      part: WIDEST,
+      parts: WIDEST,
+      plan: SOME_PLAN,
+      documents: [],
+      handles: handlesSaid(made.cited),
+      ...(unread !== null && { unread }),
+    });
+    const plan = planParts(
+      weighed,
+      sizesAdded([frame, notReadRoom(partialFor(documentIds))]),
+      partBound,
+    );
+    const segments = new Map<string, number>();
+    for (const segment of plan.flat()) {
+      segments.set(segment.documentId, (segments.get(segment.documentId) ?? 0) + 1);
+    }
+    const split = new Map(
+      [...counted].filter(([documentId]) => (segments.get(documentId) ?? 0) > 1),
+    );
+    return {
+      plan: {
+        ...made,
+        handle: planHandle(),
+        ids: documentIds,
+        names,
+        plan,
+        split,
+        ends,
+        reread: new Set(),
+      },
+      chars,
+    };
+  };
+
+  /** The Document ids a read by parts names, each once, in the order given. */
+  const idsAsked = (given: unknown): string[] => {
+    if (
+      !Array.isArray(given) ||
+      given.length === 0 ||
+      !given.every((each): each is string => typeof each === "string")
+    ) {
+      throw new AgentRefusedError("invalid", "documentIds must list Document ids.");
+    }
+    return [...new Set(given)];
+  };
+
+  /** The Documents filed in a Folder, as `list_minds` lists them: those the pairing reaches, by name. */
+  const filedIn = (folderId: string, reach: ReadonlySet<string>): string[] => {
+    const held = new Set(deps.noteTranscripts().map((each) => each.documentId));
+    return deps
+      .documentsNamed(deps.documentsIn([folderId]).filter((id) => reach.has(id) && !held.has(id)))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+      .map((each) => each.id);
+  };
+
+  /**
+   * The Passages a Document holds past `last` now, read in batches while what they show, without
+   * what each repeats of the one before, could still fit one part, and while what they hold could
+   * fit a few, as Passages that repeat each other show nothing; and the first Passage past those
+   * read, if the Document holds more, so the part always says where to read on (#3970).
+   */
+  const tailOf = (
+    documentId: string,
+    last: WindowedPassage | undefined,
+    after: number,
+  ): { tail: WindowedPassage[]; beyond?: WindowedPassage } => {
+    const tail: WindowedPassage[] = [];
+    let previous = last;
+    let shown = 0;
+    let held = 0;
+    let from = after + 1;
+    const room = () => shown <= partBound.bytes && held <= MAX_TAIL_PARTS * partBound.bytes;
+    while (room()) {
+      const batch = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1);
+      if (batch.length === 0) return { tail };
+      const trimmed = withoutOverlap(previous ? [previous, ...batch] : batch, repeatedOf);
+      const lengths = new Map(trimmed.map((each) => [each.passageId, each.text.length]));
+      for (const passage of batch) {
+        if (!room()) break;
+        tail.push(passage);
+        shown += lengths.get(passage.passageId) ?? 0;
+        held += passage.text.length;
+      }
+      previous = tail.at(-1);
+      from = (previous?.position ?? from) + 1;
+    }
+    const beyond = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1)[0];
+    return { tail, ...(beyond && { beyond }) };
+  };
+
+  /**
+   * Whether a later part of a Document split over parts finds the words before it other than those
+   * counted, as when it was edited near its start, not yet named in this plan. Words, not Passage
+   * ids: each version stores every Passage again under a new id, so an end added since, as a
+   * Meeting being recorded adds, leaves the words before as they were (#3970).
+   */
+  const changedBefore = (served: PartPlan, segment: PartSegment, version: string | undefined) => {
+    const counted = served.split.get(segment.documentId);
+    if (!counted || counted.version === version || served.reread.has(segment.documentId)) {
+      return false;
+    }
+    const before = counted.passages.filter((each) => each.position < segment.from);
+    if (before.length === 0) return false;
+    const now = deps.passagesBetween(segment.documentId, 0, segment.from - 1);
+    return (
+      now.length !== before.length ||
+      now.some(
+        (each, at) =>
+          each.position !== before[at]?.position || wordsPrint(each.text) !== before[at]?.words,
+      )
+    );
+  };
+
+  /** Documents' names as a line says them: each quoted, joined in the User's language. */
+  const namesSaid = (names: readonly string[]) =>
+    unitsOf(
+      names.map((each) => `“${clipLabel(each, MAX_UNREAD_NAME)}”`),
+      deps.language(),
+    );
+
+  /** What a part of a plan says to a call whose `cited` is not the plan's (#3970). */
+  const handlesSaid = (cited: boolean) =>
+    t(cited ? "agents.read.handles.with" : "agents.read.handles.without");
+
+  /** The split Documents named as changed before this part, to read again; none when empty. */
+  const rereadOf = (documentIds: readonly string[]) => {
+    if (documentIds.length === 0) return {};
+    return {
+      reread: t("agents.read.reread", {
+        names: namesSaid(deps.documentsNamed(documentIds).map((each) => each.name)),
+      }),
+      rereadIds: [...documentIds],
+    };
+  };
+
+  /**
+   * A part of a Folder's Documents or of those named, each Document's Passages without what they
+   * repeat of the one before. One that doesn't fit whole, as when a Passage runs longer than its
+   * words weighed, is cut where it stops fitting and says where to read on: never cut silently.
+   * Part 1 without a plan counts the parts anew for `citing`, its `cited`; every other part is
+   * served from the plan named, in that plan's `cited`.
+   */
+  const readPart = async (
+    pairing: AdmittedPairing,
+    reach: ReadonlySet<string>,
+    input: AgentReadInput,
+  ): Promise<{ result: AgentPartResult; passages: number }> => {
+    const citing = input.cited === true;
+    if (
+      (input.folderId !== undefined && input.documentIds !== undefined) ||
+      input.documentId !== undefined ||
+      input.passageId !== undefined ||
+      input.from !== undefined
+    ) {
+      throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
+    }
+    const part = whole(input.part, "part", 1, Number.MAX_SAFE_INTEGER, 1);
+    // A later part is served only from the plan its own part 1 gave: counting anew, or serving
+    // another reader's count of the same Documents, would drop or repeat text unsaid (#3970).
+    const named = input.plan === undefined ? undefined : text(input.plan, "plan", 40);
+    const kept = named === undefined ? undefined : planNamed(named);
+    const given: PartsAsked | undefined =
+      input.folderId !== undefined
+        ? { folderId: text(input.folderId, "folderId", 200) }
+        : input.documentIds !== undefined
+          ? { documentIds: idsAsked(input.documentIds) }
+          : undefined;
+    if (
+      (kept === undefined && (named !== undefined || part > 1)) ||
+      (kept !== undefined && given !== undefined && askedKey(given) !== askedKey(kept.asked))
+    ) {
+      throw new AgentRefusedError("invalid", t("agents.read.planGone", { part }));
+    }
+    const asked = kept?.asked ?? given;
+    if (asked === undefined) throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
+    let documentIds: string[];
+    if ("folderId" in asked) {
+      if (!reachedFolders(deps, pairing).has(asked.folderId)) {
+        throw new AgentRefusedError("outside-scope", t("agents.problem.outside-scope"));
+      }
+      documentIds = filedIn(asked.folderId, reach);
+    } else {
+      documentIds = asked.documentIds;
+      const gone = documentIds.filter((id) => !reach.has(id));
+      const named = gone.flatMap((id) => kept?.names.get(id) ?? []);
+      if (kept !== undefined && named.length > 0) {
+        throw new NotReachedError(t("agents.read.goneAsked", { names: namesSaid(named) }));
+      }
+      if (gone.length > 0) throw new NotReachedError(t("agents.problem.not-found"));
+    }
+    const refresh = deps.refreshLiveTranscripts(documentIds);
+    if (refresh) {
+      await refresh;
+      stillReaching(documentIds);
+    }
+    const unread = unreadOf(documentIds);
+    const unreadIds = new Set(unread.map((each) => each.id));
+    const readIds = documentIds.filter((id) => !unreadIds.has(id));
+    const unreadSaid = unreadLine(unread, documentIds.length);
+    // A plan, once made, serves every part of it, and names the Documents read since: no change makes
+    // a part refused, so reading on while Documents are read or written always ends (#3970).
+    let using: PartPlan;
+    if (kept === undefined) {
+      if (readIds.length === 0) {
+        throw new AgentRefusedError("not-read", unreadSaid ?? t("agents.problem.not-read"));
+      }
+      const made = partsOf(pairing, readIds, unreadSaid, { asked, cited: citing, listed: false });
+      if (made.plan === null) {
+        throw new AgentRefusedError("invalid", t("agents.read.partsTooMuch"));
+      }
+      using = made.plan;
+      keepPlan(using);
+    } else {
+      using = kept;
+    }
+    const { plan, cited } = using;
+    const parts = plan.length;
+    const segments = plan[part - 1];
+    if (!segments) {
+      throw new AgentRefusedError("invalid", t("agents.read.noSuchPart", { part, parts }));
+    }
+    // A plan serves its parts in its own `cited`: a call asking otherwise is told, never left to
+    // write without the handles it asked for (#3970).
+    const handles =
+      typeof input.cited === "boolean" && input.cited !== cited ? handlesSaid(cited) : undefined;
+    const present = new Set(documentIds);
+    const goneNames = [
+      ...new Set(segments.map((each) => each.documentId).filter((id) => !present.has(id))),
+    ].flatMap((id) => using.names.get(id) ?? []);
+    const laterIn = (range: PartRange | undefined) => range && { ...range, plan: using.handle };
+    // A Document's last segment reads to its end as it is now, so one written to or spoken into
+    // since the plan comes whole, as far as the part has room; one no longer asked for is left
+    // out, one not read now is unread.
+    // Each Document's parts in the plan, first to last: its segments are in parts in a row.
+    const spans = new Map<string, PartRange>();
+    plan.forEach((inPart, at) => {
+      for (const { documentId } of inPart) {
+        spans.set(documentId, { from: spans.get(documentId)?.from ?? at + 1, to: at + 1 });
+      }
+    });
+    const asking = new Set(readIds);
+    const reread: string[] = [];
+    const read = segments.flatMap((segment) => {
+      if (!asking.has(segment.documentId)) return [];
+      const span = spans.get(segment.documentId) ?? { from: part, to: part };
+      const last = span.to === part;
+      const counted = deps.passagesBetween(
+        segment.documentId,
+        Math.max(0, segment.from - 1),
+        last ? segment.to : segment.to + 1,
+      );
+      // Later parts give the rest only while the Document holds more past this segment.
+      const past = !last && counted.at(-1)?.position === segment.to + 1 ? counted.pop() : undefined;
+      const { tail, beyond } = last
+        ? tailOf(segment.documentId, counted.at(-1), counted.at(-1)?.position ?? segment.to)
+        : { tail: [] };
+      const passages = [...counted, ...tail];
+      if (changedBefore(using, segment, passages[0]?.contentHash)) {
+        using.reread.add(segment.documentId);
+        reread.push(segment.documentId);
+      }
+      const first = passages.find((each) => each.position >= segment.from);
+      if (!first) return [];
+      // Text past a Document's counted end, its last Passage's included, was written since the
+      // count: it takes only the room the planned segments leave (#3970).
+      const end = last ? using.ends.get(segment.documentId) : undefined;
+      const planned: PartEntry[] = [];
+      const grown: PartEntry[] = [];
+      for (const { passage, window } of windowsOf(passages)) {
+        if (passage.position < segment.from) continue;
+        if (passage.position > segment.to) {
+          grown.push({ passage, window });
+        } else if (
+          passage.position === end?.position &&
+          end.chars > window.start &&
+          end.chars < window.end
+        ) {
+          planned.push({ passage, window: { start: window.start, end: end.chars } });
+          grown.push({ passage, window: { start: end.chars, end: window.end }, rest: true });
+        } else {
+          planned.push({ passage, window });
+        }
+      }
+      return [
+        {
+          documentId: segment.documentId,
+          document: first.documentName,
+          beyond,
+          until: last ? undefined : segment.to,
+          later: laterIn(past ? { from: part + 1, to: span.to } : undefined),
+          earlier: span.from < part ? { from: span.from, to: part - 1 } : undefined,
+          planned,
+          grown,
+        },
+      ];
+    });
+    const planned = new Set(using.ids);
+    const since = sinceOf(
+      readIds.filter((id) => !planned.has(id)),
+      using.listed,
+    );
+    const notRead = notReadSummary(partialFor(read.map((each) => each.documentId)));
+    const unreadField = {
+      ...(goneNames.length > 0 && { gone: t("agents.read.gone", { names: namesSaid(goneNames) }) }),
+      ...(unreadSaid !== null && { unread: unreadSaid }),
+      ...since,
+      ...rereadOf(reread),
+    };
+    const build = (count: number, measuring: boolean): AgentPartResult => {
+      // Every planned segment before any grown text: what the plan counted fits the part, so only
+      // a Passage longer than weighed, or lines beside it, can cut one, never text written since.
+      let room = count;
+      const takes = (entries: readonly PartEntry[]) => {
+        const taken = Math.min(entries.length, Math.max(0, room));
+        room -= taken;
+        return taken;
+      };
+      const plannedTaken = read.map((each) => takes(each.planned));
+      const grownTaken = read.map((each, at) =>
+        (plannedTaken[at] ?? 0) < each.planned.length ? 0 : takes(each.grown),
+      );
+      const documents = read.map((each, at) => {
+        const plannedKept = plannedTaken[at] ?? 0;
+        const grownKept = grownTaken[at] ?? 0;
+        const entries = joinedWindows([
+          ...each.planned.slice(0, plannedKept),
+          ...each.grown.slice(0, grownKept),
+        ]);
+        const stopped = each.planned[plannedKept];
+        const grew = each.grown[grownKept];
+        const toEnd = (position: number): DocumentState => {
+          if (measuring) return { kind: "next", count: 0, total: 0 };
+          const rest = passagesFrom(each.documentId, position);
+          return { kind: "next", count: rest, total: position + rest };
+        };
+        let next: string | undefined;
+        let state: DocumentState;
+        if (stopped) {
+          next =
+            each.until === undefined
+              ? stopped.passage.passageId
+              : segmentNext(stopped.passage, 0, each.until, each.later, measuring);
+          state =
+            each.until !== undefined && each.later
+              ? {
+                  kind: "nextLater",
+                  count: each.until - stopped.passage.position + 1,
+                  parts: each.later,
+                }
+              : toEnd(stopped.passage.position);
+        } else if (grew) {
+          next = grew.rest
+            ? `${grew.passage.passageId}${PIECE}${grew.window.start}`
+            : grew.passage.passageId;
+          state = toEnd(grew.passage.position);
+        } else if (each.beyond) {
+          next = each.beyond.passageId;
+          state = toEnd(each.beyond.position);
+        } else {
+          state = each.later
+            ? { kind: "later", parts: each.later }
+            : each.earlier
+              ? { kind: "endAfter", parts: each.earlier }
+              : { kind: "whole" };
+        }
+        const given = entries.map(({ passage, window }) =>
+          readEntry(pairing, passage, window, cited, measuring),
+        );
+        return {
+          documentId: each.documentId,
+          document: each.document,
+          ...(cited ? { text: given.map(wordsOfEntry).join("\n") } : { passages: given }),
+          ...(next !== undefined && { next }),
+          state: measuring ? widestSaid(state) : stateSaid(state),
+        };
+      });
+      return {
+        part,
+        parts,
+        plan: using.handle,
+        documents,
+        ...(handles !== undefined && { handles }),
+        ...(notRead !== null && { notRead }),
+        ...unreadField,
+      };
+    };
+    const total = read.reduce((sum, each) => sum + each.planned.length + each.grown.length, 0);
+    const { count } = fitWhileBound(total, (taken) => build(taken, true), partBound);
+    return { result: build(count, false), passages: count };
+  };
+
+  /** The phrases a search takes (#3970): each taken apart at its sentence ends, none twice. */
+  const phrasesOf = (given: unknown): Phrase[] => {
+    const refused = new AgentRefusedError(
+      "invalid",
+      `phrases must list 1 to ${MAX_PHRASES} phrases, each the words a sentence uses, in all at most ${MAX_PHRASE_PARTS} sentences.`,
+    );
+    if (!Array.isArray(given) || given.length === 0 || given.length > MAX_PHRASES) throw refused;
+    const phrases = phrasesFrom(given.map((each) => text(each, "Each phrase", MAX_PHRASE_CHARS)));
+    if (phrases.length === 0 || phrases.length > MAX_PHRASE_PARTS) throw refused;
+    return phrases;
+  };
+
+  /**
+   * Every sentence of the Documents in scope that holds one of `phrases`, grouped by Document in
+   * name order, each with the handle a Note cites it by, as many Documents as fit from `from`;
+   * and for each phrase how many Documents hold it and how many don't (#3970).
+   */
+  const phraseSearch = async (
+    pairing: AdmittedPairing,
+    input: AgentSearchInput,
+    signal?: AbortSignal,
+  ): Promise<Done<AgentPhraseResult>> => {
+    const phrases = phrasesOf(input.phrases);
+    const from = whole(input.from, "from", 0, Number.MAX_SAFE_INTEGER, 0);
+    let documentIds = scopeOf(pairing, input.folderIds);
+    const refresh = deps.refreshLiveTranscripts(documentIds);
+    if (refresh) {
+      await refresh;
+      const current = new Set(scopeOf(deps.admit(pairingId), input.folderIds));
+      documentIds = documentIds.filter((id) => current.has(id));
+    }
+    const unreadAtStart = unreadOf(documentIds);
+    const unreadIds = new Set(unreadAtStart.map((each) => each.id));
+    const ordered = deps
+      .documentsNamed(documentIds.filter((id) => !unreadIds.has(id)))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    let chars = 0;
+    const stopped = () => {
+      if (signal?.aborted) throw new StoppedCall(t("agents.search.stopped"));
+    };
+    let ranUntil = Date.now() + PHRASE_SCAN_SLICE_MS;
+    const scanned: {
+      document: (typeof ordered)[number];
+      hits: DocumentHits<PhraseSentence>;
+    }[] = [];
+    for (const document of ordered) {
+      // Let a Stop through on a long scan: the matching itself never waits (#3970).
+      if (Date.now() > ranUntil) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        ranUntil = Date.now() + PHRASE_SCAN_SLICE_MS;
+      }
+      stopped();
+      const sentences: PhraseSentence[] = [];
+      const passages = deps.passagesBetween(document.id, 0, Number.MAX_SAFE_INTEGER);
+      // Each sentence by its place: what a Passage repeats of the one before is read once (#3970).
+      const unrepeated = new Map(
+        withoutOverlap(passages, repeatedOf).map((passage) => [
+          passage.passageId,
+          passage.text.length,
+        ]),
+      );
+      for (const [order, passage] of passages.entries()) {
+        chars += passage.text.length;
+        if (chars > MAX_PARTED_CHARS) {
+          throw new AgentRefusedError("invalid", t("agents.search.phrasesTooMuch"));
+        }
+        const words = wordSet(passage.text);
+        if (!phrases.some((phrase) => mayHold(words, phrase))) continue;
+        // A sentence too long for a handle still holds its phrase: it is counted, never shown.
+        const handled = new Map(citeSpansOf(passage.text).map((span) => [span.start, span]));
+        const repeats = passage.text.length - (unrepeated.get(passage.passageId) ?? 0);
+        const end = passage.text.trimEnd().length;
+        for (const each of sentenceSpansOf(passage.text, { requireWord: true })) {
+          sentences.push({
+            text: each.text,
+            overlap: each.end <= repeats ? "repeated" : each.start < repeats ? "runsOn" : "new",
+            passage: order,
+            endsPassage: each.end >= end,
+            quotable: handled.has(each.start),
+            from: passage,
+            span: handled.get(each.start) ?? null,
+          });
+        }
+      }
+      scanned.push({
+        document,
+        hits: documentHits(sentences, phrases),
+      });
+    }
+    // The scan lets other work run: only what the agent reaches once it ends is told.
+    const reachNow = new Set(scopeOf(deps.admit(pairingId), input.folderIds));
+    const found = scanned.filter((each) => reachNow.has(each.document.id));
+    const unread = unreadAtStart.filter((each) => reachNow.has(each.id));
+    const notReadLine = unreadLine(unread, found.length + unread.length);
+    // A phrase no Document holds is said once, not as missing from each of them.
+    const held = new Set(
+      [...phrases.keys()].filter((index) =>
+        found.some((each) => !each.hits.missing.includes(index)),
+      ),
+    );
+    const missingOf = (each: (typeof found)[number]) =>
+      each.hits.missing.filter((index) => held.has(index));
+    const listed = found.filter(
+      (each) => each.hits.shown.length > 0 || each.hits.more > 0 || missingOf(each).length > 0,
+    );
+    const pageKey = JSON.stringify([
+      phrases.map((phrase) => phrase.words),
+      [...(input.folderIds ?? [])].sort(),
+    ]);
+    // Pages split by whole Document: a next page is the Documents not told yet, in order, so one
+    // that changes or is read meanwhile is never told twice or skipped (#3970).
+    const toldBefore = from === 0 ? [] : phrasePages.get(pageKey)?.slice(0, from);
+    if (toldBefore === undefined || toldBefore.length < from) {
+      throw new AgentRefusedError("invalid", t("agents.search.phrasesForgotten"));
+    }
+    const told = new Set(toldBefore);
+    const untold = listed.filter((each) => !told.has(each.document.id));
+    const locations = new Map<string, string | null>();
+    const locationOf = (passage: WindowedPassage, span: PassageSentenceSpan) => {
+      const key =
+        passage.documentKind === "transcript"
+          ? `${passage.passageId}:${span.start}`
+          : passage.passageId;
+      let known = locations.get(key);
+      if (known === undefined) {
+        known = passageReading(passage, { start: span.start, end: span.end }).location;
+        locations.set(key, known);
+      }
+      return known;
+    };
+    const entryOf = (
+      each: (typeof found)[number],
+      shown: number,
+      handleOf: (passage: WindowedPassage) => string | null,
+    ): AgentPhraseResult["documents"][number] => {
+      let before: string | null = null;
+      const shownWithHandles = each.hits.shown.flatMap((hit) =>
+        hit.span === null ? [] : [{ ...hit, span: hit.span }],
+      );
+      const sentences = shownWithHandles
+        .slice(0, shown)
+        .map(({ text: quote, from: passage, span }) => {
+          const handle = handleOf(passage);
+          const location = locationOf(passage, span);
+          const said = location !== null && location !== before;
+          before = location;
+          return {
+            ...(handle !== null && { cite: sentenceTag(handle, span.index) }),
+            quote,
+            ...(said && { location }),
+          };
+        });
+      const more = each.hits.more + each.hits.shown.length - sentences.length;
+      return {
+        documentId: each.document.id,
+        document: each.document.name,
+        ...(sentences.length > 0 && { sentences }),
+        ...(more > 0 && { more }),
+        ...(missingOf(each).length > 0 && {
+          missing: missingOf(each).map((index) => phrases[index]?.text ?? ""),
+        }),
+      };
+    };
+    const standIn = (passage: WindowedPassage) =>
+      deps.notCited(passage.passageId) ? null : HANDLE_STAND_IN;
+    const cited = (passage: WindowedPassage) =>
+      deps.notCited(passage.passageId)
+        ? null
+        : passageCites.indexPassage(
+            pairing.id,
+            passage.passageId,
+            passage.contentHash,
+            passage.text,
+            placeOf(passage),
+          ).handle;
+    const granted = deps.admit(pairingId);
+    const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
+    const examplesLine =
+      ordered.length === 0 && hasUnlentExamples(deps, granted)
+        ? t("agents.read.examplesNotShared")
+        : null;
+    const partial = notReadSummary(partialFor(found.map((each) => each.document.id)));
+    const rest = untold.slice(0, MAX_PHRASE_PAGE_DOCUMENTS);
+    const none =
+      found.length === 0
+        ? []
+        : phrases.filter((_, index) => !held.has(index)).map((phrase) => phrase.text);
+    const build = (
+      count: number,
+      handleOf: (passage: WindowedPassage) => string | null,
+      shownFirst?: number,
+    ): AgentPhraseResult => {
+      const documents = rest
+        .slice(0, count)
+        .map((each, index) =>
+          entryOf(each, index === 0 && shownFirst !== undefined ? shownFirst : Infinity, handleOf),
+        );
+      const nextFrom = documents.length < untold.length ? from + documents.length : undefined;
+      const clipped = shownFirst !== undefined ? rest[0]?.document.name : undefined;
+      return {
+        phrases: phrases.map((phrase, index) => {
+          const without = found.filter((each) => each.hits.missing.includes(index)).length;
+          return { phrase: phrase.text, documents: found.length - without, without };
+        }),
+        documents,
+        more: nextFrom !== undefined,
+        ...(nextFrom !== undefined && { nextFrom }),
+        ...(line !== null && { notShared: line }),
+        ...(examplesLine !== null && { examplesNote: examplesLine }),
+        ...(partial !== null && { notRead: partial }),
+        ...(notReadLine !== null && { unread: notReadLine }),
+        ...((nextFrom !== undefined || clipped !== undefined || none.length > 0) && {
+          left: joinLeft(
+            none.length > 0
+              ? t("agents.search.phrasesNone", {
+                  phrases: none.map((each) => `“${each}”`).join(", "),
+                })
+              : undefined,
+            clipped !== undefined
+              ? t("agents.search.phrasesClipped", { document: clipped })
+              : undefined,
+            nextFrom !== undefined
+              ? t("agents.search.phrasesLeft", {
+                  count: untold.length - documents.length,
+                  from: nextFrom,
+                })
+              : undefined,
+          ),
+        }),
+      };
+    };
+    let fitted = fitWhile(rest.length, (count) => build(count, standIn));
+    let shownFirst: number | undefined;
+    if (fitted.count === 0 && rest[0]) {
+      const first = fitWhile(rest[0].hits.shown.length, (shown) => build(1, standIn, shown));
+      shownFirst = first.count;
+      fitted = { ...first, count: 1 };
+    }
+    const result = build(fitted.count, cited, shownFirst);
+    phrasePages.delete(pageKey);
+    phrasePages.set(pageKey, [...toldBefore, ...result.documents.map((each) => each.documentId)]);
+    for (const old of phrasePages.keys()) {
+      if (phrasePages.size <= MAX_PART_PLANS) break;
+      phrasePages.delete(old);
+    }
+    return {
+      result,
+      count: result.documents.reduce((sum, each) => sum + (each.sentences?.length ?? 0), 0),
+      documentIds: result.documents.map((each) => each.documentId),
+    };
   };
 
   /** Mints the token of a Citation the check found. */
@@ -2485,6 +4537,7 @@ export function createAgentAccess(
         passage.passageId,
         passage.contentHash,
         passage.text,
+        placeOf(passage),
       );
       textShown = formatCitedWindow(passage.text, window.start, window.end, indexed, true);
       if (timedShown !== undefined) {
@@ -2520,10 +4573,22 @@ export function createAgentAccess(
     }[]
   > => {
     const scope = task.drawn?.documentIds ?? [];
-    const searchTextOf = (sentence: AgentCheckSentence) =>
-      sentence.cell
-        ? [sentence.row, sentence.column, sentence.text].filter(Boolean).join(" ")
-        : sentence.text;
+    const frameById = new Map((task.frames ?? []).map((each) => [each.id, each]));
+    const searchLead = (above: string | undefined) =>
+      above ? (above.length > 200 ? above.slice(-200) : above) : undefined;
+    const searchTextOf = (sentence: AgentCheckSentence) => {
+      const frame = sentence.frame !== undefined ? frameById.get(sentence.frame) : undefined;
+      return [
+        frame?.heading,
+        searchLead(frame?.above),
+        frame?.table,
+        sentence.row,
+        sentence.column,
+        sentence.text,
+      ]
+        .filter(Boolean)
+        .join(" ");
+    };
     const found = await Promise.all(
       task.sentences.map((sentence) =>
         scope.length === 0
@@ -2570,23 +4635,37 @@ export function createAgentAccess(
         .slice(0, SEARCHED_PASSAGES)
         .map((passage) => asResult(pairing, passage, terms, true));
       const { cited, cites } = ofCitations[at] ?? { cited: [], cites: [] };
-      return { sentence, passages: [...cited, ...searched], cites };
+      const { id: _id, ...publicSentence } = sentence;
+      return { sentence: publicSentence, passages: [...cited, ...searched], cites };
     });
   };
 
-  const utf8 = new TextEncoder();
-  const bytesOf = (value: unknown) => utf8.encode(JSON.stringify(value)).length;
-
   /**
-   * Names each part of a Passage shown once, as many sentences as fit `room` bytes, one at least: a
+   * Names each part of a Passage shown once, as many whole sentences as fit the bound (#3941): a
    * Passage shown around another sentence's words is another part, as it may not hold this one's.
+   * A sentence too long alone even without Passages is never cut — its number is returned in
+   * `tooLong` to be marked Not checked when `!allowEmpty`. `fits` is narrower than the bound when
+   * part of it is kept for a workbook's sheets (#3974).
    */
-  const fitted = (found: Awaited<ReturnType<typeof withPassages>>, room: number) => {
+  const fitted = (
+    found: Awaited<ReturnType<typeof withPassages>>,
+    build: (
+      sentences: AgentCheckSentence[],
+      passages: AgentCheckPassage[],
+      frames: AgentCheckFrame[],
+    ) => object,
+    frameById: ReadonlyMap<number, AgentCheckFrame>,
+    allowEmpty = false,
+    fits: (value: object) => boolean = resultFits,
+  ) => {
     const shown = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
     const refs = new Map<string, string>();
     const passages: AgentCheckPassage[] = [];
     const sentences: AgentCheckSentence[] = [];
-    let used = 0;
+    const frames: AgentCheckFrame[] = [];
+    const sentFrames = new Set<number>();
+    const tooLong: number[] = [];
+    let consumed = 0;
     for (const { sentence, passages: read, cites } of found) {
       const added: AgentCheckPassage[] = [];
       const named: string[] = [];
@@ -2610,24 +4689,44 @@ export function createAgentAccess(
         ];
         return { ...sentence, passages: named, ...(cited.length > 0 && { cited }) };
       };
-      const sizeOf = () => bytesOf(givenOf()) + added.reduce((sum, each) => sum + bytesOf(each), 0);
-      let size = sizeOf();
-      if (sentences.length > 0 && used + size > room) break;
-      // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
-      while (size > room && added.length > 0) {
-        const dropped = added.pop();
-        if (dropped) named.splice(named.indexOf(dropped.ref), 1);
-        size = sizeOf();
+      const nextFrame =
+        sentence.frame !== undefined && !sentFrames.has(sentence.frame)
+          ? frameById.get(sentence.frame)
+          : undefined;
+      const withFrame = nextFrame ? [...frames, nextFrame] : frames;
+      let given = givenOf();
+      if (
+        sentences.length > 0 &&
+        !fits(build([...sentences, given], [...passages, ...added], withFrame))
+      ) {
+        break;
       }
-      const given = givenOf();
-      used += size;
+      if (sentences.length === 0) {
+        // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
+        while (added.length > 0 && !fits(build([given], added, withFrame))) {
+          const dropped = added.pop();
+          if (dropped) named.splice(named.indexOf(dropped.ref), 1);
+          given = givenOf();
+        }
+        if (!fits(build([given], added, withFrame))) {
+          if (allowEmpty) break;
+          tooLong.push(sentence.n);
+          consumed += 1;
+          continue;
+        }
+      }
       sentences.push(given);
+      consumed += 1;
+      if (nextFrame) {
+        sentFrames.add(nextFrame.id);
+        frames.push(nextFrame);
+      }
       for (const each of added) {
         refs.set(shown(each), each.ref);
         passages.push(each);
       }
     }
-    return { sentences, passages };
+    return { sentences, passages, tooLong, consumed, ...(frames.length > 0 && { frames }) };
   };
 
   /**
@@ -2635,65 +4734,442 @@ export function createAgentAccess(
    * sentences gives back those of it that have no result yet, so none is left with no run.
    */
   let heldTask: string | null = null;
+  /** Direct (non-shared) check task this connection last received per Note, for `sheetsFrom` continuations (#3974). */
+  const lastDirectTaskByMind = new Map<string, string>();
+  /** This connection, in the record of each task's sheet parts it was given (#3974). */
+  const connection = deps.newId();
+  const fallbackSheetDeliveries = new Map<string, SheetDeliveryRecord>();
+  const fallbackNonWorkbookTasks = new Set<string>();
+  const sheetDelivery: SheetDeliveryStore = deps.sheetDelivery ?? {
+    isWorkbookTask: (task) => !fallbackNonWorkbookTasks.has(task),
+    record: (entry) => {
+      fallbackSheetDeliveries.set(entry.task, entry);
+    },
+    forTask: (_connection, task) => fallbackSheetDeliveries.get(task),
+  };
+  /** Framing entry keys already delivered to this connection under `lastSheetsKey` (#3974). */
+  let deliveredEntryKeys = new Set<string>();
+  const prioritySheetsFor = (items: readonly { cell?: string }[]): string[] => {
+    const names: string[] = [];
+    for (const item of items) {
+      const name = sheetNameOfCellRef(item.cell);
+      if (name && !names.includes(name)) names.push(name);
+    }
+    return names;
+  };
+  /**
+   * A line for each sheet whose rows past the cap are left to read with `sheetsFrom`, within a
+   * quarter of the bound: past that, one line names how many more and where they start (#3974).
+   */
+  const omittedSheetLines = (plan: SheetFramingPlan | undefined): string[] => {
+    const omitted = plan?.omittedCrossSheet ?? [];
+    const lines = omitted.map((item) =>
+      t("agents.check.sheetsOmitted", { sheet: item.sheet, rows: item.rows, from: item.from }),
+    );
+    const linesOf = (count: number) => {
+      const rest = omitted.length - count;
+      const first = omitted[count];
+      return rest > 0 && first
+        ? [
+            ...lines.slice(0, count),
+            t(
+              rest === 1
+                ? "agents.check.sheetsOmittedMore.one"
+                : "agents.check.sheetsOmittedMore.other",
+              { count: rest, from: first.from },
+            ),
+          ]
+        : lines;
+    };
+    return fitWhileBound(lines.length, linesOf, {
+      tokens: Math.floor(bound.tokens / 4),
+      bytes: Math.floor(bound.bytes / 4),
+    }).result;
+  };
+  /** `how` with what is left of a workbook's sheets to read before judging, first (#3974). */
+  const withSheetNotes = (
+    how: string,
+    sheetsNext: number | undefined,
+    notes: readonly string[] = [],
+  ): string => {
+    const prefixes = [
+      ...(sheetsNext !== undefined ? [t("agents.check.sheetsMore", { from: sheetsNext })] : []),
+      ...notes,
+    ];
+    return prefixes.length > 0 ? `${prefixes.join("\n")}\n\n${how}` : how;
+  };
+  const planOfDelivery = (delivery: SheetDeliveryRecord): SheetFramingPlan | undefined =>
+    delivery.plan as SheetFramingPlan | undefined;
+  const recordDeliveredEntries = (
+    sheetsKey: string,
+    entries: readonly SheetLineEntry[],
+    start: number,
+    end: number,
+  ) => {
+    if (sheetsKey === "") return;
+    if (sheetsKey !== lastSheetsKey) {
+      lastSheetsKey = sheetsKey;
+      deliveredEntryKeys = new Set();
+    }
+    const keys = sheetEntryKeys(entries);
+    for (let i = Math.max(0, start); i < Math.min(end, keys.length); i++) {
+      const key = keys[i];
+      if (key !== undefined) deliveredEntryKeys.add(key);
+    }
+  };
+  const recordSheetDelivery = (
+    mindId: string,
+    task: string,
+    pairingId: string,
+    framingSheets: readonly string[],
+    plan: SheetFramingPlan | undefined,
+    totalEntries: number,
+    deliveredEnd: number,
+    usedFraming: boolean,
+    sheetsKey = "",
+  ) => {
+    const requiredEnd = plan ? plan.autoEnd : totalEntries;
+    const covered: [number, number][] = deliveredEnd > 0 ? [[0, deliveredEnd]] : [];
+    const entries = plan ? plan.entries : flattenFramingSheets(framingSheets);
+    if (sheetsKey !== "") {
+      recordDeliveredEntries(sheetsKey, entries, 0, usedFraming ? deliveredEnd : entries.length);
+    }
+    sheetDelivery.record({
+      mindId,
+      task,
+      connection,
+      pairingId,
+      framingSheets,
+      plan,
+      sheetsKey,
+      requiredEnd,
+      totalEntries,
+      covered,
+      stale: false,
+    });
+  };
+  /**
+   * The bound a result's sentences are fitted to beside a workbook's sheets (#3974): sheets taking
+   * at most half of what `fixed` leaves go whole beside them; larger ones leave the sentences half
+   * of it, and are given in parts in the rest.
+   */
+  const sentencesBesideSheets = (
+    fixed: object,
+    sheets: readonly string[],
+  ): { whole: boolean; within: ResultBound } => {
+    const used = resultSize(fixed);
+    const room = {
+      tokens: Math.max(0, bound.tokens - used.tokens),
+      bytes: Math.max(0, bound.bytes - used.bytes),
+    };
+    const size = resultSize(sheets);
+    if (size.tokens <= room.tokens / 2 && size.bytes <= room.bytes / 2) {
+      return { whole: true, within: bound };
+    }
+    return {
+      whole: false,
+      within: {
+        tokens: bound.tokens - Math.ceil(room.tokens / 2),
+        bytes: bound.bytes - Math.ceil(room.bytes / 2),
+      },
+    };
+  };
   /** Every task this connection was given in a check IncarnaMind started, in the order given. */
   const tasksGiven: string[] = [];
   /** How many draws this connection made: each run's first is small, so its first marks come soon. */
   let draws = 0;
+  /**
+   * Sentences already judged in an `again: true` pass on this connection, by mindId (#3941):
+   * tracked by `lineId` (blockId + occurrence + text) so identical sentences on one page stay
+   * distinct, deletions above never skip a shifted sentence, and copies inserted above are still
+   * pending.
+   */
+  const recheckDone = new Map<
+    string,
+    { ids: Set<string>; byTask: Map<string, Map<number, string>> }
+  >();
+  const sentenceIdOf = (each: {
+    n: number;
+    text: string;
+    id?: string;
+    cell?: string;
+    row?: string;
+    column?: string;
+  }) =>
+    each.id ??
+    `${each.cell ?? ""}\u0000${each.row ?? ""}\u0000${each.column ?? ""}\u0000${each.n}\u0000${each.text}`;
   /** The workbook `sheets` text this connection last received, so unchanged sheets aren't resent. */
   let lastSheetsKey: string | null = null;
 
+  const rowsAsked = (
+    sheets: readonly string[] | undefined,
+    sheetFraming: readonly SheetFramingInput[] | undefined,
+  ): boolean => (sheets?.length ?? 0) > 0 && rowsWithoutFiguresOf(sheetFraming).listed.length > 0;
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
-   * their Passages; a draw too long for `room` bytes keeps those that fit and gives back the rest.
+   * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
+   * rest. Sentences too long even alone are marked Not checked ("too-long") instead of being cut.
+   * A workbook's sheets keep their room beside the sentences, for `packDrawn` to give (#3974).
    */
   const drawShared = async (
     pairing: AdmittedPairing,
     mindId: string,
     share: CheckShare,
     every: boolean,
-    room: number,
+    build: (part: DrawnPart) => object,
+    allowEmpty = false,
     includeUnchangedSheets = false,
-  ): Promise<
-    Judged<{
-      task: string;
-      sentences: AgentCheckSentence[];
-      passages: AgentCheckPassage[];
-      sheets?: string[];
-    }>
-  > => {
+    howOf?: (framed: boolean, rows: boolean) => string,
+  ): Promise<Judged<DrawnTask>> => {
     const take = (most: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
         share,
         most,
       });
-    const drawn = take(draws === 0 ? FIRST_DRAW : NEXT_DRAW);
-    if (!drawn.ok || drawn.value.sentences.length === 0) {
-      return drawn.ok
-        ? { ok: true, value: { task: drawn.value.task, sentences: [], passages: [] } }
-        : drawn;
-    }
-    draws += 1;
-    const { task, sheets } = drawn.value;
-    const sheetsKey = sheets ? JSON.stringify(sheets) : null;
-    const sentSheets =
-      sheets && (includeUnchangedSheets || sheetsKey !== lastSheetsKey) ? sheets : undefined;
-    heldTask = task;
-    tasksGiven.push(task);
-    let read: Awaited<ReturnType<typeof withPassages>>;
-    try {
-      read = await withPassages(mindId, drawn.value);
-    } catch (error) {
-      // A draw that can't be sent leaves its sentences to another run (#3946).
-      deps.giveBack(task, share);
+    for (;;) {
+      const drawn = take(draws === 0 ? FIRST_DRAW : NEXT_DRAW);
+      if (!drawn.ok || drawn.value.sentences.length === 0) {
+        return drawn.ok
+          ? { ok: true, value: { task: drawn.value.task, sentences: [], passages: [] } }
+          : drawn;
+      }
+      draws += 1;
+      const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
+      const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
+      if (!sheets || sheets.length === 0) {
+        fallbackNonWorkbookTasks.add(task);
+      }
+      const sheetsKey = sheets && sheets.length > 0 ? JSON.stringify(sheets) : null;
+      const buildRequiredFor = (sentencesToCheck: readonly { cell?: string }[]) => {
+        if (!sheets || sheets.length === 0) return null;
+        const priorities = prioritySheetsFor(sentencesToCheck);
+        const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+        if (sheetFraming && sheetFraming.length > 0) {
+          const plan = buildSheetFramingPlan(sheetFraming, priorities);
+          return {
+            framingSheets: orderedFraming,
+            plan,
+            required: plan.entries.slice(0, plan.autoEnd),
+            requiredEnd: plan.autoEnd,
+            totalEntries: plan.entries.length,
+          };
+        }
+        const entries = flattenFramingSheets(orderedFraming);
+        return {
+          framingSheets: orderedFraming,
+          plan: undefined,
+          required: entries,
+          requiredEnd: entries.length,
+          totalEntries: entries.length,
+        };
+      };
+      const isCoveredUnderLastKey = (sentencesToCheck: readonly { cell?: string }[]): boolean => {
+        if (sheetsKey === null || sheetsKey !== lastSheetsKey) return false;
+        const req = buildRequiredFor(sentencesToCheck);
+        if (!req || req.required.length === 0) return true;
+        return sheetEntryKeys(req.required).every((key) => deliveredEntryKeys.has(key));
+      };
+      const sentSheets =
+        sheets &&
+        sheets.length > 0 &&
+        (includeUnchangedSheets || !isCoveredUnderLastKey(drawn.value.sentences))
+          ? sheets
+          : undefined;
+      const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
+      const sentSheetFraming = sentSheets ? sheetFraming : undefined;
+      const how = howOf?.(drawn.value.framed === true, rowsAsked(sentSheets, sentSheetFraming));
+      heldTask = task;
+      tasksGiven.push(task);
+      let read: Awaited<ReturnType<typeof withPassages>>;
+      try {
+        read = await withPassages(mindId, drawn.value);
+      } catch (error) {
+        // A draw that can't be sent leaves its sentences to another run (#3946).
+        deps.giveBack(task, share);
+        if (heldTask === task) heldTask = null;
+        throw error;
+      }
+      const fitWith = (
+        sheetsPart: Pick<DrawnPart, "sheets" | "sheetsNext" | "sheetNotes">,
+        within: ResultBound,
+        emptyOk: boolean,
+      ) =>
+        fitted(
+          read,
+          (sentences, passages, sentFrames) =>
+            build({
+              task,
+              ...(sentFrames.length > 0 && { frames: sentFrames }),
+              sentences,
+              passages,
+              left: share.left + (drawn.value.sentences.length - sentences.length),
+              ...(how !== undefined && { how }),
+              ...sheetsPart,
+            }),
+          frameById,
+          emptyOk,
+          (value) => resultFitsBound(value, within),
+        );
+      let fit: ReturnType<typeof fitted>;
+      if (sentSheets) {
+        const sheetNotes = omittedSheetLines(
+          sentSheetFraming && sentSheetFraming.length > 0
+            ? buildSheetFramingPlan(sentSheetFraming, prioritySheetsFor(drawn.value.sentences))
+            : undefined,
+        );
+        const paged = { sheets: [], sheetsNext: Number.MAX_SAFE_INTEGER, sheetNotes };
+        const beside = sentencesBesideSheets(
+          build({
+            task,
+            sentences: [],
+            passages: [],
+            left: share.left,
+            ...(how !== undefined && { how }),
+            ...paged,
+          }),
+          sentSheets,
+        );
+        fit = beside.whole
+          ? fitWith({ sheets: sentSheets, sheetNotes }, bound, true)
+          : fitWith(paged, beside.within, true);
+        // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
+        if (fit.sentences.length === 0) fit = fitWith(paged, bound, allowEmpty);
+      } else {
+        fit = fitWith({}, bound, allowEmpty);
+      }
+      if (fit.consumed < drawn.value.sentences.length) {
+        deps.trim(mindId, task, share, fit.consumed);
+      }
+      if (fit.tooLong.length > 0) {
+        const markedLong = deps.markTooLong(
+          mindId,
+          checkReach(pairing),
+          pairing.name,
+          task,
+          fit.tooLong,
+          libraryVersionOf(pairing, mindId),
+          share,
+        );
+        if (!markedLong.ok) {
+          deps.giveBack(task, share);
+          if (heldTask === task) heldTask = null;
+          return markedLong;
+        }
+      }
+      if (fit.sentences.length > 0) {
+        const inherited =
+          !sentSheets && sheetsKey !== null
+            ? (() => {
+                const req = buildRequiredFor(fit.sentences);
+                return req
+                  ? {
+                      sheetsKey,
+                      framingSheets: req.framingSheets,
+                      plan: req.plan,
+                      requiredEnd: req.requiredEnd,
+                      totalEntries: req.totalEntries,
+                    }
+                  : undefined;
+              })()
+            : undefined;
+        return {
+          ok: true,
+          value: {
+            task,
+            ...(fit.frames && { frames: fit.frames }),
+            sentences: fit.sentences,
+            passages: fit.passages,
+            ...(how !== undefined && { how }),
+            ...(sentSheets && { sheets: sentSheets }),
+            ...(sentFramingSheets && { framingSheets: sentFramingSheets }),
+            ...(sentSheetFraming && { sheetFraming: sentSheetFraming }),
+            ...(inherited && { inheritedSheets: inherited }),
+          },
+        };
+      }
+      if (fit.tooLong.length === 0) {
+        deps.giveBack(task, share);
+        if (heldTask === task) heldTask = null;
+        return { ok: true, value: { task, sentences: [], passages: [] } };
+      }
       if (heldTask === task) heldTask = null;
-      throw error;
     }
-    const fit = fitted(read, Math.max(0, room - (sentSheets ? bytesOf(sentSheets) : 0)));
-    if (fit.sentences.length < drawn.value.sentences.length) {
-      deps.trim(mindId, task, share, fit.sentences.length);
+  };
+
+  /**
+   * A draw's result with its workbook's sheets in what is left of the bound, the rest in parts read
+   * with `sheetsFrom`, and what was handed out recorded for the task's report (#3974).
+   */
+  const packDrawn = <R extends object>(
+    mindId: string,
+    pairingId: string,
+    drawn: DrawnTask,
+    left: number,
+    build: (part: DrawnPart) => R,
+  ): R => {
+    const { sentences, passages, sheets, framingSheets, sheetFraming, inheritedSheets } = drawn;
+    const { task, frames, how } = drawn;
+    const head = {
+      task,
+      ...(frames && frames.length > 0 && { frames }),
+      ...(how !== undefined && { how }),
+    };
+    if (sheets && sheets.length > 0) {
+      const priorities = prioritySheetsFor(sentences);
+      const plan =
+        sheetFraming && sheetFraming.length > 0
+          ? buildSheetFramingPlan(sheetFraming, priorities)
+          : undefined;
+      const sheetNotes = omittedSheetLines(plan);
+      const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+      const packed = packWorkbookSheets({
+        sheets,
+        framingSheets: orderedFraming,
+        plan,
+        withoutFigures: rowsWithoutFiguresOf(sheetFraming),
+        from: undefined,
+        buildResult: (partSheets, sheetsNext) =>
+          build({ ...head, sentences, passages, left, sheets: partSheets, sheetsNext, sheetNotes }),
+        maxTokens: bound.tokens,
+        maxBytes: bound.bytes,
+      });
+      recordSheetDelivery(
+        mindId,
+        task,
+        pairingId,
+        orderedFraming,
+        plan,
+        packed.totalEntries,
+        packed.deliveredEnd,
+        packed.usedFraming,
+        JSON.stringify(sheets),
+      );
+      return build({
+        ...head,
+        sentences,
+        passages,
+        left,
+        sheets: packed.sheets,
+        sheetsNext: packed.sheetsNext,
+        sheetNotes,
+      });
     }
-    if (sentSheets) lastSheetsKey = sheetsKey;
-    return { ok: true, value: { task, ...fit, ...(sentSheets && { sheets: sentSheets }) } };
+    if (inheritedSheets) {
+      sheetDelivery.record({
+        mindId,
+        task,
+        connection,
+        pairingId,
+        framingSheets: inheritedSheets.framingSheets,
+        plan: inheritedSheets.plan,
+        sheetsKey: inheritedSheets.sheetsKey,
+        requiredEnd: inheritedSheets.requiredEnd,
+        totalEntries: inheritedSheets.totalEntries,
+        covered: inheritedSheets.requiredEnd > 0 ? [[0, inheritedSheets.requiredEnd]] : [],
+        stale: false,
+      });
+    }
+    return build({ ...head, sentences, passages, left });
   };
 
   /**
@@ -2948,6 +5424,7 @@ export function createAgentAccess(
         });
       } else {
         byKey.set(key, null);
+        const reason = t("agents.propose.citationNotFoundFile");
         failedReports.push({
           cite: clip(tag.raw, 120),
           check: "not-found",
@@ -2955,7 +5432,7 @@ export function createAgentAccess(
           location: null,
           quote: tag.quote,
           changed: false,
-          text: t("agents.propose.citationNotFoundFile"),
+          text: filed.notRead ? `${reason} ${filed.notRead}` : reason,
         });
       }
     }
@@ -3066,13 +5543,14 @@ export function createAgentAccess(
         });
         return null;
       }
-      const passage = findPassageInScope(pairing, inScope, looked.passageId);
+      const found = handledPassage(pairing, inScope, looked);
+      const passage = found === "changed" ? null : found;
       if (passage && deps.notCited(passage.passageId)) {
         throw new AgentRefusedError("invalid", WORKINGS_NOT_CITED);
       }
       if (!passage) {
         byKey.set(singleKey, null);
-        const extra = extraNotShared();
+        const extra = found === "changed" ? null : extraNotShared();
         failedReports.push({
           cite: clip(raw, 120),
           check: "not-found",
@@ -3080,7 +5558,14 @@ export function createAgentAccess(
           location: null,
           quote: null,
           changed: false,
-          text: [t("agents.propose.citationHandleOutOfReach"), ...(extra ? [extra] : [])].join(" "),
+          text: [
+            t(
+              found === "changed"
+                ? "agents.propose.citationHandleChanged"
+                : "agents.propose.citationHandleOutOfReach",
+            ),
+            ...(extra ? [extra] : []),
+          ].join(" "),
         });
         return null;
       }
@@ -3187,6 +5672,31 @@ export function createAgentAccess(
   };
 
   /**
+   * The Passage a handle's sentence is in now: its own; or, a Transcript stored again since, as one
+   * being recorded is with each word said, the one at its place, while every word of the Transcript
+   * up to that sentence still stands (#3970). Words alike are not enough: a short sentence such as
+   * "Carried." repeats, and an edit above it moves another one into its place. "changed" when the
+   * Document is reached and the sentence can't be found where it was.
+   */
+  const handledPassage = (
+    pairing: AdmittedPairing,
+    inScope: ReadonlySet<string>,
+    looked: PassageCiteLookup,
+  ): WindowedPassage | "changed" | null => {
+    const own = findPassageInScope(pairing, inScope, looked.passageId);
+    if (own) return own;
+    const place = looked.place;
+    if (!place || !inScope.has(place.documentId)) return null;
+    const now = deps.passagesBetween(place.documentId, place.position, place.position)[0];
+    if (!now || place.before === undefined) return "changed";
+    const said = citeSpansOf(now.text);
+    const stands =
+      looked.leading.every((sentence, at) => said[at]?.text === sentence) &&
+      textBefore(now.documentId, now.contentHash)?.[now.position] === place.before;
+    return stands ? now : "changed";
+  };
+
+  /**
    * Resolves a pairing-scoped sentence handle (`handle.index`) against live reach and `citeQuote`,
    * shared by `propose_deck_changes`, `check_citations`, `show_citation`, `report_check`, and
    * conversation reply citations (#3753).
@@ -3204,7 +5714,8 @@ export function createAgentAccess(
   } => {
     const looked = passageCites.lookup(pairing.id, handle, index);
     if (!looked) return { status: "unknown", passage: null, citation: null, changed: false };
-    const passage = findPassageInScope(pairing, inScope, looked.passageId);
+    const found = handledPassage(pairing, inScope, looked);
+    const passage = found === "changed" ? null : found;
     if (!passage || deps.notCited(passage.passageId)) {
       return { status: "out-of-scope", passage: null, citation: null, changed: false };
     }
@@ -3225,6 +5736,12 @@ export function createAgentAccess(
   /** A draft as `create_mind` takes it: text, short enough, none of the call's markup. */
   const draftText = (value: unknown): string => {
     const draft = typeof value === "string" ? value : "";
+    if (draft.length > MAX_DRAFT_CHARS + inlinePictureChars(draft)) {
+      throw new AgentRefusedError(
+        "invalid",
+        t("agents.create.tooLong", { max: MAX_DRAFT_CHARS, change: MAX_CHANGE_CHARS }),
+      );
+    }
     const written = text(value, "markdown", MAX_DRAFT_CHARS + inlinePictureChars(draft));
     refuseCallMarkup(written, "markdown", t);
     return written;
@@ -3342,7 +5859,7 @@ export function createAgentAccess(
 
   /**
    * The Note (or reply check target, #3889) a check by the agent's own model takes: one it wrote,
-   * or one the User asked it to check.
+   * the Note its conversation is in (#3967), or one the User asked it to check.
    */
   const noteToCheck = (pairing: AdmittedPairing, mindId: unknown): Mind => {
     if (grant?.kind === "check") {
@@ -3354,6 +5871,9 @@ export function createAgentAccess(
         return { ...scopeMind, id: grant.mindId };
       }
       return mindInScope(pairing, grant.mindId);
+    }
+    if (grant?.kind === "conversation" && mindId === grant.front.mindId) {
+      return mindInScope(pairing, grant.front.mindId);
     }
     return typeof mindId === "string" && deps.askedChecks.holds(pairing.id, mindId)
       ? mindInScope(pairing, text(mindId, "mindId", 200))
@@ -3372,6 +5892,137 @@ export function createAgentAccess(
         return new AgentRefusedError("changed", t("agents.check.taskChanged"));
     }
   };
+
+  const checkRunIds = new Map<string, string>();
+  const checkRunIdFor = (targetId: string): string => {
+    const existing = checkRunIds.get(targetId);
+    if (existing) return existing;
+    const created = deps.newId();
+    if (checkRunIds.size >= 200) {
+      const oldest = checkRunIds.keys().next().value;
+      if (oldest !== undefined) checkRunIds.delete(oldest);
+    }
+    checkRunIds.set(targetId, created);
+    return created;
+  };
+  const rotateCheckRunId = (targetId: string): void => {
+    checkRunIds.delete(targetId);
+    checkRunIdFor(targetId);
+  };
+  const reportRunScopeFor = (pairingId: string, targetId: string): string => {
+    const runId = checkRunIdFor(targetId);
+    return grant?.kind === "check"
+      ? `${grant.runPrefix ?? ""}${runId}`
+      : `${deps.askedChecks.runId?.(pairingId, targetId) ?? "own"}:${runId}`;
+  };
+  /**
+   * By Note, this connection's check run that hasn't ended, by its scope, and whether its last
+   * report left it going.
+   */
+  const checkRuns = new Map<string, { scope: string; going: boolean }>();
+  /**
+   * The run a `check_mind_yourself` call hands its part out in (#3961). A check the User asked for
+   * is one run for as long as the ask holds; a check nobody asked for goes on in its run after a
+   * report that didn't end it. Any other call begins a new run, in which refusals and kept-evidence
+   * failures of an earlier one never count.
+   */
+  const checkRunOf = (pairingId: string, targetId: string): string => {
+    const scope = reportRunScopeFor(pairingId, targetId);
+    const run = checkRuns.get(targetId);
+    if (run?.scope === scope && (run.going || deps.askedChecks.holds(pairingId, targetId))) {
+      return scope;
+    }
+    for (const earlier of new Set([scope, ...(run ? [run.scope] : [])])) {
+      deps.clearOutsideRun?.(earlier);
+      deps.askedChecks.clearReportRefusals(pairingId, targetId, earlier);
+    }
+    rotateCheckRunId(targetId);
+    const started = reportRunScopeFor(pairingId, targetId);
+    checkRuns.set(targetId, { scope: started, going: false });
+    return started;
+  };
+
+  /**
+   * Stops a whole-call `report_check` loop once the same refusal repeats twice back-to-back within
+   * one check run (#3961). "Still being read" never counts; a different reason, different sentences,
+   * or success resets it.
+   */
+  const withReportRefusal =
+    <T>(
+      targetId: string,
+      taskInput: unknown,
+      resultsInput: unknown,
+      run: (
+        pairing: AdmittedPairing,
+        hears: CallHears | null,
+        runScope: string,
+      ) => Promise<Done<T>> | Done<T>,
+    ) =>
+    async (pairing: AdmittedPairing, hears: CallHears | null): Promise<Done<T>> => {
+      const runScope = reportRunScopeFor(pairing.id, targetId);
+      try {
+        return await run(pairing, hears, runScope);
+      } catch (error) {
+        if (error instanceof StoppedCall) throw error;
+        const refused = error instanceof AgentRefusedError;
+        if (!refused) deps.reportError(error);
+        const problem = refused ? error.problem : "failed";
+        // "Still being read" never counts toward a repeated refusal (#3961).
+        if (refused && error.message === t("agents.check.reading")) throw error;
+        const message = refused ? error.message : t("agents.problem.failed");
+        const taskKey = typeof taskInput === "string" ? taskInput.trim() : "";
+        const numericSentenceNumbers = Array.isArray(resultsInput)
+          ? [
+              ...new Set(
+                resultsInput
+                  .filter(
+                    (each): each is { n: number } =>
+                      isRecord(each) && typeof each.n === "number" && Number.isInteger(each.n),
+                  )
+                  .map((each) => each.n),
+              ),
+            ].sort((a, b) => a - b)
+          : [];
+        const sentenceNumbers = numericSentenceNumbers.join(",");
+        const reasonKey =
+          problem === "changed"
+            ? `${problem}\0${taskKey}\0${sentenceNumbers}\0${message}`
+            : `${problem}\0${sentenceNumbers}\0${message}`;
+        if (targetId !== "") {
+          const count = deps.askedChecks.recordReportRefusal(
+            pairing.id,
+            targetId,
+            reasonKey,
+            runScope,
+          );
+          if (count >= 2) {
+            const cause: CheckRefusalCause =
+              problem === "changed"
+                ? "changed"
+                : problem === "outside-scope"
+                  ? "beyond-reach"
+                  : "failed";
+            const unkept = deps.finalizeUnkept?.(targetId, undefined, runScope) ?? 0;
+            checkRuns.delete(targetId);
+            deps.askedChecks.end(pairing.id, targetId, {
+              reason: "refused",
+              cause,
+              ...(unkept > 0 && { unkept }),
+            });
+            if (grant?.kind === "check") {
+              grant.onRepeated?.({
+                cause,
+                tasks: [...tasksGiven],
+                numbers: numericSentenceNumbers,
+              });
+            }
+            throw new AgentRefusedError("repeated", `${message} ${t("agents.problem.repeated")}`);
+          }
+        }
+        if (refused) throw error;
+        throw new AgentRefusedError("failed", message);
+      }
+    };
 
   /**
    * Where a new Note goes: the Folder named, of those the pairing reaches, the Folders inside its
@@ -3405,41 +6056,70 @@ export function createAgentAccess(
   };
 
   const PIPE_TABLE_SEP = /^\|(?:\s*:?-{3,}:?\s*\|)+\s*$/;
+  // A table's own name, and its status, on the line before its rows (#3958).
+  const TABLE_NAME_LINE = /^¶\d+[✓✗]?(?: .*)?$/;
 
   const pipeTableAt = (
     markdown: string,
     pos: number,
-  ): { start: number; end: number; headerEnd: number; header: string } | null => {
+  ): { start: number; end: number; headerEnd: number; header: string; name: string } | null => {
     const prevGap = markdown.lastIndexOf("\n\n", Math.max(0, pos - 1));
     const start = prevGap === -1 ? 0 : prevGap + 2;
     const nextGap = markdown.indexOf("\n\n", start);
     const end = nextGap === -1 ? markdown.length : nextGap;
     if (pos < start || pos > end) return null;
-    const firstNl = markdown.indexOf("\n", start);
+    const nameEnd = markdown.indexOf("\n", start);
+    const named =
+      nameEnd !== -1 && nameEnd < end && TABLE_NAME_LINE.test(markdown.slice(start, nameEnd));
+    const rowsStart = named ? nameEnd + 1 : start;
+    const firstNl = markdown.indexOf("\n", rowsStart);
     if (firstNl === -1 || firstNl >= end) return null;
     const secondNl = markdown.indexOf("\n", firstNl + 1);
     const headerEnd = secondNl === -1 || secondNl > end ? end : secondNl;
-    const firstLine = markdown.slice(start, firstNl);
+    const firstLine = markdown.slice(rowsStart, firstNl);
     const secondLine = markdown.slice(firstNl + 1, headerEnd);
     if (!firstLine.startsWith("|") || !PIPE_TABLE_SEP.test(secondLine)) return null;
-    return { start, end, headerEnd, header: `${firstLine}\n${secondLine}` };
+    return {
+      start,
+      end,
+      headerEnd,
+      header: markdown.slice(start, headerEnd),
+      name: named ? markdown.slice(start, nameEnd) : "",
+    };
   };
 
   /**
    * One page of a Mind's text from `offset`, ending at a paragraph or complete table row, never
    * splitting a `¶N` paragraph name, and repeating a pipe table's header on continuation pages (#3918).
    */
-  const page = (mind: Mind, markdown: string, offset: number): AgentMindText => {
+  const page = (
+    mind: Mind,
+    markdown: string,
+    offset: number,
+    pageChars = MIND_PAGE_CHARS,
+    repeatHeader = true,
+  ): AgentMindText => {
     const startTable = offset > 0 ? pipeTableAt(markdown, offset) : null;
-    const continuesTable =
-      startTable !== null &&
-      offset > startTable.headerEnd &&
-      (markdown[offset] === "\n" ? offset + 1 : offset) < startTable.end;
-    const bodyStart = continuesTable && markdown[offset] === "\n" ? offset + 1 : offset;
-    const prefix = continuesTable && startTable ? `${startTable.header}\n` : "";
-    const budget = Math.max(1, MIND_PAGE_CHARS - prefix.length);
+    const inTable =
+      startTable !== null && (markdown[offset] === "\n" ? offset + 1 : offset) < startTable.end;
+    const continuesTable = inTable && offset > startTable.headerEnd;
+    // A page that starts past a table's name, even inside a header too long to repeat, still
+    // says which table its rows are (#3958).
+    const pastName =
+      inTable && startTable.name !== "" && offset >= startTable.start + startTable.name.length;
+    const bodyStart =
+      (continuesTable || pastName) && markdown[offset] === "\n" ? offset + 1 : offset;
+    const repeated = !inTable
+      ? ""
+      : continuesTable && repeatHeader
+        ? startTable.header
+        : pastName
+          ? startTable.name
+          : "";
+    const prefix = repeated ? `${repeated}\n` : "";
+    const budget = Math.max(0, pageChars);
     let end = Math.min(markdown.length, bodyStart + budget);
-    if (end < markdown.length) {
+    if (budget > 0 && end < markdown.length) {
       // At a paragraph's end, if there is one in the last quarter of the page.
       const paragraph = markdown.lastIndexOf("\n\n", end);
       if (paragraph > bodyStart + (budget * 3) / 4) {
@@ -3449,24 +6129,27 @@ export function createAgentAccess(
         if (endTable !== null && end > endTable.start && end < endTable.end) {
           const rowEnd = markdown.lastIndexOf("\n", end);
           if (rowEnd <= endTable.headerEnd) {
-            if (endTable.start > bodyStart) {
-              end =
-                endTable.start >= 2 && markdown.slice(endTable.start - 2, endTable.start) === "\n\n"
-                  ? endTable.start - 2
-                  : endTable.start;
+            const beforeTable =
+              endTable.start >= 2 && markdown.slice(endTable.start - 2, endTable.start) === "\n\n"
+                ? endTable.start - 2
+                : endTable.start;
+            if (beforeTable > bodyStart) {
+              end = beforeTable;
             } else {
               const firstRowEnd = markdown.indexOf("\n", endTable.headerEnd + 1);
-              end = firstRowEnd === -1 ? markdown.length : firstRowEnd;
+              const candidate = firstRowEnd === -1 ? markdown.length : firstRowEnd;
+              if (candidate - bodyStart <= budget) end = candidate;
             }
           } else if (rowEnd > bodyStart) {
             end = rowEnd;
           } else {
             const nextRowEnd = markdown.indexOf("\n", bodyStart);
-            end = nextRowEnd === -1 ? markdown.length : nextRowEnd;
+            const candidate = nextRowEnd === -1 ? markdown.length : nextRowEnd;
+            if (candidate - bodyStart <= budget) end = candidate;
           }
         }
       }
-      // Never split a `¶N` paragraph name across pages.
+      // Never split a `¶N` paragraph name or a UTF-16 surrogate pair across pages.
       if (end < markdown.length && end > bodyStart) {
         const pilcrow = markdown.lastIndexOf("¶", end - 1);
         if (pilcrow > bodyStart && end - pilcrow <= 16) {
@@ -3475,17 +6158,48 @@ export function createAgentAccess(
             end = pilcrow;
           }
         }
+        const code = markdown.charCodeAt(end - 1);
+        if (end > bodyStart + 1 && code >= 0xd800 && code <= 0xdbff) end -= 1;
       }
     }
     const folder = deps.folders().find((each) => each.id === mind.folderId);
     return {
       mindId: mind.id,
-      title: mind.title || mind.autoTitle || t("mind.untitled"),
-      folder: folder?.name ?? "",
+      title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
+      folder: clipLabel(folder?.name ?? ""),
       markdown: `${prefix}${markdown.slice(bodyStart, end)}`,
       offset,
       nextOffset: end < markdown.length ? end : null,
+      ...(end < markdown.length && {
+        left: t("agents.mind.left", {
+          count: markdown.length - end,
+          total: markdown.length,
+          offset: end,
+        }),
+      }),
     };
+  };
+
+  /**
+   * The longest page of a Note from `offset` whose result, as `wrap` makes it, fits the bound:
+   * a Chinese page holds fewer characters than an English one (#3941).
+   */
+  const fittedPage = <R extends object>(
+    mind: Mind,
+    markdown: string,
+    offset: number,
+    wrap: (part: AgentMindText) => R,
+  ): R => {
+    const withHeader = fitWhile(MIND_PAGE_CHARS, (chars) =>
+      wrap(page(mind, markdown, offset, chars, true)),
+    );
+    if (withHeader.count > 0 && resultFits(withHeader.result)) return withHeader.result;
+    // Omit an oversized repeated pipe-table header when it leaves no room for body text so
+    // `nextOffset` never advances past Note text the agent didn't receive (#3941).
+    const plain = fitWhile(MIND_PAGE_CHARS, (chars) =>
+      wrap(page(mind, markdown, offset, chars, false)),
+    );
+    return plain.result;
   };
 
   /**
@@ -3503,18 +6217,32 @@ export function createAgentAccess(
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 
   /** Keeps the version a pairing is told of a Note, the Blocks it names and its settled version. */
-  const told = (key: string, note: NamedNote, settled: Settled, wrote?: true) => {
+  const told = (
+    key: string,
+    note: NamedNote,
+    settled: Settled,
+    wrote?: { endedAt: string | null },
+  ) => {
     const live = new Set(deps.minds().map((mind) => mind.id));
     forgetTold(deps.versions, (_, mindId) => !live.has(mindId));
     const kept = deps.versions.get(key);
     const blocks = new Map(
       note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
     );
+    const endedAt = wrote
+      ? wrote.endedAt
+      : (kept?.told.find((each) => each.version === note.version)?.endedAt ?? null);
     deps.versions.set(key, {
       wrote: wrote ? settled.version : (kept?.wrote ?? null),
       told: [
         ...(kept?.told ?? []).filter((each) => each.version !== note.version),
-        { version: note.version, settled: settled.version, kept: settled.kept, blocks },
+        {
+          version: note.version,
+          settled: settled.version,
+          kept: settled.kept,
+          blocks,
+          ...(endedAt !== null && { endedAt }),
+        },
       ].slice(-MAX_TOLD),
     });
   };
@@ -3656,6 +6384,7 @@ export function createAgentAccess(
   };
 
   const handedFileTool = createHandedFileTool({
+    bound,
     deps,
     t,
     call,
@@ -3723,6 +6452,7 @@ export function createAgentAccess(
   });
 
   const deckEditTools = createDeckEditTools({
+    bound,
     t,
     call,
     recheck: (id, needsWrite) => {
@@ -3790,6 +6520,7 @@ export function createAgentAccess(
   });
 
   const canvasTools = createCanvasTools({
+    bound,
     filesByPath: grant === undefined,
     deps: {
       ...deps,
@@ -3999,9 +6730,9 @@ export function createAgentAccess(
         const language = deps.language();
         return {
           ...claim,
-          says: passage.says,
+          says: passage.says === null ? null : clip(passage.says, EXPLANATION_CHARS),
           document: sourceWords(judgedOn.location.source, t, language),
-          location: libraryRow(judgedOn.location, t, language),
+          location: clip(libraryRow(judgedOn.location, t, language), LOCATION_CHARS),
           quote: null,
           cite: null,
         };
@@ -4020,10 +6751,13 @@ export function createAgentAccess(
         deps.recheck(judgedOn).check === "found";
       return {
         ...claim,
-        says: passage.says,
+        says: passage.says === null ? null : clip(passage.says, EXPLANATION_CHARS),
         document: passage.evidence.name,
-        location: passage.evidence.location,
-        quote,
+        location:
+          passage.evidence.location === null
+            ? null
+            : clip(passage.evidence.location, LOCATION_CHARS),
+        quote: quote === null ? null : clip(quote, READY_QUOTE_CHARS),
         cite: found ? citeTag(mint(granted, { ...judgedOn, check: "found" }).token) : null,
       };
     });
@@ -4042,12 +6776,63 @@ export function createAgentAccess(
     };
   };
 
+  /** Fits a checked Note's `claims` inside the enclosing result `wrap` (#3941). */
+  const fitChecked = <R extends object>(
+    note: AgentCheckedNote,
+    totalListed: number,
+    wrap: (fitted: AgentCheckedNote) => R,
+  ): R =>
+    fitWhile(note.claims.length, (count) => {
+      const omitted = totalListed - count;
+      return wrap({
+        ...note,
+        claims: note.claims.slice(0, count),
+        ...(count < note.claims.length && {
+          left: t(omitted === 1 ? "agents.check.claimsLeft.one" : "agents.check.claimsLeft.other", {
+            count: omitted,
+            total: totalListed,
+          }),
+        }),
+      });
+    }).result;
+
   return {
+    resultBound: bound,
+    partBound,
+    searchPhrases(input, signal) {
+      const given: unknown = input?.phrases;
+      const summary = Array.isArray(given)
+        ? given.filter((each) => typeof each === "string").join(" · ")
+        : "";
+      return call("search", summary, [READ_DOCUMENTS], (pairing) =>
+        phraseSearch(pairing, input, signal),
+      );
+    },
+
+    readParts(input) {
+      return call("read_passages", "", [READ_DOCUMENTS], async (pairing) => {
+        const reach = new Set(scopeOf(pairing, undefined));
+        const { result, passages } = await readPart(pairing, reach, input);
+        return {
+          result,
+          bound: partBound,
+          count: passages,
+          documentIds: result.documents.map((each) => each.documentId),
+          // The Documents it read, by their names: what the Note's line says it is reading (#3677).
+          summary: result.documents.map((each) => each.document).join(", "),
+        };
+      });
+    },
+
     search(input, signal) {
       const query = typeof input?.query === "string" ? input.query : "";
       return call<AgentSearchResult>("search", query, [READ_DOCUMENTS], async (pairing) => {
         const words = text(input?.query, "query", MAX_QUERY_CHARS);
         const page = whole(input?.page, "page", 1, MAX_SEARCH_PAGE, 1);
+        const start =
+          input?.from !== undefined
+            ? whole(input.from, "from", 0, SEARCH_PAGE_SIZE * MAX_SEARCH_PAGE, 0)
+            : SEARCH_PAGE_SIZE * (page - 1);
         let documentIds = scopeOf(pairing, input?.folderIds);
         const refresh = deps.refreshLiveTranscripts(documentIds);
         if (refresh) {
@@ -4073,11 +6858,15 @@ export function createAgentAccess(
           };
         }
         // Enough for this page and one more result, to know if there is a next page.
-        const wanted = SEARCH_PAGE_SIZE * page + 1;
+        const wanted = start + SEARCH_PAGE_SIZE + 1;
         const searched = await deps.search(
           words,
           documentIds,
-          { maxPassages: wanted, maxDocuments: wanted, candidates: 30 * page },
+          {
+            maxPassages: wanted,
+            maxDocuments: wanted,
+            candidates: Math.max(30 * page, wanted * 3),
+          },
           signal,
         );
         // What the agent reaches may have changed during the search: only what it reaches now is told.
@@ -4087,7 +6876,7 @@ export function createAgentAccess(
         const ranked = [...found].sort(
           (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
         );
-        const shown = ranked.slice(SEARCH_PAGE_SIZE * (page - 1), SEARCH_PAGE_SIZE * page);
+        const shown = ranked.slice(start, start + SEARCH_PAGE_SIZE);
         const terms = keywordTerms(words);
         const cited = input?.cited === true;
         const passages = shown.map((passage) => asResult(granted, passage, terms, cited));
@@ -4095,16 +6884,64 @@ export function createAgentAccess(
         const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
         const orderedIds = [...new Set([...passages.map((each) => each.documentId), ...reach])];
         const partial = notReadSummary(partialFor(orderedIds));
-        return {
-          result: {
-            passages,
+        const searchedNow = documentIds.filter((id) => reach.has(id));
+        const unreadSaid = unreadLine(unreadOf(searchedNow), searchedNow.length);
+        const hasMorePages = ranked.length > start + SEARCH_PAGE_SIZE;
+        const buildSearch = (
+          kept: AgentPassage[],
+          omitted: number,
+          clippedId?: string,
+        ): AgentSearchResult => {
+          const nextFrom =
+            omitted > 0 || (input?.from !== undefined && hasMorePages)
+              ? start + kept.length
+              : undefined;
+          return {
+            passages: kept,
             page,
-            more: ranked.length > SEARCH_PAGE_SIZE * page,
+            more: hasMorePages || omitted > 0,
+            ...(nextFrom !== undefined && { nextFrom }),
             ...(line !== null && { notShared: line }),
             ...(partial !== null && { notRead: partial }),
-          },
-          count: passages.length,
-          documentIds: passages.map((passage) => passage.documentId),
+            ...(unreadSaid !== null && { unread: unreadSaid }),
+            ...(omitted > 0 || clippedId !== undefined
+              ? {
+                  left: joinLeft(
+                    clippedId !== undefined
+                      ? t("agents.search.clipped", { passageId: clippedId })
+                      : undefined,
+                    omitted > 0 && nextFrom !== undefined
+                      ? t(omitted === 1 ? "agents.search.left.one" : "agents.search.left.other", {
+                          count: omitted,
+                          from: nextFrom,
+                        })
+                      : undefined,
+                  ),
+                }
+              : {}),
+          };
+        };
+        const fitted = fitWhile(passages.length, (count) =>
+          buildSearch(passages.slice(0, count), passages.length - count),
+        );
+        let result = fitted.result;
+        if (fitted.count === 0 && passages[0]) {
+          const first = passages[0];
+          result = fitWhile(first.text.length, (chars) => {
+            const clipped: AgentPassage = {
+              passageId: first.passageId,
+              documentId: first.documentId,
+              document: first.document,
+              location: first.location,
+              text: `${safeSlice(first.text, chars)}…`,
+            };
+            return buildSearch([clipped], passages.length - 1, first.passageId);
+          }).result;
+        }
+        return {
+          result,
+          count: result.passages.length,
+          documentIds: result.passages.map((passage) => passage.documentId),
         };
       });
     },
@@ -4116,6 +6953,9 @@ export function createAgentAccess(
         "",
         [READ_DOCUMENTS],
         async (pairing) => {
+          if (input?.part !== undefined) {
+            throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
+          }
           const reach = new Set(scopeOf(pairing, undefined));
           const cited = input?.cited === true;
           if (input?.passageId === undefined) {
@@ -4143,7 +6983,13 @@ export function createAgentAccess(
             Math.min(MAX_AROUND, whole(given, what, 0, Number.MAX_SAFE_INTEGER, 0));
           const before = around(input.before, "before");
           const after = around(input.after, "after");
-          const passage = passageInScope(pairing, reach, input.passageId);
+          // An AI that made up a passageId for the Document it asked for otherwise searches (#3970).
+          const inDocument = typeof input.documentId === "string" ? input.documentId : undefined;
+          const passage = passageInScope(pairing, reach, input.passageId, (id) =>
+            inDocument !== undefined && reach.has(inDocument)
+              ? t("agents.read.passageUnknown", { passageId: clip(id, 60) })
+              : t("agents.problem.not-found"),
+          );
           const documentId = passage.documentId;
           const from = Math.max(0, passage.position - before);
           const to = passage.position + after;
@@ -4155,38 +7001,52 @@ export function createAgentAccess(
           const previous = read.find((each) => each.position === from - 1)?.passageId ?? null;
           const next = read.find((each) => each.position === to + 1)?.passageId ?? null;
           const notRead = partialFor([documentId])[0]?.notRead ?? null;
-          return {
-            result: {
-              documentId,
-              document: first.documentName,
-              passages: inRange.map((each) => {
-                const reading = passageReading(each);
-                let textShown = each.text;
-                let timedShown = reading.timedText;
-                if (cited && !deps.notCited(each.passageId)) {
-                  const indexed = passageCites.indexPassage(
-                    pairing.id,
-                    each.passageId,
-                    each.contentHash,
-                    each.text,
-                  );
-                  textShown = formatCitedWindow(each.text, 0, each.text.length, indexed);
-                  if (timedShown !== undefined) {
-                    timedShown = formatCitedTimedText(timedShown, indexed);
-                  }
+          const rest = next === null ? 0 : passagesFrom(documentId, to + 1);
+          const state: DocumentState =
+            next !== null
+              ? { kind: "next", count: rest, total: to + 1 + rest }
+              : previous === null
+                ? { kind: "whole" }
+                : { kind: "end" };
+          const asked: AgentReadResult = {
+            documentId,
+            document: first.documentName,
+            passages: inRange.map((each) => {
+              const reading = passageReading(each);
+              let textShown = each.text;
+              let timedShown = reading.timedText;
+              if (cited && !deps.notCited(each.passageId)) {
+                const indexed = passageCites.indexPassage(
+                  pairing.id,
+                  each.passageId,
+                  each.contentHash,
+                  each.text,
+                  placeOf(each),
+                );
+                textShown = formatCitedWindow(each.text, 0, each.text.length, indexed);
+                if (timedShown !== undefined) {
+                  timedShown = formatCitedTimedText(timedShown, indexed);
                 }
-                return {
-                  passageId: each.passageId,
-                  location: reading.location,
-                  ...(timedShown !== undefined && { timedText: timedShown }),
-                  text: textShown,
-                };
-              }),
-              previous,
-              next,
-              ...(notRead !== null && { notRead }),
-            },
-            count: inRange.length,
+              }
+              return {
+                passageId: each.passageId,
+                location: reading.location,
+                ...(timedShown !== undefined && { timedText: timedShown }),
+                text: textShown,
+              };
+            }),
+            previous,
+            next,
+            state: stateSaid(state),
+            ...(notRead !== null && { notRead }),
+          };
+          // Too long beside its neighbours: the Passage asked for, read on from it as a part is (#3941).
+          const result = resultFits(asked)
+            ? asked
+            : partOf(pairing, documentId, passage.position, cited);
+          return {
+            result,
+            count: result.passages.length,
             documentIds: [documentId],
             summary: first.documentName,
           };
@@ -4233,16 +7093,18 @@ export function createAgentAccess(
             count,
             total: list.length,
           });
-        let size = estimateTokens(JSON.stringify({ citations, left: leftLine(list.length) }));
+        let size = resultSize({ citations, left: leftLine(list.length) });
         let left = 0;
         const fits = (answer: AgentCited, at: number) => {
-          const cost = estimateTokens(JSON.stringify(answer)) + 1;
-          if (citations.length > 0 && size + cost > READ_PART_TOKENS) {
+          const cost = resultSize(answer);
+          const tokens = size.tokens + cost.tokens + 1;
+          const bytes = size.bytes + cost.bytes + 1;
+          if (citations.length > 0 && (tokens > bound.tokens || bytes > bound.bytes)) {
             left = list.length - at;
             return false;
           }
           citations.push(answer);
-          size += cost;
+          size = { ...size, tokens, bytes };
           return true;
         };
         for (const [at, entry] of list.entries()) {
@@ -4282,6 +7144,7 @@ export function createAgentAccess(
                 : null,
               // The agent has the file: IncarnaMind gives back nothing of it but where its quote is.
               text: null,
+              ...(!found && filed.notRead ? { notRead: filed.notRead } : {}),
             };
             if (!fits(answer, at)) break;
             continue;
@@ -4753,6 +7616,44 @@ export function createAgentAccess(
       return { reply: rewritten, citations };
     },
 
+    noteFolderParts(mindId) {
+      const pairing = deps.reachOf(pairingId);
+      const mind = deps.minds().find((each) => each.id === mindId);
+      if (!mind) return null;
+      const folderId = mind.folderId ?? NOT_IN_A_FOLDER_ID;
+      if (!reachedFolders(deps, pairing).has(folderId)) return null;
+      const documentIds = filedIn(folderId, new Set(scopeOf(pairing, undefined)));
+      if (documentIds.length === 0) return null;
+      const unread = unreadOf(documentIds);
+      const line = unreadLine(unread, documentIds.length);
+      const unreadIds = new Set(unread.map((each) => each.id));
+      const readIds = documentIds.filter((id) => !unreadIds.has(id));
+      const name =
+        folderId === NOT_IN_A_FOLDER_ID
+          ? ""
+          : clipLabel(deps.folders().find((each) => each.id === folderId)?.name ?? "");
+      const said = {
+        folderId,
+        name,
+        documents: documentIds.length,
+        ...(line !== null && { unread: line }),
+      };
+      if (readIds.length === 0) return said;
+      // Counted as list_minds counts a Folder, for `cited`: what the request names, a part serves.
+      const { plan } = partsOf(
+        pairing,
+        readIds,
+        line,
+        { asked: { folderId }, cited: true, listed: false },
+        MAX_LISTED_PART_CHARS,
+      );
+      if (plan === null) return { ...said, tooMuch: true };
+      if (plan.plan.length === 0) return said;
+      if (plan.plan.length === 1) return { ...said, parts: 1 };
+      handOver(plan);
+      return { ...said, parts: plan.plan.length, plan: plan.handle };
+    },
+
     documentNamed({ documentId, passageId }) {
       const pairing = deps.reachOf(pairingId);
       const reach = new Set(scopeOf(pairing, undefined));
@@ -4768,7 +7669,204 @@ export function createAgentAccess(
     },
 
     checkCitations(input) {
-      return call("check_citations", "", [READ_DOCUMENTS], (pairing) => {
+      return call("check_citations", "", [READ_DOCUMENTS], async (pairing) => {
+        const from = whole(input?.from, "from", 0, Number.MAX_SAFE_INTEGER, 0);
+        if (input?.written !== undefined) {
+          const written = text(input.written, "written", 200);
+          const checkLiveNote = (mind: Mind) => {
+            const inScope = new Set(scopeOf(pairing, undefined));
+            const own = deps.citations.documentsOf(pairing.id);
+            const live = deps.liveDocuments();
+            const attrsList: Record<string, unknown>[] = [];
+            const walk = (container: Y.XmlFragment | Y.XmlElement) => {
+              for (const child of container.toArray()) {
+                if (!(child instanceof Y.XmlElement)) continue;
+                if (child.nodeName === CITATION_NODE) attrsList.push(child.getAttributes());
+                else walk(child);
+              }
+            };
+            deps.mindBlocks(mind.id, (blocks) => {
+              walk(blocks);
+            });
+            const needing: AgentCheckedCitation[] = [];
+            for (const attrs of attrsList) {
+              const kept = citationOf(attrs);
+              const docId = liveDocumentOf(kept, live)?.id ?? kept.documentId;
+              const allowed =
+                inScope.has(docId) || (!grant && deps.citedOutside(docId) && own.has(docId));
+              if (!allowed) {
+                needing.push({
+                  cite: "[kept]",
+                  check: "unknown",
+                  document: null,
+                  location: null,
+                  quote: null,
+                  changed: false,
+                });
+                continue;
+              }
+              const now = deps.recheck({
+                documentId: docId,
+                quote: kept.quote,
+                pageFrom: kept.pageFrom,
+                pageTo: kept.pageTo,
+                location: kept.location,
+              });
+              const check =
+                now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
+              const changed = now.contentHash !== null && now.contentHash !== kept.contentHash;
+              if (check === "found" && !changed) continue;
+              const cite =
+                kept.passageId !== "" && kept.quote !== ""
+                  ? citeTag(mint(pairing, { ...kept, documentId: docId }).token)
+                  : "[cite:not-found]";
+              needing.push(
+                brief({
+                  cite,
+                  check,
+                  document: withShownName({ ...kept, documentId: docId }, live).documentName,
+                  location: label(
+                    now.location ?? kept.location,
+                    now.pageFrom,
+                    now.pageTo,
+                    docId,
+                    kept.quote,
+                  ),
+                  quote: kept.quote,
+                  changed,
+                }),
+              );
+            }
+            if (from >= needing.length) {
+              return {
+                result: {
+                  citations: [],
+                  uncited: [],
+                  forChat: FOR_CHAT,
+                  left: t("agents.written.nothingLeftNote", { mindId: mind.id }),
+                },
+                count: 0,
+                documentIds: [],
+              };
+            }
+            return {
+              result: listWhileFits(
+                needing,
+                from,
+                writtenLeft({ kind: "note", id: mind.id }),
+                (listed, left) => ({
+                  citations: listed,
+                  uncited: [],
+                  forChat: FOR_CHAT,
+                  ...(left !== undefined && { left }),
+                }),
+              ),
+              count: Math.max(0, needing.length - from),
+              documentIds: [],
+            };
+          };
+          const noteMind = deps.minds().find((each) => each.id === written);
+          if (noteMind) {
+            if (!reaches(pairing, noteMind)) {
+              throw new NotReachedError(t("agents.problem.not-found"));
+            }
+            return checkLiveNote(noteMind);
+          }
+          const canvas = deps.canvases.get(written);
+          if (canvas) {
+            if (!canvasReached(canvas, pairing, reachedFolders(deps, pairing))) {
+              throw new NotReachedError(t("agents.problem.not-found"));
+            }
+            const version = await deps.canvases.version(canvas.id);
+            const nowPairing = deps.admit(pairingId);
+            if (
+              !canvasReached(
+                deps.canvases.get(canvas.id) ?? canvas,
+                nowPairing,
+                reachedFolders(deps, nowPairing),
+              )
+            ) {
+              throw new AgentRefusedError("outside-scope", t("agents.problem.reachChanged"));
+            }
+            const inScope = new Set(scopeOf(nowPairing, undefined));
+            const live = deps.liveDocuments();
+            const needing: AgentCheckedCitation[] = [];
+            for (const token of citedTokens(version.html)) {
+              const kept = deps.citations.find(nowPairing.id, token);
+              if (!kept || !usable(inScope, kept.documentId)) {
+                needing.push({
+                  cite: citeTag(token),
+                  check: "unknown",
+                  document: null,
+                  location: null,
+                  quote: null,
+                  changed: false,
+                });
+                continue;
+              }
+              const now = deps.recheck({
+                documentId: kept.documentId,
+                quote: kept.quote,
+                pageFrom: kept.pageFrom,
+                pageTo: kept.pageTo,
+                location: kept.location,
+              });
+              const check =
+                now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
+              const changed = now.contentHash !== null && now.contentHash !== kept.contentHash;
+              if (check === "found" && !changed) continue;
+              needing.push(
+                brief({
+                  cite: citeTag(token),
+                  check,
+                  document: withShownName(kept, live).documentName,
+                  location: label(
+                    now.location ?? kept.location,
+                    now.pageFrom,
+                    now.pageTo,
+                    kept.documentId,
+                    kept.quote,
+                  ),
+                  quote: kept.quote,
+                  changed,
+                }),
+              );
+            }
+            if (from >= needing.length) {
+              return {
+                result: {
+                  citations: [],
+                  uncited: [],
+                  forChat: FOR_CHAT,
+                  left: t("agents.written.nothingLeftCanvas", { canvasId: canvas.id }),
+                },
+                count: 0,
+                documentIds: [],
+              };
+            }
+            return {
+              result: listWhileFits(
+                needing,
+                from,
+                writtenLeft({ kind: "canvas", id: canvas.id }),
+                (listed, left) => ({
+                  citations: listed,
+                  uncited: [],
+                  forChat: FOR_CHAT,
+                  ...(left !== undefined && { left }),
+                }),
+              ),
+              count: Math.max(0, needing.length - from),
+              documentIds: [],
+            };
+          }
+          const handedMindId = deps.handedNote(written);
+          if (handedMindId !== null) {
+            const handedMind = mindInScope(pairing, handedMindId);
+            return checkLiveNote(handedMind);
+          }
+          throw new NotReachedError(t("agents.problem.not-found"));
+        }
         const draft = text(input?.text, "text", MAX_DRAFT_CHARS);
         const inScope = new Set(scopeOf(pairing, undefined));
         const live = deps.liveDocuments();
@@ -4881,9 +7979,34 @@ export function createAgentAccess(
             }
             return tag.raw;
           })[0] ?? draft;
-        const uncited = uncitedIn([draftForUncited], (token) => token !== "00000001");
+        const { listed: uncited, more: uncitedMore } = uncitedIn(
+          [draftForUncited],
+          (token) => token !== "00000001",
+        );
+        const uncitedLeft =
+          uncitedMore > 0
+            ? t(
+                uncitedMore === 1
+                  ? "agents.check.uncitedLeft.one"
+                  : "agents.check.uncitedLeft.other",
+                { count: uncitedMore },
+              )
+            : undefined;
+        const checkLeft = (count: number, next: number) =>
+          t(count === 1 ? "agents.check.left.one" : "agents.check.left.other", {
+            count,
+            from: next,
+          });
         return {
-          result: { citations, uncited },
+          result: listWhileFits(citations.map(brief), from, checkLeft, (listed, citeLeft) => {
+            const left = joinLeft(citeLeft, uncitedLeft);
+            return {
+              citations: listed,
+              uncited,
+              forChat: FOR_CHAT,
+              ...(left !== undefined && { left }),
+            };
+          }),
           count: citations.length,
           documentIds: [],
         };
@@ -4981,7 +8104,7 @@ export function createAgentAccess(
 
     listSorting(after) {
       return call("list_sorting", "", [READ_DOCUMENTS], (pairing) => {
-        const result = deps.sorting.list(sortingScope(pairing), after);
+        const result = deps.sorting.list(sortingScope(pairing), after, bound);
         return {
           result,
           count: result.documents.length,
@@ -5006,14 +8129,62 @@ export function createAgentAccess(
       );
     },
 
-    listMinds() {
+    listMinds(input) {
       return call("list_minds", "", [READ_DOCUMENTS], (pairing) => {
+        const after = input?.after === undefined ? null : text(input.after, "after", 200);
         if (pairing.folderIds.length === 0) {
           throw new AgentRefusedError("no-folders", t("agents.problem.no-folders"));
         }
         const minds = deps.minds().filter(isListedMind);
         const reached = reachedFolders(deps, pairing);
         const held = deps.noteTranscripts();
+        const reach = new Set(scopeOf(pairing, undefined));
+        let room = MAX_LISTED_PART_CHARS;
+        // A later page of the listing gives the parts an earlier page counted: what the agent reads.
+        const countedBefore: typeof listedPlans = after === null ? new Map() : listedPlans;
+        const readBefore = listedPlans;
+        listedPlans = new Map();
+        const partsIn = (folderId: string) => {
+          const documentIds = filedIn(folderId, reach);
+          const unread = unreadOf(documentIds);
+          const line = unreadLine(unread, documentIds.length);
+          const said =
+            line === null
+              ? {}
+              : {
+                  unread: unread.some((each) => each.why === "reading")
+                    ? joinSaid(line, t("agents.unread.relist"))
+                    : line,
+                };
+          // One part is read whole without a plan; more are each read with theirs.
+          const told = (plan: PartPlan) => ({
+            parts: plan.plan.length,
+            ...(plan.plan.length > 1 && { plan: plan.handle }),
+            ...said,
+          });
+          const counted = countedBefore.get(folderId);
+          if (counted !== undefined) {
+            listedPlans.set(folderId, counted);
+            return told(counted);
+          }
+          const unreadIds = new Set(unread.map((each) => each.id));
+          const readIds = documentIds.filter((id) => !unreadIds.has(id));
+          if (readIds.length === 0 || room <= 0) return said;
+          // Counted for `cited`, as Notes and replies read them: a part is served as its plan is.
+          const { plan, chars } = partsOf(
+            pairing,
+            readIds,
+            line,
+            { asked: { folderId }, cited: true, listed: true },
+            room,
+          );
+          room -= chars;
+          if (plan === null || plan.plan.length === 0) return said;
+          const before = readBefore.get(folderId);
+          const kept = before !== undefined && samePlan(before, plan) ? before : plan;
+          listedPlans.set(folderId, kept);
+          return told(kept);
+        };
         const transcripts = new Set(held.map((each) => each.documentId));
         const listed = (documentIds: string[]) => {
           const own = documentIds.filter((id) => !transcripts.has(id));
@@ -5022,11 +8193,14 @@ export function createAgentAccess(
             documentList: deps
               .documentsNamed(own)
               .sort((a, b) => a.name.localeCompare(b.name))
-              .slice(0, MAX_LISTED_DOCUMENTS),
+              .slice(0, MAX_LISTED_DOCUMENTS)
+              .map((each) => ({ ...each, name: clipLabel(each.name) })),
           };
         };
         const canvasesIn = (folderId: string) => {
-          const canvases = canvasTools.listedIn(pairing, folderId);
+          const canvases = canvasTools
+            .listedIn(pairing, folderId)
+            .map((canvas) => ({ ...canvas, title: clipLabel(canvas.title) }));
           return canvases.length > 0 ? { canvases } : {};
         };
         // No Note it wrote is older than the pairing, which spares reading the others' records.
@@ -5044,7 +8218,7 @@ export function createAgentAccess(
             : null;
           return {
             id: mind.id,
-            title: mind.title || mind.autoTitle || t("mind.untitled"),
+            title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
             updatedAt: mind.updatedAt,
             ...(own && { yours: true as const }),
             ...(mark && (call?.kind === "memo" ? { voiceMemo: mark } : { meeting: mark })),
@@ -5075,12 +8249,15 @@ export function createAgentAccess(
             const inFolder = new Set(documentIds);
             return {
               id: folder.id,
-              name: folder.name,
-              ...(path.length > 1 && { path: path.join(" / ") }),
+              name: clipLabel(folder.name),
+              ...(path.length > 1 && {
+                path: clipLabel(path.map((part) => clipLabel(part, 100)).join(" / "), 400),
+              }),
               ...listed(documentIds),
-              minds: minds
-                .filter((mind) => mind.folderId === folder.id)
-                .map((mind) => row(mind, yours(mind), inFolder)),
+              ...partsIn(folder.id),
+              minds: newestFirst(minds.filter((mind) => mind.folderId === folder.id)).map((mind) =>
+                row(mind, yours(mind), inFolder),
+              ),
               ...canvasesIn(folder.id),
             };
           });
@@ -5092,27 +8269,563 @@ export function createAgentAccess(
             id: NOT_IN_A_FOLDER_ID,
             name: "",
             ...listed(documentIds),
+            ...partsIn(NOT_IN_A_FOLDER_ID),
             minds: minds
               .filter(
                 (mind) =>
                   mind.folderId === null &&
                   (sharesAll(pairing) ? reaches(pairing, mind, reached) : yours(mind)),
               )
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
               .map((mind) => row(mind, yours(mind), new Set(documentIds))),
             ...canvasesIn(NOT_IN_A_FOLDER_ID),
           });
         }
+        // A plan an earlier listing counted, and this one didn't, is read on with while it is kept.
+        const listedNow = new Set(listedPlans.values());
+        for (const earlier of readBefore.values()) if (!listedNow.has(earlier)) keepPlan(earlier);
         const line = holdsMore(deps, pairing, reached) ? t("agents.notShared") : null;
         const examplesLine = hasUnlentExamples(deps, pairing, reached)
           ? t("agents.read.examplesNotShared")
           : null;
+        // A Folder lists its first Documents only: say how its others are read, not by paging.
+        const fullLeft = folders.some((folder) => folder.documentList.length < folder.documents)
+          ? t("agents.mind.listDocsTrimmed")
+          : undefined;
+        const full: AgentMindList = {
+          folders,
+          ...(line !== null && { notShared: line }),
+          ...(examplesLine !== null && { examplesNote: examplesLine }),
+          ...(fullLeft !== undefined && { left: fullLeft }),
+        };
+        const createdById = new Map(minds.map((mind) => [mind.id, mind.createdAt]));
+        const compareStableNote = (a: { id: string }, b: { id: string }) =>
+          (createdById.get(b.id) ?? "").localeCompare(createdById.get(a.id) ?? "") ||
+          a.id.localeCompare(b.id);
+        const afterNote = (id: string, cAt: string, cId: string) => {
+          const at = createdById.get(id) ?? "";
+          return at < cAt || (at === cAt && id > cId);
+        };
+        const noteCursor = (id: string) => `n:${createdById.get(id) ?? ""}|${id}`;
+        const folderKey = (id: string) => (id === NOT_IN_A_FOLDER_ID ? "\uffff" : id);
+        const compareCanvas = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+        const stableFolders = [...folders]
+          .sort((a, b) => folderKey(a.id).localeCompare(folderKey(b.id)))
+          .map((folder) => ({
+            ...folder,
+            minds: [...folder.minds].sort(compareStableNote),
+            ...(folder.canvases && { canvases: [...folder.canvases].sort(compareCanvas) }),
+          }));
+        const allNotes = folders.flatMap((folder) => folder.minds).sort(compareStableNote);
+        const allCanvases = stableFolders.flatMap((folder) =>
+          (folder.canvases ?? []).map((canvas) => ({ folderId: folder.id, canvas })),
+        );
+        const afterCanvas = (
+          entry: { folderId: string; canvas: { id: string } },
+          cFolderId: string,
+          cCanvasId: string,
+        ) => {
+          if (cFolderId === "") return true;
+          const cmp = folderKey(entry.folderId).localeCompare(folderKey(cFolderId));
+          if (cmp > 0) return true;
+          if (cmp < 0) return false;
+          return cCanvasId === "" || entry.canvas.id > cCanvasId;
+        };
+        if (after === null && resultFits(full)) {
+          return {
+            result: full,
+            count: allNotes.length,
+            documentIds: [],
+          };
+        }
+        const cantFitNotes = (count: number) =>
+          t(count === 1 ? "agents.mind.listCantFit.one" : "agents.mind.listCantFit.other", {
+            count,
+          });
+        const cantFitCanvases = (count: number) =>
+          t(
+            count === 1
+              ? "agents.mind.listCanvasesCantFit.one"
+              : "agents.mind.listCanvasesCantFit.other",
+            { count },
+          );
+        const noteLeft = (rest: number, cursor: string) =>
+          rest > 0
+            ? t(rest === 1 ? "agents.mind.listLeft.one" : "agents.mind.listLeft.other", {
+                count: rest,
+                after: cursor,
+              })
+            : undefined;
+        const canvasLeft = (rest: number, cursor: string) =>
+          rest > 0
+            ? t(
+                rest === 1
+                  ? "agents.mind.listCanvasesLeft.one"
+                  : "agents.mind.listCanvasesLeft.other",
+                { count: rest, after: cursor },
+              )
+            : undefined;
+        const folderLeft = (restFolders: number, restNotes: number, cursor: string) => {
+          if (restFolders <= 0) return undefined;
+          return restNotes > 0
+            ? t(
+                restFolders === 1
+                  ? "agents.mind.listFoldersNotesLeft.one"
+                  : "agents.mind.listFoldersNotesLeft.other",
+                { count: restFolders, minds: restNotes, after: cursor },
+              )
+            : t(
+                restFolders === 1
+                  ? "agents.mind.listFoldersLeft.one"
+                  : "agents.mind.listFoldersLeft.other",
+                { count: restFolders, after: cursor },
+              );
+        };
+        const pageFoldersFrom = (
+          tail: typeof stableFolders,
+          noteCursorInFirst?: { createdAt: string; id: string },
+          canvasCursorInFirst?: { canvasId: string },
+        ): AgentMindList => {
+          const first = tail[0];
+          if (!first) {
+            return {
+              folders: [],
+              ...(line !== null && { notShared: line }),
+              ...(examplesLine !== null && { examplesNote: examplesLine }),
+            };
+          }
+          const restFolders = tail.slice(1);
+          const restFolderNotes = restFolders.reduce((s, f) => s + f.minds.length, 0);
+          const firstAllCanvases = first.canvases ?? [];
+          // Continue remaining Canvases of the first Folder when a single Folder overflowed earlier.
+          if (canvasCursorInFirst) {
+            const firstCanvases = firstAllCanvases.filter(
+              (each) =>
+                canvasCursorInFirst.canvasId === "" || each.id > canvasCursorInFirst.canvasId,
+            );
+            if (firstCanvases.length > 0) {
+              const buildFirstCanvases = (count: number): AgentMindList => {
+                const kept = firstCanvases.slice(0, count);
+                const restInFirst = firstCanvases.length - count;
+                const last = kept.at(-1);
+                const left =
+                  restInFirst > 0 && last
+                    ? canvasLeft(restInFirst, `fc:${first.id}|${last.id}`)
+                    : folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`);
+                return {
+                  folders: [
+                    {
+                      id: first.id,
+                      name: first.name,
+                      ...(first.path !== undefined && { path: first.path }),
+                      documents: first.documents,
+                      ...(first.parts !== undefined && { parts: first.parts }),
+                      ...(first.plan !== undefined && { plan: first.plan }),
+                      ...(first.unread !== undefined && { unread: first.unread }),
+                      documentList: [],
+                      minds: [],
+                      ...(kept.length > 0 && { canvases: kept }),
+                    },
+                  ],
+                  ...(line !== null && { notShared: line }),
+                  ...(examplesLine !== null && { examplesNote: examplesLine }),
+                  ...(left !== undefined && { left }),
+                };
+              };
+              const fitted = fitWhile(firstCanvases.length, buildFirstCanvases);
+              if (fitted.count === 0) {
+                const left = joinLeft(
+                  folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`),
+                  cantFitCanvases(firstCanvases.length),
+                );
+                return { ...fitted.result, ...(left !== undefined && { left }) };
+              }
+              return fitted.result;
+            }
+            return pageFoldersFrom(restFolders);
+          }
+          // Continue remaining Notes of the first Folder when a single Folder overflowed earlier.
+          if (noteCursorInFirst) {
+            const firstNotes = first.minds.filter((each) =>
+              afterNote(each.id, noteCursorInFirst.createdAt, noteCursorInFirst.id),
+            );
+            if (firstNotes.length > 0) {
+              const buildFirstMore = (count: number): AgentMindList => {
+                const kept = firstNotes.slice(0, count);
+                const restInFirst = firstNotes.length - count;
+                const last = kept.at(-1);
+                const left =
+                  restInFirst > 0 && last
+                    ? noteLeft(
+                        restInFirst + restFolderNotes,
+                        `fn:${first.id}|${createdById.get(last.id) ?? ""}|${last.id}`,
+                      )
+                    : firstAllCanvases.length > 0
+                      ? canvasLeft(firstAllCanvases.length, `fc:${first.id}|`)
+                      : folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`);
+                return {
+                  folders: [
+                    {
+                      id: first.id,
+                      name: first.name,
+                      ...(first.path !== undefined && { path: first.path }),
+                      documents: first.documents,
+                      ...(first.parts !== undefined && { parts: first.parts }),
+                      ...(first.plan !== undefined && { plan: first.plan }),
+                      ...(first.unread !== undefined && { unread: first.unread }),
+                      documentList: [],
+                      minds: kept,
+                    },
+                  ],
+                  ...(line !== null && { notShared: line }),
+                  ...(examplesLine !== null && { examplesNote: examplesLine }),
+                  ...(left !== undefined && { left }),
+                };
+              };
+              const fitted = fitWhile(firstNotes.length, buildFirstMore);
+              if (fitted.count === 0) {
+                const left = joinLeft(
+                  fitted.result.left,
+                  cantFitNotes(firstNotes.length),
+                  firstAllCanvases.length > 0
+                    ? canvasLeft(firstAllCanvases.length, `fc:${first.id}|`)
+                    : undefined,
+                );
+                return { ...fitted.result, ...(left !== undefined && { left }) };
+              }
+              return fitted.result;
+            }
+            if (firstAllCanvases.length > 0) {
+              return pageFoldersFrom(tail, undefined, { canvasId: "" });
+            }
+            return pageFoldersFrom(restFolders);
+          }
+          const buildFolderChunk = (folderCount: number, documentsEach: number): AgentMindList => {
+            const kept = tail.slice(0, folderCount);
+            const rest = tail.slice(folderCount);
+            const restNotes = rest.reduce((s, f) => s + f.minds.length, 0);
+            const docsTrimmed = kept.some((f) => f.documentList.length > documentsEach);
+            const lastFolder = kept.at(-1);
+            const left = joinLeft(
+              lastFolder ? folderLeft(rest.length, restNotes, `f:${lastFolder.id}`) : undefined,
+              docsTrimmed ? t("agents.mind.listDocsTrimmed") : undefined,
+            );
+            return {
+              folders: kept.map((folder) => ({
+                id: folder.id,
+                name: folder.name,
+                ...(folder.path !== undefined && { path: folder.path }),
+                documents: folder.documents,
+                ...(folder.parts !== undefined && { parts: folder.parts }),
+                ...(folder.plan !== undefined && { plan: folder.plan }),
+                ...(folder.unread !== undefined && { unread: folder.unread }),
+                documentList: folder.documentList.slice(0, documentsEach),
+                minds: folder.minds,
+                ...(folder.canvases && { canvases: folder.canvases }),
+              })),
+              ...(line !== null && { notShared: line }),
+              ...(examplesLine !== null && { examplesNote: examplesLine }),
+              ...(left !== undefined && { left }),
+            };
+          };
+          const fittedFolders = fitWhile(tail.length, (fc) => buildFolderChunk(fc, 0));
+          if (fittedFolders.count > 0) {
+            const docsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
+              buildFolderChunk(fittedFolders.count, each),
+            ).count;
+            return buildFolderChunk(fittedFolders.count, docsEach);
+          }
+          // Even the first Folder with all of its Notes and Canvases exceeded the bound: page it.
+          const buildOne = (
+            noteCount: number,
+            documentsEach: number,
+            canvasCount: number,
+          ): AgentMindList => {
+            const kept = first.minds.slice(0, noteCount);
+            const restInFirst = first.minds.length - noteCount;
+            const last = kept.at(-1);
+            const keptCanvases = firstAllCanvases.slice(0, canvasCount);
+            const restCanvases = firstAllCanvases.length - canvasCount;
+            const lastCanvas = keptCanvases.at(-1);
+            const docsTrimmed = first.documentList.length > documentsEach;
+            const left = joinLeft(
+              restInFirst > 0 && last
+                ? noteLeft(
+                    restInFirst + restFolderNotes,
+                    `fn:${first.id}|${createdById.get(last.id) ?? ""}|${last.id}`,
+                  )
+                : restCanvases > 0
+                  ? canvasLeft(restCanvases, `fc:${first.id}|${lastCanvas?.id ?? ""}`)
+                  : folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`),
+              docsTrimmed ? t("agents.mind.listDocsTrimmed") : undefined,
+            );
+            return {
+              folders: [
+                {
+                  id: first.id,
+                  name: first.name,
+                  ...(first.path !== undefined && { path: first.path }),
+                  documents: first.documents,
+                  ...(first.parts !== undefined && { parts: first.parts }),
+                  ...(first.plan !== undefined && { plan: first.plan }),
+                  ...(first.unread !== undefined && { unread: first.unread }),
+                  documentList: first.documentList.slice(0, documentsEach),
+                  minds: kept,
+                  ...(keptCanvases.length > 0 && { canvases: keptCanvases }),
+                },
+              ],
+              ...(line !== null && { notShared: line }),
+              ...(examplesLine !== null && { examplesNote: examplesLine }),
+              ...(left !== undefined && { left }),
+            };
+          };
+          const reserved = Math.min(first.minds.length, 20);
+          const docsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
+            buildOne(reserved, each, 0),
+          ).count;
+          const fitted = fitWhile(first.minds.length, (count) => buildOne(count, docsEach, 0));
+          if (fitted.count === 0 && first.minds.length > 0) {
+            const left = joinLeft(
+              fitted.result.left,
+              cantFitNotes(first.minds.length),
+              firstAllCanvases.length > 0
+                ? canvasLeft(firstAllCanvases.length, `fc:${first.id}|`)
+                : undefined,
+            );
+            return { ...fitted.result, ...(left !== undefined && { left }) };
+          }
+          if (fitted.count === first.minds.length && firstAllCanvases.length > 0) {
+            const fittedCanvases = fitWhile(firstAllCanvases.length, (cc) =>
+              buildOne(fitted.count, docsEach, cc),
+            );
+            if (fittedCanvases.count === 0) {
+              const left = joinLeft(
+                folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`),
+                cantFitCanvases(firstAllCanvases.length),
+              );
+              return { ...fittedCanvases.result, ...(left !== undefined && { left }) };
+            }
+            return fittedCanvases.result;
+          }
+          return fitted.result;
+        };
+
+        let result: AgentMindList;
+        if (after !== null) {
+          if (after.startsWith("n:")) {
+            const sep = after.indexOf("|", 2);
+            if (sep < 0) throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            const cAt = after.slice(2, sep);
+            const cId = after.slice(sep + 1);
+            if (cAt === "" || cId === "") {
+              throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            }
+            const remaining = allNotes.filter((each) => afterNote(each.id, cAt, cId));
+            const buildMore = (count: number): AgentMindList => {
+              const shown = new Set(remaining.slice(0, count).map((each) => each.id));
+              const rest = remaining.length - count;
+              const last = remaining[count - 1];
+              const left = last ? noteLeft(rest, noteCursor(last.id)) : undefined;
+              return {
+                folders: folders
+                  .map((folder) => ({
+                    id: folder.id,
+                    name: folder.name,
+                    ...(folder.path !== undefined && { path: folder.path }),
+                    documents: folder.documents,
+                    documentList: [],
+                    minds: folder.minds
+                      .filter((each) => shown.has(each.id))
+                      .sort(compareStableNote),
+                  }))
+                  .filter((folder) => folder.minds.length > 0),
+                ...(line !== null && { notShared: line }),
+                ...(examplesLine !== null && { examplesNote: examplesLine }),
+                ...(left !== undefined && { left }),
+              };
+            };
+            const fitted = fitWhile(remaining.length, buildMore);
+            result =
+              fitted.count === 0 && remaining.length > 0
+                ? { ...fitted.result, left: cantFitNotes(remaining.length) }
+                : fitted.result;
+          } else if (after.startsWith("c:")) {
+            const body = after.slice(2);
+            let cFolderId = "";
+            let cCanvasId = "";
+            if (body !== "") {
+              const sep = body.indexOf("|");
+              if (sep < 0) throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+              cFolderId = body.slice(0, sep);
+              cCanvasId = body.slice(sep + 1);
+              if (cFolderId === "" || cCanvasId === "") {
+                throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+              }
+            }
+            const remaining = allCanvases.filter((each) => afterCanvas(each, cFolderId, cCanvasId));
+            const buildMoreCanvases = (count: number): AgentMindList => {
+              const shown = remaining.slice(0, count);
+              const byFolder = new Map<string, (typeof shown)[number]["canvas"][]>();
+              for (const entry of shown) {
+                const bucket = byFolder.get(entry.folderId);
+                if (bucket) bucket.push(entry.canvas);
+                else byFolder.set(entry.folderId, [entry.canvas]);
+              }
+              const rest = remaining.length - count;
+              const last = shown.at(-1);
+              const left = last
+                ? canvasLeft(rest, `c:${last.folderId}|${last.canvas.id}`)
+                : undefined;
+              return {
+                folders: stableFolders
+                  .filter((folder) => (byFolder.get(folder.id)?.length ?? 0) > 0)
+                  .map((folder) => ({
+                    id: folder.id,
+                    name: folder.name,
+                    ...(folder.path !== undefined && { path: folder.path }),
+                    documents: folder.documents,
+                    documentList: [],
+                    minds: [],
+                    canvases: byFolder.get(folder.id) ?? [],
+                  })),
+                ...(line !== null && { notShared: line }),
+                ...(examplesLine !== null && { examplesNote: examplesLine }),
+                ...(left !== undefined && { left }),
+              };
+            };
+            const fitted = fitWhile(remaining.length, buildMoreCanvases);
+            result =
+              fitted.count === 0 && remaining.length > 0
+                ? { ...fitted.result, left: cantFitCanvases(remaining.length) }
+                : fitted.result;
+          } else if (after.startsWith("f:")) {
+            const afterFolderId = after.slice(2);
+            if (afterFolderId === "") {
+              throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            }
+            const afterKey = folderKey(afterFolderId);
+            const tail = stableFolders.filter((f) => folderKey(f.id) > afterKey);
+            result = pageFoldersFrom(tail);
+          } else if (after.startsWith("fn:")) {
+            const parts = after.slice(3).split("|");
+            const [folderId, cAt, cId] = parts;
+            if (parts.length !== 3 || !folderId || !cAt || !cId) {
+              throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            }
+            const key = folderKey(folderId);
+            const tail = stableFolders.filter((f) => folderKey(f.id) >= key);
+            if (tail[0]?.id === folderId) {
+              result = pageFoldersFrom(tail, { createdAt: cAt, id: cId });
+            } else {
+              result = pageFoldersFrom(tail.filter((f) => folderKey(f.id) > key));
+            }
+          } else if (after.startsWith("fc:")) {
+            const sep = after.indexOf("|", 3);
+            if (sep < 0) throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            const folderId = after.slice(3, sep);
+            const canvasId = after.slice(sep + 1);
+            if (folderId === "") {
+              throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            }
+            const key = folderKey(folderId);
+            const tail = stableFolders.filter((f) => folderKey(f.id) >= key);
+            if (tail[0]?.id === folderId) {
+              result = pageFoldersFrom(tail, undefined, { canvasId });
+            } else {
+              result = pageFoldersFrom(tail.filter((f) => folderKey(f.id) > key));
+            }
+          } else {
+            throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+          }
+        } else {
+          const buildAllFolders = (
+            noteCount: number,
+            documentsEach: number,
+            canvasCount: number,
+          ): AgentMindList => {
+            const shown = new Set(allNotes.slice(0, noteCount).map((each) => each.id));
+            const shownCanvases = allCanvases.slice(0, canvasCount);
+            const canvasesByFolder = new Map<string, (typeof shownCanvases)[number]["canvas"][]>();
+            for (const entry of shownCanvases) {
+              const bucket = canvasesByFolder.get(entry.folderId);
+              if (bucket) bucket.push(entry.canvas);
+              else canvasesByFolder.set(entry.folderId, [entry.canvas]);
+            }
+            const docsTrimmed = folders.some((f) => f.documentList.length > documentsEach);
+            const last = allNotes[noteCount - 1];
+            const restCanvases = allCanvases.length - canvasCount;
+            const lastCanvas = shownCanvases.at(-1);
+            const left = joinLeft(
+              last ? noteLeft(allNotes.length - noteCount, noteCursor(last.id)) : undefined,
+              restCanvases > 0
+                ? canvasLeft(
+                    restCanvases,
+                    lastCanvas ? `c:${lastCanvas.folderId}|${lastCanvas.canvas.id}` : "c:",
+                  )
+                : undefined,
+              docsTrimmed ? t("agents.mind.listDocsTrimmed") : undefined,
+            );
+            return {
+              folders: folders.map((folder) => {
+                const keptCanvases = canvasesByFolder.get(folder.id);
+                return {
+                  id: folder.id,
+                  name: folder.name,
+                  ...(folder.path !== undefined && { path: folder.path }),
+                  documents: folder.documents,
+                  ...(folder.parts !== undefined && { parts: folder.parts }),
+                  ...(folder.plan !== undefined && { plan: folder.plan }),
+                  ...(folder.unread !== undefined && { unread: folder.unread }),
+                  documentList: folder.documentList.slice(0, documentsEach),
+                  minds: folder.minds.filter((each) => shown.has(each.id)).sort(compareStableNote),
+                  ...(keptCanvases && keptCanvases.length > 0 && { canvases: keptCanvases }),
+                };
+              }),
+              ...(line !== null && { notShared: line }),
+              ...(examplesLine !== null && { examplesNote: examplesLine }),
+              ...(left !== undefined && { left }),
+            };
+          };
+          const allFoldersFit = resultFits(buildAllFolders(Math.min(allNotes.length, 1), 0, 0));
+          if (allFoldersFit) {
+            const allCanvasesFit = resultFits(
+              buildAllFolders(Math.min(allNotes.length, 1), 0, allCanvases.length),
+            );
+            const reservedNotes = Math.min(allNotes.length, 20);
+            if (allCanvasesFit) {
+              const documentsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
+                buildAllFolders(reservedNotes, each, allCanvases.length),
+              ).count;
+              const fitted = fitWhile(allNotes.length, (count) =>
+                buildAllFolders(count, documentsEach, allCanvases.length),
+              );
+              result =
+                fitted.count === 0 && allNotes.length > 0
+                  ? pageFoldersFrom(stableFolders)
+                  : fitted.result;
+            } else {
+              const documentsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
+                buildAllFolders(reservedNotes, each, 0),
+              ).count;
+              const notesFit = fitWhile(allNotes.length, (count) =>
+                buildAllFolders(count, documentsEach, 0),
+              );
+              if (notesFit.count === 0 && allNotes.length > 0) {
+                result = pageFoldersFrom(stableFolders);
+              } else {
+                result = fitWhile(allCanvases.length, (cc) =>
+                  buildAllFolders(notesFit.count, documentsEach, cc),
+                ).result;
+              }
+            }
+          } else {
+            // Too many Folders to show on one page: page Folders whole in stable key order.
+            result = pageFoldersFrom(stableFolders);
+          }
+        }
         return {
-          result: {
-            folders,
-            ...(line !== null && { notShared: line }),
-            ...(examplesLine !== null && { examplesNote: examplesLine }),
-          },
-          count: folders.reduce((sum, folder) => sum + folder.minds.length, 0),
+          result,
+          count: result.folders.reduce((sum, folder) => sum + folder.minds.length, 0),
           documentIds: [],
         };
       });
@@ -5135,7 +8848,7 @@ export function createAgentAccess(
         const own = wrote(pairing, mind.id);
         // Read in a later chat, its words alone don't say that none of them is checked (#3432).
         const left =
-          own && isKnownKind(mind.kind)
+          offset === 0 && own && isKnownKind(mind.kind)
             ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
             : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
@@ -5153,7 +8866,11 @@ export function createAgentAccess(
           }));
           told(versionKey(pairing, mind.id), note, settled);
           return {
-            result: { ...page(mind, note.text, offset), version: note.version, next },
+            result: fittedPage(mind, note.text, offset, (part) => ({
+              ...part,
+              version: note.version,
+              next,
+            })),
             count: 1,
             documentIds: cited,
           };
@@ -5185,7 +8902,11 @@ export function createAgentAccess(
             unverified: false,
           };
         });
-        return { result: { ...page(mind, markdown, offset), next }, count: 1, documentIds: cited };
+        return {
+          result: fittedPage(mind, markdown, offset, (part) => ({ ...part, next })),
+          count: 1,
+          documentIds: cited,
+        };
       });
     },
 
@@ -5256,7 +8977,7 @@ export function createAgentAccess(
                   citation.documentId,
                   citation.quote,
                 ),
-                quote: citation.quote,
+                quote: clip(citation.quote, READY_QUOTE_CHARS),
               });
             }
             return tag;
@@ -5277,9 +8998,25 @@ export function createAgentAccess(
               ]
             : []),
         ];
+        const status = outcome.status;
+        const wholeAnswer: AgentAnswer = { status, answer, citations, unchecked };
+        const result: AgentAnswer = resultFits(wholeAnswer)
+          ? wholeAnswer
+          : fitWhile(answer.length, (chars): AgentAnswer => {
+              const end = pieceEnd(answer, chars);
+              const cutAnswer = `${safeSlice(answer, end).trimEnd()}…`;
+              const keptCitations = citations.filter((each) => cutAnswer.includes(each.cite));
+              return {
+                status,
+                answer: cutAnswer,
+                citations: keptCitations,
+                unchecked,
+                left: t("agents.ask.left", { count: Math.max(1, answer.length - end) }),
+              };
+            }).result;
         return {
-          result: { status: outcome.status, answer, citations, unchecked },
-          count: citations.length,
+          result,
+          count: result.citations.length,
           documentIds: outcome.citations.map((each) => each.documentId),
           effects,
         };
@@ -5303,7 +9040,17 @@ export function createAgentAccess(
         if (version === "" || version.length > 100) {
           throw new AgentRefusedError("invalid", t("agents.propose.version"));
         }
-        const asked = parseChanges(input?.changes, t);
+        const asked = parseChanges(input?.changes, t, () =>
+          deps.mindBlocks(
+            mind.id,
+            (blocks) =>
+              namedNote(
+                blocks,
+                namedWords(admitted, new Set(scopeOf(admitted, undefined)), []),
+                namingOf(wrote(admitted, mind.id)),
+              ).paragraphs.at(-1)?.name ?? null,
+          ),
+        );
         // The request this call was made for, as it is now: the AI may take one sent meanwhile
         // while the pictures are read, which moves the run on to that request's words (#3765).
         const madeFor =
@@ -5375,7 +9122,10 @@ export function createAgentAccess(
         const mapWriteError = (error: unknown): never => {
           if (error instanceof ChangeRefused) {
             const line = error.left ? visuals.line(error.left) : "";
-            throw new AgentRefusedError("invalid", t(error.key, { name: error.paragraph, line }));
+            throw new AgentRefusedError(
+              "invalid",
+              t(error.key, { ...error.values, name: error.paragraph, line }),
+            );
           }
           if (!(error instanceof HeldParagraph)) throw error;
           throw new AgentRefusedError(
@@ -5408,8 +9158,16 @@ export function createAgentAccess(
             ]),
           );
           const titled = then.blocks.has(0);
-          return resolvedAsked.map((change) => {
-            if (change.n === null) return change;
+          // A call that opens with ¶+ on the version its own last change here returned goes on
+          // after that change, as it would have in one call (#3970).
+          const goesOn =
+            then.endedAt !== undefined && kept?.told.at(-1)?.version === version
+              ? now.get(then.endedAt)
+              : undefined;
+          return resolvedAsked.map((change, index) => {
+            if (change.n === null) {
+              return index === 0 && goesOn !== undefined ? { ...change, n: goesOn } : change;
+            }
             const blockId = then.blocks.get(change.n);
             if (blockId === undefined) {
               // "¶0+" adds at the top, in a Note with no title as in one with nothing yet (#3747).
@@ -5418,10 +9176,12 @@ export function createAgentAccess(
                 "invalid",
                 then.blocks.size === 0
                   ? t("agents.propose.noParagraphs", { name: change.name })
-                  : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
-                      name: change.name,
-                      count: then.blocks.size - (titled ? 1 : 0),
-                    }),
+                  : titled && then.blocks.size === 1
+                    ? t("agents.propose.outOfRange.titleOnly", { name: change.name })
+                    : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
+                        name: change.name,
+                        count: then.blocks.size - (titled ? 1 : 0),
+                      }),
               );
             }
             if (change.kind !== "add") {
@@ -5603,6 +9363,7 @@ export function createAgentAccess(
             moved,
             holds,
             earlier,
+            adds: addsOf(placed, note),
             ...leftAs(blocks),
           };
         };
@@ -5720,7 +9481,11 @@ export function createAgentAccess(
         if (appliedNow && !appliedInEditor && written.aiUse.length > 0) {
           deps.recordAiUse?.(written.aiUse);
         }
-        told(key, written.now, written.settled, true);
+        // What the agent is told applied: at once, or this run's own at the foot it was asked from.
+        const applied = appliedNow || (askedHere && written.holds === null);
+        told(key, written.now, written.settled, {
+          endedAt: applied && written.adds ? endOfAdded(written.adds, written.now) : null,
+        });
         // A Note the agent wrote, asked from at its foot, took the change already: the line counts it.
         const ownFront =
           own && madeFor !== null && appliedNow && (step !== null || appliedInEditor);
@@ -5756,44 +9521,66 @@ export function createAgentAccess(
           ...[...tokens.values()].map((each) => each.report),
           ...inline.extraReports,
         ];
-        const { markdown, nextOffset } = page(mind, written.now.text, 0);
         const left = own
           ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
           : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
-        const applied = appliedNow || (askedHere && written.holds === null);
+        const lastParagraph = written.now.paragraphs.at(-1)?.name ?? null;
+        const paragraphByBlock = new Map(
+          written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
+        );
+        const uncited = written.uncited.slice(0, MAX_UNCITED).map(({ blockId, sentence }) => {
+          const at = paragraphByBlock.get(blockId);
+          const clipped = clip(sentence, 200);
+          return at ? `${at}: ${clipped}` : clipped;
+        });
+        const uncitedMore = Math.max(0, written.uncited.length - MAX_UNCITED);
+        const uncitedLeft =
+          uncitedMore > 0
+            ? t(
+                uncitedMore === 1
+                  ? "agents.write.uncitedLeft.one"
+                  : "agents.write.uncitedLeft.other",
+                { count: uncitedMore, mindId: mind.id },
+              )
+            : undefined;
         return {
-          result: {
-            mindId: mind.id,
-            status: applied ? "applied" : "waiting",
-            waiting: applied ? 0 : written.waiting + written.earlier,
-            ...((held || written.holds === "most") && {
-              why: t(
-                written.earlier > 0
-                  ? "agents.propose.heldMostTextWithEarlier"
-                  : "agents.propose.heldMostText",
-              ),
-            }),
-            ...(written.holds === "window" && {
-              why: t(
-                written.earlier > 0
-                  ? "agents.propose.windowGoneWithEarlier"
-                  : "agents.propose.windowGone",
-              ),
-            }),
-            ...(!held &&
-              front !== null &&
-              !askedHere && { why: t("agents.propose.outsideSelection") }),
-            waitingInNote: written.waitingInNote,
-            markdown,
-            nextOffset,
-            version: written.now.version,
+          result: tellCitations(
+            { kind: "note", id: mind.id },
             citations,
-            // As the change's bar counts them, from what was written, the Citations kept too.
-            uncited: written.uncited.slice(0, MAX_UNCITED).map((sentence) => clip(sentence, 200)),
-            refused: leftOut(written.refused),
-            next: leftToCheck(unchecked, false),
-          },
+            leftOut(written.refused),
+            (told, refused) => ({
+              mindId: mind.id,
+              status: applied ? ("applied" as const) : ("waiting" as const),
+              waiting: applied ? 0 : written.waiting + written.earlier,
+              ...((held || written.holds === "most") && {
+                why: t(
+                  written.earlier > 0
+                    ? "agents.propose.heldMostTextWithEarlier"
+                    : "agents.propose.heldMostText",
+                ),
+              }),
+              ...(written.holds === "window" && {
+                why: t(
+                  written.earlier > 0
+                    ? "agents.propose.windowGoneWithEarlier"
+                    : "agents.propose.windowGone",
+                ),
+              }),
+              ...(!held &&
+                front !== null &&
+                !askedHere && { why: t("agents.propose.outsideSelection") }),
+              waitingInNote: written.waitingInNote,
+              version: written.now.version,
+              lastParagraph,
+              ...told,
+              // As the change's bar counts them, from what was written, each named by its paragraph.
+              uncited,
+              refused,
+              next: leftToCheck(unchecked, false),
+            }),
+            uncitedLeft,
+          ),
           // An activity row of changes that applied at once counts none waiting: null says so.
           count: applied ? null : written.waiting,
           documentIds: [
@@ -5874,19 +9661,35 @@ export function createAgentAccess(
         opened({ kind: "mind", mindId: mind.id });
         const listed = deps.minds().find((each) => each.id === mind.id);
         const left = deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id));
+        const { listed: uncited, more: uncitedMore } = uncitedIn(
+          [proseOf(written)],
+          (token) => tokens.get(token)?.cited?.citable === true,
+        );
+        const uncitedLeft =
+          uncitedMore > 0
+            ? t(
+                uncitedMore === 1
+                  ? "agents.write.uncitedLeft.one"
+                  : "agents.write.uncitedLeft.other",
+                { count: uncitedMore, mindId: mind.id },
+              )
+            : undefined;
         return {
-          result: {
-            mindId: mind.id,
-            title: (listed && mindName(listed)) || title,
-            folder: folder.name,
-            citations: [...[...tokens.values()].map((each) => each.report), ...inline.extraReports],
-            uncited: uncitedIn(
-              [proseOf(written)],
-              (token) => tokens.get(token)?.cited?.citable === true,
-            ),
-            refused: leftOut(made.refused),
-            next: leftToCheck(left.ok ? left.value.sentences.length : 0, true),
-          },
+          result: tellCitations(
+            { kind: "note", id: mind.id },
+            [...[...tokens.values()].map((each) => each.report), ...inline.extraReports],
+            leftOut(made.refused),
+            (told, refused) => ({
+              mindId: mind.id,
+              title: (listed && mindName(listed)) || title,
+              folder: folder.name,
+              ...told,
+              uncited,
+              refused,
+              next: leftToCheck(left.ok ? left.value.sentences.length : 0, true),
+            }),
+            uncitedLeft,
+          ),
           count: 1,
           documentIds: [
             ...[...tokens.values()].flatMap((each) =>
@@ -5934,15 +9737,20 @@ export function createAgentAccess(
               ? t(`agents.check.stopped.${result.stop.reason}`)
               : null;
         const { note, listed, read } = await checkedNote(mind.id);
+        const status =
+          !result || result.kind === "running"
+            ? ("running" as const)
+            : stopped
+              ? ("stopped" as const)
+              : ("checked" as const);
         return {
-          result: {
+          result: fitChecked(note, listed, (fitted) => ({
             mindId: mind.id,
             title: mindName(mind),
-            status:
-              !result || result.kind === "running" ? "running" : stopped ? "stopped" : "checked",
+            status,
             stopped,
-            ...note,
-          },
+            ...fitted,
+          })),
           count: listed,
           documentIds: read,
         };
@@ -5960,6 +9768,116 @@ export function createAgentAccess(
         async (pairing, hears) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          const scopeMindId =
+            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
+          if (
+            input?.sheetsFrom !== undefined &&
+            (typeof input.sheetsFrom !== "number" ||
+              !Number.isInteger(input.sheetsFrom) ||
+              input.sheetsFrom < 0)
+          ) {
+            throw new AgentRefusedError("invalid", t("agents.check.sheetsFromInvalid"));
+          }
+          const sheetsFrom = input?.sheetsFrom;
+          if (sheetsFrom !== undefined) {
+            const share = grant?.kind === "check" ? grant.share : undefined;
+            const requestedTask =
+              typeof input?.task === "string" && input.task.trim() !== ""
+                ? input.task.trim()
+                : undefined;
+            let activeDelivery: SheetDeliveryRecord | undefined;
+            if (share) {
+              const targetTask = requestedTask ?? heldTask;
+              if (!targetTask || !tasksGiven.includes(targetTask)) {
+                throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
+              }
+              const entry = share.tasks.get(targetTask);
+              if (!entry || entry.givenBack) {
+                throw new AgentRefusedError("changed", t("agents.check.taskChanged"));
+              }
+              const found = sheetDelivery.forTask(connection, targetTask);
+              if (!found || found.mindId !== mind.id) {
+                throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
+              }
+              activeDelivery = found;
+            } else {
+              const targetTask = requestedTask ?? lastDirectTaskByMind.get(mind.id);
+              if (!targetTask) {
+                throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
+              }
+              const found = sheetDelivery.forTask(connection, targetTask, pairing.id);
+              if (!found || found.mindId !== mind.id) {
+                throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
+              }
+              activeDelivery = found;
+            }
+            if (activeDelivery.stale) {
+              throw notJudged("changed", mind);
+            }
+            if (activeDelivery.sheetsKey !== "" && deps.checkSheets) {
+              const live = deps.checkSheets(
+                mind.id,
+                checkReach(pairing),
+                libraryVersionOf(pairing, scopeMindId),
+              );
+              if (!live.ok) throw notJudged(live.reason, mind);
+              if (JSON.stringify(live.value.sheets) !== activeDelivery.sheetsKey) {
+                activeDelivery.stale = true;
+                throw notJudged("changed", mind);
+              }
+            }
+            const deliveryPlan = planOfDelivery(activeDelivery);
+            const buildPart = (
+              partSheets: string[],
+              sheetsNext: number | undefined,
+            ): AgentCheckTask => {
+              const omitted =
+                sheetsNext === undefined && deliveryPlan && sheetsFrom < deliveryPlan.autoEnd
+                  ? omittedSheetLines(deliveryPlan)
+                  : [];
+              const baseHow =
+                sheetsNext !== undefined
+                  ? t("agents.check.sheetsMore", { from: sheetsNext })
+                  : t("agents.check.sheetsDone");
+              return {
+                mindId: mind.id,
+                title: clipLabel(mindName(mind)),
+                task: activeDelivery.task,
+                sentences: [],
+                how: omitted.length > 0 ? `${baseHow}\n${omitted.join("\n")}` : baseHow,
+                ...(partSheets.length > 0 && { sheets: partSheets }),
+                ...(sheetsNext !== undefined && { sheetsNext }),
+              };
+            };
+            const packed = packWorkbookSheets({
+              sheets: [...activeDelivery.framingSheets],
+              framingSheets: [...activeDelivery.framingSheets],
+              plan: deliveryPlan,
+              from: sheetsFrom,
+              buildResult: buildPart,
+              maxTokens: bound.tokens,
+              maxBytes: bound.bytes,
+            });
+            if (packed.deliveredEnd > sheetsFrom) {
+              addCoveredRange(activeDelivery.covered, sheetsFrom, packed.deliveredEnd);
+              if (activeDelivery.sheetsKey !== "" && activeDelivery.sheetsKey === lastSheetsKey) {
+                const deliveryEntries = deliveryPlan
+                  ? deliveryPlan.entries
+                  : flattenFramingSheets(activeDelivery.framingSheets);
+                recordDeliveredEntries(
+                  activeDelivery.sheetsKey,
+                  deliveryEntries,
+                  sheetsFrom,
+                  packed.deliveredEnd,
+                );
+              }
+            }
+            return {
+              result: buildPart(packed.sheets, packed.sheetsNext),
+              count: 0,
+              documentIds: [],
+            };
+          }
           const scopedIds =
             mind.folderId !== null
               ? scopeOf(pairing, [mind.folderId])
@@ -5971,86 +9889,374 @@ export function createAgentAccess(
           if (share) {
             if (heldTask) deps.giveBack(heldTask, share);
             heldTask = null;
-            const how = howToJudge(mind.folderId, true);
+            const title = mindName(mind);
+            const buildDrawn = (part: DrawnPart): AgentCheckTask => ({
+              mindId: mind.id,
+              title,
+              task: part.task,
+              ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
+              sentences: part.sentences,
+              passages: part.passages,
+              left: part.left,
+              how: withSheetNotes(
+                part.how ?? howToJudge(mind.folderId, true),
+                part.sheetsNext,
+                part.sheetNotes,
+              ),
+              ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
+              ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
+              ...(checkNotRead !== null && { notRead: checkNotRead }),
+            });
             const drawn = await drawShared(
               pairing,
               mind.id,
               share,
               input?.again === true,
-              DRAWN_RESULT_BYTES -
-                bytesOf(how) -
-                bytesOf(mindName(mind)) -
-                (checkNotRead ? bytesOf(checkNotRead) : 0) -
-                500,
+              buildDrawn,
+              false,
               true,
+              (framed, rows) => howToJudge(mind.folderId, true, framed, rows),
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
             workOut.checks(pairing.id, mind.id);
-            const { task, sentences, passages, sheets } = drawn.value;
+            const { task, sentences, passages } = drawn.value;
             // A Note with nothing to check is answered from its marks, below, as by the link.
             if (sentences.length > 0 || share.all.size > 0) {
               return {
-                result: {
-                  mindId: mind.id,
-                  title: mindName(mind),
-                  task,
-                  sentences,
-                  ...(sentences.length > 0
-                    ? {
-                        passages,
-                        left: share.left,
-                        how,
-                        ...(sheets && { sheets }),
-                        ...(checkNotRead !== null && { notRead: checkNotRead }),
-                      }
-                    : { how: t("agents.check.allGiven") }),
-                },
+                result:
+                  sentences.length > 0
+                    ? packDrawn(mind.id, pairing.id, drawn.value, share.left, buildDrawn)
+                    : { mindId: mind.id, title, task, sentences, how: t("agents.check.allGiven") },
                 count: sentences.length,
                 documentIds: [...new Set(passages.map((each) => each.documentId))],
                 effects: [...effects, READ_DOCUMENTS],
               };
             }
           }
-          const scopeMindId =
-            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
+          const every = input?.again === true;
+          if (!every) recheckDone.delete(mind.id);
           const found = deps.checkTask(
             mind.id,
             checkReach(pairing),
-            input?.again === true,
+            every,
             libraryVersionOf(pairing, scopeMindId),
+            undefined,
+            false,
+            checkRunOf(pairing.id, mind.id),
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
-          const { task, sentences, sheets } = found.value;
+          const {
+            task,
+            frames,
+            sentences: allSentences,
+            sheets,
+            framingSheets,
+            sheetFraming,
+            framed,
+          } = found.value;
+          const doneInAgain = every ? recheckDone.get(mind.id) : undefined;
+          const pendingSentences = doneInAgain
+            ? allSentences.filter((each) => !doneInAgain.ids.has(sentenceIdOf(each)))
+            : allSentences;
+          if (every && doneInAgain && pendingSentences.length === 0) {
+            recheckDone.delete(mind.id);
+          }
+          const title = clipLabel(mindName(mind));
+          /**
+           * A direct task's result with its workbook's sheets in what is left of the bound, the rest
+           * in parts read with `sheetsFrom`; with `track`, what was handed out is recorded for the
+           * task's report (#3974).
+           */
+          const packDirectSheets = (
+            listed: readonly { cell?: string }[],
+            build: (
+              useSheets: string[] | undefined,
+              sheetsNext: number | undefined,
+              sheetNotes: readonly string[],
+            ) => AgentCheckTask,
+            track = true,
+          ): AgentCheckTask => {
+            if (!sheets || sheets.length === 0) {
+              if (track) fallbackNonWorkbookTasks.add(task);
+              return build(undefined, undefined, []);
+            }
+            const priorities = prioritySheetsFor(listed);
+            const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+            const plan =
+              sheetFraming && sheetFraming.length > 0
+                ? buildSheetFramingPlan(sheetFraming, priorities)
+                : undefined;
+            const sheetNotes = omittedSheetLines(plan);
+            const packed = packWorkbookSheets({
+              sheets,
+              framingSheets: orderedFraming,
+              plan,
+              withoutFigures: rowsWithoutFiguresOf(sheetFraming),
+              from: undefined,
+              buildResult: (partSheets, sheetsNext) => build(partSheets, sheetsNext, sheetNotes),
+              maxTokens: bound.tokens,
+              maxBytes: bound.bytes,
+            });
+            if (track) {
+              recordSheetDelivery(
+                mind.id,
+                task,
+                pairing.id,
+                orderedFraming,
+                plan,
+                packed.totalEntries,
+                packed.deliveredEnd,
+                packed.usedFraming,
+                JSON.stringify(sheets),
+              );
+            }
+            return build(packed.sheets, packed.sheetsNext, sheetNotes);
+          };
+          let tooLongNotice: string | undefined;
+          if (pendingSentences.length > 0) {
+            const how = howToJudge(
+              mind.folderId,
+              false,
+              framed === true,
+              rowsAsked(sheets, sheetFraming),
+            );
+            const tooLongText = (count: number) =>
+              count > 0
+                ? t(
+                    count === 1
+                      ? "agents.check.sentenceTooLong.one"
+                      : "agents.check.sentenceTooLong.other",
+                    { count },
+                  )
+                : undefined;
+            const leftKey = (rest: number) =>
+              every
+                ? rest === 1
+                  ? "agents.check.sentencesLeftAgain.one"
+                  : "agents.check.sentencesLeftAgain.other"
+                : rest === 1
+                  ? "agents.check.sentencesLeft.one"
+                  : "agents.check.sentencesLeft.other";
+            // Every sentence is sized alone in a task of its own, all saying the same counts.
+            const moreTexts = new Map<string, string | undefined>();
+            const shown = ({ id: _id, ...sentence }: (typeof pendingSentences)[number]) => sentence;
+            const buildTask = (
+              list: typeof pendingSentences,
+              rest: number,
+              totalCount: number,
+              useSheets: string[] | undefined,
+              sheetsNext: number | undefined,
+              sheetNotes: readonly string[],
+              longCount: number,
+            ): AgentCheckTask => {
+              const moreKey = `${longCount}:${rest}:${totalCount}`;
+              let more = moreTexts.get(moreKey);
+              if (!moreTexts.has(moreKey)) {
+                more = joinLeft(
+                  tooLongText(longCount),
+                  rest > 0 ? t(leftKey(rest), { count: rest, total: totalCount }) : undefined,
+                );
+                moreTexts.set(moreKey, more);
+              }
+              const used = new Set(list.map((each) => each.frame));
+              const listFrames = (frames ?? []).filter((each) => used.has(each.id));
+              return {
+                mindId: mind.id,
+                title,
+                task,
+                how: withSheetNotes(how, sheetsNext, sheetNotes),
+                ...(listFrames.length > 0 && { frames: listFrames }),
+                sentences: list.map(shown),
+                ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
+                ...(sheetsNext !== undefined && { sheetsNext }),
+                ...(checkNotRead !== null && { notRead: checkNotRead }),
+                ...(more !== undefined && { more }),
+              };
+            };
+            const markTooLongBatch = (batch: typeof pendingSentences) => {
+              const ns = batch.map((each) => each.n);
+              const markedLong = deps.markTooLong(
+                mind.id,
+                checkReach(pairing),
+                pairing.name,
+                task,
+                ns,
+                libraryVersionOf(pairing, scopeMindId),
+              );
+              if (!markedLong.ok) throw notJudged(markedLong.reason, mind);
+              if (doneInAgain) {
+                for (const each of batch) doneInAgain.ids.add(sentenceIdOf(each));
+              }
+            };
+            const recordAgainTask = (shown: typeof eligible) => {
+              if (!every) return;
+              const tracker = recheckDone.get(mind.id) ?? {
+                ids: new Set<string>(),
+                byTask: new Map<string, Map<number, string>>(),
+              };
+              if (!recheckDone.has(mind.id)) {
+                for (const each of tooLongItems) tracker.ids.add(sentenceIdOf(each));
+                recheckDone.set(mind.id, tracker);
+              }
+              tracker.byTask.set(task, new Map(shown.map((each) => [each.n, sentenceIdOf(each)])));
+            };
+            // Sentences too long to fit whole even alone are never cut: mark Not checked ("too-long").
+            const tooLongItems: typeof pendingSentences = [];
+            let eligible: typeof pendingSentences = [];
+            // A sentence's task alone is written out as its frame's task with no sentence, the
+            // sentence's JSON between the brackets: each part is sized once, and the sizes add
+            // up (#3948).
+            const envelopes = new Map<number | undefined, Map<number, JsonSize>>();
+            const envelopeOf = (sentence: (typeof pendingSentences)[number], longCount: number) => {
+              const byCount = envelopes.get(sentence.frame) ?? new Map<number, JsonSize>();
+              envelopes.set(sentence.frame, byCount);
+              let size = byCount.get(longCount);
+              if (size === undefined) {
+                size = jsonSize({
+                  ...buildTask(
+                    [sentence],
+                    pendingSentences.length - 1,
+                    pendingSentences.length,
+                    undefined,
+                    undefined,
+                    [],
+                    longCount,
+                  ),
+                  sentences: [],
+                });
+                byCount.set(longCount, size);
+              }
+              return size;
+            };
+            for (const sentence of pendingSentences) {
+              const alone = [
+                envelopeOf(sentence, tooLongItems.length + 1),
+                jsonSize(shown(sentence)),
+              ];
+              if (joinedFits(alone, bound)) eligible.push(sentence);
+              else tooLongItems.push(sentence);
+            }
+            if (tooLongItems.length > 0) {
+              markTooLongBatch(tooLongItems);
+              tooLongNotice = tooLongText(tooLongItems.length);
+            }
+            // Match the per-sentence size test against the exact final page envelope so a boundary
+            // sentence never yields an empty `sentences: []` part first (#3941).
+            while (eligible.length > 0) {
+              const pageOf = (
+                count: number,
+                useSheets: string[] | undefined,
+                sheetsNext: number | undefined,
+                sheetNotes: readonly string[],
+              ) =>
+                buildTask(
+                  eligible.slice(0, count),
+                  eligible.length - count,
+                  eligible.length,
+                  useSheets,
+                  sheetsNext,
+                  sheetNotes,
+                  tooLongItems.length,
+                );
+              let fittedResult: { result: AgentCheckTask; count: number };
+              if (sheets && sheets.length > 0) {
+                const sheetNotes = omittedSheetLines(
+                  sheetFraming && sheetFraming.length > 0
+                    ? buildSheetFramingPlan(sheetFraming, prioritySheetsFor(eligible))
+                    : undefined,
+                );
+                const paged = (count: number) =>
+                  pageOf(count, [], Number.MAX_SAFE_INTEGER, sheetNotes);
+                const beside = sentencesBesideSheets(paged(0), sheets);
+                fittedResult = beside.whole
+                  ? fitWhile(eligible.length, (count) =>
+                      pageOf(count, sheets, undefined, sheetNotes),
+                    )
+                  : fitWhileBound(eligible.length, paged, beside.within);
+                // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
+                if (fittedResult.count === 0) fittedResult = fitWhile(eligible.length, paged);
+              } else {
+                fittedResult = fitWhile(eligible.length, (count) =>
+                  pageOf(count, undefined, undefined, []),
+                );
+              }
+              if (fittedResult.count === 0) {
+                const [firstTooLong, ...restEligible] = eligible;
+                if (firstTooLong) {
+                  tooLongItems.push(firstTooLong);
+                  markTooLongBatch([firstTooLong]);
+                  tooLongNotice = tooLongText(tooLongItems.length);
+                }
+                eligible = restEligible;
+                continue;
+              }
+              const shownCount = fittedResult.count;
+              const shown = eligible.slice(0, shownCount);
+              deps.keepTaskOnly(
+                mind.id,
+                task,
+                shown.map((each) => each.n),
+              );
+              recordAgainTask(shown);
+              lastDirectTaskByMind.set(mind.id, task);
+              const result = packDirectSheets(shown, (useSheets, sheetsNext, sheetNotes) =>
+                pageOf(shownCount, useSheets, sheetsNext, sheetNotes),
+              );
+              return {
+                result,
+                count: result.sentences.length,
+                documentIds: [],
+              };
+            }
+          }
           const given = {
             mindId: mind.id,
-            title: mindName(mind),
+            title,
             task,
-            sentences,
-            ...(sheets && { sheets }),
+            sentences: [] as AgentCheckTask["sentences"],
             ...(checkNotRead !== null && { notRead: checkNotRead }),
           };
-          if (sentences.length > 0) {
-            return {
-              result: { ...given, how: howToJudge(mind.folderId) },
-              count: sentences.length,
-              documentIds: [],
-            };
-          }
+          const doneHow =
+            joinLeft(tooLongNotice, t("agents.check.nothingLeft")) ?? t("agents.check.nothingLeft");
+          const doneWith =
+            (checked?: AgentCheckedNote) =>
+            (
+              useSheets: string[] | undefined,
+              sheetsNext: number | undefined,
+              sheetNotes: readonly string[],
+            ): AgentCheckTask => ({
+              ...given,
+              how: withSheetNotes(doneHow, sheetsNext, sheetNotes),
+              ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
+              ...(sheetsNext !== undefined && { sheetsNext }),
+              ...(checked && { checked }),
+            });
           if (grant?.kind === "check" && grant.reply) {
             return {
-              result: { ...given, how: t("agents.check.nothingLeft") },
+              result: packDirectSheets([], doneWith(), false),
               count: 0,
               documentIds: [],
               effects,
             };
           }
           // A Note checked already, in this chat or another: what the User asks is answered from its marks (#3465).
-          const { note, read } = await checkedNote(mind.id);
+          const { note, listed, read } = await checkedNote(mind.id);
           notStopped(hears);
+          // Its marks come first: the sheets have what room the marks leave.
+          const inParts = sheets && sheets.length > 0;
+          const marksFirst = fitChecked(note, listed, (fitted) =>
+            doneWith(fitted)(
+              inParts ? [] : undefined,
+              inParts ? Number.MAX_SAFE_INTEGER : undefined,
+              inParts && sheetFraming && sheetFraming.length > 0
+                ? omittedSheetLines(buildSheetFramingPlan(sheetFraming, []))
+                : [],
+            ),
+          );
           return {
-            result: { ...given, how: t("agents.check.nothingLeft"), checked: note },
+            result: packDirectSheets([], doneWith(marksFirst.checked), false),
             count: 0,
             documentIds: read,
             effects: [...effects, READ_DOCUMENTS],
@@ -6066,199 +10272,582 @@ export function createAgentAccess(
         READ_DOCUMENTS,
         { action: "write", scope: { kind: "mind", mindId } },
       ];
-      return call("report_check", known ? mindName(known) : "", effects, async (pairing, hears) => {
-        notStopped(hears);
-        const mind = noteToCheck(pairing, input?.mindId);
-        const share = grant?.kind === "check" ? grant.share : undefined;
-        const task = text(input?.task, "task", 200);
-        if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
-          throw new AgentRefusedError(
-            "invalid",
-            t("agents.check.results", { max: MAX_REPORTED_SENTENCES }),
-          );
-        }
-        const reach = reachOf(pairing);
-        const inScope = reach.documentIds;
-        const worked = new Set<string>();
-        const workings: string[] = [];
-        const confirmed = new Map<string, Citation | null>();
-        const citationOfToken = (given: string): Citation | null => {
-          const trimmed = given.trim();
-          const sentence = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
-          if (sentence?.[1] && sentence[2]) {
-            if (!confirmed.has(trimmed)) {
-              const resolved = resolveLiveSentenceHandle(
-                pairing,
-                inScope,
-                sentence[1],
-                Number(sentence[2]),
-              );
-              confirmed.set(trimmed, resolved.status === "found" ? resolved.citation : null);
+      const targetId = grant?.kind === "check" ? grant.mindId : mindId;
+      const run = withReportRefusal(
+        targetId,
+        input?.task,
+        input?.results,
+        async (pairing, hears, reportRunKey) => {
+          notStopped(hears);
+          const mind = noteToCheck(pairing, input?.mindId);
+          const share = grant?.kind === "check" ? grant.share : undefined;
+          const task = text(input?.task, "task", 200);
+          if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
+            throw new AgentRefusedError(
+              "invalid",
+              t("agents.check.results", { max: MAX_REPORTED_SENTENCES }),
+            );
+          }
+          const reach = reachOf(pairing);
+          const inScope = reach.documentIds;
+          const worked = new Set<string>();
+          const workings: string[] = [];
+          const confirmed = new Map<string, Citation | null>();
+          const citationOfToken = (given: string): Citation | null => {
+            const trimmed = given.trim();
+            const sentence = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
+            if (sentence?.[1] && sentence[2]) {
+              if (!confirmed.has(trimmed)) {
+                const resolved = resolveLiveSentenceHandle(
+                  pairing,
+                  inScope,
+                  sentence[1],
+                  Number(sentence[2]),
+                );
+                confirmed.set(trimmed, resolved.status === "found" ? resolved.citation : null);
+              }
+              return confirmed.get(trimmed) ?? null;
             }
-            return confirmed.get(trimmed) ?? null;
-          }
-          const token = [...given.matchAll(CITATION_TOKEN)][0]?.[1] ?? trimmed;
-          if (!confirmed.has(token)) {
-            const kept = deps.citations.find(pairing.id, token);
-            confirmed.set(
-              token,
-              kept && usable(inScope, kept.documentId) && !deps.notCited(kept.passageId)
-                ? foundNow(kept, recheckKept(kept))
-                : null,
-            );
-          }
-          return confirmed.get(token) ?? null;
-        };
-        const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
-          if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n)) return [];
-          const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
-          if (verdict === undefined) return [];
-          const tokens = (given: unknown): Citation[] =>
-            (Array.isArray(given) ? given : []).flatMap((cite: unknown) =>
-              typeof cite === "string" ? (citationOfToken(cite) ?? []) : [],
-            );
-          const otherwise = tokens(each.otherwise);
-          const named = tokens(each.cites);
-          const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
-          const change = givenChange(each.change);
-          const working = isRecord(each.working)
-            ? workedFrom(each.working, citationOfToken, cited)
-            : undefined;
-          if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
-          const run = working
-            ? working.ok
-              ? working.worked
-              : null
-            : typeof each.run === "string" && each.run.trim() !== ""
-              ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
-              : undefined;
-          if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
-          // The run's report named it too; told here beside the sentence, the agent can cite its quote.
-          if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
-            workings.push(
-              `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
-            );
-          }
-          return [
-            {
-              n: each.n,
-              verdict,
-              evidence: cited,
-              ...(run !== undefined && { worked: run }),
-              explanation:
-                typeof each.explanation === "string" && each.explanation.trim() !== ""
-                  ? clip(each.explanation.trim(), EXPLANATION_CHARS)
+            const token = [...given.matchAll(CITATION_TOKEN)][0]?.[1] ?? trimmed;
+            if (!confirmed.has(token)) {
+              const kept = deps.citations.find(pairing.id, token);
+              confirmed.set(
+                token,
+                kept && usable(inScope, kept.documentId) && !deps.notCited(kept.passageId)
+                  ? foundNow(kept, recheckKept(kept))
                   : null,
-              otherwise,
-              change,
-            },
-          ];
-        });
-        if (share)
-          inItsTask(
-            share,
-            task,
-            judged.map((each) => each.n),
-          );
-        const scopeMindId =
-          grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
-        const landed = deps.landJudged(
-          mind.id,
-          inScope,
-          pairing.name,
-          task,
-          judged,
-          libraryVersionOf(pairing, scopeMindId),
-          share,
-        );
-        // A report on sentences that changed since is refused, and the ask stands, as the refusal
-        // tells the agent to take them again: the User may go on writing while their AI checks.
-        if (!landed.ok) {
-          if (share && landed.reason === "changed") {
-            deps.giveBack(task, share);
-            if (heldTask === task) heldTask = null;
+              );
+            }
+            return confirmed.get(token) ?? null;
+          };
+          const rowsApply: Record<string, unknown> | undefined = isRecord(input.rows)
+            ? input.rows
+            : undefined;
+          const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
+            if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
+              return [];
+            const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
+            if (verdict === undefined) return [];
+            const tokens = (given: unknown): Citation[] =>
+              (Array.isArray(given) ? given : []).flatMap((cite: unknown) =>
+                typeof cite === "string" ? (citationOfToken(cite) ?? []) : [],
+              );
+            const otherwise = tokens(each.otherwise);
+            const named = tokens(each.cites);
+            const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
+            const change = givenChange(each.change);
+            const working = isRecord(each.working)
+              ? workedFrom(each.working, citationOfToken, cited)
+              : undefined;
+            if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
+            const run = working
+              ? working.ok
+                ? working.worked
+                : null
+              : typeof each.run === "string" && each.run.trim() !== ""
+                ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
+                : undefined;
+            if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
+            // The run's report named it too; told here beside the sentence, the agent can cite its quote.
+            if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
+              workings.push(
+                `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
+              );
+            }
+            return [
+              {
+                n: each.n,
+                verdict,
+                evidence: cited,
+                ...(run !== undefined && { worked: run }),
+                explanation:
+                  typeof each.explanation === "string" && each.explanation.trim() !== ""
+                    ? clip(each.explanation.trim(), EXPLANATION_CHARS)
+                    : null,
+                otherwise,
+                change,
+                ...(rowsApply && { rowsApply }),
+              },
+            ];
+          });
+          if (share)
+            inItsTask(
+              share,
+              task,
+              judged.map((each) => each.n),
+            );
+          const scopeMindId =
+            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
+          // A report that can land no verdict, as on the task of a Note with nothing left, has no
+          // sheets to read first (#3974).
+          const landsNone = judged.length === 0 || task === NOTHING_LEFT_TASK;
+          const pendingSheets = landsNone
+            ? undefined
+            : sheetDelivery.forTask(connection, task, pairing.id);
+          if (pendingSheets?.stale) {
+            if (share) {
+              deps.giveBack(task, share);
+              if (heldTask === task) heldTask = null;
+            }
+            throw notJudged("changed", mind);
           }
-          throw notJudged(landed.reason, mind);
-        }
-        const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
-        // Told to report again what didn't land, the agent keeps the ask until nothing is left.
-        const again = unconfirmed.length > 0 || unreported.length > 0;
-        if (!again && explainIn === null) deps.askedChecks.end(pairing.id, mind.id);
-        const lines = [
-          ...(again
-            ? [
-                share
-                  ? t("agents.check.reportAgain.shared", { task })
-                  : t("agents.check.reportAgain"),
-                ...workings,
-              ]
-            : []),
-          ...(explainIn
-            ? [
-                t(
-                  EXPLAIN_IN_LINES[replyTurnIdOf(mind.id) === null ? "note" : "reply"][
-                    explainIn.language
-                  ],
-                  {
-                    sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
-                  },
-                ),
-              ]
-            : []),
-          ...NOT_KEPT_LINES.flatMap(([why, key]) => {
-            const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
-            return sentences.length > 0
-              ? [
-                  t(key, {
-                    sentences: unitsOf(sentences.map(String), deps.language()),
-                    max: CHANGE_CHARS,
-                  }),
-                ]
-              : [];
-          }),
-        ];
-        // Only the task held now draws more, not a report again on an earlier one (#3946).
-        const more =
-          share && task === heldTask
-            ? await drawShared(
-                pairing,
-                mind.id,
-                share,
-                false,
-                DRAWN_RESULT_BYTES -
-                  bytesOf({ marked, unconfirmed, unreported, next: lines.join("\n") }) -
-                  2_000,
-              )
-            : null;
-        notStopped(hears);
-        const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
-        if (next) lines.push(t("agents.check.more"));
-        return {
-          result: {
-            mindId: mind.id,
-            title: mindName(mind),
+          if (!landsNone && !pendingSheets && sheetDelivery.isWorkbookTask(task)) {
+            const blocked: AgentReported = {
+              mindId: mind.id,
+              title: mindName(mind),
+              marked: 0,
+              unconfirmed: [],
+              unreported: judged.map((each) => each.n),
+              next: t("agents.check.readSheetPartsFirst", { from: 0 }),
+            };
+            return {
+              result: blocked,
+              count: 0,
+              documentIds: [],
+              summary: "unread-sheet-parts",
+            };
+          }
+          if (!landsNone && !pendingSheets && deps.checkSheets) {
+            const live = deps.checkSheets(
+              mind.id,
+              checkReach(pairing),
+              libraryVersionOf(pairing, scopeMindId),
+            );
+            if (!live.ok) throw notJudged(live.reason, mind);
+            if (live.value.sheets.length > 0) throw notJudged("changed", mind);
+          }
+          if (pendingSheets && pendingSheets.mindId !== mind.id) {
+            throw new AgentRefusedError("invalid", t("agents.check.sheetsTaskMismatch", { task }));
+          }
+          if (pendingSheets) {
+            const uncovered = firstUncoveredOffset(pendingSheets.covered, [
+              [0, pendingSheets.requiredEnd],
+            ]);
+            if (uncovered !== null) {
+              const blocked: AgentReported = {
+                mindId: mind.id,
+                title: mindName(mind),
+                marked: 0,
+                unconfirmed: [],
+                unreported: judged.map((each) => each.n),
+                next: t("agents.check.readSheetPartsFirst", { from: uncovered }),
+              };
+              return {
+                result: blocked,
+                count: 0,
+                documentIds: [],
+                summary: "unread-sheet-parts",
+              };
+            }
+          }
+          const landed = deps.landJudged(
+            mind.id,
+            inScope,
+            pairing.name,
+            task,
+            judged,
+            libraryVersionOf(pairing, scopeMindId),
+            share,
+            reportRunKey,
+          );
+          // A report on sentences that changed since is refused, and the ask stands, as the refusal
+          // tells the agent to take them again: the User may go on writing while their AI checks.
+          if (!landed.ok) {
+            if (share && landed.reason === "changed") {
+              deps.giveBack(task, share);
+              if (heldTask === task) heldTask = null;
+            }
+            throw notJudged(landed.reason, mind);
+          }
+          deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
+          const {
             marked,
             unconfirmed,
             unreported,
-            next: lines.length > 0 ? lines.join("\n") : null,
-            ...(next && share && { ...next, left: share.left }),
-          },
-          count: marked,
-          documentIds: [
-            ...new Set([
-              ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
-              ...worked,
-              ...(next?.passages.map((each) => each.documentId) ?? []),
-            ]),
-          ],
-        };
-      });
+            unknown,
+            changed,
+            changesNotKept,
+            explainIn,
+            evidenceUnkept,
+            left,
+            rowsNotGiven = [],
+            rowsNotListed = [],
+            rowsNotAnswered = [],
+            rowExample,
+          } = landed.value;
+          const told = (rows: readonly string[]) =>
+            rows.slice(0, ROWS_NOT_GIVEN).map((row) => clip(row, ROW_NAME_CHARS));
+          const rowsNotMap =
+            input.rows !== undefined && input.rows !== null && !isRecord(input.rows)
+              ? told([JSON.stringify(input.rows)])
+              : [];
+          const rowsUnlisted = told(rowsNotListed);
+          const rowsUnanswered = told(rowsNotAnswered);
+          const rowsUnread = told(rowsNotGiven);
+          const rowsTold = [
+            ...new Set([...rowsNotMap, ...rowsUnlisted, ...rowsUnanswered, ...rowsUnread]),
+          ].slice(0, ROWS_NOT_GIVEN);
+          const trackedAgain = recheckDone.get(mind.id);
+          let moreAgainPending = false;
+          if (trackedAgain) {
+            const byN = trackedAgain.byTask.get(task);
+            // A sentence refused because its framing changed is still to judge in this pass (#3973).
+            const stillToJudge = new Set([...unconfirmed, ...changed]);
+            for (const each of judged) {
+              if (stillToJudge.has(each.n)) continue;
+              const id = byN?.get(each.n);
+              if (id !== undefined) trackedAgain.ids.add(id);
+            }
+            if (unconfirmed.length === 0 && unreported.length === 0 && changed.length === 0) {
+              trackedAgain.byTask.delete(task);
+              if (left) {
+                moreAgainPending = left.unskipped().some((id) => !trackedAgain.ids.has(id));
+              } else {
+                const leftAgain = deps.checkTask(
+                  mind.id,
+                  inScope,
+                  true,
+                  libraryVersionOf(pairing, scopeMindId),
+                  undefined,
+                  true,
+                  reportRunKey,
+                );
+                moreAgainPending =
+                  leftAgain.ok &&
+                  leftAgain.value.sentences.some(
+                    (each) => !trackedAgain.ids.has(sentenceIdOf(each)),
+                  );
+              }
+              if (!moreAgainPending) recheckDone.delete(mind.id);
+            } else {
+              moreAgainPending = true;
+            }
+          }
+          // Told to report again what didn't land, or with more bounded pages to judge, keep the ask
+          // and the run: what the run ended with evidence it couldn't keep is no page left (#3961).
+          const again = unconfirmed.length > 0 || unreported.length > 0;
+          const pendingNow = () => {
+            if (left) return left.pending();
+            const leftNow = deps.checkTask(
+              mind.id,
+              inScope,
+              false,
+              libraryVersionOf(pairing, scopeMindId),
+              undefined,
+              true,
+              reportRunKey,
+            );
+            return leftNow.ok && leftNow.value.sentences.length > 0;
+          };
+          const morePending = !share && (moreAgainPending || pendingNow());
+          if (!again && changed.length === 0 && explainIn === null && !morePending) {
+            const unkept = share
+              ? 0
+              : (deps.finalizeUnkept?.(mind.id, undefined, reportRunKey) ?? 0);
+            checkRuns.delete(mind.id);
+            deps.askedChecks.end(pairing.id, mind.id, unkept > 0 ? { unkept } : undefined);
+          } else if (!share) {
+            checkRuns.set(mind.id, { scope: reportRunKey, going: true });
+          }
+          const quotedHeld = (items: readonly { n: number; text?: string }[]): string[] =>
+            items.flatMap(({ n, text }) =>
+              text !== undefined && text !== ""
+                ? [
+                    t("agents.check.sentenceHeld", {
+                      n: String(n),
+                      text: clip(text.replace(/\r?\n/g, " "), REFUSED_SENTENCE_CHARS),
+                    }),
+                  ]
+                : [],
+            );
+          const evidenceLines = evidenceUnkept.flatMap(({ n, cite, ended, text }) => {
+            const citeText =
+              cite.pageFrom !== null && cite.pageTo !== null
+                ? cite.pageFrom === cite.pageTo
+                  ? t("agents.check.evidenceCite.unit", {
+                      document: cite.document,
+                      from: String(cite.pageFrom),
+                    })
+                  : t("agents.check.evidenceCite.units", {
+                      document: cite.document,
+                      from: String(cite.pageFrom),
+                      to: String(cite.pageTo),
+                    })
+                : cite.pageFrom !== null || cite.pageTo !== null
+                  ? t("agents.check.evidenceCite.incomplete", { document: cite.document })
+                  : t("agents.check.evidenceCite.plain", { document: cite.document });
+            return [
+              t(ended ? "agents.check.evidenceUnkept.ended" : "agents.check.evidenceUnkept", {
+                n: String(n),
+                cite: citeText,
+              }),
+              ...(!ended ? quotedHeld([{ n, text }]) : []),
+            ];
+          });
+          const lines = [
+            ...evidenceLines,
+            ...(rowsNotMap.length > 0 ? [t("agents.check.rowsNotMap")] : []),
+            ...(rowsUnlisted.length > 0
+              ? [t("agents.check.rowsNotListed", { rows: rowsUnlisted.join(", ") })]
+              : []),
+            ...(rowsUnanswered.length > 0
+              ? [t("agents.check.rowsNotAnswered", { rows: rowsUnanswered.join(", ") })]
+              : []),
+            ...(rowsUnread.length > 0 && rowExample !== undefined
+              ? [
+                  t("agents.check.rowsNotRead", {
+                    rows: rowsUnread.join(", "),
+                    example: rowExample,
+                  }),
+                ]
+              : []),
+            ...(changed.length > 0
+              ? [
+                  t(
+                    share
+                      ? changed.length === 1
+                        ? "agents.check.framingChanged.shared.one"
+                        : "agents.check.framingChanged.shared"
+                      : changed.length === 1
+                        ? "agents.check.framingChanged.one"
+                        : "agents.check.framingChanged",
+                    { sentences: unitsOf(changed.map(String), deps.language()) },
+                  ),
+                ]
+              : []),
+            // On a Note with nothing left, every sentence named is outside the check: the report
+            // says nothing is left instead (#3974).
+            ...(unknown.length > 0 && task !== NOTHING_LEFT_TASK
+              ? [
+                  t(
+                    unknown.length === 1
+                      ? "agents.check.unknownSentence.one"
+                      : "agents.check.unknownSentence",
+                    { sentences: unitsOf(unknown.map(String), deps.language()) },
+                  ),
+                ]
+              : []),
+            ...(again
+              ? [
+                  share
+                    ? t("agents.check.reportAgain.shared", { task })
+                    : t("agents.check.reportAgain"),
+                  ...workings,
+                ]
+              : []),
+            ...(explainIn
+              ? [
+                  t(
+                    EXPLAIN_IN_LINES[replyTurnIdOf(mind.id) === null ? "note" : "reply"][
+                      explainIn.language
+                    ],
+                    {
+                      sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
+                    },
+                  ),
+                  ...quotedHeld(explainIn.texts ?? []),
+                ]
+              : []),
+            ...NOT_KEPT_LINES.flatMap(([why, key]) => {
+              const matched = changesNotKept.filter((each) => each.why === why);
+              return matched.length > 0
+                ? [
+                    t(key, {
+                      sentences: unitsOf(
+                        matched.map(({ n }) => String(n)),
+                        deps.language(),
+                      ),
+                      max: CHANGE_CHARS,
+                    }),
+                    ...(ACTIONABLE_CHANGE_NOT_KEPT.has(why) ? quotedHeld(matched) : []),
+                  ]
+                : [];
+            }),
+          ];
+          if (task === NOTHING_LEFT_TASK && lines.length === 0) {
+            lines.push(t("agents.check.reportNothingLeft"));
+          }
+          if (
+            !share &&
+            !again &&
+            explainIn === null &&
+            lastDirectTaskByMind.get(mind.id) === task
+          ) {
+            lastDirectTaskByMind.delete(mind.id);
+          }
+          const title = mindName(mind);
+          const reportOf = (said: readonly string[]): AgentReported => {
+            const fullNext = said.length > 0 ? said.join("\n") : null;
+            const fullReport: AgentReported = {
+              mindId: mind.id,
+              title,
+              marked,
+              unconfirmed,
+              unreported,
+              ...(changed.length > 0 && { changed }),
+              ...(rowsTold.length > 0 && { rowsNotGiven: rowsTold }),
+              next: fullNext,
+            };
+            if (resultFits(fullReport)) return fullReport;
+            const buildReported = (
+              uCount: number,
+              rCount: number,
+              nextChars: number,
+              cCount = 0,
+            ): AgentReported => {
+              const omitted =
+                unconfirmed.length -
+                uCount +
+                (unreported.length - rCount) +
+                (changed.length - cCount) +
+                (fullNext !== null && nextChars < fullNext.length ? 1 : 0);
+              const baseNext =
+                fullNext === null
+                  ? undefined
+                  : nextChars >= fullNext.length
+                    ? fullNext
+                    : `${safeSlice(fullNext, nextChars)}…`;
+              const nextText =
+                joinLeft(
+                  baseNext,
+                  omitted > 0 ? t("agents.check.reportLeft", { count: omitted }) : undefined,
+                ) ?? null;
+              return {
+                mindId: mind.id,
+                title,
+                marked,
+                unconfirmed: unconfirmed.slice(0, uCount),
+                unreported: unreported.slice(0, rCount),
+                ...(cCount > 0 && { changed: changed.slice(0, cCount) }),
+                ...(rowsTold.length > 0 && { rowsNotGiven: rowsTold }),
+                next: nextText,
+              };
+            };
+            const nextMax = fullNext?.length ?? 0;
+            const uKept = fitWhile(unconfirmed.length, (u) =>
+              buildReported(u, 0, Math.min(nextMax, 2000)),
+            ).count;
+            const rKept = fitWhile(unreported.length, (r) =>
+              buildReported(uKept, r, Math.min(nextMax, 2000)),
+            ).count;
+            const cKept = fitWhile(changed.length, (c) =>
+              buildReported(uKept, rKept, Math.min(nextMax, 2000), c),
+            ).count;
+            return fitWhile(nextMax, (n) => buildReported(uKept, rKept, n, cKept)).result;
+          };
+          const baseReport = reportOf(lines);
+          const withDraw = (part: DrawnPart): AgentReported => ({
+            ...baseReport,
+            next:
+              joinLeft(
+                baseReport.next ?? undefined,
+                t("agents.check.more"),
+                part.sheetsNext !== undefined
+                  ? t("agents.check.sheetsMore", { from: part.sheetsNext })
+                  : undefined,
+                ...(part.sheetNotes ?? []),
+              ) ?? null,
+            task: part.task,
+            ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
+            sentences: part.sentences,
+            passages: part.passages,
+            left: part.left,
+            ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
+            ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
+          });
+          // Only the task held now draws more, not a report again on an earlier one (#3946).
+          // Marks already landed: a search failure while drawing the next batch must never turn
+          // this report into a refusal or count toward the repeat rule (#3961).
+          let more: Awaited<ReturnType<typeof drawShared>> | null = null;
+          let drawError: string | null = null;
+          if (share && task === heldTask) {
+            try {
+              more = await drawShared(pairing, mind.id, share, false, withDraw, true);
+            } catch (error) {
+              if (error instanceof StoppedCall) throw error;
+              if (error instanceof AgentRefusedError) {
+                drawError = error.message;
+              } else {
+                deps.reportError(error);
+                drawError = t("agents.check.nextDrawFailed");
+              }
+            }
+          }
+          notStopped(hears);
+          const drawProblem =
+            drawError ?? (more !== null && !more.ok ? notJudged(more.reason, mind).message : null);
+          const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
+          if (share && !again && !next && task === heldTask) heldTask = null;
+          const endedUnkept = evidenceUnkept.filter((each) => each.ended).length;
+          return {
+            result:
+              next && share
+                ? packDrawn(mind.id, pairing.id, next, share.left, withDraw)
+                : drawProblem !== null
+                  ? reportOf([...lines, drawProblem])
+                  : baseReport,
+            count: Math.max(0, marked - endedUnkept),
+            documentIds: [
+              ...new Set([
+                ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
+                ...worked,
+                ...(next?.passages.map((each) => each.documentId) ?? []),
+              ]),
+            ],
+          };
+        },
+      );
+      return call("report_check", known ? mindName(known) : "", effects, run);
     },
 
     runAnalysis(input, signal) {
-      const title = typeof input?.title === "string" ? input.title : "";
-      const effects: Effect[] = [READ_DOCUMENTS, { action: "execute", scope: { kind: "sandbox" } }];
+      const runId = typeof input?.runId === "string" ? input.runId.trim() : "";
+      const title = typeof input?.title === "string" ? input.title : runId;
+      const effects: Effect[] =
+        runId !== ""
+          ? [READ_DOCUMENTS]
+          : [READ_DOCUMENTS, { action: "execute", scope: { kind: "sandbox" } }];
+      const pageReport = (id: string, full: string, offset: number): AgentAnalysed => {
+        const start = Math.min(full.length, offset);
+        const tail = full.length - start;
+        const endFor = (chars: number) => {
+          const raw = Math.min(full.length, start + chars);
+          if (raw >= full.length) return full.length;
+          const nl = full.lastIndexOf("\n", raw);
+          const snapped = nl > start + Math.floor(chars * 0.75) ? nl + 1 : raw;
+          const code = full.charCodeAt(snapped - 1);
+          return snapped > start + 1 && code >= 0xd800 && code <= 0xdbff ? snapped - 1 : snapped;
+        };
+        return fitWhile(tail, (chars): AgentAnalysed => {
+          const end = endFor(chars);
+          const more = full.length - end;
+          return {
+            id,
+            report: full.slice(start, end),
+            offset: start,
+            nextOffset: more > 0 ? end : null,
+            ...(more > 0 && {
+              left: t("agents.analysis.left", {
+                count: more,
+                total: full.length,
+                runId: id,
+                offset: end,
+              }),
+            }),
+          };
+        }).result;
+      };
       return call("run_analysis", title, effects, async (pairing) => {
+        if (runId !== "") {
+          const offset = whole(input?.offset, "offset", 0, Number.MAX_SAFE_INTEGER, 0);
+          const stored = workOut.reportOf(runId, pairing.id, reachOf(pairing));
+          if (!stored) throw new NotReachedError(t("agents.analysis.runNotFound"));
+          return {
+            result: pageReport(runId, stored.report, offset),
+            count: 1,
+            documentIds: [...stored.documentIds],
+          };
+        }
         if (!pythonRuns(deps.analysisRuntime)) {
           throw new AgentRefusedError("no-python", t("agents.problem.no-python"));
         }
@@ -6273,32 +10862,218 @@ export function createAgentAccess(
         );
         // Worked out from what it read: none of it is given once the agent no longer reaches that.
         stillReaching(done.documentIds);
-        return { ...done, count: done.result.id === null ? 0 : 1 };
+        if (resultFits(done.result)) {
+          return { ...done, count: done.result.id === null ? 0 : 1 };
+        }
+        const result: AgentAnalysed =
+          done.result.id !== null
+            ? pageReport(done.result.id, done.result.report, 0)
+            : fitWhile(
+                done.result.report.length,
+                (chars): AgentAnalysed => ({
+                  id: null,
+                  report: `${safeSlice(done.result.report, chars)}…`,
+                  left: t("agents.analysis.clipped", {
+                    count: Math.max(1, done.result.report.length - chars),
+                  }),
+                }),
+              ).result;
+        return { ...done, result, count: result.id === null ? 0 : 1 };
       });
     },
 
-    publishCanvas: canvasTools.publishCanvas,
-    readCanvas: canvasTools.readCanvas,
-    updateCanvas: canvasTools.updateCanvas,
+    publishCanvas: async (input) => fitResult(tellCanvas(await canvasTools.publishCanvas(input))),
+    readCanvas: async (input) => fitResult(await canvasTools.readCanvas(input)),
+    updateCanvas: async (input) => fitResult(tellCanvas(await canvasTools.updateCanvas(input))),
     async handOverFile(input) {
       const handed = await handedFileTool.handOverFile(input);
       if (handed.mindId !== null) opened({ kind: "mind", mindId: handed.mindId });
-      return handed;
+      return fitResult(handed);
     },
     async saveAsWord(input) {
       const saved = await wordFileTool.saveAsWord(input);
       if (saved.mindId !== null) opened({ kind: "mind", mindId: saved.mindId });
-      return saved;
+      const result = tellCitations(
+        { kind: "word", mindId: saved.mindId },
+        saved.citations,
+        saved.refused,
+        (told, refused) => ({ ...saved, ...told, refused }),
+        saved.left,
+      );
+      if (resultFits(result)) return result;
+      const claimsFitted = fitWhile(result.claims.length, (kept) => {
+        const omitted = result.claims.length - kept;
+        const claimsLeft =
+          omitted > 0
+            ? saved.mindId !== null
+              ? t(omitted === 1 ? "agents.handOver.left.one" : "agents.handOver.left.other", {
+                  count: omitted,
+                  mindId: saved.mindId,
+                })
+              : t(
+                  omitted === 1
+                    ? "agents.handOver.leftNoNote.one"
+                    : "agents.handOver.leftNoNote.other",
+                  { count: omitted },
+                )
+            : undefined;
+        const left = joinLeft(result.left, claimsLeft);
+        return {
+          ...result,
+          claims: result.claims.slice(0, kept),
+          ...(left !== undefined && { left }),
+        };
+      }).result;
+      return fitResult(claimsFitted);
     },
-    readDeck: deckEditTools.readDeck,
-    proposeDeckChanges: deckEditTools.proposeDeckChanges,
+    readDeck: async (input) => fitResult(await deckEditTools.readDeck(input)),
+    proposeDeckChanges: async (input) => fitResult(await deckEditTools.proposeDeckChanges(input)),
     readRequest(input) {
-      const named = typeof input?.note === "string" ? comparableName(input.note) : "";
+      const hasContinuation = input?.requestId !== undefined || input?.from !== undefined;
+      const requestIdArg = typeof input?.requestId === "string" ? input.requestId.trim() : "";
+      const fromArg = input?.from;
       const minds = new Map(deps.minds().map((mind) => [mind.id, mind]));
       const titleOf = (mindId: string) => {
         const mind = minds.get(mindId);
         return mind ? mindName(mind) || t("mind.untitled") : "";
       };
+      const leftFor = (count: number, requestId: string, nextFrom: number) =>
+        t("agents.request.left", { count, requestId, from: nextFrom });
+      const hasNamedTargets = (named: RequestNamed | null): named is RequestNamed =>
+        named !== null &&
+        (named.open.length > 0 ||
+          named.folders.length > 0 ||
+          named.documents.length > 0 ||
+          named.organize !== undefined);
+      const verifyRequestReach = (
+        pairing: AdmittedPairing,
+        req: KeptRequest,
+        markMissingRead: boolean,
+      ): Looking | null => {
+        if (req.mindId !== null) {
+          const mind = minds.get(req.mindId);
+          if (!mind) {
+            if (markMissingRead) deps.requests.markRead(req.id);
+            throw new AgentRefusedError("not-found", t("agents.problem.requestNoteDeleted"));
+          }
+          if (!reaches(pairing, mind)) {
+            throw new AgentRefusedError("outside-scope", t("agents.problem.requestOutOfReach"));
+          }
+        }
+        const looking = hasNamedTargets(req.named) ? lookingNow(pairing, req.named) : null;
+        const [first] = [
+          ...(looking?.open ?? []),
+          ...(looking?.documents ?? []),
+          ...(looking?.folders ?? []),
+        ];
+        if (looking !== null && req.mindId === null && !first && req.named?.organize !== "loose") {
+          if (markMissingRead) deps.requests.markRead(req.id);
+          throw new AgentRefusedError("not-found", t("agents.problem.requestNoteDeleted"));
+        }
+        return looking;
+      };
+      const rebuildRemainder = (fullText: string, paged: RequestPaged): string => {
+        const sliceOf = (range?: [number, number]) =>
+          range ? fullText.slice(range[0], range[1]) : "";
+        const openOmitted = paged.open
+          ? t(
+              paged.open.count === 1
+                ? "agents.ask.request.document"
+                : "agents.ask.request.documents",
+              { documents: sliceOf(paged.open.range) },
+            )
+          : "";
+        const scopeOmitted = paged.scope
+          ? t(
+              paged.scope.forRequest
+                ? "agents.ask.request.scopeForRequest"
+                : "agents.ask.request.scope",
+              { items: sliceOf(paged.scope.range) },
+            )
+          : "";
+        return [
+          sliceOf(paged.rules),
+          sliceOf(paged.inst),
+          openOmitted,
+          scopeOmitted,
+          sliceOf(paged.sel),
+        ]
+          .filter((part) => part !== "")
+          .join("\n\n");
+      };
+      const requestTitleOf = (req: KeptRequest, looking: Looking | null): string => {
+        const rawTitle =
+          req.mindId !== null
+            ? titleOf(req.mindId)
+            : req.named?.organize
+              ? req.title
+              : (looking?.open[0]?.name ?? "");
+        return rawTitle.length > MAX_SHOWN_NAME ||
+          !resultFits({ mindId: req.mindId, title: rawTitle, request: "" })
+          ? fitWhile(Math.min(rawTitle.length, MAX_SHOWN_NAME), (chars) => ({
+              mindId: req.mindId,
+              title: chars < rawTitle.length ? `${safeSlice(rawTitle, chars)}…` : rawTitle,
+              request: "",
+            })).result.title
+          : rawTitle;
+      };
+      if (hasContinuation) {
+        const stored =
+          requestIdArg !== ""
+            ? deps.requests.byId
+              ? deps.requests.byId(pairingId, requestIdArg)
+              : (deps.requests.ofPairing(pairingId).find((each) => each.id === requestIdArg) ??
+                null)
+            : null;
+        const effects: Effect[] = stored?.mindId
+          ? [{ action: "read", scope: { kind: "mind", mindId: stored.mindId } }]
+          : [];
+        const storedSummary = stored?.mindId ? clipLabel(titleOf(stored.mindId)) : "";
+        return call("read_request", storedSummary, effects, (pairing) => {
+          const paged = stored?.readAt !== null ? stored?.named?.paged : undefined;
+          if (!stored || !paged) {
+            throw new AgentRefusedError("invalid", t("agents.request.fromUnknown"));
+          }
+          const looking = verifyRequestReach(pairing, stored, false);
+          const remainder = rebuildRemainder(stored.text, paged);
+          if (
+            typeof fromArg !== "number" ||
+            !Number.isInteger(fromArg) ||
+            fromArg < paged.baseOffset ||
+            fromArg >= paged.baseOffset + remainder.length
+          ) {
+            throw new AgentRefusedError("invalid", t("agents.request.fromUnknown"));
+          }
+          const title = requestTitleOf(stored, looking);
+          const rel = fromArg - paged.baseOffset;
+          const tail = remainder.slice(rel);
+          const wholePage: AgentReadRequest = {
+            mindId: stored.mindId,
+            title,
+            request: tail,
+          };
+          if (resultFits(wholePage)) {
+            return { result: wholePage, count: 1, documentIds: [], summary: title };
+          }
+          const page = fitWhile(tail.length, (chars): AgentReadRequest => {
+            const slice = safeSlice(tail, chars);
+            const omitted = tail.length - slice.length;
+            const nextFrom = fromArg + slice.length;
+            return {
+              mindId: stored.mindId,
+              title,
+              request: slice,
+              ...(omitted > 0 && {
+                requestId: requestIdArg,
+                nextFrom,
+                left: leftFor(omitted, requestIdArg, nextFrom),
+              }),
+            };
+          }).result;
+          return { result: page, count: 1, documentIds: [], summary: title };
+        });
+      }
+      const named = typeof input?.note === "string" ? comparableName(input.note) : "";
       // The Note the User's line names, when the agent passes it on: by the name the line gave it,
       // else by its name now. A request about it that was read already is never made up for by
       // another Note's, which waits for its own line.
@@ -6325,59 +11100,457 @@ export function createAgentAccess(
       };
       // What a request about no Note names is not said until it is read: only then are its
       // Documents and Folders known to be the agent's to read, and named as they are by then.
-      const summary = chosen?.mindId ? titleOf(chosen.mindId) : "";
-      return call("read_request", summary, effects, (pairing) => {
+      const summary = chosen?.mindId ? clipLabel(titleOf(chosen.mindId)) : "";
+      return call<AgentReadRequest>("read_request", summary, effects, (pairing) => {
         if (!chosen) return none;
-        if (chosen.mindId !== null) {
-          const mind = minds.get(chosen.mindId);
-          if (!mind) {
-            // Sharing a Folder can't bring it back, so the request goes rather than wait in front of
-            // the User's next one.
-            deps.requests.markRead(chosen.id);
-            throw new AgentRefusedError("not-found", t("agents.problem.requestNoteDeleted"));
-          }
-          if (!reaches(pairing, mind)) {
-            throw new AgentRefusedError("outside-scope", t("agents.problem.requestOutOfReach"));
-          }
-        }
-        const looking = chosen.named === null ? null : lookingNow(pairing, chosen.named);
-        const [first] = [
-          ...(looking?.open ?? []),
-          ...(looking?.documents ?? []),
-          ...(looking?.folders ?? []),
-        ];
-        if (
-          looking !== null &&
-          chosen.mindId === null &&
-          !first &&
-          chosen.named?.organize !== "loose"
-        ) {
-          // Everything it named was deleted since: nothing is left to go on, as for a deleted Note.
-          deps.requests.markRead(chosen.id);
-          throw new AgentRefusedError("not-found", t("agents.problem.requestNoteDeleted"));
-        }
+        const looking = verifyRequestReach(pairing, chosen, true);
         const organized =
           looking && chosen.named?.organize
             ? sortingRequest(pairing, chosen.named.organize, looking)
             : null;
-        const request = organized
-          ? organized.text
-          : [chosen.text, looking ? lookingText(looking, t) : ""]
-              .filter((part) => part !== "")
-              .join("\n\n");
-        const read = deps.requests.markRead(chosen.id, request);
+        const { openItems, scopeItems } =
+          !organized && looking ? lookingParts(looking, t) : { openItems: [], scopeItems: [] };
+        const selStart =
+          !organized && chosen.named?.selectionStart !== undefined
+            ? Math.min(chosen.text.length, chosen.named.selectionStart)
+            : null;
+        const instStart =
+          !organized && chosen.named?.instructionStart !== undefined
+            ? Math.min(selStart ?? chosen.text.length, chosen.named.instructionStart)
+            : null;
+        const forRequest = instStart !== null;
+        // Order (#3941): 1) fixed rules, 2) User's task/instruction, 3) open Docs & "Look only in"
+        // before scope items, 4) selection or shape text.
+        let rules = "";
+        let instruction = "";
+        let selLead = "";
+        let selBody = "";
+        if (organized) {
+          rules = organized.text;
+        } else if (instStart !== null) {
+          rules = chosen.text.slice(0, instStart).trimEnd();
+          instruction = chosen.text.slice(instStart, selStart ?? chosen.text.length).trim();
+          selBody = selStart !== null ? chosen.text.slice(selStart).trim() : "";
+        } else if (selStart !== null) {
+          const head = chosen.text.slice(0, selStart).trimEnd();
+          if (chosen.mindId !== null) {
+            const leadAt = head.lastIndexOf("\n\n");
+            if (leadAt !== -1) {
+              rules = head.slice(0, leadAt).trimEnd();
+              selLead = head.slice(leadAt + 2).trim();
+            } else {
+              rules = head;
+            }
+          } else {
+            rules = head;
+          }
+          selBody = chosen.text.slice(selStart);
+        } else {
+          rules = chosen.text;
+        }
+        const openFull =
+          openItems.length > 0
+            ? t(
+                openItems.length === 1
+                  ? "agents.ask.request.document"
+                  : "agents.ask.request.documents",
+                { documents: openItems.join("; ") },
+              )
+            : "";
+        const scopeFull =
+          scopeItems.length > 0
+            ? t(forRequest ? "agents.ask.request.scopeForRequest" : "agents.ask.request.scope", {
+                items: scopeItems.join("; "),
+              })
+            : "";
+        const selFull = [selLead, selBody].filter((part) => part !== "").join("\n\n");
+        const assembledParts: string[] = [];
+        let assembledLen = 0;
+        const pushPart = (value: string): [number, number] | null => {
+          if (value === "") return null;
+          if (assembledParts.length > 0) {
+            assembledParts.push("\n\n");
+            assembledLen += 2;
+          }
+          const start = assembledLen;
+          assembledParts.push(value);
+          assembledLen += value.length;
+          return [start, assembledLen];
+        };
+        const rulesRange = pushPart(rules);
+        const instRange = pushPart(instruction);
+        const openRange = pushPart(openFull);
+        const scopeRange = pushPart(scopeFull);
+        const selRange = pushPart(selFull);
+        const fullRequest = assembledParts.join("");
+        const title = requestTitleOf(chosen, looking);
+        const wholeResult: AgentReadRequest = {
+          mindId: chosen.mindId,
+          title,
+          request: fullRequest,
+        };
+        if (resultFits(wholeResult)) {
+          const read = deps.requests.markRead(chosen.id, fullRequest);
+          if (!read) return none;
+          askedFromIncarnaMind = true;
+          requestedSorting = organized ? organized.target : null;
+          return {
+            result: wholeResult,
+            count: 1,
+            documentIds: [],
+            requestId: read.id,
+            summary: title,
+          };
+        }
+        const placeholder = Math.max(999_999, fullRequest.length);
+        const scopeHow = (nextFrom: number) =>
+          t("agents.request.scopeMore", { requestId: chosen.id, from: nextFrom });
+        const formatOpen = (keptCount: number) => {
+          if (openItems.length === 0 || keptCount <= 0) return "";
+          if (keptCount >= openItems.length) return openFull;
+          return t("agents.ask.request.documentsPartial", {
+            documents: openItems.slice(0, keptCount).join("; "),
+            count: openItems.length - keptCount,
+          });
+        };
+        const scopeCountOnlyKey = () => {
+          const isSingleDoc = scopeItems.length === 1 && (looking?.documents.length ?? 0) === 1;
+          const isSingleFolder = scopeItems.length === 1 && (looking?.folders.length ?? 0) === 1;
+          if (forRequest) {
+            return isSingleDoc
+              ? "agents.ask.request.scopeForRequestCountOnly.document"
+              : isSingleFolder
+                ? "agents.ask.request.scopeForRequestCountOnly.folder"
+                : "agents.ask.request.scopeForRequestCountOnly.other";
+          }
+          return isSingleDoc
+            ? "agents.ask.request.scopeCountOnly.document"
+            : isSingleFolder
+              ? "agents.ask.request.scopeCountOnly.folder"
+              : "agents.ask.request.scopeCountOnly.other";
+        };
+        const formatScope = (keptCount: number, nextFrom: number) => {
+          if (scopeItems.length === 0) return "";
+          if (keptCount >= scopeItems.length) return scopeFull;
+          if (keptCount > 0) {
+            return t(
+              forRequest
+                ? "agents.ask.request.scopeForRequestPartial"
+                : "agents.ask.request.scopePartial",
+              {
+                items: scopeItems.slice(0, keptCount).join("; "),
+                count: scopeItems.length - keptCount,
+                how: scopeHow(nextFrom),
+              },
+            );
+          }
+          return t(scopeCountOnlyKey(), {
+            count: scopeItems.length,
+            how: scopeHow(nextFrom),
+          });
+        };
+        const assemblePart1 = (parts: {
+          rulesText: string;
+          instText: string;
+          openCount: number;
+          scopeCount: number;
+          selText: string;
+          nextFrom: number;
+          remChars: number;
+        }): AgentReadRequest => {
+          const textOut = [
+            parts.rulesText,
+            parts.instText,
+            formatOpen(parts.openCount),
+            formatScope(parts.scopeCount, parts.nextFrom),
+            parts.selText,
+          ]
+            .filter((part) => part !== "")
+            .join("\n\n");
+          return {
+            mindId: chosen.mindId,
+            title,
+            request: textOut,
+            ...(parts.remChars > 0 && {
+              requestId: chosen.id,
+              nextFrom: parts.nextFrom,
+              left: leftFor(parts.remChars, chosen.id, parts.nextFrom),
+            }),
+          };
+        };
+        const withRulesOnly = assemblePart1({
+          rulesText: rules,
+          instText: "",
+          openCount: 0,
+          scopeCount: 0,
+          selText: "",
+          nextFrom: placeholder,
+          remChars: placeholder,
+        });
+        let rulesShown = rules;
+        let rulesOmitted = "";
+        let instShown = "";
+        let instOmitted = instruction;
+        let openKept = 0;
+        let scopeKept = 0;
+        let selShown = "";
+        let selOmitted = selFull;
+
+        if (!resultFits(withRulesOnly)) {
+          // Even the opening text alone exceeds the bound: keep as much as fits and page the rest.
+          const fit = fitWhile(rules.length, (chars) =>
+            assemblePart1({
+              rulesText: safeSlice(rules, chars),
+              instText: "",
+              openCount: 0,
+              scopeCount: 0,
+              selText: "",
+              nextFrom: placeholder,
+              remChars: placeholder,
+            }),
+          );
+          rulesShown = safeSlice(rules, fit.count);
+          rulesOmitted = rules.slice(rulesShown.length);
+        } else {
+          // 1. Rules stay whole. Next: fit the User's instruction (paged if longer than the bound).
+          const instWholeFits =
+            instruction === "" ||
+            resultFits(
+              assemblePart1({
+                rulesText: rules,
+                instText: instruction,
+                openCount: 0,
+                scopeCount: 0,
+                selText: "",
+                nextFrom: placeholder,
+                remChars: placeholder,
+              }),
+            );
+          if (!instWholeFits) {
+            const fit = fitWhile(instruction.length, (chars) =>
+              assemblePart1({
+                rulesText: rules,
+                instText: safeSlice(instruction, chars),
+                openCount: 0,
+                scopeCount: 0,
+                selText: "",
+                nextFrom: placeholder,
+                remChars: placeholder,
+              }),
+            );
+            instShown = safeSlice(instruction, fit.count);
+            instOmitted = instruction.slice(instShown.length);
+          } else {
+            instShown = instruction;
+            instOmitted = "";
+            // 2. Rules + instruction fit whole. Keep a short selection/shape text intact while
+            // trimming oversized scope lists first so a short selection is never cut to 0 (#3941).
+            const keepSelWhole =
+              selFull !== "" &&
+              resultFits(
+                assemblePart1({
+                  rulesText: rules,
+                  instText: instruction,
+                  openCount: 0,
+                  scopeCount: Math.min(scopeItems.length, 1),
+                  selText: selFull,
+                  nextFrom: placeholder,
+                  remChars: placeholder,
+                }),
+              );
+            if (keepSelWhole) {
+              selShown = selFull;
+              selOmitted = "";
+              openKept = fitWhile(openItems.length, (n) =>
+                assemblePart1({
+                  rulesText: rules,
+                  instText: instruction,
+                  openCount: n,
+                  scopeCount: Math.min(scopeItems.length, 1),
+                  selText: selFull,
+                  nextFrom: placeholder,
+                  remChars: placeholder,
+                }),
+              ).count;
+              scopeKept = fitWhile(scopeItems.length, (n) =>
+                assemblePart1({
+                  rulesText: rules,
+                  instText: instruction,
+                  openCount: openKept,
+                  scopeCount: n,
+                  selText: selFull,
+                  nextFrom: placeholder,
+                  remChars: placeholder,
+                }),
+              ).count;
+            } else {
+              // Either no selection, or a long selection that must itself be paged.
+              const allScopeFitsWithLead =
+                selFull === ""
+                  ? false
+                  : resultFits(
+                      assemblePart1({
+                        rulesText: rules,
+                        instText: instruction,
+                        openCount: openItems.length,
+                        scopeCount: scopeItems.length,
+                        selText: [selLead, safeSlice(selBody, Math.min(selBody.length, 200))]
+                          .filter(Boolean)
+                          .join("\n\n"),
+                        nextFrom: placeholder,
+                        remChars: placeholder,
+                      }),
+                    );
+              if (allScopeFitsWithLead) {
+                openKept = openItems.length;
+                scopeKept = scopeItems.length;
+              } else {
+                const reserveSel =
+                  selBody === ""
+                    ? ""
+                    : [selLead, safeSlice(selBody, Math.min(selBody.length, 2_000))]
+                        .filter(Boolean)
+                        .join("\n\n");
+                openKept = fitWhile(openItems.length, (n) =>
+                  assemblePart1({
+                    rulesText: rules,
+                    instText: instruction,
+                    openCount: n,
+                    scopeCount: 0,
+                    selText: reserveSel,
+                    nextFrom: placeholder,
+                    remChars: placeholder,
+                  }),
+                ).count;
+                scopeKept = fitWhile(scopeItems.length, (n) =>
+                  assemblePart1({
+                    rulesText: rules,
+                    instText: instruction,
+                    openCount: openKept,
+                    scopeCount: n,
+                    selText: reserveSel,
+                    nextFrom: placeholder,
+                    remChars: placeholder,
+                  }),
+                ).count;
+              }
+              if (selBody !== "") {
+                const leadFits =
+                  selLead === "" ||
+                  resultFits(
+                    assemblePart1({
+                      rulesText: rules,
+                      instText: instruction,
+                      openCount: openKept,
+                      scopeCount: scopeKept,
+                      selText: selLead,
+                      nextFrom: placeholder,
+                      remChars: placeholder,
+                    }),
+                  );
+                if (!leadFits) {
+                  selShown = "";
+                  selOmitted = selFull;
+                } else {
+                  const fitSel = fitWhile(selBody.length, (chars) =>
+                    assemblePart1({
+                      rulesText: rules,
+                      instText: instruction,
+                      openCount: openKept,
+                      scopeCount: scopeKept,
+                      selText: [selLead, safeSlice(selBody, chars)].filter(Boolean).join("\n\n"),
+                      nextFrom: placeholder,
+                      remChars: placeholder,
+                    }),
+                  );
+                  const slice = safeSlice(selBody, fitSel.count);
+                  selShown = [selLead, slice].filter(Boolean).join("\n\n");
+                  selOmitted = selBody.slice(slice.length);
+                }
+              } else {
+                selShown = "";
+                selOmitted = "";
+              }
+            }
+          }
+        }
+        const openTail = openKept < openItems.length ? openItems.slice(openKept).join("; ") : "";
+        const scopeTail =
+          scopeKept < scopeItems.length ? scopeItems.slice(scopeKept).join("; ") : "";
+        const openTailAt = openTail !== "" && openRange ? openFull.lastIndexOf(openTail) : -1;
+        const scopeTailAt = scopeTail !== "" && scopeRange ? scopeFull.lastIndexOf(scopeTail) : -1;
+        const pagedCoords = (baseOffset: number): RequestPaged => ({
+          baseOffset,
+          ...(rulesOmitted !== "" &&
+            rulesRange && {
+              rules: [rulesRange[0] + rulesShown.length, rulesRange[1]] as [number, number],
+            }),
+          ...(instOmitted !== "" &&
+            instRange && {
+              inst: [instRange[0] + instShown.length, instRange[1]] as [number, number],
+            }),
+          ...(openTail !== "" &&
+            openRange &&
+            openTailAt >= 0 && {
+              open: {
+                range: [openRange[0] + openTailAt, openRange[0] + openTailAt + openTail.length] as [
+                  number,
+                  number,
+                ],
+                count: openItems.length - openKept,
+              },
+            }),
+          ...(scopeTail !== "" &&
+            scopeRange &&
+            scopeTailAt >= 0 && {
+              scope: {
+                range: [
+                  scopeRange[0] + scopeTailAt,
+                  scopeRange[0] + scopeTailAt + scopeTail.length,
+                ] as [number, number],
+                count: scopeItems.length - scopeKept,
+                ...(forRequest && { forRequest: true }),
+              },
+            }),
+          ...(selOmitted !== "" &&
+            selRange && {
+              sel: [selRange[1] - selOmitted.length, selRange[1]] as [number, number],
+            }),
+        });
+        const previewCoords = pagedCoords(1);
+        const remainder = rebuildRemainder(fullRequest, previewCoords);
+        const preview = assemblePart1({
+          rulesText: rulesShown,
+          instText: instShown,
+          openCount: openKept,
+          scopeCount: scopeKept,
+          selText: selShown,
+          nextFrom: placeholder,
+          remChars: remainder.length,
+        });
+        const baseOffset = Math.max(1, preview.request.length);
+        const result = assemblePart1({
+          rulesText: rulesShown,
+          instText: instShown,
+          openCount: openKept,
+          scopeCount: scopeKept,
+          selText: selShown,
+          nextFrom: baseOffset,
+          remChars: remainder.length,
+        });
+        const updatedNamed: RequestNamed | null =
+          remainder.length > 0
+            ? {
+                ...(chosen.named ?? { open: [], folders: [], documents: [] }),
+                paged: pagedCoords(baseOffset),
+              }
+            : chosen.named;
+        const read = deps.requests.markRead(chosen.id, fullRequest, updatedNamed);
         if (!read) return none;
         askedFromIncarnaMind = true;
         requestedSorting = organized ? organized.target : null;
-        // As the line named it: the Note, else the Document in front.
-        const title =
-          chosen.mindId !== null
-            ? titleOf(chosen.mindId)
-            : chosen.named?.organize
-              ? chosen.title
-              : (looking?.open[0]?.name ?? "");
         return {
-          result: { mindId: chosen.mindId, title, request },
+          result,
           count: 1,
           documentIds: [],
           requestId: read.id,
@@ -6387,6 +11560,10 @@ export function createAgentAccess(
     },
   };
 }
+
+/** Notes as `list_minds` lists them: the latest changed first. */
+const newestFirst = (minds: readonly Mind[]): Mind[] =>
+  [...minds].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
 /** A Note's name as the User's line may give it: without its quotation marks or case. */
 const comparableName = (name: string) =>

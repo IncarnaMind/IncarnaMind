@@ -4,14 +4,23 @@ import {
   decodeHomeSnapshot,
   type HomeReadingContext,
   type NoteReading,
+  type NoteSnapshot,
 } from "./noteState";
 
 export type HomeNoteTarget = Pick<Mind, "id" | "folderId">;
 export type HomeSharedContext = Omit<HomeReadingContext, "folderId">;
+export type HomeSnapshot = MindContentSnapshot;
+
+/**
+ * Whether the core has worked out what frames the Note's results (`MindContentSnapshot.judged`):
+ * until it has, its row waits, as for a Note still loading (#3986).
+ */
+export const framingKnown = (snapshot: HomeSnapshot): snapshot is HomeSnapshot & NoteSnapshot =>
+  snapshot.judged !== null;
 
 interface CachedSnapshot {
   decoded: DecodedHomeSnapshot;
-  snapshot: MindContentSnapshot;
+  snapshot: HomeSnapshot;
   folderId: string | null;
   gen: number;
 }
@@ -23,12 +32,12 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => {
 };
 
 /** Whether a Note read again holds what was decoded already, so it needn't be decoded again. */
-const sameSnapshot = (a: MindContentSnapshot, b: MindContentSnapshot) =>
-  JSON.stringify([a.cellFigures, a.footing]) === JSON.stringify([b.cellFigures, b.footing]) &&
-  sameBytes(a.state, b.state);
+const sameSnapshot = (a: HomeSnapshot, b: HomeSnapshot) =>
+  JSON.stringify([a.cellFigures, a.footing, a.judged ?? null]) ===
+    JSON.stringify([b.cellFigures, b.footing, b.judged ?? null]) && sameBytes(a.state, b.state);
 
 export interface HomeNoteStateReaderOptions {
-  readMindContents: (mindIds: readonly string[]) => Promise<MindContentSnapshot[]>;
+  readMindContents: (mindIds: readonly string[]) => Promise<HomeSnapshot[]>;
   onChange: (states: ReadonlyMap<string, NoteReading>) => void;
   onError: (error: unknown) => void;
   decode?: typeof decodeHomeSnapshot;
@@ -123,7 +132,7 @@ export function createHomeNoteStateReader({
           if (disposed) return;
           if (requestedGen.get(mindId) !== gen) continue;
           const snapshot = byId.get(mindId);
-          if (!snapshot || !folders.has(mindId)) {
+          if (!snapshot || !framingKnown(snapshot) || !folders.has(mindId)) {
             const old = snapshots.get(mindId);
             if (old) {
               old.decoded.dispose();

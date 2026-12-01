@@ -86,12 +86,13 @@ import { claimsAmong } from "./findClaims";
 import type { NotAskedReason } from "./mindCheck";
 import { recordOpinions } from "./opinions";
 import type { CheckRuns } from "./runCheck";
-import { runChecks } from "./runChecks";
+import { earlierOf, runChecks } from "./runChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
 import {
   fileCheckLines,
   isPerCellWorkbook,
   judgedWithOf,
+  liveSheetFramingText,
   liveSheetText,
   readingOf,
   saidOf,
@@ -177,6 +178,8 @@ type Prepared =
 
 export interface VerifyOptions extends CheckRuns {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  /** The Mind's own title; empty when it has none. */
+  mindTitle?(mindId: string): string;
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
   /** Throws unless the Folder exists. */
@@ -367,7 +370,7 @@ export function createVerify(options: VerifyOptions) {
   }
 
   function sortingInput(mindId: string, verification: Verification) {
-    const { sentences, sheets } = content.read(mindId, (blocks) => ({
+    const { sentences, sheets, framingSheets } = content.read(mindId, (blocks) => ({
       sentences: fileCheckLines(blocks, verification).map((line) => {
         const slide = slideOf(line, verification);
         const sheet = sheetOf(line, verification);
@@ -378,13 +381,16 @@ export function createVerify(options: VerifyOptions) {
         };
       }),
       sheets: liveSheetText(blocks, verification),
+      framingSheets: liveSheetFramingText(blocks, verification),
     }));
     return {
       sentences,
       sheets,
+      framingSheets,
       snapshot: JSON.stringify([
         sentences.map(({ blockId, occurrence, text, said }) => [blockId, occurrence, text, said]),
         ...(sheets ? [sheets] : []),
+        ...(framingSheets ? [framingSheets] : []),
       ]),
     };
   }
@@ -406,7 +412,7 @@ export function createVerify(options: VerifyOptions) {
     if (!ready.ok) return ready.result;
     if (signal.aborted) return { kind: "cancelled" };
 
-    const { sentences, sheets, snapshot } = sortingInput(mindId, verification);
+    const { sentences, sheets, framingSheets, snapshot } = sortingInput(mindId, verification);
     const found = await claimsAmong(
       ready.prepared,
       sentences.map((each) => ({
@@ -419,6 +425,7 @@ export function createVerify(options: VerifyOptions) {
       {
         ...(verification.slides && { slides: verification.slides }),
         ...(sheets && { sheets }),
+        ...(framingSheets && { framingSheets }),
       },
     );
     if (found.kind !== "found") return found;
@@ -553,6 +560,7 @@ export function createVerify(options: VerifyOptions) {
       const sentences = everySentence(blocks, { headings: true });
       const tableCache = createTableCache();
       const liveSheets = liveSheetText(blocks, verification);
+      const framingSheets = liveSheetFramingText(blocks, verification);
       const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
       let resolvedBasis: ResolvedWorkbookBasis | undefined;
       let effectiveMindSkipped: ReadonlySet<string> | undefined;
@@ -605,7 +613,12 @@ export function createVerify(options: VerifyOptions) {
           });
         }
       }
-      const reading = readingOf(blocks, { versions, folderId, scope, reach }, effectiveMindSkipped);
+      const title = options.mindTitle?.(mindId) ?? "";
+      const reading = readingOf(
+        blocks,
+        { versions, folderId, scope, reach, title },
+        effectiveMindSkipped,
+      );
       const stands = (sentence: SelectedSentence) =>
         markedSentences(blocks).some(
           (mark) =>
@@ -637,9 +650,9 @@ export function createVerify(options: VerifyOptions) {
           (mark) =>
             mark.element === sentence.element && mark.from < sentence.to && mark.to > sentence.from,
         );
-        const previous = owners.find((mark) => mark.check.text === sentence.text)?.check.parts;
+        const previous = earlierOf(owners.find((mark) => mark.check.text === sentence.text)?.check);
         const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
-        const said = saidOf(sentence, verification, liveSheets, tableCache);
+        const said = saidOf(sentence, verification, liveSheets, tableCache, framingSheets);
         const marked: ClaimCheckAttributes = {
           id: randomUUID(),
           request: requestId,
@@ -661,7 +674,9 @@ export function createVerify(options: VerifyOptions) {
           excluded: [],
           checkedAt: startedAt,
           ...(reach !== null && { outside: true as const }),
-          judgedWith: judgedWithOf(sentence, verification, undefined, resolvedBasis, tableCache),
+          judgedWith: {
+            file: judgedWithOf(sentence, verification, undefined, resolvedBasis, tableCache),
+          },
         };
         // A line whose sort couldn't be read is shown not checked, never as checked (#3506).
         if (claim.unsorted) {
@@ -877,7 +892,7 @@ export function createVerify(options: VerifyOptions) {
         for (const sheet of model.sheets) {
           if (sheet.rows.length === 0) continue;
           const page = units.find((unit) => unit.label?.sheet === sheet.name)?.page ?? 1;
-          sheetTexts[String(page)] = sheetText(sheet, null);
+          sheetTexts[String(page)] = sheetText(sheet, null, undefined, true);
         }
       }
       const formulaBlocks: string[] = [];
@@ -915,7 +930,7 @@ export function createVerify(options: VerifyOptions) {
         formulaBlocks.push(...idsOf((row) => row.formulas));
         typedBlocks.push(...idsOf((row) => row.typed));
         if (grid && table.headed && table.headerRow !== undefined) {
-          const headerRowEl = grid.toArray()[0];
+          const headerRowEl = grid.toArray()[table.headerRowIndex ?? 0];
           if (headerRowEl instanceof Y.XmlElement) {
             const excelRow = table.headerRow;
             table.columns.forEach((column, colIndex) => {
@@ -993,9 +1008,10 @@ export function createVerify(options: VerifyOptions) {
       const byJudged = new Map<string, ClaimCheckAttributes[]>();
       const seen = new Set<string>();
       for (const { check } of markedSentences(blocks)) {
-        if (seen.has(check.id) || !check.judgedWith || !LANDED.has(check.state)) continue;
+        const judged = check.judgedWith?.file;
+        if (seen.has(check.id) || !judged || !LANDED.has(check.state)) continue;
         seen.add(check.id);
-        byJudged.set(check.judgedWith, [...(byJudged.get(check.judgedWith) ?? []), check]);
+        byJudged.set(judged, [...(byJudged.get(judged) ?? []), check]);
       }
       return byJudged;
     });
@@ -1007,7 +1023,9 @@ export function createVerify(options: VerifyOptions) {
       for (const entry of fromCheck.skipped) {
         const parsed = parseWorkbookSkipKey(entry);
         const cellRef = parsed ? fromCells?.[parsed.blockId] : undefined;
-        if (!parsed || !cellRef) continue;
+        // A skip kept by the rows it was read by carries, as a figure does, by its whole-sheet key
+        // kept beside it (#3986).
+        if (!parsed?.basisHash || !cellRef) continue;
         const cellKey = `${cellRef}\u0000${parsed.sentenceIndex}`;
         let set = fromSkippedByCell.get(cellKey);
         if (!set) {

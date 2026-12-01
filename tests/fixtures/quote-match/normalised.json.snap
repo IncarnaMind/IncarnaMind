@@ -1,0 +1,4384 @@
+[
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "task": "<task1>",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "The keeper rang the bell when the tide turned at noon.",
+          "passages": [
+            "P1",
+            "P2"
+          ],
+          "cited": [
+            "<cite1>"
+          ]
+        },
+        {
+          "n": 2,
+          "text": "The first ferry leaves at half past nine.",
+          "passages": [
+            "P1",
+            "P2"
+          ]
+        },
+        {
+          "n": 3,
+          "text": "The last ferry leaves at half past two.",
+          "passages": [
+            "P1",
+            "P2"
+          ],
+          "cited": [
+            "<cite2>"
+          ]
+        }
+      ],
+      "passages": [
+        {
+          "ref": "<ref1>",
+          "passageId": "<passageId1>",
+          "documentId": "<id2>",
+          "document": "Harbour",
+          "location": "line 1",
+          "text": "#1e084319c8b4a074 (1446)"
+        },
+        {
+          "ref": "<ref2>",
+          "passageId": "<passageId2>",
+          "documentId": "<id2>",
+          "document": "Harbour",
+          "location": "line 29",
+          "text": "#959a61e82e80030d (1444)"
+        }
+      ],
+      "left": 12,
+      "how": "#f5a09831382ffb14 (17466)"
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "marked": 3,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
+      "task": "<task2>",
+      "sentences": [
+        {
+          "n": 4,
+          "text": "A ticket costs twelve dollars.",
+          "passages": [
+            "P1",
+            "P2"
+          ],
+          "cited": [
+            "<cite59>"
+          ]
+        },
+        {
+          "n": 5,
+          "text": "A breakwater shelters the inner harbour.",
+          "passages": [
+            "P1",
+            "P3"
+          ],
+          "cited": [
+            "<cite60>"
+          ]
+        },
+        {
+          "n": 6,
+          "text": "Pilots meet ships at the outside buoy.",
+          "passages": [
+            "P1",
+            "P2"
+          ],
+          "cited": [
+            "<cite61>"
+          ]
+        },
+        {
+          "n": 7,
+          "text": "The north pier gauge records the sea level every six minutes.",
+          "passages": [
+            "P1",
+            "P3"
+          ],
+          "cited": [
+            "<cite62>"
+          ]
+        },
+        {
+          "n": 8,
+          "text": "The crew is international in summer.",
+          "passages": [
+            "P1",
+            "P2"
+          ],
+          "cited": [
+            "<cite63>"
+          ]
+        },
+        {
+          "n": 9,
+          "text": "Gulls follow the boats home.",
+          "passages": [
+            "P1",
+            "P2"
+          ],
+          "cited": [
+            "<cite64>"
+          ]
+        },
+        {
+          "n": 10,
+          "text": "The wall was raised after the 1953 flood.",
+          "passages": [
+            "P2",
+            "P3",
+            "P1",
+            "P4"
+          ],
+          "cited": [
+            "<cite65>"
+          ]
+        },
+        {
+          "n": 11,
+          "text": "Whales visit the harbour every spring.",
+          "passages": [
+            "P1",
+            "P3"
+          ]
+        },
+        {
+          "n": 12,
+          "text": "大潮每月出现两次。",
+          "passages": [
+            "P4"
+          ],
+          "cited": [
+            "<cite66>"
+          ]
+        },
+        {
+          "n": 13,
+          "text": "小潮的潮差约为一米。",
+          "passages": [
+            "P4"
+          ],
+          "cited": [
+            "<cite67>"
+          ]
+        }
+      ],
+      "passages": [
+        {
+          "ref": "<ref1>",
+          "passageId": "<passageId1>",
+          "documentId": "<id2>",
+          "document": "Harbour",
+          "location": "line 3",
+          "text": "#1e084319c8b4a074 (1446)"
+        },
+        {
+          "ref": "<ref2>",
+          "passageId": "<passageId2>",
+          "documentId": "<id2>",
+          "document": "Harbour",
+          "location": "line 29",
+          "text": "#959a61e82e80030d (1444)"
+        },
+        {
+          "ref": "<ref3>",
+          "passageId": "<passageId2>",
+          "documentId": "<id2>",
+          "document": "Harbour",
+          "location": "line 50",
+          "text": "#d77579e5a2ffdc49 (1444)"
+        },
+        {
+          "ref": "<ref4>",
+          "passageId": "<passageId3>",
+          "documentId": "<id4>",
+          "document": "潮汐",
+          "location": "line 1",
+          "text": "<cite69> 大潮每月出现两次，在新月和满月的时候。\n<cite70> 小潮的潮差最小，约为一米。\n<cite71> 港口的潮位站建于1953年。\n<cite72> 潮汐是由月球和太阳的引力\n<cite73> 共同作用形成的。"
+        }
+      ],
+      "left": 2
+    }
+  },
+  {
+    "after": "a report",
+    "marks": [
+      {
+        "block": "<id5>",
+        "from": 0,
+        "to": 54,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The keeper rang the bell when the tide turned at noon.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 1,
+              "to": 1
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id6>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The keeper said “the tide turns at noon” and rang the bell."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 54
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The keeper said “the tide turns at noon” and rang the bell.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id6>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The keeper said \"the tide turns at noon\" and rang the bell.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id7>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id8>",
+        "from": 0,
+        "to": 41,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The first ferry leaves at half past nine.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 2,
+              "to": 2
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id9>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Ferry times： 9：30， 11：00 and 14：30．"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 41
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "Ferry times： 9：30， 11：00 and 14：30．",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id9>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id10>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The last ferry leaves at half past two.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 2,
+              "to": 2
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id11>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Ferry times:9:30,11:00 and 14:30."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "Ferry times:9:30,11:00 and 14:30.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id11>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "Ferry times： 9：30， 11：00 and 14：30．",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id12>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 3,
+      "stop": null,
+      "skipped": [],
+      "unexamined": [],
+      "unchecked": [
+        "1hpiney",
+        "1y8p6eq",
+        "e9kowa",
+        "1p73ypq",
+        "muf1yj",
+        "1jh24t8",
+        "9dg4ia",
+        "it55ui",
+        "7gv618",
+        "we6b29",
+        "14xyodr",
+        "ibf0ae"
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "marked": 10,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
+      "task": "<task3>",
+      "sentences": [
+        {
+          "n": 14,
+          "text": "潮位站建于1953年。",
+          "passages": [
+            "P1",
+            "P2",
+            "P3"
+          ],
+          "cited": [
+            "<cite74>"
+          ]
+        },
+        {
+          "n": 15,
+          "text": "潮汐由月球和太阳的引力形成。",
+          "passages": [
+            "P1"
+          ],
+          "cited": [
+            "<cite75>"
+          ]
+        }
+      ],
+      "passages": [
+        {
+          "ref": "<ref1>",
+          "passageId": "<passageId3>",
+          "documentId": "<id4>",
+          "document": "潮汐",
+          "location": "line 3",
+          "text": "<cite69> 大潮每月出现两次，在新月和满月的时候。\n<cite70> 小潮的潮差最小，约为一米。\n<cite71> 港口的潮位站建于1953年。\n<cite72> 潮汐是由月球和太阳的引力\n<cite73> 共同作用形成的。"
+        },
+        {
+          "ref": "<ref2>",
+          "passageId": "<passageId2>",
+          "documentId": "<id2>",
+          "document": "Harbour",
+          "location": "line 50",
+          "text": "#d77579e5a2ffdc49 (1444)"
+        },
+        {
+          "ref": "<ref3>",
+          "passageId": "<passageId1>",
+          "documentId": "<id2>",
+          "document": "Harbour",
+          "location": "line 1",
+          "text": "#1e084319c8b4a074 (1446)"
+        }
+      ],
+      "left": 0
+    }
+  },
+  {
+    "after": "a report",
+    "marks": [
+      {
+        "block": "<id5>",
+        "from": 0,
+        "to": 54,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The keeper rang the bell when the tide turned at noon.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 1,
+              "to": 1
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id6>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The keeper said “the tide turns at noon” and rang the bell."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 54
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The keeper said “the tide turns at noon” and rang the bell.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id6>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The keeper said \"the tide turns at noon\" and rang the bell.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id7>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id8>",
+        "from": 0,
+        "to": 41,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The first ferry leaves at half past nine.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 2,
+              "to": 2
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id9>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Ferry times： 9：30， 11：00 and 14：30．"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 41
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "Ferry times： 9：30， 11：00 and 14：30．",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id9>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id10>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The last ferry leaves at half past two.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 2,
+              "to": 2
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id11>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Ferry times:9:30,11:00 and 14:30."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "Ferry times:9:30,11:00 and 14:30.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id11>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "Ferry times： 9：30， 11：00 and 14：30．",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id12>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id13>",
+        "from": 0,
+        "to": 30,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "A ticket costs twelve dollars.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 3,
+              "to": 3
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id14>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Tickets cost １２ dollars (cash only)."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 30
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 3,
+                    "to": 3
+                  },
+                  "quote": "Tickets cost １２ dollars (cash only).",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id14>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 3,
+                    "to": 3
+                  },
+                  "quote": "Tickets cost 12 dollars (cash only).",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id15>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id16>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "A breakwater shelters the inner harbour.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 4,
+              "to": 4
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id17>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The breakwater shelters the inner harbour from storms."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 4,
+                    "to": 4
+                  },
+                  "quote": "The breakwater shelters the inner harbour from storms.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id17>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 4,
+                    "to": 4
+                  },
+                  "quote": "The break­water shelters the inner harbour from storms.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id18>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id19>",
+        "from": 0,
+        "to": 38,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Pilots meet ships at the outside buoy.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 5,
+              "to": 6
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id20>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The pilots meet every ship at the outside buoy before dawn."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 38
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 5,
+                    "to": 6
+                  },
+                  "quote": "The pilots meet every ship at the outside buoy before dawn.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id20>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 6,
+                    "to": 6
+                  },
+                  "quote": "side buoy before dawn.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id21>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id22>",
+        "from": 0,
+        "to": 61,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The north pier gauge records the sea level every six minutes.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 7,
+              "to": 8
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id23>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The tide gauge at the north pier records the sea level every six minutes."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 61
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 7,
+                    "to": 8
+                  },
+                  "quote": "The tide gauge at the north pier records the sea level every six minutes.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id23>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 8,
+                    "to": 8
+                  },
+                  "quote": "records the sea level every six minutes.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id24>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id25>",
+        "from": 0,
+        "to": 36,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The crew is international in summer.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 10,
+              "to": 11
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id26>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The harbour has an international crew in summer."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 36
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 10,
+                    "to": 11
+                  },
+                  "quote": "The harbour has an international crew in summer.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id26>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 11,
+                    "to": 11
+                  },
+                  "quote": "national crew in summer.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id27>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id28>",
+        "from": 0,
+        "to": 28,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Gulls follow the boats home.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 9,
+              "to": 9
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id29>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Gulls follow the fishing boats home."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 28
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 9,
+                    "to": 9
+                  },
+                  "quote": "Gulls follow the fishing boats home.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id29>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id30>",
+        "from": 0,
+        "to": 41,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The wall was raised after the 1953 flood.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 2,
+            "location": {
+              "kind": "lines",
+              "from": 50,
+              "to": 51
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id31>",
+            "passageId": "<passageId2>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The harbour wall was raised in 1953 after the great North Sea flood."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 41
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId2>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 2,
+                  "location": {
+                    "kind": "lines",
+                    "from": 50,
+                    "to": 51
+                  },
+                  "quote": "The harbour wall was raised in 1953 after the great North Sea flood.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id31>"
+                },
+                {
+                  "passageId": "<passageId2>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 2,
+                  "pageTo": 2,
+                  "location": {
+                    "kind": "lines",
+                    "from": 51,
+                    "to": 51
+                  },
+                  "quote": "after the great North Sea flood.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id32>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id33>",
+        "from": 0,
+        "to": 38,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Whales visit the harbour every spring.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 3,
+              "to": 3
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id34>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Tickets cost 12 dollars (cash only)."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 38
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 3,
+                    "to": 3
+                  },
+                  "quote": "Tickets cost 12 dollars (cash only).",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id34>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id35>",
+        "from": 0,
+        "to": 9,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "大潮每月出现两次。",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 1,
+              "to": 1
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id36>",
+            "passageId": "<passageId3>",
+            "documentId": "<id4>",
+            "documentName": "潮汐",
+            "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+            "quote": "大潮每月出現兩次，在新月和滿月的時候。"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id4>",
+              "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 9
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "大潮每月出現兩次，在新月和滿月的時候。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id36>"
+                },
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "大潮每月出现两次，在新月和满月的时候。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id37>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                },
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id38>",
+        "from": 0,
+        "to": 10,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "小潮的潮差约为一米。",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 2,
+              "to": 2
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id39>",
+            "passageId": "<passageId3>",
+            "documentId": "<id4>",
+            "documentName": "潮汐",
+            "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+            "quote": "小潮的潮差最小, 约为一米。"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id4>",
+              "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 10
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "小潮的潮差最小, 约为一米。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id39>"
+                },
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "小潮的潮差最小，约为一米。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id40>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                },
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 13,
+      "stop": null,
+      "skipped": [],
+      "unexamined": [],
+      "unchecked": [
+        "14xyodr",
+        "ibf0ae"
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "marked": 2,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": null
+    }
+  },
+  {
+    "after": "a report",
+    "marks": [
+      {
+        "block": "<id5>",
+        "from": 0,
+        "to": 54,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The keeper rang the bell when the tide turned at noon.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 1,
+              "to": 1
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id6>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The keeper said “the tide turns at noon” and rang the bell."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 54
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The keeper said “the tide turns at noon” and rang the bell.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id6>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "The keeper said \"the tide turns at noon\" and rang the bell.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id7>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id8>",
+        "from": 0,
+        "to": 41,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The first ferry leaves at half past nine.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 2,
+              "to": 2
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id9>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Ferry times： 9：30， 11：00 and 14：30．"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 41
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "Ferry times： 9：30， 11：00 and 14：30．",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id9>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id10>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The last ferry leaves at half past two.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 2,
+              "to": 2
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id11>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Ferry times:9:30,11:00 and 14:30."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "Ferry times:9:30,11:00 and 14:30.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id11>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "Ferry times： 9：30， 11：00 and 14：30．",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id12>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id13>",
+        "from": 0,
+        "to": 30,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "A ticket costs twelve dollars.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 3,
+              "to": 3
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id14>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Tickets cost １２ dollars (cash only)."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 30
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 3,
+                    "to": 3
+                  },
+                  "quote": "Tickets cost １２ dollars (cash only).",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id14>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 3,
+                    "to": 3
+                  },
+                  "quote": "Tickets cost 12 dollars (cash only).",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id15>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id16>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "A breakwater shelters the inner harbour.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 4,
+              "to": 4
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id17>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The breakwater shelters the inner harbour from storms."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 4,
+                    "to": 4
+                  },
+                  "quote": "The breakwater shelters the inner harbour from storms.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id17>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 4,
+                    "to": 4
+                  },
+                  "quote": "The break­water shelters the inner harbour from storms.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id18>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id19>",
+        "from": 0,
+        "to": 38,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Pilots meet ships at the outside buoy.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 5,
+              "to": 6
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id20>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The pilots meet every ship at the outside buoy before dawn."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 38
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 5,
+                    "to": 6
+                  },
+                  "quote": "The pilots meet every ship at the outside buoy before dawn.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id20>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 6,
+                    "to": 6
+                  },
+                  "quote": "side buoy before dawn.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id21>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id22>",
+        "from": 0,
+        "to": 61,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The north pier gauge records the sea level every six minutes.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 7,
+              "to": 8
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id23>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The tide gauge at the north pier records the sea level every six minutes."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 61
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 7,
+                    "to": 8
+                  },
+                  "quote": "The tide gauge at the north pier records the sea level every six minutes.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id23>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 8,
+                    "to": 8
+                  },
+                  "quote": "records the sea level every six minutes.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id24>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id25>",
+        "from": 0,
+        "to": 36,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The crew is international in summer.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 10,
+              "to": 11
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id26>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The harbour has an international crew in summer."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 36
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 10,
+                    "to": 11
+                  },
+                  "quote": "The harbour has an international crew in summer.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id26>"
+                },
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 11,
+                    "to": 11
+                  },
+                  "quote": "national crew in summer.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id27>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id28>",
+        "from": 0,
+        "to": 28,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Gulls follow the boats home.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 9,
+              "to": 9
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id29>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Gulls follow the fishing boats home."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 28
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 9,
+                    "to": 9
+                  },
+                  "quote": "Gulls follow the fishing boats home.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id29>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id30>",
+        "from": 0,
+        "to": 41,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The wall was raised after the 1953 flood.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 2,
+            "location": {
+              "kind": "lines",
+              "from": 50,
+              "to": 51
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id31>",
+            "passageId": "<passageId2>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "The harbour wall was raised in 1953 after the great North Sea flood."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 41
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId2>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 2,
+                  "location": {
+                    "kind": "lines",
+                    "from": 50,
+                    "to": 51
+                  },
+                  "quote": "The harbour wall was raised in 1953 after the great North Sea flood.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id31>"
+                },
+                {
+                  "passageId": "<passageId2>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 2,
+                  "pageTo": 2,
+                  "location": {
+                    "kind": "lines",
+                    "from": 51,
+                    "to": 51
+                  },
+                  "quote": "after the great North Sea flood.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id32>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                },
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id33>",
+        "from": 0,
+        "to": 38,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Whales visit the harbour every spring.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 3,
+              "to": 3
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id34>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Harbour",
+            "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+            "quote": "Tickets cost 12 dollars (cash only)."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 38
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Harbour",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 3,
+                    "to": 3
+                  },
+                  "quote": "Tickets cost 12 dollars (cash only).",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id34>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "1c2be10ea1ce01ff4ba340462174cc9eacb8249207c372875fb1790c1ae9ba11"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id35>",
+        "from": 0,
+        "to": 9,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "大潮每月出现两次。",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 1,
+              "to": 1
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id36>",
+            "passageId": "<passageId3>",
+            "documentId": "<id4>",
+            "documentName": "潮汐",
+            "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+            "quote": "大潮每月出現兩次，在新月和滿月的時候。"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id4>",
+              "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 9
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "大潮每月出現兩次，在新月和滿月的時候。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id36>"
+                },
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 1,
+                    "to": 1
+                  },
+                  "quote": "大潮每月出现两次，在新月和满月的时候。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id37>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                },
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id38>",
+        "from": 0,
+        "to": 10,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "小潮的潮差约为一米。",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 2,
+              "to": 2
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id39>",
+            "passageId": "<passageId3>",
+            "documentId": "<id4>",
+            "documentName": "潮汐",
+            "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+            "quote": "小潮的潮差最小, 约为一米。"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id4>",
+              "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 10
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "小潮的潮差最小, 约为一米。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id39>"
+                },
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 2,
+                    "to": 2
+                  },
+                  "quote": "小潮的潮差最小，约为一米。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id40>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                },
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id41>",
+        "from": 0,
+        "to": 11,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "潮位站建于1953年。",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 3,
+              "to": 3
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id42>",
+            "passageId": "<passageId3>",
+            "documentId": "<id4>",
+            "documentName": "潮汐",
+            "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+            "quote": "港口的潮位站建于１９５３年。"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id4>",
+              "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 11
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 3,
+                    "to": 3
+                  },
+                  "quote": "港口的潮位站建于１９５３年。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id42>"
+                },
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 3,
+                    "to": 3
+                  },
+                  "quote": "港口的潮位站建于1953年。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id43>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                },
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id44>",
+        "from": 0,
+        "to": 14,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "潮汐由月球和太阳的引力形成。",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "lines",
+              "from": 4,
+              "to": 5
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id45>",
+            "passageId": "<passageId3>",
+            "documentId": "<id4>",
+            "documentName": "潮汐",
+            "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+            "quote": "潮汐是由月球和太阳的引力共同作用形成的。"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id4>",
+              "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 14
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 4,
+                    "to": 5
+                  },
+                  "quote": "潮汐是由月球和太阳的引力共同作用形成的。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id45>"
+                },
+                {
+                  "passageId": "<passageId3>",
+                  "documentId": "<id4>",
+                  "documentName": "潮汐",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "lines",
+                    "from": 5,
+                    "to": 5
+                  },
+                  "quote": "共同作用形成的。",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id46>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                },
+                {
+                  "documentId": "<id4>",
+                  "contentHash": "9ac089db2b75e7f681f6ab2cebfb0bff862881d7c049d85645ba8f88b508b3c3"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "restsOnEveryQuote": true,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 15,
+      "stop": null,
+      "skipped": [],
+      "unexamined": []
+    }
+  },
+  {
+    "ended": [
+      {
+        "mindId": "<id1>",
+        "pairingId": "<id47>",
+        "outcome": "landed",
+        "problem": null
+      }
+    ]
+  },
+  {
+    "quote": "The keeper said “the tide turns at noon” and rang the bell."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId1>",
+          "quote": "The keeper said “the tide turns at noon” and rang the bell.",
+          "check": "found",
+          "cite": "<cite1>",
+          "document": "Harbour",
+          "location": "line 1",
+          "text": null
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "The keeper said “the tide turns at noon” and rang the bell.",
+          "check": "found",
+          "cite": "<cite76>",
+          "document": "Harbour",
+          "location": "line 1",
+          "text": null
+        }
+      ]
+    }
+  },
+  {
+    "quote": "Ferry times: 9:30, 11:00 and 14:30."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId1>",
+          "quote": "Ferry times: 9:30, 11:00 and 14:30.",
+          "check": "not-found",
+          "cite": null,
+          "document": "Harbour",
+          "location": "lines 1–50",
+          "text": "#31c8aa1dd9c82ff1 (1201)"
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "Ferry times: 9:30, 11:00 and 14:30.",
+          "check": "not-found",
+          "cite": null,
+          "document": "Harbour",
+          "location": "lines 1–56",
+          "text": "#fc4275720da5c3cf (1201)"
+        }
+      ]
+    }
+  },
+  {
+    "quote": "Ferry times:9:30,11:00 and 14:30."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId1>",
+          "quote": "Ferry times:9:30,11:00 and 14:30.",
+          "check": "found",
+          "cite": "<cite2>",
+          "document": "Harbour",
+          "location": "line 2",
+          "text": null
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "Ferry times:9:30,11:00 and 14:30.",
+          "check": "found",
+          "cite": "<cite77>",
+          "document": "Harbour",
+          "location": "line 2",
+          "text": null
+        }
+      ]
+    }
+  },
+  {
+    "quote": "Tickets cost １２ dollars (cash only)."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId1>",
+          "quote": "Tickets cost １２ dollars (cash only).",
+          "check": "found",
+          "cite": "<cite59>",
+          "document": "Harbour",
+          "location": "line 3",
+          "text": null
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "Tickets cost １２ dollars (cash only).",
+          "check": "found",
+          "cite": "<cite78>",
+          "document": "Harbour",
+          "location": "line 3",
+          "text": null
+        }
+      ]
+    }
+  },
+  {
+    "quote": "The breakwater shelters the inner harbour from storms."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId1>",
+          "quote": "The breakwater shelters the inner harbour from storms.",
+          "check": "found",
+          "cite": "<cite60>",
+          "document": "Harbour",
+          "location": "line 4",
+          "text": null
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "The breakwater shelters the inner harbour from storms.",
+          "check": "found",
+          "cite": "<cite79>",
+          "document": "Harbour",
+          "location": "line 4",
+          "text": null
+        }
+      ]
+    }
+  },
+  {
+    "quote": "The pilots meet every ship at the outside buoy before dawn."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId1>",
+          "quote": "The pilots meet every ship at the outside buoy before dawn.",
+          "check": "found",
+          "cite": "<cite61>",
+          "document": "Harbour",
+          "location": "lines 5–6",
+          "text": null
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "The pilots meet every ship at the outside buoy before dawn.",
+          "check": "found",
+          "cite": "<cite80>",
+          "document": "Harbour",
+          "location": "lines 5–6",
+          "text": null
+        }
+      ]
+    }
+  },
+  {
+    "quote": "The tide gauge at the north pier records the sea level every six minutes."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId1>",
+          "quote": "The tide gauge at the north pier records the sea level every six minutes.",
+          "check": "found",
+          "cite": "<cite62>",
+          "document": "Harbour",
+          "location": "lines 7–8",
+          "text": null
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "The tide gauge at the north pier records the sea level every six minutes.",
+          "check": "found",
+          "cite": "<cite81>",
+          "document": "Harbour",
+          "location": "lines 7–8",
+          "text": null
+        }
+      ]
+    }
+  },
+  {
+    "quote": "The harbour has an international crew in summer."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId1>",
+          "quote": "The harbour has an international crew in summer.",
+          "check": "found",
+          "cite": "<cite63>",
+          "document": "Harbour",
+          "location": "lines 10–11",
+          "text": null
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "The harbour has an international crew in summer.",
+          "check": "found",
+          "cite": "<cite82>",
+          "document": "Harbour",
+          "location": "lines 10–11",
+          "text": null
+        }
+      ]
+    }
+  },
+  {
+    "quote": "Gulls follow the fishing boats home."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId1>",
+          "quote": "Gulls follow the fishing boats home.",
+          "check": "found",
+          "cite": "<cite64>",
+          "document": "Harbour",
+          "location": "line 9",
+          "text": null
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "Gulls follow the fishing boats home.",
+          "check": "found",
+          "cite": "<cite83>",
+          "document": "Harbour",
+          "location": "line 9",
+          "text": null
+        }
+      ]
+    }
+  },
+  {
+    "quote": "The harbour wall was raised in 1953 after the great North Sea flood."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId2>",
+          "quote": "The harbour wall was raised in 1953 after the great North Sea flood.",
+          "check": "found",
+          "cite": "<cite65>",
+          "document": "Harbour",
+          "location": "lines 50–51",
+          "text": null
+        },
+        {
+          "passageId": "<passageId1>",
+          "quote": "The harbour wall was raised in 1953 after the great North Sea flood.",
+          "check": "not-found",
+          "cite": null,
+          "document": "Harbour",
+          "location": "lines 1–50",
+          "text": "#31c8aa1dd9c82ff1 (1201)"
+        }
+      ]
+    }
+  },
+  {
+    "quote": "Whales visit the harbour every spring."
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId1>",
+          "quote": "Whales visit the harbour every spring.",
+          "check": "not-found",
+          "cite": null,
+          "document": "Harbour",
+          "location": "lines 1–50",
+          "text": "#31c8aa1dd9c82ff1 (1201)"
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "Whales visit the harbour every spring.",
+          "check": "not-found",
+          "cite": null,
+          "document": "Harbour",
+          "location": "lines 1–56",
+          "text": "#fc4275720da5c3cf (1201)"
+        }
+      ]
+    }
+  },
+  {
+    "quote": "大潮每月出現兩次，在新月和滿月的時候。"
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId3>",
+          "quote": "大潮每月出現兩次，在新月和滿月的時候。",
+          "check": "found",
+          "cite": "<cite66>",
+          "document": "潮汐",
+          "location": "line 1",
+          "text": null
+        }
+      ]
+    }
+  },
+  {
+    "quote": "小潮的潮差最小, 约为一米。"
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId3>",
+          "quote": "小潮的潮差最小, 约为一米。",
+          "check": "found",
+          "cite": "<cite67>",
+          "document": "潮汐",
+          "location": "line 2",
+          "text": null
+        }
+      ]
+    }
+  },
+  {
+    "quote": "港口的潮位站建于１９５３年。"
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId3>",
+          "quote": "港口的潮位站建于１９５３年。",
+          "check": "found",
+          "cite": "<cite74>",
+          "document": "潮汐",
+          "location": "line 3",
+          "text": null
+        },
+        {
+          "passageId": "<passageId2>",
+          "quote": "港口的潮位站建于１９５３年。",
+          "check": "not-found",
+          "cite": null,
+          "document": "Harbour",
+          "location": "lines 1–56",
+          "text": "#fc4275720da5c3cf (1201)"
+        },
+        {
+          "passageId": "<passageId1>",
+          "quote": "港口的潮位站建于１９５３年。",
+          "check": "not-found",
+          "cite": null,
+          "document": "Harbour",
+          "location": "lines 1–50",
+          "text": "#31c8aa1dd9c82ff1 (1201)"
+        }
+      ]
+    }
+  },
+  {
+    "quote": "潮汐是由月球和太阳的引力共同作用形成的。"
+  },
+  {
+    "call": "cite",
+    "refused": false,
+    "given": {
+      "citations": [
+        {
+          "passageId": "<passageId3>",
+          "quote": "潮汐是由月球和太阳的引力共同作用形成的。",
+          "check": "found",
+          "cite": "<cite75>",
+          "document": "潮汐",
+          "location": "lines 4–5",
+          "text": null
+        }
+      ]
+    }
+  }
+]

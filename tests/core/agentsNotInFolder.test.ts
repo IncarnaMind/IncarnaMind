@@ -171,6 +171,7 @@ describe("an agent that may read Not in a Folder", () => {
         id: NOT_IN_A_FOLDER_ID,
         name: "",
         documents: 2,
+        parts: 1,
         documentList: [
           { id: ferry.id, name: ferry.name, kind: "markdown" },
           { id: tides.id, name: tides.name, kind: "markdown" },

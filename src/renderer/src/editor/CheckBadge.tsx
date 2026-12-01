@@ -35,7 +35,7 @@ import {
   useMindCheck,
   useMindCheckRun,
 } from "../mindCheck";
-import { noteStateOf } from "../noteState";
+import { differsOf, noteStateOf } from "../noteState";
 import { useAppStore } from "../store";
 import { useCheckUnread } from "../unreadFiles";
 import { useGroupsMerged } from "../useWindowWidth";
@@ -181,7 +181,13 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       ? { words: asked.words, done: 0, total: 0, ...asked.asked.progress }
       : null;
   const wholeCheck = wholeCheckStands(checkedAll, health);
-  const stage = cardStageOf({ progress, state, wholeCheck, health, problem });
+  const stage = cardStageOf({
+    progress,
+    state,
+    wholeCheck,
+    health,
+    problem: problem || askedFailed,
+  });
   const shownAsked = asked !== null && !backgroundRun;
   const view = checkButtonOf(
     {
@@ -420,13 +426,15 @@ function VerifyBadge({
   const asked = useAskedAgent({ kind: "check", mindId });
   const backgroundRun = asked?.asked.background === true && asked.asked.state === "working";
   const { health, counted } = useMindHealth(editor, doc, state.running !== null || asked !== null);
+  const unread = useCheckUnread(editor, doc);
+  const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
   useReadAgentsToAsk(mindId);
   const agents = useAgentsToAsk(mindId);
   const kept = useVerificationBrief(doc);
   // The brief lands once the claims are found, in a card that opened with less: it takes its height again then.
   const holdKey =
     kept && kept.sortedText === verification.sortedText ? "brief" : asked ? "asked" : "plain";
-  const { rows, marked, checking } = state.marks;
+  const { marked, checking } = state.marks;
   const phase = shownPhase(state.running, marked);
   const justChecked = useJustChecked(editor, state.running !== null || backgroundRun);
   // No claims found yet, with no model to find them: the sentences the User's own AI would check.
@@ -466,12 +474,7 @@ function VerifyBadge({
       justChecked,
       toCheck,
       marked,
-      // A formula whose saved result differs needs a look as the card counts it (#3278, #3493).
-      look:
-        rows.contradicted.length +
-        rows.unsupported.length +
-        (verification.workbook?.differs.length ?? 0),
-      notChecked: rows.notChecked.length,
+      state: noteStateOf(health, unread.length, narrowUnread.length, differsOf(verification)),
     },
     t,
     language,

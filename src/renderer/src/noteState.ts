@@ -16,6 +16,7 @@ import {
   ANALYSIS_TABLE_ATTRIBUTE,
   type CellFigurePlace,
   type FigureFootingNow,
+  type JudgedWith,
   type KeptCitationText,
   MIND_CONTENT_FIELD,
   type MindContentSnapshot,
@@ -95,12 +96,20 @@ export interface NoteState {
  * covered it stays Not checked. Unread files that could hold the evidence — a check searched a
  * scope narrower than all Documents — keep the state amber and are named, even beside the green's
  * caveats; files only a search of all Documents couldn't read stay in the green's count, and the
- * card and the Saved line name them in every state.
+ * card and the Saved line name them in every state. Its green is the ✓ every place shows, Home's
+ * row and both Check buttons alike: only with no sentence left to check and none a check couldn't
+ * settle (#3986). `differs` counts a workbook's formulas whose saved result differs, which need a
+ * look as its claims do (#3278).
  */
-export function noteStateOf(health: NoteHealth, unread = 0, narrowUnread = 0): NoteState | null {
+export function noteStateOf(
+  health: NoteHealth,
+  unread = 0,
+  narrowUnread = 0,
+  differs = 0,
+): NoteState | null {
   const unreadMatters = narrowUnread > 0;
   if (health.checkable === 0) return null;
-  const look = health.lookClaims.length;
+  const look = health.lookClaims.length + differs;
   const rows = checkRows(health);
   const rowCount = (name: CheckRow) => rows.find((each) => each.row === name)?.places.length ?? 0;
   const base = {
@@ -116,11 +125,14 @@ export function noteStateOf(health: NoteHealth, unread = 0, narrowUnread = 0): N
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
   };
+  const waiting: NoteStateMark = health.recheck.length > 0 ? "recheck" : "notChecked";
   // Never the green while a sentence is Supported, not yet cited: the state names them (#3019).
   const rested = (state: NoteState): NoteState =>
     state.notYetCited > 0
       ? { ...state, kind: "not-yet-cited", tone: "neutral", mark: "notYetCited" }
-      : state;
+      : state.cantCheck + state.notRecalculated + state.notChecked > 0
+        ? { ...state, tone: "neutral", mark: waiting }
+        : state;
   if (health.contradicted.length > 0) {
     return {
       ...base,
@@ -143,8 +155,7 @@ export function noteStateOf(health: NoteHealth, unread = 0, narrowUnread = 0): N
     };
   }
   if (health.checking.length > 0) {
-    const mark: NoteStateMark = health.recheck.length > 0 ? "recheck" : "notChecked";
-    return { ...base, kind: "not-checked", look: 0, tone: "neutral", mark };
+    return { ...base, kind: "not-checked", look: 0, tone: "neutral", mark: waiting };
   }
   if (health.toCheck.length > 0) {
     // A claim a check covered holds; what a check could not settle, or a change made need one,
@@ -191,8 +202,7 @@ export function noteStateOf(health: NoteHealth, unread = 0, narrowUnread = 0): N
         notRecalculated: health.notRecalculated.length,
       };
     }
-    const mark: NoteStateMark = health.recheck.length > 0 ? "recheck" : "notChecked";
-    return { ...base, kind: "not-checked", look: 0, tone: "neutral", mark };
+    return { ...base, kind: "not-checked", look: 0, tone: "neutral", mark: waiting };
   }
   if (unreadMatters) {
     return {
@@ -245,6 +255,21 @@ export function unreadForCard(
 
 export type NoteReading = ReturnType<typeof readNoteState>;
 
+/**
+ * The sentences a Note says are not checked yet, the one count Home's row and both Check buttons
+ * say (#3986): the card's not-checked row; in a Note not checked whose every sentence left is one
+ * a check couldn't settle, those; none while it says the figures not recalculated instead.
+ */
+export function notCheckedOf(state: NoteState): number {
+  if (state.kind !== "not-checked") return state.notChecked;
+  if (state.notRecalculated > 0) return 0;
+  return state.notChecked > 0 ? state.notChecked : state.toCheck;
+}
+
+/** A workbook's formulas whose saved result differs, which `noteStateOf` counts as needing a look. */
+export const differsOf = (verification: Verification | null): number =>
+  verification?.workbook?.differs.length ?? 0;
+
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
 /** The state's words, part by part: "Checked 14:25", "3 files couldn't be read" (#740, D261). */
@@ -273,9 +298,9 @@ export function noteStateParts(
               : "health.state.notRecalculated",
             { count: count(state.notRecalculated) },
           )
-        : state.toCheck > 0
-          ? t(state.toCheck === 1 ? "health.toCheck.one" : "health.toCheck", {
-              count: count(state.toCheck),
+        : notCheckedOf(state) > 0
+          ? t(notCheckedOf(state) === 1 ? "health.toCheck.one" : "health.toCheck", {
+              count: count(notCheckedOf(state)),
             })
           : t("health.state.notChecked"),
       ...citable,
@@ -394,6 +419,15 @@ const yieldRendererTurn = (): Promise<void> => new Promise((resolve) => setTimeo
 
 const YIELD_BYTES = 100_000;
 
+/**
+ * A Note's stored content as its state is read from it (`MindContentSnapshot`), and what each
+ * result would be judged with now, by its id, as the core works it out (`JudgedWithNow`, #3986).
+ * Without it, each result reads as stored.
+ */
+export type NoteSnapshot = Pick<MindContentSnapshot, "state" | "cellFigures" | "footing"> & {
+  judged?: Readonly<Record<string, JudgedWith>>;
+};
+
 interface ParsedNote {
   doc: Y.Doc;
   root: ReturnType<typeof yXmlFragmentToProseMirrorRootNode>;
@@ -406,6 +440,7 @@ interface ParsedNote {
   footing: ReadonlyMap<string, Omit<FigureFootingNow, "id">>;
   figurePlaces: ReturnType<typeof figurePlacesOf>;
   verification: Verification | null;
+  judgedNow: ReadonlyMap<string, JudgedWith> | null;
 }
 
 function parseNote(
@@ -413,6 +448,7 @@ function parseNote(
   root: ReturnType<typeof yXmlFragmentToProseMirrorRootNode>,
   cellFigures: readonly CellFigurePlace[],
   footing: readonly FigureFootingNow[],
+  judged: NoteSnapshot["judged"],
 ): ParsedNote {
   const origins = allOrigins(doc);
   const filedAnswers = new Set<string>();
@@ -436,6 +472,7 @@ function parseNote(
     footing: new Map(footing.map(({ id, ...live }) => [id, live])),
     figurePlaces: figurePlacesOf(cellFigures),
     verification: verificationOf(doc),
+    judgedNow: judged ? new Map(Object.entries(judged)) : null,
   };
 }
 
@@ -463,6 +500,7 @@ function evaluateParsedNote(
     scope: parsed.scope,
     figurePlaces: parsed.figurePlaces,
     keptInside,
+    judgedNow: parsed.judgedNow,
   });
   const health = noteHealth(parsed.root, {
     claims,
@@ -484,7 +522,7 @@ function evaluateParsedNote(
   const narrowUnread = checkUnreadOf(parsed.doc, narrowRequestsOf(claims)).length;
   return {
     health,
-    state: noteStateOf(health, unread, narrowUnread),
+    state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
     filedAnswers: parsed.filedAnswers,
   };
 }
@@ -499,6 +537,7 @@ export function readNoteState({
   doc,
   cellFigures,
   footing,
+  judged,
   documents,
   keptCitationTexts,
   folderId,
@@ -509,6 +548,7 @@ export function readNoteState({
   cellFigures: readonly CellFigurePlace[];
   /** Each total's footing as the core reads it (`MindContentSnapshot`). */
   footing: readonly FigureFootingNow[];
+  judged?: NoteSnapshot["judged"];
   documents: readonly LiveDocument[] | null;
   keptCitationTexts: readonly KeptCitationText[];
   folderId: string | null;
@@ -517,7 +557,7 @@ export function readNoteState({
 }): { health: NoteHealth; state: NoteState | null; filedAnswers: ReadonlySet<string> } {
   schema ??= getSchema(noteExtensions());
   const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
-  return evaluateParsedNote(parseNote(doc, root, cellFigures, footing), {
+  return evaluateParsedNote(parseNote(doc, root, cellFigures, footing, judged), {
     documents,
     keptCitationTexts,
     folderId,
@@ -558,7 +598,7 @@ export interface DecodedHomeSnapshot {
  * responsive (#3822). Call `dispose()` when the snapshot is replaced or no longer needed.
  */
 export async function decodeHomeSnapshot(
-  snapshot: Pick<MindContentSnapshot, "state" | "cellFigures" | "footing">,
+  snapshot: NoteSnapshot,
   yieldTurn: () => Promise<void> = yieldRendererTurn,
 ): Promise<DecodedHomeSnapshot> {
   const heavy = snapshot.state.byteLength >= YIELD_BYTES;
@@ -570,7 +610,7 @@ export async function decodeHomeSnapshot(
     schema ??= getSchema(noteExtensions());
     const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
     if (heavy) await yieldTurn();
-    const parsed = parseNote(doc, root, snapshot.cellFigures, snapshot.footing);
+    const parsed = parseNote(doc, root, snapshot.cellFigures, snapshot.footing, snapshot.judged);
     if (heavy) await yieldTurn();
     const hasTables = snapshot.cellFigures.length > 0 || snapshot.footing.length > 0;
     const readSync = ({
@@ -600,6 +640,7 @@ export async function decodeHomeSnapshot(
         scope: parsed.scope,
         figurePlaces: parsed.figurePlaces,
         keptInside,
+        judgedNow: parsed.judgedNow,
       });
       if (heavy) await turn();
       const health = noteHealth(parsed.root, {
@@ -624,7 +665,7 @@ export async function decodeHomeSnapshot(
       const narrowUnread = checkUnreadOf(parsed.doc, narrowRequestsOf(claims)).length;
       return {
         health,
-        state: noteStateOf(health, unread, narrowUnread),
+        state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
         filedAnswers: parsed.filedAnswers,
       };
     };
@@ -653,7 +694,7 @@ export async function decodeHomeSnapshot(
  * Note is outside, what a Document inside it backs counts for nothing (#2378).
  */
 export function homeReading(
-  snapshot: Pick<MindContentSnapshot, "state" | "cellFigures" | "footing">,
+  snapshot: NoteSnapshot,
   { documents, keptCitationTexts, library, folderId }: HomeReadingContext,
 ): NoteReading {
   const doc = new Y.Doc();
@@ -663,6 +704,7 @@ export function homeReading(
       doc,
       cellFigures: snapshot.cellFigures,
       footing: snapshot.footing,
+      judged: snapshot.judged,
       documents,
       keptCitationTexts,
       folderId,

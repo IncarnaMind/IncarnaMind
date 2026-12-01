@@ -11,6 +11,7 @@ import {
   type AgentActivity,
   type AgentPairing,
   type AskAgentInput,
+  type AskedCheckEnd,
   type AssistantPlace,
   type ChatReadiness,
   DEFAULT_ASSISTANT,
@@ -37,13 +38,21 @@ const bridge = {
   calls: [] as ((activity: AgentActivity) => void)[],
   /** What the core tells the windows when a check run in the background ends (#3606). */
   ends: [] as ((end: OwnAiCheckEnd) => void)[],
+  /** What the core tells the windows when a check asked in the agent's own chat ends (#3961). */
+  askedEnds: [] as ((end: AskedCheckEnd) => void)[],
   /** What the core tells the windows as that check's marks land (#3946). */
   counts: [] as ((progress: OwnAiCheckProgress) => void)[],
+  /** What the core tells the windows when the agents change. */
+  changed: [] as (() => void)[],
   on: (event: string, listener: (activity: AgentActivity) => void) => {
     if (event === "agents.activity") bridge.calls.push(listener);
+    if (event === "agents.changed") bridge.changed.push(listener as unknown as () => void);
     // Each event's listeners are kept by the type the core hands them.
     if (event === "agents.ownCheck") {
       bridge.ends.push(listener as unknown as (end: OwnAiCheckEnd) => void);
+    }
+    if (event === "agents.askedCheckEnded") {
+      bridge.askedEnds.push(listener as unknown as (end: AskedCheckEnd) => void);
     }
     if (event === "agents.ownCheckProgress") {
       bridge.counts.push(listener as unknown as (progress: OwnAiCheckProgress) => void);
@@ -136,7 +145,8 @@ const { useAppStore } = await import("../../src/renderer/src/store");
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { useAnswers } = await import("../../src/renderer/src/answers");
 const { askInAssistant } = await import("../../src/renderer/src/conversations");
-const { askAgent, askedAbout, askToCheck } = await import("../../src/renderer/src/askYourAi");
+const { askAgent, askedAbout, askToCheck, useAgentsToAsk, useOwnAiRunsHere, useReadAgentsToAsk } =
+  await import("../../src/renderer/src/askYourAi");
 const { composerKey } = await import("../../src/renderer/src/composer");
 const { useFoldForOwnAi, useOwnAiPillAt } = await import("../../src/renderer/src/ownAiPanel");
 const { useQuietAssistant } = await import("../../src/renderer/src/quietAssistant");
@@ -389,6 +399,46 @@ describe("the assistant and its pill", () => {
   test("set up a model, and the fold made for their AI goes", async () => {
     user(MODEL, agents, "en", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" });
     expect(await windowShown()).toEqual({ folded: false, rail: false, quiet: false, pill: null });
+  });
+});
+
+describe("the agents read again as they were (#3943)", () => {
+  // protects=a Note's every mark and line is drawn once as it opens, not again each time the agents are read with nothing changed; fails_when=a read that finds the same agents hands out a new list
+  test("keep the list the Note's marks and lines hold, and a change still reaches them", async () => {
+    user(NO_MODEL, [pairing("Claude Code", "claude-code")]);
+    bridge.runsHere = ["claude-code"];
+    bridge.changed = [];
+    const lists: (readonly AgentPairing[])[] = [];
+    const runs: (readonly string[])[] = [];
+    const Probe = () => {
+      useReadAgentsToAsk(MIND);
+      lists.push(useAgentsToAsk(MIND));
+      runs.push(useOwnAiRunsHere());
+      return null;
+    };
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    unmount = async () => {
+      await act(() => root.unmount());
+      container.remove();
+    };
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => undefined);
+    const drawn = lists.length;
+    const [list, ran] = [lists.at(-1), runs.at(-1)];
+    expect(list?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+    for (const read of bridge.changed) read();
+    await act(async () => undefined);
+    expect(lists.length, "nothing drew again").toBe(drawn);
+    expect(lists.at(-1)).toBe(list);
+    expect(runs.at(-1)).toBe(ran);
+
+    bridge.agents = [...bridge.agents, pairing("VS Code", "vscode")];
+    for (const read of bridge.changed) read();
+    await act(async () => undefined);
+    expect(lists.at(-1)?.map((each) => each.name)).toEqual(["Claude Code", "VS Code"]);
   });
 });
 
@@ -730,7 +780,12 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     await called(codex, "search", { documentIds: ["harbour-report"] });
     expect(part("checks-asked")?.dataset.state).toBe("working");
 
+    // A partial report batch keeps the line working until the core ends the ask (#3961).
     await called(codex, "report_check", { mindId: MIND });
+    expect(part("checks-asked")?.dataset.state).toBe("working");
+    await act(async () => {
+      for (const listener of bridge.askedEnds) listener({ pairingId: codex.id, mindId: MIND });
+    });
     expect(part("checks-asked")).toBeNull();
     expect(container.textContent).toBe("");
   });
@@ -745,6 +800,9 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     await called(claude, "report_check", { mindId: MIND, outcome: "refused" });
     expect(part("checks-asked")?.textContent).toBe("Checking this note in Claude Code.");
     await called(claude, "report_check", { mindId: MIND });
+    await act(async () => {
+      for (const listener of bridge.askedEnds) listener({ pairingId: claude.id, mindId: MIND });
+    });
     expect(part("checks-asked")).toBeNull();
   });
 
@@ -949,6 +1007,41 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       });
       expect(part("checks-asked")?.textContent).toBe(limit);
       expect(part("checks-asked-sign-in")).toBeNull();
+    },
+  );
+
+  // protects=a check run in the background that stopped after some of its marks landed says why it stopped and that those marks stay, in English and Chinese, with Check again (#3955); fails_when=the User reads only that it stopped and thinks the marks they see are lost or wrong
+  test.each([
+    [
+      "en",
+      "Claude Code wrote more than IncarnaMind keeps for one check, so the check stopped. Try again. The sentences it checked keep their marks.",
+      "Check again",
+    ],
+    [
+      "zh-CN",
+      "Claude Code 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。已核对的句子保留标记。",
+      "再次核对",
+    ],
+  ] as const)(
+    "a check that stopped part way says its marks stay (%s)",
+    async (language, words, again) => {
+      user(NO_MODEL, [claude], language);
+      bridge.background = { kind: "started", pairing: claude };
+      expect(await askToCheck(MIND)).toBe(true);
+      const { part } = await askedLine();
+      await act(async () => {
+        for (const listener of bridge.ends)
+          listener({
+            mindId: MIND,
+            pairingId: claude.id,
+            outcome: "failed",
+            problem: "too-much",
+            marked: true,
+          });
+      });
+      expect(part("checks-asked")?.textContent).toBe(words);
+      expect(part("checks-asked")?.dataset.state).toBe("failed");
+      expect(part("checks-asked-line-ask")?.textContent).toBe(again);
     },
   );
 

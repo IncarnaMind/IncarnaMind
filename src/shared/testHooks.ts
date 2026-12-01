@@ -70,6 +70,13 @@ export interface TestHooks {
    * computer: it finds only the common styles until this is set back to false.
    */
   holdStyleCatalogue(hold: boolean): void;
+  /**
+   * Draws the card of the question a conversation waits on a second time, alone in a box of this
+   * size at the window's top left, as a host other than the Note might (#3988); the box stays,
+   * scrolled as it was, for the next question; null takes it away. The id of the question drawn;
+   * null where none waits.
+   */
+  askCardAlone(size: { width: number; height: number } | null): string | null;
   /** How many animations are running, leaving copies of closed menus included: settled at 0. */
   motionRunning(): number;
   /** Plays every animation at this speed (0.25: four times slower), so a test can act during one. */

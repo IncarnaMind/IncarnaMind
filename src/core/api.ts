@@ -475,8 +475,23 @@ export interface CreateMindInput {
  *   its own provenance rather than inheriting from neighboring prose (#3839). An older editor's
  *   `code` mark excluded `GENERATED_MARK`, so it opens these Notes read-only. Older content is
  *   version 63 content as it is.
+ * - 65: a table's row or cell may carry `PROPOSAL_ATTRIBUTE`, an outside agent's row or column
+ *   added or taken out (#3958). One change's rows and cells lie apart, a column's one in each row,
+ *   and are not out of date for that. An older editor's table nodes don't keep it, so the row
+ *   would read as the User's own and could never be decided; it opens these Notes read-only.
+ *   A change's recorded text counts calculated figures (`recordedTarget`), which an older editor
+ *   would read as every change out of date. Older content is version 64 content as it is: a
+ *   change recorded before reads as it did (`holdsTarget`).
+ * - 66: a `claimCheck` mark's `judgedWith` may be a record of what its sentence was judged with,
+ *   by kind (`{ framing }`, #3986), where it was only a file's fingerprint: a Note's sentence
+ *   records the headings, lead-in lines and table labels that framed it, and its mark stops
+ *   showing its verdict once they read otherwise. An older version reads the record as none and
+ *   writes the check again without it, after which a heading changed since leaves the mark
+ *   standing, so it opens these Notes read-only. Older content is version 65 content as it is: a
+ *   mark with no record stands until its next check, and a file's fingerprint alone is still kept
+ *   as the plain string.
  */
-export const CONTENT_SCHEMA_VERSION = 64;
+export const CONTENT_SCHEMA_VERSION = 66;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
@@ -783,6 +798,12 @@ export interface ProposalRef {
 /** The `proposal` attribute of a Block or an inline node: it adds it, or removes it. */
 export interface ProposalAttribute extends ProposalRef {
   kind: "insert" | "delete";
+  /**
+   * The Proposals of a top-level Block's change that was made from them, such as a chart drawn
+   * again from its table's change (#3958). Accepting or rejecting it decides them too; rejecting
+   * one of them rejects it, and accepting the last of them that waits accepts it.
+   */
+  follows?: string[];
 }
 
 /**
@@ -6143,6 +6164,8 @@ export interface UnreadFile {
   pages: number[];
   /** For "pages" with unread PDF form fields, whose marker needs explaining to the model (#1818). */
   forms?: true;
+  /** For "pages": true when the PDF still holds searchable Passages from other pages (#3995). */
+  partial?: true;
   /** For "parts": what wasn't read; absent for every other reason. */
   parts?: UnreadParts;
 }
@@ -8008,6 +8031,8 @@ export type ClaimCheckFailure =
   | "sign-word"
   | "sign-unclear"
   | "readings-unsettled"
+  /** IncarnaMind could not keep the evidence for this sentence (#3961). */
+  | "evidence-unkept"
   /** A figure's equal number that the quoted table gives in another row's or column's cell. */
   | "other-cell"
   | "library-unsettled"
@@ -8021,7 +8046,9 @@ export type ClaimCheckFailure =
    */
   | "analysis-unnamed"
   | "working-not-sent"
-  | "assistant-conclusion";
+  | "assistant-conclusion"
+  /** Longer than one bounded agent check result can hold whole, so never judged from a part (#3941). */
+  | "too-long";
 
 /** What a check in an Answer's scope found the Documents don't state of a sentence (#2809). */
 export interface UnstatedParts {
@@ -8519,13 +8546,14 @@ export interface FigureSchedule {
 /**
  * What each result of a Note that keeps what it was judged with (`ClaimCheckBasis.judgedWith`)
  * would be judged with now, by the result's id, read at the Note's fingerprint `basis`
- * (`fingerprintOfMind`). The core works it out from the Note, a deck's slides and a table's
- * headings, and the window reads each result with it, as the core does (#3455).
+ * (`fingerprintOfMind`), of each kind the result recorded. The core works it out from the Note, a
+ * deck's slides and a table's headings, and the window reads each result with it, as the core
+ * does (#3455).
  */
 export interface JudgedWithNow {
   mindId: string;
   basis: string;
-  lines: Record<string, string>;
+  lines: Record<string, JudgedWith>;
 }
 
 export interface FigureScheduleChange extends Omit<FigureSchedule, "rows"> {
@@ -8685,12 +8713,28 @@ export interface ClaimCheckBasis {
   /** Checked by an outside agent (`check_mind`) under its scoped grant (#2525). */
   outside?: true;
   /**
-   * A fingerprint of what the result stands on, its claim and what frames its line: a deck's slide,
-   * else the headings it is under (#3412): read against the line as it is now, a reading that knows
-   * it says whether the result still stands there. Absent on a check that kept none.
+   * What the result was judged with beyond the sentence's own words, by kind (`JudgedWith`): read
+   * against the line as it is now, a reading that knows it says whether the result still stands
+   * there. Absent on a check that kept none, as on one made before #3986, which stands until its
+   * next check records it.
    */
-  judgedWith?: string;
+  judgedWith?: JudgedWith;
 }
+
+/**
+ * Each kind of what a result was judged with (`ClaimCheckBasis.judgedWith`), as a fingerprint.
+ * "file": a file's line, its claim and what frames it there, a deck's slide or the headings it is
+ * under (#3412). "framing": a Note's sentence, what frames it in the Note (#3986): the headings it
+ * is under, the lines that lead into it, a table's caption, header row and its row and column.
+ * "rows": a workbook's figure, its own row as given and the rows of its sheets without figures
+ * that apply to it, as the agent that checked it said (`workbookReadBy`, #3986). A result that has
+ * it keeps "file" too, which a reading that knows "rows" leaves aside, and a build before it reads
+ * as before: every unit, note or heading row of the workbook.
+ */
+export type JudgedWithKind = "file" | "framing" | "rows";
+
+/** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
+export type JudgedWith = Partial<Record<JudgedWithKind, string>>;
 
 /** Pages read of a whole-read pick's total pages; a page without text cannot be read. */
 export interface WholeRead {
@@ -9842,6 +9886,12 @@ export interface MindContentSnapshot {
   cellFigures: CellFigurePlace[];
   /** Each total's footing against its table as the Note is now, which its verdict reads (#2998). */
   footing: FigureFootingNow[];
+  /**
+   * Its results that read otherwise now than what they were judged with, with what each would be
+   * judged with now, by id, as `judgedWithNow` gives them (#3986): a result left out reads as
+   * stored. Null while it is worked out, which `"mind.reframed"` tells of.
+   */
+  judged?: Readonly<Record<string, JudgedWith>> | null;
 }
 
 /** A total's footing as the Note's marks and numbers are now; `waiting` while a cell it counts is still being checked. */
@@ -13564,6 +13614,16 @@ export type OwnAiCheckProblem =
   | "unreadable"
   /** Its service ended the request with an error it didn't name: a sign-in or a plan's limit, say. */
   | "service"
+  /** A check report was refused twice for the same reason and stopped (#3961). */
+  | "refused"
+  /** Evidence for one or more sentences couldn't be kept while the other marks stood (#3961). */
+  | "evidence-unkept"
+  /** Some marks landed, and a repeated refusal left other sentences not checked (#3961). */
+  | "partly-checked"
+  /** The note or task changed before results landed (#3961). */
+  | "changed"
+  /** It printed more of one request than IncarnaMind keeps, and was stopped (#3955). */
+  | "too-much"
   | "failed";
 
 /**
@@ -13595,6 +13655,27 @@ export interface OwnAiCheckEnd {
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";
   problem: OwnAiCheckProblem | null;
+  /** Sentences whose evidence couldn't be kept while the other marks landed (#3961). */
+  unkept?: number;
+  /** It failed after some of its marks landed, which stay, with sentences still to check (#3955). */
+  marked?: true;
+}
+
+/**
+ * How long a check asked of the User's own AI in its own chat stands before timing out (#3622, #3961).
+ */
+export const ASKED_CHECK_MS = 30 * 60_000;
+
+/** A check the User asked of their AI in its own chat ended (#3961). */
+export interface AskedCheckEnd {
+  mindId: string;
+  pairingId: string;
+  /** Set when the check ended without landing every sentence. */
+  reason?: "refused" | "timeout";
+  /** What caused the repeated refusal when `reason === "refused"`. */
+  cause?: "changed" | "beyond-reach" | "failed";
+  /** Sentences whose evidence couldn't be kept while the other marks landed. */
+  unkept?: number;
 }
 
 /** How far a check on the User's own AI has come: `done` of the `total` sentences it judges (#3946). */
@@ -13637,6 +13718,10 @@ export interface ReplyCheckEnd {
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";
   problem: OwnAiCheckProblem | null;
+  /** Sentences whose evidence couldn't be kept while the other marks landed (#3961). */
+  unkept?: number;
+  /** As a Note's check's (`OwnAiCheckEnd`). */
+  marked?: true;
 }
 
 /**
@@ -13685,7 +13770,7 @@ export interface NoteRequestInput {
  * the connection may only read and the request would change something.
  */
 export type NoteTurnProblem =
-  | Exclude<OwnAiCheckProblem, "reading">
+  | Exclude<OwnAiCheckProblem, "reading" | "partly-checked" | "changed" | "evidence-unkept">
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"
@@ -13702,7 +13787,9 @@ export type NoteTurnProblem =
   /** The agent never finished loading IncarnaMind's Tools before the turn started (#3966). */
   | "tools-unavailable"
   /** A path IncarnaMind hands the agent holds characters it can't take (#3966). */
-  | "unusable-path";
+  | "unusable-path"
+  /** What it read was more than its model holds at once (#3970). */
+  | "too-long";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",
@@ -14159,6 +14246,7 @@ export type AgentToolName = (typeof AGENT_TOOLS)[number];
  * - "no-folders": it has no Folders to read yet;
  * - "outside-scope": what it asked for is outside its Folders;
  * - "not-found": no such Passage, Document, Mind or Citation;
+ * - "not-read": the Documents it asked for aren't read yet, failed or have no text (#3970);
  * - "chat-not-ready": `ask` needs a chat model that is set up and allowed;
  * - "read-only": it may read but not propose changes (`AgentPairing.propose`);
  * - "changed": the Note changed since the agent read it, so its paragraphs' names may not hold, or
@@ -14176,6 +14264,7 @@ export type AgentProblem =
   | "no-folders"
   | "outside-scope"
   | "not-found"
+  | "not-read"
   | "chat-not-ready"
   | "read-only"
   | "changed"
@@ -14183,6 +14272,7 @@ export type AgentProblem =
   | "too-many"
   | "invalid"
   | "no-python"
+  | "repeated"
   | "failed";
 
 /** One call an outside agent made, as its activity list shows it. */
@@ -17050,6 +17140,8 @@ export interface CoreEvents {
   "deck.proposals": { documentId: string; proposals: DeckProposal[] };
   /** A Mind's Checkpoints changed: one was saved, kept for good, or thinned out. Read `listCheckpoints` again. */
   "checkpoints.changed": { mindId: string };
+  /** A Note's results whose frame changed are worked out (`MindContentSnapshot.judged`): read it again. */
+  "mind.reframed": { mindId: string };
   /**
    * A Document was added or restored, or its processing status (or embedding
    * progress) changed, or its creation date, title or reference record was read
@@ -17265,6 +17357,8 @@ export interface CoreEvents {
   /** A check on the User's own AI ended (see `checkWithOwnAi`). */
   "agents.ownCheck": OwnAiCheckEnd;
   "agents.ownCheckProgress": OwnAiCheckProgress;
+  /** A check the User asked of their AI in its own chat ended (#3961). */
+  "agents.askedCheckEnded": AskedCheckEnd;
   /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */
   "agents.replyCheck": ReplyCheckEnd;
   /** A request at a Note's foot is working, or ended (see `askInNote`). */

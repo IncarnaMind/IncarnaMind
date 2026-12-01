@@ -83,7 +83,8 @@ export interface Paths {
   /**
    * Folders of IncarnaMind's own outside the data folder: the one where the User's own AI works
    * on a Note's conversations (#3959). A Linked folder that holds one skips it, as it skips the
-   * data folder, and none can be linked inside one. Not given: none.
+   * data folder, and none can be linked inside one. Not given: none. Read again at each scan and
+   * link, so one found only after the start counts from then.
    */
   ownFolders?: readonly string[];
   /**
@@ -1275,6 +1276,12 @@ export interface CalendarServiceConfig {
 
 export interface CoreAdapters {
   paths: Paths;
+  /**
+   * This build's identity, which changes whenever its code may: what the core works out of a Note
+   * and keeps (what frames its results, for Home's row, #3986) stands only for the build that
+   * worked it out, since another may read the Note otherwise.
+   */
+  build: string;
   /** The OS's preferred languages, most preferred first, as BCP 47 tags such as "zh-Hans-CN". */
   systemLanguages(): readonly string[];
   /**
@@ -1805,6 +1812,13 @@ export type OwnAiFailure =
   | "update"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
+  /** The agent printed more of one request than IncarnaMind keeps (#3955), and was stopped. */
+  | "too-much"
+  /**
+   * The agent's own error said the request was more than its model holds at once, which sending
+   * it again doesn't change (#3970).
+   */
+  | "too-long"
   /** Before anything was sent, a Note's conversation's folder couldn't be made (#3959). */
   | "folder"
   /**
@@ -1890,6 +1904,11 @@ export type OwnAiEnd =
       backgroundNoReply?: true;
       /** OpenCode stopped answering while waiting quietly after background work (#3976). */
       stoppedAnswering?: true;
+      /**
+       * What ended the run early, after `reply`'s words (#3955): a turn of its own that failed after
+       * them, or a limit while work in the background still ran. The words aren't its answer.
+       */
+      endedBy?: OwnAiFailure;
     }
   | { kind: "failed"; reason: OwnAiFailure };
 

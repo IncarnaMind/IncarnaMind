@@ -1,0 +1,801 @@
+[
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "task": "<task1>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Spring tides come twice in every month."
+        },
+        {
+          "n": 2,
+          "text": "The harbour wall is 12 metres high."
+        },
+        {
+          "n": 3,
+          "text": "These notes were drawn from the files in the Coast folder."
+        }
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "marked": 2,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": null
+    }
+  },
+  {
+    "after": "the first check",
+    "marks": [
+      {
+        "block": "<id3>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Spring tides come twice in every month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id4>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides happen twice a month"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "oHY9fN_0NvjtU3jdnxhM5W"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides happen twice a month",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id4>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id6>",
+        "from": 0,
+        "to": 35,
+        "check": {
+          "action": "check-against-documents",
+          "state": "unsupported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The harbour wall is 12 metres high.",
+          "evidence": null,
+          "says": null,
+          "unsupported": {
+            "word": "not-found",
+            "reason": null,
+            "covered": null,
+            "uncovered": null
+          },
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "oHY9fN_0NvjtU3jdnxhM5W"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 35
+              },
+              "kind": "fact",
+              "verdict": "unsupported",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": {
+                "word": "not-found",
+                "reason": null,
+                "covered": null,
+                "uncovered": null
+              },
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 2,
+      "stop": null,
+      "skipped": [
+        "3r0rt2"
+      ],
+      "unexamined": []
+    },
+    "ended": [
+      {
+        "pairingId": "<id7>",
+        "mindId": "<id1>"
+      }
+    ]
+  },
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "task": "<task2>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Spring tides come twice in every month."
+        },
+        {
+          "n": 2,
+          "text": "The harbour wall is 12 metres high."
+        }
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "marked": 2,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": null
+    }
+  },
+  {
+    "after": "a report of every line again, with a sentence written meanwhile",
+    "marks": [
+      {
+        "block": "<id3>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Spring tides come twice in every month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id8>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides happen twice a month"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "oHY9fN_0NvjtU3jdnxhM5W"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides happen twice a month",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id8>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id6>",
+        "from": 0,
+        "to": 35,
+        "check": {
+          "action": "check-against-documents",
+          "state": "unsupported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The harbour wall is 12 metres high.",
+          "evidence": null,
+          "says": null,
+          "unsupported": {
+            "word": "not-found",
+            "reason": null,
+            "covered": null,
+            "uncovered": null
+          },
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "oHY9fN_0NvjtU3jdnxhM5W"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 35
+              },
+              "kind": "fact",
+              "verdict": "unsupported",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": {
+                "word": "not-found",
+                "reason": null,
+                "covered": null,
+                "uncovered": null
+              },
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 2,
+      "stop": null,
+      "skipped": [
+        "3r0rt2"
+      ],
+      "unexamined": []
+    },
+    "ended": [
+      {
+        "pairingId": "<id7>",
+        "mindId": "<id1>"
+      }
+    ]
+  },
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "task": "<task3>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 3,
+          "text": "Neap tides rise 1 metre at the harbour."
+        }
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "marked": 1,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": null
+    }
+  },
+  {
+    "after": "the sentence written meanwhile",
+    "marks": [
+      {
+        "block": "<id3>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Spring tides come twice in every month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id8>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides happen twice a month"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "oHY9fN_0NvjtU3jdnxhM5W"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides happen twice a month",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id8>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id6>",
+        "from": 0,
+        "to": 35,
+        "check": {
+          "action": "check-against-documents",
+          "state": "unsupported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The harbour wall is 12 metres high.",
+          "evidence": null,
+          "says": null,
+          "unsupported": {
+            "word": "not-found",
+            "reason": null,
+            "covered": null,
+            "uncovered": null
+          },
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "oHY9fN_0NvjtU3jdnxhM5W"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 35
+              },
+              "kind": "fact",
+              "verdict": "unsupported",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": {
+                "word": "not-found",
+                "reason": null,
+                "covered": null,
+                "uncovered": null
+              },
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id9>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Neap tides rise 1 metre at the harbour.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id10>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides rise 3 metres at the harbour and neap tides 1 metre."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "judgedWith": {
+            "framing": "oHY9fN_0NvjtU3jdnxhM5W"
+          },
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides rise 3 metres at the harbour and neap tides 1 metre.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id10>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 3,
+      "stop": null,
+      "skipped": [
+        "3r0rt2"
+      ],
+      "unexamined": []
+    },
+    "ended": [
+      {
+        "pairingId": "<id7>",
+        "mindId": "<id1>"
+      },
+      {
+        "pairingId": "<id7>",
+        "mindId": "<id1>"
+      }
+    ]
+  },
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Harbour notes",
+      "task": "<task4>",
+      "sentences": [],
+      "how": "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
+      "checked": {
+        "models": [
+          "Claude Code (Not recorded), 3 sentence checks"
+        ],
+        "supported": 0,
+        "needLook": 1,
+        "notChecked": 0,
+        "canBeCited": 2,
+        "ownViews": 0,
+        "claims": [
+          {
+            "sentence": "The harbour wall is 12 metres high.",
+            "group": "needLook",
+            "result": "not-found",
+            "reason": null,
+            "says": null,
+            "document": null,
+            "location": null,
+            "quote": null,
+            "cite": null
+          },
+          {
+            "sentence": "Spring tides come twice in every month.",
+            "group": "canBeCited",
+            "result": "supported",
+            "reason": null,
+            "says": null,
+            "document": "Tides",
+            "location": "§ Tides",
+            "quote": "Spring tides happen twice a month",
+            "cite": "<cite2>"
+          },
+          {
+            "sentence": "Neap tides rise 1 metre at the harbour.",
+            "group": "canBeCited",
+            "result": "supported",
+            "reason": null,
+            "says": null,
+            "document": "Tides",
+            "location": "§ Tides",
+            "quote": "Spring tides rise 3 metres at the harbour and neap tides 1 metre.",
+            "cite": "<cite3>"
+          }
+        ]
+      }
+    }
+  }
+]

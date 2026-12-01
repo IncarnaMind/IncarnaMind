@@ -113,9 +113,11 @@ export function useMindNoteStates(
         reader.refresh(ids);
       }, SAVED_MS);
     });
+    const stopReframed = core.on("mind.reframed", ({ mindId }) => reader.refresh([mindId]));
     return () => {
       clearTimeout(pause);
       stop();
+      stopReframed();
       reader.dispose();
       readerRef.current = null;
     };

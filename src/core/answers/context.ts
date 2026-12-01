@@ -108,17 +108,34 @@ function isWideChar(code: number): boolean {
 }
 
 /**
+ * How many of `text`'s characters `estimateTokens` counts as wide, and how many not; and how many
+ * are ASCII, of those not wide.
+ */
+export function tokenParts(text: string): { wide: number; other: number; ascii: number } {
+  let wide = 0;
+  let other = 0;
+  let ascii = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (isWideChar(code)) wide++;
+    else other++;
+    if (code < 128) ascii++;
+  }
+  return { wide, other, ascii };
+}
+
+/** `estimateTokens` of a text with these counts of wide and other characters. */
+export function tokensOfParts(wide: number, other: number): number {
+  return wide + Math.ceil(other / 4);
+}
+
+/**
  * An approximate token count, without a tokenizer: one per CJK character and
  * one per four other characters, close enough across providers for a budget.
  */
 export function estimateTokens(text: string): number {
-  let wide = 0;
-  let other = 0;
-  for (const char of text) {
-    if (isWideChar(char.codePointAt(0) ?? 0)) wide++;
-    else other++;
-  }
-  return wide + Math.ceil(other / 4);
+  const { wide, other } = tokenParts(text);
+  return tokensOfParts(wide, other);
 }
 
 /** The start of `text` that is about `tokens` estimated tokens long. */

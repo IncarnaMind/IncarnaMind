@@ -52,10 +52,20 @@ const SPRING = "Spring tides come twice in every month.";
 const NEAP = "Neap tides have the largest range of the month.";
 const PENGUINS = "Penguins nest on the cliffs above the harbour.";
 
-const inChinese = (sentences: number | undefined) =>
-  translate("en", "agents.check.explainInChinese", { sentences: String(sentences) });
-const inEnglish = (sentences: number | undefined) =>
-  translate("en", "agents.check.explainInEnglish", { sentences: String(sentences) });
+const inChinese = (sentences: number | undefined, text?: string) =>
+  [
+    translate("en", "agents.check.explainInChinese", { sentences: String(sentences) }),
+    ...(text !== undefined
+      ? [translate("en", "agents.check.sentenceHeld", { n: String(sentences), text })]
+      : []),
+  ].join("\n");
+const inEnglish = (sentences: number | undefined, text?: string) =>
+  [
+    translate("en", "agents.check.explainInEnglish", { sentences: String(sentences) }),
+    ...(text !== undefined
+      ? [translate("en", "agents.check.sentenceHeld", { n: String(sentences), text })]
+      : []),
+  ].join("\n");
 
 type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
 
@@ -175,7 +185,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       { n: 3, verdict: "not found", explanation: quote },
     ]);
     expect(first).toMatchObject({ marked: 3, unconfirmed: [], unreported: [] });
-    expect(first.next).toBe(inChinese(1));
+    expect(first.next).toBe(inChinese(1, SPRING_ZH));
     expect(await cards(core, mindId)).toEqual(
       new Map([
         [
@@ -211,7 +221,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       { n: 1, verdict: "supported", cites: [twice], explanation: english },
       { n: 2, verdict: "not found", explanation: "文档没有提到小潮。" },
     ]);
-    expect(first).toMatchObject({ marked: 2, next: inChinese(1) });
+    expect(first).toMatchObject({ marked: 2, next: inChinese(1, SPRING_ZH) });
     expect((await cards(core, mindId)).get(SPRING_ZH)).toEqual({
       state: "supported",
       explains: english,
@@ -241,7 +251,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       { n: nOf(given, NEAP_ZH), verdict: "not found", explanation: "文档没有提到小潮。" },
     ];
     expect(await report(agent, mindId, given.task, results)).toMatchObject({
-      next: inChinese(1),
+      next: inChinese(1, SPRING_ZH),
     });
 
     const later = structured<Task>(
@@ -250,7 +260,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     expect(later.sentences.map(({ text }) => text)).toEqual([SPRING_ZH, NEAP_ZH]);
     expect(await report(agent, mindId, later.task, results)).toMatchObject({
       marked: 2,
-      next: inChinese(1),
+      next: inChinese(1, SPRING_ZH),
     });
     expect(await report(agent, mindId, later.task, results)).toMatchObject({
       marked: 2,
@@ -274,7 +284,11 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     ]);
     expect(first).toMatchObject({
       marked: 2,
-      next: translate("zh-CN", "agents.check.explainInChinese", { sentences: "1、2" }),
+      next: [
+        translate("zh-CN", "agents.check.explainInChinese", { sentences: "1、2" }),
+        translate("zh-CN", "agents.check.sentenceHeld", { n: "1", text: SPRING_ZH }),
+        translate("zh-CN", "agents.check.sentenceHeld", { n: "2", text: NEAP_ZH }),
+      ].join("\n"),
     });
     const again = await report(agent, mindId, given.task, [
       { n: 1, verdict: "supported", cites: [twice], explanation: "文档写的是每月两次。" },
@@ -305,7 +319,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       { n: 3, verdict: "not found", explanation: "《潮汐》 says nothing of penguins." },
     ]);
     expect(first).toMatchObject({ marked: 3, unconfirmed: [], unreported: [] });
-    expect(first.next).toBe(inEnglish(2));
+    expect(first.next).toBe(inEnglish(2, NEAP));
     expect(await cards(core, mindId)).toEqual(
       new Map([
         [SPRING, { state: "supported", explains: quoted }],
@@ -334,7 +348,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       ),
     );
     expect(reportedZh).toMatchObject({ marked: 5, unconfirmed: [], unreported: [] });
-    expect(reportedZh.next).toBe(inChinese(nOf(zh.given, SPRING)));
+    expect(reportedZh.next).toBe(inChinese(nOf(zh.given, SPRING), SPRING));
 
     const en = await paired([SPRING, NEAP, PENGUINS, GULLS_ZH].join("\n\n"));
     const reportedEn = await report(
@@ -346,7 +360,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       ),
     );
     expect(reportedEn).toMatchObject({ marked: 4, unconfirmed: [], unreported: [] });
-    expect(reportedEn.next).toBe(inEnglish(nOf(en.given, GULLS_ZH)));
+    expect(reportedEn.next).toBe(inEnglish(nOf(en.given, GULLS_ZH), GULLS_ZH));
   });
 
   // protects=a result whose card shows no explanation in another language isn't asked for again; fails_when=a result with none, an empty one, one that is only a quote, or one no card shows is asked for again for its language
@@ -367,7 +381,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       { n: 6, verdict: "not found", explanation: "The Documents say nothing of seals." },
     ]);
     expect(reported).toMatchObject({ marked: 5, unconfirmed: [4], unreported: [] });
-    expect(reported.next?.split("\n").slice(1)).toEqual([inChinese(6)]);
+    expect(reported.next?.split("\n").slice(1)).toEqual(inChinese(6, SEALS_ZH).split("\n"));
     expect(await cards(core, mindId)).toEqual(
       new Map([
         [SPRING_ZH, { state: "supported", explains: null }],
@@ -420,7 +434,7 @@ describe("a check the User asks of their own AI, on a Chinese Note they wrote (#
         { n: spring, verdict: "supported", cites: [twice], explanation: "It says twice a month." },
         { n: penguins, verdict: "not found", explanation: "文档没有提到企鹅。" },
       ]),
-    ).toMatchObject({ marked: 2, next: inChinese(spring) });
+    ).toMatchObject({ marked: 2, next: inChinese(spring, SPRING_ZH) });
 
     expect(
       await report(agent, mind.id, given.task, [
@@ -512,7 +526,7 @@ describe("a check that ends without reporting again what it was asked to explain
     await expect.poll(() => ends.length).toBe(1);
     expect(ends[0]?.outcome).toBe("landed");
     expect(reports).toEqual([expect.objectContaining({ marked: 2, unreported: [] })]);
-    expect(reports[0]?.next).toBe(inChinese(1));
+    expect(reports[0]?.next).toBe(inChinese(1, SPRING_ZH));
     expect(await cards(core, mindId)).toEqual(
       new Map([
         [SPRING_ZH, { state: "supported", explains: ENGLISH }],
@@ -529,7 +543,7 @@ describe("a check that ends without reporting again what it was asked to explain
     await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
 
     const { reported } = await reportedOnce(agent, mindId);
-    expect(reported).toMatchObject({ marked: 2, unreported: [], next: inChinese(1) });
+    expect(reported).toMatchObject({ marked: 2, unreported: [], next: inChinese(1, SPRING_ZH) });
     expect((await cards(core, mindId)).get(SPRING_ZH)).toEqual({
       state: "supported",
       explains: ENGLISH,
@@ -614,7 +628,10 @@ describe("a check of a reply in the Note's conversation, written in another lang
 
     expect(reports[0]).toMatchObject({
       marked: 2,
-      next: translate("en", "agents.check.replyExplainInChinese", { sentences: "1" }),
+      next: [
+        translate("en", "agents.check.replyExplainInChinese", { sentences: "1" }),
+        translate("en", "agents.check.sentenceHeld", { n: "1", text: SPRING_ZH }),
+      ].join("\n"),
     });
     expect(reports[1]).toMatchObject({ marked: 2, next: null });
     const checked = (await core.noteTurnsForMind(mindId)).find((each) => each.id === turn?.turnId);

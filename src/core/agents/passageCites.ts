@@ -11,7 +11,8 @@ const RUN_PREFIX_LENGTH = 2;
 const PASSAGE_CODE_LENGTH = 4;
 const PASSAGE_CODE_SPACE = CITE_ALPHABET.length ** PASSAGE_CODE_LENGTH;
 const PASSAGE_CODE_STRIDE = 681_493;
-export const MAX_ENTRIES_PER_PAIRING = 2_000;
+/** Room for a Folder read whole in parts with handles, and the reads around it (#3970). */
+export const MAX_ENTRIES_PER_PAIRING = 4_000;
 const MAX_SENTENCE_CHARS = 1_000;
 
 function randomMask(): number {
@@ -41,18 +42,36 @@ export interface PassageSentenceSpan {
   text: string;
 }
 
+/**
+ * Where a Passage is in its Document: a version stored since gives the Passage there another id,
+ * as each word said in a Meeting being recorded does, its sentences still where they were (#3970).
+ */
+export interface PassagePlace {
+  documentId: string;
+  position: number;
+  /**
+   * A Transcript's: what all its text before the Passage came to, so a later version's Passage at
+   * this place is taken for it only while every word before it still stands.
+   */
+  before?: string;
+}
+
 export interface PassageCiteEntry {
   handle: string;
   pairingId: string;
   passageId: string;
   contentHash: string;
   spans: readonly PassageSentenceSpan[];
+  place?: PassagePlace;
 }
 
 export interface PassageCiteLookup {
   passageId: string;
   contentHash: string;
   quote: string;
+  /** The Passage's sentences up to and including the one looked up. */
+  leading: readonly string[];
+  place?: PassagePlace;
 }
 
 /**
@@ -92,6 +111,19 @@ export function sentenceSpansOf(
   }
   return spans;
 }
+
+/** The sentences of a Passage that get a handle, numbered as its handles number them. */
+export function citeSpansOf(fullText: string): PassageSentenceSpan[] {
+  return sentenceSpansOf(fullText, { maxChars: MAX_SENTENCE_CHARS, requireWord: true });
+}
+
+/** A sentence's handle as an agent puts it after a claim. */
+export function sentenceTag(handle: string, index: number): string {
+  return `[cite:${handle}.${index}]`;
+}
+
+/** As long as every handle, for weighing a result before its Passages get theirs. */
+export const HANDLE_STAND_IN = "0".repeat(RUN_PREFIX_LENGTH + PASSAGE_CODE_LENGTH);
 
 /**
  * Renders `fullText.slice(windowStart, windowEnd)` with `[cite:<handle>.<n>] ` prefixed before
@@ -230,6 +262,7 @@ export function createPassageCiteRegistry(options?: {
       passageId: string,
       contentHash: string,
       fullText: string,
+      place?: PassagePlace,
     ): PassageCiteEntry {
       const store = storeOf(pairingId);
       const k = keyOf(passageId, contentHash);
@@ -247,7 +280,8 @@ export function createPassageCiteRegistry(options?: {
         pairingId,
         passageId,
         contentHash,
-        spans: sentenceSpansOf(fullText, { maxChars: MAX_SENTENCE_CHARS, requireWord: true }),
+        spans: citeSpansOf(fullText),
+        ...(place && { place }),
       };
       store.byKey.set(k, entry);
       store.byHandle.set(handle, entry);
@@ -268,6 +302,8 @@ export function createPassageCiteRegistry(options?: {
         passageId: entry.passageId,
         contentHash: entry.contentHash,
         quote: span.text,
+        leading: entry.spans.slice(0, index).map((each) => each.text),
+        ...(entry.place && { place: entry.place }),
       };
     },
   };

@@ -13,7 +13,11 @@ import {
   comparisonCellKey,
   comparisonCellRef,
 } from "../comparisonCellHandle";
-import { useComparisonCells } from "../comparisonCellState";
+import {
+  cancelCellCardOpen,
+  scheduleCellCardOpen,
+  useComparisonCells,
+} from "../comparisonCellState";
 import {
   comparisonCellLocation,
   comparisonCellsSelected,
@@ -41,7 +45,6 @@ import { useMindId } from "./mindContext";
 import { signOffWords } from "./SignOff";
 import { useComparisonCellSignOff } from "./signOffActions";
 
-let openCardTimer: number | undefined;
 const EMPTY_PROBLEMS: ReadonlySet<RowProblem> = new Set();
 
 function CellEditor({ handle, first }: { handle: ComparisonCellHandle; first?: string }) {
@@ -183,7 +186,7 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
     comparisonCellHandles.set(key, entry);
     return () => {
       if (comparisonCellHandles.get(key) === entry) comparisonCellHandles.delete(key);
-      window.clearTimeout(openCardTimer);
+      cancelCellCardOpen(key);
     };
   }, [editor, mindId, tableId, documentId, questionId, key]);
 
@@ -193,7 +196,7 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
       useComparisonCells.getState().select(here, mode);
     });
   const openCard = () => {
-    window.clearTimeout(openCardTimer);
+    cancelCellCardOpen();
     withHandle((here) => useComparisonCells.getState().openCard(comparisonCellRef(here)));
   };
   const moveTo = (next: { documentId: string; questionId: string } | null, range: boolean) => {
@@ -207,19 +210,23 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
     if (isEditing || (event.target as Element).closest("button, a, input, textarea")) return;
     if (event.shiftKey) return;
     const mode = event.metaKey || event.ctrlKey ? "toggle" : "single";
-    window.clearTimeout(openCardTimer);
+    cancelCellCardOpen();
     select(mode);
     if (mode !== "single" || event.detail !== 1) return;
-    openCardTimer = window.setTimeout(() => {
-      if (anchor.current) openCard();
-    }, 160);
+    scheduleCellCardOpen(
+      key,
+      () => {
+        if (anchor.current) openCard();
+      },
+      160,
+    );
   };
   const onMouseDown = (event: MouseEvent<HTMLDivElement>) => {
     if (!event.shiftKey || event.button !== 0) return;
     if ((event.target as Element).closest("button, a, input, textarea")) return;
     // Select in capture before ProseMirror can turn Shift-click into a text selection.
     event.preventDefault();
-    window.clearTimeout(openCardTimer);
+    cancelCellCardOpen();
     select("range");
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -233,7 +240,7 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
     }
     const here = handle;
     if (event.key === "Shift") {
-      window.clearTimeout(openCardTimer);
+      cancelCellCardOpen();
       return;
     }
     const done = () => {
@@ -262,7 +269,7 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
       return;
     }
     if (event.key === "Escape") {
-      window.clearTimeout(openCardTimer);
+      cancelCellCardOpen();
       if (isCard || selected) {
         done();
         if (isCard) useComparisonCells.getState().closeCard();
@@ -349,7 +356,7 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
       onClick={onClick}
       onDoubleClick={(event: MouseEvent<HTMLDivElement>) => {
         if (isEditing || (event.target as Element).closest("button, input, textarea")) return;
-        window.clearTimeout(openCardTimer);
+        cancelCellCardOpen();
         withHandle((here) => startComparisonCellEdit(here));
       }}
       onKeyDown={onKeyDown}

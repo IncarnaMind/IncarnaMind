@@ -2,7 +2,7 @@
  * Where a figure of a Note's schedule sits in the editor, and the one way a sentence's check is
  * written back onto it: pure, so the editor's check cards and the schedule's actions share it.
  */
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Mark, Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import {
   CALCULATED_FIGURE_NODE,
@@ -13,6 +13,7 @@ import {
 } from "../../../core/api";
 import { detectLanguage } from "../../../core/documents/textLanguage";
 import { readChart } from "../../../shared/charts";
+import { storedCheck } from "../../../shared/claimChecks";
 import { type FigureContext, figureContextOf, figureLanguageTag } from "../../../shared/figures";
 import { paragraphPlaces } from "./claimChecks";
 
@@ -55,14 +56,34 @@ export function figurePlace(doc: ProseMirrorNode, figure: CheckFigure): FigurePl
   return found;
 }
 
+/** Whether `mark` may sit on `node` beside the marks it already carries (#3961). */
+const markAllowedOn = (node: ProseMirrorNode, mark: Mark): boolean =>
+  !node.marks.some(
+    (each) =>
+      each.type !== mark.type && (each.type.excludes(mark.type) || mark.type.excludes(each.type)),
+  );
+
+/** Adds `mark` over `from`..`to` only on text nodes whose other marks allow it (#3961). */
+export function addMarkAllowed(tr: Transaction, from: number, to: number, mark: Mark): void {
+  const ranges: [number, number][] = [];
+  tr.doc.nodesBetween(from, to, (node, pos) => {
+    if (node.isText && markAllowedOn(node, mark)) {
+      ranges.push([Math.max(pos, from), Math.min(pos + node.nodeSize, to)]);
+    }
+    return true;
+  });
+  for (const [start, end] of ranges) tr.addMark(start, end, mark);
+}
+
 export function writeSentenceCheck(
   tr: Transaction,
   span: FigurePlace,
   check: ClaimCheckAttributes,
 ): void {
+  const stored = storedCheck(check);
   const owner = tr.doc.nodeAt(span.from);
   if (span.node && owner?.type.name === CHART_NODE) {
-    tr.setNodeMarkup(span.from, undefined, { ...owner.attrs, [CLAIM_CHECK_MARK]: check });
+    tr.setNodeMarkup(span.from, undefined, { ...owner.attrs, [CLAIM_CHECK_MARK]: stored });
     return;
   }
   const type = tr.doc.type.schema.marks[CLAIM_CHECK_MARK];
@@ -79,19 +100,25 @@ export function writeSentenceCheck(
   // their own state. A sentence with no check yet gets it on all its words.
   const checked = (node: ProseMirrorNode) => node.isText && (!rewrite || marked(node));
   let owned = false;
+  const mark = type.create(stored);
+  const ranges: [number, number][] = [];
+  const figures: { pos: number; attrs: Record<string, unknown> }[] = [];
   tr.doc.nodesBetween(span.from, span.to, (node, pos) => {
     if (checked(node)) {
-      tr.addMark(
-        Math.max(pos, span.from),
-        Math.min(pos + node.nodeSize, span.to),
-        type.create(check),
-      );
+      if (markAllowedOn(node, mark)) {
+        ranges.push([Math.max(pos, span.from), Math.min(pos + node.nodeSize, span.to)]);
+      }
     } else if (node.type.name === CALCULATED_FIGURE_NODE) {
-      tr.setNodeMarkup(pos, undefined, {
-        ...node.attrs,
-        [CLAIM_CHECK_MARK]: !hasText && !owned ? check : null,
+      figures.push({
+        pos,
+        attrs: {
+          ...node.attrs,
+          [CLAIM_CHECK_MARK]: !hasText && !owned ? stored : null,
+        },
       });
       owned = true;
     }
   });
+  for (const [start, end] of ranges) tr.addMark(start, end, mark);
+  for (const figure of figures) tr.setNodeMarkup(figure.pos, undefined, figure.attrs);
 }

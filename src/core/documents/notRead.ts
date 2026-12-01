@@ -3,8 +3,55 @@ import type { Document, UnreadFile, UnreadParts } from "../api";
 const fmt = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 const MAX_NAME_CHARS = 40;
+const MAX_SHOWN_PAGE_RANGES = 3;
 const shortName = (name: string): string =>
   name.length <= MAX_NAME_CHARS ? name : `${name.slice(0, MAX_NAME_CHARS - 1)}…`;
+
+function pageRangeClause(pages: readonly number[], withForms = false): string | null {
+  const unique = [...new Set(pages.filter((page) => Number.isInteger(page) && page >= 1))].sort(
+    (a, b) => a - b,
+  );
+  if (unique.length === 0) return null;
+  const ranges: [number, number][] = [];
+  for (const page of unique) {
+    const prev = ranges.at(-1);
+    if (prev && page === prev[1] + 1) prev[1] = page;
+    else ranges.push([page, page]);
+  }
+  const shown = ranges.slice(0, MAX_SHOWN_PAGE_RANGES);
+  const shownCount = shown.reduce((sum, [from, to]) => sum + (to - from + 1), 0);
+  const more = unique.length - shownCount;
+  const parts = shown.map(([from, to]) => (from === to ? String(from) : `${from} to ${to}`));
+  const label = unique.length === 1 ? "Page" : "Pages";
+  if (more > 0) {
+    return withForms
+      ? `${label} ${parts.join(", ")}, ${more} more ${more === 1 ? "page" : "pages"}, and some form fields`
+      : `${label} ${parts.join(", ")}, and ${more} more`;
+  }
+  return withForms
+    ? `${label} ${parts.join(", ")} and some form fields`
+    : `${label} ${parts.join(", ")}`;
+}
+
+/**
+ * One short line saying which pages or form fields of a PDF weren't read (#3995), bounded to one
+ * short line however many pages there are.
+ */
+export function notReadLineOfPages(pages: readonly number[], forms = false): string {
+  const clause = pageRangeClause(pages, forms);
+  if (forms) {
+    if (clause === null) {
+      return "Some form fields not read: PDF form fields couldn't be read.";
+    }
+    const singular = clause.startsWith("Page ");
+    return `${clause} not read: ${singular ? "scanned page" : "scanned pages"} and PDF form fields couldn't be read.`;
+  }
+  if (clause === null) {
+    return "Some scanned pages not read: scanned pages the text reader couldn't read.";
+  }
+  const singular = clause.startsWith("Page ");
+  return `${clause} not read: ${singular ? "scanned page" : "scanned pages"} the text reader couldn't read.`;
+}
 
 /**
  * One short line saying what parts of a Document were not read (#3962); null when everything was
@@ -58,15 +105,30 @@ export function notReadLineOfParts(
     : `${lead} not read for search; use run_analysis to read up to 200,000 rows / 2,000,000 cells.`;
 }
 
-/** One short line for a Document's unread parts, or null when read whole. */
+/** One short line for a Document's unread parts or unread PDF pages/forms, or null when read whole. */
 export function notReadLineOfDocument(
-  document: Pick<Document, "fileStatus" | "unreadParts" | "unreadPartsUnknown">,
+  document: Pick<Document, "fileStatus" | "unreadParts" | "unreadPartsUnknown"> &
+    Partial<Pick<Document, "kind" | "status" | "failure">>,
+  options?: { hasPassages?: boolean },
 ): string | null {
   if (document.fileStatus === "missing") return null;
-  return notReadLineOfParts(document.unreadParts, document.unreadPartsUnknown);
+  const partsLine = notReadLineOfParts(document.unreadParts, document.unreadPartsUnknown);
+  if (partsLine !== null) return partsLine;
+  if (
+    options?.hasPassages !== false &&
+    document.kind !== "image" &&
+    document.status === "failed" &&
+    (document.failure?.reason === "pages-unread" || document.failure?.reason === "forms-unread")
+  ) {
+    return notReadLineOfPages(
+      document.failure.pages ?? [],
+      document.failure.reason === "forms-unread",
+    );
+  }
+  return null;
 }
 
-const MAX_NAMED_PARTIAL = 3;
+export const MAX_NAMED_PARTIAL = 3;
 
 /**
  * One short line summarizing partially read Documents in a multi-Document surface (`search`,
@@ -83,12 +145,17 @@ export function notReadSummary(
   return `Read in part: ${shown.join("; ")}${more > 0 ? `; and ${more} more` : ""}.`;
 }
 
-/** Same one-line summary for `UnreadFile` entries whose `reason === "parts"`. */
+/** Same one-line summary for `UnreadFile` entries read in part (workbooks and PDFs with Passages and unread pages or forms). */
 export function partialUnreadNote(unread: readonly UnreadFile[]): string {
   const entries = unread.flatMap((file) => {
-    if (file.reason !== "parts") return [];
-    const line = notReadLineOfParts(file.parts, file.parts === undefined);
-    return line ? [{ name: file.name, notRead: line }] : [];
+    if (file.reason === "parts") {
+      const line = notReadLineOfParts(file.parts, file.parts === undefined);
+      return line ? [{ name: file.name, notRead: line }] : [];
+    }
+    if (file.reason === "pages" && file.partial === true) {
+      return [{ name: file.name, notRead: notReadLineOfPages(file.pages, file.forms === true) }];
+    }
+    return [];
   });
   return notReadSummary(entries) ?? "";
 }

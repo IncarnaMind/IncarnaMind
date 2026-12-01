@@ -28,7 +28,7 @@ import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { caseCitations } from "../../../shared/caseCitations";
 import { type LiveDocument, withShownName } from "../../../shared/citations";
-import { keepRecordCites, restsOn, restsOnItsCitation } from "../../../shared/claimChecks";
+import { keepRecordCites, restsOnItsCitation } from "../../../shared/claimChecks";
 import {
   boundedCheck,
   boundedCheckParts,
@@ -37,7 +37,6 @@ import {
   partWithResult,
   resultFromParts,
 } from "../../../shared/claimParts";
-import { isLibraryCitation } from "../../../shared/libraryFacts";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { readRecordCiteChoices, writeRecordCiteChoice } from "../../../shared/recordCiteChoices";
 import { folderScope, oneFolderOf } from "../../../shared/searchScope";
@@ -86,7 +85,11 @@ import type { EstimatedRead } from "../../cost/meter";
 import { depositionMapper } from "../../documents/deposition";
 import type { Evidence, EvidenceScope } from "../../documents/evidence";
 import { parseCheckedDocument } from "../../documents/evidence";
-import type { RetainVersion, VersionRetention } from "../../documents/retention";
+import {
+  type RetainVersion,
+  retainedVersionProblem,
+  type VersionRetention,
+} from "../../documents/retention";
 import type { WindowedPassage } from "../../documents/search";
 import { parseModel, parsePlace } from "../../edits";
 import {
@@ -123,7 +126,7 @@ import {
 } from "./claimCheck";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { createFastPaths } from "./fastPaths";
-import { type CheckShare, createJudgedOutside } from "./judgedOutside";
+import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import {
@@ -133,7 +136,7 @@ import {
   withRecordCites,
 } from "./recordCites";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
-import { notCheckedMark } from "./runChecks";
+import { type EarlierCheck, earlierOf, notCheckedMark } from "./runChecks";
 import type { BatchCall } from "./sentenceBatch";
 import {
   markedSentences as allMarks,
@@ -152,6 +155,7 @@ import {
   unmarkSourceNames,
   updateCheck,
 } from "./sentences";
+import { framingReader } from "./standing";
 import { createVerify, type NoDocuments, type VerifyOptions } from "./verify";
 import { waitLine } from "./waitLine";
 import { createContradictionWatch, type WatchOptions } from "./watch";
@@ -265,6 +269,8 @@ export interface ChecksOptions
   onRunning?(event: NoteCheckRunningEvent): void;
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
+  /** The Mind's current title (empty when untitled), used to omit matching headings (#3973). */
+  mindTitle?(mindId: string): string;
   /** The Folder the Mind is in; null for none. */
   mindFolder(mindId: string): string | null;
   /** The Folder whose work stays inside it, or null when this Mind is not walled. */
@@ -601,6 +607,15 @@ const stopped = (check: ClaimCheckAttributes): ClaimCheckAttributes => {
   return withResult({ ...check, parts }, resultFromParts(parts), check.checkedAt);
 };
 
+/** `check` with the record `earlier` holds of what it was judged with, or none where it holds none. */
+function judgedAs(
+  check: ClaimCheckAttributes,
+  earlier: Pick<ClaimCheckAttributes, "judgedWith">,
+): ClaimCheckAttributes {
+  const { judgedWith: _, ...rest } = check;
+  return earlier.judgedWith ? { ...rest, judgedWith: earlier.judgedWith } : rest;
+}
+
 /**
  * `parts`, each keeping the result it had when its check again stayed inside a wall, or came back
  * Unsupported only because its deciding Passage is behind another wall (#1934); null when none did.
@@ -696,6 +711,9 @@ function chooseInput(value: unknown): ChooseRecordCiteSourceInput {
 
 export function createChecks(options: ChecksOptions) {
   const { content, chat } = options;
+  /** A Note's own title; an Answer's sentences have none. */
+  const titleOf = (targetId: string) =>
+    replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? "");
 
   function noteResult(
     check: ClaimCheckAttributes,
@@ -706,7 +724,7 @@ export function createChecks(options: ChecksOptions) {
     sourceText = check.text,
     priorParts?: readonly ClaimCheckPart[],
     previous: ClaimCheckAttributes | null = null,
-    sameTextParts?: readonly ClaimCheckPart[],
+    sameText?: EarlierCheck,
     alreadyInNote = true,
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
@@ -731,19 +749,24 @@ export function createChecks(options: ChecksOptions) {
     ) {
       return before;
     }
+    // A verdict carried over wasn't judged again: it keeps what it was judged with (#3986).
+    let carried: Pick<ClaimCheckAttributes, "judgedWith"> | null = null;
     const keptParts =
       result.parts &&
       before.parts &&
       partsKeptInside(result.parts, before.parts, behindAnotherWall);
-    if (keptParts) result = resultFromParts(keptParts);
+    if (keptParts) {
+      result = resultFromParts(keptParts);
+      carried = before;
+    }
     const leftOut = result.parts?.some(
       (part) => part.verdict === "not-checked" && part.reason === "outside-scope",
     );
     const held =
-      leftOut && sameTextParts
+      leftOut && sameText
         ? checkedSentences(blocks).find((each) => each.check.id === check.id)
         : undefined;
-    if (held && sameTextParts && result.parts) {
+    if (held && sameText && result.parts) {
       const versions = options.watch.documentVersions();
       const stands = (part: ClaimCheckPart) => {
         const deciding =
@@ -754,14 +777,23 @@ export function createChecks(options: ChecksOptions) {
           restsOnItsCitation(part, held.citations, held.sentence)
         );
       };
-      const standing = partsStanding(result.parts, sameTextParts, stands);
-      if (standing) result = resultFromParts(standing);
+      const standing = partsStanding(result.parts, sameText.parts, stands);
+      if (standing) {
+        result = resultFromParts(standing);
+        carried = sameText;
+      }
     }
     // A mark not in the Note yet is the assistant's own write's, which says whose it is itself.
     const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
     if (result.parts && assistant !== null)
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
-    return withResult(check, result, at, sourceText, priorParts);
+    return withResult(
+      carried ? judgedAs(check, carried) : check,
+      result,
+      at,
+      sourceText,
+      priorParts,
+    );
   }
   /** The requests running, by id: how to stop each, and its Mind. */
   const running = new Map<
@@ -875,6 +907,53 @@ export function createChecks(options: ChecksOptions) {
     }
   }
 
+  /** Raw citations inside malformed `parts` so invalid entries still log enough to find them (#3961). */
+  function rawCitationsInParts(rawParts: unknown): Record<string, unknown>[] {
+    if (!Array.isArray(rawParts)) return [];
+    const out: Record<string, unknown>[] = [];
+    const pushIfObject = (value: unknown) => {
+      if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+        out.push(value as Record<string, unknown>);
+      }
+    };
+    const pushList = (value: unknown) => {
+      if (Array.isArray(value)) for (const each of value) pushIfObject(each);
+    };
+    for (const part of rawParts) {
+      if (typeof part !== "object" || part === null || Array.isArray(part)) continue;
+      const rec = part as Record<string, unknown>;
+      pushList(rec.evidence);
+      if (typeof rec.unsupported === "object" && rec.unsupported !== null) {
+        pushIfObject((rec.unsupported as Record<string, unknown>).quoted);
+      }
+      if (typeof rec.calculation === "object" && rec.calculation !== null) {
+        const fig = (rec.calculation as Record<string, unknown>).figure;
+        if (
+          typeof fig === "object" &&
+          fig !== null &&
+          Array.isArray((fig as Record<string, unknown>).inputs)
+        ) {
+          for (const input of (fig as Record<string, unknown>).inputs as unknown[]) {
+            if (typeof input !== "object" || input === null) continue;
+            pushIfObject((input as Record<string, unknown>).citation);
+            const unitStmt = (input as Record<string, unknown>).unitStatement;
+            if (typeof unitStmt === "object" && unitStmt !== null) {
+              pushIfObject((unitStmt as Record<string, unknown>).citation);
+            }
+          }
+        }
+      }
+      if (Array.isArray(rec.figures)) {
+        for (const fig of rec.figures) {
+          if (typeof fig === "object" && fig !== null) {
+            pushList((fig as Record<string, unknown>).evidence);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   /**
    * Keeps the text of the evidence every check in the Mind shows, a worked-out
    * figure's inputs included, and lets go of the rest (#79).
@@ -882,31 +961,93 @@ export function createChecks(options: ChecksOptions) {
   function retainEvidenceOn(target: Pick<MindContent, "read">, ownerId: string): void {
     const inventory = target.read(ownerId, (blocks) => {
       const marks = markedSentences(blocks);
-      const versions = marks.flatMap(({ check }): RetainVersion[] =>
-        restsOn(check).flatMap((evidence) =>
-          // The Library's facts an earlier check quoted are no Document's text to keep (#2525).
-          evidence.documentId && evidence.contentHash && !isLibraryCitation(evidence)
-            ? [
-                {
-                  documentId: evidence.documentId,
-                  contentHash: evidence.contentHash,
-                  pageFrom: evidence.pageFrom,
-                  pageTo: evidence.pageTo,
-                  location: evidence.location,
-                },
-              ]
-            : [],
-        ),
+      const versions = marks.flatMap(({ check }) =>
+        retainedEvidenceOf(check).map((version) => ({ markId: check.id, version })),
       );
-      return { versions, complete: marks.every((mark) => mark.partsComplete) };
+      const malformedParts = marks.flatMap((mark) =>
+        !mark.partsComplete ? [{ markId: mark.check.id, rawParts: mark.rawParts }] : [],
+      );
+      return { versions, malformedParts, complete: marks.every((mark) => mark.partsComplete) };
     });
     if (!inventory.complete) {
       options.watch.log.warn("checks.evidenceInventoryIncomplete", { mindId: ownerId });
+      for (const { markId, rawParts } of inventory.malformedParts) {
+        for (const raw of rawCitationsInParts(rawParts)) {
+          const problem = retainedVersionProblem({
+            documentId: raw.documentId,
+            contentHash: raw.contentHash,
+            pageFrom: raw.pageFrom ?? null,
+            pageTo: raw.pageTo ?? null,
+            location: raw.location ?? null,
+          });
+          if (problem) {
+            const logUnit = (value: unknown): number | string | null =>
+              typeof value === "number" || typeof value === "string"
+                ? value
+                : value == null
+                  ? null
+                  : typeof value === "object" || typeof value === "function"
+                    ? "[object]"
+                    : String(value);
+            options.watch.log.warn("checks.retainEvidence.skipped", {
+              mindId: ownerId,
+              markId,
+              documentId: typeof raw.documentId === "string" ? raw.documentId : null,
+              pageFrom: logUnit(raw.pageFrom),
+              pageTo: logUnit(raw.pageTo),
+              reason: problem,
+            });
+          }
+        }
+      }
     }
-    options.retention.retain("check-result", ownerId, [
-      ...inventory.versions,
-      ...(!inventory.complete ? options.retention.retainedBy("check-result", ownerId) : []),
-    ]);
+    const valid: RetainVersion[] = [];
+    for (const { markId, version } of inventory.versions) {
+      const problem = retainedVersionProblem(version);
+      if (problem) {
+        options.watch.log.warn("checks.retainEvidence.skipped", {
+          mindId: ownerId,
+          markId,
+          documentId: version.documentId,
+          pageFrom: version.pageFrom ?? null,
+          pageTo: version.pageTo ?? null,
+          reason: problem,
+        });
+        continue;
+      }
+      valid.push(version);
+    }
+    const prior = !inventory.complete
+      ? options.retention
+          .retainedBy("check-result", ownerId)
+          .filter((each) => retainedVersionProblem(each) === null)
+      : [];
+    options.retention.retain("check-result", ownerId, [...valid, ...prior]);
+  }
+
+  /**
+   * Persists `versions` for `ownerId` before any check mark citing them is written (#3961).
+   * Returns `{ ok: false, reason }` without throwing so a failed retain never strands a mark.
+   */
+  function keepEvidenceOn(
+    ownerId: string,
+    versions: readonly RetainVersion[],
+  ): { ok: true } | { ok: false; reason: string } {
+    if (versions.length === 0) return { ok: true };
+    try {
+      const existing = options.retention
+        .retainedBy("check-result", ownerId)
+        .filter((each) => retainedVersionProblem(each) === null);
+      options.retention.retain("check-result", ownerId, [...existing, ...versions]);
+      return { ok: true };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      options.watch.log.warn("checks.keepEvidence.failed", {
+        mindId: ownerId,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      return { ok: false, reason };
+    }
   }
 
   function retainEvidence(mindId: string): void {
@@ -1054,6 +1195,7 @@ export function createChecks(options: ChecksOptions) {
     prepared: PreparedChatModel,
     scope: ClaimCheckScope,
     startedAt: string,
+    framing: string,
   ) {
     const priorOwners = markedSentences(blocks).filter(
       (each) =>
@@ -1062,7 +1204,7 @@ export function createChecks(options: ChecksOptions) {
     const physicalPrior =
       owner?.check ?? (priorOwners.length === 1 ? priorOwners[0]?.check : undefined);
     const prior = physicalPrior?.text === sentence.text ? physicalPrior : undefined;
-    const previous = owner?.parts ?? prior?.parts;
+    const previous = earlierOf(owner ? owner.check : prior, owner?.parts ?? prior?.parts);
     const check: ClaimCheckAttributes = {
       id: input.part?.id ?? randomUUID(),
       request: input.requestId,
@@ -1083,6 +1225,7 @@ export function createChecks(options: ChecksOptions) {
       versions: [],
       excluded: [],
       checkedAt: startedAt,
+      judgedWith: { framing },
     };
     const priorFigures =
       allMarks(blocks).find(
@@ -1182,6 +1325,7 @@ export function createChecks(options: ChecksOptions) {
       if (!again.ok) return [];
       waiting = again.waiting;
       const owner = input.part ? partOwner(blocks, input.part) : null;
+      const framing = framingReader(titleOf(mindId));
       const marked = again.sentences.flatMap((sentence) => {
         if (
           owner &&
@@ -1200,6 +1344,7 @@ export function createChecks(options: ChecksOptions) {
           ready.prepared,
           scope,
           startedAt,
+          framing(sentence.element),
         );
         markSentence(sentence.element, sentence.from, sentence.to, started.pending);
         if (input.part) removeOpinion(blocks, input.part.id);
@@ -1409,6 +1554,7 @@ export function createChecks(options: ChecksOptions) {
 
   const verify = createVerify({
     ...options,
+    log: options.watch.log,
     documentVersions: options.watch.documentVersions,
     prepare,
     prepareUnasked,
@@ -1428,6 +1574,7 @@ export function createChecks(options: ChecksOptions) {
 
   const mindCheck = createMindCheck({
     ...options,
+    log: options.watch.log,
     documentVersions: options.watch.documentVersions,
     searched,
     prepare,
@@ -1487,6 +1634,7 @@ export function createChecks(options: ChecksOptions) {
     citedOutside: (documentId) =>
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
+    titleOf,
     withResult: (check, result, at, blocks, targetId, sourceText) =>
       noteResult(
         check,
@@ -1500,7 +1648,14 @@ export function createChecks(options: ChecksOptions) {
         undefined,
         false,
       ),
+    keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
     retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
+    onRetainError: (targetId, error) => {
+      options.watch.log.warn("checks.retainEvidence.failed", {
+        mindId: targetId,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    },
     now: options.now,
   });
 
@@ -1759,10 +1914,18 @@ export function createChecks(options: ChecksOptions) {
       every = false,
       agentLibraryVersion?: string | null,
       draw?: { share: CheckShare; most: number },
+      peek = false,
+      runKey?: string,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw),
+        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, peek, runKey),
       ),
+    checkSheetsOutside: (
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agentLibraryVersion?: string | null,
+    ) => withScopeMind(mindId, () => judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion)),
+    sheetDeliveryOutside: judgedOutside.sheetDelivery,
     landJudgedOutside: (
       mindId: string,
       reach: ReadonlySet<string>,
@@ -1771,13 +1934,31 @@ export function createChecks(options: ChecksOptions) {
       judged: Parameters<typeof judgedOutside.land>[4],
       agentLibraryVersion?: string | null,
       share?: CheckShare,
+      runKey?: string,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion, share),
+        judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion, share, runKey),
       ),
+    finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
+      withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
+    clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),
     giveBackOutside: (task: string, share: CheckShare) => judgedOutside.giveBack(task, share),
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
+    keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>
+      judgedOutside.keepOnly(mindId, task, ns),
+    markTooLongOutside: (
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agent: string,
+      task: string,
+      ns: readonly number[],
+      agentLibraryVersion?: string | null,
+      share?: CheckShare,
+    ) =>
+      withScopeMind(mindId, () =>
+        judgedOutside.markTooLong(mindId, reach, agent, task, ns, agentLibraryVersion, share),
+      ),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
     toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),

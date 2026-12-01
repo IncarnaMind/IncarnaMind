@@ -24,6 +24,11 @@ export function agentSocketAnswers(path: string): Promise<boolean> {
 /** Hears the Tool list change: the names the agent's app is given when it reads the list again. */
 type ToolsChanged = (names: string[]) => void;
 
+/**
+ * Each client reads the Tool list first, as an agent's app does: the SDK checks a result against
+ * its Tool's output schema only for Tools it has listed, and an app refuses a result that doesn't
+ * match it, an extra property among them.
+ */
 export async function legacyAgentClient(
   launch: AgentLaunch,
   toolsChanged?: ToolsChanged,
@@ -39,6 +44,7 @@ export async function legacyAgentClient(
     },
   );
   await client.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+  await client.listTools();
   return client;
 }
 
@@ -60,6 +66,7 @@ export async function modernAgentClient(
     },
   );
   await client.connect(new ModernTransport({ ...launch, stderr: "pipe" }));
+  await client.listTools();
   return client;
 }
 

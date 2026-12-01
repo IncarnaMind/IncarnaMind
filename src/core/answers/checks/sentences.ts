@@ -9,7 +9,12 @@ import { INLINE_CODE_MARK } from "../../../shared/aiText";
 import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import { chartCheckText, chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
-import { keptOn, readClaimCheck } from "../../../shared/claimChecks";
+import {
+  keptOn,
+  readClaimCheck,
+  type StoredClaimCheck,
+  storedCheck,
+} from "../../../shared/claimChecks";
 import { partCitations, readClaimParts } from "../../../shared/claimParts";
 import { keptBinding } from "../../../shared/figureRuns";
 import { countFigureSteps } from "../../../shared/figures";
@@ -28,7 +33,7 @@ import {
   keyedFormats,
   markValueOf,
 } from "../../../shared/markKeys";
-import { perBlock } from "../../../shared/memo";
+import { perBlock, perElement } from "../../../shared/memo";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { INLINE_NODE, onlyNamesItsTable, sentenceSpans } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
@@ -71,10 +76,10 @@ import {
 const BREAK = "hardBreak";
 
 function writeCheck(
-  element: Y.XmlElement<Record<string, string | ClaimCheckAttributes>>,
+  element: Y.XmlElement<Record<string, string | StoredClaimCheck>>,
   check: ClaimCheckAttributes | null,
 ): void {
-  if (check) element.setAttribute(CLAIM_CHECK_MARK, { ...check });
+  if (check) element.setAttribute(CLAIM_CHECK_MARK, storedCheck(check));
   else element.removeAttribute(CLAIM_CHECK_MARK);
 }
 
@@ -222,6 +227,10 @@ export function wordsReader(element: Y.XmlElement): (from: number, to: number) =
   return (from, to) => projectedRange(projection, pieces, from, to)?.text ?? "";
 }
 
+/** A sentence's words as its check judges them: `checkText`'s claim, without the reading around it. */
+export const claimTextOf = (sentence: SelectedSentence): string =>
+  sentence.projection?.text ?? wordsOf(sentence.element, sentence.from, sentence.to);
+
 /**
  * A sentence as its check reads it: its words; the paragraph it is in, under what stands above it
  * in the Note (its title, the headings it is under, its section so far), which says what a line
@@ -250,7 +259,7 @@ export function checkText(
       ? (sentence.figures?.find((figure) => figure.label)?.context ?? words)
       : (tableCellContext(sentence.element, words, layouts) ?? words);
   return {
-    claim: sentence.projection?.text ?? wordsOf(sentence.element, sentence.from, sentence.to),
+    claim: claimTextOf(sentence),
     ...(sentence.projection && { projection: sentence.projection }),
     context: [...readAbove(sentence.element), around].join("\n\n"),
     near: [headingAbove(sentence.element).heading, around].filter(Boolean).join("\n\n"),
@@ -703,7 +712,11 @@ export function markSentence(
     const begin = Math.max(from, start);
     const end = Math.min(to, start + size);
     if (begin >= end) continue;
-    node.format(begin - start, end - begin, keyedFormats(node, CLAIM_CHECK_MARK, { ...check }));
+    node.format(
+      begin - start,
+      end - begin,
+      keyedFormats(node, CLAIM_CHECK_MARK, storedCheck(check)),
+    );
   }
 }
 
@@ -753,10 +766,16 @@ export interface MarkedSentence {
   to: number;
   check: ClaimCheckAttributes;
   partsComplete: boolean;
+  /** Raw `parts` attribute kept only when `partsComplete` is false so retention can log skipped entries (#3961). */
+  rawParts?: unknown;
+}
+
+function rawPartsOf(raw: unknown): unknown {
+  return typeof raw === "object" && raw !== null && "parts" in raw ? raw.parts : undefined;
 }
 
 function completeParts(raw: unknown, check: ClaimCheckAttributes): boolean {
-  const parts = typeof raw === "object" && raw !== null && "parts" in raw ? raw.parts : null;
+  const parts = rawPartsOf(raw);
   return parts == null || readClaimParts(parts, check.text, check.state) !== null;
 }
 
@@ -764,57 +783,52 @@ function completeParts(raw: unknown, check: ClaimCheckAttributes): boolean {
 const marksOfBlock = perBlock((block): readonly MarkedSentence[] => {
   const found = new Map<string, MarkedSentence>();
   for (const { element } of textBlocksOf(block, { charts: true })) {
-    if (element.nodeName === CHART_NODE) {
-      const raw = element.getAttribute(CLAIM_CHECK_MARK);
+    for (const mark of marksOfElement(element))
+      if (!found.has(mark.check.id)) found.set(mark.check.id, mark);
+  }
+  return [...found.values()];
+});
+
+/** Every check's mark in one of a Block's paragraphs or charts, in order. */
+const marksOfElement = perElement((element): readonly MarkedSentence[] => {
+  const found = new Map<string, MarkedSentence>();
+  const add = (raw: unknown, from: number, to: number, check = readClaimCheck(raw)) => {
+    if (!check || found.has(check.id)) return;
+    const partsComplete = completeParts(raw, check);
+    found.set(check.id, {
+      element,
+      from,
+      to,
+      check,
+      partsComplete,
+      ...(!partsComplete && { rawParts: rawPartsOf(raw) }),
+    });
+  };
+  if (element.nodeName === CHART_NODE) {
+    add(element.getAttribute(CLAIM_CHECK_MARK), 0, 1);
+    return [...found.values()];
+  }
+  for (const { node, start } of layout(element)) {
+    if (node instanceof Y.XmlElement && node.nodeName === CALCULATED_FIGURE_NODE)
+      add(node.getAttribute(CLAIM_CHECK_MARK), start, start + 1);
+    if (!(node instanceof Y.XmlText)) continue;
+    let offset = start;
+    for (const run of node.toDelta() as Run[]) {
+      const length = typeof run.insert === "string" ? run.insert.length : 1;
+      const raw = countingCheckOf(run.attributes)?.attrs;
       const check = readClaimCheck(raw);
-      if (check && !found.has(check.id))
-        found.set(check.id, {
-          element,
-          from: 0,
-          to: 1,
-          check,
-          partsComplete: completeParts(raw, check),
-        });
-      continue;
-    }
-    for (const { node, start } of layout(element)) {
-      if (node instanceof Y.XmlElement && node.nodeName === CALCULATED_FIGURE_NODE) {
-        const raw = node.getAttribute(CLAIM_CHECK_MARK);
-        const check = readClaimCheck(raw);
-        if (check && !found.has(check.id))
-          found.set(check.id, {
-            element,
-            from: start,
-            to: start + 1,
-            check,
-            partsComplete: completeParts(raw, check),
-          });
-      }
-      if (!(node instanceof Y.XmlText)) continue;
-      let offset = start;
-      for (const run of node.toDelta() as Run[]) {
-        const length = typeof run.insert === "string" ? run.insert.length : 1;
-        const raw = countingCheckOf(run.attributes)?.attrs;
-        const check = readClaimCheck(raw);
-        // A space a rewrite left between two sentences can keep an earlier check's mark: it would
-        // stretch that mark over the next sentence, which then reads as changed (#3541).
-        if (check && !blank(run)) {
+      // A space a rewrite left between two sentences can keep an earlier check's mark: it would
+      // stretch that mark over the next sentence, which then reads as changed (#3541).
+      if (check && !blank(run)) {
+        const known = found.get(check.id);
+        if (known) {
           const partsComplete = completeParts(raw, check);
-          const known = found.get(check.id);
-          if (known && known.element === element) {
-            known.to = offset + length;
-            known.partsComplete &&= partsComplete;
-          } else if (!known)
-            found.set(check.id, {
-              element,
-              from: offset,
-              to: offset + length,
-              check,
-              partsComplete,
-            });
-        }
-        offset += length;
+          known.to = offset + length;
+          known.partsComplete &&= partsComplete;
+          if (!partsComplete && known.rawParts === undefined) known.rawParts = rawPartsOf(raw);
+        } else add(raw, offset, offset + length, check);
       }
+      offset += length;
     }
   }
   return [...found.values()];
@@ -1110,7 +1124,7 @@ export function updateCheck(
       // Only where this check counts: one that lost to another on these words lands nowhere.
       const counting = countingCheckOf(run.attributes);
       if (counting && readClaimCheck(counting.attrs)?.id === id)
-        node.format(offset, length, { [counting.key]: { ...changed } });
+        node.format(offset, length, { [counting.key]: storedCheck(changed) });
       offset += length;
     }
   }

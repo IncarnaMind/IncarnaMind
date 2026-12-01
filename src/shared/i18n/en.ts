@@ -1698,6 +1698,9 @@ export const en = {
     "A figure here could be read more than one way, so it wasn’t checked.",
   "claim.reason.readings-unsettled": "“{detail}” could be read several ways, so it wasn’t checked.",
   "claim.reason.library-unsettled": "Only your Library’s counts, names and kinds can be checked.",
+  "claim.reason.evidence-unkept":
+    "IncarnaMind couldn’t keep the evidence for this sentence. Try again.",
+  "claim.reason.too-long": "Too long to check in one piece.",
   "claim.reason.working-not-sent":
     "Checked when you run Check: the background check doesn’t send its working.",
   "claim.recheck.edited": "The sentence has changed since it was checked.",
@@ -8740,6 +8743,162 @@ export const en = {
     "{folder} keeps its work inside it, so it can’t share an agent with other Folders.",
   "agents.problem.not-found":
     "No such passage, Document, note or Citation in the Folders shared with this agent.",
+  "agents.problem.not-read": "These Documents aren’t read yet, could not be read or have no text.",
+  "agents.written.left.one":
+    "One more Citation that needs a look wasn’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}, or read_mind with mindId “{written}”.",
+  "agents.written.left.other":
+    "{count} more Citations that need a look weren’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}, or read_mind with mindId “{written}”.",
+  "agents.written.leftCanvas.one":
+    "One more Citation that needs a look wasn’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}.",
+  "agents.written.leftCanvas.other":
+    "{count} more Citations that need a look weren’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}.",
+  "agents.written.leftDraft.one":
+    "One more unattached Citation wasn’t listed, to keep this answer short: call check_citations on your draft text to see it.",
+  "agents.written.leftDraft.other":
+    "{count} more unattached Citations weren’t listed, to keep this answer short: call check_citations on your draft text to see them.",
+  "agents.written.unattachedNote.one":
+    "One more unattached Citation wasn’t listed, to keep this answer short (it wasn’t saved in the note): call read_mind with mindId “{mindId}” to see what landed, or check_citations on your draft text.",
+  "agents.written.unattachedNote.other":
+    "{count} more unattached Citations weren’t listed, to keep this answer short (they weren’t saved in the note): call read_mind with mindId “{mindId}” to see what landed, or check_citations on your draft text.",
+  "agents.written.nothingLeftNote":
+    "No more Citations needing a look are stored on this note (unconfirmed inline citations aren’t kept in the note): call read_mind with mindId “{mindId}” to read the note.",
+  "agents.written.nothingLeftCanvas":
+    "No more Citations needing a look remain in this Canvas: call read_canvas with canvasId “{canvasId}” to read it.",
+  "agents.check.left.one":
+    "One more Citation isn’t listed, to keep this answer short: call check_citations again with the same text and from {from}.",
+  "agents.check.left.other":
+    "{count} more Citations aren’t listed, to keep this answer short: call check_citations again with the same text and from {from}.",
+  "agents.check.uncitedLeft.one": "1 more uncited sentence wasn’t listed.",
+  "agents.check.uncitedLeft.other": "{count} more uncited sentences weren’t listed.",
+  "agents.write.uncitedLeft.one":
+    "1 more uncited sentence wasn’t listed: read_mind with mindId “{mindId}” reads the note.",
+  "agents.write.uncitedLeft.other":
+    "{count} more uncited sentences weren’t listed: read_mind with mindId “{mindId}” reads the note.",
+  "agents.mind.left":
+    "Not the whole note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+  "agents.canvas.left":
+    "Not the whole Canvas: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+  "agents.request.left":
+    "Not the whole request: {count} characters remain. Call read_request with requestId “{requestId}” and from {from} to read the rest.",
+  "agents.request.scopeMore":
+    "call read_request with requestId “{requestId}” and from {from} to read the rest",
+  "agents.request.fromUnknown":
+    "That request continuation isn’t available: call read_request without requestId or from for a pending request.",
+  "agents.result.shortened": "Shortened {fields} to fit the result size limit. {where}",
+  "agents.result.whereNote":
+    "Read the full note with read_mind or see the full name in IncarnaMind.",
+  "agents.result.whereDocument":
+    "Read the full Document with read_passages or read_deck, or open it in IncarnaMind.",
+  "agents.result.whereCanvas": "Read the full Canvas with read_canvas or see it in IncarnaMind.",
+  "agents.result.whereApp": "See the full item in IncarnaMind.",
+  "agents.mind.listCantFit.one":
+    "One note couldn’t fit in this result size limit even shortened: open it in IncarnaMind or read it by mindId with read_mind.",
+  "agents.mind.listCantFit.other":
+    "{count} notes couldn’t fit in this result size limit even shortened: see them in IncarnaMind or read by mindId with read_mind.",
+  "agents.mind.listLeft.one":
+    "One more note isn’t listed, to keep this answer short: list_minds with after “{after}” lists it.",
+  "agents.mind.listLeft.other":
+    "{count} more notes aren’t listed, to keep this answer short: list_minds with after “{after}” lists them.",
+  "agents.mind.afterUnknown":
+    "No page in this list matches that cursor: call list_minds without after, then pass the cursor its left line names.",
+  "agents.create.tooLong":
+    "The markdown is longer than {max} characters. Write the first {max} with create_mind, then add the rest with propose_changes (¶+), {change} characters a change.",
+  "agents.handOver.left.one":
+    "One more item from the check isn’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check note.",
+  "agents.handOver.left.other":
+    "{count} more items from the check aren’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check note.",
+  "agents.handOver.leftNoNote.one":
+    "One more item from the check isn’t listed, to keep this answer short: open the file’s check in IncarnaMind to see it.",
+  "agents.handOver.leftNoNote.other":
+    "{count} more items from the check aren’t listed, to keep this answer short: open the file’s check in IncarnaMind to see the rest.",
+  "agents.deck.fromShape": "fromShape must be a non-negative integer.",
+  "agents.deck.left.one":
+    "Not the whole deck: 1 of {total} slides remains (slide {first}). Call read_deck with slides [{first}].",
+  "agents.deck.left.other":
+    "Not the whole deck: {count} of {total} slides remain (slides {first}–{last}). Call read_deck with slides set to the next ones from nextSlides.",
+  "agents.deck.shapesLeft.one":
+    "1 more shape on slide {slide} didn’t fit: call read_deck with slides [{slide}] and fromShape {fromShape}.",
+  "agents.deck.shapesLeft.other":
+    "{count} more shapes on slide {slide} didn’t fit: call read_deck with slides [{slide}] and fromShape {fromShape}.",
+  "agents.deck.shapeClipped":
+    "A shape or speaker note on slide {slide} was clipped to fit: read_passages reads the deck’s full text.",
+  "agents.deck.proposeLeft.one":
+    "1 more warning wasn’t listed, to keep this answer short ({overflow} overflow, {unfound} unfound Citations): review the pending deck change in IncarnaMind or propose fewer slides at once.",
+  "agents.deck.proposeLeft.other":
+    "{count} more warnings weren’t listed, to keep this answer short ({overflow} overflow, {unfound} unfound Citations): review the pending deck change in IncarnaMind or propose fewer slides at once.",
+  "agents.search.left.one":
+    "1 more passage on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+  "agents.search.left.other":
+    "{count} more passages on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+  "agents.search.clipped":
+    "This passage was clipped to fit: call read_passages with passageId “{passageId}” to read it in parts.",
+  "agents.search.phrasesTooMuch":
+    "There is too much to look through at once: pass folderIds for fewer Folders.",
+  "agents.search.phrasesLeft":
+    "{count} more Documents to show: call search with the same phrases and from {from}.",
+  "agents.search.phrasesClipped":
+    "Not every sentence found in “{document}” fit: more counts the rest; longer phrases find fewer.",
+  "agents.search.phrasesForgotten":
+    "The pages before this one aren’t kept any more, as after many other searches: call search with the same phrases from 0 again.",
+  "agents.search.phrasesNone":
+    "No sentence in these Documents holds {phrases}: send fewer words, only those every such sentence shares, without the names and figures that change.",
+  "agents.search.stopped": "The search was stopped before it finished.",
+  "agents.ask.left":
+    "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
+  "agents.write.refusedLeft.one":
+    "1 more refused item wasn’t listed, to keep this answer short: open the saved file in IncarnaMind to see each line.",
+  "agents.write.refusedLeft.other":
+    "{count} more refused items weren’t listed, to keep this answer short: open the saved file in IncarnaMind to see each line.",
+  "agents.write.refusedLeftNote.one":
+    "1 more refused item wasn’t listed, to keep this answer short: read_mind with mindId “{mindId}” shows a line in the note for each.",
+  "agents.write.refusedLeftNote.other":
+    "{count} more refused items weren’t listed, to keep this answer short: read_mind with mindId “{mindId}” shows a line in the note for each.",
+  "agents.write.refusedLeftCanvas.one":
+    "1 more refused item wasn’t listed, to keep this answer short: read_canvas with canvasId “{canvasId}” reads the Canvas.",
+  "agents.write.refusedLeftCanvas.other":
+    "{count} more refused items weren’t listed, to keep this answer short: read_canvas with canvasId “{canvasId}” reads the Canvas.",
+  "agents.mind.listDocsTrimmed":
+    "Some Folders hold more Documents than are listed here, and list_minds lists no more of them: search with phrases, or read_passages by folderId, reaches them all.",
+  "agents.mind.listFoldersLeft.one":
+    "1 more Folder didn’t fit in this list: list_minds with after “{after}” lists it.",
+  "agents.mind.listFoldersLeft.other":
+    "{count} more Folders didn’t fit in this list: list_minds with after “{after}” lists them.",
+  "agents.mind.listFoldersNotesLeft.one":
+    "1 more Folder ({minds} notes) didn’t fit in this list: list_minds with after “{after}” lists it.",
+  "agents.mind.listFoldersNotesLeft.other":
+    "{count} more Folders ({minds} notes) didn’t fit in this list: list_minds with after “{after}” lists them.",
+  "agents.mind.listCanvasesLeft.one":
+    "1 more Canvas isn’t listed, to keep this answer short: list_minds with after “{after}” lists it.",
+  "agents.mind.listCanvasesLeft.other":
+    "{count} more Canvases aren’t listed, to keep this answer short: list_minds with after “{after}” lists them.",
+  "agents.mind.listCanvasesCantFit.one":
+    "One Canvas couldn’t fit in this result size limit even shortened: see it in IncarnaMind or read it by canvasId with read_canvas.",
+  "agents.mind.listCanvasesCantFit.other":
+    "{count} Canvases couldn’t fit in this result size limit even shortened: see them in IncarnaMind or read by canvasId with read_canvas.",
+  "agents.check.claimsLeft.one":
+    "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
+  "agents.check.claimsLeft.other":
+    "{count} more checked claims didn’t fit here: read_mind reads the note’s marks.",
+  "agents.check.sentencesLeft.one":
+    "1 of {total} sentences remains: report these with report_check, then call check_mind_yourself again.",
+  "agents.check.sentencesLeft.other":
+    "{count} of {total} sentences remain: report these with report_check, then call check_mind_yourself again.",
+  "agents.check.sentencesLeftAgain.one":
+    "1 of {total} sentences remains: report these with report_check, then call check_mind_yourself again with again: true.",
+  "agents.check.sentencesLeftAgain.other":
+    "{count} of {total} sentences remain: report these with report_check, then call check_mind_yourself again with again: true.",
+  "agents.check.sentenceTooLong.one":
+    "1 sentence was too long to check in one piece and was marked not checked.",
+  "agents.check.sentenceTooLong.other":
+    "{count} sentences were too long to check in one piece and were marked not checked.",
+  "agents.check.reportLeft":
+    "This report was shortened ({count} more items not listed): call check_mind_yourself for any remaining sentences.",
+  "agents.analysis.left":
+    "Not the whole report: {count} of {total} characters remain. Call run_analysis with runId “{runId}” and offset {offset} to read on, or narrow what your code prints.",
+  "agents.analysis.clipped":
+    "The last {count} characters of this message didn’t fit: narrow what your code prints.",
+  "agents.analysis.runNotFound":
+    "No recent analysis run has that id in the Folders shared with you. Run the analysis again.",
   "agents.cite.left.one":
     "The last of your {total} quotes wasn’t checked, to keep this answer short: send it again in another call.",
   "agents.cite.left.other":
@@ -8752,6 +8911,50 @@ export const en = {
     "Not the whole Document: its last passage of {total} is still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
   "agents.read.left.other":
     "Not the whole Document: {count} of its {total} passages are still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
+  "agents.read.partsTooMuch":
+    "There is too much in these Documents to read whole: search them with phrases, or read fewer at once.",
+  "agents.read.noSuchPart": "There is no part {part}: these Documents take {parts}.",
+  "agents.read.since.line":
+    "Read after these parts were counted, so not in them: {names}. read_passages with documentIds set to sinceIds, from part 1, reads them.",
+  "agents.read.since.many":
+    "{count} Documents were read after these parts were counted, so aren’t in them: {restart}",
+  "agents.read.since.relist": "call list_minds again, then read every part it counts.",
+  "agents.read.since.again":
+    "read every part again from part 1 without plan, which counts them all.",
+  "agents.read.reread":
+    "Changed before this part after their earlier parts were read: {names}. read_passages with documentIds set to rereadIds, from part 1, reads them again.",
+  "agents.read.planGone":
+    "There’s no plan for part {part} of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
+  "agents.read.handles.with":
+    "This plan was made with cited, so its parts carry [cite:…] handles. To read them without, read part 1 again with cited: false and no plan, then each later part with the plan it gives.",
+  "agents.read.handles.without":
+    "This plan was made without cited, so its parts carry no [cite:…] handles. For Citations, read part 1 again with cited: true and no plan, then each later part with the plan it gives.",
+  "agents.read.gone":
+    "Not in this part: {names}, deleted, moved or no longer shared since the parts were counted.",
+  "agents.read.goneAsked":
+    "Deleted or no longer shared since these parts were counted: {names}. Read part 1 again with documentIds that leave them out, and no plan.",
+  "agents.read.passageUnknown":
+    "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
+  "agents.read.partsOrOne":
+    "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
+  "agents.read.unread": "Not read: “{document}” ({why}).",
+  "agents.unread.line": "Read {read} of {total} Documents. Not read: {names}.",
+  "agents.unread.group": "{names} ({why})",
+  "agents.unread.more": "and {count} more",
+  "agents.unread.why.reading": "still being read",
+  "agents.unread.why.failed": "could not be read",
+  "agents.unread.why.noText": "no text",
+  "agents.unread.relist":
+    "Parts hold the Documents read now: a part names any read after it was counted, and how to read them.",
+  "agents.read.state.whole": "All of it is here.",
+  "agents.read.state.end": "This reaches its end.",
+  "agents.read.state.endAfter": "This reaches its end; {parts} gave what comes before.",
+  "agents.read.state.later":
+    "Not the whole Document: the rest of it is in {parts} of plan {plan}, so read that before you write about it.",
+  "agents.read.state.nextLater":
+    "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}, so read both before you write about it.",
+  "agents.read.parts.one": "part {from}",
+  "agents.read.parts.other": "parts {from} to {to}",
   "agents.problem.documentChanged":
     "“{document}” changed since you began reading it. Read it again from its start.",
   // Told with a result that can read as "nothing is there" (#3544): it names nothing outside.
@@ -8790,6 +8993,8 @@ export const en = {
   "agents.problem.waiting":
     "{paragraph} already has changes waiting in IncarnaMind. Accept or reject them there first.",
   "agents.problem.stopped": "The User stopped this request in IncarnaMind, so nothing was written.",
+  "agents.problem.noLongerShared":
+    "This note is no longer shared with you in IncarnaMind, so this request stopped and nothing was written.",
   "agents.problem.busy": "IncarnaMind is writing {paragraph} now. Try again once it’s done.",
   // Why a change built on an older version of a note was refused (#3371): its true cause.
   "agents.problem.citedOutOfReach":
@@ -8803,6 +9008,8 @@ export const en = {
   // An outside agent has a figure worked out by IncarnaMind (#3363).
   "agents.problem.no-python":
     "This computer can’t run code for IncarnaMind, so run_analysis isn’t available. Work a figure out from numbers passages state with calculate; a figure only code could work out stays not found.",
+  "agents.problem.repeated":
+    "This report was refused twice for the same reason, so the check stopped. Don’t send it again.",
   // An outside agent has a note it wrote checked (#3317).
   "agents.check.notYours":
     "Only a note this agent wrote with create_mind can be checked. It didn’t write this one.",
@@ -8826,6 +9033,34 @@ export const en = {
   // An outside agent checks a note it wrote with its own model (#3342).
   "agents.check.taskChanged":
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
+  "agents.check.framingChanged":
+    "Context above sentences {sentences} changed before this report, so those results weren’t kept. Call check_mind_yourself again for them.",
+  "agents.check.rowsNotRead":
+    "Not read in rows: {rows}. Name a figure by its row as sheets names it, such as “{example}”, not by its label; a row whose answer isn’t read counts for every figure.",
+  "agents.check.rowsNotListed":
+    "Not read in rows: {rows}, which the line above sheets doesn’t list as rows without figures. Answer only for the rows it lists, by the names it gives them.",
+  "agents.check.rowsNotAnswered":
+    "Not read in rows: {rows}. Give each row one answer, “all” or a list of the figures it applies to; until then, each counts for every figure.",
+  "agents.check.rowsNotMap":
+    "rows wasn’t read: send an object that gives each row the line above sheets lists “all” or the figures it applies to. Until then, each of those rows counts for every figure.",
+  "agents.check.framingChanged.one":
+    "Context above sentence {sentences} changed before this report, so that result wasn’t kept. Call check_mind_yourself again for it.",
+  "agents.check.framingChanged.shared":
+    "Context above sentences {sentences} changed before this report, so those results weren’t kept; draw them again.",
+  "agents.check.framingChanged.shared.one":
+    "Context above sentence {sentences} changed before this report, so that result wasn’t kept; draw it again.",
+  "agents.check.evidenceCite.unit": "the citation on “{document}” (unit {from})",
+  "agents.check.evidenceCite.units": "the citation on “{document}” (units {from}–{to})",
+  "agents.check.evidenceCite.incomplete": "the citation on “{document}” (incomplete unit range)",
+  "agents.check.evidenceCite.plain": "the citation on “{document}”",
+  "agents.check.evidenceUnkept":
+    "Sentence {n} wasn’t marked because {cite} couldn’t be kept; cite that passage again with cite or run_analysis, then report sentence {n} again.",
+  "agents.check.evidenceUnkept.ended":
+    "Sentence {n} was marked not checked because {cite} couldn’t be kept; continue with any remaining sentences.",
+  "agents.check.unknownSentence.one": "Sentence {sentences} is not in this check.",
+  "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
+  "agents.check.nextDrawFailed":
+    "Your report landed, but searching Documents for the next sentences failed; call check_mind_yourself to continue.",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",
   "agents.check.nothingLeft":
     "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
@@ -8844,6 +9079,25 @@ export const en = {
   "agents.check.taskHolds.one": "task {task} gave sentence {sentences}",
   "agents.check.allGiven":
     "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line.",
+  "agents.check.sheetsMore":
+    "Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read every remaining part before judging.",
+  "agents.check.sheetsDone":
+    "All workbook sheet parts have been given; judge the sentences and call report_check.",
+  "agents.check.reportNothingLeft":
+    "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
+  "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
+  "agents.check.sheetsFromNoTask":
+    "You don’t hold an active workbook check task for this note: call check_mind_yourself without sheetsFrom first.",
+  "agents.check.sheetsTaskMismatch":
+    "Task {task} doesn’t belong to this note: call check_mind_yourself on this note to get its task.",
+  "agents.check.readSheetPartsFirst":
+    "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
+  "agents.check.sheetsOmitted":
+    "Sheet “{sheet}”: commentary rows {rows} not given (past the 4-part cap); call check_mind_yourself with mindId and sheetsFrom: {from} to read them.",
+  "agents.check.sheetsOmittedMore.one":
+    "1 more sheet has commentary rows not given (past the 4-part cap); call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read them.",
+  "agents.check.sheetsOmittedMore.other":
+    "{count} more sheets have commentary rows not given (past the 4-part cap); call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read them.",
   // Why a change given with a sentence wasn't kept (#3715). One that its verdict takes none of asks
   // for nothing more, so that the line never reads as a reason to report a sentence otherwise.
   "agents.check.changeTakesNone":
@@ -8860,6 +9114,7 @@ export const en = {
     "No change was kept for sentence {sentences}: it holds the character that stands for a Citation or figure in the sentence. To give one, report that sentence again with the same verdict and only the words around it.",
   "agents.check.changeTooLong":
     "No change was kept for sentence {sentences}: it is longer than one sentence can be ({max} characters). To give one, report that sentence again with the same verdict and a change of that sentence alone.",
+  "agents.check.sentenceHeld": "Sentence {n}: “{text}”",
   "agents.check.explainInChinese":
     "Marked with an explanation in English, and the note is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
   "agents.check.explainInEnglish":
@@ -8944,13 +9199,17 @@ export const en = {
   "agents.mind.usersWrote": "(the User wrote this)",
   "agents.mind.usersChanged": "(the User changed this)",
   // Why an outside agent's proposed changes couldn't be read (#352), for it to put right.
-  "agents.propose.list": "List 1 to {max} changes.",
+  "agents.propose.list":
+    "List 1 to {max} changes. Send the rest in another propose_changes call, on the version this one returns.",
   "agents.propose.name":
     "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it, or ¶+ to add after the change before.",
+  "agents.propose.name.last":
+    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it (the last in this note is {last}), or ¶+ to add after the change before.",
   "agents.propose.removeChoice": "remove must be true or false.",
   "agents.propose.removeOnly": "To take {name} out, give remove and no text.",
   "agents.propose.text": "Give the text for {name}.",
-  "agents.propose.textTooLong": "The text for {name} is longer than {max} characters.",
+  "agents.propose.textTooLong":
+    "The text for {name} is longer than {max} characters. Send at most {max} characters a change and the rest as more changes, each ¶+ after the one before, up to {changes} changes a call.",
   "agents.propose.version": "Give the version read_mind returned with named.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
@@ -8968,6 +9227,8 @@ export const en = {
     "Not attached: unknown or expired sentence handle. Read the passage again with cited: true.",
   "agents.propose.citationHandleOutOfReach":
     "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
+  "agents.propose.citationHandleChanged":
+    "Not attached: the Document changed since it was read, and this sentence is no longer where it was. Read it again with cited: true.",
   "agents.propose.citationMalformed":
     "Not attached: malformed citation tag. Use a sentence handle from cited: true, [cite:passageId: exact quote], or a token from cite.",
   "agents.propose.citationTooManyFiles":
@@ -8987,18 +9248,52 @@ export const en = {
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
   "agents.propose.firstAdd":
     "¶+ adds after the change before it: name a paragraph first, or write at the top of the note, as into an empty one, with ¶0+.",
+  "agents.propose.firstAdd.after":
+    "¶+ adds after the change before it: name a paragraph first (the last is {last}, so {last}+ adds at the end), or write at the top of the note with ¶0+.",
   "agents.propose.firstWaiting":
     "The first paragraphs are already waiting for review. Let the user review them before proposing more.",
   "agents.propose.noParagraphs":
     "{name} isn’t in the note: it has no paragraphs to name. Write into it with ¶0+.",
   "agents.propose.outOfRange": "{name} isn’t in the note: its paragraphs are ¶1 to ¶{count}.",
+  "agents.propose.outOfRange.titleOnly":
+    "{name} isn’t in the note: ¶0 is its title (the last name), and it has no paragraphs yet. Write after it with ¶0+.",
   "agents.propose.outOfRange.titled":
     "{name} isn’t in the note: ¶0 is its title, and its paragraphs are ¶1 to ¶{count}.",
   "agents.propose.twice": "{name} is named twice: change each paragraph once.",
   "agents.propose.formula":
     "In {name}, a Citation sits between two dollar signs, which read as a formula: write it outside them.",
   "agents.propose.table":
-    "The text for {name} has lines that read as a table’s rows but make no table.",
+    "The text for {name} has lines that read as a table’s rows but make no table: send a table with its heading row and a | --- | row under it, or rows alone after one of a table’s cells.",
+  "agents.propose.tableTwice":
+    "{name} changes a table another change in this call changes too: send the table once, whole, to its name.",
+  "agents.propose.tableAndText":
+    "{name} is in a table: send one table alone, which replaces it there, and other text as a change of its own after the table.",
+  "agents.propose.tableWidth":
+    "In {name}, a row has {sent} cells and the table has {expected} columns: send each row with {expected} cells, an empty one as | |.",
+  "agents.propose.tableHandle":
+    "In {name}, {handle} isn’t a footnote or Citation this table or cell holds, or comes twice: keep each footnote’s and Citation’s handle once, in its cell, as read_mind gave it. To move one to another cell, send the table whole to its name.",
+  "agents.propose.tableParagraphs":
+    "{names} are one cell’s paragraphs: send that cell with each paragraph’s name before its words, as read_mind gave them, or change each paragraph by its name.",
+  "agents.propose.tableLarge":
+    "So many rows of the table {name} is in change at once that they can’t be told apart: change its rows or cells by their names, or send new rows after a cell.",
+  "agents.propose.figureHandle":
+    "In {name}, {handle} isn’t a calculated figure this paragraph or table holds, or comes twice: keep each [figure:n] once, where read_mind gave it, or leave it out to take the figure out.",
+  "agents.propose.tableFigureHandle":
+    "In {name}, {handle} isn’t a calculated figure this table or cell holds, or comes twice: keep each [figure:n] once, in its cell, as read_mind gave it, or leave it out to take the figure out. To move one to another cell, send the table whole to its name.",
+  "agents.propose.figureShown":
+    "In {name}, {handle} shows another figure than the calculated figure it names: keep it as {kept}, as read_mind gave it, or leave it out to take the figure out.",
+  "agents.propose.figureWords":
+    "In {name}, {figure} is a calculated figure: keep its {handle} where read_mind gave it, or leave both out to take it out. Written as words, it would no longer be calculated.",
+  "agents.propose.tableAlign":
+    "In {name}, only the table’s alignment differs from what read_mind gave, and propose_changes doesn’t write alignment: the User sets it in the table. Send --- under each heading, as read_mind gave it.",
+  "agents.propose.tableGone":
+    "{name} is in a table, row or column you took out, so it is gone: read the note again with named before you change that table.",
+  "agents.propose.tableHeading":
+    "{name} is in the table’s heading row, which a table keeps: change its cells’ words by their names, or send the table whole to its name with the heading row it should have.",
+  "agents.propose.tableRowTwice":
+    "{name} is a cell of a table’s row, and the rows sent to it take that row’s place, yet one of them is a row the table has already: send only the rows that take that row’s place, or the table whole to its name.",
+  "agents.propose.tableMerged":
+    "The table {name} is in has merged cells, so its rows and columns stay as they are: change its cells’ words by their names.",
   "agents.propose.lost":
     "In {name}, a Citation sits where it can’t stay one, such as in a formula or a link’s address: write it after the words it cites.",
   "agents.propose.visualAdded":
@@ -9252,6 +9547,7 @@ export const en = {
   "agents.reason.no-folders": "it had no Folders to read",
   "agents.reason.outside-scope": "a Folder not shared with it",
   "agents.reason.not-found": "nothing like that in its Folders",
+  "agents.reason.not-read": "Documents that weren’t read",
   "agents.reason.chat-not-ready": "no AI model was ready",
   "agents.reason.invalid": "a request IncarnaMind couldn’t read",
   "agents.reason.failed": "something went wrong",
@@ -9260,6 +9556,7 @@ export const en = {
   "agents.reason.waiting": "a paragraph had changes waiting",
   "agents.reason.too-many": "it had reached its limit for the hour",
   "agents.reason.no-python": "this computer can’t run code for it",
+  "agents.reason.repeated": "the same report was refused twice",
   "agents.connect.title": "Let {agent} read your Documents?",
   "agents.connect.body":
     "It can read the Folders you share, with the Folders inside them, and the notes, meetings and Canvases in them, with each meeting’s Transcript and the speakers’ names it holds; with Not in a Folder, also the notes and Canvases it writes there. All your Documents and notes means every Folder, those you make later too, and what is in no Folder, your notes there included, but not the examples: once you ask it something in an example or press Check there with it, it reads that example’s note, with anything you typed in it, and the example’s own Documents, for as long as IncarnaMind keeps that request. A Folder that keeps its work inside it is never part of that, and is shared only on its own. Listing them sends each Folder’s name, internal id and place among them, the name, kind and internal id of each Document in it, each note’s name, internal id and last-change time, with when a meeting started, and each Canvas’s title, internal id, version and last-change time; reading a Canvas sends its HTML and its files’ names, kinds and sizes. IncarnaMind can also run code for it on this computer: over a sheet or CSV file in those Folders, sending it what the code gives, and over the names, kinds, Folders and Tags of what it may read, sending it only the numbers. Everything it lists or reads goes to the AI model {agent} uses, under that service’s terms; some plans may train on it. When you ask it to organize Documents, it can read their opening text and the names and ids of Tags used on Documents in its shared Folders. Its suggestions wait for your confirmation.",
@@ -9398,8 +9695,12 @@ export const en = {
   // A check run on the User's own command-line AI in the background (#3606).
   "agents.asked.stop": "Stop",
   "agents.asked.checkAgain": "Check again",
+  "agents.asked.tryAgain": "Try again",
   "agents.asked.short.failed": "{agent} stopped",
+  "agents.asked.short.unkept": "Partly checked",
   "agents.asked.short.unavailable": "Couldn’t check",
+  "agents.asked.problem.timeout":
+    "{agent} took longer than 30 minutes, so the check stopped. Try again.",
   "agents.ownCheck.openSettings": "Open Settings",
   "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "agents.ownCheck.problem.signed-out.other":
@@ -9429,6 +9730,21 @@ export const en = {
     "{agent} stopped: “Keep everything on this computer” is on.",
   "agents.ownCheck.problem.taken-back":
     "{agent} stopped: running it in the background was turned off in Settings › Privacy.",
+  "agents.ownCheck.problem.refused":
+    "This check stopped because the same report couldn’t be accepted. Try again.",
+  "agents.ownCheck.problem.evidence-unkept":
+    "IncarnaMind couldn’t keep the evidence for part of this check. The other marks stand.",
+  "agents.ownCheck.problem.evidence-unkept.one":
+    "IncarnaMind couldn’t keep the evidence for 1 sentence. The other marks stand.",
+  "agents.ownCheck.problem.evidence-unkept.many":
+    "IncarnaMind couldn’t keep the evidence for {count} sentences. The other marks stand.",
+  "agents.ownCheck.problem.partly-checked":
+    "Part of this check didn’t finish. The other marks stand. Try again.",
+  "agents.ownCheck.problem.partly-checked.one":
+    "1 sentence wasn’t checked. The other marks stand. Try again.",
+  "agents.ownCheck.problem.partly-checked.many":
+    "{count} sentences weren’t checked. The other marks stand. Try again.",
+  "agents.ownCheck.problem.changed": "The note changed while {agent} was checking it. Try again.",
   "agents.ownCheck.problem.failed": "{agent} stopped before it finished. Try again.",
   // A check run on Codex stopped by its watch, or ended by its service with no category (#3639).
   "agents.ownCheck.problem.outside":
@@ -9437,6 +9753,10 @@ export const en = {
     "{agent} stopped before finishing. Open the check in {agent}.",
   "agents.ownCheck.problem.service":
     "{agent} stopped before finishing. Check your sign-in and usage in {agent}.",
+  // A check that kept more than a run may, or one that stopped after some of its marks landed (#3955).
+  "agents.ownCheck.problem.too-much":
+    "{agent} wrote more than IncarnaMind keeps for one check, so the check stopped. Try again.",
+  "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
@@ -9543,6 +9863,9 @@ export const en = {
   "noteColumn.failed.propose_deck_changes": "Couldn’t change the deck",
   "noteColumn.failed.named": "Couldn’t finish “{summary}”",
   "noteColumn.failed.step": "Couldn’t complete a step",
+  "noteColumn.done.ownTool": "Used one of its own tools",
+  "noteColumn.done.helper": "Had a helper do part of the work",
+  "noteColumn.done.toolSearch": "Looked up the tools it needed",
   "noteColumn.step.failed": "couldn’t finish",
   "noteColumn.command.ran": "Ran a command",
   "noteColumn.command.denied": "Didn’t run a command: you denied it",
@@ -9638,6 +9961,24 @@ export const en = {
   "noteColumn.deleteCommand": "Delete conversation",
   // What the User's own AI asks before it uses a tool of its own in a Note's conversation, and its
   // steps with them (#3653).
+  "ownAsk.wants.command": "{agent} wants to run a command",
+  "ownAsk.noPurpose": "{agent} gave no reason for this command",
+  "ownAsk.wants.write": "{agent} wants to write a file",
+  "ownAsk.wants.change": "{agent} wants to change a file",
+  "ownAsk.wants.read": "{agent} wants to read files",
+  "ownAsk.wants.web": "{agent} wants to open a web page",
+  "ownAsk.wants.search": "{agent} wants to search the web",
+  "ownAsk.wants.tool": "{agent} wants to use a tool",
+  "ownAsk.wants.skill": "{agent} wants to use the skill “{skill}”",
+  // The card's second line: only what the ask itself names (#3942).
+  "ownAsk.facts.uses": "uses {paths}",
+  "ownAsk.facts.home": "your home folder",
+  "ownAsk.facts.query": "the address carries a query",
+  "ownAsk.facts.fileIn": "{file} in {folder}",
+  "ownAsk.facts.tool": "{tool} on {server}, set up in {agent}",
+  "ownAsk.showDetails": "Show details",
+  "ownAsk.hideDetails": "Hide details",
+  "ownAsk.lines": "{count} lines",
   "ownAsk.title.command": "Run a command",
   "ownAsk.title.write": "Write a file",
   "ownAsk.title.change": "Change a file",
@@ -9646,24 +9987,16 @@ export const en = {
   "ownAsk.title.search": "Search the web",
   "ownAsk.title.tool": "Use {tool} from {server}",
   "ownAsk.title.skill": "Use the skill “{skill}”",
-  "ownAsk.key.in": "in",
-  "ownAsk.key.what": "what",
-  "ownAsk.key.server": "server",
-  "ownAsk.key.runs": "runs",
-  "ownAsk.key.site": "site",
+  "ownAsk.key.in": "In",
+  "ownAsk.key.what": "What",
+  "ownAsk.key.runs": "Runs",
+  "ownAsk.key.site": "Site",
   "ownAsk.key.says": "{agent} says",
   "ownAsk.runs.background": "in the background",
   "ownAsk.runs.unsandboxed": "outside {agent}’s own sandbox",
   "ownAsk.steers": "This file changes how {agent} behaves from now on.",
   "ownAsk.endedAtAsk": "{agent} stopped and didn’t run what it asked to.",
   "ownAsk.unsure": "IncarnaMind can’t tell where this file leads.",
-  "ownAsk.moreLines.one": "1 more line · Show all",
-  "ownAsk.moreLines.other": "{count} more lines · Show all",
-  "ownAsk.more.below.one": "1 more line below · Show",
-  "ownAsk.more.below.other": "{count} more lines below · Show",
-  "ownAsk.more.above.one": "1 more line above · Show",
-  "ownAsk.more.above.other": "{count} more lines above · Show",
-  "ownAsk.here": "This conversation’s folder",
   "ownAsk.newFile.one": "New file · {count} line",
   "ownAsk.newFile.other": "New file · {count} lines",
   "ownAsk.wholeFile.one": "Writes the whole file again · {count} line",
@@ -9676,9 +10009,6 @@ export const en = {
   "ownAsk.cellWhole.one": "Writes a cell again · {count} line",
   "ownAsk.cellWhole.other": "Writes a cell again · {count} lines",
   "ownAsk.cellGone": "Deletes a cell",
-  "ownAsk.serverOf": "{server} · set up in {agent}",
-  "ownAsk.showAll": "Show all",
-  "ownAsk.showLess": "Show less",
   "ownAsk.showChange": "Show the change",
   "ownAsk.hideChange": "Hide the change",
   "ownAsk.answer.once": "Allow once",
@@ -9712,6 +10042,19 @@ export const en = {
   "ownAsk.what.reads": "reading {folder}",
   "ownAsk.what.changes": "edits in {folder}",
   "ownAsk.what.file": "edits to the file {file}",
+  "ownAsk.what.thisCommand": "this command",
+  "ownAsk.what.named": "“{name}”",
+  "ownAsk.what.edits": "all edits",
+  "ownAsk.what.mode": "switching to {mode}",
+  "ownAsk.what.folders": "access to {what}",
+  // What a lasting answer covers, in a few words, under its button; Details shows every part whole.
+  "ownAsk.covers": "Covers {what}",
+  "ownAsk.covers.two": "{first} and {last}",
+  "ownAsk.covers.more": "{first}, and {last}",
+  "ownAsk.covers.comma": ", ",
+  "ownAsk.covers.details": "Details",
+  "ownAsk.covers.hide": "Hide details",
+  "ownAsk.covers.answer": "{answer}: ",
   "ownAsk.answers": "Reply to {agent}",
   "ownAsk.announce": "{agent} asks: {title}. {value}. Answers: {answers}. Shift+Tab to answer.",
   "ownAsk.doing.command": "Running {value}",
@@ -9771,6 +10114,11 @@ export const en = {
   "noteAsk.did.run_analysis": "Worked out figures",
   "noteAsk.did.publish_canvas": "Made a page",
   "noteAsk.did.save_as_word": "Made the Word file “{summary}”",
+  "noteAsk.did.read_mind.any": "Read the note",
+  "noteAsk.did.search.any": "Searched your Documents",
+  "noteAsk.did.propose_changes.any": "Changed the note",
+  "noteAsk.did.create_mind.any": "Wrote a new note",
+  "noteAsk.did.save_as_word.any": "Made a Word file",
   "noteAsk.did.show_citation": "Showed a citation",
   "noteAsk.did.list_sorting": "Looked through your Library",
   "noteAsk.did.propose_sorting": "Organized your Library",
@@ -9823,6 +10171,7 @@ export const en = {
   "noteAsk.problem.compaction":
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
+  "noteAsk.problem.refused": "{agent} stopped because the same report couldn’t be accepted.",
   "noteAsk.problem.no-reply": "{agent} ended without a reply.",
   "noteAsk.problem.background-stopped":
     "{agent} was still working in the background, so that work was stopped.",
@@ -9838,6 +10187,12 @@ export const en = {
   "noteAsk.problem.outside": "{agent} stopped because it asked for something outside this request.",
   "noteAsk.problem.unreadable": "{agent} stopped before it finished.",
   "noteAsk.problem.service": "{agent} stopped before it finished.",
+  // A request that kept more than a run may, or one that stopped after its work landed (#3955).
+  "noteAsk.problem.too-much":
+    "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
+  "noteAsk.problem.too-long":
+    "{agent} stopped: too many Documents for its model. Ask about fewer, or pick a model that reads more.",
+  "noteAsk.kept": "{why} What it did before that is kept.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "error.agent.meetingUnavailable": "This meeting transcript is unavailable.",
   "agents.ask.request.meeting":
@@ -10029,8 +10384,28 @@ export const en = {
     "My message is about the document I have open in IncarnaMind: {documents}.",
   "agents.ask.request.documents":
     "My message is about the documents I have open in IncarnaMind, the one in front first: {documents}.",
+  "agents.ask.request.documentsPartial":
+    "My message is about the documents I have open in IncarnaMind, the one in front first: {documents} ({count} more not listed here).",
   "agents.ask.request.scope":
-    "I limited this question to these folders and documents in IncarnaMind: {items}. Look only there.",
+    "Look only in these folders and documents in IncarnaMind for this question: {items}.",
+  "agents.ask.request.scopePartial":
+    "Look only in these folders and documents in IncarnaMind for this question: {items} ({count} more not listed here; {how}).",
+  "agents.ask.request.scopeCountOnly.folder":
+    "Look only in the folder chosen in IncarnaMind for this question ({how}).",
+  "agents.ask.request.scopeCountOnly.document":
+    "Look only in the document chosen in IncarnaMind for this question ({how}).",
+  "agents.ask.request.scopeCountOnly.other":
+    "Look only in the {count} folders and documents chosen in IncarnaMind for this question ({how}).",
+  "agents.ask.request.scopeForRequest":
+    "Look only in these folders and documents in IncarnaMind for this request: {items}.",
+  "agents.ask.request.scopeForRequestPartial":
+    "Look only in these folders and documents in IncarnaMind for this request: {items} ({count} more not listed here; {how}).",
+  "agents.ask.request.scopeForRequestCountOnly.folder":
+    "Look only in the folder chosen in IncarnaMind for this request ({how}).",
+  "agents.ask.request.scopeForRequestCountOnly.document":
+    "Look only in the document chosen in IncarnaMind for this request ({how}).",
+  "agents.ask.request.scopeForRequestCountOnly.other":
+    "Look only in the {count} folders and documents chosen in IncarnaMind for this request ({how}).",
   "agents.ask.request.item": "{name} ({idName}: {id})",
   "agents.ask.request.check":
     "My message is about my note {title} in IncarnaMind (mindId: {mindId}). Check every sentence of it against my Documents: use check_mind_yourself, then hand your results back with report_check. Then tell me which sentences need a look.",
@@ -10050,9 +10425,9 @@ export const en = {
   "agents.ask.line.selection.ask":
     "About my document {document} in IncarnaMind, the words {quote}:",
   "agents.ask.request.selection":
-    "My message is about my note {title} in IncarnaMind (mindId: {mindId}). These are the words I selected in it, a line for each paragraph:\n\n{selection}\n\n{task}",
+    "My message is about my note {title} in IncarnaMind (mindId: {mindId}). {task}\n\nThese are the words I selected in it, a line for each paragraph:\n\n{selection}",
   "agents.ask.request.selectionDocument":
-    "My message is about these words I selected in IncarnaMind{where}:\n\n{selection}\n\nAnswer what my message asks about them, from the document they are in and my other Documents where they help.",
+    "My message is about these words I selected in IncarnaMind{where}. Answer what my message asks about them, from the document they are in and my other Documents where they help.\n\n{selection}",
   "agents.ask.request.selection.where": " ({where})",
   "agents.ask.selection.explain":
     "Explain them to me here in chat, using my Documents where they help. Change nothing in the note.",

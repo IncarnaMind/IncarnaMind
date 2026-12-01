@@ -77,6 +77,7 @@ import { checkRunOf } from "./runCheck";
 import {
   type ChecksRun,
   claimsAtOnce,
+  earlierOf,
   earlyChecks,
   type QueuedClaim,
   type RunChecksOptions,
@@ -101,8 +102,10 @@ import {
 } from "./sentences";
 import {
   deckSaidOf,
+  framingReader,
   isPerCellWorkbook,
   judgedWithOf,
+  liveSheetFramingText,
   liveSheetText,
   readingOf,
   resolveWorkbookBasisFromBlocks,
@@ -134,6 +137,8 @@ export type OutsideCheck =
 
 export interface MindCheckOptions extends RunChecksOptions {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  /** The Mind's own title; empty when it has none. */
+  mindTitle?(mindId: string): string;
   modelInUse(own: ChatModelChoice | null): ChatModelChoice | null;
   prepare: VerifyOptions["prepare"];
   /** The model, prepared with nothing asked of the User, or why it can't be used so. */
@@ -411,8 +416,9 @@ export function createMindCheck(options: MindCheckOptions) {
     );
     const folderId = options.mindFolder(mindId);
     const scope = content.readSettings(mindId, mindScopeIn);
+    const title = options.mindTitle?.(mindId) ?? "";
     const changeable = content.read(mindId, (blocks) => {
-      const reading = readingOf(blocks, { versions, folderId, scope, reach: null });
+      const reading = readingOf(blocks, { versions, folderId, scope, reach: null, title });
       return checkedSentences(blocks).flatMap((marked) =>
         addedCouldChange(marked.check, reading.ofMarked(marked, marked.check))
           ? [marked.check]
@@ -536,11 +542,18 @@ export function createMindCheck(options: MindCheckOptions) {
     );
     const folderId = options.mindFolder(mindId);
     const scope = content.readSettings(mindId, mindScopeIn);
+    const title = options.mindTitle?.(mindId) ?? "";
     const added = mode === "added" ? addedSince(mindId) : null;
     return content.read(mindId, (blocks) => {
-      const theUsers = readingOf(blocks, { versions: userVersions, folderId, scope, reach: null });
+      const theUsers = readingOf(blocks, {
+        versions: userVersions,
+        folderId,
+        scope,
+        reach: null,
+        title,
+      });
       const theAgents = reach
-        ? readingOf(blocks, { versions: agentVersions, folderId, scope, reach })
+        ? readingOf(blocks, { versions: agentVersions, folderId, scope, reach, title })
         : theUsers;
       const userMade = (check: ClaimCheckAttributes) =>
         check.scope.widened || check.scope.chosen != null || isUserLibraryCheck(check);
@@ -656,6 +669,7 @@ export function createMindCheck(options: MindCheckOptions) {
           (ANALYSIS_REASONS.has(shown.reason) ||
             shown.reason === "assistant-conclusion" ||
             shown.reason === "library-unsettled" ||
+            shown.reason === "too-long" ||
             (shown.reason === "found-elsewhere" && mark?.check.state !== "not-checked"));
         if (mark && settled) {
           held.push(mark.check.checkedAt);
@@ -820,8 +834,10 @@ export function createMindCheck(options: MindCheckOptions) {
       verification: Verification | null;
       tableCache: TableCache;
       liveSheets: Record<string, string> | undefined;
+      framingSheets: Record<string, string> | undefined;
       resolvedBasis: ResolvedWorkbookBasis | undefined;
       layouts: Map<Y.XmlElement, TableLayout>;
+      framing(element: Y.XmlElement): string;
     }
 
     const sentenceLookupKey = (
@@ -846,6 +862,7 @@ export function createMindCheck(options: MindCheckOptions) {
       const verification = blocks.doc ? verificationOf(blocks.doc) : null;
       const tableCache = createTableCache();
       const liveSheets = verification ? liveSheetText(blocks, verification) : undefined;
+      const framingSheets = verification ? liveSheetFramingText(blocks, verification) : undefined;
       const resolvedBasis =
         verification && isPerCellWorkbook(verification)
           ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
@@ -857,8 +874,10 @@ export function createMindCheck(options: MindCheckOptions) {
         verification,
         tableCache,
         liveSheets,
+        framingSheets,
         resolvedBasis,
         layouts: new Map<Y.XmlElement, TableLayout>(),
+        framing: framingReader(options.mindTitle?.(mindId) ?? ""),
       };
       return cachedPlacement;
     };
@@ -884,7 +903,8 @@ export function createMindCheck(options: MindCheckOptions) {
       const owners = (placement.marksByElement.get(sentence.element) ?? []).filter(
         (each) => each.from < sentence.to && each.to > sentence.from,
       );
-      const previousParts = owners.find((each) => each.check.text === sentence.text)?.check.parts;
+      const sameText = owners.find((each) => each.check.text === sentence.text)?.check;
+      const previousParts = sameText?.parts;
       const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
       const within = scopeFor(claim);
       const mark: ClaimCheckAttributes = {
@@ -909,7 +929,15 @@ export function createMindCheck(options: MindCheckOptions) {
         checkedAt,
         ...(reach && { outside: true as const }),
       };
-      const { verification, tableCache, liveSheets, resolvedBasis, layouts } = placement;
+      const {
+        verification,
+        tableCache,
+        liveSheets,
+        framingSheets,
+        resolvedBasis,
+        layouts,
+        framing,
+      } = placement;
       const rowClaim = sentence.figures?.some(
         (figure) =>
           figure.locator.kind === "text" && figure.locator.from.blockId !== sentence.blockId,
@@ -920,10 +948,10 @@ export function createMindCheck(options: MindCheckOptions) {
       // A line of a deck or workbook is judged with its slide or sheet, as the file's check judges it (#3455, #3506).
       const framed =
         deckSaidOf(sentence, verification, tableCache) ??
-        sheetSaidOf(sentence, verification, liveSheets, tableCache);
-      if (framed) {
-        mark.judgedWith = judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache);
-      }
+        sheetSaidOf(sentence, verification, liveSheets, tableCache, framingSheets);
+      mark.judgedWith = framed
+        ? { file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache) }
+        : { framing: framing(sentence.element) };
       const own = checkText(sentence, layouts);
       const said = framed ?? row ?? own;
       // A row is asked whole, in words that aren't the sentence's.
@@ -940,14 +968,17 @@ export function createMindCheck(options: MindCheckOptions) {
           place: { blockId: sentence.blockId, from: sentence.from },
           scope: within.scope,
           ...(previousParts && {
-            previous: whole
-              ? previousParts.length === 1 &&
-                previousParts[0]?.kind === "fact" &&
-                previousParts[0].span.start === 0 &&
-                previousParts[0].span.end === sentence.text.length
-                ? [{ ...previousParts[0], span: { start: 0, end: said.claim.length } }]
-                : undefined
-              : previousParts,
+            previous: earlierOf(
+              sameText,
+              whole
+                ? previousParts.length === 1 &&
+                  previousParts[0]?.kind === "fact" &&
+                  previousParts[0].span.start === 0 &&
+                  previousParts[0].span.end === sentence.text.length
+                  ? [{ ...previousParts[0], span: { start: 0, end: said.claim.length } }]
+                  : undefined
+                : previousParts,
+            ),
           }),
           ...(priorParts && { priorParts }),
         },

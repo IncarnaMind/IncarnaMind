@@ -19,6 +19,8 @@ import {
   claimCheckActions,
   type FigureCheckAttributes,
   type FigureFootingNow,
+  type JudgedWith,
+  type JudgedWithKind,
   type RecordCiteResult,
   type RetainedFigureAnalysis,
   type SearchScope,
@@ -189,6 +191,56 @@ export function keepRecordCites<Check extends { versions: CheckedVersion[] }>(
   return { ...check, recordCites: [...recordCites], versions: [...versions.values()] };
 }
 
+/** A check's attributes as its mark keeps them (`storedCheck`). */
+export type StoredClaimCheck = Omit<ClaimCheckAttributes, "judgedWith"> & {
+  judgedWith?: JudgedWith | string;
+  /** The rows a workbook's figure was read by (`JudgedWith.rows`), beside its file's record. */
+  judgedRows?: string;
+};
+
+/**
+ * A check's attributes as its mark keeps them: a record of a file's line alone stays the plain
+ * string that builds before #3986 write and read, so they keep a deck's or a sheet's records; the
+ * rows a sheet's figure was read by go beside it, which those builds leave aside.
+ */
+export function storedCheck(check: ClaimCheckAttributes): StoredClaimCheck {
+  const { rows, ...judged } = check.judgedWith ?? {};
+  return judged.file !== undefined && Object.keys(judged).length === 1
+    ? { ...check, judgedWith: judged.file, ...(rows !== undefined && { judgedRows: rows }) }
+    : { ...check };
+}
+
+/**
+ * What a result was judged with, as its mark holds it (`storedCheck`): a file's fingerprint alone
+ * is a string. A kind this build doesn't know is kept, so writing the mark back keeps what a newer
+ * build recorded.
+ */
+export function readJudgedWith(value: unknown): JudgedWith | null {
+  if (typeof value === "string") return value === "" ? null : { file: value };
+  if (!isRecord(value)) return null;
+  const kinds = Object.entries(value).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== "",
+  );
+  return kinds.length > 0 ? Object.fromEntries(kinds) : null;
+}
+
+/** Whether what a result was judged with reads otherwise now, of the kinds `now` knows. */
+export function judgedOtherwise(recorded: JudgedWith, now: JudgedWith): boolean {
+  return (Object.keys(recorded) as JudgedWithKind[]).some(
+    (kind) => now[kind] !== undefined && now[kind] !== recorded[kind],
+  );
+}
+
+/** Whether two records of what results are judged with now are the same. */
+export const sameJudgedWith = (
+  a: JudgedWith | null | undefined,
+  b: JudgedWith | null | undefined,
+): boolean =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    (Object.keys({ ...a, ...b }) as JudgedWithKind[]).every((kind) => a[kind] === b[kind]));
+
 /** A check's attributes as a mark holds them, or null when they aren't one's. Unknown values read safely. */
 function readCheckBasis(value: unknown): ClaimCheckBasis | null {
   if (!isRecord(value)) return null;
@@ -204,6 +256,8 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
   const otherwise = Array.isArray(value.otherwise)
     ? value.otherwise.filter((quote): quote is string => typeof quote === "string")
     : [];
+  const judgedWith = readJudgedWith(value.judgedWith);
+  const judgedRows = text(value.judgedRows);
   const check: ClaimCheckAttributes = {
     id,
     request: text(value.request) ?? "",
@@ -236,7 +290,12 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ...(text(value.fromAnswer) !== null && { fromAnswer: text(value.fromAnswer) as string }),
     ...(value.citedOnly === true && { citedOnly: true }),
     ...(value.outside === true && { outside: true }),
-    ...(text(value.judgedWith) !== null && { judgedWith: text(value.judgedWith) as string }),
+    ...(judgedWith && {
+      judgedWith:
+        judgedRows !== null && judgedWith.file !== undefined
+          ? { ...judgedWith, rows: judgedRows }
+          : judgedWith,
+    }),
   };
   if (value.parts !== undefined && value.parts !== null) {
     const parts = readClaimParts(value.parts, check.text, check.state);
@@ -431,6 +490,7 @@ export const UNCHECKABLE_FAILURES: ReadonlySet<ClaimCheckFailure> = new Set([
   "kept-inside",
   "outside-scope",
   "library-unsettled",
+  "too-long",
 ]);
 
 /** Whether a check's result is one a check cannot settle for this sentence, rather than one still to make. */
@@ -474,10 +534,10 @@ export interface ClaimCheckNow {
   /** The walled Folder that keeps a Document inside it, seen from the Note; null when it may read it. */
   keptInside?: ((documentId: string) => string | null) | null;
   /**
-   * The fingerprint of what the sentence's result would stand on now (`ClaimCheckBasis.judgedWith`),
-   * read only for a result that kept one; null, or absent, where it isn't known.
+   * What the sentence's result would be judged with now (`ClaimCheckBasis.judgedWith`), of each
+   * kind it recorded, read only for a result that recorded one; null, or absent, where it isn't known.
    */
-  judgedWith?(): string | null;
+  judgedWith?(): JudgedWith | null;
   /**
    * The Documents whoever reads the result reaches: an outside agent's (#3412). A result resting
    * on another doesn't stand for it. Null, or absent, for the User, who reaches every Document.
@@ -1023,13 +1083,9 @@ function libraryInReach(
  * read are at the versions it read, and each Document it rests on is one the reader reaches.
  */
 export function claimCheckShown(check: ClaimCheckAttributes, now: ClaimCheckNow): ClaimCheckShown {
-  const shown = shownNow(check, now);
+  const shown = judgedShown(check, shownNow(check, now), now);
   if (shown.state === "checking" || shown.state === "needs-recheck" || shown.state === "kept")
     return shown;
-  const judged = check.judgedWith !== undefined ? (now.judgedWith?.() ?? null) : null;
-  if (judged !== null && judged !== check.judgedWith) {
-    return { state: "needs-recheck", why: "context" };
-  }
   const { reach } = now;
   if (reach) {
     const relied = reliedOn(check);
@@ -1053,6 +1109,23 @@ export function claimCheckShown(check: ClaimCheckAttributes, now: ClaimCheckNow)
     }
   }
   return shown;
+}
+
+/**
+ * How a result of `check`, or one of its figures, shows (`shown`): a verdict needs a new check where
+ * what `check` was judged with reads otherwise now (#3455, #3986).
+ */
+export function judgedShown(
+  check: ClaimCheckAttributes,
+  shown: ClaimCheckShown,
+  now: Pick<ClaimCheckNow, "judgedWith">,
+): ClaimCheckShown {
+  if (shown.state === "checking" || shown.state === "needs-recheck" || shown.state === "kept")
+    return shown;
+  const judged = check.judgedWith ? (now.judgedWith?.() ?? null) : null;
+  return judged && check.judgedWith && judgedOtherwise(check.judgedWith, judged)
+    ? { state: "needs-recheck", why: "context" }
+    : shown;
 }
 
 function shownNow(check: ClaimCheckAttributes, now: ClaimCheckNow): ClaimCheckShown {

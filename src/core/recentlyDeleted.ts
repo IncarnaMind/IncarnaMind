@@ -162,6 +162,10 @@ function purge(
       [at, at, list],
     );
     forgetMindBlocks(db, ids, at);
+    db.run(
+      `UPDATE mind_reframed_results SET deleted_at = ?, updated_at = ? WHERE mind_id ${IN} AND deleted_at IS NULL`,
+      [at, at, list],
+    );
     // Its checks' evidence and figure inputs are retained under the Mind (ADR-0021).
     db.run(
       `UPDATE retained_versions SET deleted_at = ?, updated_at = ?

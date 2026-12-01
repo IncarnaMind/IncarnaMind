@@ -13,7 +13,15 @@ import type { Writable } from "node:stream";
 import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
-import { object, processes, readJsonLines, StalledError, wholeTree } from "./agentCommand";
+import {
+  MAX_LINE_BYTES,
+  object,
+  processes,
+  readJsonLines,
+  StalledError,
+  wholeTree,
+} from "./agentCommand";
+import { keptBytes, told } from "./keptBytes";
 import {
   hasOpenCodeSubstitution,
   inspectOpenCodePermissions,
@@ -56,7 +64,6 @@ const STEP_MS = 10 * 60_000;
 const HEARD_EVERY_MS = 1_000;
 const SAY_EVERY_MS = 1_000;
 const MAX_THOUGHT_CHARS = 4000;
-const RAW_TIMES = 8;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const errorCode = (error: unknown) =>
@@ -319,7 +326,9 @@ export interface OpenCodeConversation {
  * before spawning if the inherited value is not valid JSON).
  */
 export async function runOpenCodeConversation(run: OpenCodeConversation): Promise<OwnAiEnd> {
-  const { progress, own } = run;
+  const { own } = run;
+  const kept = keptBytes(run.maxBytes);
+  const progress = run.progress && told(kept, run.progress);
   const environment = await processes.environment();
   const inheritedConfigContent = environment.OPENCODE_CONFIG_CONTENT ?? "";
   // Validate inherited OPENCODE_CONFIG_CONTENT before touching disk or spawning any OpenCode process.
@@ -465,8 +474,19 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     let partText = "";
     let resetPart = false;
     const queued: { id: string; prompt: string }[] = [];
+    // Each call of the request as its updates merge it, until it ends: counted as it is kept (#3955),
+    // for an update brings its input again, its output so far, and keys of OpenCode's own.
     const toolCalls = new Map<string, Record<string, unknown>>();
+    const keepCall = (callId: string, record: Record<string, unknown>) => {
+      toolCalls.set(callId, record);
+      kept.hold(`call ${callId}`, Buffer.byteLength(JSON.stringify(record)));
+    };
+    const dropCall = (callId: string) => {
+      toolCalls.delete(callId);
+      kept.hold(`call ${callId}`, 0);
+    };
     // A call's record goes once it ends, as nothing reads it after; a late update to it is ignored.
+    // Its id stays to the request's end, and counts (#3955).
     const finished = new Set<string>();
     const ownSteps = new Map<string, NoteAction>();
     const going = new Map<string, number>();
@@ -513,12 +533,16 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       progress?.({ kind: "thinking", text: saying });
     };
 
+    // A question of OpenCode's, kept while it waits on the User: it counts until it is let go (#3955).
+    const asking = (id: unknown, params?: Record<string, unknown>) =>
+      kept.hold(`ask ${String(id)}`, params ? Buffer.byteLength(JSON.stringify(params)) : 0);
     let cancelledSent = false;
     const cancelSession = () => {
       if (cancelledSent) return;
       cancelledSent = true;
       for (const [id, waiting] of questions) {
         waiting.abort();
+        asking(id);
         rpc?.respond(id, { outcome: { outcome: "cancelled" } });
       }
       questions.clear();
@@ -535,6 +559,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       if (!rpc || sessionId === null || run.signal.aborted) return;
       for (const [qId, waiting] of questions) {
         waiting.abort();
+        asking(qId);
         rpc.respond(qId, { outcome: { outcome: "cancelled" } });
       }
       questions.clear();
@@ -547,8 +572,9 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       reply = "";
       partText = "";
       resetPart = false;
-      toolCalls.clear();
+      for (const callId of [...toolCalls.keys()]) dropCall(callId);
       finished.clear();
+      kept.reset();
       ownSteps.clear();
       going.clear();
       childCalls.clear();
@@ -797,7 +823,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       const callId = text(rawTool.toolCallId);
       const merged =
         callId !== "" ? mergeOpenCodeToolCall(toolCalls.get(callId), rawTool) : rawTool;
-      if (callId !== "") toolCalls.set(callId, merged);
+      if (callId !== "") keepCall(callId, merged);
 
       // Decide auto-allow strictly from the incoming ask's own fields, never merged history.
       if (isDirectOurOpenCodeServer(rawTool, SERVER)) {
@@ -834,6 +860,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       }
       const waiting = new AbortController();
       questions.set(id, waiting);
+      asking(id, params);
       helpers.cancelSettle();
       const { answer, ...asked } = question;
       own
@@ -864,7 +891,10 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           },
         )
         .finally(() => {
-          if (questions.get(id) === waiting) questions.delete(id);
+          if (questions.get(id) === waiting) {
+            questions.delete(id);
+            asking(id);
+          }
           if (helpers.isLive()) helpers.armSettle();
         });
     };
@@ -874,13 +904,15 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       const callId = text(update.toolCallId);
       if (callId === "" || finished.has(callId)) return;
       const merged = mergeOpenCodeToolCall(toolCalls.get(callId), update);
-      toolCalls.set(callId, merged);
+      keepCall(callId, merged);
       const status = text(merged.status);
 
       if (status === "completed" || status === "failed") {
-        toolCalls.delete(callId);
+        dropCall(callId);
         finished.add(callId);
+        kept.add(callId);
         going.delete(callId);
+        const inputTold = toldDirectInput.has(callId);
         toldDirectStart.delete(callId);
         toldDirectInput.delete(callId);
         const bg = !isChild && status === "completed" ? helpers.onToolCompleted(merged) : null;
@@ -895,7 +927,11 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             action: withBg(existing),
             state: status === "failed" ? "failed" : "done",
           });
-        } else if (!isOnlyOurOpenCodeServer(merged, SERVER)) {
+        } else if (isOnlyOurOpenCodeServer(merged, SERVER)) {
+          // Its step is the one the server keeps once it hears it; one whose input wasn't told
+          // counts here, as a told one did (#3955).
+          if (!inputTold) kept.called(object(merged.rawInput));
+        } else {
           const action = actionOfOpenCodeTool(merged, places, steering, SERVER);
           if (action) {
             progress?.({
@@ -1007,6 +1043,8 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       if (type === "status") {
         const status = text(params.status);
         const change = helpers.onChildStatus(childId, status);
+        // The helper's id is kept while the run lasts; its status messages are read and let go (#3955).
+        if (change === "opened") kept.add(childId);
         if (change === "closed" && childId !== "") {
           const prefix = `${childId}:`;
           const tracked = childCalls.get(childId);
@@ -1015,7 +1053,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             if (belongs(key)) going.delete(key);
           }
           for (const key of [...toolCalls.keys()]) {
-            if (belongs(key)) toolCalls.delete(key);
+            if (belongs(key)) dropCall(key);
           }
           for (const [key, action] of [...ownSteps.entries()]) {
             if (!belongs(key)) continue;
@@ -1058,24 +1096,16 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       agent: "OpenCode",
       signal: AbortSignal.any([run.signal, settled.signal]),
       end: cancelAndEnd,
-      maxBytes: run.maxBytes,
-      rawMaxBytes: run.maxBytes * RAW_TIMES,
-      counted: (message) => {
-        const method = text(message.method);
-        if (method === "opencode/session/child_update") {
-          return text(object(message.params).type) !== "update";
-        }
-        if (method !== "session/update") return true;
-        const update = object(object(message.params).update);
-        const kind = text(update.sessionUpdate);
-        if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") return false;
-        // A finished call's output isn't kept (#3955): only what the run holds counts.
-        const status = text(update.status);
-        return !(
-          (kind === "tool_call" || kind === "tool_call_update") &&
-          (status === "completed" || status === "failed")
-        );
-      },
+      kept,
+      lineMaxBytes: MAX_LINE_BYTES,
+      // IncarnaMind keeps none of OpenCode's messages whole (#3955). A question counts while it
+      // waits on the User (`asking`), each call's record while it is kept (`keepCall`), a helper's
+      // call too, each call of IncarnaMind's server as its step, each helper's id, and the steps and
+      // words of the conversation as they are told; the rest is read and let go: a question once
+      // answered, a call's end and what it returned, the thinking as it comes past a few thousand
+      // characters, a helper's status, what answers IncarnaMind's own requests, every other
+      // update, and another session's.
+      counted: () => false,
       stallMs: run.stallMs,
       busy: () => {
         if (waitingForTools || questions.size > 0 || helpers.hasOpenShell()) return true;
@@ -1293,8 +1323,8 @@ export async function deleteOpenCodeSessions(
     agent: "OpenCode",
     signal,
     end: () => tree.end(),
-    maxBytes: 1024 * 1024,
-    rawMaxBytes: 8 * 1024 * 1024,
+    kept: keptBytes(1024 * 1024),
+    lineMaxBytes: 8 * 1024 * 1024,
     begin(stdin) {
       rpc = acpWriter<boolean>(stdin);
       const writer = rpc;

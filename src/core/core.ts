@@ -261,13 +261,12 @@ import {
 } from "./documents";
 import { createEvidence, parseCheckedDocument, passageResult } from "./documents/evidence";
 import { pdfIsLocked, pdfOpensWith, pdfTablePages } from "./documents/extract";
-import { hashBytes, kindOf, statIdentity } from "./documents/files";
+import { hashBytes, isGone, kindOf, statIdentity } from "./documents/files";
 import { openWordPackage } from "./documents/formats/docxPackage";
 import { readPageSetup } from "./documents/formats/docxPages";
 import { extractPptx } from "./documents/formats/pptx";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
-import { notReadLineOfDocument } from "./documents/notRead";
 import { createOwnFiles } from "./documents/ownFiles";
 import { approximateTokens, livePassageText } from "./documents/passages";
 import { createPdfPasswords } from "./documents/pdfPasswords";
@@ -286,7 +285,6 @@ import {
 import { keywordSearch, windowedPassagesBySeq } from "./documents/search";
 import type { Reranker } from "./documents/searchTool";
 import { tunedSearch } from "./documents/searchTuning";
-import { findUnreadDocuments } from "./documents/unread";
 import { createViewing } from "./documents/viewing";
 import { fsWatchFolder } from "./documents/watcher";
 import { createWebPages, wallKey } from "./documents/web";
@@ -298,6 +296,7 @@ import {
   ChatNotReadyError,
   ConsentDeclinedError,
   ConsentNeededError,
+  errorCodeOf,
   FileWriteCancelledError,
   InvalidInputError,
   isRecord,
@@ -482,6 +481,7 @@ import {
   REFERENCE_SERVICE_URLS,
 } from "./referenceRecords";
 import { parseReference } from "./references";
+import { createReframedResults } from "./reframedResults";
 import { BUILT_IN_RERANKING_MODEL, createRerankingModel } from "./reranking";
 import { createResearch } from "./research";
 import { createRepliesOut } from "./runs/replies";
@@ -1075,6 +1075,17 @@ export function createCore(adapters: CoreAdapters): Core {
         rebuildFigureRetention(mindId);
         retainCheckEvidence?.(mindId);
       },
+      compacted: (mindId, keys) => {
+        try {
+          reframed.compacted(mindId, keys);
+        } catch (error) {
+          // Runs inside the compaction's transaction: a Note is worked out again rather than fail it.
+          console.error(
+            `Mind ${mindId}: keeping its results' frames through compaction failed`,
+            error,
+          );
+        }
+      },
       upgrade: (blocks) => {
         const keyed = keyMarks(blocks);
         const cleaned = cleanStagedProposals(blocks);
@@ -1083,6 +1094,22 @@ export function createCore(adapters: CoreAdapters): Core {
     },
   );
   const mindSnapshots = createMindSnapshots(content);
+  const reframed = createReframedResults({
+    db,
+    now,
+    build: adapters.build,
+    content,
+    title: (mindId) => {
+      try {
+        return mindName(minds.get(mindId));
+      } catch (error) {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      }
+    },
+    known: (mindId) => events.emit("mind.reframed", { mindId }),
+    reportError: (error) => console.error(error),
+  });
   const noteConversations = createNoteConversations({
     content,
     mindIds: () => minds.list().map((mind) => mind.id),
@@ -1107,7 +1134,13 @@ export function createCore(adapters: CoreAdapters): Core {
     db,
     now,
     content,
-    readAgain: (mindId) => noteReadAgain?.(mindId),
+    readAgain: (mindId) => {
+      try {
+        noteReadAgain?.(mindId);
+      } finally {
+        reframed.keep(mindId);
+      }
+    },
     reportError: (error) => console.error(error),
   });
   // The record of AI use stays on this computer: it takes nothing from the network or the usage-data catalog.
@@ -1381,7 +1414,7 @@ export function createCore(adapters: CoreAdapters): Core {
     documents = createdDocuments = createDocuments({
       db,
       dataDir,
-      ownFolders: adapters.paths.ownFolders ?? [],
+      ownFolders: () => adapters.paths.ownFolders ?? [],
       now,
       readsTimedByWriter: (path) => readsTimedByWriter(path),
       localOnly: () => embedding.localOnly(),
@@ -2125,7 +2158,7 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   const unreadIn = (wanted: SearchScope | null): UnreadFile[] => {
     const inScope = scopeDocuments(wanted);
-    const unread = findUnreadDocuments(documents.unread(inScope ?? undefined));
+    const unread = documents.unreadFiles(inScope ?? undefined);
     // Files in a format not read belong to folders on disk only: a Tag or a Document can't name
     // them. A folder holds those in it and under it, even where no Document is.
     const named = wanted ? foldersOnDisk(wanted.folderIds) : null;
@@ -2522,7 +2555,7 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.passagesCovering(documentId, from, to, overlapping),
       recheckWhereSelected: (quote) => recheckWhereSelected(documents, quote),
       searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds ?? undefined),
-      unread: (documentIds) => findUnreadDocuments(documents.unread(documentIds ?? undefined)),
+      unread: (documentIds) => documents.unreadFiles(documentIds ?? undefined),
       reading: (documentIds) =>
         documents.reading(documentIds ?? undefined).map((each) => ({ name: each.name })),
       search: searchDocuments,
@@ -3312,6 +3345,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return figureSchedule({
         mindId: mind.id,
         name: mindName(mind) || translate(settings.get().language, "mind.untitled"),
+        title: mindName(mind),
         basis: fingerprintOfBlocks(blocks),
         blocks,
         versions: versionsFor(mind.id),
@@ -3517,6 +3551,7 @@ export function createCore(adapters: CoreAdapters): Core {
       sortTimeLimit: adapters.contradictionWatch.sortTimeLimit,
     }),
     mindFolder: (mindId) => minds.get(mindId).folderId,
+    mindTitle: (mindId) => mindName(minds.get(mindId)),
     walledFolder,
     walledDocument,
     walledFolderName,
@@ -6314,30 +6349,41 @@ export function createCore(adapters: CoreAdapters): Core {
     }
     return result;
   };
-  /** Resolves once a Document is no longer queued or being read; `ms` null waits as long as it takes. */
-  const settled = (documentId: string, ms: number | null) =>
+  /**
+   * Resolves once a Document is no longer queued or being read, at `version` when given, or is
+   * removed; `ms` null waits as long as it takes.
+   */
+  const settled = (documentId: string, ms: number | null, version?: string) =>
     new Promise<void>((resolve) => {
-      const busy = (status: DocumentStatus | null) =>
-        status === "queued" || status === "extracting";
-      let status: DocumentStatus | null = null;
+      const waiting = (document: Pick<Document, "status" | "contentHash">) =>
+        document.status === "queued" ||
+        document.status === "extracting" ||
+        (version !== undefined && document.contentHash !== version);
+      let document: Document | null = null;
       try {
-        status = documents.get(documentId).status;
+        document = documents.get(documentId);
       } catch {
         // Deleted meanwhile: there is nothing to wait for.
       }
-      if (!busy(status)) {
+      if (!document || !waiting(document)) {
         resolve();
         return;
       }
       const done = () => {
         if (timer !== null) clearTimeout(timer);
-        stop();
+        for (const stop of stops) stop();
         resolve();
       };
       const timer = ms === null ? null : setTimeout(done, ms);
-      const stop = events.on("document.status", (document) => {
-        if (document.id === documentId && !busy(document.status)) done();
-      });
+      const stops = [
+        events.on("document.status", (changed) => {
+          if (changed.id === documentId && !waiting(changed)) done();
+        }),
+        // A Document removed, with its Note or its Folder, has no status again (#1741).
+        events.on("documents.removed", (ids) => {
+          if (ids.includes(documentId)) done();
+        }),
+      ];
     });
   /** Resolves once a Document's newest version has its Passages, or after `ms` with the last version's. */
   const extracted = (documentId: string, ms: number) => settled(documentId, ms);
@@ -7150,6 +7196,7 @@ export function createCore(adapters: CoreAdapters): Core {
         folderId: minds.get(mindId).folderId,
         scope: fragment.doc ? mindScopeOf(fragment.doc) : null,
         reach,
+        title: mindName(minds.get(mindId)),
       });
       let supported = 0;
       let checking = 0;
@@ -7363,17 +7410,22 @@ export function createCore(adapters: CoreAdapters): Core {
       exampleNotes: () => examples.made().mindIds,
       exampleDocuments: (mindId) => examples.documentsOf(mindId),
       duplicatedFrom: (mindId) => minds.duplicatedFrom(mindId),
-      documentsNamed: (documentIds) =>
-        documents.getMany(documentIds).map((document) => {
-          const notRead = notReadLineOfDocument(document);
+      documentsNamed: (documentIds) => {
+        const partial = new Map(
+          documents.unreadPartial(documentIds).map((each) => [each.id, each.notRead]),
+        );
+        return documents.getMany(documentIds).map((document) => {
+          const notRead = partial.get(document.id) ?? null;
           return {
             id: document.id,
             name: document.name,
             kind: document.kind,
             ...(notRead !== null && { notRead }),
           };
-        }),
+        });
+      },
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
+      withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
       liveDocuments: () => documents.names(),
       mindBlocks: (mindId, look) => content.peek(mindId, look),
       editMind: (mindId, change) => content.edit(mindId, change),
@@ -7392,12 +7444,30 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw),
-      landJudged: (mindId, documentIds, agent, task, judged, libVersion, share) =>
-        checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion, share),
+      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey) =>
+        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey),
+      checkSheets: (mindId, documentIds, libVersion) =>
+        checks.checkSheetsOutside(mindId, documentIds, libVersion),
+      sheetDelivery: checks.sheetDeliveryOutside,
+      landJudged: (mindId, documentIds, agent, task, judged, libVersion, share, runKey) =>
+        checks.landJudgedOutside(
+          mindId,
+          documentIds,
+          agent,
+          task,
+          judged,
+          libVersion,
+          share,
+          runKey,
+        ),
+      finalizeUnkept: (mindId, share, runKey) =>
+        checks.finalizeUnkeptOutside(mindId, share, runKey),
+      clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
       giveBack: (task, share) => checks.giveBackOutside(task, share),
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
+      keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
+      markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
+        checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       show: (place) => events.emit("agents.citationShown", place),
@@ -7450,6 +7520,7 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: (value) => events.emit("agents.changed", value),
     called: (activity) => events.emit("agents.activity", activity),
     requested: (request) => events.emit("agents.request", request),
+    askedCheckEnded: (end) => events.emit("agents.askedCheckEnded", end),
     reportError: (error) => console.error(error),
   });
   agentsLocalModeChanged = () => agents.localModeChanged();
@@ -7515,17 +7586,60 @@ export function createCore(adapters: CoreAdapters): Core {
     return doc;
   }
 
-  async function meetingItemSources(meetingId: string, itemId: number) {
+  /** Each saved Transcript file's size, time and hash, as `savedTranscriptRead` last read it. */
+  const savedTranscripts = new Map<string, { size: number; mtimeMs: number; hash: string }>();
+  /**
+   * Waits, until `deadline` (on `performance.now()`), for a stopped Meeting's Transcript Document to
+   * read the file Stop saved. Its summary goes on from the saved lines before that reading (#1741),
+   * and its items' sources are looked up in the Document: an earlier version lacks the last lines
+   * they quote. Past the wait, or with the file unreadable, they come from the version last read.
+   */
+  async function savedTranscriptRead(meetingId: string, documentId: string, deadline: number) {
+    const doc = meetingSummaryDocument(meetingId, documentId);
+    if (!doc || meetings.get(meetingId).transcript?.state !== "saved") return;
+    let hash: string;
+    try {
+      const file = await stat(doc.path);
+      const seen = savedTranscripts.get(documentId);
+      if (seen?.size === file.size && seen.mtimeMs === file.mtimeMs) hash = seen.hash;
+      else {
+        hash = hashBytes(await readFile(doc.path));
+        savedTranscripts.set(documentId, { size: file.size, mtimeMs: file.mtimeMs, hash });
+      }
+    } catch (error) {
+      if (!isGone(error)) unreadTranscript(meetingId, error);
+      return;
+    }
+    if (hash === documents.currentVersion(documentId)) return;
+    documents.checkNow(doc.path).catch((error: unknown) => unreadTranscript(meetingId, error));
+    await settled(documentId, Math.max(0, deadline - performance.now()), hash);
+  }
+  const unreadTranscript = (meetingId: string, error: unknown) =>
+    adapters.log?.warn("meetings.savedTranscript.unread", { meetingId, code: errorCodeOf(error) });
+
+  /**
+   * `waitForSaved`: within the same few seconds, first wait for the Library to read the file Stop
+   * saved.
+   */
+  async function meetingItemSources(meetingId: string, itemId: number, waitForSaved: boolean) {
     const documentId = meetings.transcriptOf(meetingId);
     if (!documentId) return null;
+    const deadline = performance.now() + LIVE_TRANSCRIPT_WAIT_MS;
+    if (waitForSaved) await savedTranscriptRead(meetingId, documentId, deadline);
+    const waitMs = Math.max(0, deadline - performance.now());
     const line = meetings.summaryItemEvidence(meetingId, itemId)?.line;
     if (line) {
-      const sources = await candidateReviews.transcriptActionSources(meetingId, documentId, line);
+      const sources = await candidateReviews.transcriptActionSources(
+        meetingId,
+        documentId,
+        line,
+        waitMs,
+      );
       return meetings.summaryItemEvidence(meetingId, itemId)?.documentId === documentId
         ? { documentId, sources }
         : null;
     }
-    await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS);
+    await extracted(documentId, waitMs);
     if (!meetingSummaryDocument(meetingId, documentId)) return null;
     const evidence = meetings.summaryItemEvidence(meetingId, itemId);
     const version = documents.currentVersion(documentId);
@@ -7572,7 +7686,10 @@ export function createCore(adapters: CoreAdapters): Core {
       earlier: () => earlierBriefMeetings(mindId),
       currentVersion: (id) => documents.currentVersion(id),
       indexed: transcriptCues,
-      itemSources: meetingItemSources,
+      // The brief and its Keep look each earlier Transcript up as the Library last read it, never
+      // waiting for the file Stop saved (#1741).
+      itemSources: (meetingId, itemId) => meetingItemSources(meetingId, itemId, false),
+      log: adapters.log ?? silentLogger,
       cite: citing.citeUnit,
     });
   }
@@ -7703,7 +7820,7 @@ export function createCore(adapters: CoreAdapters): Core {
     meetingSummaryDocument,
     walledFolder,
     language: () => settings.get().language,
-    extract: (documentId) => extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS),
+    extract: (documentId, ms = LIVE_TRANSCRIPT_WAIT_MS) => extracted(documentId, ms),
     readTranscript: async (documentId) => readFile(await documents.filePath(documentId)),
     closed: () => lifetime.signal.aborted,
     failed(meetingId, error) {
@@ -7809,19 +7926,28 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share) =>
-      agents.checkGrant(pairingId, mindId, stopped, share),
-    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped) =>
-      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped),
+    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix) =>
+      agents.checkGrant(pairingId, mindId, stopped, share, called, onRepeated, runPrefix),
+    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called, onRepeated, runPrefix) =>
+      agents.replyCheckGrant(
+        pairingId,
+        turnId,
+        scopeMindId,
+        stopped,
+        called,
+        onRepeated,
+        runPrefix,
+      ),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
     stillReading: (mindId) => checks.stillReading(mindId),
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
     progress: (mindId, share) => checks.progressOutside(mindId, share),
+    finalizeUnkept: (mindId, share, runPrefix) =>
+      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
-    onActivity: (listener) => events.on("agents.activity", listener),
     started: (event) => {
       activeOwnChecks.add(event.mindId);
       events.emit("agents.ownCheckStarted", event);
@@ -7858,6 +7984,7 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
+    noteFolderParts: (pairingId, mindId) => agents.noteFolderParts(pairingId, mindId),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
@@ -8315,12 +8442,11 @@ export function createCore(adapters: CoreAdapters): Core {
           }
           throw error;
         }
-        found.push(
-          await mindSnapshots.read(mindId, () => ({
-            versions: versionsFor(mind.id),
-            folderId: mind.folderId,
-          })),
-        );
+        const snapshot = await mindSnapshots.read(mindId, () => ({
+          versions: versionsFor(mind.id),
+          folderId: mind.folderId,
+        }));
+        found.push({ ...snapshot, judged: reframed.of(mindId) });
       }
       return found;
     },
@@ -9110,7 +9236,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return content.peek(mind.id, (fragment) => ({
         mindId: mind.id,
         basis: fingerprintOfBlocks(fragment),
-        lines: Object.fromEntries(judgedNow(fragment)),
+        lines: Object.fromEntries(judgedNow(fragment, mindName(mind))),
       }));
     },
     documentsAddedSinceChecks: async (mindId) => checks.documentsAddedSinceChecks(mindId),
@@ -10135,7 +10261,8 @@ export function createCore(adapters: CoreAdapters): Core {
     pauseMeeting: async (meetingId) => meetings.pause(meetingId),
     resumeMeeting: async (meetingId) => resumeMeeting(meetingId),
     stopMeeting: async (meetingId) => stopMeeting(meetingId),
-    getMeetingSummaryItemSources: meetingItemSources,
+    getMeetingSummaryItemSources: (meetingId, itemId) =>
+      meetingItemSources(meetingId, itemId, true),
     canReviewMeetingSummaryCandidates: async (meetingId) => candidateReviews.canReview(meetingId),
     getMeetingSummaryCandidates: candidateReviews.get,
     reviewMeetingSummaryCandidates: candidateReviews.review,
@@ -10755,6 +10882,7 @@ export function createCore(adapters: CoreAdapters): Core {
       consent.close();
       outputs.close();
       citationStyles.close();
+      canvases.close();
       documents.close();
       embeddingModel.close();
       rerankingModel.close();
@@ -10763,6 +10891,7 @@ export function createCore(adapters: CoreAdapters): Core {
       checkpoints.close();
       aiUse.close();
       mindIndex.close();
+      reframed.close();
       events.clear();
       content.closeAll();
       unsaved.quit();

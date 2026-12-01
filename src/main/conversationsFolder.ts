@@ -30,6 +30,10 @@ export const CODEX_THREADS = ".codex-threads";
 /** The same of each conversation's sessions in OpenCode. */
 export const OPENCODE_SESSIONS = ".opencode-sessions";
 const RECORDS: readonly string[] = [RUNNING, CODEX_THREADS, OPENCODE_SESSIONS];
+/** A file of IncarnaMind's records of a conversation, by its key: its own, or one a move kept beside it. */
+export const RECORD = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?\.json$/;
+/** A conversation's folder, by its key: its own, or one a move kept beside it. */
+const CONVERSATION = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?$/;
 
 /** Where a copy across disks is made before it is put in place, in the conversations' folder. */
 const MOVING = ".moving";
@@ -147,12 +151,22 @@ async function kindOf(path: string): Promise<Kind> {
   }
 }
 
+/** The conversation `at` in the conversations' folder `root` is of: by its folder, or the file of its records it is. */
+function conversationAt(root: string, at: string): string | null {
+  const [first = "", second] = nodePath.relative(root, at).split(nodePath.sep);
+  if (first === CODEX_THREADS || first === OPENCODE_SESSIONS) {
+    return second === undefined ? null : (RECORD.exec(second)?.[1] ?? null);
+  }
+  return CONVERSATION.exec(first)?.[1] ?? null;
+}
+
 /**
  * The moves into the conversations' folder `root`. What a copy cut short left in its `.moving`
- * folder is removed before the first copy; nothing else a move finds is removed, but an original
- * once its checked copy is in place.
+ * folder is removed as the mover is made; nothing else a move finds is removed, but an original
+ * once its checked copy is in place. Nothing is put in place for a conversation `deleted` says is:
+ * a copy of one made meanwhile is removed, and its original left to the delete (#3985).
  */
-export function createMover(root: string) {
+export function createMover(root: string, deleted: (key: string) => boolean = () => false) {
   const moving = nodePath.join(root, MOVING);
   let cleared: Promise<void> | null = null;
   const clear = () => {
@@ -161,6 +175,24 @@ export function createMover(root: string) {
         console.warn("Could not remove copies a move left unfinished:", codeOf(error)),
     );
     return cleared;
+  };
+  void clear();
+
+  /** What is being written into `root` now, for `settled`. */
+  const writes = new Set<Promise<boolean>>();
+  /**
+   * Starts `write`, which makes or puts something at `at` in `root`, unless it is a deleted
+   * conversation's: false then. Asked and started in one step, so a delete that marks a
+   * conversation and then waits for `settled` is never followed by a write of it.
+   */
+  const writing = (at: string, write: () => Promise<unknown>): Promise<boolean> => {
+    const key = conversationAt(root, at);
+    if (key !== null && deleted(key)) return Promise.resolve(false);
+    const going = write().then(() => true);
+    writes.add(going);
+    const done = () => writes.delete(going);
+    going.then(done, done);
+    return going;
   };
 
   /**
@@ -176,21 +208,24 @@ export function createMover(root: string) {
     try {
       const kind = await kindOf(source);
       if (kind === "none") return true;
-      await mkdir(to, { recursive: true, mode: 0o700 });
+      if (!(await writing(to, () => mkdir(to, { recursive: true, mode: 0o700 })))) return false;
       const target = nodePath.join(to, name);
-      const there = await kindOf(target);
-      if (there === "none") {
-        await put(source, target, kind);
-        return true;
+      let there = await kindOf(target);
+      // Records go file by file, each its conversation's, so none of a deleted one comes back
+      // with the rest.
+      if (there === "none" && kind === "folder" && to === root && RECORDS.includes(name)) {
+        const made = () => mkdir(target, { recursive: true, mode: 0o700 });
+        if (!(await writing(target, made))) return false;
+        there = "folder";
       }
+      if (there === "none") return await put(source, target, kind);
       if (there === "folder" && kind === "folder") return await merge(source, target);
       if (await same(source, target, kind, there)) {
         await rm(source);
         return true;
       }
       console.warn("A conversation's file was in both places, so the one moved is kept beside.");
-      await put(source, nodePath.join(to, await freeName(to, name)), kind);
-      return true;
+      return await put(source, nodePath.join(to, await freeName(to, name)), kind);
     } catch (error) {
       console.warn("A conversation's files couldn't be moved out of the data folder yet:", {
         code: codeOf(error),
@@ -206,20 +241,22 @@ export function createMover(root: string) {
     return moved;
   }
 
-  async function put(source: string, target: string, kind: Kind) {
+  /** Puts `source` at `target`: false, `source` left where it is, for a deleted conversation's. */
+  async function put(source: string, target: string, kind: Kind): Promise<boolean> {
     try {
-      await rename(source, target);
+      return await writing(target, () => rename(source, target));
     } catch (error) {
       if (codeOf(error) !== "EXDEV" || kind === "other") throw error;
-      await copyAcross(source, target);
+      return copyAcross(source, target);
     }
   }
 
   /** Copies `source` into `.moving`, checks the copy, puts it in place, then removes `source`. */
-  async function copyAcross(source: string, target: string) {
+  async function copyAcross(source: string, target: string): Promise<boolean> {
     await clear();
     await mkdir(moving, { recursive: true, mode: 0o700 });
     const aside = nodePath.join(moving, randomUUID());
+    let placed: boolean;
     try {
       await cp(source, aside, {
         recursive: true,
@@ -231,18 +268,27 @@ export function createMover(root: string) {
       if (!(await sameTree(source, aside))) {
         throw Object.assign(new Error("The copy differs."), { code: "ECOPY" });
       }
-      await rename(aside, target);
+      placed = await writing(target, () => rename(aside, target));
     } catch (error) {
       await rm(aside, { recursive: true, force: true }).catch((removing: unknown) =>
         console.warn("Could not remove a copy a move left unfinished:", codeOf(removing)),
       );
       throw error;
     }
+    if (!placed) {
+      await rm(aside, { recursive: true, force: true, maxRetries: 3 });
+      return false;
+    }
     await rm(source, { recursive: true, force: true, maxRetries: 3 });
+    return true;
   }
 
   return {
     moveEntry,
+    /** Once every write into the conversations' folder started before it is asked has ended. */
+    settled: async (): Promise<void> => {
+      await Promise.allSettled([...writes]);
+    },
     /**
      * Moves IncarnaMind's records the data folder kept in `former`, then each conversation, by
      * `each`, and removes `former` once empty. `former` is followed only as the folder the app

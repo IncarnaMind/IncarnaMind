@@ -39,6 +39,7 @@ import {
   type AgentSettings,
   type AgentToolName,
   ALL_SHARED_ID,
+  type AskedCheckEnd,
   type ConnectedAgent,
   type DataKind,
   type Effect,
@@ -54,6 +55,7 @@ import type { Database } from "../storage";
 import {
   type AdmittedPairing,
   type AgentAccessDeps,
+  type AgentNoteFolderParts,
   AgentRefusedError,
   createAgentAccess,
   createCheckRuns,
@@ -68,10 +70,12 @@ import {
 } from "./access";
 import {
   CHECK_RUN_TOOLS,
+  type CheckRun,
   CONVERSATION_TOOLS,
   type ConversationHears,
   type ConversationRun,
   createAskedChecks,
+  type RunCall,
   type RunGrant,
   replyTargetId,
 } from "./askedChecks";
@@ -81,6 +85,7 @@ import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
 import { createAgentRequests, type KeptRequest } from "./requests";
+import { partBoundFor, resultBoundFor } from "./resultBound";
 import {
   AgentEndpointError,
   type AgentListener,
@@ -231,6 +236,8 @@ export interface AgentsOptions {
   called(activity: AgentActivity): void;
   /** A request to the User's own AI was made or read (#3419). */
   requested(request: AgentRequest): void;
+  /** A check the User asked of their AI in its own chat ended (#3961). */
+  askedCheckEnded?(end: AskedCheckEnd): void;
   reportError(error: unknown): void;
 }
 
@@ -323,7 +330,20 @@ export function createAgents(options: AgentsOptions) {
   const { db } = options;
   const citations = createAgentCitations(db, options.now);
   const requests = createAgentRequests(db, options.now, randomUUID);
-  const askedChecks = createAskedChecks(options.now);
+  const askedChecks = createAskedChecks(
+    options.now,
+    options.askedCheckEnded,
+    options.access.finalizeUnkept
+      ? (mindId, runPrefix) => {
+          try {
+            return options.access.finalizeUnkept?.(mindId, undefined, runPrefix) ?? 0;
+          } catch (error) {
+            options.reportError(error);
+            return 0;
+          }
+        }
+      : undefined,
+  );
   /** Tokens read from ../secrets, by pairing, so a connection needn't read the keychain. */
   const tokens = new Map<string, string>();
   /** The connections being served, by pairing (null: a token that belongs to none). */
@@ -676,11 +696,16 @@ export function createAgents(options: AgentsOptions) {
     return Number(row?.done ?? 0);
   };
 
+  const partBoundOf = (pairingId: string, started: boolean) =>
+    partBoundFor(findPairing(pairingId)?.client, started);
   /** One access per connection for its replies' Citations, which keeps what it read (#3677). */
   const replyCitations = new Map<string, ReturnType<typeof createAgentAccess>>();
   const accessDeps: AgentAccessDeps = {
     ...options.access,
     admit,
+    resultBound: (id) => resultBoundFor(findPairing(id)?.client),
+    partBound: partBoundOf,
+    handedPlans: new Map(),
     reachOf,
     record,
     notesWrittenSince,
@@ -693,9 +718,10 @@ export function createAgents(options: AgentsOptions) {
     citations,
     requests: {
       ofPairing: requests.ofPairing,
+      byId: requests.byId,
       forMind: requests.forMind,
-      markRead: (id, text) => {
-        const read = requests.markRead(id, text);
+      markRead: (id, text, named) => {
+        const read = requests.markRead(id, text, named);
         if (read) options.requested(shownRequest(read));
         return read;
       },
@@ -933,6 +959,7 @@ export function createAgents(options: AgentsOptions) {
             grants.get(grant)?.markToolsListed();
           },
           reportError: options.reportError,
+          oversized: (tool, size) => options.log.warn("agents.resultOverBound", { tool, ...size }),
         }),
       (error: unknown) => {
         options.reportError(error);
@@ -1327,6 +1354,9 @@ export function createAgents(options: AgentsOptions) {
       mindId: string,
       stopped?: () => boolean,
       share?: CheckShare,
+      called?: (call: RunCall) => void,
+      onRepeated?: CheckRun["onRepeated"],
+      runPrefix?: string,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       askedChecks.withdraw(mindId);
       return grantFor(pairingId, {
@@ -1335,6 +1365,9 @@ export function createAgents(options: AgentsOptions) {
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),
         ...(share && { share }),
+        ...(called && { called }),
+        ...(onRepeated && { onRepeated }),
+        ...(runPrefix && { runPrefix }),
       });
     },
 
@@ -1347,13 +1380,21 @@ export function createAgents(options: AgentsOptions) {
       turnId: string,
       scopeMindId: string,
       stopped?: () => boolean,
+      called?: (call: RunCall) => void,
+      onRepeated?: CheckRun["onRepeated"],
+      runPrefix?: string,
     ): { launch: AgentLaunch; end(): Promise<void> } {
+      const targetId = replyTargetId(turnId);
+      askedChecks.withdraw(targetId);
       return grantFor(pairingId, {
         kind: "check",
-        mindId: replyTargetId(turnId),
+        mindId: targetId,
         reply: { turnId, scopeMindId },
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),
+        ...(called && { called }),
+        ...(onRepeated && { onRepeated }),
+        ...(runPrefix && { runPrefix }),
       });
     },
 
@@ -1452,6 +1493,21 @@ export function createAgents(options: AgentsOptions) {
     },
 
     /**
+     * The Folder a Note is in, with the parts its Documents' whole text is read in, for the request
+     * the Note's conversation hands the connection's AI; null for one it doesn't reach (#3970).
+     */
+    noteFolderParts(pairingId: string, mindId: string): AgentNoteFolderParts | null {
+      // Counted as the run IncarnaMind starts with this request reads them.
+      const started = { ...accessDeps, partBound: (id: string) => partBoundOf(id, true) };
+      try {
+        return createAgentAccess(started, pairingId).noteFolderParts(mindId);
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) throw error;
+        return null;
+      }
+    },
+
+    /**
      * The name of a Document the connection reaches, by its id or one of its Passages; null for
      * one it doesn't, and once the connection is gone (#3677).
      */
@@ -1509,6 +1565,7 @@ export function createAgents(options: AgentsOptions) {
       if (closed) return;
       closed = true;
       closing.abort();
+      askedChecks.close();
       const stopping = listener;
       listener = null;
       // Release the listening socket before yielding so a restart on the same data folder

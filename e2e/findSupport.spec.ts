@@ -225,6 +225,56 @@ test("Check against Documents on two sentences with no Citation: one is supporte
   await expect(editor).toContainText("Gulls nest on the harbour cliffs.");
 });
 
+test("a mark draws a result only as its margin shows it: a Supported one never shows while every result is hidden, and one that needs a look comes in with its entrance", async () => {
+  const { app, window } = await launchWithTides();
+  await useLocalChatModel(window);
+  const { line } = await mindWithSentences(window, [SUPPORTED, UNSUPPORTED]);
+  await setWindowSize(app, window, 1440, 900);
+  await expect(window.locator("html")).toHaveAttribute("data-motion", "on");
+  // Every state each mark is drawn in, from before the check to its result.
+  await window.evaluate(() => {
+    const drawn: { check?: string; quiet: boolean; entering: boolean }[] = [];
+    (globalThis as unknown as { marksDrawn: typeof drawn }).marksDrawn = drawn;
+    new MutationObserver(() => {
+      for (const mark of document.querySelectorAll<HTMLElement>('[data-testid="claim-mark"]'))
+        drawn.push({
+          check: mark.dataset.check,
+          quiet: mark.dataset.quiet !== undefined,
+          entering: mark.classList.contains("margin-check--reveal"),
+        });
+    }).observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-check", "data-quiet", "class", "aria-label"],
+    });
+  });
+
+  await checkAll(window, line, "Spring tides", "harbour cliffs.", "check-against-documents");
+
+  await expect(marks(window).and(window.locator('[data-check="supported"]'))).toHaveAttribute(
+    "data-quiet",
+    "true",
+  );
+  await expect(
+    marks(window).and(window.locator('[data-check="unsupported"]')),
+  ).toHaveAccessibleName("Sentence check: Needs a look · Not found");
+  const drawn = await window.evaluate(
+    () =>
+      (
+        globalThis as unknown as {
+          marksDrawn: { check?: string; quiet: boolean; entering: boolean }[];
+        }
+      ).marksDrawn,
+  );
+  expect(drawn.filter((mark) => mark.check === "supported" && !mark.quiet)).toEqual([]);
+  expect(drawn.find((mark) => mark.check === "unsupported")).toEqual({
+    check: "unsupported",
+    quiet: false,
+    entering: true,
+  });
+});
+
 test("Find sources… waits in the card's one ⋯, once, whether or not the Mind cites a paper or book", async () => {
   const { app, window } = await launchWithTides();
   await useLocalChatModel(window);

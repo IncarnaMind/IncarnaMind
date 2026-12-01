@@ -166,9 +166,23 @@ export function readVerification(settings: Y.Map<unknown>): Verification | null 
   if (!isRecord(value) || typeof value.documentId !== "string" || value.documentId === "") {
     return null;
   }
+  const known = readVerifications.get(value);
+  if (known) return known;
+  const read = verificationFrom(value, value.documentId);
+  readVerifications.set(value, read);
+  return read;
+}
+
+/**
+ * Each record read, by the record the settings hold until it is written again: a workbook's runs
+ * thousands of pages and cells, and a check reads it on every report it lands (#3948).
+ */
+const readVerifications = new WeakMap<object, Verification>();
+
+function verificationFrom(value: Record<string, unknown>, documentId: string): Verification {
   const workbook = readWorkbook(value.workbook);
   return {
-    documentId: value.documentId,
+    documentId,
     documentName: typeof value.documentName === "string" ? value.documentName : "",
     pages: pagesOf(value.pages),
     claims: claimsOf(value.claims),

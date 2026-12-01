@@ -35,7 +35,7 @@ import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
-import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
+import { EndAction, FailureLine, keptLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
@@ -196,11 +196,22 @@ const roomForNewest = (element: HTMLElement) => {
 
 function endScroll(element: HTMLDivElement, pinnedTurnId: string | null): number {
   const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
-  if (!pinnedTurnId) return bottom;
-  const running = element.querySelector<HTMLElement>(
-    `[data-turn-id="${CSS.escape(pinnedTurnId)}"]`,
-  );
-  return running ? Math.min(bottom, Math.max(element.scrollTop, running.offsetTop - 8)) : bottom;
+  const running = pinnedTurnId
+    ? element.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(pinnedTurnId)}"]`)
+    : null;
+  if (running) return Math.min(bottom, Math.max(element.scrollTop, running.offsetTop - 8));
+  // A question's card taller than the turns' view is reached from its top, past what the AI would
+  // do before its answers (#3942).
+  const card = element
+    .querySelector<HTMLElement>('[data-testid="own-ask-card"]')
+    ?.getBoundingClientRect();
+  const style = getComputedStyle(element);
+  const head = Number.parseFloat(style.paddingTop);
+  if (!card || card.height <= element.clientHeight - head - Number.parseFloat(style.paddingBottom))
+    return bottom;
+  const top =
+    card.top - element.getBoundingClientRect().top - element.clientTop + element.scrollTop - head;
+  return Math.min(bottom, Math.max(element.scrollTop, Math.floor(top)));
 }
 
 /**
@@ -431,6 +442,7 @@ function Turn({
   const [open, setOpen] = useState(false);
   const [putting, setPutting] = useState(false);
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
+  const kept = keptLine(t, turn.problem, agent);
   // Words it answered with while work it put in the background goes on, shown as they come (#3903).
   const answered = state === "working" && trail?.doing?.kind === "background" ? trail.doing : null;
   const steps = trail?.steps ?? [];
@@ -556,6 +568,7 @@ function Turn({
       {state === "working" && <MadeCards steps={made} />}
       {state === "working" && questions[0] && (
         <QuestionCard
+          key={questions[0].id}
           question={questions[0]}
           agent={agent}
           mindId={mindId}
@@ -612,7 +625,7 @@ function Turn({
             {trail ? stoppedOf(steps, t) : t("noteAsk.stopped")}
           </p>
         ))}
-      {state === "failed" && turn.problem === "background-stopped" && turn.reply !== "" && (
+      {state === "failed" && turn.reply !== "" && turn.problem !== "read-only" && (
         <div data-testid="note-column-reply" className="note-column-reply">
           {replyNode}
           {replyCheckButton && (
@@ -738,6 +751,11 @@ function Turn({
             {t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" })}
           </p>
         )}
+      {state === "landed" && kept !== null && (
+        <p data-testid="note-column-stopped-after" className="note-column-notice">
+          {kept}
+        </p>
+      )}
       {state === "landed" && turn.endedAtAsk && (
         <p data-testid="note-column-ended-at-ask" className="note-column-notice">
           {t("ownAsk.endedAtAsk", { agent })}

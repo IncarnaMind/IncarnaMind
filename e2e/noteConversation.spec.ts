@@ -1466,10 +1466,12 @@ test("the mode by the input names the User's own setting for the AI, offers Asks
     await expect(pill).toHaveText("Edits on its own");
     await choose("note-ask-mode-default");
     await expect(pill).toHaveText("Asks first");
-    expect((await modes()).at(-1)).toBe("set default");
+    // The pill shows the choice before the stand-in hears it, and the stand-in writes the mode down
+    // as it hears it (#1741).
+    await expect.poll(async () => (await modes()).at(-1)).toBe("set default");
     await writeFile(join(bin, "mode.noauto"), "1");
     await choose("note-ask-mode-auto");
-    expect((await modes()).at(-1)).toBe("set auto");
+    await expect.poll(async () => (await modes()).at(-1)).toBe("set auto");
     await expect(pill).toHaveText("Asks first");
     await pointAndClick(window, pill);
     await expect(menu.getByTestId("note-ask-mode-auto")).toContainText(
@@ -1818,6 +1820,30 @@ async function expectColumnBeside(window: Page, asked: string) {
   for (const group of groups) expect(group.left).toBeGreaterThanOrEqual(box.x + box.width - 1);
 }
 
+/**
+ * The width of the Note in group `index` as the conversation's column lands beside it, read in the
+ * same frame, before it is painted: a Note never shows a frame narrower than it reads (#1741).
+ */
+async function widthAsColumnLands(window: Page, index: number): Promise<() => Promise<number>> {
+  await window.evaluate((at) => {
+    const probe = globalThis as unknown as { columnLanded?: number };
+    delete probe.columnLanded;
+    const slot = document.querySelector('[data-testid="note-column-place"]');
+    if (!slot) return;
+    const observer = new MutationObserver(() => {
+      if (slot.childElementCount === 0) return;
+      observer.disconnect();
+      const measure = document
+        .querySelectorAll('[data-testid="tab-group"]')
+        [at]?.querySelector('[data-testid="mind-pane"] .mind-measure');
+      probe.columnLanded = measure?.getBoundingClientRect().width ?? 0;
+    });
+    observer.observe(slot, { childList: true });
+  }, index);
+  return () =>
+    window.evaluate(() => (globalThis as unknown as { columnLanded?: number }).columnLanded ?? 0);
+}
+
 /** The Note in group `index` keeps about 490px of text beside the column. */
 async function expectReadable(window: Page, index: number) {
   const measure = window
@@ -2109,8 +2135,10 @@ test("where the column doesn't fit beside the groups, measured on the tab area, 
     await arrange(window, [note(harbour), document]);
     await expectUpward(window, 0, HARBOUR_ASKED);
     await setSidebarShown(window, false);
+    const landed = await widthAsColumnLands(window, 0);
     await showConversation(window, 0, true);
     await expectColumnBeside(window, HARBOUR_ASKED);
+    expect(await landed()).toBeGreaterThanOrEqual(489);
     await expectReadable(window, 0);
     await expectWholeToolbar(window, 1);
     await setSidebarShown(window, true);
@@ -2620,6 +2648,68 @@ test("the line above the input shows the last answer of work in the background, 
     await dismissChatSetup(window);
     await open(window, mindId);
     await conversation(window);
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=a request whose AI said it reads in the background, then failed in the turn it took up once its helper finished, is never shown as answered by those words: with nothing written it fails, its words still shown, with the failure and Try again; one that wrote the summary first keeps it with the line that it stopped before it finished, and no Try again to write it twice (#3955); fails_when=the User reads "I'm reading the interviews…" as the answer with nothing written, or one press writes the summary again
+test("a request whose turn fails once its helper finished shows its words with the failure and Try again, and one that wrote first keeps the change with no Try again, in English and Chinese (#3955)", async () => {
+  const READING =
+    "I'm reading the interviews in parallel and will write the summary into your note once they're done.";
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await harbourNote(window);
+    await newMind(window, { title: true });
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const editor = group.getByTestId("mind-editor");
+    const lines = editor.locator(":scope > :is(h1, h2, h3, p)");
+    const panel = group.getByTestId("note-ask-panel");
+    const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
+    const send = async (mode: string) => {
+      await stepTo(0);
+      await nextRun(mode);
+      const before = (await outcomesOf(window, mindId)).length;
+      await pointAndClick(window, group.getByTestId("note-ask-input"));
+      await window.keyboard.type("Write the summary of these interviews");
+      await window.keyboard.press("Enter");
+      await expect
+        .poll(async () => (await outcomesOf(window, mindId)).slice(before), { timeout: 30_000 })
+        .toEqual(["working"]);
+      await stepTo(1);
+      await ended(window, mindId, before);
+      if ((await panel.count()) === 0)
+        await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+      return panel.getByTestId("note-column-turn").last();
+    };
+
+    const failed = await send("summary-background-failed");
+    expect((await outcomesOf(window, mindId)).at(-1)).toBe("failed");
+    await expect(lines).toHaveCount(1);
+    await expect(failed.getByTestId("note-column-reply")).toContainText(READING);
+    const problem = failed.getByTestId("note-ask-problem");
+    await expect(problem).toContainText("Claude Code stopped before it finished.");
+    await expect(failed.getByTestId("note-ask-try-again")).toHaveText("Try again");
+    await motionSettled(window);
+    await capture(window, "3955-failed-after-background-en-1440");
+    await setLanguage(window, "zh-CN");
+    await expect(problem).toContainText("Claude Code 未完成就停止了。");
+    await expect(failed.getByTestId("note-ask-try-again")).toHaveText("重试");
+    await motionSettled(window);
+    await capture(window, "3955-failed-after-background-zh-1440");
+    await setLanguage(window, "en");
+
+    const written = await send("summary-background-written-failed");
+    expect((await outcomesOf(window, mindId)).at(-1)).toBe("landed");
+    await expect(lines.first()).toHaveText("Ferry interviews");
+    await expect(lines).toHaveCount(3);
+    await expect(written.getByTestId("note-column-stopped-after")).toHaveText(
+      "Claude Code stopped before it finished. What it did before that is kept.",
+    );
+    await expect(group.getByTestId("note-ask-try-again")).toHaveCount(0);
+    await motionSettled(window);
+    await capture(window, "3955-written-then-failed-en-1440");
   } finally {
     await app.close();
   }

@@ -19,6 +19,7 @@ import {
   type ClaimCheckAttributes,
   type ClaimCheckPart,
   type ClaimFirstReading,
+  type JudgedWith,
   type RetainedFigureAnalysis,
   type SearchScope,
 } from "../../../core/api";
@@ -35,9 +36,12 @@ import {
   claimMarkState,
   figureCheckShown,
   foundElsewhere,
+  judgedShown,
   type KeptMark,
   type NoteFooting,
   readClaimCheck,
+  type StoredClaimCheck,
+  sameJudgedWith,
   showsPartRows,
   workedOutOf,
 } from "../../../shared/claimChecks";
@@ -48,8 +52,8 @@ import { sameScope } from "../../../shared/searchScope";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 
-/** Every attribute a check's mark keeps: all of `ClaimCheckAttributes`, never read from pasted HTML. */
-const ATTRIBUTES: readonly (keyof ClaimCheckAttributes)[] = [
+/** Every attribute a check's mark keeps: all of `StoredClaimCheck`, never read from pasted HTML. */
+const ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
   "id",
   "request",
   "action",
@@ -81,6 +85,7 @@ const ATTRIBUTES: readonly (keyof ClaimCheckAttributes)[] = [
   "citedOnly",
   "outside",
   "judgedWith",
+  "judgedRows",
   "figures",
   "remainder",
 ];
@@ -102,16 +107,18 @@ export const ClaimCheck = Mark.create({
       ATTRIBUTES.map((name) => [
         name,
         {
-          // Only a carried check names its Answer or says it read only Citations, only a file's
-          // check keeps what its line was judged with, and only the User's own AI gives a change
-          // and the quotes that say otherwise: a null stored on every other checked sentence
-          // would take a long Note past its size bound (#2220).
+          // Only a carried check names its Answer or says it read only Citations, a check made
+          // before #3986 kept nothing of what it was judged with, and only the User's own AI gives
+          // a change, the quotes that say otherwise and the rows a workbook's figure was read by:
+          // a null stored on every other checked sentence would take a long Note past its size
+          // bound (#2220).
           default:
             name === "remainder" ||
             name === "fromAnswer" ||
             name === "citedOnly" ||
             name === "outside" ||
             name === "judgedWith" ||
+            name === "judgedRows" ||
             name === "change" ||
             name === "otherwise"
               ? undefined
@@ -425,7 +432,7 @@ export interface ClaimContext {
   /** The walled Folder that keeps a Document inside it, seen from the Note; null when it may read it. */
   keptInside?: ((documentId: string) => string | null) | null;
   /** What each result that keeps what it was judged with would be judged with now, as the core says (`useJudgedNow`). */
-  judgedNow?: ReadonlyMap<string, string> | null;
+  judgedNow?: ReadonlyMap<string, JudgedWith> | null;
 }
 
 /** A result as it shows now, read as the core reads it, with what its line would be judged with now. */
@@ -542,9 +549,37 @@ const OF_FIGURES: ReadonlySet<keyof ClaimContext> = new Set([
   "figurePlaces",
 ]);
 
+/** Whether a figure foots the same in two contexts: both unknown yet, or its totals and their wait. */
+function footsAlike(id: string, a: NoteFooting, b: NoteFooting): boolean {
+  if (a === b) return true;
+  if (a === "not-yet-known" || b === "not-yet-known") return false;
+  const was = a.get(id);
+  const now = b.get(id);
+  return was === now || (was?.waiting === now?.waiting && was?.footing === now?.footing);
+}
+
+/**
+ * Whether a check's own figures read the same against two contexts (`figureCheckShown`): each one's
+ * context and how it foots. A key typed in one sentence brings new contexts for that sentence's
+ * figures only, and every other check's reading stands (#3943).
+ */
+function figuresReadAlike(check: ClaimCheckAttributes, a: ClaimContext, b: ClaimContext): boolean {
+  const figures = check.figures ?? [];
+  if (figures.length === 0) return true;
+  return (
+    (a.figureContexts == null) === (b.figureContexts == null) &&
+    figures.every(
+      (figure) =>
+        a.figureContexts?.get(figure.id) === b.figureContexts?.get(figure.id) &&
+        footsAlike(figure.id, a.footing, b.footing),
+    )
+  );
+}
+
 /**
  * Whether a check reads the same against two contexts: everything of them it reads is the same. Of
- * what results would be judged with now it reads only its own line.
+ * what results would be judged with now it reads only its own line, and of the figures' contexts
+ * and footing only its own figures'.
  */
 function readsAlike(check: ClaimCheckAttributes, a: ClaimContext, b: ClaimContext): boolean {
   if (a === b) return true;
@@ -552,8 +587,12 @@ function readsAlike(check: ClaimCheckAttributes, a: ClaimContext, b: ClaimContex
   for (const key of keys) {
     if (a[key] === b[key]) continue;
     if (key === "scope" && a.scope && b.scope && sameScope(a.scope, b.scope)) continue;
-    if (key === "judgedNow" && a.judgedNow?.get(check.id) === b.judgedNow?.get(check.id)) continue;
-    if (OF_FIGURES.has(key) && !check.figures?.length) continue;
+    if (
+      key === "judgedNow" &&
+      sameJudgedWith(a.judgedNow?.get(check.id), b.judgedNow?.get(check.id))
+    )
+      continue;
+    if (OF_FIGURES.has(key) && figuresReadAlike(check, a, b)) continue;
     return false;
   }
   return true;
@@ -942,7 +981,10 @@ export function figureShownIn(
       continue;
     }
     if (span.check.kept) return shownNow(span.check, now);
-    const shown = analysisFigureShown(figureCheckShown(child, now), {
+    const judged = judgedShown(span.check, figureCheckShown(child, now), {
+      judgedWith: () => context.judgedNow?.get(span.check.id) ?? null,
+    });
+    const shown = analysisFigureShown(judged, {
       run,
       result,
       versions: now.versions,
@@ -968,7 +1010,10 @@ export function keptSpans(state: EditorState): readonly KeptMark[] {
 }
 
 /** Compares the checks with the Documents and the Mind's Folder and scope as they are now. */
-export function setClaimContext(view: EditorView, context: ClaimContext): void {
+export function setClaimContext(
+  view: Pick<EditorView, "state" | "dispatch">,
+  context: ClaimContext,
+): void {
   const now = claimsKey.getState(view.state)?.context;
   const sameScopes =
     now?.scope === context.scope ||
@@ -1039,14 +1084,10 @@ export const ClaimChecks = Extension.create({
                 rooms ?? claims.rooms,
                 every ?? claims.everyResult,
               );
+            // An edit keeps the figures' contexts until the next are read, as it keeps their
+            // footing: a figure of the edited sentence reads as edited by its own words at once.
             return tr.docChanged
-              ? stateOf(
-                  tr.doc,
-                  { ...claims.context, figureContexts: null },
-                  claims.inline,
-                  claims.rooms,
-                  claims.everyResult,
-                )
+              ? stateOf(tr.doc, claims.context, claims.inline, claims.rooms, claims.everyResult)
               : claims;
           },
         },

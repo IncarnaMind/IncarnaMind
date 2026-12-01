@@ -1,6 +1,7 @@
 /**
  * Writing and checking with inline citations and sentence handles (#3753).
  */
+import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -36,11 +37,13 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
+import { footnotesOf, part, unzip } from "../helpers/docx";
 import { handOver, started as startedHanded } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
 import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
+import { until } from "../helpers/transcription";
 
 const TIDES = [
   "# Tides",
@@ -84,9 +87,9 @@ interface ProposedOut {
   mindId: string;
   status: string;
   waiting: number;
-  markdown: string;
   version: string;
   citations: CitationOut[];
+  found: number;
   uncited: string[];
 }
 
@@ -95,6 +98,7 @@ interface CreatedOut {
   title: string;
   folder: string;
   citations: CitationOut[];
+  found: number;
   uncited: string[];
 }
 
@@ -329,20 +333,29 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     );
 
     expect(proposed.uncited).toEqual([]);
-    expect(proposed.citations).toHaveLength(3);
-    expect(proposed.citations.every((each) => each.check === "found" && !each.text)).toBe(true);
-    expect(proposed.citations[0]?.cite).toMatch(/^\[cite:[a-z0-9]{8}\]$/);
+    expect(proposed).toMatchObject({ found: 3, citations: [] });
 
     const activities = await core.listAgentActivity(pairing.id);
     expect(activities.filter((each) => each.tool === "cite")).toHaveLength(0);
 
     const inspected = await inspectMind(core, mind.id);
     expect(inspected.citations).toHaveLength(4);
+    expect(inspected.citations.map((each) => each.quote)).toEqual([
+      SPRING,
+      COLON_BRACKET,
+      SPRING,
+      NEAP,
+    ]);
+    expect(inspected.citations.every((each) => each.check === "found")).toBe(true);
     expect(inspected.text).not.toMatch(/\[cite:/);
     expect(inspected.text).not.toContain("[quote not found]");
 
-    const mintedToken = proposed.citations[0]?.cite ?? "";
-    const mixed = structured<CreatedOut>(
+    const namedAfter = structured<{ markdown: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+    );
+    const mintedToken = /\[cite:[a-z0-9]{8}\]/.exec(namedAfter.markdown)?.[0] ?? "";
+    expect(mintedToken).toMatch(/^\[cite:[a-z0-9]{8}\]$/);
+    const mixed = structured<CreatedOut & { found: number }>(
       await agent.callTool({
         name: "create_mind",
         arguments: {
@@ -352,10 +365,11 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       }),
     );
     expect(mixed.uncited).toEqual([]);
-    expect(mixed.citations).toHaveLength(2);
-    expect(mixed.citations.every((each) => each.check === "found")).toBe(true);
+    expect(mixed).toMatchObject({ found: 2, citations: [] });
     const mixedInspected = await inspectMind(core, mixed.mindId);
     expect(mixedInspected.citations).toHaveLength(2);
+    expect(mixedInspected.citations.map((each) => each.quote)).toEqual([SPRING, NEAP]);
+    expect(mixedInspected.citations.every((each) => each.check === "found")).toBe(true);
     expect(mixedInspected.text).not.toMatch(/\[cite:/);
     await agent.close();
   });
@@ -374,10 +388,11 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     );
 
     expect(created.uncited).toEqual([]);
-    expect(created.citations).toHaveLength(2);
-    expect(created.citations.every((each) => each.check === "found" && !each.text)).toBe(true);
+    expect(created).toMatchObject({ found: 2, citations: [] });
     const inspected = await inspectMind(core, created.mindId);
     expect(inspected.citations).toHaveLength(2);
+    expect(inspected.citations.map((each) => each.quote)).toEqual([EAST_ZH, SOUTH_ZH]);
+    expect(inspected.citations.every((each) => each.check === "found")).toBe(true);
     expect(inspected.text).not.toMatch(/\[cite:/);
 
     const activities = await core.listAgentActivity(pairing.id);
@@ -488,7 +503,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(proposed.uncited).toEqual(["Harbour boats double in winter."]);
+    expect(proposed.uncited).toEqual(["¶1: Harbour boats double in winter."]);
     const propInspected = await inspectMind(core, existing.id);
     expect(propInspected.citations).toHaveLength(0);
     expect(propInspected.text).not.toMatch(/\[cite:/);
@@ -528,9 +543,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       "Harbour fees are fixed annually.",
     ]);
 
-    const found = created.citations.find((each) => each.quote === SPRING);
-    expect(found?.check).toBe("found");
-    expect(found?.text).toBeUndefined();
+    expect(created).toMatchObject({ found: 1 });
 
     const notFound = created.citations.find(
       (each) => each.quote === "High winds double the tide height every Tuesday.",
@@ -645,10 +658,11 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(legacyProp.citations).toHaveLength(1);
-    expect(legacyProp.citations[0]?.check).toBe("found");
-    expect(legacyProp.citations[0]?.text).toBeUndefined();
-    expect(legacyProp.uncited).toEqual([]);
+    expect(legacyProp).toMatchObject({ found: 1, citations: [], uncited: [] });
+    const legacyInspected = await inspectMind(core, existing.id);
+    expect(legacyInspected.citations).toEqual([
+      expect.objectContaining({ quote: SPRING, check: "found" }),
+    ]);
     await agent.close();
   });
 
@@ -768,8 +782,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(created.uncited).toEqual([]);
-    expect(created.citations.filter((each) => each.check === "found")).toHaveLength(2);
+    expect(created).toMatchObject({ uncited: [], found: 2 });
     const fakeReport = created.citations.find((each) => each.cite === fakeHandle);
     expect(fakeReport?.check).toBe("unknown");
     expect(fakeReport?.text).toBe(translate("en", "agents.propose.citationUnknownHandle"));
@@ -810,9 +823,10 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       }),
     );
     expect(proposed.status).toBe("applied");
-    expect(proposed.citations.some((each) => each.check === "found" && each.quote === NEAP)).toBe(
-      true,
-    );
+    expect(proposed.found).toBe(1);
+    expect(proposed.citations).toEqual([]);
+    const afterNeap = await inspectMind(core, created.mindId);
+    expect(afterNeap.citations.map((each) => each.quote)).toEqual([SPRING, EAST_ZH, NEAP]);
 
     const toCheck = structured<{ task: string; sentences: { n: number; text: string }[] }>(
       await agent.callTool({
@@ -911,11 +925,12 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(fenced.citations.some((each) => each.check === "found" && each.quote === SPRING)).toBe(
-      true,
-    );
+    expect(fenced.found).toBe(1);
+    expect(fenced.citations).toEqual([]);
     const fencedInspected = await inspectMind(core, fenced.mindId);
-    expect(fencedInspected.citations).toHaveLength(1);
+    expect(fencedInspected.citations).toEqual([
+      expect.objectContaining({ quote: SPRING, check: "found" }),
+    ]);
     expect(fencedInspected.text).toContain(springHandle);
 
     await core.setNotCited(tides.id, true);
@@ -999,7 +1014,9 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(created.citations.find((each) => each.cite === handle)?.check).toBe("not-found");
+    const report = created.citations.find((each) => each.cite === handle);
+    expect(report?.check).toBe("not-found");
+    expect(report?.text).toBe(translate("en", "agents.propose.citationHandleChanged"));
     const inspected = await inspectMind(core, created.mindId);
     expect(inspected.citations).toHaveLength(0);
     expect(inspected.text).not.toMatch(/\[cite:/);
@@ -1085,7 +1102,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     expect(updatedShape?.citations).toHaveLength(1);
     expect(updatedShape?.citations?.[0]?.quote).toContain("42 boats");
 
-    const wordSaved = structured<{ citations: CitationOut[] }>(
+    const wordSaved = structured<{ mindId: string | null; citations: CitationOut[] }>(
       await agent.callTool({
         name: "save_as_word",
         arguments: {
@@ -1095,9 +1112,19 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(wordSaved.citations).toEqual([
-      expect.objectContaining({ check: "found", quote: expect.stringContaining("42 boats") }),
-    ]);
+    expect(wordSaved).toMatchObject({ found: 1, citations: [] });
+    expect(wordSaved.mindId).toBeTruthy();
+    const handedWord = await core.handedFileOf(wordSaved.mindId ?? "");
+    const wordDoc = (await core.listDocuments()).find(
+      (each) => each.id === handedWord?.file.documentId,
+    );
+    expect(wordDoc).toBeTruthy();
+    const wordZip = unzip(new Uint8Array(readFileSync(wordDoc?.path ?? "")));
+    const wordFootnotes = Object.values(footnotesOf(part(wordZip, "word/footnotes.xml")));
+    const wordXml = part(wordZip, "word/document.xml");
+    expect(wordFootnotes.join("\n")).toContain(survey.name);
+    expect(wordXml).toContain("42 boats");
+    expect(wordXml).not.toContain("[cite:");
     await agent.close();
 
     let replyHandle = "";
@@ -1177,7 +1204,192 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     }
   });
 
+  /**
+   * Minutes.md of `count` motions, each line a motion and its short verdict, read whole with
+   * cited: true by Claude Code, then changed on disk by `edit`: each motion's handle for its
+   * "Carried.", by motion number, and what create_mind makes of `cited` of them.
+   */
+  const minutesChanged = async (
+    count: number,
+    edit: (lines: string[]) => string[],
+    cited: (motions: number[]) => number[],
+  ) => {
+    const { core } = await startAgentsCore(replyingModel());
+    const folder = await createSourceFolder();
+    const motion = (at: number) =>
+      `Motion ${String(at).padStart(3, "0")} on berth ${at % 9} was put to the vote. Carried.`;
+    const lines = Array.from({ length: count }, (_, at) => motion(at + 1));
+    const minutes = (body: string[]) => `# Minutes\n\n${body.join("\n")}\n`;
+    const filePath = await writeSourceFile(folder, "Minutes.md", minutes(lines));
+    const [doc] = await linkAndProcess(core, folder);
+    if (!doc) throw new Error("Linked Document wasn't added.");
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    type Read = { passages: { passageId: string; text: string }[]; next: string | null };
+    const read: Read = { passages: [], next: null };
+    for (let from: string | null = null, first = true; first || from !== null; first = false) {
+      const page: Read = structured<Read>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { ...(from === null ? { documentId: doc.id } : { from }), cited: true },
+        }),
+      );
+      read.passages.push(...page.passages);
+      from = page.next;
+    }
+    const handles = new Map<number, { handle: string; passage: number }>();
+    read.passages.forEach((each, passage) => {
+      for (const found of each.text.matchAll(
+        /Motion (\d{3}) on berth \d was put to the vote\. (\[cite:[a-z2-9]{6}\.\d+\]) Carried\./g,
+      )) {
+        const at = Number(found[1]);
+        if (!handles.has(at)) handles.set(at, { handle: found[2] ?? "", passage });
+      }
+    });
+    expect([...handles.keys()].sort((a, b) => a - b)).toEqual(lines.map((_, at) => at + 1));
+
+    await writeFile(filePath, minutes(edit(lines)), "utf8");
+    await core.reconcileDocuments();
+    await waitForDocuments(core, (docs) => {
+      const updated = docs.find((each) => each.id === doc.id);
+      expect(updated?.status).toBe("ready");
+      expect(updated?.contentHash).not.toBe(doc.contentHash);
+    });
+    const motions = cited([...handles.keys()]);
+    const created = structured<CreatedOut>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Votes",
+          markdown: motions
+            .map(
+              (at) => `- Motion ${String(at).padStart(3, "0")} carried ${handles.get(at)?.handle}.`,
+            )
+            .join("\n"),
+        },
+      }),
+    );
+    const inspected = await inspectMind(core, created.mindId);
+    await agent.close();
+    return { motions, handles, created, inspected, read };
+  };
+  const CHANGED = translate("en", "agents.propose.citationHandleChanged");
+
+  // protects=a handle read before a line was added at the top of a Document never attaches to the sentence of the same words that the shift put in its place, the verdict of the motion before (#3970); fails_when=Motion 004's "Carried." attaches as found to Motion 003's
+  it("refuses a short sentence's handle once a line added above it moves the text", async () => {
+    const { motions, created, inspected } = await minutesChanged(
+      300,
+      (lines) => ["Motion 000 on berth 0 was put to the vote. Carried.", ...lines],
+      (all) => all.filter((at) => at % 12 === 4).slice(0, 25),
+    );
+    expect(motions).toHaveLength(25);
+    expect(created.found).toBe(0);
+    expect(created.citations.map((each) => [each.check, each.text])).toEqual(
+      motions.map(() => ["not-found", CHANGED]),
+    );
+    expect(inspected.citations).toHaveLength(0);
+  });
+
+  // protects=a handle from a Passage after a line added in an earlier one never attaches to another motion's verdict, and one from before it attaches only to its own words (#3970); fails_when=a later motion's "Carried." attaches as found to the motion before it
+  it("refuses a later Passage's handle once a line is added in an earlier Passage", async () => {
+    const { motions, handles, created, inspected, read } = await minutesChanged(
+      600,
+      (lines) => [
+        ...lines.slice(0, 80),
+        "Motion 080b on berth 8 was put to the vote. Carried.",
+        ...lines.slice(80),
+      ],
+      (all) => all.filter((at) => at % 40 === 20),
+    );
+    const edited = handles.get(81)?.passage ?? 0;
+    expect(read.passages.length).toBeGreaterThan(edited + 2);
+    const later = motions.filter((at) => (handles.get(at)?.passage ?? 0) >= edited);
+    expect(later.length).toBeGreaterThan(5);
+    // A handle that attached is listed with none of the refusals.
+    const refused = new Map(created.citations.map((each) => [each.cite, [each.check, each.text]]));
+    for (const at of later) {
+      expect(refused.get(handles.get(at)?.handle ?? "")).toEqual(["not-found", CHANGED]);
+    }
+    expect([...refused.values()].every(([, text]) => text === CHANGED)).toBe(true);
+    expect(created.found + refused.size).toBe(motions.length);
+    expect(created.found).toBeLessThanOrEqual(motions.length - later.length);
+    expect(inspected.citations).toHaveLength(created.found);
+  });
+
   // protects=a recorded meeting Transcript read with cited:true tags every sentence in both text and timedText, and attaches verified Transcript Citations in one call; fails_when=timedText misses sentence handles or Transcript citations fail to attach
+  // protects=handles read from a live Transcript still attach to their words once more is said, though each new version stores every Passage under a new id, as the Document is the same and the words still stand where they were (#3970); fails_when=a handle dies with every version and says its passage is no longer shared, untrue of a Transcript still shared
+  it("attaches handles read from a live Transcript after more is said", async () => {
+    const remarks = Array.from(
+      { length: 60 },
+      (_, at) =>
+        `Remark ${String(at + 1).padStart(3, "0")} puts the tide gauge at ${(at + 1) * 7} centimetres. The pilot boat logged it at berth ${(at % 9) + 1}.`,
+    );
+    const { core, hear } = await startMeetingAgentsCore({ mine: remarks, theirs: remarks });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const meeting = await core.createMeeting({ folderId: null });
+    await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+    let said = 0;
+    let transcriptId = "";
+    const speak = async () => {
+      hear(2000, "microphone");
+      hear(1000, null);
+      const transcript = await until(core, meeting.id, (now) => now.lines > said);
+      said = transcript.lines;
+      transcriptId = transcript.documentId ?? "";
+    };
+    for (let at = 0; at < 4; at += 1) await speak();
+    const read = structured<{ passages: { passageId: string; timedText?: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: transcriptId, cited: true },
+      }),
+    );
+    const handed = [
+      ...read.passages
+        .map((each) => each.timedText ?? "")
+        .join("\n")
+        .matchAll(/(\[cite:[a-z2-9]{6}\.\d+\]) (?:\[[^\]]+\] )*(Remark \d{3} puts[^.]*\.)/g),
+    ].map((found) => ({ handle: found[1] ?? "", sentence: found[2] ?? "" }));
+    expect(handed.length).toBeGreaterThan(2);
+    const firstIds = read.passages.map((each) => each.passageId);
+    for (let at = 0; at < 4; at += 1) await speak();
+    const again = structured<{ passages: { passageId: string }[] }>(
+      await agent.callTool({ name: "read_passages", arguments: { documentId: transcriptId } }),
+    );
+    expect(again.passages.map((each) => each.passageId)).not.toContain(firstIds[0]);
+
+    const created = structured<CreatedOut>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Gauge readings",
+          markdown: handed.map((each) => `- ${each.sentence} ${each.handle}`).join("\n"),
+        },
+      }),
+    );
+    expect(created).toMatchObject({ uncited: [], found: handed.length });
+    const inspected = await inspectMind(core, created.mindId);
+    expect(inspected.citations.map((each) => each.quote)).toEqual(
+      handed.map((each) => expect.stringContaining(each.sentence)),
+    );
+    expect(inspected.citations.every((each) => each.documentId === transcriptId)).toBe(true);
+    await core.stopMeeting(meeting.id);
+    await agent.close();
+  });
+
   it("reads a recorded meeting Transcript end to end with cited:true and cites it in one call", async () => {
     const { core, recordMeeting } = await startMeetingAgentsCore({
       mine: ["Move the North crossing to 07:10. Inform the pier master tonight."],
@@ -1224,10 +1436,15 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(created.uncited).toEqual([]);
-    expect(created.citations.filter((each) => each.check === "found")).toHaveLength(3);
+    expect(created).toMatchObject({ uncited: [], found: 3, citations: [] });
     const inspected = await inspectMind(core, created.mindId);
     expect(inspected.citations).toHaveLength(3);
+    expect(inspected.citations.map((each) => each.quote)).toEqual([
+      expect.stringContaining("Move the North crossing"),
+      expect.stringContaining("Inform the pier master"),
+      expect.stringContaining("The harbour can open"),
+    ]);
+    expect(inspected.citations.every((each) => each.check === "found")).toBe(true);
     expect(inspected.text).not.toMatch(/\[cite:/);
 
     const activity = await core.listAgentActivity(pairing.id);

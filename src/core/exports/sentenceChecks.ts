@@ -15,6 +15,8 @@ export interface SentenceCheckContext {
   folderId: string | null;
   /** The Search scope the User set for the Mind; null for none. */
   scope: SearchScope | null;
+  /** The Mind's own title (`TITLE_FRAMES`). */
+  title: string;
   /** A Folder's, Tag's or Document's name; null for one that isn't there. */
   scopeItemName(kind: ScopeKind, id: string): string | null;
   /** A Passage's Document and Location, as a footnote says it. */
@@ -66,6 +68,7 @@ export function failedSentences(
     scope: context.scope,
     reach: null,
     footing,
+    title: context.title,
   });
   // A verified document's table row is one claim, marked on its first cell's words (#1368).
   const rowClaims = fragment.doc !== null && verificationOf(fragment.doc) !== null;

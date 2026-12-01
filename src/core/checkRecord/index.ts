@@ -120,6 +120,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
           documents: deps.documents(),
           kept: deps.keptCitationTexts(),
           folderId: mind.folderId,
+          title: mindName(mind),
           t,
           model: (providerId, modelId) => describeModel(providers, providerId, modelId),
           readQuote: (attributes) =>

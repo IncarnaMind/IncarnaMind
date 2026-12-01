@@ -143,7 +143,8 @@ test("an agent's picture swap and corrected chart wait in the User's Note, old s
       const picture = /(¶\d+) !\[Pier\]/.exec(read.markdown)?.[1];
       const cell = /(¶\d+) 3\.4 (\[cite:[^\]]+\])/.exec(read.markdown);
       const chart = /(¶\d+) ```chart\n/.exec(read.markdown)?.[1];
-      expect([picture, cell?.[1], chart]).toEqual(["¶2", "¶8", "¶9"]);
+      // The table has a name of its own, ¶3, before its cells' (#3958).
+      expect([picture, cell?.[1], chart]).toEqual(["¶2", "¶9", "¶10"]);
       const proposed = await callTool<{ status: string; waiting: number }>(
         agent,
         "propose_changes",
