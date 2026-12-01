@@ -15,6 +15,7 @@ import {
   recordCiteResultLabel,
   recordTime,
   resultKey,
+  shownSays,
   type Translator,
   translatorFor,
 } from "./labels";
@@ -249,7 +250,16 @@ function renderFigures(
 
 function renderItem(each: RecordItem, context: RenderContext): string {
   const { t, language } = context;
-  const source = evidenceDetails(each.evidence, t("checkRecord.column.quote"), false, context);
+  const quoteLabel = t("checkRecord.column.quote");
+  const source = evidenceDetails(each.evidence, quoteLabel, false, context);
+  const more =
+    each.kind === "sentence" && each.moreEvidence
+      ? each.moreEvidence.flatMap((extra) => {
+          const details = evidenceDetails(extra, quoteLabel, false, context);
+          return [details.document, details.passage, details.file];
+        })
+      : [];
+  const says = shownSays(each);
   const person =
     each.kind === "citation"
       ? personCheck(each.signOff, (moment) => recordTime(moment, language, t), t)
@@ -261,8 +271,9 @@ function renderItem(each: RecordItem, context: RenderContext): string {
     ...present([
       source.document,
       source.passage,
-      each.says ? detail(t("checkRecord.column.says"), escapeHtml(each.says)) : null,
+      says ? detail(t("checkRecord.column.says"), escapeHtml(says)) : null,
       source.file,
+      ...more,
       checkerDetails(each, context),
       person ? detail(t("checkRecord.column.person"), escapeHtml(person)) : null,
     ]),

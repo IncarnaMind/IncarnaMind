@@ -697,6 +697,8 @@ export interface AgentCheckedClaim {
     | "supported"
     | "citation-not-found"
     | "unsupported"
+    | "overstated"
+    | "partly-supported"
     | "contradicted"
     | "not-found"
     | "not-checked"
@@ -6475,7 +6477,10 @@ export function createAgentAccess(
       const claim = {
         sentence,
         group,
-        result: group === "canBeCited" ? ("supported" as const) : CLAIM_RESULTS[item.result],
+        result:
+          group === "canBeCited"
+            ? ("supported" as const)
+            : (item.verdictWord ?? CLAIM_RESULTS[item.result]),
         reason: group === "canBeCited" ? null : item.reason,
       };
       // A sentence whose check no longer stands (including after a grant or Library change) keeps no prior explanation or evidence.

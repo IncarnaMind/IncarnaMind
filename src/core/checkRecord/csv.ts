@@ -11,10 +11,11 @@ import {
   personCheck,
   recordCiteResultLabel,
   resultKey,
+  shownSays,
   type Translator,
   translatorFor,
 } from "./labels";
-import type { RecordCiteItem, RecordItem } from "./read";
+import type { RecordCiteItem, RecordDocument, RecordItem } from "./read";
 import { type RecordCiteTranslator, recordCiteTranslatorFor } from "./strings";
 
 const COLUMNS: readonly MessageKey[] = [
@@ -70,20 +71,46 @@ function checkerCells(item: RecordItem, t: Translator): (string | null)[] {
   ];
 }
 
+function evidenceCells(
+  evidences: readonly RecordDocument[],
+  t: Translator,
+): (string | number | null)[] {
+  if (evidences.length === 0) return [null, null, null, null, null, null];
+  const [single] = evidences;
+  if (evidences.length === 1 && single) {
+    return [
+      single.name,
+      single.deleted ? t("checkRecord.documentDeleted") : single.file,
+      single.size,
+      single.sha256,
+      single.location,
+      single.quote,
+    ];
+  }
+  const join = (values: readonly (string | null)[]) =>
+    values.every((value) => value === null) ? null : values.map((value) => value ?? "").join("; ");
+  return [
+    join(evidences.map((each) => each.name)),
+    join(evidences.map((each) => (each.deleted ? t("checkRecord.documentDeleted") : each.file))),
+    join(evidences.map((each) => (each.size === null ? null : String(each.size)))),
+    join(evidences.map((each) => each.sha256)),
+    join(evidences.map((each) => each.location)),
+    join(evidences.map((each) => each.quote)),
+  ];
+}
+
 function itemRow(item: RecordItem, t: Translator): (string | number | null)[] {
-  const { evidence } = item;
+  const evidences: RecordDocument[] = [
+    ...(item.evidence ? [item.evidence] : []),
+    ...(item.kind === "sentence" && item.moreEvidence ? item.moreEvidence : []),
+  ];
   return [
     t(KIND_LABELS[item.kind]),
     item.text,
     t(resultKey(item)),
     item.origin ? t(ORIGIN_LABELS[item.origin]) : null,
-    evidence?.name ?? null,
-    evidence?.deleted ? t("checkRecord.documentDeleted") : (evidence?.file ?? null),
-    evidence?.size ?? null,
-    evidence?.sha256 ?? null,
-    evidence?.location ?? null,
-    evidence?.quote ?? null,
-    item.says,
+    ...evidenceCells(evidences, t),
+    shownSays(item),
     ...checkerCells(item, t),
     item.kind === "citation" ? personCheck(item.signOff, (at) => at, t) : null,
   ];

@@ -173,6 +173,8 @@ const checkedNote = z.object({
         "supported",
         "citation-not-found",
         "unsupported",
+        "overstated",
+        "partly-supported",
         "contradicted",
         "not-found",
         "not-checked",

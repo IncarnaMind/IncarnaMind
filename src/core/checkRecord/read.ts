@@ -17,16 +17,20 @@ import {
 } from "../../shared/citations";
 import { partToCite } from "../../shared/citedNow";
 import {
+  type ClaimCheckShown,
   checkedSentence,
   checkJudges,
   isUserLibraryCheck,
+  namedReason,
   type SentenceResult,
   sentenceResultOf,
+  workedOutOf,
 } from "../../shared/claimChecks";
-import { restsOnPassage } from "../../shared/claimParts";
+import { isOwnView, partCitations, restsOnPassage } from "../../shared/claimParts";
+import { sentenceReasonText, unsupportedReasonText } from "../../shared/claimReason";
 import { keptBinding } from "../../shared/figureRuns";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
-import { versionsWithLibrary } from "../../shared/libraryFacts";
+import { LIBRARY_FACTS, versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
 import { mindCheckOf, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
@@ -72,6 +76,7 @@ import {
   CHART_NODE,
   type CitationAttributes,
   type CitationCheck,
+  type ClaimCheckAttributes,
   type ClaimCheckFailure,
   type ClaimCheckScope,
   type Document,
@@ -121,12 +126,16 @@ export interface SentenceCheck {
 export type SentenceItem = RecordItemFields & {
   kind: "sentence";
   result: SentenceResult;
+  /** The check's specific unsupported word when it gave one ("overstated" or "partly-supported"). */
+  verdictWord?: "overstated" | "partly-supported";
   /** Why no verdict shows, for a sentence that is Not checked. */
   reason: ClaimCheckFailure | null;
   /** The row of the Note's check card that counts it (#3453), by the rule its page counts by; null when none does. */
   row: CheckRow | null;
   /** The Passage the check judged it on, as the mark keeps it; null when none backs it. */
   judgedOn: Partial<CitationAttributes> | null;
+  /** Further Passages the check rested on beyond `evidence`, each gated by reach and walling. */
+  moreEvidence?: RecordDocument[];
   /** Null when no check ran: the model refused or couldn't be reached. */
   check: SentenceCheck | null;
   /**
@@ -238,6 +247,166 @@ function documentOf(
     location: citedLocation(attributes, t, documents),
     quote: readQuote(attributes),
   };
+}
+
+const passageKey = (citation: Partial<CitationAttributes>): string =>
+  JSON.stringify([
+    citation.documentId ?? null,
+    citation.contentHash ?? null,
+    citation.passageId ?? null,
+    citation.pageFrom ?? null,
+    citation.pageTo ?? null,
+    citation.location ?? null,
+    citation.quote ?? null,
+  ]);
+
+function canShowPassage(
+  citation: Partial<CitationAttributes>,
+  sources: Pick<RecordSources, "reach" | "keptInside">,
+  staleForReach: boolean,
+): boolean {
+  if (staleForReach) return false;
+  const documentId =
+    typeof citation.documentId === "string" && citation.documentId !== ""
+      ? citation.documentId
+      : null;
+  if (sources.reach != null) {
+    if (documentId === null) return false;
+    if (documentId !== LIBRARY_FACTS && !sources.reach.has(documentId)) return false;
+  }
+  if (documentId !== null && documentId !== LIBRARY_FACTS && sources.keptInside) {
+    if (sources.keptInside(documentId) !== null) return false;
+  }
+  return (
+    documentId !== null ||
+    (typeof citation.documentName === "string" && citation.documentName !== "")
+  );
+}
+
+function sentencePassages(
+  check: ClaimCheckAttributes,
+  result: SentenceResult,
+  sources: RecordSources,
+  staleForReach: boolean,
+): {
+  evidence: RecordDocument | null;
+  judgedOn: Partial<CitationAttributes> | null;
+  moreEvidence: RecordDocument[];
+} {
+  if (staleForReach) return { evidence: null, judgedOn: null, moreEvidence: [] };
+  const candidates: Partial<CitationAttributes>[] = [];
+  if (check.evidence) candidates.push(check.evidence);
+  if (check.unsupported?.quoted) candidates.push(check.unsupported.quoted);
+  if (check.parts?.length) {
+    const adverseFirst =
+      result === "contradicted" || result === "unsupported" || result === "notFound"
+        ? [
+            ...check.parts.filter(
+              (part) => part.verdict === "contradicted" || part.verdict === "unsupported",
+            ),
+            ...check.parts.filter(
+              (part) => part.verdict !== "contradicted" && part.verdict !== "unsupported",
+            ),
+          ]
+        : check.parts;
+    for (const part of adverseFirst) {
+      if (isOwnView(part) && part.unsupported?.quoted) candidates.push(part.unsupported.quoted);
+      candidates.push(...partCitations(part));
+    }
+  }
+  for (const choice of check.correction?.choices ?? []) candidates.push(choice.evidence);
+  for (const input of check.calculation?.figure.inputs ?? []) {
+    candidates.push(input.citation);
+    if (input.unitStatement) candidates.push(input.unitStatement.citation);
+  }
+  const seen = new Set<string>();
+  const kept: Partial<CitationAttributes>[] = [];
+  for (const citation of candidates) {
+    if (!canShowPassage(citation, sources, staleForReach)) continue;
+    const key = passageKey(citation);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push(citation);
+  }
+  const [first, ...rest] = kept;
+  if (!first) return { evidence: null, judgedOn: null, moreEvidence: [] };
+  const toRecord = (citation: Partial<CitationAttributes>): RecordDocument => ({
+    ...documentOf(citation, sources),
+    ...(citation === check.evidence && restsOnPassage(check) && { quote: null }),
+  });
+  return {
+    evidence: toRecord(first),
+    judgedOn: first,
+    moreEvidence: rest.map(toRecord),
+  };
+}
+
+function sentenceVerdictWord(
+  check: ClaimCheckAttributes,
+  result: SentenceResult,
+  staleForReach: boolean,
+): "overstated" | "partly-supported" | undefined {
+  if (staleForReach || (result !== "unsupported" && result !== "notFound")) return undefined;
+  const direct = namedReason(check.unsupported);
+  if (direct) return direct;
+  for (const part of check.parts ?? []) {
+    const word = namedReason(part.unsupported);
+    if (word) return word;
+  }
+  return undefined;
+}
+
+function sentenceSays(
+  check: ClaimCheckAttributes,
+  shown: ClaimCheckShown,
+  result: SentenceResult,
+  staleForReach: boolean,
+  hasPassages: boolean,
+  sources: Pick<RecordSources, "t" | "language">,
+): string | null {
+  if (staleForReach) return null;
+  if (shown.state === "not-checked") {
+    return sentenceReasonText(sources.t, sources.language, shown, check);
+  }
+  const workedOut =
+    check.parts?.map((part) => workedOutOf(part)).find((line) => line !== null) ?? null;
+  if (result === "contradicted") {
+    return (
+      check.says ??
+      check.parts?.find((part) => part.verdict === "contradicted" && part.says)?.says ??
+      workedOut
+    );
+  }
+  const unsupportedText = (ownView: boolean): string | null => {
+    const top = unsupportedReasonText(
+      sources.t,
+      sources.language,
+      check.unsupported,
+      ownView,
+      hasPassages,
+    );
+    if (top) return top;
+    for (const part of check.parts ?? []) {
+      if (part.verdict !== "unsupported") continue;
+      const fromPart = unsupportedReasonText(
+        sources.t,
+        sources.language,
+        part.unsupported,
+        isOwnView(part),
+        hasPassages,
+      );
+      if (fromPart) return fromPart;
+      if (part.says) return part.says;
+    }
+    return null;
+  };
+  if (result === "unsupported" || result === "notFound" || result === "ownView") {
+    return unsupportedText(result === "ownView") ?? check.says ?? workedOut;
+  }
+  if (result === "needsRecheck" || result === "changed") {
+    return check.says ?? unsupportedText(isOwnView(check)) ?? workedOut;
+  }
+  return check.says;
 }
 
 /**
@@ -376,32 +545,37 @@ export function readRecord(sources: RecordSources): {
     });
     const toCite = row === "notYetCited" ? partToCite(check, citations) : null;
     const staleForReach = sources.reach != null && shown.state === "needs-recheck";
+    const { evidence, judgedOn, moreEvidence } = sentencePassages(
+      check,
+      result,
+      sources,
+      staleForReach,
+    );
+    const verdictWord = sentenceVerdictWord(check, result, staleForReach);
+    const says = sentenceSays(check, shown, result, staleForReach, evidence !== null, sources);
+    const canShowToCite =
+      !staleForReach && toCite !== null && canShowPassage(toCite.passage, sources, staleForReach);
     sentences.push({
       kind: "sentence",
       text: recordSentence(sentence),
       result,
+      ...(verdictWord && { verdictWord }),
       reason: shown.state === "not-checked" ? shown.reason : null,
       scope: check.scope,
       ...(isUserLibraryCheck(check) && { userLibrary: true as const }),
       row,
-      toCite:
-        !staleForReach && toCite
-          ? {
-              says: toCite.part.says,
-              evidence: documentOf(toCite.passage, sources),
-              judgedOn: toCite.passage,
-            }
-          : null,
+      toCite: canShowToCite
+        ? {
+            says: toCite.part.says,
+            evidence: documentOf(toCite.passage, sources),
+            judgedOn: toCite.passage,
+          }
+        : null,
       origin,
-      says: staleForReach ? null : check.says,
-      evidence:
-        !staleForReach && check.evidence
-          ? {
-              ...documentOf(check.evidence, sources),
-              ...(restsOnPassage(check) && { quote: null }),
-            }
-          : null,
-      judgedOn: staleForReach ? null : (check.evidence ?? null),
+      says,
+      evidence,
+      ...(moreEvidence.length > 0 && { moreEvidence }),
+      judgedOn,
       check:
         result === "notChecked"
           ? null

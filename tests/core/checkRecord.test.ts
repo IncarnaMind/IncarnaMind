@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
-import { describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import {
   type CheckRecordFormat,
@@ -20,6 +20,8 @@ import { pendingPart } from "../../src/shared/claimParts";
 import { LIBRARY_FACTS } from "../../src/shared/libraryFacts";
 import { addSignOff, citationSignOffBasis } from "../../src/shared/signOffs";
 import { setTextOrigin } from "../../src/shared/textOrigins";
+import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { checkingModel, type Plan } from "../helpers/checks";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { parseCsv, recordRows } from "../helpers/csv";
 import { addAndProcess, linkAndProcess, writeSourceFile } from "../helpers/documents";
@@ -443,7 +445,11 @@ describe("The check record as CSV", () => {
         Checked: "",
       },
     ]);
-    expect(rows[0]?.["What it says"]).toBe("Tides says spring tides happen at new moon.");
+    // Supported rows omit "What it says" even on older marks that stored one; every other verdict keeps its reason.
+    expect(rows[0]?.["What it says"]).toBe("");
+    expect(rows[2]?.["What it says"]).toBe("The model declined to check it.");
+    expect(rows[3]?.["What it says"]).toBe("Tides says nothing about fog.");
+    expect(rows[4]?.["What it says"]).toBe("Tides says spring tides happen at new moon.");
   });
 
   test("starts with the summary: the Mind, the date, the Folder, Local mode, the models and the counts", async () => {
@@ -1420,4 +1426,623 @@ test("readRecord strips prior explanation and evidence when a check is stale for
   const [forUser] = read(null, "new-library-version").sentences;
   expect(forUser?.result).toBe("needsRecheck");
   expect(forUser?.says).toContain("Tides says");
+});
+
+describe("Per-sentence check record across outside and app checks (#3973)", () => {
+  const TIDE_A = "Spring tides happen at new moon and raise harbour levels by 2.4 metres.";
+  const TIDE_B = "Neap tides occur at quarter moon and raise levels by 0.9 metres.";
+
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=every verdict from an outside check (report_check) and from the app's own check (checkSentences) exports its card verdict word (Overstated, Partly supported, Not found, Writer's own view, Contradicted, Supported, Not checked), its Passage(s) including further Passages, and its reason for every verdict except Supported (which hides "What it says" even on older marks), in both CSV and rendered HTML, in English and Chinese (#3973); fails_when=unsupported/overstated/partly-supported/own-view marks drop their reason or Passage, Supported shows "What it says", Not checked drops its reason, or further Passages are omitted.
+  test("exports every verdict from an outside check and the app's own check cell by cell in CSV and PDF", async () => {
+    const { printed, printer } = fakePrinter();
+    const sources = await createTempDataFolder();
+    const out = await createTempDataFolder();
+
+    const appSupported = "Spring tides happen at new moon.";
+    const appOverstated = "Spring tides flood every berth by 2.4 metres.";
+    const appPartly = "Spring tides happen at new moon and stop ferries.";
+    const appNotFound = "Dolphins swim past the breakwater daily.";
+    const appContradicted = "Neap tides raise harbour levels by 5 metres.";
+    const appOwnView = "The harbour board should dredge the north basin.";
+    const appNotChecked = "Winter gales arrive without warning.";
+
+    const plans: Record<string, Plan> = {
+      [appSupported]: {
+        verdict: "supported",
+        quote: TIDE_A,
+        says: "Tides A states spring tides happen at new moon.",
+      },
+      [appOverstated]: {
+        verdict: "overstated",
+        quote: TIDE_A,
+        says: "Tides A says levels rise by 2.4 metres, not that every berth floods.",
+      },
+      [appPartly]: {
+        verdict: "partly supported",
+        quote: TIDE_A,
+        says: "Tides A states new moon spring tides, but does not mention stopping ferries.",
+      },
+      [appNotFound]: {
+        verdict: "not found",
+        says: "No Document mentions dolphins by the breakwater.",
+      },
+      [appContradicted]: {
+        verdict: "contradicted",
+        quote: TIDE_B,
+        says: "Tides B states neap tides raise levels by 0.9 metres, not 5 metres.",
+      },
+      [appOwnView]: {
+        verdict: "own view",
+        quote: TIDE_A,
+        says: "A recommendation; Tides A notes the 2.4-metre tidal rise.",
+      },
+      [appNotChecked]: { reply: { text: "Unable to decide." } },
+    };
+
+    const { core } = await startAgentsCore(checkingModel(plans), {
+      now: manualClock(NOW).now,
+      printer,
+    });
+    const fileA = await writeSourceFile(sources, "TidesA.txt", TIDE_A);
+    const fileB = await writeSourceFile(sources, "TidesB.txt", TIDE_B);
+    const [docA, docB] = (await addAndProcess(core, [fileA, fileB])) as [Document, Document];
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing default local provider");
+    const appModelId = "local-model";
+    const folder = await core.createLibraryGroup({ name: "Coast", description: "" });
+    await core.assignDocumentGroup(docA.id, folder.id);
+    await core.assignDocumentGroup(docB.id, folder.id);
+    await core.setOutputLocation(out);
+    await core.setAgentsEnabled(true);
+
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const call = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+      const res = (await agent.callTool({ name, arguments: args })) as {
+        isError?: boolean;
+        structuredContent?: unknown;
+        content?: { text?: string }[];
+      };
+      expect(res.isError ?? false, res.content?.[0]?.text).toBe(false);
+      return res.structuredContent as T;
+    };
+
+    const cite = async (docId: string, quote: string): Promise<string> => {
+      const read = await call<{ passages: { passageId: string }[] }>("read_passages", {
+        documentId: docId,
+      });
+      const passageId = read.passages[0]?.passageId;
+      if (!passageId) throw new Error("Missing passage");
+      const minted = await call<{ citations: { cite: string | null }[] }>("cite", {
+        citations: [{ passageId, quote }],
+      });
+      const token = minted.citations[0]?.cite;
+      if (!token) throw new Error(`Could not cite ${quote}`);
+      return token;
+    };
+
+    const citeA = await cite(docA.id, TIDE_A);
+    const citeB = await cite(docB.id, TIDE_B);
+
+    const outSupported = "Spring tides raise harbour levels by 2.4 metres.";
+    const outOverstated = "Both spring and neap tides raise harbour levels above 3 metres.";
+    const outPartly = "Neap tides occur at quarter moon and cancel night crossings.";
+    const outNotFound = "Seals rest on the outer beacon in July.";
+    const outContradicted = "Neap tides raise harbour levels by 9 metres.";
+    const outOwnView = "Passengers should expect wider swings at spring tides than at neap tides.";
+    const outLibrary = "Your Library holds only weather reports from 2024.";
+
+    const created = await call<{ mindId: string }>("create_mind", {
+      title: "All verdicts",
+      folderId: folder.id,
+      markdown: [
+        `${outSupported} ${citeA}`,
+        `${outOverstated} ${citeA} ${citeB}`,
+        `${outPartly} ${citeB}`,
+        outNotFound,
+        `${outContradicted} ${citeB}`,
+        `${outOwnView} ${citeA} ${citeB}`,
+        outLibrary,
+      ].join("\n\n"),
+    });
+
+    const task = await call<{ task: string; sentences: { n: number; text: string }[] }>(
+      "check_mind_yourself",
+      { mindId: created.mindId },
+    );
+    const numOf = (sentence: string) => {
+      const found = task.sentences.find((each) => each.text.includes(sentence));
+      if (!found) throw new Error(`Missing sentence in task: ${sentence}`);
+      return found.n;
+    };
+    await call("report_check", {
+      mindId: created.mindId,
+      task: task.task,
+      results: [
+        {
+          n: numOf(outSupported),
+          verdict: "supported",
+          cites: [citeA],
+          explanation: "TidesA states spring tides raise levels by 2.4 metres.",
+        },
+        {
+          n: numOf(outOverstated),
+          verdict: "overstated",
+          cites: [citeA, citeB],
+          otherwise: [citeA, citeB],
+          explanation:
+            "TidesA gives 2.4 metres and TidesB gives 0.9 metres, neither above 3 metres.",
+        },
+        {
+          n: numOf(outPartly),
+          verdict: "partly supported",
+          cites: [citeB],
+          explanation:
+            "TidesB states quarter moon neap tides, but says nothing about night crossings.",
+        },
+        {
+          n: numOf(outNotFound),
+          verdict: "not found",
+          cites: [],
+          explanation: "Neither Document mentions seals on the outer beacon.",
+        },
+        {
+          n: numOf(outContradicted),
+          verdict: "contradicted",
+          cites: [citeB],
+          otherwise: [citeB],
+          explanation: "TidesB states 0.9 metres, not 9 metres.",
+        },
+        {
+          n: numOf(outOwnView),
+          verdict: "own view",
+          cites: [citeA, citeB],
+          explanation: "Guidance for passengers drawing on the 2.4 m and 0.9 m tidal rises.",
+        },
+        {
+          n: numOf(outLibrary),
+          verdict: "library unsettled",
+          cites: [],
+          explanation: "Library lists do not show what the Documents cover.",
+        },
+      ],
+    });
+
+    // Append sentences checked by the app's own check on the same Note.
+    const client = await connectToMind(core, created.mindId);
+    const appSentences = [
+      appSupported,
+      appOverstated,
+      appPartly,
+      appNotFound,
+      appContradicted,
+      appOwnView,
+      appNotChecked,
+    ];
+    const startBlock = client.blocks.length;
+    client.doc.transact(() => {
+      for (const sentence of appSentences) {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute("id", randomUUID());
+        const t = new Y.XmlText();
+        t.insert(0, sentence);
+        p.insert(0, [t]);
+        client.blocks.insert(client.blocks.length, [p]);
+      }
+    });
+    await client.settled();
+
+    const blockIds = client.blocks
+      .toArray()
+      .slice(startBlock)
+      .map((node) => (node instanceof Y.XmlElement ? String(node.getAttribute("id")) : ""));
+    const checkRes = await core.checkSentences({
+      requestId: randomUUID(),
+      mindId: created.mindId,
+      from: { blockId: blockIds[0] ?? "", offset: 0 },
+      to: { blockId: blockIds.at(-1) ?? "", offset: (appSentences.at(-1) ?? "").length },
+      action: "check-against-documents",
+      model: { providerId: provider.id, modelId: appModelId },
+    });
+    expect(checkRes.kind).toBe("checked");
+
+    // Verify check_mind returns overstated & partly-supported with reason and Passage, and does not leak unquoted says.
+    const mindChecked = await call<{
+      claims: {
+        sentence: string;
+        result: string;
+        says: string | null;
+        document: string | null;
+        quote: string | null;
+      }[];
+    }>("check_mind", { mindId: created.mindId });
+    const claimFor = (sentence: string) =>
+      mindChecked.claims.find((each) => each.sentence === sentence);
+    expect(claimFor(outOverstated)).toMatchObject({
+      result: "overstated",
+      says: "TidesA gives 2.4 metres and TidesB gives 0.9 metres, neither above 3 metres.",
+      document: "TidesA",
+      quote: TIDE_A,
+    });
+    expect(claimFor(outPartly)).toMatchObject({
+      result: "partly-supported",
+      says: "TidesB states quarter moon neap tides, but says nothing about night crossings.",
+      document: "TidesB",
+      quote: TIDE_B,
+    });
+    expect(claimFor(outNotFound)).toMatchObject({
+      result: "not-found",
+      says: null,
+      document: null,
+      quote: null,
+    });
+    expect(claimFor(appOverstated)).toMatchObject({
+      result: "overstated",
+      says: "Tides A says levels rise by 2.4 metres, not that every berth floods.",
+      document: "TidesA",
+      quote: TIDE_A,
+    });
+
+    // Export CSV + PDF in English and assert cell by cell.
+    const saved = await core.saveCheckRecord(created.mindId);
+    expect(saved.status).toBe("saved");
+    const csv = readFileSync(join(out, "Check record – All verdicts.csv"), "utf8");
+    const rows = recordRows(csv).filter((row) => row.Kind === "Sentence");
+    const rowFor = (sentence: string) => rows.find((row) => row.Sentence === sentence);
+
+    const sizeA = String(statSync(fileA).size);
+    const sizeB = String(statSync(fileB).size);
+    const shaA = createHash("sha256").update(readFileSync(fileA)).digest("hex");
+    const shaB = createHash("sha256").update(readFileSync(fileB)).digest("hex");
+
+    expect(rowFor(outSupported)).toMatchObject({
+      Result: "Supported",
+      Document: "TidesA",
+      File: basename(fileA),
+      "Size (bytes)": sizeA,
+      "SHA-256": shaA,
+      Quote: TIDE_A,
+      "What it says": "",
+      Model: "Claude Code",
+    });
+    expect(rowFor(outOverstated)).toMatchObject({
+      Result: "Overstated",
+      Document: "TidesA; TidesB",
+      File: `${basename(fileA)}; ${basename(fileB)}`,
+      "Size (bytes)": `${sizeA}; ${sizeB}`,
+      "SHA-256": `${shaA}; ${shaB}`,
+      Quote: `${TIDE_A}; ${TIDE_B}`,
+      "What it says":
+        "TidesA gives 2.4 metres and TidesB gives 0.9 metres, neither above 3 metres.",
+      Model: "Claude Code",
+    });
+    expect(rowFor(outPartly)).toMatchObject({
+      Result: "Partly supported",
+      Document: "TidesB",
+      File: basename(fileB),
+      "Size (bytes)": sizeB,
+      "SHA-256": shaB,
+      Quote: TIDE_B,
+      "What it says":
+        "TidesB states quarter moon neap tides, but says nothing about night crossings.",
+      Model: "Claude Code",
+    });
+    expect(rowFor(outNotFound)).toMatchObject({
+      Result: "Not found",
+      Document: "",
+      Quote: "",
+      "What it says": "Neither Document mentions seals on the outer beacon.",
+      Model: "Claude Code",
+    });
+    expect(rowFor(outContradicted)).toMatchObject({
+      Result: "Contradicted",
+      Document: "TidesB",
+      Quote: TIDE_B,
+      "What it says": "TidesB states 0.9 metres, not 9 metres.",
+      Model: "Claude Code",
+    });
+    expect(rowFor(outOwnView)).toMatchObject({
+      Result: "Writer’s own view",
+      Document: "TidesA; TidesB",
+      Quote: `${TIDE_A}; ${TIDE_B}`,
+      "What it says": "Guidance for passengers drawing on the 2.4 m and 0.9 m tidal rises.",
+      Model: "Claude Code",
+    });
+    expect(rowFor(outLibrary)).toMatchObject({
+      Result: "Not checked",
+      Document: "",
+      Quote: "",
+      "What it says": "Only your Library’s counts, names and kinds can be checked.",
+      Model: "",
+    });
+
+    // App's own check rows on the same Note.
+    expect(rowFor(appSupported)).toMatchObject({
+      Result: "Supported",
+      Document: "TidesA",
+      Quote: TIDE_A,
+      "What it says": "",
+      Model: appModelId,
+      Service: "On this computer",
+    });
+    expect(rowFor(appOverstated)).toMatchObject({
+      Result: "Overstated",
+      Document: "TidesA",
+      Quote: TIDE_A,
+      "What it says": "Tides A says levels rise by 2.4 metres, not that every berth floods.",
+      Model: appModelId,
+    });
+    expect(rowFor(appPartly)).toMatchObject({
+      Result: "Partly supported",
+      Document: "TidesA",
+      Quote: TIDE_A,
+      "What it says":
+        "Tides A states new moon spring tides, but does not mention stopping ferries.",
+      Model: appModelId,
+    });
+    expect(rowFor(appNotFound)).toMatchObject({
+      Result: "Not found",
+      Document: "",
+      Quote: "",
+      "What it says": "No Document mentions dolphins by the breakwater.",
+      Model: appModelId,
+    });
+    expect(rowFor(appContradicted)).toMatchObject({
+      Result: "Contradicted",
+      Document: "TidesB",
+      Quote: TIDE_B,
+      "What it says": "Tides B states neap tides raise levels by 0.9 metres, not 5 metres.",
+      Model: appModelId,
+    });
+    expect(rowFor(appOwnView)).toMatchObject({
+      Result: "Writer’s own view",
+      Document: "TidesA",
+      Quote: TIDE_A,
+      "What it says": "A recommendation; Tides A notes the 2.4-metre tidal rise.",
+      Model: appModelId,
+    });
+    expect(rowFor(appNotChecked)).toMatchObject({
+      Result: "Not checked",
+      Document: "",
+      Quote: "",
+      "What it says": "The model’s reply couldn’t be read.",
+      Model: "",
+    });
+
+    // Rendered PDF HTML checks: Supported has no "What it says"; Overstated / multi-Passage / Not checked show all details.
+    const body = printed[0]?.body ?? "";
+    const blockFor = (sentence: string) => {
+      const at = body.indexOf(sentence);
+      expect(at, `Missing in PDF HTML: ${sentence}`).toBeGreaterThan(-1);
+      return body.slice(at, body.indexOf("</div>", at));
+    };
+    expect(blockFor(outSupported)).not.toContain("What it says");
+    expect(blockFor(appSupported)).not.toContain("What it says");
+    expect(blockFor(outOverstated)).toContain("Overstated</b>");
+    expect(blockFor(outOverstated)).toContain("TidesA");
+    expect(blockFor(outOverstated)).toContain("TidesB");
+    expect(blockFor(outOverstated)).toContain(
+      "TidesA gives 2.4 metres and TidesB gives 0.9 metres, neither above 3 metres.",
+    );
+    expect(blockFor(outPartly)).toContain("Partly supported</b>");
+    expect(blockFor(outOwnView)).toContain("Writer’s own view</b>");
+    expect(blockFor(outOwnView)).toContain(TIDE_B);
+    expect(blockFor(outLibrary)).toContain(
+      "Only your Library’s counts, names and kinds can be checked.",
+    );
+
+    // Chinese labels & reasons match the card strings.
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    await core.saveCheckRecord(created.mindId);
+    const zhCsv = readFileSync(join(out, "核对记录 – All verdicts.csv"), "utf8");
+    const zhRows = recordRows(zhCsv).filter((row) => row.类型 === "句子");
+    const zhFor = (sentence: string) => zhRows.find((row) => row.句子 === sentence);
+    expect(zhFor(outSupported)?.核对结果).toBe("有依据");
+    expect(zhFor(outSupported)?.文档所述).toBe("");
+    expect(zhFor(outOverstated)?.核对结果).toBe("夸大");
+    expect(zhFor(outPartly)?.核对结果).toBe("部分有依据");
+    expect(zhFor(outNotFound)?.核对结果).toBe("未找到");
+    expect(zhFor(outOwnView)?.核对结果).toBe("作者的判断");
+    expect(zhFor(outLibrary)?.核对结果).toBe("未核对");
+    expect(zhFor(outLibrary)?.文档所述).toBe("只能核对资料库的数量、名称和类型。");
+
+    await agent.close();
+  });
+
+  // protects=every Passage (primary and further Passages) in a check record is gated by reach and walling so a reader never sees a Passage they could not open in the app (#3973); fails_when=moreEvidence leaks a Passage outside reach or inside a walled Folder.
+  test("never includes a further Passage outside reach or inside a walled Folder", async () => {
+    const setup = await setUp();
+    const { client, tides, localModel, folderId } = setup;
+    const sources = await createTempDataFolder();
+    const [walledDoc] = (await addAndProcess(setup.core, [
+      await writeSourceFile(sources, "Secret.txt", "Private harbour revenue was £9 million."),
+    ])) as [Document];
+    const sentence = "Harbour tides and revenue moved together.";
+    const citeOpen = {
+      passageId: "p-open",
+      documentId: tides.id,
+      documentName: "Tides",
+      contentHash: tides.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: QUOTE,
+      check: "found" as const,
+      checkReason: null,
+    };
+    const citeWalled = {
+      passageId: "p-walled",
+      documentId: walledDoc.id,
+      documentName: "Secret",
+      contentHash: walledDoc.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Private harbour revenue was £9 million.",
+      check: "found" as const,
+      checkReason: null,
+    };
+    const mark: ClaimCheckAttributes = {
+      ...checked(tides, sentence, "unsupported", localModel, {
+        scope: { folderId, widened: false },
+        evidence: null,
+        says: null,
+        unsupported: {
+          word: "overstated",
+          reason: "Documents do not link tides and revenue.",
+          covered: null,
+          uncovered: null,
+          found: true,
+          quoted: citeOpen,
+        },
+        versions: [
+          { documentId: tides.id, contentHash: tides.contentHash },
+          { documentId: walledDoc.id, contentHash: walledDoc.contentHash },
+        ],
+        parts: [
+          {
+            ...pendingPart({ span: { start: 0, end: sentence.length }, kind: "fact" }),
+            verdict: "unsupported",
+            evidence: [citeOpen, citeWalled],
+            restsOnEveryQuote: true,
+            unsupported: {
+              word: "overstated",
+              reason: "Documents do not link tides and revenue.",
+              covered: null,
+              uncovered: null,
+              found: true,
+              quoted: citeOpen,
+            },
+            versions: [
+              { documentId: tides.id, contentHash: tides.contentHash },
+              { documentId: walledDoc.id, contentHash: walledDoc.contentHash },
+            ],
+          },
+        ],
+      }),
+    };
+    writeMind(client, [
+      paragraph(randomUUID(), text(sentence, { type: "claimCheck", attrs: mark })),
+    ]);
+    await client.settled();
+
+    const docs = await setup.core.listDocuments();
+    // 1. Reader with reach excluding walledDoc: staleForReach clears everything.
+    const restricted = readRecord({
+      fragment: client.blocks,
+      language: "en",
+      documents: docs,
+      kept: [],
+      folderId,
+      title: "",
+      t: translatorFor("en"),
+      model: () => null,
+      readQuote: (attrs) => attrs.quote ?? null,
+      personId: null,
+      reach: new Set([tides.id]),
+    });
+    expect(restricted.sentences[0]).toMatchObject({
+      result: "needsRecheck",
+      says: null,
+      evidence: null,
+      judgedOn: null,
+    });
+    expect(restricted.sentences[0]?.moreEvidence).toBeUndefined();
+
+    // 2. Reader where walledDoc is keptInside another Folder: only Tides is shown, never Secret.
+    const walled = readRecord({
+      fragment: client.blocks,
+      language: "en",
+      documents: docs,
+      kept: [],
+      folderId,
+      title: "",
+      t: translatorFor("en"),
+      model: () => null,
+      readQuote: (attrs) => attrs.quote ?? null,
+      personId: null,
+      reach: null,
+      keptInside: (id) => (id === walledDoc.id ? "Private Folder" : null),
+    });
+    expect(walled.sentences[0]?.evidence?.name).toBe("Tides");
+    expect(walled.sentences[0]?.moreEvidence).toBeUndefined();
+  });
+
+  // protects=older stored claimCheck marks written before parts/unsupported.word existed still export cleanly without error, keeping Contradicted/Not found text intact while hiding "What it says" on Supported marks (#3973); fails_when=missing newer fields crash or change older Contradicted/Not found rows, or an older Supported mark leaks its stored "says" line.
+  test("exports older stored marks without newer fields cleanly while hiding What it says on Supported", async () => {
+    const { printed, printer } = fakePrinter();
+    const setup = await setUp({ printer });
+    const { core, client, tides, localModel, out, mind } = setup;
+    const oldSupported = "Spring tides arrive at new moon.";
+    const oldContradicted = "Neap tides happen at full moon.";
+    const oldNotFound = "Fog closes the outer bar every Friday.";
+
+    writeMind(client, [
+      paragraph(
+        randomUUID(),
+        text(oldSupported, {
+          type: "claimCheck",
+          attrs: checked(tides, oldSupported, "supported", localModel, {
+            says: "Old stored note confirming spring tides.",
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(oldContradicted, {
+          type: "claimCheck",
+          attrs: checked(tides, oldContradicted, "contradicted", localModel, {
+            says: "Tides says spring tides happen at new moon.",
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(oldNotFound, {
+          type: "claimCheck",
+          attrs: checked(tides, oldNotFound, "unsupported", localModel, {
+            evidence: null,
+            says: null,
+          }),
+        }),
+      ),
+    ]);
+    await client.settled();
+
+    const saved = await core.saveCheckRecord(mind.id);
+    expect(saved.status).toBe("saved");
+    const csv = readFileSync(join(out, "Check record – Harbour notes.csv"), "utf8");
+    const rows = recordRows(csv).filter((row) => row.Kind === "Sentence");
+    const rowFor = (sentence: string) => rows.find((row) => row.Sentence === sentence);
+
+    expect(rowFor(oldSupported)).toMatchObject({
+      Result: "Supported",
+      Document: "Tides",
+      Quote: QUOTE,
+      "What it says": "",
+    });
+    expect(rowFor(oldContradicted)).toMatchObject({
+      Result: "Contradicted",
+      Document: "Tides",
+      Quote: QUOTE,
+      "What it says": "Tides says spring tides happen at new moon.",
+    });
+    expect(rowFor(oldNotFound)).toMatchObject({
+      Result: "Not found",
+      Document: "",
+      Quote: "",
+      "What it says": "",
+    });
+    const body = printed[0]?.body ?? "";
+    expect(body).not.toContain("Old stored note confirming spring tides.");
+    expect(body).toContain("Tides says spring tides happen at new moon.");
+  });
 });

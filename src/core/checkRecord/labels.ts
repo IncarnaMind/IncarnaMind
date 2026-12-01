@@ -25,12 +25,21 @@ const CITATION_RESULTS: Readonly<Record<CitationCheck | "gone", MessageKey>> = {
   checking: "aiStatement.citations.checking",
 };
 
-/** A result's words are the AI use statement's, so one result has one name. */
+/** A result's words match the card's own verdict words, from existing strings. */
 export function resultKey(item: RecordItem): MessageKey {
-  return item.kind === "sentence"
-    ? SENTENCE_RESULT_LABELS[item.result]
-    : CITATION_RESULTS[item.result];
+  if (item.kind === "sentence") {
+    if (item.verdictWord) return `claim.why.${item.verdictWord}`;
+    return SENTENCE_RESULT_LABELS[item.result];
+  }
+  return CITATION_RESULTS[item.result];
 }
+
+/**
+ * What the check record prints under "What it says": a supported sentence keeps only its verdict
+ * and Passage, never an explanation, even on older marks that stored one.
+ */
+export const shownSays = (item: RecordItem): string | null =>
+  item.kind === "sentence" && item.result === "supported" ? null : item.says;
 
 export function recordCiteResultLabel(
   outcome: RecordCiteResult["outcome"],
