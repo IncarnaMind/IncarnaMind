@@ -6694,7 +6694,14 @@ export function createAgentAccess(
       const sentence = clip(item.text, READY_QUOTE_CHARS);
       const { group } = item;
       if (beyond(item)) {
-        return { sentence, group, result: "not-checked", reason: "beyond-reach", ...unsaid };
+        return {
+          sentence,
+          group,
+          result: "not-checked",
+          reason: "beyond-reach",
+          ...unsaid,
+          ...(item.walledReason && { says: item.says ?? t("agents.check.reasonKeptInside") }),
+        };
       }
       // What the page calls Supported, not yet cited reads Supported here, not as the Not checked, found elsewhere it is stored as.
       const claim = {
@@ -6708,6 +6715,15 @@ export function createAgentAccess(
       };
       // A sentence whose check no longer stands (including after a grant or Library change) keeps no prior explanation or evidence.
       if (group === "notChecked") {
+        if (item.walledReason) {
+          return {
+            ...claim,
+            result: "not-checked",
+            reason: "beyond-reach",
+            ...unsaid,
+            says: item.says ?? t("agents.check.reasonKeptInside"),
+          };
+        }
         return { ...claim, ...unsaid };
       }
       // A sentence judged in parts keeps nothing at the head and lists each part's word, reason and Document inside reach.

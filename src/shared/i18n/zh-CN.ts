@@ -8474,6 +8474,7 @@ export const zhCN = {
     "第 {n} 句尚未标记，因为{cite}无法保留；请用 cite 或 run_analysis 重新引用该段落，再重新交回第 {n} 句。",
   "agents.check.evidenceUnkept.ended":
     "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
+  "agents.check.reasonKeptInside": "原因保存在未与这个智能体共享的文件夹内。",
   "agents.check.unknownSentence.one": "第 {sentences} 句不在这次核对中。",
   "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
   "agents.check.nextDrawFailed":

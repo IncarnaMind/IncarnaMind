@@ -181,6 +181,8 @@ export type SentenceItem = RecordItemFields & {
   scope: ClaimCheckScope;
   /** Whether the mark rests on the User's own Library lists (whole-Library or walled count), never an outside grant's (#2525). */
   userLibrary?: true;
+  /** Whether a Not checked sentence's reason was withheld because the mark rests on a walled Passage. */
+  walledReason?: true;
 };
 
 /**
@@ -699,12 +701,17 @@ export function readRecord(sources: RecordSources): {
         ? undefined
         : (headUnsupportedWord(shown, check, cited.length) ?? undefined);
     const partRows = staleForReach || staleResult ? null : sentencePartRows(check);
+    const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
+    const markWalled = walledFoldersOf(
+      [...soleCandidates(check, solePart), ...(check.parts ?? []).flatMap(candidatesOfPart)],
+      sources,
+    );
     let evidence: RecordDocument | null = null;
     let judgedOn: Partial<CitationAttributes> | null = null;
     let moreEvidence: RecordDocument[] = [];
     let says: string | null = null;
     let parts: SentencePartItem[] | undefined;
-    let hasWalled = false;
+    let hasWalled = markWalled.size > 0;
     if (staleResult) {
       // Needs re-check and Edited since check stay on check.evidence and check.says only, with no fallback.
       const resolved = resolvePassages(
@@ -712,13 +719,8 @@ export function readRecord(sources: RecordSources): {
         sources,
         staleForReach,
       );
-      const allWalled = staleForReach
-        ? new Set<string>()
-        : walledFoldersOf(
-            [...soleCandidates(check, null), ...(check.parts ?? []).flatMap(candidatesOfPart)],
-            sources,
-          );
-      hasWalled = resolved.hasWalled || allWalled.size > 0;
+      const allWalled = staleForReach ? new Set<string>() : markWalled;
+      hasWalled = hasWalled || resolved.hasWalled;
       evidence = resolved.evidence;
       judgedOn = resolved.judgedOn;
       moreEvidence = [...resolved.moreEvidence];
@@ -738,26 +740,36 @@ export function readRecord(sources: RecordSources): {
       const builtParts = partRows.map(({ part, label }) =>
         buildPartItem(part, label, check, sources, staleForReach),
       );
-      parts = builtParts.map((each) => each.item);
-      hasWalled =
-        builtParts.some((each) => each.hasWalled) ||
-        walledFoldersOf(soleCandidates(check, null), sources).size > 0;
+      hasWalled = hasWalled || builtParts.some((each) => each.hasWalled);
+      parts = hasWalled
+        ? builtParts.map(({ item }) => ({ ...item, says: null }))
+        : builtParts.map((each) => each.item);
       says =
         !staleForReach && !hasWalled && shown.state === "not-checked"
           ? sentenceReasonText(sources.t, sources.language, shown, check)
           : null;
     } else {
-      const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
       const candidates = soleCandidates(check, solePart);
       const resolved = resolvePassages(candidates, sources, staleForReach);
       evidence = resolved.evidence;
       judgedOn = resolved.judgedOn;
       moreEvidence = resolved.moreEvidence;
-      hasWalled = resolved.hasWalled;
+      hasWalled = hasWalled || resolved.hasWalled;
       says =
         staleForReach || hasWalled
           ? null
           : soleSentenceSays(check, shown, result, solePart, candidates.length > 0, sources);
+    }
+    const walledReason =
+      (hasWalled &&
+        ((shown.state === "not-checked" && result === "notChecked") ||
+          (sources.reach != null &&
+            shown.state === "needs-recheck" &&
+            shown.why === "reach" &&
+            check.state === "not-checked"))) ||
+      (sources.reach != null && shown.state === "not-checked" && shown.reason === "kept-inside");
+    if (walledReason && sources.reach != null) {
+      says = sources.t("agents.check.reasonKeptInside");
     }
     const canShowToCite =
       !staleForReach && toCite !== null && canShowPassage(toCite.passage, sources, staleForReach);
@@ -771,6 +783,7 @@ export function readRecord(sources: RecordSources): {
       reason: shown.state === "not-checked" ? shown.reason : null,
       scope: check.scope,
       ...(isUserLibraryCheck(check) && { userLibrary: true as const }),
+      ...(walledReason && { walledReason: true as const }),
       row,
       toCite: canShowToCite
         ? {

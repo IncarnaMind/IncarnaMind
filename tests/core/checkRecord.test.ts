@@ -3066,15 +3066,18 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(singleRow?.Document).toBe("Kept inside Private Folder");
     expect(singleRow?.["What it says"]).toBe("");
 
-    // Multi-part sentence: open part keeps Tides + its explanation; walled part shows Kept inside + empty What it says.
+    // Multi-part sentence: when any part is walled, every sibling part's explanation is withheld too,
+    // while verdicts, visible Passages (Tides) and the Kept inside row remain.
     const openPartRow = rows.find(
       (r) => r.Kind === "Part" && r.Sentence?.includes("Spring tides arrive monthly"),
     );
+    expect(openPartRow?.Result).toBe("Contradicted");
     expect(openPartRow?.Document).toBe("Tides");
-    expect(openPartRow?.["What it says"]).toContain("OPEN-TIDES-EXPLANATION");
+    expect(openPartRow?.["What it says"]).toBe("");
     const walledPartRow = rows.find(
       (r) => r.Kind === "Part" && r.Sentence?.includes("private revenue doubled"),
     );
+    expect(walledPartRow?.Result).toBe("Overstated");
     expect(walledPartRow?.Document).toBe("Kept inside Private Folder");
     expect(walledPartRow?.["What it says"]).toBe("");
 
@@ -3092,8 +3095,443 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(hashRow?.Document).toBe("Kept inside Private Folder");
     expect(hashRow?.["What it says"]).toBe("");
 
-    // HTML keeps the open part's explanation and shows Kept inside Private Folder.
-    expect(htmlText).toContain("OPEN-TIDES-EXPLANATION");
+    // HTML withholds sibling part explanations when any part is walled, and shows Kept inside Private Folder.
+    expect(csvText).not.toContain("OPEN-TIDES-EXPLANATION");
+    expect(htmlText).not.toContain("OPEN-TIDES-EXPLANATION");
     expect(htmlText).toContain("Kept inside Private Folder");
+  });
+
+  // protects=when part A of a two-part mark rests on a walled Passage and part B does not, every part's stored explanation and working line are withheld in CSV and PDF while keeping verdicts, visible Passages and the Kept inside row (#3973); fails_when=a sibling open part's reason or working line naming the walled source leaks into CSV or HTML.
+  test("withholds sibling part explanation and working line when another part of the mark is walled", async () => {
+    const { printed, printer } = fakePrinter();
+    const setup = await setUp({ printer });
+    const { core, tides, localModel, out } = setup;
+    const sources = await createTempDataFolder();
+    const [secretGulls] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Secret gulls.md",
+        "# Secret gulls\n\nTerns nest on the dunes above the north cove.\n",
+      ),
+    ]);
+    if (!secretGulls) throw new Error("Expected Secret gulls Document");
+    const openFolder = await core.createLibraryGroup({ name: "Open Coast", description: "" });
+    const walledFolder = await core.createLibraryGroup({ name: "Walled Coast", description: "" });
+    await core.assignDocumentGroup(tides.id, openFolder.id);
+    await core.assignDocumentGroup(secretGulls.id, walledFolder.id);
+    const mind = await core.createMind({ title: "Sibling wall", folderId: openFolder.id });
+    const client = await connectToMind(core, mind.id);
+
+    const partAText = "Terns nest on the dunes";
+    const partBText = "spring tides rise five metres";
+    const sentence = `${partAText}, and ${partBText}.`;
+    const workPartAText = "Dune colonies stayed steady";
+    const workPartBText = "neap tides rise seven metres";
+    const workingSentence = `${workPartAText}, and ${workPartBText}.`;
+    const secretCite = {
+      documentId: secretGulls.id,
+      documentName: secretGulls.name,
+      contentHash: secretGulls.contentHash,
+      passageId: "p-gulls",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Terns nest on the dunes above the north cove.",
+      check: "found" as const,
+      checkReason: null,
+    };
+    const tidesCite = {
+      documentId: tides.id,
+      documentName: tides.name,
+      contentHash: tides.contentHash,
+      passageId: "p-tides",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: QUOTE,
+      check: "found" as const,
+      checkReason: null,
+    };
+
+    writeMind(client, [
+      paragraph(
+        randomUUID(),
+        text(sentence, {
+          type: "claimCheck",
+          attrs: checked(tides, sentence, "contradicted", localModel, {
+            evidence: tidesCite,
+            says: "Secret gulls says terns nest on the dunes while Tides gives 2.4 m.",
+            versions: [
+              { documentId: secretGulls.id, contentHash: secretGulls.contentHash },
+              { documentId: tides.id, contentHash: tides.contentHash },
+            ],
+            parts: [
+              {
+                ...pendingPart({ span: { start: 0, end: partAText.length }, kind: "fact" }),
+                verdict: "supported",
+                evidence: [secretCite],
+                says: "Secret gulls confirms dune nesting.",
+                versions: [{ documentId: secretGulls.id, contentHash: secretGulls.contentHash }],
+              },
+              {
+                ...pendingPart({
+                  span: { start: partAText.length + 6, end: sentence.length - 1 },
+                  kind: "fact",
+                }),
+                verdict: "contradicted",
+                evidence: [tidesCite],
+                says: "Secret gulls says terns nest on the dunes, and Tides reports 2.4 m, not 5 m.",
+                versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+              },
+            ],
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(workingSentence, {
+          type: "claimCheck",
+          attrs: checked(tides, workingSentence, "contradicted", localModel, {
+            evidence: tidesCite,
+            says: null,
+            versions: [
+              { documentId: secretGulls.id, contentHash: secretGulls.contentHash },
+              { documentId: tides.id, contentHash: tides.contentHash },
+            ],
+            parts: [
+              {
+                ...pendingPart({ span: { start: 0, end: workPartAText.length }, kind: "fact" }),
+                verdict: "supported",
+                evidence: [secretCite],
+                says: "Secret gulls confirms steady colonies.",
+                versions: [{ documentId: secretGulls.id, contentHash: secretGulls.contentHash }],
+              },
+              {
+                ...pendingPart({
+                  span: { start: workPartAText.length + 6, end: workingSentence.length - 1 },
+                  kind: "fact",
+                }),
+                verdict: "contradicted",
+                evidence: [tidesCite],
+                says: null,
+                workedOut: "SIBLING-WORKING-LINE: 7 - 2.4 = 4.6 from Secret gulls context.",
+                versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+              },
+            ],
+          }),
+        }),
+      ),
+    ]);
+    await client.settled();
+
+    await core.updateLibraryGroup(walledFolder.id, {
+      name: "Walled Coast",
+      description: "",
+      keepInside: true,
+    });
+
+    const saved = await core.saveCheckRecord(mind.id);
+    expect(saved.status).toBe("saved");
+    const csvText = readFileSync(join(out, "Check record – Sibling wall.csv"), "utf8");
+    const htmlText = printed.at(-1)?.body ?? "";
+    expect(htmlText).not.toBe("");
+
+    for (const leaked of [
+      "Secret gulls",
+      "terns nest on the dunes",
+      "SIBLING-WORKING-LINE",
+      "Tides reports 2.4 m",
+    ]) {
+      expect(csvText).not.toContain(leaked);
+      expect(htmlText).not.toContain(leaked);
+    }
+
+    const rows = recordRows(csvText);
+    const partARow = rows.find((r) => r.Kind === "Part" && r.Sentence === partAText);
+    expect(partARow).toMatchObject({
+      Result: "Supported",
+      Document: "Kept inside Walled Coast",
+      "What it says": "",
+    });
+    const partBRow = rows.find((r) => r.Kind === "Part" && r.Sentence === partBText);
+    expect(partBRow).toMatchObject({
+      Result: "Contradicted",
+      Document: "Tides",
+      Quote: QUOTE,
+      "What it says": "",
+    });
+    const workPartARow = rows.find((r) => r.Kind === "Part" && r.Sentence === workPartAText);
+    expect(workPartARow).toMatchObject({
+      Result: "Supported",
+      Document: "Kept inside Walled Coast",
+      "What it says": "",
+    });
+    const workPartBRow = rows.find((r) => r.Kind === "Part" && r.Sentence === workPartBText);
+    expect(workPartBRow).toMatchObject({
+      Result: "Contradicted",
+      Document: "Tides",
+      Quote: QUOTE,
+      "What it says": "",
+    });
+    expect(htmlText).toContain("Kept inside Walled Coast");
+    expect(htmlText).toContain("Tides");
+  });
+
+  // protects=a stale mark whose visible Document changed since the check, with one Passage walled, exports Needs re-check, withholds the stored explanation, and still emits the Kept inside row in CSV and PDF (#3973); fails_when=a stale mark with a wall stays Contradicted, leaks its stored explanation, or drops the Kept inside row.
+  test("stale mark whose Document changed with one Passage walled shows Needs re-check, withholds explanation, and gives Kept inside", async () => {
+    const { printed, printer } = fakePrinter();
+    const setup = await setUp({ printer });
+    const { core, tides, localModel, out } = setup;
+    const sources = await createTempDataFolder();
+    const [secretDoc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Secret.md", "# Secret\n\nPrivate revenue hit 991 million.\n"),
+    ]);
+    if (!secretDoc) throw new Error("Expected Secret Document");
+    const openFolder = await core.createLibraryGroup({ name: "Open Folder", description: "" });
+    const privateFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+    });
+    await core.assignDocumentGroup(tides.id, openFolder.id);
+    await core.assignDocumentGroup(secretDoc.id, privateFolder.id);
+    const mind = await core.createMind({ title: "Stale walled", folderId: openFolder.id });
+    const client = await connectToMind(core, mind.id);
+
+    const staleSingle = "Spring tides and private revenue rose last year.";
+    const staleMulti = "Spring tides reached 4 m and private revenue doubled.";
+    const oldTidesHash = "stale-tides-version-hash";
+    const tidesCite = {
+      documentId: tides.id,
+      documentName: tides.name,
+      contentHash: oldTidesHash,
+      passageId: "p-tides",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: QUOTE,
+      check: "found" as const,
+      checkReason: null,
+    };
+    const secretCite = {
+      documentId: secretDoc.id,
+      documentName: secretDoc.name,
+      contentHash: secretDoc.contentHash,
+      passageId: "p-secret",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Private revenue hit 991 million.",
+      check: "found" as const,
+      checkReason: null,
+    };
+
+    writeMind(client, [
+      paragraph(
+        randomUUID(),
+        text(staleSingle, {
+          type: "claimCheck",
+          attrs: checked(tides, staleSingle, "contradicted", localModel, {
+            scope: { folderId: openFolder.id, widened: false },
+            evidence: tidesCite,
+            says: "STALE-SINGLE-SECRET-991 explanation.",
+            versions: [
+              { documentId: tides.id, contentHash: oldTidesHash },
+              { documentId: secretDoc.id, contentHash: secretDoc.contentHash },
+            ],
+            unsupported: {
+              reason: "STALE-SINGLE-SECRET-991 unsupported.",
+              covered: null,
+              uncovered: null,
+              quoted: secretCite,
+            },
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(staleMulti, {
+          type: "claimCheck",
+          attrs: checked(tides, staleMulti, "contradicted", localModel, {
+            scope: { folderId: openFolder.id, widened: false },
+            evidence: tidesCite,
+            says: "STALE-MULTI-SECRET-992 explanation.",
+            versions: [
+              { documentId: tides.id, contentHash: oldTidesHash },
+              { documentId: secretDoc.id, contentHash: secretDoc.contentHash },
+            ],
+            parts: [
+              {
+                ...pendingPart({ span: { start: 0, end: 24 }, kind: "fact" }),
+                verdict: "contradicted",
+                evidence: [tidesCite],
+                says: "STALE-MULTI-SECRET-992 part A.",
+                versions: [{ documentId: tides.id, contentHash: oldTidesHash }],
+              },
+              {
+                ...pendingPart({ span: { start: 29, end: staleMulti.length - 1 }, kind: "fact" }),
+                verdict: "contradicted",
+                evidence: [secretCite],
+                says: "STALE-MULTI-SECRET-992 part B.",
+                versions: [{ documentId: secretDoc.id, contentHash: secretDoc.contentHash }],
+              },
+            ],
+          }),
+        }),
+      ),
+    ]);
+    await client.settled();
+
+    await core.updateLibraryGroup(privateFolder.id, {
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+
+    const saved = await core.saveCheckRecord(mind.id);
+    expect(saved.status).toBe("saved");
+    const csvText = readFileSync(join(out, "Check record – Stale walled.csv"), "utf8");
+    const htmlText = printed.at(-1)?.body ?? "";
+    expect(htmlText).not.toBe("");
+
+    for (const leaked of [
+      "STALE-SINGLE-SECRET-991",
+      "STALE-MULTI-SECRET-992",
+      "Secret",
+      "Private revenue hit 991 million.",
+    ]) {
+      expect(csvText).not.toContain(leaked);
+      expect(htmlText).not.toContain(leaked);
+    }
+
+    const rows = recordRows(csvText);
+    for (const sentence of [staleSingle, staleMulti]) {
+      const sentenceRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === sentence);
+      expect(sentenceRow).toMatchObject({
+        Result: "Needs re-check",
+        Document: "Tides",
+        "What it says": "",
+      });
+      const keptRow = rows.find(
+        (r) =>
+          r.Kind === "Passage" &&
+          r.Sentence === sentence &&
+          r.Document === "Kept inside Private Folder",
+      );
+      expect(keptRow).toBeDefined();
+      expect(keptRow?.["What it says"]).toBe("");
+    }
+    expect(htmlText).toContain("Needs re-check");
+    expect(htmlText).toContain("Kept inside Private Folder");
+  });
+
+  // protects=when a Not checked sentence (such as failed) rests on a walled Passage, the User's CSV/PDF withholds the stored detail and shows Kept inside, while readRecord for an outside pairing gives the plain line saying the reason is kept inside a Folder it does not reach without naming the walled Folder or Document (#3973); fails_when=the failure detail or walled Folder leaks, or the pairing gets says=null with no reason.
+  test("withholds walled not-checked failure detail in CSV/PDF and gives a pairing a plain kept-inside line", async () => {
+    const { printed, printer } = fakePrinter();
+    const setup = await setUp({ printer });
+    const { core, tides, localModel, out } = setup;
+    const sources = await createTempDataFolder();
+    const [secretDoc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Secret.md", "# Secret\n\nPrivate revenue hit 991 million.\n"),
+    ]);
+    if (!secretDoc) throw new Error("Expected Secret Document");
+    const openFolder = await core.createLibraryGroup({ name: "Open Folder", description: "" });
+    const privateFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+    });
+    await core.assignDocumentGroup(tides.id, openFolder.id);
+    await core.assignDocumentGroup(secretDoc.id, privateFolder.id);
+    const mind = await core.createMind({ title: "Not checked walled", folderId: openFolder.id });
+    const client = await connectToMind(core, mind.id);
+
+    const failedWalled = "Private revenue audit timed out during the check.";
+    const secretCite = {
+      documentId: secretDoc.id,
+      documentName: secretDoc.name,
+      contentHash: secretDoc.contentHash,
+      passageId: "p-secret",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Private revenue hit 991 million.",
+      check: "found" as const,
+      checkReason: null,
+    };
+
+    writeMind(client, [
+      paragraph(
+        randomUUID(),
+        text(failedWalled, {
+          type: "claimCheck",
+          attrs: {
+            ...checked(tides, failedWalled, "not-checked", localModel, {
+              scope: { folderId: openFolder.id, widened: false },
+              evidence: secretCite,
+              says: null,
+              versions: [],
+            }),
+            reason: "failed",
+            detail: "WALLED-FAILED-997 quoting Secret",
+          },
+        }),
+      ),
+    ]);
+    await client.settled();
+
+    await core.updateLibraryGroup(privateFolder.id, {
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+
+    const saved = await core.saveCheckRecord(mind.id);
+    expect(saved.status).toBe("saved");
+    const csvText = readFileSync(join(out, "Check record – Not checked walled.csv"), "utf8");
+    const htmlText = printed.at(-1)?.body ?? "";
+    expect(htmlText).not.toBe("");
+    for (const leaked of [
+      "WALLED-FAILED-997",
+      "Secret",
+      "Private revenue hit 991 million.",
+      "The reason is kept inside a Folder this agent",
+    ]) {
+      expect(csvText).not.toContain(leaked);
+      expect(htmlText).not.toContain(leaked);
+    }
+    const rows = recordRows(csvText);
+    const sentenceRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === failedWalled);
+    expect(sentenceRow).toMatchObject({
+      Result: "Not checked",
+      Document: "Kept inside Private Folder",
+      "What it says": "",
+    });
+    expect(htmlText).toContain("Kept inside Private Folder");
+
+    // Outside pairing read (reach excludes the walled Folder): gets the plain kept-inside line, never the Folder or detail.
+    const docs = await core.listDocuments();
+    const pairingRecord = readRecord({
+      fragment: client.blocks,
+      language: "en",
+      documents: docs,
+      kept: [],
+      folderId: openFolder.id,
+      title: mind.title,
+      t: translatorFor("en"),
+      model: () => null,
+      readQuote: (attrs) => attrs.quote ?? null,
+      personId: null,
+      reach: new Set([tides.id]),
+      keptInside: (docId) => (docId === secretDoc.id ? "Private Folder" : null),
+    });
+    const pairingItem = pairingRecord.sentences.find((s) => s.text === failedWalled);
+    expect(pairingItem).toMatchObject({
+      walledReason: true,
+      says: "The reason is kept inside a Folder this agent doesn’t reach.",
+      evidence: null,
+    });
+    const pairingSerialized = JSON.stringify(pairingRecord);
+    for (const leaked of ["WALLED-FAILED-997", "Secret", "Private Folder"]) {
+      expect(pairingSerialized).not.toContain(leaked);
+    }
   });
 });

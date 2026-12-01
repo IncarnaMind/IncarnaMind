@@ -3357,9 +3357,15 @@ describe("an outside agent has its Note checked (#3317)", () => {
     }
   });
 
-  // protects=when a wall is added after a check, check_mind never leaks stored explanations (says/unsupported/part.says) or Document/Folder names for a single walled sentence, a walled part, or a sentence resting on one open and one walled Passage (#3973); fails_when=check_mind returns a walled Document's words in says or leaks the walled Folder name.
+  // protects=when a wall is added after a check, check_mind never leaks stored explanations (says/unsupported/part.says — including sibling parts of a two-part mark) or Document/Folder names for a single walled sentence, a walled part, or a sentence resting on one open and one walled Passage (#3973); fails_when=check_mind returns a walled Document's words in says or leaks the walled Folder name.
   it("withholds stored explanations in check_mind for walled sentences, walled parts, and open+walled sentences after a wall is added", async () => {
-    const { core } = await startAgentsCore(scriptedModel(() => ({ text: "ok" })));
+    let modelCalls = 0;
+    const { core } = await startAgentsCore(
+      scriptedModel(() => {
+        modelCalls++;
+        return { text: "ok" };
+      }),
+    );
     const sources = await createSourceFolder();
     const [tides, secret] = await addAndProcess(core, [
       await writeSourceFile(sources, "Tides.md", TIDES),
@@ -3397,20 +3403,11 @@ describe("an outside agent has its Note checked (#3317)", () => {
         }),
       );
       const client = await connectToMind(core, created.mindId);
+      await client.settled();
       const singleWalled = "Harbour revenue doubled last year.";
       const multiPart = "Spring tides arrive monthly, and private revenue doubled.";
       const openAndWalled = "Spring tides and private harbour revenue rose together.";
-      const baseScope = {
-        folderIds: [],
-        tagIds: [],
-        documentIds: null,
-        widened: false,
-        chosen: null,
-      };
-      const versions = [
-        { documentId: tides.id, contentHash: tides.contentHash },
-        { documentId: secret.id, contentHash: secret.contentHash },
-      ];
+      const openVersions = [{ documentId: tides.id, contentHash: tides.contentHash }];
       const secretCite = {
         documentId: secret.id,
         documentName: secret.name,
@@ -3418,7 +3415,10 @@ describe("an outside agent has its Note checked (#3317)", () => {
         passageId: "p-secret",
         pageFrom: 1,
         pageTo: 1,
+        location: null,
         quote: "Private harbour revenue reached 991 million.",
+        check: "found" as const,
+        checkReason: null,
       };
       const tidesCite = {
         documentId: tides.id,
@@ -3427,21 +3427,28 @@ describe("an outside agent has its Note checked (#3317)", () => {
         passageId: "p-tides",
         pageFrom: 1,
         pageTo: 1,
+        location: null,
         quote: TWICE,
+        check: "found" as const,
+        checkReason: null,
       };
       const baseMark = {
         request: "req-wall",
+        action: "find-support",
         reason: null,
         detail: null,
-        providerId: "anthropic",
-        modelId: "claude-haiku-5-5",
+        providerId: null,
+        modelId: null,
         evidence: null,
         unsupported: null,
         calculation: null,
         citedCaseUnchecked: false,
         citedCaseFound: false,
-        scope: baseScope,
-        versions,
+        scope: { folderId: openFolder.id, widened: true },
+        versions: [
+          { documentId: tides.id, contentHash: tides.contentHash },
+          { documentId: secret.id, contentHash: secret.contentHash },
+        ],
         excluded: [],
         checkedAt: "2026-12-01T12:00:00.000Z",
       };
@@ -3459,6 +3466,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
                   type: "claimCheck",
                   attrs: {
                     ...baseMark,
+                    id: "chk-single-wall",
                     state: "unsupported",
                     text: singleWalled,
                     evidence: secretCite,
@@ -3466,6 +3474,8 @@ describe("an outside agent has its Note checked (#3317)", () => {
                     unsupported: {
                       word: "overstated",
                       reason: "WALLED-REVENUE-991 overstated against Secret.",
+                      covered: null,
+                      uncovered: null,
                       quoted: secretCite,
                     },
                   },
@@ -3486,26 +3496,32 @@ describe("an outside agent has its Note checked (#3317)", () => {
                   type: "claimCheck",
                   attrs: {
                     ...baseMark,
+                    id: "chk-multi-wall",
                     state: "unsupported",
                     text: multiPart,
                     says: "WALLED-PART-992 head summary.",
                     parts: [
                       {
-                        span: { start: 0, end: 27 },
-                        verdict: "contradicted",
-                        says: "OPEN-TIDES-EXPLANATION says spring tides happen twice a month.",
+                        ...pendingPart({ span: { start: 0, end: 27 }, kind: "fact" }),
+                        verdict: "contradicted" as const,
+                        says: "Secret gulls says terns nest on the dunes, and Tides says spring tides happen twice a month.",
                         evidence: [tidesCite],
-                        citations: [],
+                        versions: openVersions,
                       },
                       {
-                        span: { start: 33, end: multiPart.length },
-                        verdict: "unsupported",
+                        ...pendingPart({
+                          span: { start: 33, end: multiPart.length - 1 },
+                          kind: "fact",
+                        }),
+                        verdict: "unsupported" as const,
                         says: "WALLED-PART-992 quoted from Secret.",
                         evidence: [secretCite],
-                        citations: [],
+                        versions: [],
                         unsupported: {
-                          word: "overstated",
+                          word: "overstated" as const,
                           reason: "WALLED-PART-992 overstated against Secret.",
+                          covered: null,
+                          uncovered: null,
                           quoted: secretCite,
                         },
                       },
@@ -3528,17 +3544,21 @@ describe("an outside agent has its Note checked (#3317)", () => {
                   type: "claimCheck",
                   attrs: {
                     ...baseMark,
+                    id: "chk-both-wall",
                     state: "contradicted",
                     text: openAndWalled,
                     evidence: tidesCite,
                     says: "WALLED-BOTH-993 combines Tides with Secret revenue.",
                     parts: [
                       {
-                        span: { start: 0, end: openAndWalled.length },
-                        verdict: "contradicted",
+                        ...pendingPart({
+                          span: { start: 0, end: openAndWalled.length - 1 },
+                          kind: "fact",
+                        }),
+                        verdict: "contradicted" as const,
                         says: "WALLED-BOTH-993 part reason from Secret.",
                         evidence: [tidesCite, secretCite],
-                        citations: [],
+                        versions: openVersions,
                       },
                     ],
                   },
@@ -3556,21 +3576,28 @@ describe("an outside agent has its Note checked (#3317)", () => {
         description: "",
         keepInside: true,
       });
+      modelCalls = 0;
 
       const checked = structured<{
         claims: {
           sentence: string;
+          group: string;
+          result: string;
+          reason: string | null;
           says: string | null;
           document: string | null;
           parts?: { word: string; says: string | null; document: string | null }[];
         }[];
       }>(await agent.callTool({ name: "check_mind", arguments: { mindId: created.mindId } }));
 
+      expect(modelCalls).toBe(0);
       const serialized = JSON.stringify(checked);
       for (const secretPhrase of [
         "WALLED-REVENUE-991",
         "WALLED-PART-992",
         "WALLED-BOTH-993",
+        "Secret gulls",
+        "terns nest on the dunes",
         "Secret",
         "Private Folder",
         "Private harbour revenue reached 991 million.",
@@ -3579,8 +3606,252 @@ describe("an outside agent has its Note checked (#3317)", () => {
       }
 
       const openAndWalledClaim = checked.claims.find((c) => c.sentence === openAndWalled);
-      expect(openAndWalledClaim).toBeDefined();
-      expect(openAndWalledClaim?.says).toBeNull();
+      expect(openAndWalledClaim).toMatchObject({
+        sentence: openAndWalled,
+        group: "notChecked",
+        result: "not-checked",
+        reason: "beyond-reach",
+        says: null,
+        document: null,
+      });
+
+      const multiPartClaim = checked.claims.find((c) => c.sentence === multiPart);
+      expect(multiPartClaim).toMatchObject({
+        sentence: multiPart,
+        group: "notChecked",
+        result: "not-checked",
+        reason: "beyond-reach",
+        says: null,
+        document: null,
+      });
+      expect(multiPartClaim?.parts).toBeUndefined();
+    } finally {
+      await agent.close();
+    }
+  });
+
+  // protects=when a Not checked sentence's reason is withheld because any Passage of the mark is walled, check_mind gives the pairing a plain line saying the reason is kept inside a Folder it does not reach without naming the walled Folder or Document, while leaving non-walled Not checked claims untouched (#3973); fails_when=the failure detail or walled Folder leaks, the pairing gets no reason/says line, or an open Not checked claim is wrongly marked kept inside.
+  it("tells a pairing in plain words when a not-checked sentence's reason is kept inside an unreachable walled Folder", async () => {
+    let modelCalls = 0;
+    const { core } = await startAgentsCore(
+      scriptedModel(() => {
+        modelCalls++;
+        return { text: "ok" };
+      }),
+    );
+    const sources = await createSourceFolder();
+    const [tides, secret] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Tides.md", TIDES),
+      await writeSourceFile(
+        sources,
+        "Secret.md",
+        "# Secret\n\nPrivate harbour revenue reached 991 million.\n",
+      ),
+    ]);
+    if (!tides || !secret) throw new Error("Expected Documents");
+    const openFolder = await core.createLibraryGroup({ name: "Open Folder", description: "" });
+    const privateFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+    });
+    await core.assignDocumentGroup(tides.id, openFolder.id);
+    await core.assignDocumentGroup(secret.id, privateFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const created = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Walled not-checked",
+            folderId: openFolder.id,
+            markdown: "Placeholder.",
+          },
+        }),
+      );
+      const client = await connectToMind(core, created.mindId);
+      await client.settled();
+      const analysisWalled = "Private harbour forecasts rest on an analysis inside the wall.";
+      const tooLongWalled = "Private revenue audit timed out because the walled passage ran long.";
+      const openUnchecked = "Open harbour timetable ran past the sentence length limit.";
+      const secretCite = {
+        documentId: secret.id,
+        documentName: secret.name,
+        contentHash: secret.contentHash,
+        passageId: "p-secret",
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote: "Private harbour revenue reached 991 million.",
+        check: "found" as const,
+        checkReason: null,
+      };
+      const tidesCite = {
+        documentId: tides.id,
+        documentName: tides.name,
+        contentHash: tides.contentHash,
+        passageId: "p-tides",
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote: TWICE,
+        check: "found" as const,
+        checkReason: null,
+      };
+      const baseNotChecked = {
+        request: "req-nc-wall",
+        action: "find-support",
+        state: "not-checked",
+        providerId: null,
+        modelId: null,
+        says: null,
+        unsupported: null,
+        calculation: null,
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        scope: {
+          folderId: openFolder.id,
+          widened: false,
+        },
+        versions: [],
+        excluded: [],
+        checkedAt: "2026-12-01T12:00:00.000Z",
+      };
+      editMind(client, () => [
+        {
+          type: "paragraph",
+          attrs: { id: "p-nc-1" },
+          content: [
+            {
+              type: "text",
+              text: analysisWalled,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    ...baseNotChecked,
+                    id: "chk-nc-analysis",
+                    reason: "analysis",
+                    detail: "WALLED-ANALYSIS-DETAIL-994 naming Secret",
+                    text: analysisWalled,
+                    evidence: secretCite,
+                    scope: {
+                      folderId: openFolder.id,
+                      widened: true,
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "p-nc-2" },
+          content: [
+            {
+              type: "text",
+              text: tooLongWalled,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    ...baseNotChecked,
+                    id: "chk-nc-walled",
+                    reason: "too-long",
+                    detail: "WALLED-FAILURE-DETAIL-995 quoting Secret",
+                    text: tooLongWalled,
+                    evidence: secretCite,
+                    scope: {
+                      folderId: openFolder.id,
+                      widened: true,
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "p-nc-3" },
+          content: [
+            {
+              type: "text",
+              text: openUnchecked,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    ...baseNotChecked,
+                    id: "chk-nc-open",
+                    reason: "too-long",
+                    detail: "Open Folder",
+                    text: openUnchecked,
+                    evidence: tidesCite,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      await client.settled();
+
+      await core.updateLibraryGroup(privateFolder.id, {
+        name: "Private Folder",
+        description: "",
+        keepInside: true,
+      });
+      modelCalls = 0;
+
+      const checked = structured<{
+        claims: {
+          sentence: string;
+          group: string;
+          result: string;
+          reason: string | null;
+          says: string | null;
+          document: string | null;
+        }[];
+      }>(await agent.callTool({ name: "check_mind", arguments: { mindId: created.mindId } }));
+
+      expect(modelCalls).toBe(0);
+      const serialized = JSON.stringify(checked);
+      for (const secretPhrase of [
+        "WALLED-ANALYSIS-DETAIL-994",
+        "WALLED-FAILURE-DETAIL-995",
+        "Secret",
+        "Private Folder",
+      ]) {
+        expect(serialized).not.toContain(secretPhrase);
+      }
+      for (const sentence of [analysisWalled, tooLongWalled]) {
+        const claim = checked.claims.find((c) => c.sentence === sentence);
+        expect(claim).toMatchObject({
+          sentence,
+          group: "notChecked",
+          result: "not-checked",
+          reason: "beyond-reach",
+          says: "The reason is kept inside a Folder this agent doesn’t reach.",
+          document: null,
+        });
+      }
+      const openClaim = checked.claims.find((c) => c.sentence === openUnchecked);
+      expect(openClaim).toMatchObject({
+        sentence: openUnchecked,
+        group: "notChecked",
+        result: "not-checked",
+        reason: "too-long",
+        says: null,
+        document: null,
+      });
     } finally {
       await agent.close();
     }
