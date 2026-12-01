@@ -8341,6 +8341,10 @@ export const zhCN = {
   "agents.read.left.other":
     "这不是整篇文档：其 {total} 个段落中还有 {count} 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
   "agents.list.noParts": "内容太多，这里无法分成几部分：请用搜索。",
+  "agents.list.notCounted":
+    "这次列表没有统计部分数：用 folderId 和 part 1 调用 read_passages 即可统计。",
+  "agents.list.reading":
+    "带有 parts 和 plan 时，read_passages 可读取文件夹全文。查找某个事实时请用搜索；要看开头或结尾等具体位置时，直接读对应的部分；涉及全文的请求可一次读取全部部分，达到 {tokens} 个 token 及以上时每次按顺序读几部分，并在回答中说明哪些部分没有读。",
   "agents.read.partsTooMuch":
     "这些文档内容太多，无法整篇读取：请用 phrases 搜索，或一次少读几个文档。",
   "agents.read.noSuchPart": "没有第 {part} 部分：这些文档共分 {parts} 部分。",
@@ -8371,8 +8375,7 @@ export const zhCN = {
     "documentId 指定一篇文档，而 folderId 或 documentIds 还指定了其他文档：要读这一篇，用 documentId 加 part 调用 read_passages；要全部读取，用 folderId 或 documentIds 加 part 调用，不带 documentId。",
   "agents.read.partOfWhat":
     "part 是 folderId、documentIds 或 documentId 所指内容的一部分：请用其中一个加 part 调用 read_passages。",
-  "agents.read.alone.wider":
-    "plan {plan} 读取 {count} 篇文档：这是“{document}”单独读取时 {parts} 部分中的第 {part} 部分，按它自己的 plan {own}。请用这个 plan 继续读。",
+  "agents.read.notInPart": "plan {plan} 的第 {part} 部分没有“{document}”的内容：它在{parts}。",
   "agents.read.alone.other":
     "plan {plan} 读取的是其他文档：这是“{document}”{parts} 部分中的第 {part} 部分，按它自己的 plan {own}。请用这个 plan 继续读。",
   "agents.read.unread": "未读取：“{document}”（{why}）。",

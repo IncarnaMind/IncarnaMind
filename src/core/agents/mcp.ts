@@ -41,7 +41,6 @@ import {
   READ_PART_TOKENS,
 } from "./access";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
-import { ONE_READ_TOKENS } from "./readParts";
 import {
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
@@ -606,9 +605,7 @@ export function createAgentServer(
             parts: z
               .number()
               .optional()
-              .describe(
-                `read_passages parts of its whole text, with plan. To look up a fact, search; for a request over all of it, ask for every part at once, or from ${ONE_READ_TOKENS.toLocaleString("en-US")} tokens a few at a time and say in the answer which parts were not read.`,
-              ),
+              .describe("read_passages parts of its whole text, with plan."),
             tokens: z.number().optional(),
             plan: z.string().optional(),
             noParts: z.string().optional(),
@@ -638,6 +635,7 @@ export function createAgentServer(
               .optional(),
           }),
         ),
+        reading: z.string().optional(),
         notShared,
         examplesNote,
         left,

@@ -78,10 +78,13 @@ interface Listed {
     id: string;
     documents: number;
     parts?: number;
+    tokens?: number;
     plan?: string;
+    noParts?: string;
     documentList: unknown[];
     unread?: string;
   }[];
+  reading?: string;
   left?: string;
 }
 
@@ -1388,6 +1391,8 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       [{ folderId: folder.id, from: "x", part: 1 }, "agents.read.partsOrOne"],
       [{ documentId: first.id, from: "x", part: 1 }, "agents.read.partsOrOne"],
       [{ documentId: first.id, passageId: "x", part: 1 }, "agents.read.partsOrOne"],
+      [{ from: "x", part: 1 }, "agents.read.partsOrOne"],
+      [{ passageId: "x", part: 1 }, "agents.read.partsOrOne"],
       [{ part: 1 }, "agents.read.partOfWhat"],
     ] as const) {
       const refused = await agent.callTool({ name: "read_passages", arguments: args });
@@ -1444,40 +1449,227 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
-  // protects=one Document's part asked with the plan of its Folder of many is answered with that Document's own part, the one holding what the Folder's part held of it, by its own plan, and a line saying so (#3970); fails_when=it is refused, or answered with another Document's text or the Folder's part numbers
-  it("reads one Document's part by its own plan when the plan given is its Folder's", async () => {
-    const { agent, folder } = await reports(37);
+  // protects=asking read_passages for one Document (by documentId or one-item documentIds) with a wider plan that holds it serves that plan's part narrowed to that Document, with the same plan and numbering, says which parts hold it on an empty part, refuses parts past the plan's end, and falls back to the Document's own plan only when the wider plan does not hold it (#3970); fails_when=a wider-plan read creates a new plan with shifted part boundaries, serves parts past the end, or refuses documentIds: [B] with planGone
+  it("narrows a wider plan to one Document for documentId and documentIds, and uses its own plan only when outside that plan", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const source = await createSourceFolder();
+    const docA = "# Short A\n\nOpening harbour memo with berth schedules for Monday.\n";
+    const docB = [
+      "# Long Ledger B",
+      "",
+      ...Array.from(
+        { length: 2_400 },
+        (_, at) =>
+          `Sentence ${String(at + 1).padStart(4, "0")}: Berth ${(at % 12) + 1} logged ${(at + 1) * 19} containers and tide depth ${(8 + (at % 7) * 0.4).toFixed(1)} metres during shift ${(at % 3) + 1}.`,
+      ),
+    ].join("\n\n");
+    const docC = [
+      "# Closing C",
+      "",
+      ...Array.from(
+        { length: 320 },
+        (_, at) =>
+          `Appendix item ${at + 1}: Wharf crew cleared gate ${(at % 8) + 1} with ${(at + 1) * 7} pallets inspected before dusk.`,
+      ),
+    ].join("\n\n");
+    const docOutside = "# Outside D\n\nSeparate folder summary of crane maintenance for Friday.\n";
+    const added = await addAndProcess(core, [
+      await writeSourceFile(source, "A Short.md", docA),
+      await writeSourceFile(source, "B Ledger.md", docB),
+      await writeSourceFile(source, "C Closing.md", docC),
+      await writeSourceFile(source, "D Outside.md", docOutside),
+    ]);
+    const [aDoc, bDoc, cDoc, outsideDoc] = added;
+    if (!aDoc || !bDoc || !cDoc || !outsideDoc) throw new Error("Documents weren't added.");
+    const mainFolder = await core.createLibraryGroup({ name: "Harbour", description: "Main." });
+    const otherFolder = await core.createLibraryGroup({ name: "Yard", description: "Other." });
+    for (const each of [aDoc, bDoc, cDoc]) await core.assignDocumentGroup(each.id, mainFolder.id);
+    await core.assignDocumentGroup(outsideDoc.id, otherFolder.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [mainFolder.id, otherFolder.id],
+    });
+    const agent = await connectLegacyAgent(launch);
+
     const listed = await call<Listed>(agent, "list_minds", {});
-    const plan = listed.out.folders.find((each) => each.id === folder.id)?.plan;
-    const second = await call<Part>(agent, "read_passages", {
-      folderId: folder.id,
-      part: 2,
-      plan,
-    });
-    const inSecond = second.out.documents.find(
-      (each) => each.state === translate("en", "agents.read.state.whole"),
+    const row = listed.out.folders.find((each) => each.id === mainFolder.id);
+    const plan = row?.plan;
+    const totalParts = row?.parts ?? 0;
+    expect(plan).toBeDefined();
+    expect(totalParts).toBeGreaterThanOrEqual(4);
+
+    // Find which parts of W hold B, and which part holds none of B.
+    const folderParts: Part[] = [];
+    for (let part = 1; part <= totalParts; part += 1) {
+      folderParts.push(
+        (await call<Part>(agent, "read_passages", { folderId: mainFolder.id, part, plan })).out,
+      );
+    }
+    const bParts = folderParts
+      .filter((each) => each.documents.some((doc) => doc.documentId === bDoc.id))
+      .map((each) => each.part);
+    const emptyPart = folderParts.find(
+      (each) => !each.documents.some((doc) => doc.documentId === bDoc.id),
+    )?.part;
+    expect(bParts.length).toBeGreaterThanOrEqual(3);
+    expect(emptyPart).toBeDefined();
+
+    const midPart = bParts[1];
+    const bFirst = bParts[0];
+    const bLast = bParts.at(-1);
+    if (!midPart || !bFirst || !bLast || !emptyPart || !plan) {
+      throw new Error("Expected B across >=3 parts plus an empty part.");
+    }
+    const folderMidB = folderParts[midPart - 1]?.documents.find(
+      (each) => each.documentId === bDoc.id,
     );
-    if (!inSecond) throw new Error("No Document whole in part 2.");
-    const own = await call<Part & { alone?: string }>(agent, "read_passages", {
-      documentId: inSecond.documentId,
-      part: 2,
-      plan,
-    });
-    expect(own.out.plan).not.toBe(plan);
-    expect(own.out.documents.map((each) => each.documentId)).toEqual([inSecond.documentId]);
-    expect(partText(own.out.documents[0] ?? inSecond)).toBe(partText(inSecond));
-    expect(own.out.alone).toBe(
-      translate("en", "agents.read.alone.wider", {
-        plan: plan ?? "",
-        count: 37,
-        part: own.out.part,
-        parts: own.out.parts,
-        document: inSecond.document,
-        own: own.out.plan,
-      }),
-    );
+    if (!folderMidB) throw new Error("Missing B in middle part.");
+
+    for (const target of [{ documentId: bDoc.id }, { documentIds: [bDoc.id] }] as const) {
+      // Middle part returns exactly that part's share of B, same plan and numbering, no new plan.
+      const mid = await call<Part & { alone?: string }>(agent, "read_passages", {
+        ...target,
+        part: midPart,
+        plan,
+      });
+      expect(mid.out.plan).toBe(plan);
+      expect(mid.out.part).toBe(midPart);
+      expect(mid.out.parts).toBe(totalParts);
+      expect(mid.out.alone).toBeUndefined();
+      expect(mid.out.documents.map((each) => each.documentId)).toEqual([bDoc.id]);
+      expect(mid.out.documents[0]).toEqual(folderMidB);
+      expect(mid.out.documents[0]?.state).toContain(`plan ${plan}`);
+
+      // Reading all parts of B in W yields every numbered sentence 1..2400 exactly once.
+      const collected: number[] = [];
+      for (const part of bParts) {
+        const res = await call<Part & { alone?: string }>(agent, "read_passages", {
+          ...target,
+          part,
+          plan,
+        });
+        expect(res.out.plan).toBe(plan);
+        expect(res.out.parts).toBe(totalParts);
+        expect(res.out.documents.map((each) => each.documentId)).toEqual([bDoc.id]);
+        const text = partText(res.out.documents[0] ?? folderMidB);
+        collected.push(...[...text.matchAll(/Sentence (\d{4}):/g)].map((m) => Number(m[1])));
+      }
+      expect(collected).toEqual(Array.from({ length: 2_400 }, (_, i) => i + 1));
+
+      // A part in W that holds nothing of B says so and names the parts that hold B.
+      const none = await call<Part & { alone?: string }>(agent, "read_passages", {
+        ...target,
+        part: emptyPart,
+        plan,
+      });
+      expect(none.out.plan).toBe(plan);
+      expect(none.out.part).toBe(emptyPart);
+      expect(none.out.parts).toBe(totalParts);
+      expect(none.out.documents).toEqual([]);
+      expect(none.out.alone).toBe(
+        translate("en", "agents.read.notInPart", {
+          part: emptyPart,
+          plan,
+          document: bDoc.name,
+          parts: translate("en", "agents.read.parts.other", { from: bFirst, to: bLast }),
+        }),
+      );
+
+      // Parts past the end of W are refused with noSuchPart.
+      for (const beyond of [totalParts + 1, 999]) {
+        const refused = await agent.callTool({
+          name: "read_passages",
+          arguments: { ...target, part: beyond, plan },
+        });
+        expect(refused.isError, JSON.stringify({ target, beyond })).toBe(true);
+        expect(resultText(refused)).toContain(
+          translate("en", "agents.read.noSuchPart", { part: beyond, parts: totalParts }),
+        );
+      }
+    }
+
+    // A Document NOT in W falls back to its own plan and says so.
+    for (const target of [
+      { documentId: outsideDoc.id },
+      { documentIds: [outsideDoc.id] },
+    ] as const) {
+      const own = await call<Part & { alone?: string }>(agent, "read_passages", {
+        ...target,
+        part: 1,
+        plan,
+      });
+      expect(own.out.plan).not.toBe(plan);
+      expect(own.out.documents.map((each) => each.documentId)).toEqual([outsideDoc.id]);
+      expect(own.out.alone).toBe(
+        translate("en", "agents.read.alone.other", {
+          plan,
+          part: own.out.part,
+          parts: own.out.parts,
+          document: outsideDoc.name,
+          own: own.out.plan,
+        }),
+      );
+    }
+
     await agent.close();
-  });
+  }, 120_000);
+
+  // protects=list_minds says a Folder is too large to count only when that Folder itself exceeds the cap; a small Folder listed after it when only the listing ran out of room gets the honest not-counted line in English and Chinese and still reads whole in one part (#3970); fails_when=the small Folder gets the "too much to count into parts here: search them" line
+  it("distinguishes a Folder too large to count from a small Folder skipped when the listing ran out of room", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const source = await createSourceFolder();
+    const bigLine = `${"Harbour log entry recording tide depth, berth allocation and crane hours across the pier. ".repeat(6)}\n`;
+    const [bigDoc, smallDoc] = await addAndProcess(core, [
+      await writeSourceFile(source, "Big Ledger.md", `# Big Ledger\n\n${bigLine.repeat(8_200)}`),
+      await writeSourceFile(
+        source,
+        "Small Note.md",
+        "# Small Note\n\nBerth 4 cleared inspection on Tuesday. Crane 2 needs grease on Thursday. Fuel barges arrive at 07:00.\n",
+      ),
+    ]);
+    if (!bigDoc || !smallDoc) throw new Error("Documents weren't added.");
+    // Names sort alphabetically so Big is counted first and exhausts the listing's room before Small.
+    const bigFolder = await core.createLibraryGroup({ name: "Alpha Huge", description: "Huge." });
+    const smallFolder = await core.createLibraryGroup({ name: "Zeta Small", description: "Tiny." });
+    await core.assignDocumentGroup(bigDoc.id, bigFolder.id);
+    await core.assignDocumentGroup(smallDoc.id, smallFolder.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [bigFolder.id, smallFolder.id],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const listedEn = await call<Listed>(agent, "list_minds", {});
+    const bigEn = listedEn.out.folders.find((each) => each.id === bigFolder.id);
+    const smallEn = listedEn.out.folders.find((each) => each.id === smallFolder.id);
+    expect(bigEn?.noParts).toBe(translate("en", "agents.list.noParts"));
+    expect(smallEn?.noParts).toBe(translate("en", "agents.list.notCounted"));
+
+    // The small Folder still reads whole in one part when read_passages counts it.
+    const smallPart = await call<Part>(agent, "read_passages", {
+      folderId: smallFolder.id,
+      part: 1,
+    });
+    expect(smallPart.out.parts).toBe(1);
+    expect(smallPart.out.documents.map((each) => each.documentId)).toEqual([smallDoc.id]);
+
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const listedZh = await call<Listed>(agent, "list_minds", {});
+    expect(listedZh.out.folders.find((each) => each.id === bigFolder.id)?.noParts).toBe(
+      translate("zh-CN", "agents.list.noParts"),
+    );
+    expect(listedZh.out.folders.find((each) => each.id === smallFolder.id)?.noParts).toBe(
+      translate("zh-CN", "agents.list.notCounted"),
+    );
+
+    await agent.close();
+  }, 120_000);
 
   // protects=a listing too long for one answer, cut to fit, still gives each Folder's parts and its Documents not read, and its next page keeps the count the first page gave, which a part read serves without a Document that left meanwhile (#3970); fails_when=the Folder comes without parts once its Notes don't all fit, or a part is read from a plan the agent was never given
   it("keeps a Folder's parts in a listing cut to fit", async () => {

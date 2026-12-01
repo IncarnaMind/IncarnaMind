@@ -8912,6 +8912,10 @@ export const en = {
   "agents.read.left.other":
     "Not the whole Document: {count} of its {total} passages are still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
   "agents.list.noParts": "They are too much to count into parts here: search them.",
+  "agents.list.notCounted":
+    "Not counted in this listing: read_passages with folderId and part 1 counts it.",
+  "agents.list.reading":
+    "With parts and plan, read_passages reads a Folder’s whole text. To look up a fact, search; for a place in it (its start or its end), read that part; for a request over all of it, ask for every part at once, or from {tokens} tokens a few at a time and say in the answer which parts were not read.",
   "agents.read.partsTooMuch":
     "There is too much in these Documents to read whole: search them with phrases, or read fewer at once.",
   "agents.read.noSuchPart": "There is no part {part}: these Documents take {parts}.",
@@ -8944,8 +8948,8 @@ export const en = {
     "documentId names one Document, and folderId or documentIds names others with it: send read_passages with documentId and part to read that one, or with folderId or documentIds and part, and no documentId, to read them all.",
   "agents.read.partOfWhat":
     "part is a part of what folderId, documentIds or documentId names: send read_passages with one of them and part.",
-  "agents.read.alone.wider":
-    "Plan {plan} reads {count} Documents: this is part {part} of {parts} of “{document}” alone, by its own plan {own}. Read on with that plan.",
+  "agents.read.notInPart":
+    "Part {part} of plan {plan} holds none of “{document}”: it is in {parts}.",
   "agents.read.alone.other":
     "Plan {plan} reads other Documents: this is part {part} of {parts} of “{document}”, by its own plan {own}. Read on with that plan.",
   "agents.read.unread": "Not read: “{document}” ({why}).",
@@ -8964,7 +8968,6 @@ export const en = {
     "Not the whole Document: the rest of it is in {parts} of plan {plan}, so read that before you write about it.",
   "agents.read.state.nextLater":
     "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}, so read both before you write about it.",
-  // Of a whole text likely more than a model reads in one go (#3970).
   "agents.read.state.laterBeyond":
     "Not the whole Document: the rest of it is in {parts} of plan {plan}. If you answer without them, say in the answer which parts you didn’t read.",
   "agents.read.state.nextLaterBeyond":

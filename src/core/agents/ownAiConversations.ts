@@ -485,10 +485,10 @@ function aboutTokens(tokens: number): string {
 
 /**
  * The Note's Folder, how large its Documents' whole text is and the parts it is read in, so the
- * agent can choose between a search and reading every part in its first turn, with no listing
- * before, or a few parts at a time when the whole is more than one read holds (#3970). One line
- * whatever the Folder holds or the request asks: never its Documents' names. Each way names
- * folderId: a line that didn't sent the agent to list_minds for a Document's id first (#3970).
+ * agent can choose between a search, reading a part at a named place, reading every part in its
+ * first turn, or reading a few parts at a time when the whole is more than one read holds (#3970).
+ * One line whatever the Folder holds or the request asks: never its Documents' names. Each way
+ * names folderId so read_passages runs without listing the Folder first.
  */
 function folderLines(folder: AgentNoteFolderParts | null): string[] {
   if (folder === null) return [];
@@ -516,13 +516,13 @@ function folderLines(folder: AgentNoteFolderParts | null): string[] {
   }
   if (whole.tokens >= ONE_READ_TOKENS && whole.plan !== undefined) {
     return [
-      `${holds}; ${size}, likely more than can be read in one go. To look up a fact, search; for a request over all of it, read its parts in order with read_passages, folderId and plan ${whole.plan}, a few at a time, no list_minds first, and say in the answer which parts were not read.${unread}`,
+      `${holds}; ${size}, likely more than can be read in one go. To look up a fact, search; for a place in it (its start or its end), read that part; for a request over all of it, read its parts in order with read_passages, folderId and plan ${whole.plan}, a few at a time, no list_minds first, and say in the answer which parts were not read.${unread}`,
     ];
   }
   const ways =
     folder.documents === 1
-      ? `To look up a fact in it, search; for a request over all of it, ${read}.`
-      : `To look up a fact in one or two of them, search; for a request over all or most of them, ${read}.`;
+      ? `To look up a fact in it, search; for a place in it (its start or its end), read that part; for a request over all of it, ${read}.`
+      : `To look up a fact in one or two of them, search; for a place in it (its start or its end), read that part; for a request over all or most of them, ${read}.`;
   return [`${holds}; ${size}. ${ways}${unread}`];
 }
 
