@@ -506,7 +506,7 @@ describe("A correction persisted on a claim mark", () => {
       ],
     });
     expect(check && restsOn(check)).toEqual(expect.arrayContaining([first, second]));
-    expect(CONTENT_SCHEMA_VERSION).toBe(65);
+    expect(CONTENT_SCHEMA_VERSION).toBe(66);
   });
 
   test("an older mark without one, and a malformed one, read safely", () => {

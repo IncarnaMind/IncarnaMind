@@ -29,11 +29,18 @@ import {
 import {
   BLOCK_ID_ATTRIBUTE,
   type ClaimCheckAttributes,
+  type JudgedWith,
   MIND_SETTINGS_FIELD,
   type SearchScope,
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
-import { framesAbove } from "./figureOccurrences";
+import {
+  framesAbove,
+  type SectionsRead,
+  sectionsRead,
+  sentenceContext,
+  type TableLayout,
+} from "./figureOccurrences";
 import {
   checkText,
   claimTextOf,
@@ -393,6 +400,68 @@ export function standsOn(
 export const fingerprintOf = ({ claim, context }: { claim: string; context: string }): string =>
   createHash("sha256").update(`${claim}\n\n${context}`).digest("base64url").slice(0, 22);
 
+/**
+ * Whether the Note's title, as the sidebar and its tab name it, frames its sentences (#3986). Not
+ * yet: renaming a Note asks for no new check of them, while a "# Title" heading in its text frames
+ * the sentences under it as any heading does. Every check and every reading passes the title, so
+ * counting it is this one line; its tests are written for either.
+ */
+export const TITLE_FRAMES = false;
+
+/** What one reading of a Note keeps while it works out its sentences' framings. */
+interface FramingRead {
+  layouts: Map<Y.XmlElement, TableLayout>;
+  sections: SectionsRead;
+  digests: Map<string, string>;
+}
+
+/**
+ * What frames a sentence of `element` in its Note beyond its own words (`sentenceContext`), as a
+ * result records it (`JudgedWith.framing`, #3986): the headings it is under, the lines that lead
+ * into it, a table's caption, header row, its row and its column. A sentence nothing frames has
+ * one too, so a heading put above it later reads otherwise.
+ */
+function framingOf(element: Y.XmlElement, read: FramingRead, title: string): string {
+  const {
+    frame = {},
+    row = "",
+    column = "",
+  } = sentenceContext(element, read.layouts, true, "", read.sections);
+  const context = JSON.stringify([
+    TITLE_FRAMES ? title.trim() : "",
+    frame.heading ?? "",
+    frame.above ?? "",
+    frame.table ?? "",
+    frame.headers ?? "",
+    frame.rowLine ?? "",
+    row,
+    column,
+  ]).normalize("NFC");
+  let digest = read.digests.get(context);
+  if (digest === undefined) {
+    digest = fingerprintOf({ claim: "framing:v1", context });
+    read.digests.set(context, digest);
+  }
+  return digest;
+}
+
+/**
+ * `framingOf` for the sentences of one Note as it is now. The figure schedule reads every
+ * sentence's at each change (#3986): what stands above a list is read once for its items.
+ */
+export function framingReader(title: string): (element: Y.XmlElement) => string {
+  const read: FramingRead = { layouts: new Map(), sections: sectionsRead(), digests: new Map() };
+  const known = new Map<Y.XmlElement, string>();
+  return (element) => {
+    let framing = known.get(element);
+    if (framing === undefined) {
+      framing = framingOf(element, read, title);
+      known.set(element, framing);
+    }
+    return framing;
+  };
+}
+
 /** A letter or digit: a line with none states nothing to sort. */
 const WORDS = /[\p{L}\p{N}]/u;
 
@@ -450,39 +519,53 @@ const skippedIn = (blocks: Y.XmlFragment): ReadonlySet<string> =>
 
 /**
  * What each result in `blocks` that keeps what it was judged with would be judged with now, by
- * the result's id: the one source of it, for the core's readings and the window's (#3455).
+ * the result's id, of each kind it recorded: the one source of it, for the core's readings and the
+ * window's (#3455, #3986). `title`: the Note's (`TITLE_FRAMES`).
  */
 export function judgedNow(
   blocks: Y.XmlFragment,
+  title: string,
   skippedOverride?: ReadonlySet<string>,
-): Map<string, string> {
-  const judged = new Map<string, string>();
+): Map<string, JudgedWith> {
+  const judged = new Map<string, JudgedWith>();
   const marks = markedSentences(blocks).filter(({ check }) => check.judgedWith !== undefined);
   if (marks.length === 0) return judged;
-  const verification = verificationIn(blocks);
-  const skipped = skippedOverride ?? skippedIn(blocks);
-  const tableCache = createTableCache();
-  const resolvedBasis =
-    verification && isPerCellWorkbook(verification)
-      ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
-      : undefined;
-  const sentencesByElement = new Map<Y.XmlElement, SelectedSentence[]>();
-  for (const sentence of everySentence(blocks, { headings: true })) {
-    const list = sentencesByElement.get(sentence.element);
-    if (list) list.push(sentence);
-    else sentencesByElement.set(sentence.element, [sentence]);
-  }
-  for (const { element, from, to, check } of marks) {
-    if (judged.has(check.id)) continue;
-    const sentence = sentencesByElement
-      .get(element)
-      ?.find((each) => each.from < to && each.to > from);
-    if (sentence) {
-      judged.set(
-        check.id,
-        judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
-      );
+  const framing = framingReader(title);
+  let fileOf: ((mark: (typeof marks)[number]) => string | undefined) | undefined;
+  const fileReader = () => {
+    const verification = verificationIn(blocks);
+    const skipped = skippedOverride ?? skippedIn(blocks);
+    const tableCache = createTableCache();
+    const resolvedBasis =
+      verification && isPerCellWorkbook(verification)
+        ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
+        : undefined;
+    const sentencesByElement = new Map<Y.XmlElement, SelectedSentence[]>();
+    for (const sentence of everySentence(blocks, { headings: true })) {
+      const list = sentencesByElement.get(sentence.element);
+      if (list) list.push(sentence);
+      else sentencesByElement.set(sentence.element, [sentence]);
     }
+    return ({ element, from, to }: (typeof marks)[number]) => {
+      const sentence = sentencesByElement
+        .get(element)
+        ?.find((each) => each.from < to && each.to > from);
+      return sentence
+        ? judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache)
+        : undefined;
+    };
+  };
+  for (const mark of marks) {
+    const { check } = mark;
+    if (judged.has(check.id) || !check.judgedWith) continue;
+    const now: JudgedWith = {};
+    if (check.judgedWith.file !== undefined) {
+      fileOf ??= fileReader();
+      const file = fileOf(mark);
+      if (file !== undefined) now.file = file;
+    }
+    if (check.judgedWith.framing !== undefined) now.framing = framing(mark.element);
+    if (now.file !== undefined || now.framing !== undefined) judged.set(check.id, now);
   }
   return judged;
 }
@@ -496,6 +579,8 @@ export interface Reader {
   /** The Documents the reader reaches: an outside agent's; null for the User, who reaches all. */
   reach: ReadonlySet<string> | null;
   footing?: NoteFooting;
+  /** The Note's title now, which frames its sentences only once `TITLE_FRAMES` says it does. */
+  title: string;
 }
 
 /** A stored result's place, as `checkedSentences` gives one. */
@@ -533,7 +618,8 @@ export function readingOf(
     }
     return resolvedBasis;
   };
-  let judged: Map<string, string> | undefined;
+  let judged: Map<string, JudgedWith> | undefined;
+  const framing = framingReader(reader.title);
   const now = {
     footing: reader.footing ?? NO_FOOTING,
     versions: reader.versions,
@@ -551,7 +637,12 @@ export function readingOf(
         citations: sentence.citations,
         note: note({ blockId: sentence.blockId, from: sentence.from }),
         noteText: () => noteTextOf(sentence),
-        judgedWith: () => judgedWithOf(sentence, verification, skipped, basis(), tableCache),
+        judgedWith: () => ({
+          ...(check.judgedWith?.file !== undefined && {
+            file: judgedWithOf(sentence, verification, skipped, basis(), tableCache),
+          }),
+          ...(check.judgedWith?.framing !== undefined && { framing: framing(sentence.element) }),
+        }),
       }),
     /** A result at its mark, read with the sentences its mark is in. */
     ofMarked: (marked: MarkedPlace, check: ClaimCheckAttributes): ClaimCheckShown =>
@@ -562,7 +653,7 @@ export function readingOf(
         note: note(marked.place),
         ...noteTextOfMarked(marked),
         judgedWith: () => {
-          judged ??= judgedNow(blocks, skipped);
+          judged ??= judgedNow(blocks, reader.title, skipped);
           return judged.get(check.id) ?? null;
         },
       }),

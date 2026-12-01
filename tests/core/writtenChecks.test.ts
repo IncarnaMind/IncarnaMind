@@ -663,6 +663,40 @@ describe("What the assistant writes is checked once it lands, the reply not wait
     expect(change?.selfCheck).not.toHaveProperty("running");
   });
 
+  // protects=a written sentence's mark records what frames it, so an edit of the heading it was written under asks a new check of it (#3986); fails_when=the mark lands with no record, or the heading edited leaves it Supported
+  test("a written sentence's mark records its heading, and the heading edited asks for a new check", async () => {
+    const { core, change, client } = await write({
+      content: "## Tides\n\nSpring tides come at new and full moon [^1].",
+    });
+    const mindId = change?.mindId ?? "";
+    const shownNow = async () => {
+      await client.settled();
+      const { lines } = await core.judgedWithNow(mindId);
+      return (await marksIn(core, client)).map(({ check, sentence }) =>
+        claimCheckShown(check, {
+          footing: "not-yet-known",
+          text: sentence,
+          versions: null,
+          folderId: check.scope.folderId,
+          scope: null,
+          judgedWith: () => lines[check.id] ?? null,
+        }),
+      );
+    };
+    expect((await marksIn(core, client)).map(({ check }) => check.judgedWith)).toEqual([
+      { framing: expect.any(String) },
+    ]);
+    expect((await shownNow()).map((shown) => shown.state)).toEqual(["supported"]);
+
+    const heading = client.blocks
+      .toArray()
+      .find((block) => block instanceof Y.XmlElement && block.nodeName === "heading");
+    const words = heading instanceof Y.XmlElement ? heading.get(0) : null;
+    if (!(words instanceof Y.XmlText)) throw new Error("The write has no heading.");
+    client.doc.transact(() => words.insert(words.length, " and moons"));
+    expect(await shownNow()).toEqual([{ state: "needs-recheck", why: "context" }]);
+  });
+
   // protects=the check counts live: each landing moves `done` by one, the total stays the sentences being checked (#2830); fails_when=the count is reported once and never moves, as the step's did; no_claim=the words the line shows.
   test("the check says how far it is as each mark lands", async () => {
     const progress: WrittenCheckProgress[] = [];

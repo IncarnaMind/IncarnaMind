@@ -761,7 +761,7 @@ describe("Verify a workbook", () => {
       "unsupported",
       "unsupported",
     ]);
-    expect(marks.every(({ check }) => check.judgedWith === lines[check.id])).toBe(true);
+    expect(marks.every(({ check }) => check.judgedWith?.file === lines[check.id]?.file)).toBe(true);
 
     // Checking changed sentences does not re-send already-checked cells because all still stand.
     await core.checkMind({
@@ -1037,7 +1037,7 @@ describe("Verify a workbook", () => {
       excluded: [],
       checkedAt: "2026-11-28T12:00:00.000Z",
       outside: true,
-      judgedWith: fingerprintOf(basis),
+      judgedWith: { file: fingerprintOf(basis) },
     };
     client.doc.transact(() => {
       markSentence(rentLabel.element, rentLabel.from, rentLabel.to, legacyCheck);
@@ -1047,7 +1047,7 @@ describe("Verify a workbook", () => {
     const versions = new Map(
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
     );
-    expect(judgedNow(blocks).get("legacy-rent")).toBe(legacyCheck.judgedWith);
+    expect(judgedNow(blocks, "").get("legacy-rent")).toEqual(legacyCheck.judgedWith);
     expect(
       claimCheckShown(legacyCheck, {
         footing: "not-yet-known",
@@ -1055,7 +1055,7 @@ describe("Verify a workbook", () => {
         versions,
         folderId: null,
         scope: null,
-        judgedWith: () => judgedNow(blocks).get("legacy-rent") ?? null,
+        judgedWith: () => judgedNow(blocks, "").get("legacy-rent") ?? null,
       }).state,
     ).toBe("supported");
 
@@ -1069,7 +1069,7 @@ describe("Verify a workbook", () => {
     });
     await client.settled();
 
-    expect(judgedNow(blocks).get("legacy-rent")).not.toBe(legacyCheck.judgedWith);
+    expect(judgedNow(blocks, "").get("legacy-rent")).not.toEqual(legacyCheck.judgedWith);
     expect(
       claimCheckShown(legacyCheck, {
         footing: "not-yet-known",
@@ -1077,7 +1077,7 @@ describe("Verify a workbook", () => {
         versions,
         folderId: null,
         scope: null,
-        judgedWith: () => judgedNow(blocks).get("legacy-rent") ?? null,
+        judgedWith: () => judgedNow(blocks, "").get("legacy-rent") ?? null,
       }),
     ).toEqual({ state: "needs-recheck", why: "context" });
   });
@@ -1357,7 +1357,7 @@ describe("Verify a workbook", () => {
         ver,
         new Set([a2Skip, b2Skip]),
       );
-      const makeMark = (id: string, text: string, judgedWith: string): ClaimCheckAttributes => ({
+      const makeMark = (id: string, text: string, file: string): ClaimCheckAttributes => ({
         id,
         request: "req-v1",
         action: "check-against-documents",
@@ -1378,7 +1378,7 @@ describe("Verify a workbook", () => {
         excluded: [],
         checkedAt: "2026-11-29T12:00:00.000Z",
         outside: true,
-        judgedWith,
+        judgedWith: { file },
       });
       const rev = sOf("100");
       const cost = sOf("50");
@@ -1456,7 +1456,9 @@ describe("Verify a workbook", () => {
       const carriedMark = markedSentences(v2bBlocks).find((each) => each.check.text === "100");
       if (!carriedMark) throw new Error("Carried mark missing.");
       expect(carriedMark.check.modelId).toBe("outside-ai");
-      expect(judgedNow(v2bBlocks).get(carriedMark.check.id)).toBe(carriedMark.check.judgedWith);
+      expect(judgedNow(v2bBlocks, "").get(carriedMark.check.id)).toEqual(
+        carriedMark.check.judgedWith,
+      );
     } finally {
       await agent.close();
     }
@@ -1510,7 +1512,7 @@ describe("Verify a workbook", () => {
     await client.settled();
     const revMark = markedSentences(blocks).find((each) => each.check.text === "100");
     if (!revMark) throw new Error("Revenue mark missing.");
-    expect(judgedNow(blocks).get(revMark.check.id)).toBe(revMark.check.judgedWith);
+    expect(judgedNow(blocks, "").get(revMark.check.id)).toEqual(revMark.check.judgedWith);
 
     // Sentence-level item cap (700 rows × (1 label + 6 sentences) = 4,900 > MOST_WORKBOOK_ITEMS).
     const multiSent = new WorkbookBuilder();
@@ -1696,7 +1698,9 @@ describe("Verify a workbook", () => {
       const exV1Blocks = exV1Client.doc.getXmlFragment("blocks");
       const exV1RevMark = markedSentences(exV1Blocks).find((each) => each.check.text === "100");
       if (!exV1RevMark) throw new Error("exV1 Revenue mark missing.");
-      expect(judgedNow(exV1Blocks).get(exV1RevMark.check.id)).toBe(exV1RevMark.check.judgedWith);
+      expect(judgedNow(exV1Blocks, "").get(exV1RevMark.check.id)).toEqual(
+        exV1RevMark.check.judgedWith,
+      );
 
       // v2a: "Scale | 1000" unchanged, only Cost changed (1200 -> 1300) -> Revenue (100) CARRIES!
       checkCalls.splice(0);
@@ -1727,7 +1731,7 @@ describe("Verify a workbook", () => {
         textNode.insert(0, "1000000");
       });
       await exV1Client.settled();
-      expect(judgedNow(exV1Blocks).get(exV1RevMark.check.id)).not.toBe(
+      expect(judgedNow(exV1Blocks, "").get(exV1RevMark.check.id)).not.toEqual(
         exV1RevMark.check.judgedWith,
       );
     } finally {
@@ -1813,7 +1817,7 @@ describe("Verify a workbook", () => {
     const versions = new Map(docs.map((d) => [d.id, d.contentHash]));
     const readHealthAndRecord = () => {
       const verification = verificationOf(client.doc);
-      const { lines } = { lines: Object.fromEntries(judgedNow(blocks)) };
+      const { lines } = { lines: Object.fromEntries(judgedNow(blocks, "")) };
       const shownClaims = claimsOf(readMind(client), {
         footing: "not-yet-known",
         versions,
@@ -1834,6 +1838,7 @@ describe("Verify a workbook", () => {
         documents: docs,
         kept: [],
         folderId: env.coast.id,
+        title: "",
         t: (key, params) => translate("en", key, params),
         model: () => null,
         readQuote: (attrs) => attrs.quote ?? null,
@@ -1969,7 +1974,7 @@ describe("Verify a workbook", () => {
     if (!verification) throw new Error("Verification missing.");
     const revMark = markedSentences(blocks).find((m) => m.check.text === "120");
     if (!revMark) throw new Error("Revenue mark missing.");
-    expect(judgedNow(blocks).get(revMark.check.id)).toBe(revMark.check.judgedWith);
+    expect(judgedNow(blocks, "").get(revMark.check.id)).toEqual(revMark.check.judgedWith);
 
     // 4733371883: Delete imported Row 2 ("Units | £ thousands") from the Yjs table ->
     // liveSheetText drops Row 2, judgedNow invalidates Revenue ("120"), and verifyClaims no longer sends it.
@@ -1986,7 +1991,7 @@ describe("Verify a workbook", () => {
 
     const afterDeleteSheets = liveSheetText(blocks, verification);
     expect(afterDeleteSheets?.["1"]).not.toContain("£ thousands");
-    expect(judgedNow(blocks).get(revMark.check.id)).not.toBe(revMark.check.judgedWith);
+    expect(judgedNow(blocks, "").get(revMark.check.id)).not.toEqual(revMark.check.judgedWith);
 
     // 4733371876: Insert a brand-new TipTap row ("Units | £ millions", excelRow: null) into the table ->
     // liveSheetText includes "Units | £ millions", and verifyClaims sends it to the model!

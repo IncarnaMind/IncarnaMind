@@ -85,6 +85,7 @@ const scheduleOf = (doc: Y.Doc) =>
     blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),
     versions: new Map([["source", "hash"]]),
     folderId: null,
+    title: "",
     scope: null,
     documents: NO_SOURCE_DOCUMENTS,
   });

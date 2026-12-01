@@ -16,6 +16,7 @@ import {
   ANALYSIS_TABLE_ATTRIBUTE,
   type CellFigurePlace,
   type FigureFootingNow,
+  type JudgedWith,
   type KeptCitationText,
   MIND_CONTENT_FIELD,
   type MindContentSnapshot,
@@ -394,6 +395,15 @@ const yieldRendererTurn = (): Promise<void> => new Promise((resolve) => setTimeo
 
 const YIELD_BYTES = 100_000;
 
+/**
+ * A Note's stored content as its state is read from it (`MindContentSnapshot`), and what each
+ * result would be judged with now, by its id, as the core works it out (`JudgedWithNow`, #3986).
+ * Without it, each result reads as stored.
+ */
+export type NoteSnapshot = Pick<MindContentSnapshot, "state" | "cellFigures" | "footing"> & {
+  judged?: Readonly<Record<string, JudgedWith>>;
+};
+
 interface ParsedNote {
   doc: Y.Doc;
   root: ReturnType<typeof yXmlFragmentToProseMirrorRootNode>;
@@ -406,6 +416,7 @@ interface ParsedNote {
   footing: ReadonlyMap<string, Omit<FigureFootingNow, "id">>;
   figurePlaces: ReturnType<typeof figurePlacesOf>;
   verification: Verification | null;
+  judgedNow: ReadonlyMap<string, JudgedWith> | null;
 }
 
 function parseNote(
@@ -413,6 +424,7 @@ function parseNote(
   root: ReturnType<typeof yXmlFragmentToProseMirrorRootNode>,
   cellFigures: readonly CellFigurePlace[],
   footing: readonly FigureFootingNow[],
+  judged: NoteSnapshot["judged"],
 ): ParsedNote {
   const origins = allOrigins(doc);
   const filedAnswers = new Set<string>();
@@ -436,6 +448,7 @@ function parseNote(
     footing: new Map(footing.map(({ id, ...live }) => [id, live])),
     figurePlaces: figurePlacesOf(cellFigures),
     verification: verificationOf(doc),
+    judgedNow: judged ? new Map(Object.entries(judged)) : null,
   };
 }
 
@@ -463,6 +476,7 @@ function evaluateParsedNote(
     scope: parsed.scope,
     figurePlaces: parsed.figurePlaces,
     keptInside,
+    judgedNow: parsed.judgedNow,
   });
   const health = noteHealth(parsed.root, {
     claims,
@@ -499,6 +513,7 @@ export function readNoteState({
   doc,
   cellFigures,
   footing,
+  judged,
   documents,
   keptCitationTexts,
   folderId,
@@ -509,6 +524,7 @@ export function readNoteState({
   cellFigures: readonly CellFigurePlace[];
   /** Each total's footing as the core reads it (`MindContentSnapshot`). */
   footing: readonly FigureFootingNow[];
+  judged?: NoteSnapshot["judged"];
   documents: readonly LiveDocument[] | null;
   keptCitationTexts: readonly KeptCitationText[];
   folderId: string | null;
@@ -517,7 +533,7 @@ export function readNoteState({
 }): { health: NoteHealth; state: NoteState | null; filedAnswers: ReadonlySet<string> } {
   schema ??= getSchema(noteExtensions());
   const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
-  return evaluateParsedNote(parseNote(doc, root, cellFigures, footing), {
+  return evaluateParsedNote(parseNote(doc, root, cellFigures, footing, judged), {
     documents,
     keptCitationTexts,
     folderId,
@@ -558,7 +574,7 @@ export interface DecodedHomeSnapshot {
  * responsive (#3822). Call `dispose()` when the snapshot is replaced or no longer needed.
  */
 export async function decodeHomeSnapshot(
-  snapshot: Pick<MindContentSnapshot, "state" | "cellFigures" | "footing">,
+  snapshot: NoteSnapshot,
   yieldTurn: () => Promise<void> = yieldRendererTurn,
 ): Promise<DecodedHomeSnapshot> {
   const heavy = snapshot.state.byteLength >= YIELD_BYTES;
@@ -570,7 +586,7 @@ export async function decodeHomeSnapshot(
     schema ??= getSchema(noteExtensions());
     const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
     if (heavy) await yieldTurn();
-    const parsed = parseNote(doc, root, snapshot.cellFigures, snapshot.footing);
+    const parsed = parseNote(doc, root, snapshot.cellFigures, snapshot.footing, snapshot.judged);
     if (heavy) await yieldTurn();
     const hasTables = snapshot.cellFigures.length > 0 || snapshot.footing.length > 0;
     const readSync = ({
@@ -600,6 +616,7 @@ export async function decodeHomeSnapshot(
         scope: parsed.scope,
         figurePlaces: parsed.figurePlaces,
         keptInside,
+        judgedNow: parsed.judgedNow,
       });
       if (heavy) await turn();
       const health = noteHealth(parsed.root, {
@@ -653,7 +670,7 @@ export async function decodeHomeSnapshot(
  * Note is outside, what a Document inside it backs counts for nothing (#2378).
  */
 export function homeReading(
-  snapshot: Pick<MindContentSnapshot, "state" | "cellFigures" | "footing">,
+  snapshot: NoteSnapshot,
   { documents, keptCitationTexts, library, folderId }: HomeReadingContext,
 ): NoteReading {
   const doc = new Y.Doc();
@@ -663,6 +680,7 @@ export function homeReading(
       doc,
       cellFigures: snapshot.cellFigures,
       footing: snapshot.footing,
+      judged: snapshot.judged,
       documents,
       keptCitationTexts,
       folderId,
