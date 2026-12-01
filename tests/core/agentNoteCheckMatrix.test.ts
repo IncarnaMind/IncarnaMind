@@ -54,6 +54,7 @@ const NOT_FOUND = translate("en", "agents.problem.not-found");
 const NOT_SHARED = translate("en", "agents.notShared");
 const CHECK_RUN = translate("en", "agents.problem.checkRun");
 const BEYOND_REACH = translate("en", "agents.check.beyondReach");
+const NO_LONGER_SHARED = translate("en", "agents.problem.noLongerShared");
 
 type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -260,32 +261,26 @@ function directAccess({
   folderIds = ["coast"],
   exampleNotes = [],
   askedFor = [],
-  deletedM = false,
 }: {
   propose?: boolean;
   grant?: RunGrant;
   folderIds?: string[];
   exampleNotes?: string[];
   askedFor?: string[];
-  deletedM?: boolean;
 } = {}) {
   const AT = "2026-11-30T10:00:00.000Z";
   const askedChecks = createAskedChecks(() => AT);
   for (const id of askedFor) askedChecks.asked("p1", id);
   const minds: Mind[] = [
-    ...(deletedM
-      ? []
-      : [
-          {
-            id: "mind-m",
-            title: "Note M",
-            autoTitle: "",
-            kind: "note" as const,
-            createdAt: AT,
-            updatedAt: AT,
-            folderId: exampleNotes.includes("mind-m") ? null : "coast",
-          },
-        ]),
+    {
+      id: "mind-m",
+      title: "Note M",
+      autoTitle: "",
+      kind: "note" as const,
+      createdAt: AT,
+      updatedAt: AT,
+      folderId: exampleNotes.includes("mind-m") ? null : "coast",
+    },
     {
       id: "mind-u",
       title: "Note U",
@@ -640,23 +635,43 @@ describe("which Note a check may take (#3967)", () => {
     ]);
   });
 
-  // protects=the conversation's Note, once outside the shared Folders, is refused as not found, saying it isn't shared; fails_when=the conversation's grant lets an unshared Note be checked
-  it("Case 7: conversation on Note M refuses with not-found when Note M leaves shared Folders mid-run", async () => {
+  // protects=the conversation's Note moved out of the shared Folders between check_mind_yourself and report_check gets no mark, the AI is told the Note is no longer shared with it, and the request ends as the Note no longer read (access); fails_when=a mark lands on the moved Note, or the AI is told the User stopped the request
+  it("Case 7: conversation on Note M lands no marks when Note M leaves the shared Folders mid-run", async () => {
     for (const propose of [true, false]) {
-      const access = directAccess({
-        propose,
-        folderIds: ["coast"],
-        grant: {
-          kind: "conversation",
-          tools: CONVERSATION_TOOLS,
-          front: { mindId: "mind-u", selection: null, words: "check", folder: null },
+      let reported = "";
+      const fx = await setupFixture(
+        async (agent) => {
+          const given = structured<{ task: string; sentences: { n: number }[] }>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: fx.noteM.mindId },
+            }),
+          );
+          const cite = await cited(agent, TWICE);
+          await fx.core.moveToFolder({ mindIds: [fx.noteM.mindId], folderId: fx.secret.id });
+          reported = refusal(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: fx.noteM.mindId,
+                task: given.task,
+                results: given.sentences.map(({ n }) => ({
+                  n,
+                  verdict: "supported",
+                  cites: [cite],
+                })),
+              },
+            }),
+          );
+          return { kind: "finished", reply: "Checked." };
         },
-      });
-      await expect(access.checkMindYourself({ mindId: "mind-u" })).rejects.toMatchObject({
-        name: "AgentRefusedError",
-        problem: "not-found",
-        message: `${NOT_FOUND} ${NOT_SHARED}`,
-      });
+        { propose },
+      );
+      const { turn } = await fx.askAndWait(fx.noteM.mindId);
+      expect(reported).toBe(NO_LONGER_SHARED);
+      expect(turn.state).toBe("failed");
+      expect(turn.problem).toBe("access");
+      expect(await fx.marksOf(fx.noteM.mindClient, fx.secret.id)).toEqual([]);
     }
   });
 
@@ -848,17 +863,28 @@ describe("which Note a check may take (#3967)", () => {
     }
   });
 
-  // protects=a deleted, missing or malformed mindId is refused in a conversation; fails_when=any is admitted or fails other than as a refusal
+  // protects=the conversation's Note soft-deleted mid-run, a missing mindId and a malformed one are refused in a conversation, and no mark lands; fails_when=any is admitted, a mark lands, or the AI is told the User stopped the request
   it("Case 17: conversation on Note M refuses deleted, non-existent, and malformed mindIds", async () => {
     const grant: RunGrant = {
       kind: "conversation",
       tools: CONVERSATION_TOOLS,
       front: { mindId: "mind-m", selection: null, words: "check", folder: null },
     };
-    const deletedAccess = directAccess({ propose: true, grant, deletedM: true });
-    await expect(deletedAccess.checkMindYourself({ mindId: "mind-m" })).rejects.toMatchObject({
-      problem: "not-found",
+    let deleted = "";
+    const fx = await setupFixture(async (agent) => {
+      await fx.core.deleteMind(fx.noteM.mindId);
+      deleted = refusal(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: fx.noteM.mindId },
+        }),
+      );
+      return { kind: "finished", reply: "Refused." };
     });
+    const { turn } = await fx.askAndWait(fx.noteM.mindId);
+    expect(deleted).toBe(NO_LONGER_SHARED);
+    expect(turn.state).toBe("failed");
+    expect(await fx.marksOf(fx.noteM.mindClient, fx.coast.id)).toEqual([]);
 
     const malformed = ["", 123, null, "x".repeat(201)] as unknown[];
     for (const propose of [true, false]) {

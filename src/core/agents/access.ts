@@ -2543,10 +2543,13 @@ export function createAgentAccess(
   /**
    * Refused once the run a call is part of was stopped while the call read what it needed: the
    * answer goes to the AI alone, and the User, who pressed Stop, sees no line for it (ADR-0034).
+   * A conversation stopped because its Note is no longer shared tells the AI that instead.
    */
   const notStopped = (hears: CallHears | null) => {
     if (hears?.stopped() || (grant?.kind === "check" && grant.stopped?.())) {
-      throw new StoppedCall(t("agents.problem.stopped"));
+      throw new StoppedCall(
+        t(hears?.unshared?.() ? "agents.problem.noLongerShared" : "agents.problem.stopped"),
+      );
     }
   };
 
