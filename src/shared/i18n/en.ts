@@ -8875,11 +8875,10 @@ export const en = {
     "1 of {total} sentences remains: report these with report_check, whose result gives the next. Call check_mind_yourself in this check only with again: true.",
   "agents.check.sentencesLeftAgain.other":
     "{count} of {total} sentences remain: report these with report_check, whose result gives the next. Call check_mind_yourself in this check only with again: true.",
-  // A check's rules and its next sentence can't always come in one result (#3948).
   "agents.check.rulesAlone":
-    "These are the rules to judge the note's sentences by; its next sentence is too long to come with them. Call {call} for it.",
+    "These are the rules to judge the note’s sentences by; its next sentence is too long to come with them. Call {call} for it.",
   "agents.check.nextOnCall":
-    "The note's next sentence is too long to come with this report. Call {call} for it.",
+    "The note’s next sentence is too long to come with this report. Call {call} for it.",
   "agents.check.sentenceTooLong.one":
     "1 sentence was too long to check in one piece and was marked not checked.",
   "agents.check.sentenceTooLong.other":
@@ -8999,7 +8998,7 @@ export const en = {
   "agents.check.unknownSentence.one": "Sentence {sentences} is not in this check.",
   "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
   "agents.check.nextPageFailed":
-    "Your report landed, but the note's next sentences couldn't be given; call {call} to continue.",
+    "Your report landed, but the note’s next sentences couldn’t be given; call {call} to continue.",
   "agents.check.nextDrawFailed":
     "Your report landed, but searching Documents for the next sentences failed; call check_mind_yourself to continue.",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",

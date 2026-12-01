@@ -6,7 +6,7 @@
  * before it, and a sentence is too long, or not, the same way whether its page holds the rules.
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { RULES_GIVEN } from "../../src/core/agents/ownCheck";
+import { RULES_GIVEN, rulesGivenLine } from "../../src/core/agents/ownCheck";
 import { RESULT_BYTES, RESULT_TOKENS, resultSize } from "../../src/core/agents/resultBound";
 import {
   agentsAdapter,
@@ -128,6 +128,34 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
       expect(given.size).toBe(PIERS.length);
       // One call for the rules, then one report a page: the pages without the rules hold more.
       expect(calls).toBeLessThan(6);
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=in a check of every sentence again, a page handed on in a report's result says to ask for the rules with again: true, and that call gives them with the held sentences; fails_when=the page's line or its count of what remains leaves out again: true, so the call would start a check of the rest instead
+  it("says again: true on a page of a check of every sentence again", async () => {
+    const { core, agent, mindId } = await library(PIERS);
+    try {
+      for (
+        let next = (await page(agent, "check_mind_yourself", { mindId })).given;
+        (next.sentences ?? []).length > 0;
+      ) {
+        next = (await report(agent, mindId, next)).given;
+      }
+      const first = await page(agent, "check_mind_yourself", { mindId, again: true });
+      expect(first.given.how).toContain(RULES);
+      const second = await report(agent, mindId, first.given);
+      expect(second.given.how).toBe(rulesGivenLine(true));
+      expect(second.given.more).toContain("again: true");
+      const held = (second.given.sentences ?? []).map(({ text }) => text);
+      expect(held.length).toBeGreaterThan(0);
+      const again = await page(agent, "check_mind_yourself", { mindId, again: true });
+      expect(again.given.how).toContain(RULES);
+      const shown = (again.given.sentences ?? []).map(({ text }) => text);
+      expect(shown.length).toBeGreaterThan(0);
+      expect(shown).toEqual(held.slice(0, shown.length));
     } finally {
       await agent.close();
       await core.close();
