@@ -33,6 +33,7 @@
  * Citations as tokens. Every call is recorded for the pairing's activity list.
  */
 
+import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { ownTextLength, turnWaits, waitsForUser } from "../../shared/askedChanges";
 import type { NodeJSON } from "../../shared/blockJson";
@@ -180,7 +181,9 @@ import {
   formatCitedTimedText,
   formatCitedWindow,
   HANDLE_STAND_IN,
+  type PassageCiteLookup,
   type PassageCiteRegistry,
+  type PassagePlace,
   type PassageSentenceSpan,
   sentenceSpansOf,
   sentenceTag,
@@ -246,6 +249,7 @@ import {
   resultFits as resultFitsBound,
   resultSize,
   safeSlice,
+  sizesAdded,
 } from "./resultBound";
 import {
   addCoveredRange,
@@ -381,12 +385,22 @@ export interface AgentPartResult {
   documents: {
     documentId: string;
     document: string;
-    passages: AgentReadResult["passages"];
+    /** Its Passages, in a part of a plan made without `cited`. */
+    passages?: AgentReadResult["passages"];
+    /**
+     * Its text as one, a `[cite:…]` handle before each sentence, in a part of a plan made with
+     * `cited`: the handles say which Passage each sentence is in (#3970).
+     */
+    text?: string;
     /** Where to read on when the part didn't hold all it should of the Document. */
     next?: string;
     /** As a read of one Document says it: all of it, its end, or where the rest is (#3970). */
     state: string;
   }[];
+  /** Said when the call's `cited` is not its plan's, whose `cited` the parts come in (#3970). */
+  handles?: string;
+  /** The Documents this part held as counted that are deleted, moved or not shared since. */
+  gone?: string;
   notRead?: string;
   /** The Documents asked for that aren't read, still being read, failed or with no text. */
   unread?: string;
@@ -398,6 +412,22 @@ export interface AgentPartResult {
   reread?: string;
   /** Their ids, to read them again by `documentIds` from part 1. */
   rereadIds?: string[];
+}
+
+/** A Note's Folder, as the request from the Note's conversation names it (#3970). */
+export interface AgentNoteFolderParts {
+  folderId: string;
+  /** Empty for the Documents in no Folder. */
+  name: string;
+  documents: number;
+  /** How many parts hold its Documents' whole text; none when they hold more than a plan reads. */
+  parts?: number;
+  /** The plan its parts are read with, `cited`, when they are more than one. */
+  plan?: string;
+  /** Its Documents hold more than the Folder's line counts into parts (#3970): they are searched. */
+  tooMuch?: true;
+  /** Its Documents not read, still being read, failed or with no text. */
+  unread?: string;
 }
 
 /** A sentence a phrase search found, with what a Citation of it needs. */
@@ -963,6 +993,13 @@ export interface AgentAnswer {
 export interface AgentAccess {
   /** Result-size bound for the connected AI program (#3941). */
   readonly resultBound?: ResultBound;
+  /** The bound of a part of many Documents' text for the connected AI program (#3970). */
+  readonly partBound?: ResultBound;
+  /**
+   * The Folder a Note is in as the request from its conversation names it, with the parts its
+   * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
+   */
+  noteFolderParts(mindId: string): AgentNoteFolderParts | null;
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
   /** `search` with `phrases`: each sentence holding one, in every Document in scope (#3970). */
   searchPhrases(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentPhraseResult>;
@@ -1430,6 +1467,13 @@ export interface AgentAccessDeps {
   citations: AgentCitations;
   /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
   resultBound?(pairingId: string): ResultBound;
+  /** The connected AI program's bound of a part of many Documents (#3970); else `resultBound`'s. */
+  partBound?(pairingId: string): ResultBound;
+  /**
+   * By pairing and handle, the plans counted for the requests the app hands over from a Note, which
+   * the run's own connection reads with (#3970).
+   */
+  handedPlans?: Map<string, Map<string, PartPlan>>;
   /** The requests the User made of their own AI, kept for each agent to read once (./requests). */
   requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind"> &
     Partial<Pick<AgentRequests, "byId">>;
@@ -1993,7 +2037,7 @@ function wordsPrint(text: string): string {
 type PartsAsked = { folderId: string } | { documentIds: string[] };
 
 /** Parts of many Documents as planned, and the Documents read when they were (#3970). */
-interface PartPlan {
+export interface PartPlan {
   /** What a part names it by: random, so one from before the app started again names no other. */
   handle: string;
   asked: PartsAsked;
@@ -2002,6 +2046,8 @@ interface PartPlan {
   /** Counted by `list_minds`, which counts again what changed since. */
   listed: boolean;
   ids: readonly string[];
+  /** Each Document's name as counted, to say which one is gone since. */
+  names: ReadonlyMap<string, string>;
   plan: PartSegment[][];
   /** Each Document split over parts as counted: its version, and its Passages' words in order. */
   split: ReadonlyMap<string, CountedDocument>;
@@ -2051,17 +2097,15 @@ const ANY_STATE: readonly DocumentState[] = [
   { kind: "next", count: 0, total: 0 },
 ];
 
-const plus = (a: JsonSize, b: JsonSize): JsonSize => ({
-  wide: a.wide + b.wide,
-  other: a.other + b.other,
-  bytes: a.bytes + b.bytes,
-});
-
 const larger = (a: JsonSize, b: JsonSize): JsonSize => ({
   wide: Math.max(a.wide, b.wide),
   other: Math.max(a.other, b.other),
+  ascii: Math.max(a.ascii, b.ascii),
   bytes: Math.max(a.bytes, b.bytes),
 });
+
+/** The Transcript versions whose text before each Passage one connection keeps counted. */
+const MAX_COUNTED_VERSIONS = 8;
 
 /** A Passage a part gives, and the window of its text it gives. */
 interface PartEntry {
@@ -2164,6 +2208,8 @@ interface Done<T> {
   summary?: string;
   /** The file it saved in the Output location, for the step a Note's conversation shows (#3751). */
   saved?: AgentSavedFile;
+  /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
+  bound?: ResultBound;
 }
 
 type ReachDeps = Pick<
@@ -2496,6 +2542,7 @@ export function createAgentAccess(
   );
   const deps: AgentAccessDeps = { ...reach, lent };
   const bound = deps.resultBound?.(pairingId) ?? DEFAULT_RESULT_BOUND;
+  const partBound = deps.partBound?.(pairingId) ?? bound;
   const resultFits = (value: object) => resultFitsBound(value, bound);
   const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>
     fitWhileBound(total, build, bound);
@@ -2774,8 +2821,8 @@ export function createAgentAccess(
       where: t(whereKey),
     });
   };
-  const fitResult = <R extends object>(result: R): R =>
-    ensureResultFits(result, bound, describeCut);
+  const fitResult = <R extends object>(result: R, largest: ResultBound = bound): R =>
+    ensureResultFits(result, largest, describeCut);
   // These three return full raw citations from their helper and apply `tellCitations` + `fitResult` outside `call`.
   const RAW_BEFORE_TELL: ReadonlySet<AgentToolName> = new Set([
     "save_as_word",
@@ -2843,7 +2890,7 @@ export function createAgentAccess(
       const done = await run(pairing, hears);
       const bounded = RAW_BEFORE_TELL.has(tool)
         ? done.result
-        : (fitResult(done.result as object) as T);
+        : (fitResult(done.result as object, done.bound) as T);
       record(
         "done",
         {
@@ -2981,6 +3028,45 @@ export function createAgentAccess(
     const passage = findPassageInScope(pairing, inScope, id);
     if (!passage) throw new NotReachedError(notFound(id));
     return passage;
+  };
+
+  // What the text before each Passage of the Transcript versions counted last comes to (#3970).
+  const counted = new Map<string, readonly string[]>();
+  /**
+   * What a Transcript version's text before each of its Passages comes to, by position; null when
+   * the version stored now is another.
+   */
+  const textBefore = (documentId: string, contentHash: string): readonly string[] | null => {
+    const key = `${documentId} ${contentHash}`;
+    const known = counted.get(key);
+    if (known) return known;
+    const passages = deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
+    if (passages.some((each, at) => each.contentHash !== contentHash || each.position !== at)) {
+      return null;
+    }
+    const before = [""];
+    for (const passage of passages) {
+      const last = before.at(-1) ?? "";
+      before.push(createHash("sha256").update(`${last}\u0000${passage.text}`).digest("hex"));
+    }
+    counted.set(key, before);
+    for (const oldest of counted.keys()) {
+      if (counted.size <= MAX_COUNTED_VERSIONS) break;
+      counted.delete(oldest);
+    }
+    return before;
+  };
+  /** Where a Passage is in its Document, which its handles keep (#3970). */
+  const placeOf = (passage: WindowedPassage): PassagePlace => {
+    const before =
+      passage.documentKind === "transcript"
+        ? textBefore(passage.documentId, passage.contentHash)?.[passage.position]
+        : undefined;
+    return {
+      documentId: passage.documentId,
+      position: passage.position,
+      ...(before !== undefined && { before }),
+    };
   };
 
   const passageReading = (
@@ -3130,6 +3216,7 @@ export function createAgentAccess(
             passage.passageId,
             passage.contentHash,
             passage.text,
+            placeOf(passage),
           );
       textShown = formatCitedWindow(passage.text, window.start, window.end, indexed);
       if (timedShown !== undefined) {
@@ -3143,6 +3230,10 @@ export function createAgentAccess(
       text: textShown,
     };
   };
+
+  /** A Passage's words as a part with handles gives them in its Document's one text (#3970). */
+  const wordsOfEntry = (entry: AgentReadResult["passages"][number]) =>
+    entry.timedText ?? entry.text;
 
   /**
    * How many Passages `documentId` holds from position `from` on, found a Passage at a time by
@@ -3184,7 +3275,11 @@ export function createAgentAccess(
     return length;
   };
 
-  /** A Passage's size in a part, as `readEntry` writes it, `cited` as its plan serves it (#3970). */
+  /**
+   * A Passage's size in a part, `cited` as its plan serves it (#3970): its entry as `readEntry`
+   * writes it, or with `cited` its words in its Document's one text, the line break before them
+   * in place of the quotes around them.
+   */
   const servedSize = (
     pairing: AdmittedPairing,
     passage: WindowedPassage,
@@ -3195,7 +3290,8 @@ export function createAgentAccess(
     const key = `${passage.passageId}${PIECE}${window.start}${PIECE}${window.end}${PIECE}${cited}${PIECE}${deps.notCited(passage.passageId)}`;
     const kept = servedSizes.get(key);
     if (kept) return kept;
-    const size = jsonSize(readEntry(pairing, passage, window, cited, true));
+    const entry = readEntry(pairing, passage, window, cited, true);
+    const size = jsonSize(cited ? [wordsOfEntry(entry)] : entry);
     if (servedSizes.size >= MAX_SERVED_SIZES) servedSizes.clear();
     servedSizes.set(key, size);
     return size;
@@ -3259,7 +3355,12 @@ export function createAgentAccess(
     const most = sizes.reduce(larger);
     const longest = said.find((_, at) => {
       const size = sizes[at];
-      return size?.wide === most.wide && size.other === most.other && size.bytes === most.bytes;
+      return (
+        size?.wide === most.wide &&
+        size.other === most.other &&
+        size.ascii === most.ascii &&
+        size.bytes === most.bytes
+      );
     });
     return longest ?? said.join(" ");
   };
@@ -3269,7 +3370,7 @@ export function createAgentAccess(
    * each measure the most of the longest it names, as a name's bytes and tokens can differ.
    */
   const notReadRoom = (partial: readonly { name: string; notRead: string }[]): JsonSize => {
-    if (partial.length === 0) return { wide: 0, other: 0, bytes: 0 };
+    if (partial.length === 0) return { wide: 0, other: 0, ascii: 0, bytes: 0 };
     const sizes = partial.map((each) => jsonSize({ notRead: notReadSummary([each]) ?? "" }));
     const most = (measure: (size: JsonSize) => number) =>
       sizes
@@ -3281,6 +3382,7 @@ export function createAgentAccess(
     return {
       wide: most((size) => size.wide) + more.wide,
       other: most((size) => size.other) + more.other,
+      ascii: most((size) => size.ascii) + more.ascii,
       bytes: most((size) => size.bytes) + more.bytes,
     };
   };
@@ -3590,17 +3692,34 @@ export function createAgentAccess(
       plans.delete(old);
     }
   };
+  /** Keeps a plan counted for a request the app hands over, for the run's connection to read with. */
+  const handOver = (plan: PartPlan) => {
+    if (!deps.handedPlans) return;
+    const handed = deps.handedPlans.get(pairingId) ?? new Map<string, PartPlan>();
+    handed.delete(plan.handle);
+    handed.set(plan.handle, plan);
+    for (const old of handed.keys()) {
+      if (handed.size <= MAX_PART_PLANS) break;
+      handed.delete(old);
+    }
+    deps.handedPlans.set(pairingId, handed);
+  };
   const planNamed = (handle: string): PartPlan | undefined => {
     const kept = plans.get(handle);
     if (kept) {
       keepPlan(kept);
       return kept;
     }
-    return [...listedPlans.values()].find((each) => each.handle === handle);
+    return (
+      [...listedPlans.values()].find((each) => each.handle === handle) ??
+      deps.handedPlans?.get(pairingId)?.get(handle)
+    );
   };
   const planHandle = () => {
     const taken = (handle: string) =>
-      plans.has(handle) || [...listedPlans.values()].some((each) => each.handle === handle);
+      plans.has(handle) ||
+      [...listedPlans.values()].some((each) => each.handle === handle) ||
+      deps.handedPlans?.get(pairingId)?.has(handle) === true;
     let handle = randomCiteCode(PLAN_HANDLE_LENGTH);
     while (taken(handle)) handle = randomCiteCode(PLAN_HANDLE_LENGTH);
     return handle;
@@ -3646,9 +3765,11 @@ export function createAgentAccess(
     const more = {
       wide: Math.max(0, grown.wide - settled.wide),
       other: Math.max(0, grown.other - settled.other),
+      ascii: Math.max(0, grown.ascii - settled.ascii),
       bytes: Math.max(0, grown.bytes - settled.bytes),
     };
     const weighed: PartDocument[] = [];
+    const names = new Map<string, string>();
     const counted = new Map<string, CountedDocument>();
     const ends = new Map<string, { position: number; chars: number }>();
     let chars = 0;
@@ -3665,17 +3786,22 @@ export function createAgentAccess(
       });
       const last = passages.at(-1) ?? first;
       ends.set(documentId, { position: last.position, chars: last.text.length });
+      names.set(documentId, first.documentName);
       if (chars > Math.min(room, MAX_PARTED_CHARS) || count > MAX_PARTED_PASSAGES) {
         return { plan: null, chars };
       }
-      const opening = jsonSize({ documentId, document: first.documentName, passages: [] });
+      const opening = jsonSize({
+        documentId,
+        document: first.documentName,
+        ...(made.cited ? { text: "" } : { passages: [] }),
+      });
       const longest = (measure: (passage: WindowedPassage) => number) =>
         Math.max(...passages.map(measure));
       const next = `${"0".repeat(longest((each) => each.passageId.length))}${PIECE}${longest((each) => each.text.length)}`;
       weighed.push({
         documentId,
-        size: plus(opening, settled),
-        ending: plus(more, jsonSize({ next })),
+        size: sizesAdded([opening, settled]),
+        ending: sizesAdded([more, jsonSize({ next })]),
         passages: windowsOf(passages).map(({ passage, window }) => ({
           passageId: passage.passageId,
           position: passage.position,
@@ -3688,9 +3814,14 @@ export function createAgentAccess(
       parts: WIDEST,
       plan: SOME_PLAN,
       documents: [],
+      handles: handlesSaid(made.cited),
       ...(unread !== null && { unread }),
     });
-    const plan = planParts(weighed, plus(frame, notReadRoom(partialFor(documentIds))), bound);
+    const plan = planParts(
+      weighed,
+      sizesAdded([frame, notReadRoom(partialFor(documentIds))]),
+      partBound,
+    );
     const segments = new Map<string, number>();
     for (const segment of plan.flat()) {
       segments.set(segment.documentId, (segments.get(segment.documentId) ?? 0) + 1);
@@ -3703,6 +3834,7 @@ export function createAgentAccess(
         ...made,
         handle: planHandle(),
         ids: documentIds,
+        names,
         plan,
         split,
         ends,
@@ -3749,7 +3881,7 @@ export function createAgentAccess(
     let shown = 0;
     let held = 0;
     let from = after + 1;
-    const room = () => shown <= bound.bytes && held <= MAX_TAIL_PARTS * bound.bytes;
+    const room = () => shown <= partBound.bytes && held <= MAX_TAIL_PARTS * partBound.bytes;
     while (room()) {
       const batch = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1);
       if (batch.length === 0) return { tail };
@@ -3791,15 +3923,24 @@ export function createAgentAccess(
     );
   };
 
+  /** Documents' names as a line says them: each quoted, joined in the User's language. */
+  const namesSaid = (names: readonly string[]) =>
+    unitsOf(
+      names.map((each) => `“${clipLabel(each, MAX_UNREAD_NAME)}”`),
+      deps.language(),
+    );
+
+  /** What a part of a plan says to a call whose `cited` is not the plan's (#3970). */
+  const handlesSaid = (cited: boolean) =>
+    t(cited ? "agents.read.handles.with" : "agents.read.handles.without");
+
   /** The split Documents named as changed before this part, to read again; none when empty. */
   const rereadOf = (documentIds: readonly string[]) => {
     if (documentIds.length === 0) return {};
-    const language = deps.language();
-    const names = deps
-      .documentsNamed(documentIds)
-      .map((each) => `“${clipLabel(each.name, MAX_UNREAD_NAME)}”`);
     return {
-      reread: t("agents.read.reread", { names: unitsOf(names, language) }),
+      reread: t("agents.read.reread", {
+        names: namesSaid(deps.documentsNamed(documentIds).map((each) => each.name)),
+      }),
       rereadIds: [...documentIds],
     };
   };
@@ -3815,8 +3956,8 @@ export function createAgentAccess(
     pairing: AdmittedPairing,
     reach: ReadonlySet<string>,
     input: AgentReadInput,
-    citing: boolean,
-  ): Promise<AgentPartResult> => {
+  ): Promise<{ result: AgentPartResult; passages: number }> => {
+    const citing = input.cited === true;
     if (
       (input.folderId !== undefined && input.documentIds !== undefined) ||
       input.documentId !== undefined ||
@@ -3852,9 +3993,12 @@ export function createAgentAccess(
       documentIds = filedIn(asked.folderId, reach);
     } else {
       documentIds = asked.documentIds;
-      if (documentIds.some((id) => !reach.has(id))) {
-        throw new NotReachedError(t("agents.problem.not-found"));
+      const gone = documentIds.filter((id) => !reach.has(id));
+      const named = gone.flatMap((id) => kept?.names.get(id) ?? []);
+      if (kept !== undefined && named.length > 0) {
+        throw new NotReachedError(t("agents.read.goneAsked", { names: namesSaid(named) }));
       }
+      if (gone.length > 0) throw new NotReachedError(t("agents.problem.not-found"));
     }
     const refresh = deps.refreshLiveTranscripts(documentIds);
     if (refresh) {
@@ -3887,6 +4031,14 @@ export function createAgentAccess(
     if (!segments) {
       throw new AgentRefusedError("invalid", t("agents.read.noSuchPart", { part, parts }));
     }
+    // A plan serves its parts in its own `cited`: a call asking otherwise is told, never left to
+    // write without the handles it asked for (#3970).
+    const handles =
+      typeof input.cited === "boolean" && input.cited !== cited ? handlesSaid(cited) : undefined;
+    const present = new Set(documentIds);
+    const goneNames = [
+      ...new Set(segments.map((each) => each.documentId).filter((id) => !present.has(id))),
+    ].flatMap((id) => using.names.get(id) ?? []);
     const laterIn = (range: PartRange | undefined) => range && { ...range, plan: using.handle };
     // A Document's last segment reads to its end as it is now, so one written to or spoken into
     // since the plan comes whole, as far as the part has room; one no longer asked for is left
@@ -3961,6 +4113,7 @@ export function createAgentAccess(
     );
     const notRead = notReadSummary(partialFor(read.map((each) => each.documentId)));
     const unreadField = {
+      ...(goneNames.length > 0 && { gone: t("agents.read.gone", { names: namesSaid(goneNames) }) }),
       ...(unreadSaid !== null && { unread: unreadSaid }),
       ...since,
       ...rereadOf(reread),
@@ -4022,12 +4175,13 @@ export function createAgentAccess(
               ? { kind: "endAfter", parts: each.earlier }
               : { kind: "whole" };
         }
+        const given = entries.map(({ passage, window }) =>
+          readEntry(pairing, passage, window, cited, measuring),
+        );
         return {
           documentId: each.documentId,
           document: each.document,
-          passages: entries.map(({ passage, window }) =>
-            readEntry(pairing, passage, window, cited, measuring),
-          ),
+          ...(cited ? { text: given.map(wordsOfEntry).join("\n") } : { passages: given }),
           ...(next !== undefined && { next }),
           state: measuring ? widestSaid(state) : stateSaid(state),
         };
@@ -4037,12 +4191,14 @@ export function createAgentAccess(
         parts,
         plan: using.handle,
         documents,
+        ...(handles !== undefined && { handles }),
         ...(notRead !== null && { notRead }),
         ...unreadField,
       };
     };
     const total = read.reduce((sum, each) => sum + each.planned.length + each.grown.length, 0);
-    return build(fitWhile(total, (count) => build(count, true)).count, false);
+    const { count } = fitWhileBound(total, (taken) => build(taken, true), partBound);
+    return { result: build(count, false), passages: count };
   };
 
   /** The phrases a search takes (#3970): each taken apart at its sentence ends, none twice. */
@@ -4218,6 +4374,7 @@ export function createAgentAccess(
             passage.passageId,
             passage.contentHash,
             passage.text,
+            placeOf(passage),
           ).handle;
     const granted = deps.admit(pairingId);
     const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
@@ -4359,6 +4516,7 @@ export function createAgentAccess(
         passage.passageId,
         passage.contentHash,
         passage.text,
+        placeOf(passage),
       );
       textShown = formatCitedWindow(passage.text, window.start, window.end, indexed, true);
       if (timedShown !== undefined) {
@@ -5358,13 +5516,14 @@ export function createAgentAccess(
         });
         return null;
       }
-      const passage = findPassageInScope(pairing, inScope, looked.passageId);
+      const found = handledPassage(pairing, inScope, looked);
+      const passage = found === "changed" ? null : found;
       if (passage && deps.notCited(passage.passageId)) {
         throw new AgentRefusedError("invalid", WORKINGS_NOT_CITED);
       }
       if (!passage) {
         byKey.set(singleKey, null);
-        const extra = extraNotShared();
+        const extra = found === "changed" ? null : extraNotShared();
         failedReports.push({
           cite: clip(raw, 120),
           check: "not-found",
@@ -5372,7 +5531,14 @@ export function createAgentAccess(
           location: null,
           quote: null,
           changed: false,
-          text: [t("agents.propose.citationHandleOutOfReach"), ...(extra ? [extra] : [])].join(" "),
+          text: [
+            t(
+              found === "changed"
+                ? "agents.propose.citationHandleChanged"
+                : "agents.propose.citationHandleOutOfReach",
+            ),
+            ...(extra ? [extra] : []),
+          ].join(" "),
         });
         return null;
       }
@@ -5479,6 +5645,31 @@ export function createAgentAccess(
   };
 
   /**
+   * The Passage a handle's sentence is in now: its own; or, a Transcript stored again since, as one
+   * being recorded is with each word said, the one at its place, while every word of the Transcript
+   * up to that sentence still stands (#3970). Words alike are not enough: a short sentence such as
+   * "Carried." repeats, and an edit above it moves another one into its place. "changed" when the
+   * Document is reached and the sentence can't be found where it was.
+   */
+  const handledPassage = (
+    pairing: AdmittedPairing,
+    inScope: ReadonlySet<string>,
+    looked: PassageCiteLookup,
+  ): WindowedPassage | "changed" | null => {
+    const own = findPassageInScope(pairing, inScope, looked.passageId);
+    if (own) return own;
+    const place = looked.place;
+    if (!place || !inScope.has(place.documentId)) return null;
+    const now = deps.passagesBetween(place.documentId, place.position, place.position)[0];
+    if (!now || place.before === undefined) return "changed";
+    const said = citeSpansOf(now.text);
+    const stands =
+      looked.leading.every((sentence, at) => said[at]?.text === sentence) &&
+      textBefore(now.documentId, now.contentHash)?.[now.position] === place.before;
+    return stands ? now : "changed";
+  };
+
+  /**
    * Resolves a pairing-scoped sentence handle (`handle.index`) against live reach and `citeQuote`,
    * shared by `propose_deck_changes`, `check_citations`, `show_citation`, `report_check`, and
    * conversation reply citations (#3753).
@@ -5496,7 +5687,8 @@ export function createAgentAccess(
   } => {
     const looked = passageCites.lookup(pairing.id, handle, index);
     if (!looked) return { status: "unknown", passage: null, citation: null, changed: false };
-    const passage = findPassageInScope(pairing, inScope, looked.passageId);
+    const found = handledPassage(pairing, inScope, looked);
+    const passage = found === "changed" ? null : found;
     if (!passage || deps.notCited(passage.passageId)) {
       return { status: "out-of-scope", passage: null, citation: null, changed: false };
     }
@@ -6614,6 +6806,7 @@ export function createAgentAccess(
 
   return {
     resultBound: bound,
+    partBound,
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
       const summary = Array.isArray(given)
@@ -6627,10 +6820,11 @@ export function createAgentAccess(
     readParts(input) {
       return call("read_passages", "", [READ_DOCUMENTS], async (pairing) => {
         const reach = new Set(scopeOf(pairing, undefined));
-        const result = await readPart(pairing, reach, input, input?.cited === true);
+        const { result, passages } = await readPart(pairing, reach, input);
         return {
           result,
-          count: result.documents.reduce((sum, each) => sum + each.passages.length, 0),
+          bound: partBound,
+          count: passages,
           documentIds: result.documents.map((each) => each.documentId),
           // The Documents it read, by their names: what the Note's line says it is reading (#3677).
           summary: result.documents.map((each) => each.document).join(", "),
@@ -6797,7 +6991,13 @@ export function createAgentAccess(
             Math.min(MAX_AROUND, whole(given, what, 0, Number.MAX_SAFE_INTEGER, 0));
           const before = around(input.before, "before");
           const after = around(input.after, "after");
-          const passage = passageInScope(pairing, reach, input.passageId);
+          // An AI that made up a passageId for the Document it asked for otherwise searches (#3970).
+          const inDocument = typeof input.documentId === "string" ? input.documentId : undefined;
+          const passage = passageInScope(pairing, reach, input.passageId, (id) =>
+            inDocument !== undefined && reach.has(inDocument)
+              ? t("agents.read.passageUnknown", { passageId: clip(id, 60) })
+              : t("agents.problem.not-found"),
+          );
           const documentId = passage.documentId;
           const from = Math.max(0, passage.position - before);
           const to = passage.position + after;
@@ -6829,6 +7029,7 @@ export function createAgentAccess(
                   each.passageId,
                   each.contentHash,
                   each.text,
+                  placeOf(each),
                 );
                 textShown = formatCitedWindow(each.text, 0, each.text.length, indexed);
                 if (timedShown !== undefined) {
@@ -7420,6 +7621,44 @@ export function createAgentAccess(
           return cantCheckTag(tag.quote);
         })[0] ?? reply;
       return { reply: rewritten, citations };
+    },
+
+    noteFolderParts(mindId) {
+      const pairing = deps.reachOf(pairingId);
+      const mind = deps.minds().find((each) => each.id === mindId);
+      if (!mind) return null;
+      const folderId = mind.folderId ?? NOT_IN_A_FOLDER_ID;
+      if (!reachedFolders(deps, pairing).has(folderId)) return null;
+      const documentIds = filedIn(folderId, new Set(scopeOf(pairing, undefined)));
+      if (documentIds.length === 0) return null;
+      const unread = unreadOf(documentIds);
+      const line = unreadLine(unread, documentIds.length);
+      const unreadIds = new Set(unread.map((each) => each.id));
+      const readIds = documentIds.filter((id) => !unreadIds.has(id));
+      const name =
+        folderId === NOT_IN_A_FOLDER_ID
+          ? ""
+          : clipLabel(deps.folders().find((each) => each.id === folderId)?.name ?? "");
+      const said = {
+        folderId,
+        name,
+        documents: documentIds.length,
+        ...(line !== null && { unread: line }),
+      };
+      if (readIds.length === 0) return said;
+      // Counted as list_minds counts a Folder, for `cited`: what the request names, a part serves.
+      const { plan } = partsOf(
+        pairing,
+        readIds,
+        line,
+        { asked: { folderId }, cited: true, listed: false },
+        MAX_LISTED_PART_CHARS,
+      );
+      if (plan === null) return { ...said, tooMuch: true };
+      if (plan.plan.length === 0) return said;
+      if (plan.plan.length === 1) return { ...said, parts: 1 };
+      handOver(plan);
+      return { ...said, parts: plan.plan.length, plan: plan.handle };
     },
 
     documentNamed({ documentId, passageId }) {

@@ -107,15 +107,21 @@ function isWideChar(code: number): boolean {
   );
 }
 
-/** How many of `text`'s characters `estimateTokens` counts as wide, and how many not. */
-export function tokenParts(text: string): { wide: number; other: number } {
+/**
+ * How many of `text`'s characters `estimateTokens` counts as wide, and how many not; and how many
+ * are ASCII, of those not wide.
+ */
+export function tokenParts(text: string): { wide: number; other: number; ascii: number } {
   let wide = 0;
   let other = 0;
+  let ascii = 0;
   for (const char of text) {
-    if (isWideChar(char.codePointAt(0) ?? 0)) wide++;
+    const code = char.codePointAt(0) ?? 0;
+    if (isWideChar(code)) wide++;
     else other++;
+    if (code < 128) ascii++;
   }
-  return { wide, other };
+  return { wide, other, ascii };
 }
 
 /** `estimateTokens` of a text with these counts of wide and other characters. */

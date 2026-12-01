@@ -5,7 +5,7 @@
  * counts for a part is what the part holds.
  */
 import { MAX_ENTRIES_PER_PAIRING } from "./passageCites";
-import { type JsonSize, joinedFits, type ResultBound } from "./resultBound";
+import { type JsonSize, joinedFits, type ResultBound, sizesAdded } from "./resultBound";
 
 /** A Passage as a part weighs it: its entry's JSON as a read writes it. */
 export interface PartPassage {
@@ -41,13 +41,7 @@ export const MAX_PARTED_CHARS = 16_000_000;
 export const MAX_PARTED_PASSAGES = MAX_ENTRIES_PER_PAIRING - 1_000;
 
 /** The comma before an item of a JSON list. */
-const COMMA: JsonSize = { wide: 0, other: 1, bytes: 1 };
-
-const plus = (a: JsonSize, b: JsonSize): JsonSize => ({
-  wide: a.wide + b.wide,
-  other: a.other + b.other,
-  bytes: a.bytes + b.bytes,
-});
+const COMMA: JsonSize = { wide: 0, other: 1, ascii: 1, bytes: 1 };
 
 /**
  * The parts, in reading order: as many Passages as fit `bound` in each beside `frame`, a part's
@@ -69,9 +63,9 @@ export function planParts(
     const last = document.passages.at(-1);
     for (const passage of document.passages) {
       const weight = (opening: boolean) => {
-        const entry = plus(passage.size, COMMA);
-        const ends = passage === last ? plus(entry, document.ending) : entry;
-        return opening ? plus(plus(document.size, COMMA), ends) : ends;
+        const entry = sizesAdded([passage.size, COMMA]);
+        const ends = passage === last ? sizesAdded([entry, document.ending]) : entry;
+        return opening ? sizesAdded([document.size, COMMA, ends]) : ends;
       };
       let adds = weight(segment === null);
       const begun = current.length > 0 || segment !== null;
@@ -92,7 +86,7 @@ export function planParts(
       } else {
         segment.to = passage.position;
       }
-      used = plus(used, adds);
+      used = sizesAdded([used, adds]);
     }
     if (segment) current.push(segment);
   }

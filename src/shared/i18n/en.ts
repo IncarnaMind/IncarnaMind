@@ -8926,6 +8926,16 @@ export const en = {
     "Changed before this part after their earlier parts were read: {names}. read_passages with documentIds set to rereadIds, from part 1, reads them again.",
   "agents.read.planGone":
     "There’s no plan for part {part} of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
+  "agents.read.handles.with":
+    "This plan was made with cited, so its parts carry [cite:…] handles. To read them without, read part 1 again with cited: false and no plan, then each later part with the plan it gives.",
+  "agents.read.handles.without":
+    "This plan was made without cited, so its parts carry no [cite:…] handles. For Citations, read part 1 again with cited: true and no plan, then each later part with the plan it gives.",
+  "agents.read.gone":
+    "Not in this part: {names}, deleted, moved or no longer shared since the parts were counted.",
+  "agents.read.goneAsked":
+    "Deleted or no longer shared since these parts were counted: {names}. Read part 1 again with documentIds that leave them out, and no plan.",
+  "agents.read.passageUnknown":
+    "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
   "agents.read.partsOrOne":
     "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
   "agents.read.unread": "Not read: “{document}” ({why}).",
@@ -9209,6 +9219,8 @@ export const en = {
     "Not attached: unknown or expired sentence handle. Read the passage again with cited: true.",
   "agents.propose.citationHandleOutOfReach":
     "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
+  "agents.propose.citationHandleChanged":
+    "Not attached: the Document changed since it was read, and this sentence is no longer where it was. Read it again with cited: true.",
   "agents.propose.citationMalformed":
     "Not attached: malformed citation tag. Use a sentence handle from cited: true, [cite:passageId: exact quote], or a token from cite.",
   "agents.propose.citationTooManyFiles":

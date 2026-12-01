@@ -41,7 +41,13 @@ import {
   READ_PART_TOKENS,
 } from "./access";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
-import { DEFAULT_RESULT_BOUND, ensureResultFits, resultFits, resultSize } from "./resultBound";
+import {
+  DEFAULT_RESULT_BOUND,
+  ensureResultFits,
+  type ResultBound,
+  resultFits,
+  resultSize,
+} from "./resultBound";
 
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
@@ -296,16 +302,20 @@ export function createAgentServer(
   );
   const tool = (name: AgentToolName) => name;
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
-  const answer = async (name: AgentToolName, run: () => Promise<object>) => {
+  const answer = async (
+    name: AgentToolName,
+    run: () => Promise<object>,
+    largest: ResultBound = bound,
+  ) => {
     let result: object;
     try {
       result = await run();
     } catch (error) {
       return refused(error);
     }
-    if (!resultFits(result, bound)) {
-      oversized(name, resultSize(result));
-      result = ensureResultFits(result, bound);
+    if (!resultFits(result, largest)) {
+      oversized(name, resultSize(result, largest));
+      result = ensureResultFits(result, largest);
     }
     return ok(result);
   };
@@ -409,12 +419,18 @@ export function createAgentServer(
             z.object({
               documentId: z.string(),
               document: z.string(),
-              passages: z.array(readPassageOut),
+              passages: z.array(readPassageOut).optional(),
+              text: z
+                .string()
+                .optional()
+                .describe("With cited, its text, a [cite:…] per sentence."),
               next: z.string().optional(),
               state: z.string(),
             }),
           )
           .optional(),
+        handles: z.string().optional(),
+        gone: z.string().optional(),
         left: z.string().optional(),
         notRead,
         unread,
@@ -434,11 +450,9 @@ export function createAgentServer(
       annotations: READ_ONLY,
     },
     (input) =>
-      answer("read_passages", () =>
-        input.folderId !== undefined || input.documentIds !== undefined || input.plan !== undefined
-          ? access.readParts(input)
-          : access.readPassages(input),
-      ),
+      input.folderId !== undefined || input.documentIds !== undefined || input.plan !== undefined
+        ? answer("read_passages", () => access.readParts(input), access.partBound ?? bound)
+        : answer("read_passages", () => access.readPassages(input)),
   );
 
   server.registerTool(
@@ -602,7 +616,10 @@ export function createAgentServer(
             name: z.string(),
             path: z.string().optional().describe("Where it is: inside another Folder listed here."),
             documents: z.number(),
-            parts: z.number().optional(),
+            parts: z
+              .number()
+              .optional()
+              .describe("read_passages parts of its whole text: ask for all at once, with plan."),
             plan: z.string().optional(),
             unread,
             documentList: z.array(
