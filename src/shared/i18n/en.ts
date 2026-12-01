@@ -9065,6 +9065,10 @@ export const en = {
   "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
   "agents.check.alreadyReported.one": "Sentence {sentences} was already reported in this check.",
   "agents.check.alreadyReported": "Sentences {sentences} were already reported in this check.",
+  "agents.check.againStands.one":
+    "Sentence {sentences} has a result from the check of every sentence again, which began after this page was given: that result stands, and this report’s result for it wasn’t kept.",
+  "agents.check.againStands":
+    "Sentences {sentences} have results from the check of every sentence again, which began after this page was given: those results stand, and this report’s results for them weren’t kept.",
   "agents.check.nextPageFailed":
     "Your report landed, but the note’s next sentences couldn’t be given; call {call} to continue.",
   "agents.check.nextDrawFailed":

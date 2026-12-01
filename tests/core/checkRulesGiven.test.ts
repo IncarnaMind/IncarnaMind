@@ -434,8 +434,8 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
     120_000,
   );
 
-  // protects=a report of a plain check's page after a call with again: true began a check of every sentence again over it, before anything landed in that, lands in the plain check and hands on the plain check's next page, and a plain call after it carries the plain check on with every result it holds; fails_when=the report hands a page of the check of every sentence again, or its results aren't counted in the plain check
-  it("carries the plain check on after a report of its page, once again: true began over it", async () => {
+  // protects=a report of a plain check's page after a call with again: true began a check of every sentence again over it, before anything landed in that, lands in the plain check without carrying it on: its result hands on the page of the check of every sentence again, with that check's facts, and a plain call after it carries the plain check on with every result it holds; fails_when=the report's result hands a page of the plain check, its results aren't counted in the plain check, or the plain call after it doesn't carry the plain check on
+  it("hands on the check of every sentence again after a report of a plain page, and carries the plain check on only on a plain call", async () => {
     const { core, agent, mindId } = await library(PIERS);
     const plainRecord = checkRecord();
     try {
@@ -450,16 +450,14 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       const after = (await report(agent, mindId, handed)).given;
       expect(after.marked).toBe((handed.sentences ?? []).length);
       plainRecord.landed(handed);
-      plainRecord.gave(after);
-      const handedTexts = new Set((handed.sentences ?? []).map(({ text }) => text));
-      expect((after.sentences ?? []).length).toBeGreaterThan(0);
-      for (const { text } of after.sentences ?? []) expect(handedTexts.has(text)).toBe(false);
-      expect(after.sentences?.[0]?.text).not.toBe(PIERS[0]);
-      expect(after.more ?? "").not.toContain("again: true");
+      expect(after.sentences?.[0]?.text).toBe(PIERS[0]);
+      expect(after.next).toBe(nextLine(after, PIERS.length));
+      expect(after.more ?? "").toContain("again: true");
 
       const carried = (await page(agent, "check_mind_yourself", { mindId })).given;
       expect(carried.how).toContain(plainRecord.stand());
-      expect(carried.sentences?.[0]?.text).toBe(after.sentences?.[0]?.text);
+      const plainGiven = (first.sentences ?? []).length + (handed.sentences ?? []).length;
+      expect(carried.sentences?.[0]?.text).toBe(PIERS[plainGiven]);
     } finally {
       await agent.close();
       await core.close();

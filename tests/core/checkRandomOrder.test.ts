@@ -160,18 +160,6 @@ describe("a check asked for in chat, in any order (#3948)", () => {
         });
         if (call.refused) return;
         const result = call.given as Page;
-        // A report of the plain check's page, before a report of the check of every sentence again
-        // begun over it carried any, carries the plain check on.
-        if (
-          note.again &&
-          note.over &&
-          note.reported.size === 0 &&
-          given.task &&
-          note.plainTasks.has(given.task)
-        ) {
-          note.again = false;
-          note.tasks = new Set(note.plainTasks);
-        }
         if (note.again && given.task && note.tasks.has(given.task)) {
           const unreported = new Set(result.unreported ?? []);
           for (const each of sent) if (!unreported.has(each.n)) note.reported.add(each.text);

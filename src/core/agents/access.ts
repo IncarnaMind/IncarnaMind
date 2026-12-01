@@ -10838,12 +10838,35 @@ export function createAgentAccess(
               };
             }
           }
+          const held = share
+            ? undefined
+            : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
+          // The task's check: this one, or the plain one a check of every sentence again is over. A
+          // report of the plain one lands in it but never carries it on in place of the check of
+          // every sentence again, which would end on the plain one's verdicts (#3948).
+          const holder = held?.tasks.has(task)
+            ? held
+            : held?.over?.tasks.has(task)
+              ? held.over
+              : undefined;
+          // A result of a plain page never replaces one that the check of every sentence again
+          // begun after it landed for the same sentence: the User asked for every sentence again
+          // since that page was given (#3948).
+          const plainTask = held && holder === held.over ? holder?.tasks.get(task) : undefined;
+          const passHolds = new Set(
+            plainTask && held
+              ? judged.flatMap((each) => {
+                  const id = plainTask.get(each.n);
+                  return id !== undefined && held.landed.has(id) ? [each.n] : [];
+                })
+              : [],
+          );
           const landed = deps.landJudged(
             mind.id,
             inScope,
             pairing.name,
             task,
-            judged,
+            passHolds.size > 0 ? judged.filter((each) => !passHolds.has(each.n)) : judged,
             libraryVersionOf(pairing, scopeMindId),
             share,
             reportRunKey,
@@ -10869,20 +10892,6 @@ export function createAgentAccess(
             evidenceUnkept,
             left,
           } = landed.value;
-          const held = share
-            ? undefined
-            : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
-          // The task's check: this one, or the plain one a check of every sentence again is over.
-          const holder = held?.tasks.has(task)
-            ? held
-            : held?.over?.tasks.has(task)
-              ? held.over
-              : undefined;
-          // A report of the plain check, before a check of every sentence again begun over it landed
-          // anything, carries the plain check on, as a plain call does (#3948).
-          const resumes = holder !== undefined && holder === held?.over && held.landed.size === 0;
-          if (resumes) resumeCheck(pairing.id, mind.id, holder);
-          const check = resumes ? holder : held;
           const byNumber = holder?.tasks.get(task);
           // Numbers no longer in the task whose sentences a report of this check already landed.
           const landedBefore = new Set(
@@ -10895,6 +10904,7 @@ export function createAgentAccess(
           if (holder && byNumber) {
             // Only results that stand: not those this report is told to give again.
             const notStanding = new Set([
+              ...passHolds,
               ...unknown,
               ...unconfirmed,
               ...changed,
@@ -10908,7 +10918,7 @@ export function createAgentAccess(
               if (each.verdict === "nothing-to-check") holder.nothing.add(id);
             }
           }
-          const trackedAgain = check?.again;
+          const trackedAgain = held?.again;
           // Only a pass IncarnaMind keeps the progress of can say it is done (#3948).
           const againUntracked =
             !share && landed.value.again === true && trackedAgain === undefined;
@@ -11021,6 +11031,18 @@ export function createAgentAccess(
                       ? "agents.check.alreadyReported.one"
                       : "agents.check.alreadyReported",
                     { sentences: unitsOf([...landedBefore].map(String), deps.language()) },
+                  ),
+                ]
+              : []),
+            ...(passHolds.size > 0
+              ? [
+                  t(
+                    passHolds.size === 1
+                      ? "agents.check.againStands.one"
+                      : "agents.check.againStands",
+                    {
+                      sentences: unitsOf([...passHolds].map(String), deps.language()),
+                    },
                   ),
                 ]
               : []),
@@ -11242,7 +11264,7 @@ export function createAgentAccess(
             checkRuns.delete(mind.id);
             // An ended check stays known, for a report of it heard late.
             if (trackedAgain) trackedAgain.done = true;
-            if (check) check.ended = true;
+            if (held) held.ended = true;
             deps.askedChecks.end(pairing.id, mind.id, unkept > 0 ? { unkept } : undefined);
           } else if (!share) {
             checkRuns.set(mind.id, { scope: reportRunKey, going: true });
@@ -11257,7 +11279,7 @@ export function createAgentAccess(
           const end = record && checkEnd(record);
           // A model that lost its context told the User its earlier pages' results were in doubt, from
           // the last result alone, which its reply is written after (#3948).
-          const pagesGiven = [...(check?.tasks.values() ?? [])].filter(
+          const pagesGiven = [...(held?.tasks.values() ?? [])].filter(
             (numbers) => numbers.size > 0,
           ).length;
           const standsLine = pagesGiven > 1 ? [t("agents.check.countedStands")] : [];

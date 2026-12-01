@@ -103,13 +103,21 @@ async function cited(agent: Agent, quote: string): Promise<string> {
 }
 
 /**
- * Every page of a check judged `verdict` and reported, each next page taken from the report's
- * result or, when it hands none, a call for it; the texts given and the last result.
+ * Every page of a check judged `verdict` and reported, from `from` or a call, each next page taken
+ * from the report's result or, when it hands none, a call for it; the texts given, the last result
+ * and how many results said the check is done.
  */
-async function judgeAll(agent: Agent, mindId: string, again: boolean, verdict: string) {
+async function judgeAll(
+  agent: Agent,
+  mindId: string,
+  again: boolean,
+  verdict: string,
+  from?: Page,
+) {
   const given: string[] = [];
-  let next = await page(agent, "check_mind_yourself", { mindId, again });
+  let next = from ?? (await page(agent, "check_mind_yourself", { mindId, again }));
   let last = next;
+  let ends = 0;
   while ((next.sentences ?? []).length > 0) {
     given.push(...(next.sentences ?? []).map(({ text }) => text));
     last = await page(agent, "report_check", {
@@ -117,12 +125,13 @@ async function judgeAll(agent: Agent, mindId: string, again: boolean, verdict: s
       task: next.task,
       results: all(next, verdict),
     });
+    if (last.counts) ends += 1;
     next =
       (last.sentences ?? []).length > 0 || last.counts
         ? last
         : await page(agent, "check_mind_yourself", { mindId, again });
   }
-  return { given, last };
+  return { given, last, ends };
 }
 
 describe("where a check of every sentence again begins and ends (#3948)", () => {
@@ -171,7 +180,7 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
     }
   }, 180_000);
 
-  // protects=a report of a plain page that comes in after a check of every sentence again was begun over the same sentences counts in the plain check, never toward that pass: the pass's task is its own, the plain check, carried on, ends on its own verdict, and the pass's report still lands and is told to go on with again: true; fails_when=the two pages share a task, the late report's counts hold the pass's verdict, or the pass's report doesn't land
+  // protects=a report of a plain page that comes in after a check of every sentence again was begun over the same sentences never carries the plain check on or ends that pass: the pass's task is its own, the late report lands and hands on the pass's page with its facts, and only the pass's own report says it is done; fails_when=the two pages share a task, the late plain report's result gives counts or hands no page of the pass, or the pass's own report is then not counted or told to call again
   it("never ends a check of every sentence again on a late report of a plain page", async () => {
     const only = longSentence(1);
     const { core, agent, mindId, states } = await library([only]);
@@ -189,15 +198,120 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
         results: all(again, "own view"),
       });
       expect(again.task).not.toBe(plain.task);
-      // Before the pass landed anything, a report of the plain check carries that check on (#3948).
-      expect(late.counts).toMatchObject({ needLook: 1, ownViews: 0 });
-      expect(own.marked).toBe(1);
-      expect(own.counts).toBeUndefined();
-      expect(own.next).toBe(translate("en", "agents.check.againUntracked"));
+      expect(late.marked).toBe(1);
+      expect(late.counts).toBeUndefined();
+      expect(late.task).toBe(again.task);
+      expect(late.sentences?.map(({ text }) => text)).toEqual([only]);
+      expect(late.next).toBe(
+        translate("en", "agents.check.nextOfCheck.one", {
+          total: 1,
+          numbers: "1",
+          task: again.task ?? "",
+        }),
+      );
+      expect(own.counts).toMatchObject({ needLook: 0, ownViews: 1 });
+      expect(own.next ?? "").not.toContain(translate("en", "agents.check.againUntracked"));
       expect((await states()).get(only)).toBe("own-view");
     } finally {
       await agent.close();
       await core.close();
     }
   }, 120_000);
+
+  // protects=a report sent again on an earlier page of a check of every sentence again, begun over a plain check, is no report of the plain check: it neither carries the plain check on nor ends the pass, which hands on its next page and says it is done once, on the report of its last page; fails_when=the report sent again gives counts or hands no page of the pass, or the pass says it is done other than once
+  it("goes on with a check of every sentence again after a report sent again on its earlier page", async () => {
+    const note = Array.from({ length: 80 }, (_, at) => longSentence(at + 1));
+    const { core, agent, mindId, states } = await library(note);
+    try {
+      const plain = await page(agent, "check_mind_yourself", { mindId });
+      const first = await page(agent, "check_mind_yourself", { mindId, again: true });
+      expect(first.task).not.toBe(plain.task);
+      const second = await page(agent, "report_check", {
+        mindId,
+        task: first.task,
+        results: all(first, "own view"),
+      });
+      const late = await page(agent, "report_check", {
+        mindId,
+        task: first.task,
+        results: all(first, "own view"),
+      });
+      expect(late.counts).toBeUndefined();
+      expect(late.sentences?.[0]?.text).toBe(second.sentences?.[0]?.text);
+      const { last, ends } = await judgeAll(agent, mindId, true, "own view", late);
+      expect(ends).toBe(1);
+      expect(last.counts).toMatchObject({ needLook: 0, ownViews: note.length });
+      const after = await states();
+      expect([...after.values()].filter((state) => state !== "own-view")).toEqual([]);
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 180_000);
+
+  // protects=a report of a plain page that comes in after a check of every sentence again over the same sentences said it is done reopens nothing and replaces none of its results: the pass's results stand, the report says its own weren't kept, and its counts are the pass's; fails_when=the late result replaces the pass's, hands a page or tells the AI to call again, or its counts hold the plain verdict
+  it("keeps a finished check of every sentence again's results over a late report of a plain page", async () => {
+    const only = longSentence(1);
+    const { core, agent, mindId, states } = await library([only]);
+    try {
+      const plain = await page(agent, "check_mind_yourself", { mindId });
+      const again = await page(agent, "check_mind_yourself", { mindId, again: true });
+      const own = await page(agent, "report_check", {
+        mindId,
+        task: again.task,
+        results: all(again, "own view"),
+      });
+      expect(own.counts).toMatchObject({ needLook: 0, ownViews: 1 });
+      const late = await page(agent, "report_check", {
+        mindId,
+        task: plain.task,
+        results: all(plain, "not found"),
+      });
+      expect(late.marked).toBe(0);
+      expect(late.sentences ?? []).toEqual([]);
+      expect(late.next ?? "").toContain(
+        translate("en", "agents.check.againStands.one", { sentences: "1" }),
+      );
+      expect(late.next ?? "").not.toContain(translate("en", "agents.check.againUntracked"));
+      expect(late.counts).toMatchObject({ needLook: 0, ownViews: 1 });
+      expect((await states()).get(only)).toBe("own-view");
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=a report of a plain page that comes in while a check of every sentence again begun after it goes on lands only for the sentences the pass has no result for yet, and the pass, going on, says it is done once with its own results; fails_when=the late report replaces a result the pass landed, or the pass ends on a plain verdict or other than once
+  it("keeps the results a check of every sentence again landed over a late report of a plain page while it goes on", async () => {
+    const note = Array.from({ length: 80 }, (_, at) => longSentence(at + 1));
+    const { core, agent, mindId, states } = await library(note);
+    try {
+      const plain = await page(agent, "check_mind_yourself", { mindId });
+      const first = await page(agent, "check_mind_yourself", { mindId, again: true });
+      await page(agent, "report_check", {
+        mindId,
+        task: first.task,
+        results: all(first, "own view"),
+      });
+      const judged = new Set((first.sentences ?? []).map(({ text }) => text));
+      const kept = (plain.sentences ?? []).filter(({ text }) => judged.has(text));
+      expect(kept.length).toBeGreaterThan(0);
+      const late = await page(agent, "report_check", {
+        mindId,
+        task: plain.task,
+        results: all(plain, "not found"),
+      });
+      expect(late.marked).toBe((plain.sentences ?? []).length - kept.length);
+      expect(late.counts).toBeUndefined();
+      expect((late.sentences ?? []).length).toBeGreaterThan(0);
+      const { last, ends } = await judgeAll(agent, mindId, true, "own view", late);
+      expect(ends).toBe(1);
+      expect(last.counts).toMatchObject({ needLook: 0, ownViews: note.length });
+      const after = await states();
+      expect([...after.values()].filter((state) => state !== "own-view")).toEqual([]);
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 180_000);
 });
