@@ -35,8 +35,8 @@ const HARBOUR = [
   'The keeper said "the tide turns at noon" and rang the bell.',
   "Ferry times： 9：30， 11：00 and 14：30．",
   "Tickets cost 12 dollars (cash only).",
-  "The break­water shelters the inner harbour from storms.",
-  "The pilots meet every ship at the out­",
+  "The break\u00adwater shelters the inner harbour from storms.",
+  "The pilots meet every ship at the out\u00ad",
   "side buoy before dawn.",
   "The tide gauge at the north pier",
   "records the sea level every six minutes.",
@@ -86,7 +86,7 @@ const HARBOUR_NOTE: Cited[] = [
   {
     note: "A breakwater shelters the inner harbour.",
     file: "Harbour.txt",
-    select: "The break­water shelters the inner harbour from storms.",
+    select: "The break\u00adwater shelters the inner harbour from storms.",
     quote: "The breakwater shelters the inner harbour from storms.",
   },
   {
@@ -197,7 +197,7 @@ const LONG_NOTE: Cited[] = [
     note: "The survey closed with the last buoy.",
     file: "Survey.txt",
     select: LONG_PARTS.end,
-    quote: "The survey closed when the last buoy was hauled­ in.",
+    quote: "The survey closed when the last buoy was hauled\u00ad in.",
   },
   {
     note: "The survey found a wreck.",
@@ -326,5 +326,5 @@ describe("what matching quotes decides in a check stays as it was (#3948)", () =
     expect(LONG.length).toBe(130_000);
     const transcript = await checked([{ file: "Survey.txt", body: LONG }], LONG_NOTE);
     await expect(transcript).toMatchFileSnapshot(snapshot("long-page"));
-  }, 300_000);
+  }, 120_000);
 });

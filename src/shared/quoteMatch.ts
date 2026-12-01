@@ -300,7 +300,10 @@ function matchUnits(text: string, numbers?: GroupSpaces): NormalisedUnit[] {
   return folded;
 }
 
-/** About how many characters of texts `textUnits` keeps read: their units take about 75 bytes a character. */
+/**
+ * About how many characters of texts `textUnits` keeps read: their units take about 75 bytes a
+ * character.
+ */
 const KEPT_CHARACTERS = 200_000;
 
 /** Each text's units by how numbers are read in it, the one used last at the end. */

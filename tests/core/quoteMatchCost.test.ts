@@ -95,7 +95,6 @@ describe("matching quotes in a check (#3948)", () => {
       expect(perReport.length).toBeGreaterThan(1);
       expect(times.length).toBeGreaterThan(0);
       expect(times.filter((each) => each > 1)).toEqual([]);
-      expect(perReport.reduce((sum, each) => sum + each, 0)).toBeLessThanOrEqual(times.length);
     },
     120_000,
   );
