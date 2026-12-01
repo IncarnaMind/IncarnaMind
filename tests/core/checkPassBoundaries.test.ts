@@ -7,6 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
+import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import {
@@ -170,7 +171,7 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
     }
   }, 180_000);
 
-  // protects=a report of a plain page that comes in after a check of every sentence again was begun over the same sentences never ends that pass: the pass's task is its own, the late report lands, and only the pass's own report says it is done; fails_when=the two pages share a task, the late plain report's result gives counts, or the pass's own report is then not counted
+  // protects=a report of a plain page that comes in after a check of every sentence again was begun over the same sentences counts in the plain check, never toward that pass: the pass's task is its own, the plain check, carried on, ends on its own verdict, and the pass's report still lands and is told to go on with again: true; fails_when=the two pages share a task, the late report's counts hold the pass's verdict, or the pass's report doesn't land
   it("never ends a check of every sentence again on a late report of a plain page", async () => {
     const only = longSentence(1);
     const { core, agent, mindId, states } = await library([only]);
@@ -188,9 +189,11 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
         results: all(again, "own view"),
       });
       expect(again.task).not.toBe(plain.task);
-      expect(late.marked).toBe(1);
-      expect(late.counts).toBeUndefined();
-      expect(own.counts).toMatchObject({ needLook: 0, ownViews: 1 });
+      // Before the pass landed anything, a report of the plain check carries that check on (#3948).
+      expect(late.counts).toMatchObject({ needLook: 1, ownViews: 0 });
+      expect(own.marked).toBe(1);
+      expect(own.counts).toBeUndefined();
+      expect(own.next).toBe(translate("en", "agents.check.againUntracked"));
       expect((await states()).get(only)).toBe("own-view");
     } finally {
       await agent.close();
