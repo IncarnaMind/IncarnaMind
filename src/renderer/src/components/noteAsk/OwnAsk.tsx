@@ -359,9 +359,8 @@ interface Drawn {
 }
 
 /**
- * A command's first two lines with anything to see, as drawn, one part where nothing is between
- * them; all of it where no line has anything (#3988). Blank lines before or between them have
- * nothing to read.
+ * A command's first two lines with anything to see, as drawn; none where no line has anything
+ * (#3988). Blank lines before or between them have nothing to read.
  */
 function linesToSee(text: HTMLElement): Drawn[] {
   const at = text.getBoundingClientRect();
@@ -381,13 +380,7 @@ function linesToSee(text: HTMLElement): Drawn[] {
       if (lines.length > 2) break;
     }
   }
-  const [first, second] = lines;
-  if (!first) return [{ top: 0, bottom: at.height }];
-  if (!second) return [first];
-  // Lines next to each other are drawn apart by little more than their leading.
-  return second.top - first.bottom > (first.bottom - first.top) / 2
-    ? [first, second]
-    : [{ top: first.top, bottom: second.bottom }];
+  return lines.slice(0, 2);
 }
 
 /**
@@ -409,11 +402,13 @@ function viewOf(element: HTMLElement): Drawn | null {
 
 /** What a card would do, where it is drawn in the window now, and the view it is drawn in. */
 interface Look {
-  /** Each part to read, in the window; read whole, or as much of it as `view` holds. */
+  /** Each part to read, in the window; read only where drawn whole. */
   parts: Drawn[];
   view: Drawn;
   /** Every part must have been read, not one of them. */
   every: boolean;
+  /** The parts are lines next to each other: read together where `view` holds them all. */
+  together: boolean;
   /** How the parts are laid out: read again once that changes, as a narrower box wraps them. */
   layout: string;
 }
@@ -433,14 +428,21 @@ function useDrawnOnce(
   const [drawn, setDrawn] = useState({ question: "", done: false });
   const looks = useRef(look);
   looks.current = look;
-  const was = useRef({ question: "", layout: "", read: [] as boolean[], where: "", frame: 0 });
+  const was = useRef({
+    question: "",
+    layout: "",
+    read: [] as boolean[],
+    together: false,
+    where: "",
+    frame: 0,
+  });
   const sample = useRef(() => {});
   sample.current = () => {
     const now = was.current;
     now.frame = 0;
     const seen = looks.current();
     if (now.question !== question || (seen && seen.layout !== now.layout)) {
-      Object.assign(now, { question, layout: seen?.layout ?? "", read: [] });
+      Object.assign(now, { question, layout: seen?.layout ?? "", read: [], together: false });
     }
     const where = seen
       ? [seen.view, ...seen.parts]
@@ -454,14 +456,19 @@ function useDrawnOnce(
       return;
     }
     if (!seen) return;
-    const { view, parts, every } = seen;
-    parts.forEach((part, at) => {
-      const shown = Math.min(part.bottom, view.bottom) - Math.max(part.top, view.top);
-      now.read[at] ||=
-        shown > 0 && shown >= Math.min(part.bottom - part.top, view.bottom - view.top) - 1;
+    const { view, parts, every, together } = seen;
+    const whole = parts.map(
+      (part) =>
+        Math.min(part.bottom, view.bottom) - Math.max(part.top, view.top) >=
+        part.bottom - part.top - 1,
+    );
+    whole.forEach((drawn, at) => {
+      now.read[at] ||= drawn;
     });
+    const span = (parts.at(-1)?.bottom ?? 0) - (parts[0]?.top ?? 0);
+    now.together ||= !together || whole.every(Boolean) || span > view.bottom - view.top + 1;
     const read = (_: Drawn, at: number) => now.read[at] === true;
-    if (parts.length > 0 && (every ? parts.every(read) : parts.some(read))) {
+    if (every ? now.together && parts.every(read) : parts.some(read)) {
       setDrawn((before) =>
         before.question === question && before.done ? before : { question, done: true },
       );
@@ -511,13 +518,20 @@ function lookAt(
   if (!view) return null;
   if (box && text) {
     const at = text.getBoundingClientRect();
+    const [first, second] = linesToSee(text).map(({ top, bottom }) => ({
+      top: top + at.top,
+      bottom: bottom + at.top,
+    }));
+    const parts = [first, second].flatMap((part) => (part ? [part] : []));
     return {
-      parts: linesToSee(text).map(({ top, bottom }) => ({
-        top: top + at.top,
-        bottom: bottom + at.top,
-      })),
+      parts,
       view,
       every: true,
+      // Lines next to each other are drawn apart by little more than their leading.
+      together:
+        first !== undefined &&
+        second !== undefined &&
+        second.top - first.bottom <= (first.bottom - first.top) / 2,
       layout: `${Math.round(at.width)} ${Math.round(at.height)}`,
     };
   }
@@ -534,6 +548,7 @@ function lookAt(
     }),
     view,
     every: false,
+    together: false,
     layout: "",
   };
 }
