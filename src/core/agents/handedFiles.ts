@@ -22,7 +22,7 @@ import { NOT_IN_A_FOLDER_ID } from "../api";
 import { isInside } from "../documents/files";
 import type { AdmittedPairing } from "./access";
 import type { CallHears } from "./askedChecks";
-import { AgentRefusedError, MAX_PATH_CHARS, StoppedCall, text } from "./refusals";
+import { AgentRefusedError, MAX_PATH_CHARS, text } from "./refusals";
 import {
   DEFAULT_RESULT_BOUND,
   fitWhile,
@@ -99,6 +99,8 @@ export interface FoundClaim extends HandedClaim {
 export interface HandedCheck {
   status: "checked" | "running" | "not-checked";
   why: string | null;
+  /** User-facing reason for the conversation card; null when nothing should show on the card. */
+  cardWhy?: string | null;
   supported: number;
   needLook: number;
   claims: FoundClaim[];
@@ -110,7 +112,7 @@ export interface HandedCheck {
 }
 
 /** What the agent reads of a hand-over: its claims, each said only from Documents it reaches. */
-export interface AgentHandedFile extends Omit<HandedCheck, "claims"> {
+export interface AgentHandedFile extends Omit<HandedCheck, "claims" | "cardWhy"> {
   claims: HandedClaim[];
   fileId: string;
   title: string;
@@ -160,6 +162,8 @@ export interface HandOverDone {
   mindId: string | null;
   /** Why no Note was made of it: the file can't be read as its kind, in plain words. */
   unread: string | null;
+  /** User-facing reason for the conversation card when different from what the AI reads (#3653). */
+  cardUnread?: string | null;
   /** Takes back what this hand-over made, for a refusal after it (#3751); nothing new, nothing to do. */
   undo(): Promise<void>;
   /** Ends any unsettled Not cited mark once the call is accepted (#3860). */
@@ -360,6 +364,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
             ? {
                 status: "not-checked",
                 why: done.unread,
+                cardWhy: done.cardUnread !== undefined ? done.cardUnread : done.unread,
                 supported: 0,
                 needLook: 0,
                 claims: [],
@@ -449,7 +454,8 @@ export function createHandedFileTool(context: HandedFileToolContext) {
           }
         }
         const { also, saved } = await planned.kept();
-        context.notStopped(hears);
+        // Once a file is written where the User asked, Stop cannot undo the hand-over (#3653).
+        if (!saved) context.notStopped(hears);
         done.settle();
         const handedInfo: AgentHandedFileInfo = {
           fileId: done.file.id,
@@ -459,7 +465,8 @@ export function createHandedFileTool(context: HandedFileToolContext) {
           title: done.file.title,
           version: done.version,
           status: check.status,
-          why: check.why,
+          why:
+            check.cardWhy !== undefined ? check.cardWhy : done.mindId === null ? check.why : null,
         };
         return {
           ...(saved && { saved }),
@@ -475,7 +482,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
           ],
         };
       } catch (error) {
-        if (error instanceof AgentRefusedError || error instanceof StoppedCall) await done.undo();
+        if (error instanceof AgentRefusedError) await done.undo();
         throw error;
       }
     };

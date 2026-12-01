@@ -16,6 +16,7 @@ import type { UnaskedCheck, UnaskedOptions } from "../answers/checks/verify";
 import type { Document, HandedFile, VerifyDocumentResult } from "../api";
 import { hashBytes, hashFile, isGone } from "../documents/files";
 import { type WrittenFile, writeWholeFile } from "../documents/writeWhole";
+import type { Language } from "../language";
 import type { AgentFiles, StoredHandedFile, StoredHandedVersion } from "./index";
 
 /** The data folder's folder of handed-over files. */
@@ -134,6 +135,7 @@ export interface HandOverDeps {
   /** The check's Note as whoever reaches `reach` reads it. */
   marks(mindId: string, reach: ReadonlySet<string>): HandedMarks;
   say(key: MessageKey, params?: MessageParams): string;
+  language?: () => Language;
   sleep(ms: number): Promise<void>;
   /** Whether what is written is checked as it lands (Settings › AI); off, a version waits for the User's Check. */
   checksWritten(): boolean;
@@ -161,6 +163,7 @@ interface CheckRun {
   options: UnaskedOptions;
   /** The results that no longer stood, which it was started to make again. */
   remakes: string;
+  stop: AbortController;
 }
 
 /** How a check ended that another can't change: its results made, or the User stopped it. */
@@ -326,6 +329,8 @@ export function createHandOver(deps: HandOverDeps) {
   const { store } = deps;
   /** Each check started, by its Note, while this run of IncarnaMind lasts. */
   const runs = new Map<string, CheckRun>();
+  /** User-facing unread reason for a version whose card copy differs from what the AI reads (#3653). */
+  const cardUnreads = new Map<string, string>();
   // The turn starts with the start, called now: it reads the tables before the core can close, and
   // every hand-over and hand edit waits for it.
   let queue: Promise<unknown> = start().catch((error: unknown) =>
@@ -394,29 +399,35 @@ export function createHandOver(deps: HandOverDeps) {
 
   async function checkRun(mindId: string, options: UnaskedOptions): Promise<UnaskedCheck> {
     for (let tried = 0; ; tried++) {
+      if (options.signal?.aborted) return { kind: "cancelled" };
       const outcome = await deps.checkUnasked(mindId, options);
       if (outcome.kind !== "busy" || tried >= BUSY_TRIES) return outcome;
+      if (options.signal?.aborted) return { kind: "cancelled" };
       await deps.sleep(BUSY_WAIT_MS);
     }
   }
 
   function startCheck(mindId: string, options: UnaskedOptions, remakes = ""): void {
+    const stop = new AbortController();
     const run: CheckRun = {
       options,
       remakes,
-      done: checkRun(mindId, options).catch((error: unknown): UnaskedCheck => {
-        deps.log.warn("handedFile.check.failed", {
-          message: error instanceof Error ? error.message : String(error),
-        });
-        const failed: UnaskedCheck = {
-          kind: "failed",
-          error: {
-            kind: "provider",
+      stop,
+      done: checkRun(mindId, { ...options, signal: stop.signal }).catch(
+        (error: unknown): UnaskedCheck => {
+          deps.log.warn("handedFile.check.failed", {
             message: error instanceof Error ? error.message : String(error),
-          },
-        };
-        return failed;
-      }),
+          });
+          const failed: UnaskedCheck = {
+            kind: "failed",
+            error: {
+              kind: "provider",
+              message: error instanceof Error ? error.message : String(error),
+            },
+          };
+          return failed;
+        },
+      ),
       outcome: null,
     };
     run.done.then((outcome) => {
@@ -452,6 +463,17 @@ export function createHandOver(deps: HandOverDeps) {
     }
   };
 
+  const cardUnreadWords = (result: Exclude<VerifyDocumentResult, { ok: true }>): string => {
+    if (result.reason === "too-many") {
+      const most = new Intl.NumberFormat(deps.language?.() ?? "en").format(result.most);
+      return deps.say(
+        result.kind === "items" ? "noteColumn.saved.tooManyItems" : "noteColumn.saved.tooMany",
+        { most },
+      );
+    }
+    return unreadWords(result);
+  };
+
   const doneOf = (
     file: StoredHandedFile,
     version: StoredHandedVersion,
@@ -462,6 +484,7 @@ export function createHandOver(deps: HandOverDeps) {
     version: version.number,
     mindId: version.mindId,
     unread: version.unread,
+    cardUnread: cardUnreads.get(version.id) ?? version.unread,
     undo,
     settle,
   });
@@ -587,6 +610,8 @@ export function createHandOver(deps: HandOverDeps) {
       return;
     }
     const title = store.get(file.id)?.title ?? file.title;
+    if (checked) runs.get(checked.mindId)?.stop.abort();
+    if (version) cardUnreads.delete(version.id);
     try {
       store.takeBack(file.id, {
         versionId: version?.id ?? null,
@@ -666,6 +691,7 @@ export function createHandOver(deps: HandOverDeps) {
     if (checked) {
       // One the User changed since is theirs, a Note no version is the check of.
       if (noteAsLeft(checked)) {
+        runs.get(checked.mindId)?.stop.abort();
         runs.delete(checked.mindId);
         await step("check note", () =>
           deps.discard({ documentIds: [], mindIds: [checked.mindId], copies: [] }),
@@ -870,7 +896,11 @@ export function createHandOver(deps: HandOverDeps) {
     const documentId = done.file.documentId;
     return {
       ...done,
-      undo: () => inTurn(() => takeBack(file, made)),
+      undo: () => {
+        // Abort the check synchronously before queuing disk work so no further model call starts.
+        if (made.checked && !builtOn(file, made)) runs.get(made.checked.mindId)?.stop.abort();
+        return inTurn(() => takeBack(file, made));
+      },
       settle: () => {
         if (documentId !== null) store.settleNotCited(documentId);
       },
@@ -1118,6 +1148,8 @@ export function createHandOver(deps: HandOverDeps) {
     stillThere(file);
     if (!made.ok) {
       const words = unreadWords(made);
+      const cardWords = cardUnreadWords(made);
+      if (cardWords !== words) cardUnreads.set(version.id, cardWords);
       store.setUnread(version.id, words);
       return doneOf(file, { ...version, unread: words });
     }
@@ -1282,6 +1314,30 @@ export function createHandOver(deps: HandOverDeps) {
     }
   };
 
+  const cardNotChecked = (outcome: UnaskedCheck): string | null => {
+    switch (outcome.kind) {
+      case "checked":
+      case "nothing":
+        return null;
+      case "not-asked":
+        return outcome.reason === "consent-needed" ||
+          outcome.reason === "local-mode" ||
+          outcome.reason === "no-documents"
+          ? deps.say(`noteColumn.saved.notChecked.${outcome.reason}`)
+          : null;
+      case "no-documents":
+        return deps.say("noteColumn.saved.notChecked.no-documents");
+      case "local-mode":
+        return deps.say("noteColumn.saved.notChecked.local-mode");
+      case "failed":
+        return deps.say("noteColumn.saved.notChecked.failed", { message: outcome.error.message });
+      case "cancelled":
+        return deps.say("noteColumn.saved.notChecked.cancelled");
+      default:
+        return null;
+    }
+  };
+
   return {
     handOver: (input: HandOverInput): Promise<HandOverDone> => inTurn(() => handOverNow(input)),
 
@@ -1349,13 +1405,22 @@ export function createHandOver(deps: HandOverDeps) {
       const marks = deps.marks(mindId, reach);
       const formulas = marks.formulas;
       if ((run && run.outcome === null) || marks.checking > 0) {
-        return { status: "running", why: null, supported: 0, needLook: 0, claims: [], formulas };
+        return {
+          status: "running",
+          why: null,
+          cardWhy: null,
+          supported: 0,
+          needLook: 0,
+          claims: [],
+          formulas,
+        };
       }
       if (!run && !asItLands && found?.version.checkedAt == null && marks.judged === 0) {
         const waits = deps.say("agents.handOver.notChecked.waits");
         return {
           status: "not-checked",
           why: waits,
+          cardWhy: null,
           supported: 0,
           needLook: 0,
           claims: [],
@@ -1366,11 +1431,22 @@ export function createHandOver(deps: HandOverDeps) {
       const stop = run?.outcome?.kind === "checked" ? run.outcome.stop : null;
       // A result shows only once a check of this version said it stands.
       if (why !== null) {
-        return { status: "not-checked", why, supported: 0, needLook: 0, claims: [], formulas };
+        const cardWhy = run?.outcome ? cardNotChecked(run.outcome) : null;
+        return {
+          status: "not-checked",
+          why,
+          cardWhy,
+          supported: 0,
+          needLook: 0,
+          claims: [],
+          formulas,
+        };
       }
+      const stopped = stop ? deps.say(`agents.check.stopped.${stop.reason}`) : null;
       return {
         status: "checked",
-        why: stop ? deps.say(`agents.check.stopped.${stop.reason}`) : null,
+        why: stopped,
+        cardWhy: stopped,
         supported: marks.supported,
         needLook: marks.needLook.length,
         claims: marks.needLook,

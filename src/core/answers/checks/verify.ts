@@ -137,6 +137,8 @@ export interface UnaskedOptions {
   keep?: boolean;
   /** The only Documents that may be its evidence: what the agent that started it reaches. */
   reach?: ReadonlySet<string> | null;
+  /** Aborted when the hand-over is taken back so no further model calls run (#3653). */
+  signal?: AbortSignal;
 }
 
 const NO_OPTIONS: UnaskedOptions = {};
@@ -429,6 +431,7 @@ export function createVerify(options: VerifyOptions) {
       },
     );
     if (found.kind !== "found") return found;
+    if (signal.aborted) return { kind: "cancelled" };
     const sorted = (sentence: (typeof sentences)[number], index: number) => {
       const plans = found.parts.get(index);
       return plans === undefined || sentence.said !== sentence.text
@@ -493,7 +496,7 @@ export function createVerify(options: VerifyOptions) {
       deckSlides(verification, sentences),
     )
       .then((brief) => {
-        if (!brief) return;
+        if (!brief || signal.aborted) return;
         content.edit(mindId, (blocks) => {
           const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
           if (settings) writeBrief(settings, brief);
@@ -1227,21 +1230,26 @@ export function createVerify(options: VerifyOptions) {
       mindId: string,
       unasked: UnaskedOptions = NO_OPTIONS,
     ): Promise<UnaskedCheck> {
+      if (unasked.signal?.aborted) return { kind: "cancelled" };
       options.requireMind(mindId);
       const ready = await options.prepareUnasked(options.defaultModel());
       if (typeof ready === "string") return { kind: "not-asked", reason: ready };
+      if (unasked.signal?.aborted) return { kind: "cancelled" };
       const prepared: PrepareModel = async () => ({ ok: true, prepared: ready });
       // Carried only now that the check runs, which says whether each result still stands.
       const carried = unasked.carryFrom ? carryChecks(unasked.carryFrom, mindId) : 0;
+      const stopOf = (signal: AbortSignal) =>
+        unasked.signal ? AbortSignal.any([signal, unasked.signal]) : signal;
       const found = await oneAtATime(randomUUID(), mindId, (signal) =>
-        findClaims(mindId, null, signal, prepared),
+        findClaims(mindId, null, stopOf(signal), prepared),
       );
       if (found.kind !== "found") return found;
+      if (unasked.signal?.aborted) return { kind: "cancelled" };
       const requestId = randomUUID();
       return oneAtATime(requestId, mindId, (signal) =>
         verifyClaims(
           { requestId, mindId, allDocuments: false, model: null },
-          signal,
+          stopOf(signal),
           prepared,
           carried > 0 || unasked.keep === true,
           unasked.reach ?? null,

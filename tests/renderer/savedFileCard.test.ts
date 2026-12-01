@@ -33,7 +33,12 @@ async function mounted(open: () => Promise<void>, show: () => Promise<void>) {
     incarnamind: bridge,
     incarnamindFiles: { openSavedFile: open, showSavedFile: show },
   });
-  for (const [key, value] of Object.entries({ document, window, IS_REACT_ACT_ENVIRONMENT: true })) {
+  for (const [key, value] of Object.entries({
+    document,
+    window,
+    navigator: { platform: "MacIntel" },
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
     vi.stubGlobal(key, value);
   }
   const path = "../../src/renderer/src/components/noteAsk/SavedFileCard.tsx";
@@ -60,7 +65,7 @@ async function mounted(open: () => Promise<void>, show: () => Promise<void>) {
       settings: { language, user: {}, device: { gettingStarted: {} }, meetingAudio: "mic" },
     } as never);
   };
-  useAppStore.setState({ openDocument, openMind, documents: [] });
+  useAppStore.setState({ openDocument, openMind, documents: [], minds: [] });
   setLanguage("en");
   const container = document.createElement("div", {});
   document.body.append(container);
@@ -130,12 +135,16 @@ describe("the card of a Word file the User's AI saved", () => {
     await card.unmount();
   });
 
-  // protects=a handed-over file with a check Note renders its real kind icon and label, offers Open (Library Document) and Check (check Note), and never leaks AI-instruction why text (#3653); fails_when=kind is hardcoded to docx, Check button is missing, or AI instructions show on the card
-  test("handed-over file with mindId renders real kind, Open and Check actions, and hides AI why", async () => {
+  // protects=a handed-over file with a check Note renders its real kind icon and label, primary Check button with tick, outlined Open button, and accessible names carrying the file's title in EN and zh-CN (#3653); fails_when=kind is hardcoded to docx, Check lacks primary styling/tick, or buttons omit the file name from their accessible names
+  test("handed-over file with mindId renders real kind, primary Check and Open with accessible names, and shows User why when present", async () => {
     const card = await mounted(
       () => Promise.resolve(),
       () => Promise.resolve(),
     );
+    card.useAppStore.setState({
+      documents: [{ id: "doc-deck", name: "Board review" }] as never,
+      minds: [{ id: "mind-check", title: "Board review" }] as never,
+    });
     await act(async () =>
       card.root.render(
         createElement(card.SavedFileCard, {
@@ -147,7 +156,7 @@ describe("the card of a Word file the User's AI saved", () => {
             title: "Board review",
             version: 1,
             status: "not-checked",
-            why: "Not checked yet: call check_mind_yourself with its mindId.",
+            why: null,
           },
         }),
       ),
@@ -156,14 +165,36 @@ describe("the card of a Word file the User's AI saved", () => {
     expect(
       card.container.querySelector('[data-testid="note-column-saved-kind"]')?.textContent,
     ).toBe("PowerPoint");
-    expect(
-      card.container.querySelector('[data-testid="note-column-saved-open"]')?.textContent,
-    ).toBe("Open");
-    expect(
-      card.container.querySelector('[data-testid="note-column-saved-check"]')?.textContent,
-    ).toBe("Check");
+    const openBtn = card.container.querySelector('[data-testid="note-column-saved-open"]');
+    const checkBtn = card.container.querySelector('[data-testid="note-column-saved-check"]');
+    expect(openBtn?.textContent).toBe("Open");
+    expect(openBtn?.getAttribute("aria-label")).toBe("Open “Board review”");
+    expect(checkBtn?.textContent).toBe("Check");
+    expect(checkBtn?.getAttribute("aria-label")).toBe("Check “Board review”");
+    expect(checkBtn?.className).toContain("note-column-saved-check");
+    expect(checkBtn?.querySelector("svg")).not.toBeNull();
     expect(card.container.querySelector('[data-testid="note-column-saved-show"]')).toBeNull();
     expect(card.why()).toBeNull();
+
+    // User-facing why shows even when mindId is non-null (e.g. local-mode, no-documents, failed).
+    const localWhy = "Not checked: “Keep everything on this computer” is on.";
+    await act(async () =>
+      card.root.render(
+        createElement(card.SavedFileCard, {
+          handed: {
+            fileId: "file-deck",
+            documentId: "doc-deck",
+            mindId: "mind-check",
+            kind: "pptx",
+            title: "Board review",
+            version: 1,
+            status: "not-checked",
+            why: localWhy,
+          },
+        }),
+      ),
+    );
+    expect(card.why()).toBe(localWhy);
 
     await card.open();
     expect(card.openDocument).toHaveBeenCalledWith({ documentId: "doc-deck" });
@@ -175,13 +206,23 @@ describe("the card of a Word file the User's AI saved", () => {
       card.container.querySelector('[data-testid="note-column-saved-open"]')?.textContent,
     ).toBe("打开");
     expect(
+      card.container
+        .querySelector('[data-testid="note-column-saved-open"]')
+        ?.getAttribute("aria-label"),
+    ).toBe("打开“Board review”");
+    expect(
       card.container.querySelector('[data-testid="note-column-saved-check"]')?.textContent,
     ).toBe("核对");
+    expect(
+      card.container
+        .querySelector('[data-testid="note-column-saved-check"]')
+        ?.getAttribute("aria-label"),
+    ).toBe("核对“Board review”");
     await card.unmount();
   });
 
-  // protects=a save_as_word card strips its .docx extension so Word, PowerPoint and Excel cards share one title form (#3653); fails_when=.docx still shows on the card title
-  test("strips .docx extension on save_as_word card title", async () => {
+  // protects=a save_as_word card strips its .docx extension and renders Show in Finder as an icon button with tooltip and accessible name in EN and zh-CN (#3653); fails_when=.docx still shows on the card title or Show in Finder renders visible text or lacks tooltip/aria-label
+  test("strips .docx extension and renders Show in Finder as an icon button with tooltip and accessible name", async () => {
     const card = await mounted(
       () => Promise.resolve(),
       () => Promise.resolve(),
@@ -189,6 +230,17 @@ describe("the card of a Word file the User's AI saved", () => {
     expect(card.container.querySelector(".note-column-made-title")?.textContent).toBe(
       "Harbour brief",
     );
+    const openBtn = card.container.querySelector('[data-testid="note-column-saved-open"]');
+    const showBtn = card.container.querySelector('[data-testid="note-column-saved-show"]');
+    expect(openBtn?.getAttribute("aria-label")).toBe("Open “Harbour brief”");
+    expect(showBtn?.textContent).toBe("");
+    expect(showBtn?.querySelector("svg")).not.toBeNull();
+    expect(showBtn?.getAttribute("title")).toBe("Show in Finder");
+    expect(showBtn?.getAttribute("aria-label")).toBe("Show “Harbour brief” in Finder");
+
+    await act(async () => card.setLanguage("zh-CN"));
+    expect(showBtn?.getAttribute("title")).toBe("在访达中显示");
+    expect(showBtn?.getAttribute("aria-label")).toBe("在访达中显示“Harbour brief”");
     await card.unmount();
   });
 
@@ -198,6 +250,9 @@ describe("the card of a Word file the User's AI saved", () => {
       () => Promise.resolve(),
       () => Promise.resolve(),
     );
+    card.useAppStore.setState({
+      documents: [{ id: "doc-wb", name: "Large model" }] as never,
+    });
     const why = "Not checked: more than 1,000 typed numbers.";
     await act(async () =>
       card.root.render(
@@ -224,6 +279,53 @@ describe("the card of a Word file the User's AI saved", () => {
     expect(card.why()).toBe(why);
     await card.open();
     expect(card.openDocument).toHaveBeenCalledWith({ documentId: "doc-wb" });
+    await card.unmount();
+  });
+
+  // protects=a handed-over Document moved to Recently deleted or deleted permanently hides Open and shows one deleted line in EN and zh-CN (#3653); fails_when=Open stays active for a deleted Document or the deleted line is missing
+  test("hides Open and shows deleted line when a handed-over Document is removed from Library", async () => {
+    const card = await mounted(
+      () => Promise.resolve(),
+      () => Promise.resolve(),
+    );
+    card.useAppStore.setState({
+      documents: [{ id: "doc-deck", name: "Board review" }] as never,
+      minds: [{ id: "mind-check", title: "Board review" }] as never,
+    });
+    await act(async () =>
+      card.root.render(
+        createElement(card.SavedFileCard, {
+          handed: {
+            fileId: "file-deck",
+            documentId: "doc-deck",
+            mindId: "mind-check",
+            kind: "pptx",
+            title: "Board review",
+            version: 1,
+            status: "checked",
+            why: null,
+          },
+        }),
+      ),
+    );
+    expect(card.container.querySelector('[data-testid="note-column-saved-open"]')).not.toBeNull();
+    expect(card.why()).toBeNull();
+
+    // Document deleted (Recently deleted or permanent delete): Open disappears, deleted line shows.
+    await act(async () => {
+      card.useAppStore.setState({ documents: [] });
+    });
+    expect(card.container.querySelector('[data-testid="note-column-saved-open"]')).toBeNull();
+    expect(card.why()).toBe("Deleted from your Library.");
+
+    // Check Note deleted too: Check button disappears as well.
+    await act(async () => {
+      card.useAppStore.setState({ minds: [] });
+    });
+    expect(card.container.querySelector('[data-testid="note-column-saved-check"]')).toBeNull();
+
+    await act(async () => card.setLanguage("zh-CN"));
+    expect(card.why()).toBe("已从资料库删除。");
     await card.unmount();
   });
 });

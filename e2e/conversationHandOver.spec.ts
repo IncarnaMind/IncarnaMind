@@ -97,7 +97,7 @@ const WORDS = {
     wbTitle: "财务模型",
     open: "打开",
     check: "核对",
-    whyExact: "未核对：手动输入的数字超过 1000 个。",
+    whyExact: "未核对：手动输入的数字超过 1,000 个。",
   },
 } as const;
 
@@ -200,7 +200,6 @@ for (const language of ["en", "zh-CN"] as const) {
         )
         .toBe("landed");
 
-      // Open conversation in the left column so all 3 cards sit right beside each other cleanly.
       await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
       await fromConversationMenu(window, group, "conversation-move-left");
 
@@ -211,8 +210,10 @@ for (const language of ["en", "zh-CN"] as const) {
 
       const wordCard = cards.nth(0);
       await expect(wordCard.locator(".note-column-made-title")).toHaveText(words.title);
+      await expect(wordCard.locator(".note-column-made-title")).not.toContainText(".docx");
       await expect(wordCard.getByTestId("note-column-saved-kind")).toHaveText("Word");
       await expect(wordCard.getByTestId("note-column-saved-show")).toBeVisible();
+      await expect(wordCard.getByTestId("note-column-saved-show")).toHaveText("");
 
       const deckCard = cards.nth(1);
       await expect(deckCard).toContainText(words.deckTitle);
@@ -227,6 +228,19 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(wbCard.getByTestId("note-column-saved-open")).toHaveText(words.open);
       await expect(wbCard.getByTestId("note-column-saved-check")).toHaveCount(0);
       await expect(wbCard.getByTestId("note-column-saved-why")).toHaveText(words.whyExact);
+
+      // Every card keeps its actions on the title's row in the 360px column.
+      for (const index of [0, 1, 2]) {
+        const card = cards.nth(index);
+        const titleBox = await card.locator(".note-column-made-title").boundingBox();
+        const actionsBox = await card.locator(".note-column-saved-actions").boundingBox();
+        expect(titleBox).not.toBeNull();
+        expect(actionsBox).not.toBeNull();
+        if (titleBox && actionsBox) {
+          expect(actionsBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width - 1);
+          expect(Math.abs(actionsBox.y - titleBox.y)).toBeLessThan(16);
+        }
+      }
 
       // Capture stills at both sizes and both themes when INCARNAMIND_STILLS_DIR is set.
       if (STILLS_DIR) {
@@ -276,3 +290,123 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+test("short, 60-character, and Chinese file names keep one single-row card shape in the 360px column", async () => {
+  test.setTimeout(180_000);
+  const shortName = "Q3";
+  const longName = "Quarterly Harbour Traffic and North Quay Maintenance Plan 26";
+  expect(longName).toHaveLength(60);
+  const chineseName = "港口三季度简报";
+
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+
+    const survey = join(sources, "Harbour survey.md");
+    await writeFile(survey, "# Harbour survey\n\nThe north quay holds 42 boats.\n");
+    const folderId = await window.evaluate(async (file) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await bridge.createLibraryGroup({ name: "Harbour", description: "" });
+      await bridge.addDocuments([file], { groupId: folder.id });
+      await bridge.setAgentsEnabled(true);
+      await bridge.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      return folder.id;
+    }, survey);
+    await expectReadyDocuments(window, 1);
+
+    const mindId = await writeNote(
+      window,
+      "Harbour brief",
+      [{ text: "The north quay holds 42 boats." }],
+      { folderId },
+    );
+    const folderRow = sidebarFolder(window, "Harbour").getByTestId("folder-row");
+    if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
+      await pointAndClick(window, folderRow);
+    }
+    await pointAndClick(
+      window,
+      window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
+    );
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
+
+    const shortDeck = join(sources, `${shortName}.pptx`);
+    const longDeck = join(sources, `${longName}.pptx`);
+    const zhDeck = join(sources, `${chineseName}.pptx`);
+    await writeFile(shortDeck, plainDeck([{ title: shortName }, { lines: ["42 boats."] }]));
+    await writeFile(longDeck, plainDeck([{ title: longName }, { lines: ["42 boats."] }]));
+    await writeFile(zhDeck, plainDeck([{ title: chineseName }, { lines: ["42 艘渔船。"] }]));
+
+    await writeFile(join(bin, "mode"), "hand-over-cards");
+    await writeFile(join(bin, "mode.reply"), "Added all three decks alongside the Word brief.");
+    await writeFile(
+      join(bin, "mode.handover.json"),
+      JSON.stringify({
+        word: true,
+        files: [
+          { name: `${shortName}.pptx`, source: shortDeck },
+          { name: `${longName}.pptx`, source: longDeck },
+          { name: `${chineseName}.pptx`, source: zhDeck },
+        ],
+      }),
+    );
+
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type("Hand over the three decks and save Word");
+    await window.keyboard.press("Enter");
+    await expect
+      .poll(
+        () =>
+          window.evaluate(async (id) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.noteTurnsForMind(id)).at(-1)?.outcome ?? null;
+          }, mindId),
+        { timeout: 45_000 },
+      )
+      .toBe("landed");
+
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    await fromConversationMenu(window, group, "conversation-move-left");
+
+    const column = window.getByTestId("note-column");
+    const cards = column.getByTestId("note-column-saved");
+    await expect(cards).toHaveCount(4);
+
+    for (const index of [0, 1, 2, 3]) {
+      const card = cards.nth(index);
+      const titleBox = await card.locator(".note-column-made-title").boundingBox();
+      const actionsBox = await card.locator(".note-column-saved-actions").boundingBox();
+      expect(titleBox).not.toBeNull();
+      expect(actionsBox).not.toBeNull();
+      if (titleBox && actionsBox) {
+        expect(actionsBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width - 1);
+        expect(Math.abs(actionsBox.y - titleBox.y)).toBeLessThan(16);
+      }
+    }
+
+    if (STILLS_DIR) {
+      for (const theme of ["light", "dark"] as const) {
+        await window.evaluate(async (appearance) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.updateSettings({ device: { appearance } });
+        }, theme);
+        await expect(window.locator("html")).toHaveAttribute("data-theme", theme);
+        await captureStill(window, `360px-names-${theme}`);
+      }
+    }
+  } finally {
+    await app.close();
+  }
+});

@@ -163,9 +163,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
       await fromConversationMenu(window, group, "conversation-move-left");
 
-      // Its step names the file and its kind, with Export's own Open and Show in Finder.
+      // Its step names the file (without its .docx extension) and its kind, with Open and Show in Finder.
       const card = window.getByTestId("note-column-saved");
-      await expect(card).toContainText(words.title);
+      await expect(card.locator(".note-column-made-title")).toHaveText(words.title);
+      await expect(card.locator(".note-column-made-title")).not.toContainText(".docx");
       await expect(card.getByTestId("note-column-saved-kind")).toHaveText("Word");
       await shot(window, `saved-word-file-card-${language}`);
       await pointAndClick(window, card.getByTestId("note-column-saved-open"));
@@ -197,8 +198,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, column.getByTestId("note-ask-stop"));
       await expect(column.getByTestId("note-column-interrupted")).toBeVisible();
 
-      // The file was saved before the stop: its card stays, and still opens it.
-      await expect(card).toContainText(words.title);
+      // The file was saved before the stop: its card stays, without .docx in the title, and still opens it.
+      await expect(card.locator(".note-column-made-title")).toHaveText(words.title);
+      await expect(card.locator(".note-column-made-title")).not.toContainText(".docx");
       await expect(card.getByTestId("note-column-saved-kind")).toHaveText("Word");
       await shot(window, `saved-word-file-stopped-${language}`);
       await pointAndClick(window, card.getByTestId("note-column-saved-open"));

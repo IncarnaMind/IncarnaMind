@@ -6921,6 +6921,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return { ...marks, needLook: needLook.map(({ checkId: _, ...claim }) => claim) };
     },
     say: (key, params) => translate(settings.get().language, key, params),
+    language: () => settings.get().language,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     checksWritten: () => settings.get().user.checkAssistantWrites,
     log: adapters.log ?? silentLogger,

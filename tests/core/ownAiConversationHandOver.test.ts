@@ -23,7 +23,7 @@ import type { NoteRequestStart, NoteStep, NoteTurnEvent } from "../../src/core/a
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkGenerate, checkingModel, checkReply, isCheckRun, type Plan } from "../helpers/checks";
-import { createTempDataFolder } from "../helpers/core";
+import { createTempDataFolder, saveProviderUnasked } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { scriptedModel } from "../helpers/models";
@@ -49,6 +49,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const FERRY = "The ferry carried 212,000 passengers in 2025.";
 const FERRY_WRONG = "The ferry carried 999,000 passengers in 2025.";
+const FERRY_MORE = "The ferry ran 410 sailings in 2025.";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
@@ -146,15 +147,25 @@ function makeRunner(
 async function setup(
   act: (agent: Agent, request: RunRequest, folder: string) => Promise<RunEnd>,
   {
+    client = "claude-code",
     readOnly = false,
     checkAssistantWrites = false,
+    modelSetUp,
+    addSourceDocument = true,
+    blockDefaultOutput = false,
     beforeRead,
     checkGate,
+    onModelCall,
   }: {
+    client?: "claude-code" | "codex" | "opencode";
     readOnly?: boolean;
     checkAssistantWrites?: boolean;
+    modelSetUp?: boolean;
+    addSourceDocument?: boolean;
+    blockDefaultOutput?: boolean;
     beforeRead?: (path: string) => Promise<void>;
     checkGate?: () => Gate | null;
+    onModelCall?: () => void;
   } = {},
 ) {
   const folders = await realpath(await mkdtemp(join(tmpdir(), "own-ai-handover-")));
@@ -168,48 +179,67 @@ async function setup(
         },
       }
     : baseFiles;
+  const documents = await createSourceFolder();
+  if (blockDefaultOutput) {
+    await writeFile(join(documents, "IncarnaMind"), "blocks default output folder");
+  }
   const plans: Record<string, Plan> = {
     [FERRY]: { verdict: "supported", quote: FERRY },
     [FERRY_WRONG]: { verdict: "contradicted", quote: FERRY },
+    [FERRY_MORE]: { verdict: "supported", quote: FERRY },
   };
   const baseGenerate = checkGenerate(plans);
-  const model = checkGate
-    ? scriptedModel(
-        (call) => {
-          const reply = checkReply(call, plans);
-          if ("error" in reply || !isCheckRun(call)) return reply;
-          const held = checkGate();
-          return held
-            ? { ...reply, pause: { after: 0, until: held.shut, reached: () => held.reached() } }
-            : reply;
-        },
-        { generate: baseGenerate },
-      )
-    : checkingModel(plans, []);
+  const model =
+    checkGate || onModelCall
+      ? scriptedModel(
+          (call) => {
+            onModelCall?.();
+            const reply = checkReply(call, plans);
+            if ("error" in reply || !isCheckRun(call)) return reply;
+            const held = checkGate?.() ?? null;
+            return held
+              ? { ...reply, pause: { after: 0, until: held.shut, reached: () => held.reached() } }
+              : reply;
+          },
+          {
+            generate: (call) => {
+              onModelCall?.();
+              return baseGenerate(call);
+            },
+          },
+        )
+      : checkingModel(plans, []);
 
   const started = await startAgentsCore(
     model,
     {
       canvasFiles,
       ownAi: makeRunner(act, folders),
+      paths: { documents },
     },
-    { modelSetUp: checkAssistantWrites },
+    { modelSetUp: modelSetUp ?? checkAssistantWrites },
   );
   const { core, dataDir } = started;
   if (checkAssistantWrites) {
     await core.updateSettings({ user: { checkAssistantWrites: true } });
   }
-  const sources = await createSourceFolder();
-  const [report] = await addAndProcess(core, [
-    await writeSourceFile(sources, "Report.md", `# Report\n\n${FERRY}\n`),
-  ]);
-  if (!report) throw new Error("Report was not added.");
   const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
-  await core.assignDocumentGroup(report.id, harbour.id);
+  let reportId = "";
+  if (addSourceDocument) {
+    const sources = await createSourceFolder();
+    const [report] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Report.md", `# Report\n\n${FERRY}\n`),
+    ]);
+    if (!report) throw new Error("Report was not added.");
+    await core.assignDocumentGroup(report.id, harbour.id);
+    reportId = report.id;
+  }
   await core.setAgentsEnabled(true);
+  const agentName =
+    client === "codex" ? "Codex" : client === "opencode" ? "OpenCode" : "Claude Code";
   await core.connectAgent({
-    name: "Claude Code",
-    client: "claude-code",
+    name: agentName,
+    client,
     folderIds: [harbour.id],
     propose: !readOnly,
   });
@@ -227,7 +257,7 @@ async function setup(
     });
     return turns.filter((event) => event.state !== "working")[count - 1];
   };
-  return { core, dataDir, folders, mindId: mind.id, reportId: report.id, turns, ended };
+  return { core, dataDir, folders, mindId: mind.id, reportId, turns, ended, model };
 }
 
 beforeAll(async () => {
@@ -375,7 +405,7 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
       title: "Large model",
       mindId: null,
       status: "not-checked",
-      why: "Not checked: more than 1,000 typed numbers.",
+      why: "The workbook holds 1005 typed-in numbers, more than the 1000 one check reads: hand over a smaller one.",
     });
 
     expect(badResult).toMatchObject({
@@ -392,7 +422,7 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
       mindId: null,
       kind: "xlsx",
       status: "not-checked",
-      why: wbResult.why,
+      why: "Not checked: more than 1,000 typed numbers.",
     });
     expect(steps[0]?.handed?.documentId).toBeTruthy();
     expect(steps[1]?.handed).toMatchObject({
@@ -591,7 +621,6 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
     await core.stopInNote(convOf(started));
     const turn = await ended();
     await toolDone;
-    // Even BEFORE the background model finishes, handedCheck woke up and rolled back the Library!
     await vi.waitFor(async () => {
       expect(await core.listDocuments()).toHaveLength(1);
       expect((await core.listMinds()).map((m) => m.id)).toEqual([mindId]);
@@ -670,12 +699,10 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
 
       const { core, mindId, ended } = await setup(
         async (agent, _request, folder) => {
-          // First file completes BEFORE the run hits its limit.
           const firstPath = join(folder, "Committed.pptx");
           await writeFile(firstPath, plainDeck([{ title: "Committed" }, { lines: [FERRY] }]));
           await agent.callTool({ name: "hand_over_file", arguments: { path: firstPath } });
 
-          // Second file is IN FLIGHT (waiting on check) when the run hits its time/size limit!
           gateNextCheck = true;
           const secondPath = join(folder, "InFlight.pptx");
           await writeFile(secondPath, plainDeck([{ title: "InFlight" }, { lines: [FERRY_WRONG] }]));
@@ -708,6 +735,238 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
       expect(turn?.problem).toBe(reason === "timeout" ? "timeout" : "failed");
       const steps = handedStepsOf(turn);
       expect(steps.map((step) => step.handed?.title)).toEqual(["Committed"]);
+    },
+  );
+
+  // protects=stopping while save_as_word waits on the where-to-save question keeps both the file on disk and its Library Document when the User chooses a folder, and removes both when the User cancels (#3653); fails_when=the .docx lands on disk while done.undo() deletes its Library Document and tells the AI nothing was saved
+  it("keeps both file and Document when Stop hits save_as_word while where-to-save is open and the User chooses a folder, and neither when cancelled", async () => {
+    const asked = gate();
+    let writeRequestId = "";
+    let saveResult: ToolResult | null = null;
+    const doneTool = gate();
+
+    const { core, mindId, ended } = await setup(
+      async (agent) => {
+        saveResult = (await agent
+          .callTool({
+            name: "save_as_word",
+            arguments: { title: "Harbour brief", markdown: FERRY },
+          })
+          .catch((error: unknown) => ({
+            isError: true,
+            content: [{ text: String(error) }],
+          }))) as ToolResult;
+        doneTool.open();
+        return { kind: "finished", reply: "Saved." };
+      },
+      { blockDefaultOutput: true },
+    );
+
+    core.on("fileWrite.requested", (req) => {
+      writeRequestId = req.requestId;
+      asked.reached();
+    });
+
+    const start = await core.askInNote({ mindId, words: "Save this note as a Word file" });
+    await asked.at;
+    expect(writeRequestId).not.toBe("");
+
+    await core.stopInNote(convOf(start));
+    const chosenFolder = await createSourceFolder();
+    await core.setOutputLocation(chosenFolder);
+    await doneTool.shut;
+    await ended();
+
+    const answer = saveResult as ToolResult | null;
+    const payload = answer?.structuredContent as { saved?: string | null } | undefined;
+    expect(answer?.isError ?? false).toBe(false);
+    expect(payload?.saved).toBeTruthy();
+    if (payload?.saved) expect(existsSync(payload.saved)).toBe(true);
+    expect((await core.listDocuments()).some((each) => each.kind === "docx")).toBe(true);
+
+    // Cancelling the where-to-save question after Stop writes nothing and removes the Document.
+    const cancelAsked = gate();
+    let cancelRequestId = "";
+    let cancelResult: ToolResult | null = null;
+    const cancelDone = gate();
+    const cancelled = await setup(
+      async (agent) => {
+        cancelResult = (await agent
+          .callTool({
+            name: "save_as_word",
+            arguments: { title: "Cancelled brief", markdown: FERRY },
+          })
+          .catch((error: unknown) => ({
+            isError: true,
+            content: [{ text: String(error) }],
+          }))) as ToolResult;
+        cancelDone.open();
+        return { kind: "finished", reply: "" };
+      },
+      { blockDefaultOutput: true },
+    );
+    cancelled.core.on("fileWrite.requested", (req) => {
+      cancelRequestId = req.requestId;
+      cancelAsked.reached();
+    });
+    const startCancel = await cancelled.core.askInNote({
+      mindId: cancelled.mindId,
+      words: "Save this note as a Word file",
+    });
+    await cancelAsked.at;
+    expect(cancelRequestId).not.toBe("");
+    await cancelled.core.stopInNote(convOf(startCancel));
+    await cancelled.core.respondToFileWrite(cancelRequestId, false);
+    await cancelDone.shut;
+    await cancelled.ended();
+
+    expect((cancelResult as ToolResult | null)?.isError).toBe(true);
+    expect((await cancelled.core.listDocuments()).some((each) => each.kind === "docx")).toBe(false);
+  });
+
+  // protects=stopping a hand_over_file during a multi-claim check aborts the taken-back check so zero further model calls run after Stop (#3653); fails_when=the taken-back check continues calling the model for later claims
+  it("makes zero additional model calls after Stop aborts a taken-back file check", async () => {
+    const atFirstClaim = gate();
+    let modelCalls = 0;
+    let pausedOnce = false;
+    let toolDone: Promise<unknown> | null = null;
+
+    const { core, mindId, ended } = await setup(
+      async (agent, request, folder) => {
+        const deckPath = join(folder, "MultiClaim.pptx");
+        await writeFile(
+          deckPath,
+          plainDeck([
+            { title: "MultiClaim" },
+            { lines: [FERRY] },
+            { lines: [FERRY_WRONG] },
+            { lines: [FERRY_MORE] },
+          ]),
+        );
+        toolDone = agent
+          .callTool({ name: "hand_over_file", arguments: { path: deckPath } })
+          .catch((error) => error);
+        await new Promise<void>((resolve) => {
+          if (request.signal.aborted) resolve();
+          request.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { kind: "finished", reply: "" };
+      },
+      {
+        checkAssistantWrites: true,
+        onModelCall: () => {
+          modelCalls += 1;
+        },
+        checkGate: () => {
+          if (pausedOnce) return null;
+          pausedOnce = true;
+          return atFirstClaim;
+        },
+      },
+    );
+
+    const started = await core.askInNote({ mindId, words: "Hand over multi-claim deck" });
+    await atFirstClaim.at;
+    const callsAtStop = modelCalls;
+    await core.stopInNote(convOf(started));
+    await ended();
+    await toolDone;
+    atFirstClaim.open();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    expect(modelCalls).toBe(callsAtStop);
+    expect(await core.listDocuments()).toHaveLength(1);
+    expect((await core.listMinds()).map((m) => m.id)).toEqual([mindId]);
+  });
+
+  // protects=NoteStep.handed.why carries User-facing reasons (no-documents, local-mode) even when mindId is non-null, while hiding AI-directed reasons (waits, not-ready) (#3653); fails_when=card hides User-facing reasons when mindId is set or leaks AI-directed check_mind_yourself instructions onto the card
+  it("puts User-facing not-checked reasons on NoteStep.handed even with mindId, and hides AI-only reasons", async () => {
+    const emptyFolder = await setup(
+      async (agent, _req, folder) => {
+        const deckPath = join(folder, "EmptyScope.pptx");
+        await writeFile(deckPath, plainDeck([{ title: "EmptyScope" }, { lines: [FERRY] }]));
+        await agent.callTool({ name: "hand_over_file", arguments: { path: deckPath } });
+        return { kind: "finished", reply: "Handed over." };
+      },
+      { checkAssistantWrites: true, addSourceDocument: false },
+    );
+    await emptyFolder.core.askInNote({ mindId: emptyFolder.mindId, words: "Hand over" });
+    const emptyTurn = await emptyFolder.ended();
+    expect(handedStepsOf(emptyTurn)[0]?.handed).toMatchObject({
+      mindId: expect.any(String),
+      status: "not-checked",
+      why: "Not checked: this Folder has no Documents to check against.",
+    });
+
+    const needsConsent = await setup(
+      async (agent, _req, folder) => {
+        const deckPath = join(folder, "NeedsConsent.pptx");
+        await writeFile(deckPath, plainDeck([{ title: "NeedsConsent" }, { lines: [FERRY] }]));
+        await agent.callTool({ name: "hand_over_file", arguments: { path: deckPath } });
+        return { kind: "finished", reply: "Handed over." };
+      },
+      { checkAssistantWrites: true, modelSetUp: false },
+    );
+    await saveProviderUnasked(needsConsent.core, {
+      kind: "openai",
+      modelId: "gpt-4o",
+      apiKey: "test-key",
+    });
+    await needsConsent.core.askInNote({ mindId: needsConsent.mindId, words: "Hand over" });
+    const consentTurn = await needsConsent.ended();
+    expect(handedStepsOf(consentTurn)[0]?.handed).toMatchObject({
+      mindId: expect.any(String),
+      status: "not-checked",
+      why: "Not checked: your AI model’s service isn’t allowed yet.",
+    });
+
+    let notReadyAnswer: Record<string, unknown> = {};
+    const noModel = await setup(
+      async (agent, _req, folder) => {
+        const deckPath = join(folder, "NoModel.pptx");
+        await writeFile(deckPath, plainDeck([{ title: "NoModel" }, { lines: [FERRY] }]));
+        notReadyAnswer = structured<Record<string, unknown>>(
+          await agent.callTool({ name: "hand_over_file", arguments: { path: deckPath } }),
+        );
+        return { kind: "finished", reply: "Handed over." };
+      },
+      { checkAssistantWrites: true, modelSetUp: false },
+    );
+    await noModel.core.askInNote({ mindId: noModel.mindId, words: "Hand over" });
+    const noModelTurn = await noModel.ended();
+    expect(String(notReadyAnswer.why)).toContain("check_mind_yourself");
+    expect(handedStepsOf(noModelTurn)[0]?.handed).toMatchObject({
+      mindId: expect.any(String),
+      status: "not-checked",
+      why: null,
+    });
+  });
+
+  // protects=Claude Code, Codex, and OpenCode produce identical NoteStep.handed card data (kind, title, check Note mindId) (#3653); fails_when=any supported AI program omits or alters card metadata
+  it.each(["claude-code", "codex", "opencode"] as const)(
+    "produces identical handed card metadata for %s",
+    async (client) => {
+      const { core, mindId, ended } = await setup(
+        async (agent, _req, folder) => {
+          const deckPath = join(folder, "Cross program.pptx");
+          await writeFile(deckPath, plainDeck([{ title: "Cross program" }, { lines: [FERRY] }]));
+          await agent.callTool({ name: "hand_over_file", arguments: { path: deckPath } });
+          return { kind: "finished", reply: "Handed over." };
+        },
+        { client },
+      );
+
+      await core.askInNote({ mindId, words: "Hand over the deck" });
+      const turn = await ended();
+      const [step] = handedStepsOf(turn);
+      expect(step?.handed).toMatchObject({
+        kind: "pptx",
+        title: "Cross program",
+        version: 1,
+        why: null,
+      });
+      expect(step?.handed?.documentId).toBeTruthy();
+      expect(step?.handed?.mindId).toBeTruthy();
     },
   );
 });

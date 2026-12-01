@@ -2,14 +2,19 @@ import type { AgentHandedFileInfo, AgentSavedFile } from "../../../../core/api";
 import { files } from "../../core";
 import { KIND_LABELS, showFileLabelKey } from "../../fileInfo";
 import { useT } from "../../i18n";
-import { SAVED_OPEN_BUTTON, SAVED_SHOW_BUTTON, useSavedFileActions } from "../../outputFiles";
+import { SAVED_OPEN_BUTTON, useSavedFileActions } from "../../outputFiles";
 import { useAppStore } from "../../store";
-import { DocumentLineIcon } from "../icons";
+import { CheckLineIcon, DocumentLineIcon, FolderLineIcon } from "../icons";
 import { ProblemLine } from "../ProblemLine";
 
 export type SavedFileCardProps =
   | { file: AgentSavedFile; handed?: undefined }
   | { handed: AgentHandedFileInfo; file?: undefined };
+
+const showNamedFileLabelKey = (platform: string) =>
+  /Mac|iPhone|iPad/.test(platform)
+    ? ("noteColumn.saved.showLabel.mac" as const)
+    : ("noteColumn.saved.showLabel.other" as const);
 
 /**
  * A file the AI saved in the Output location (#3751) or handed over to the Library (#3653):
@@ -18,16 +23,25 @@ export type SavedFileCardProps =
 export function SavedFileCard(props: SavedFileCardProps) {
   const t = useT();
   const { problem, run } = useSavedFileActions(t);
-  const liveName = useAppStore((state) => {
+  const liveDocument = useAppStore((state) => {
     const id = props.handed?.documentId;
-    return id ? state.documents.find((each) => each.id === id)?.name : undefined;
+    return id ? state.documents.find((each) => each.id === id) : undefined;
+  });
+  const liveMind = useAppStore((state) => {
+    const id = props.handed?.mindId;
+    return id ? state.minds.some((each) => each.id === id) : false;
   });
 
   const kind = props.handed ? props.handed.kind : "docx";
   const title = props.handed
-    ? liveName || props.handed.title
+    ? liveDocument?.name || props.handed.title
     : props.file.name.replace(/\.docx$/i, "");
-  const why = props.handed && props.handed.mindId === null ? props.handed.why : null;
+  const deleted =
+    props.handed !== undefined && props.handed.documentId !== null && liveDocument === undefined;
+  const noteLine = deleted ? t("noteColumn.saved.deleted") : (props.handed?.why ?? null);
+  const platform = navigator.platform ?? "";
+  const showTip = t(showFileLabelKey(platform));
+  const showLabel = t(showNamedFileLabelKey(platform), { title });
 
   return (
     <div
@@ -50,10 +64,11 @@ export function SavedFileCard(props: SavedFileCardProps) {
         <span className="note-column-saved-actions">
           {props.handed ? (
             <>
-              {props.handed.documentId !== null && (
+              {!deleted && props.handed.documentId !== null && (
                 <button
                   type="button"
                   data-testid="note-column-saved-open"
+                  aria-label={t("noteColumn.saved.openLabel", { title })}
                   onClick={() => {
                     const documentId = props.handed.documentId;
                     if (!documentId) return;
@@ -62,21 +77,23 @@ export function SavedFileCard(props: SavedFileCardProps) {
                       .openDocument({ documentId })
                       .catch(useAppStore.getState().reportError);
                   }}
-                  className={SAVED_OPEN_BUTTON}
+                  className={`${SAVED_OPEN_BUTTON} shrink-0 whitespace-nowrap`}
                 >
                   {t("export.open")}
                 </button>
               )}
-              {props.handed.mindId !== null && (
+              {props.handed.mindId !== null && liveMind && (
                 <button
                   type="button"
                   data-testid="note-column-saved-check"
+                  aria-label={t("noteColumn.saved.checkLabel", { title })}
                   onClick={() => {
                     if (props.handed.mindId) useAppStore.getState().openMind(props.handed.mindId);
                   }}
-                  className={SAVED_SHOW_BUTTON}
+                  className="note-column-saved-check"
                 >
-                  {t("mindCheck.check")}
+                  <CheckLineIcon className="note-column-saved-check-icon" />
+                  <span>{t("mindCheck.check")}</span>
                 </button>
               )}
             </>
@@ -85,30 +102,33 @@ export function SavedFileCard(props: SavedFileCardProps) {
               <button
                 type="button"
                 data-testid="note-column-saved-open"
+                aria-label={t("noteColumn.saved.openLabel", { title })}
                 onClick={() =>
                   run(() => files.openSavedFile(props.file.path), "export.failed.open")
                 }
-                className={SAVED_OPEN_BUTTON}
+                className={`${SAVED_OPEN_BUTTON} shrink-0 whitespace-nowrap`}
               >
                 {t("export.open")}
               </button>
               <button
                 type="button"
                 data-testid="note-column-saved-show"
+                title={showTip}
+                aria-label={showLabel}
                 onClick={() =>
                   run(() => files.showSavedFile(props.file.path), "export.failed.show")
                 }
-                className={SAVED_SHOW_BUTTON}
+                className="note-column-saved-show"
               >
-                {t(showFileLabelKey(navigator.platform))}
+                <FolderLineIcon />
               </button>
             </>
           )}
         </span>
       </div>
-      {why && (
-        <p data-testid="note-column-saved-why" title={why} className="note-column-saved-why">
-          {why}
+      {noteLine && (
+        <p data-testid="note-column-saved-why" title={noteLine} className="note-column-saved-why">
+          {noteLine}
         </p>
       )}
       {problem && (

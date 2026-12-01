@@ -9506,9 +9506,10 @@ export const en = {
   "agents.handOver.unread.password-protected":
     "IncarnaMind kept the file but couldn’t read it: it needs a password.",
   "agents.handOver.unread.no-text": "IncarnaMind kept the file but found nothing in it to check.",
-  "agents.handOver.unread.too-many": "Not checked: more than 1,000 typed numbers.",
+  "agents.handOver.unread.too-many":
+    "The workbook holds {typed} typed-in numbers, more than the {most} one check reads: hand over a smaller one.",
   "agents.handOver.unread.too-many-items":
-    "Not checked: the workbook holds {typed} items to check (a check reads up to {most}).",
+    "The workbook holds {typed} items to check, more than the {most} one check reads: hand over a smaller one.",
   "agents.handOver.unread.range": "The workbook has no sheet by that name.",
   "agents.handOver.unread.word": "IncarnaMind kept the file but couldn’t read it as a Word file.",
   "agents.handOver.notChecked.not-ready":
@@ -9887,6 +9888,21 @@ export const en = {
   "noteColumn.what.doc": "“{document}”",
   "noteColumn.made.note": "Note",
   "noteColumn.made.open": "Open",
+  "noteColumn.saved.openLabel": "Open “{title}”",
+  "noteColumn.saved.checkLabel": "Check “{title}”",
+  "noteColumn.saved.showLabel.mac": "Show “{title}” in Finder",
+  "noteColumn.saved.showLabel.other": "Show “{title}” in folder",
+  "noteColumn.saved.deleted": "Deleted from your Library.",
+  "noteColumn.saved.tooMany": "Not checked: more than {most} typed numbers.",
+  "noteColumn.saved.tooManyItems": "Not checked: more than {most} items to check.",
+  "noteColumn.saved.notChecked.local-mode":
+    "Not checked: “Keep everything on this computer” is on.",
+  "noteColumn.saved.notChecked.consent-needed":
+    "Not checked: your AI model’s service isn’t allowed yet.",
+  "noteColumn.saved.notChecked.no-documents":
+    "Not checked: this Folder has no Documents to check against.",
+  "noteColumn.saved.notChecked.failed": "Couldn’t check: {message}",
+  "noteColumn.saved.notChecked.cancelled": "Not checked: stopped before it finished.",
   "noteColumn.made.waiting.one": "1 change waits",
   "noteColumn.made.waiting.other": "{count} changes wait",
   "noteColumn.close": "Hide conversation",

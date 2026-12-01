@@ -901,6 +901,16 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       reply: "Saved the Word brief and handed over your workbook and deck.",
     });
     const why = "Not checked: more than 1,000 typed numbers.";
+    useAppStore.setState({
+      documents: [
+        { id: "d-deck", name: "Board review" },
+        { id: "d-wb", name: "Large model" },
+      ] as never,
+      minds: [
+        { id: MIND_ID, title: "Harbour notes", autoTitle: "", folderId: "folder-1" },
+        { id: "m-v2", title: "Board review", autoTitle: "", folderId: "folder-1" },
+      ] as never,
+    });
     useNoteTrails.setState({
       byTurn: {
         "turn-handed": {
