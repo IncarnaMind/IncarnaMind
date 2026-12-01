@@ -9,7 +9,9 @@ import { MIND_SETTINGS_FIELD, type MindCheckRun } from "../core/api";
 import { stopOf } from "./contradictionWatch";
 import { comparableSentence } from "./sentences";
 
-const KEY = "mindCheck";
+/** Where a Note's settings keep its check record. */
+export const MIND_CHECK_KEY = "mindCheck";
+const KEY = MIND_CHECK_KEY;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
