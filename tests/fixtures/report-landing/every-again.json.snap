@@ -32,7 +32,14 @@
       "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "counts": {
+        "supported": 0,
+        "needLook": 1,
+        "notChecked": 0,
+        "canBeCited": 1,
+        "ownViews": 0
+      }
     }
   },
   {
@@ -446,7 +453,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task3>",
-      "how": "#6eae47dfc7a3eb67 (16180)",
+      "how": "#2de13ca65a4be79e (16274)",
       "sentences": [
         {
           "n": 3,
@@ -464,7 +471,14 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "counts": {
+        "supported": 0,
+        "needLook": 1,
+        "notChecked": 0,
+        "canBeCited": 2,
+        "ownViews": 0
+      }
     }
   },
   {

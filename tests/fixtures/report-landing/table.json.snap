@@ -495,7 +495,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task2>",
-      "how": "#f98d933d144d7a0e (16473)",
+      "how": "#7d3c276cb37605c3 (16567)",
       "frames": [
         {
           "id": 1,
@@ -524,7 +524,14 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "counts": {
+        "supported": 0,
+        "needLook": 0,
+        "notChecked": 0,
+        "canBeCited": 5,
+        "ownViews": 0
+      }
     }
   },
   {

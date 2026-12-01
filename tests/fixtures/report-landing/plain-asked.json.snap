@@ -497,7 +497,7 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task2>",
-      "how": "#6eae47dfc7a3eb67 (16180)",
+      "how": "#2de13ca65a4be79e (16274)",
       "sentences": [
         {
           "n": 1,
@@ -854,7 +854,7 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task3>",
-      "how": "#6eae47dfc7a3eb67 (16180)",
+      "how": "#2de13ca65a4be79e (16274)",
       "sentences": [
         {
           "n": 1,
@@ -872,7 +872,14 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "counts": {
+        "supported": 0,
+        "needLook": 2,
+        "notChecked": 1,
+        "canBeCited": 1,
+        "ownViews": 0
+      }
     }
   },
   {
