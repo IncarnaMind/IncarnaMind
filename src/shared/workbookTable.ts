@@ -5,6 +5,7 @@
  * Pure logic on plain table inputs with no Node or Electron imports so core and renderer cannot drift.
  */
 import { holdsFigures } from "./figures";
+import { memoized } from "./memo";
 import { targetHash } from "./proposals";
 import { INLINE_NODE, isClaim, type SentenceSpan, sentenceSpans } from "./sentences";
 
@@ -162,19 +163,32 @@ const isWorkbookCell = (
 };
 
 /**
- * Whether `text` in cell `column` only labels its row: the cell is the row label
- * (`workbookRowLabel`) of an item cell to its right, which carries it in its own claim, and it
- * would not count in a prose table either (no figure, and under `isClaim`'s three words).
+ * Whether cell `column` is its row's label (`workbookRowLabel`) for an item cell to its right,
+ * which carries it in its own claim: where `onlyLabelsItsRow` looks at the words.
  */
-export function onlyLabelsItsRow(
+export const labelsItsRow = (cells: readonly WorkbookRowCell[], column: number): boolean =>
+  rowLabelColumn(cells, cells.length) === column &&
+  cells.some((_, at) => at > column && isWorkbookCell(cells, at));
+
+/**
+ * Whether words would count in no prose table (no figure, and under `isClaim`'s three words), read
+ * once while they stay the same: the window reads a Note's marks again after every change.
+ */
+const labelWordsOnly = memoized(
+  20_000,
+  (text: string) => text,
+  (text: string) => !isClaim(text) && !holdsFigures(text),
+);
+
+/**
+ * Whether `text` in cell `column` only labels its row: the cell is the row's label for an item to
+ * its right (`labelsItsRow`), and it would not count in a prose table either.
+ */
+export const onlyLabelsItsRow = (
   cells: readonly WorkbookRowCell[],
   column: number,
   text: string,
-): boolean {
-  if (rowLabelColumn(cells, cells.length) !== column) return false;
-  if (!cells.some((_, at) => at > column && isWorkbookCell(cells, at))) return false;
-  return !isClaim(text) && !holdsFigures(text);
-}
+): boolean => labelsItsRow(cells, column) && labelWordsOnly(text);
 
 /**
  * Whether cell `column` of `cells` is an eligible per-cell workbook item (#3920):

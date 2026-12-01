@@ -152,7 +152,7 @@ const isSection = isWorkbookSectionRow;
 
 interface CachedRow {
   cells: unknown[];
-  rowCells: WorkbookRowCell[];
+  rowCells: readonly WorkbookRowCell[];
   fullRow: string;
 }
 

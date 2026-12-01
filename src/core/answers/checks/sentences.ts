@@ -33,13 +33,14 @@ import {
   keyedFormats,
   markValueOf,
 } from "../../../shared/markKeys";
-import { perBlock, perElement } from "../../../shared/memo";
+import { perBlock, perBlockText, perElement } from "../../../shared/memo";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { INLINE_NODE, onlyNamesItsTable, sentenceSpans } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
 import {
+  labelsItsRow,
   onlyLabelsItsRow,
   type WorkbookRowCell,
   workbookCellSpans,
@@ -804,8 +805,28 @@ export const isIn = (cell: unknown, ids: ReadonlySet<string> | null | undefined)
   return typeof id === "string" && ids?.has(id) === true;
 };
 
-export const rowCellsOf = (row: Y.XmlElement, workbook?: WorkbookCells): WorkbookRowCell[] =>
-  row.toArray().map((each) => {
+const NO_WORKBOOK = {};
+
+/** A table's rows as `rowCellsOf` read them, for each workbook's cells, kept while its words stay. */
+const rowsRead = perBlockText(
+  (_table: Y.XmlElement) =>
+    new WeakMap<object, WeakMap<Y.XmlElement, readonly WorkbookRowCell[]>>(),
+);
+
+/**
+ * A table row's cells as a workbook's check reads them, read once while the table's words stay the
+ * same: a check's items and the marks of each report it lands read the same rows (#3948).
+ */
+export function rowCellsOf(
+  row: Y.XmlElement,
+  workbook?: WorkbookCells,
+): readonly WorkbookRowCell[] {
+  const table = row.parent;
+  const kept = table instanceof Y.XmlElement ? rowsRead(table) : null;
+  let rows = kept?.get(workbook ?? NO_WORKBOOK);
+  const known = rows?.get(row);
+  if (known) return known;
+  const cells = row.toArray().map((each) => {
     const isFormula = isIn(each, workbook?.formulas);
     const isTyped = isIn(each, workbook?.typed);
     const left = workbook?.typed === null && isFormula;
@@ -816,6 +837,13 @@ export const rowCellsOf = (row: Y.XmlElement, workbook?: WorkbookCells): Workboo
       isTyped,
     };
   });
+  if (kept) {
+    rows ??= new WeakMap();
+    kept.set(workbook ?? NO_WORKBOOK, rows);
+    rows.set(row, cells);
+  }
+  return cells;
+}
 
 const workbookCells = new WeakMap<WorkbookCheck, WorkbookCells>();
 
@@ -856,6 +884,7 @@ function rowLabelReader(
   if (isIn(cell, workbook.typed) || isIn(cell, workbook.formulas)) return null;
   const cells = rowCellsOf(row, workbook);
   const column = row.toArray().indexOf(cell);
+  if (!labelsItsRow(cells, column)) return null;
   const frame = claimFrame(element, () => true);
   return (from, to) =>
     onlyLabelsItsRow(cells, column, sentenceOfMark(frame, from, to).sentence.trim());
