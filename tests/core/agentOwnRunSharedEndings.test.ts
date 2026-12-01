@@ -196,14 +196,19 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
 
   // protects=one run of four failing while the others judge the rest ends the check as failed, says its problem, and leaves the Note counting the sentences that run held; fails_when=the check reads landed or Checked with that run's sentences never judged
   it("says a failed run's problem and counts the sentences it held", async () => {
+    // The runs start in any order: the failing run holds its three sentences only if it draws
+    // them before the others judge the rest (#1741).
+    const drawn = gate();
     const others = gate();
     let finished = 0;
     const run = runner(async (agent, request) => {
       if (request === run.runs[1]) {
         await called(agent, "check_mind_yourself", { mindId: mindIdOf(request) });
+        drawn.open();
         await others.shut;
         return { kind: "failed", reason: "service" };
       }
+      await drawn.shut;
       const end = await judging({ drawn: [], bytes: [] })(agent, request);
       finished += 1;
       if (finished === 3) others.open();
