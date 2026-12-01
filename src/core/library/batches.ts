@@ -99,13 +99,14 @@ export function createBatches(options: {
   };
 
   // The first change is said at once, later ones at most every PROGRESS_INTERVAL_MS.
-  const touch = (batch: Batch) => {
+  const touch = (batch: Batch, landing = false) => {
     if (closed || !batches.has(batch.id)) return;
     dirty.add(batch);
     // A batch's first word and its landing are said at once, even while another batch's timer
     // runs: a window starts holding its lists the moment a batch begins, and lists it the moment
-    // it has landed (#1329).
-    if (timer && batch.said !== null && batch.adding) return;
+    // it has landed (#1329). Every other change waits for the timer, landed or not: a word reads
+    // the whole batch, and one for each change of each Document slowed a large add (#3989).
+    if (timer && batch.said !== null && !landing) return;
     flush();
     if (timer) return;
     const later = () => {
@@ -128,7 +129,7 @@ export function createBatches(options: {
 
   const done = (batch: Batch) => {
     batch.adding = false;
-    touch(batch);
+    touch(batch, true);
   };
 
   return {

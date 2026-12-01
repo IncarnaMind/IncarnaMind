@@ -469,6 +469,64 @@ describe("Migrations", () => {
     db.close();
   });
 
+  // protects=a Library made before 174 keeps one name row a Document, its newest, and its start and per-Document lookups find their rows by index (#3989); fails_when=an older name row stays and still finds its Document, or a lookup reads a whole table again
+  test("174 keeps each Document's newest name row and indexes the lookups that read whole tables (#3989)", async () => {
+    const db = openDatabase(join(await createTempDataFolder(), "test.db"));
+    migrate(
+      db,
+      migrations.filter((migration) => migration.version < 174),
+    );
+    for (const [id, text] of [
+      ["document-a", "harbour log"],
+      ["document-b", "tide table"],
+      ["document-a", "pier inventory"],
+    ]) {
+      db.run("INSERT INTO document_names_fts (document_id, text) VALUES (?, ?)", [id, text]);
+    }
+
+    migrate(db);
+
+    expect(db.all("SELECT document_id FROM document_name_rows ORDER BY document_id")).toEqual([
+      { document_id: "document-a" },
+      { document_id: "document-b" },
+    ]);
+    const named = (word: string) =>
+      db.all("SELECT document_id FROM document_names_fts WHERE document_names_fts MATCH ?", [word]);
+    expect(named("harbour")).toEqual([]);
+    expect(named("pier")).toEqual([{ document_id: "document-a" }]);
+    expect(named("tide")).toEqual([{ document_id: "document-b" }]);
+    const plan = (sql: string) =>
+      db
+        .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+        .map((row) => row.detail)
+        .join("\n");
+    const oldVersions = plan(
+      `SELECT 1 FROM document_pages dp JOIN documents d ON d.id = dp.document_id
+       WHERE d.deleted_at IS NULL AND dp.content_hash IS NOT d.content_hash
+       UNION ALL
+       SELECT 1 FROM passages p JOIN documents d ON d.id = p.document_id
+       WHERE d.deleted_at IS NULL AND p.deleted_at IS NOT NULL
+         AND p.content_hash IS NOT d.content_hash
+       LIMIT 1`,
+    );
+    expect(oldVersions).toContain("document_pages_by_any_version");
+    expect(oldVersions).toContain("passages_dropped");
+    expect(
+      plan("DELETE FROM text_fingerprints WHERE document_id = ? AND content_hash = ?"),
+    ).toContain("text_fingerprints_by_document");
+    expect(
+      plan(
+        "SELECT 1 FROM documents WHERE linked_folder_id = ? AND relative_path = ? AND deleted_at IS NOT NULL",
+      ),
+    ).toContain("documents_removed_by_place");
+    expect(
+      plan(
+        "SELECT 1 FROM document_groups WHERE document_id = ? AND content_hash IS ? AND deleted_at IS NOT NULL LIMIT 1",
+      ),
+    ).toContain("document_groups_let_go");
+    db.close();
+  });
+
   test("all pending migrations share one transaction", async () => {
     const db = openDatabase(join(await createTempDataFolder(), "test.db"));
     const one = { version: 1, description: "one", sql: "CREATE TABLE one (id TEXT) STRICT;" };
