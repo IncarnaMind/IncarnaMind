@@ -1335,6 +1335,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (!peek && sheets.length > 0 && sentences.length > 0) workbookTasks.add(task);
         const frames: CheckFrame[] = [];
         const frameIds = new Map<string, number>();
+        const workbookCells = perCellWorkbook
+          ? workbookCellsOf(verification, tableCache)
+          : undefined;
         const givenSentences = sentences.map((sentence, index) => {
           const ctx = sentenceContexts[index];
           let frame: number | undefined;
@@ -1356,10 +1359,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : undefined;
           const rowText = kept && rowTextAsGiven(kept, ctx?.cell);
           const text = perCellWorkbook ? sentence.text : sentence.said;
-          const grouped =
-            ctx?.cell !== undefined || ctx?.column !== undefined
-              ? groupedWorkbookFigure(text)
-              : null;
+          // Only cells stored by the workbook as numbers are grouped; text cells (postcodes,
+          // account/phone numbers, date codes) and Note markdown tables have no numeric type (#4038).
+          const isNumericWorkbookCell =
+            workbookCells !== undefined &&
+            (workbookCells.typed?.has(sentence.blockId) === true ||
+              workbookCells.formulas.has(sentence.blockId));
+          const grouped = isNumericWorkbookCell ? groupedWorkbookFigure(text) : null;
           return {
             n: numbers[index] ?? index + 1,
             text,

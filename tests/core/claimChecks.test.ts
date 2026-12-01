@@ -9,6 +9,7 @@ import type {
   Document,
 } from "../../src/core";
 import { ChatNotReadyError } from "../../src/core";
+import { howToJudge } from "../../src/core/agents/ownCheck";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
   checkInstructions,
@@ -2613,19 +2614,34 @@ describe("Library field in check prompts and replies (#2525)", () => {
   });
 
   test("shares the figure-comparison principle across every check path (#4038)", () => {
+    const howVariants = [
+      howToJudge(null, false, false, false),
+      howToJudge("folder-1", false, false, false),
+      howToJudge(null, true, false, false),
+      howToJudge("folder-1", true, false, false),
+      howToJudge(null, false, true, false),
+      howToJudge(null, true, true, false),
+      howToJudge(null, false, false, true),
+      howToJudge(null, true, false, true),
+      howToJudge("folder-1", true, true, true),
+    ];
     const shared = [
       checkInstructions("tools", "en"),
       checkInstructions("structured-output", "en"),
       judgingRules(),
       sentenceBatchInstructions("en"),
+      ...howVariants,
     ];
     for (const instructions of shared) {
       expect(instructions).toContain(
-        "A figure is supported only when the Note's figure and the Document's figure are the same amount",
+        "When the sentence gives a figure the Document also states, read the two figure by figure, never a row at a glance",
       );
       expect(instructions).toContain(
-        "Give both in the explanation, the Note's first and then the Document's",
+        "they must be the same amount at the precision the sentence writes it",
       );
+    }
+    for (const how of howVariants) {
+      expect(how).toContain("when a numeric cell carries `grouped`");
     }
   });
 });

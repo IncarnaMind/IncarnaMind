@@ -5236,10 +5236,14 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .text("B1", "Year")
         .text("C1", "Staff")
         .text("D1", "Operating Costs (GBP)")
+        .text("E1", "Postcode")
+        .text("F1", "Date code")
         .text("A2", "Yarrowby")
         .number("B2", 2025)
         .number("C2", 134)
-        .number("D2", 9917500);
+        .number("D2", 9917500)
+        .text("E2", "94103")
+        .text("F2", "20250117");
       const path = await writeSourceFile(sources, "figures.xlsx", workbook.xlsx());
       const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "Figures" });
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
@@ -5250,6 +5254,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const costs = given.sentences.find((each) => each.cell === "Figures!D2");
       const year = given.sentences.find((each) => each.cell === "Figures!B2");
       const staff = given.sentences.find((each) => each.cell === "Figures!C2");
+      const postcode = given.sentences.find((each) => each.cell === "Figures!E2");
+      const dateCode = given.sentences.find((each) => each.cell === "Figures!F2");
 
       expect(costs?.text).toBe("9917500");
       expect(costs?.grouped).toBe("9,917,500");
@@ -5257,6 +5263,10 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(year?.grouped).toBeUndefined();
       expect(staff?.text).toBe("134");
       expect(staff?.grouped).toBeUndefined();
+      expect(postcode?.text).toBe("94103");
+      expect(postcode?.grouped).toBeUndefined();
+      expect(dateCode?.text).toBe("20250117");
+      expect(dateCode?.grouped).toBeUndefined();
 
       if (!costs) throw new Error("Costs cell not found.");
       const reported = structured<Reported>(
