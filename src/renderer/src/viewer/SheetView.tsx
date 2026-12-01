@@ -65,6 +65,7 @@ import {
   type Edge,
   fontCss,
   rowHeightFor,
+  scrollToShow,
 } from "./sheetGeometry";
 import { type MarkPlace, markGutter, placeSheetMark, scrollAcross } from "./sheetMark";
 import { cellsOn, withRowNames } from "./sheetRowNames";
@@ -74,10 +75,11 @@ import { ViewerHeader } from "./ViewerHeader";
 import "./officeFonts.css";
 import { officeFontName } from "./officeFontNames";
 
-/** The header row's height and the row numbers' width, in CSS pixels; rows drawn past the view. */
+/** The header row's height and the row numbers' width, in CSS pixels; rows and columns drawn past the view. */
 const HEADER_HEIGHT = 24;
 const ROW_HEADER_WIDTH = 48;
 const OVERSCAN = 12;
+const COLUMN_OVERSCAN = 4;
 /** The most columns drawn. */
 const MAX_COLUMNS = 256;
 /** A CSV's rows, and the bounds of its columns' widths, which are fitted to their values. */
@@ -125,7 +127,7 @@ const readCsv = (bytes: Uint8Array): Loaded => extractCsv(bytes);
  * placeholder). A CSV, which has no look, is a plain grid with its columns
  * fitted to their values. Opened at a Citation, it shows the cited rows'
  * sheet, washes the cells the quote covers, scrolls them into view and sets
- * the Citation's mark beside them. Only the rows that are in view are drawn.
+ * the Citation's mark beside them. Only the rows and columns in view are drawn.
  */
 export function SheetView({ document, target }: { document: Document; target: ViewerTarget }) {
   const { loaded, reload } = useDocumentFile(
@@ -333,12 +335,12 @@ function Sheets({
     Boolean(hasContent) && (citedSheet === null || sheet?.name === citedSheet),
     citedArea,
   );
-  // The grid draws only the rows in view: the quotes found count, not those drawn yet.
+  // The grid draws only the cells in view: the quotes found count, not those drawn yet.
   const foundQuotes = useMemo(
     () => quotesIn([...(found?.quoteOf.values() ?? [])].flat().map((quote) => ({ quote }))),
     [found],
   );
-  // A quote in rows not drawn yet is brought into view as an opening's rows are.
+  // A quote in cells not drawn yet is brought into view as an opening's cells are.
   const reachQuote = useCallback(
     (quote: number) => {
       if (!found) return;
@@ -641,7 +643,7 @@ function edgeCss(edge: Edge, side: "right" | "bottom", css: CSSProperties, shado
 /** Rows not drawn, above or below the view: one empty row of their height. */
 function Spacer({ height, columns }: { height: number; columns: number }) {
   return height > 0 ? (
-    <tr>
+    <tr aria-hidden>
       <td colSpan={columns} className="viewer-grid-spacer" style={{ height }} />
     </tr>
   ) : null;
@@ -769,7 +771,33 @@ function Grid({
     const more = Math.ceil(Math.max(body - used.total, (body * 2) / 3) / model.defaultRow);
     return new Axis(1, model.usedRows + more, model.defaultRow, model.rowSizes);
   }, [model, view.height]);
-  const shownColumns = useMemo(() => columns.visible(0, columns.last), [columns]);
+  // Columns are drawn as rows are: those in view and a few past it, after the frozen ones and any
+  // merge that runs on from them, which stay drawn. A Citation's cells stay drawn while their mark
+  // beside them is in view.
+  const pinned = useMemo(() => {
+    let end = model.frozen.columns;
+    if (end === 0) return end;
+    for (const merge of [...new Set(model.merges.values())].sort((a, b) => a.left - b.left)) {
+      if (merge.left < end) end = Math.max(end, merge.right + 1);
+    }
+    return Math.min(end, columns.last + 1);
+  }, [model, columns]);
+  const markReach = measured?.full ?? 0;
+  const firstColumn = Math.max(pinned, columns.indexAt(view.left - markReach) - COLUMN_OVERSCAN);
+  const lastColumn = Math.min(
+    columns.last,
+    columns.indexAt(view.left + view.width + markReach) + COLUMN_OVERSCAN,
+  );
+  const gapWidth = columns.start(firstColumn) - columns.start(pinned);
+  const tailWidth = columns.total - columns.start(Math.max(lastColumn, pinned - 1) + 1);
+  /** The columns drawn, and where those around the view start when a gap is drawn before them. */
+  const { shownColumns, gapAt } = useMemo(() => {
+    const ahead = columns.visible(0, pinned - 1);
+    return {
+      shownColumns: [...ahead, ...columns.visible(firstColumn, lastColumn)],
+      gapAt: gapWidth > 0 ? ahead.length : -1,
+    };
+  }, [columns, pinned, firstColumn, lastColumn, gapWidth]);
   const frozenRows = useMemo(
     () => rows.visible(1, Math.min(model.frozen.rows, rows.last)),
     [rows, model.frozen.rows],
@@ -860,11 +888,26 @@ function Grid({
     return ref ? { row: ref.row, column: ref.column } : null;
   }, []);
   const openMenu = useCallback((current: NonNullable<typeof pick>) => {
-    // Under the cell the range started at, as a sheet's menu opens where the selection began (#118).
-    const ref = `${columnName(current.anchor.column)}${current.anchor.row}`;
-    const cell = table.current?.querySelector<HTMLElement>(`td[data-ref="${ref}"]`);
-    const rect = cell?.getBoundingClientRect() ?? scroller.current?.getBoundingClientRect();
-    if (rect) setMenuAnchor({ getBoundingClientRect: () => rect });
+    // Under the cell the range started at, as a sheet's menu opens where the selection began (#118),
+    // or, scrolled out of view, the one it ends at: the menu hides while its cell is out of view.
+    const view = scroller.current?.getBoundingClientRect();
+    const rect = [current.anchor, current.focus]
+      .map(({ row, column }) =>
+        table.current
+          ?.querySelector<HTMLElement>(`td[data-ref="${columnName(column)}${row}"]`)
+          ?.getBoundingClientRect(),
+      )
+      .find(
+        (each) =>
+          each &&
+          view &&
+          each.right > view.left &&
+          each.left < view.right &&
+          each.bottom > view.top &&
+          each.top < view.bottom,
+      );
+    const place = rect ?? view;
+    if (place) setMenuAnchor({ getBoundingClientRect: () => place });
   }, []);
   // The range stays drawn after the mouse comes up; its menu opens when the drag was one, or with Shift.
   const [dragging, setDragging] = useState(false);
@@ -938,14 +981,34 @@ function Grid({
       else setPick(null);
     }
   };
-  // A cell moved to with the arrows is brought into view.
+  // A cell moved to with the arrows is brought into view, drawn yet or not, clear of the headers
+  // and frozen panes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only as the cell moves, not the view
   useLayoutEffect(() => {
     const focus = pick?.focus;
-    const ref = focus && `${columnName(focus.column)}${focus.row}`;
-    if (!ref) return;
-    table.current
-      ?.querySelector<HTMLElement>(`td[data-ref="${ref}"]`)
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const element = scroller.current;
+    if (!focus || !element) return;
+    if (focus.column >= model.frozen.columns) {
+      const start = ROW_HEADER_WIDTH + columns.start(focus.column);
+      element.scrollLeft = scrollToShow(
+        element.scrollLeft,
+        start,
+        start + columns.size(focus.column),
+        ROW_HEADER_WIDTH + columns.start(model.frozen.columns),
+        element.clientWidth,
+      );
+    }
+    if (focus.row > model.frozen.rows) {
+      const start = HEADER_HEIGHT + rows.start(focus.row);
+      element.scrollTop = scrollToShow(
+        element.scrollTop,
+        start,
+        start + rows.size(focus.row),
+        HEADER_HEIGHT + rows.start(model.frozen.rows + 1),
+        element.clientHeight,
+      );
+    }
+    updateView();
   }, [pick?.focus]);
 
   const firstBody = model.frozen.rows + 1;
@@ -1017,120 +1080,155 @@ function Grid({
     return !style?.fill && !style?.border.left && !style?.border.right;
   };
 
+  /**
+   * What the cell at `row`, `column` shows and how far right it reaches: across its merge, or over
+   * the empty cells its text runs on over, as Excel draws it, whether those are drawn or not.
+   */
+  const layoutOf = (row: number, column: number, merge: Merge | undefined) => {
+    const { at, cell, shown, text } = contentOf(row, column);
+    const style = styleOf(row, column);
+    const font = fullFont(style, model.book);
+    const horizontal = style?.horizontal ?? "general";
+    const wraps = style?.wrap || horizontal === "justify" || horizontal === "distributed";
+    const numeric = cell?.numeric ?? false;
+    let right = merge ? merge.right : column;
+    let width = columns.start(Math.min(right, columns.last) + 1) - columns.start(column);
+    const runOn = (further: (over: number) => boolean) => {
+      for (let over = right + 1; over <= columns.last; over++) {
+        if (columns.size(over) === 0) continue;
+        if (!further(over) || !spillable(row, over)) break;
+        width += columns.size(over);
+        right = over;
+      }
+    };
+    let display = text;
+    // A formula the file saved no result for says so; it is never shown as 0 (#1514).
+    const unsaved = !csv && !cell && (model.look?.noValue.has(at) ?? false);
+    let unsavedMark = false;
+    if (unsaved) {
+      display = t("sheet.noSavedValue");
+      const measured = measure(display, canvasFont(font, model.points));
+      if (!merge && column >= model.frozen.columns) {
+        runOn(() => width - 2 * CELL_PADDING < measured);
+      }
+      // Words the cell still can't hold would be cut mid-letter: a dash, and the words on hover.
+      if (width - 2 * CELL_PADDING < measured) {
+        display = "\u2014";
+        unsavedMark = true;
+      }
+    }
+    if (!csv && cell && !merge && text) {
+      const measured = model.widths.get(at) ?? measure(text, canvasFont(font, model.points));
+      model.widths.set(at, measured);
+      const room = width - 2 * CELL_PADDING;
+      if (numeric && measured > room) {
+        // A number too wide for its column shows as "####".
+        display = "#".repeat(
+          Math.max(1, Math.floor(room / measure("#", canvasFont(font, model.points)))),
+        );
+      } else if (
+        !numeric &&
+        !wraps &&
+        (horizontal === "general" || horizontal === "left") &&
+        measured > room &&
+        column >= model.frozen.columns
+      ) {
+        // Text runs on over the empty cells to its right.
+        runOn(() => width - 2 * CELL_PADDING < measured);
+      } else if (horizontal === "centerContinuous" && column >= model.frozen.columns) {
+        // Centred across the empty cells to its right that are centred across too.
+        runOn((over) => styleOf(row, over)?.horizontal === "centerContinuous");
+      }
+    }
+    return {
+      column,
+      at,
+      cell,
+      shown,
+      text,
+      style,
+      font,
+      horizontal,
+      wraps,
+      numeric,
+      display,
+      unsaved,
+      unsavedMark,
+      right,
+      width,
+    };
+  };
+
+  /** The cell before `column` whose text runs on into it, when the columns between aren't drawn. */
+  const carriedInto = (row: number, column: number) => {
+    if (!spillable(row, column)) return null;
+    let source = column - 1;
+    while (
+      source >= model.frozen.columns &&
+      (columns.size(source) === 0 || spillable(row, source))
+    ) {
+      source--;
+    }
+    if (source < model.frozen.columns || model.merges.has(cellIndex(row, source))) return null;
+    const layout = layoutOf(row, source, undefined);
+    return layout.right >= column ? layout : null;
+  };
+
   const drawRow = (row: number, frozen: boolean): ReactNode => {
     const height = rows.size(row);
     const tds: ReactNode[] = [];
+    const around = shownColumns[gapAt];
+    const carried = around === undefined ? null : carriedInto(row, around);
     for (let index = 0; index < shownColumns.length; index++) {
       const column = shownColumns[index] as number;
+      if (index === gapAt) tds.push(<td key="gap" aria-hidden className="viewer-grid-spacer" />);
+      // The run of columns drawn without a gap that this one is in.
+      const from = index < gapAt ? 0 : Math.max(gapAt, 0);
+      const to = index < gapAt ? gapAt : shownColumns.length;
       const merge = model.merges.get(cellIndex(row, column));
-      // A merged range is drawn once, from its first row in view (or its first frozen row).
+      // A merged range is drawn once, from its first row and column drawn (or its first frozen row).
       const anchorRow = merge ? (frozen ? merge.top : Math.max(merge.top, first)) : row;
-      if (merge && (column !== merge.left || row !== anchorRow)) continue;
+      const anchorColumn = merge ? Math.max(merge.left, shownColumns[from] ?? 0) : column;
+      if (merge && (column !== anchorColumn || row !== anchorRow)) continue;
       const top = merge ? merge.top : row;
-      const ref = `${columnName(column)}${top}`;
-      const { at, cell, shown, text } = contentOf(top, column);
-      const style = styleOf(top, column);
+      // Text that runs on from a column not drawn is drawn from the first one that is.
+      const layout =
+        index === gapAt && carried ? carried : layoutOf(top, merge?.left ?? column, merge);
+      const { at, shown, text, style, font, horizontal, wraps, numeric, display } = layout;
+      const { unsaved, unsavedMark, right, width } = layout;
+      const leftmost = layout.column;
+      const ref = `${columnName(leftmost)}${top}`;
       const isHighlighted = highlighted?.has(cellKey(sheet.name, ref)) ?? false;
       // A cell two quotes share shows as the one the viewer is on.
       const of = isHighlighted ? (quoteOf?.get(cellKey(sheet.name, ref)) ?? []) : [];
       const quote = of.includes(step) ? step : of[0];
-      const isPicked = activeRange !== null && isInRange(activeRange, top, column);
+      const isPicked = activeRange !== null && isInRange(activeRange, top, leftmost);
 
-      // Its extent: merged rows and columns in view, or empty cells its text spills over.
+      // Its extent: the columns drawn it covers, and merged rows in view.
       let spanColumns = 1;
+      while (index + spanColumns < to && (shownColumns[index + spanColumns] as number) <= right) {
+        spanColumns++;
+      }
       let spanRows = 1;
-      let width = columns.size(column);
       let boxHeight = height;
-      let right = column;
       let bottom = row;
       if (merge) {
         const lastRow = frozen
           ? Math.min(merge.bottom, model.frozen.rows)
           : Math.min(merge.bottom, last);
         const mergedRows = rows.visible(anchorRow, lastRow);
-        const mergedColumns = shownColumns.filter(
-          (each) => each >= merge.left && each <= merge.right,
-        );
         spanRows = Math.max(1, mergedRows.length);
-        spanColumns = Math.max(1, mergedColumns.length);
-        width = mergedColumns.reduce((sum, each) => sum + columns.size(each), 0);
         boxHeight = mergedRows.reduce((sum, each) => sum + rows.size(each), 0);
-        right = merge.right;
         bottom = merge.bottom;
-      }
-      const font = fullFont(style, model.book);
-      const horizontal = style?.horizontal ?? "general";
-      const wraps = style?.wrap || horizontal === "justify" || horizontal === "distributed";
-      const numeric = cell?.numeric ?? false;
-      let display = text;
-      const spillOver = (measured: number) => {
-        let next = index + 1;
-        while (width - 2 * CELL_PADDING < measured && next < shownColumns.length) {
-          const over = shownColumns[next] as number;
-          if (!spillable(row, over)) break;
-          width += columns.size(over);
-          spanColumns++;
-          right = over;
-          next++;
-        }
-      };
-      // A formula the file saved no result for says so; it is never shown as 0 (#1514).
-      const unsaved = !csv && !cell && (model.look?.noValue.has(at) ?? false);
-      let unsavedMark = false;
-      if (unsaved) {
-        display = t("sheet.noSavedValue");
-        const measured = measure(display, canvasFont(font, model.points));
-        if (!merge && column >= model.frozen.columns) spillOver(measured);
-        // Words the cell still can't hold would be cut mid-letter: a dash, and the words on hover.
-        if (width - 2 * CELL_PADDING < measured) {
-          display = "\u2014";
-          unsavedMark = true;
-        }
-      }
-      if (!csv && cell && !merge && text) {
-        let measured = model.widths.get(at);
-        if (measured === undefined) {
-          measured = measure(text, canvasFont(font, model.points));
-          model.widths.set(at, measured);
-        }
-        const room = width - 2 * CELL_PADDING;
-        if (numeric && measured > room) {
-          // A number too wide for its column shows as "####".
-          display = "#".repeat(
-            Math.max(1, Math.floor(room / measure("#", canvasFont(font, model.points)))),
-          );
-        } else if (
-          !numeric &&
-          !wraps &&
-          (horizontal === "general" || horizontal === "left") &&
-          measured > room &&
-          column >= model.frozen.columns
-        ) {
-          // Text runs on over the empty cells to its right.
-          spillOver(measured);
-        } else if (horizontal === "centerContinuous" && column >= model.frozen.columns) {
-          // Centred across the empty cells to its right that are centred across too.
-          let next = index + 1;
-          while (next < shownColumns.length) {
-            const over = shownColumns[next] as number;
-            if (!spillable(row, over) || styleOf(row, over)?.horizontal !== "centerContinuous") {
-              break;
-            }
-            width += columns.size(over);
-            spanColumns++;
-            right = over;
-            next++;
-          }
-        }
       }
 
       const css: CSSProperties = {};
       const shadows: string[] = [];
-      if (!csv || style) Object.assign(css, model.css[styleIndexAt(model, top, column)]);
+      if (!csv || style) Object.assign(css, model.css[styleIndexAt(model, top, leftmost)]);
       const edges = cellEdges(
         style,
         styleOf(top, right + 1),
-        styleOf(bottom + 1, column),
+        styleOf(bottom + 1, leftmost),
         model.gridlines,
       );
       edgeCss(edges.right, "right", css, shadows);
@@ -1197,12 +1295,15 @@ function Grid({
         paddingLeft: CELL_PADDING + (align === "left" ? indent : 0),
         paddingRight: CELL_PADDING + (align === "right" ? indent : 0),
         whiteSpace: wraps ? "pre-wrap" : "nowrap",
+        // Drawn from a later column than its own: placed where its own would put it.
+        ...(column > leftmost && { marginLeft: columns.start(leftmost) - columns.start(column) }),
       };
       if (shown?.color) css.color = shown.color;
       const note = model.look?.notes.get(at);
       tds.push(
         <td
           key={column}
+          aria-colindex={leftmost + 2}
           data-ref={ref}
           data-row={top}
           data-quote-highlight={isHighlighted ? "" : undefined}
@@ -1233,13 +1334,15 @@ function Grid({
       // The columns its text spilled over are drawn by it (a merge's are skipped above).
       if (!merge) index += spanColumns - 1;
     }
+    if (tailWidth > 0) tds.push(<td key="tail" aria-hidden className="viewer-grid-spacer" />);
     const headerCss: CSSProperties | undefined = frozen
       ? { top: HEADER_HEIGHT + rows.start(row), zIndex: 7 }
       : undefined;
     return (
-      <tr key={row} style={{ height }}>
+      <tr key={row} aria-rowindex={row + 1} style={{ height }}>
         <th
           scope="row"
+          aria-colindex={1}
           className={highlightedRows.has(row) ? "viewer-row--cited" : undefined}
           data-row-header={row}
           data-quote-skip=""
@@ -1254,7 +1357,7 @@ function Grid({
 
   const bodyRows: ReactNode[] = [];
   for (const row of rows.visible(first, last)) bodyRows.push(drawRow(row, false));
-  const spannedColumns = shownColumns.length + 1;
+  const spannedColumns = shownColumns.length + 1 + (gapAt >= 0 ? 1 : 0) + (tailWidth > 0 ? 1 : 0);
   const style = {
     "--grid-width": `${ROW_HEADER_WIDTH + columns.total}px`,
   } as CSSProperties;
@@ -1290,20 +1393,29 @@ function Grid({
         {activeRange ? `${t("viewer.selection.range")} · ${activeSize}` : ""}
       </span>
       <div className="relative w-max" style={style}>
-        <table ref={table} className={`viewer-grid ${csv ? "" : "viewer-grid--styled"}`}>
+        <table
+          ref={table}
+          aria-rowcount={rows.count + 1}
+          aria-colcount={columns.count + 1}
+          className={`viewer-grid ${csv ? "" : "viewer-grid--styled"}`}
+        >
           <colgroup>
             <col style={{ width: ROW_HEADER_WIDTH }} />
-            {shownColumns.map((column) => (
-              <col key={column} style={{ width: columns.size(column) }} />
-            ))}
+            {shownColumns.map((column, index) => [
+              index === gapAt && <col key="gap" style={{ width: gapWidth }} />,
+              <col key={column} style={{ width: columns.size(column) }} />,
+            ])}
+            {tailWidth > 0 && <col style={{ width: tailWidth }} />}
           </colgroup>
           <thead>
-            <tr>
-              <td className="viewer-grid-corner" />
-              {shownColumns.map((column) => (
+            <tr aria-rowindex={1}>
+              <td className="viewer-grid-corner" aria-colindex={1} />
+              {shownColumns.map((column, index) => [
+                index === gapAt && <td key="gap" aria-hidden className="viewer-grid-spacer" />,
                 <th
                   key={column}
                   scope="col"
+                  aria-colindex={column + 2}
                   style={
                     column < model.frozen.columns
                       ? { left: ROW_HEADER_WIDTH + columns.start(column), zIndex: 9 }
@@ -1311,8 +1423,9 @@ function Grid({
                   }
                 >
                   {columnName(column)}
-                </th>
-              ))}
+                </th>,
+              ])}
+              {tailWidth > 0 && <td aria-hidden className="viewer-grid-spacer" />}
             </tr>
           </thead>
           <tbody>

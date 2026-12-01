@@ -92,6 +92,23 @@ export class Axis {
   }
 }
 
+/**
+ * Where to scroll one way so a cell from `start` to `end` shows in a view `size` long whose first
+ * `held` pixels are covered by headers and frozen panes, moving as little as it can: its start
+ * when it is wider than the room.
+ */
+export function scrollToShow(
+  scroll: number,
+  start: number,
+  end: number,
+  held: number,
+  size: number,
+): number {
+  if (start < scroll + held) return start - held;
+  if (end > scroll + size) return Math.min(start - held, end - size);
+  return scroll;
+}
+
 /** Excel's line height for a font size: 11pt text sits in a 15pt (20px) row. */
 export function rowHeightFor(points: number, lines: number): number {
   return Math.round((lines * points * 4 * 15) / (3 * 11));
