@@ -3,6 +3,7 @@ import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import {
   type NoteState,
   type NoteStateMark,
+  notCheckedOf,
   noteStateParts,
   noteStateShowsUnread,
   noteStateUnreadWords,
@@ -201,13 +202,11 @@ function leftParts(state: NoteState, t: Translate, language: Language): string[]
   ];
 }
 
-export interface VerifyButtonInput extends Omit<CheckButtonInput, "state" | "wholeCheck"> {
+export interface VerifyButtonInput extends Omit<CheckButtonInput, "wholeCheck"> {
   /** The claims waiting for Check: those found and not yet checked, or else the sentences to check. */
   toCheck: number;
-  /** The claims a check has marked, and those of them that need a look or weren't checked. */
+  /** The claims a check has marked. */
   marked: number;
-  look: number;
-  notChecked: number;
 }
 
 /** The same button on a Note made to check someone else's file (#97), which counts its claims. */
@@ -253,40 +252,49 @@ export function verifyButtonOf(
   const checked = t(input.marked === 1 ? "verify.checked.one" : "verify.checked", {
     count: format(input.marked),
   });
-  if (input.look > 0) {
-    const look = t(input.look === 1 ? "verify.needLook.one" : "verify.needLook", {
-      count: format(input.look),
+  // What needs a look, what isn't checked and the ✓ are the Note's state, which Home's row reads
+  // too, so the two can't say otherwise (#3986).
+  const { state } = input;
+  const left = state ? notCheckedOf(state) : 0;
+  const notChecked = t("verify.notChecked", { count: format(left) });
+  const lookCount = state?.look ?? 0;
+  if (lookCount > 0) {
+    const look = t(lookCount === 1 ? "verify.needLook.one" : "verify.needLook", {
+      count: format(lookCount),
     });
     return {
       ...base,
       kind: "look",
       words: look,
       count: null,
-      short: format(input.look),
-      title: `${checked} · ${look}`,
+      short: format(lookCount),
+      title: [checked, look, ...(left > 0 ? [notChecked] : [])].join(" · "),
       tone: "warning",
       mark: "unsupported",
     };
   }
-  if (input.notChecked > 0) {
-    const notChecked = t("verify.notChecked", { count: format(input.notChecked) });
+  if (left > 0) {
+    // Figures asking for a new check keep the check's verdict without its ✓, as an ordinary
+    // Note's sentences do (#3840).
+    const asking = state?.mark === "recheck";
     return {
       ...base,
-      kind: "said",
-      words: notChecked,
+      kind: asking ? "checked" : "said",
+      words: asking ? t("health.state.checked.noTime") : notChecked,
       count: null,
       title: `${checked} · ${notChecked}`,
       tone: "neutral",
       mark: "notChecked",
     };
   }
+  const clean = state?.tone === "success";
   return {
     ...base,
     kind: "checked",
     words: t("health.state.checked.noTime"),
     count: null,
     title: checked,
-    tone: "success",
-    mark: "checked",
+    tone: clean ? "success" : "neutral",
+    mark: clean ? "checked" : (state?.mark ?? "notChecked"),
   };
 }
