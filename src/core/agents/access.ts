@@ -212,6 +212,8 @@ import {
   HANDLE,
   HeldParagraph,
   type KeptParagraph,
+  type MovedNames,
+  movedNames,
   type NamedChange,
   type NamedNote,
   type NamedOptions,
@@ -220,6 +222,8 @@ import {
   proposeNamed,
   type Settled,
   settledOf,
+  type TakenOut,
+  takenOutBeyond,
 } from "./proposals";
 import {
   MAX_PARTED_CHARS,
@@ -661,6 +665,10 @@ export interface AgentProposed extends AgentToldCitations {
   waitingInNote: number;
   /** What a next change is built on; the Note's text isn't sent back (#3941): `read_mind` reads it. */
   version: string;
+  /** What the change did to the names the agent read, when it moved any (#3970). */
+  moved?: string;
+  /** What the change took out beyond the names it gave: a table with its rows, or paragraphs (#4033). */
+  removed?: string;
   /** The last paragraph's name in this version (e.g. "¶7"), or null when the Note has none (#3941). */
   lastParagraph: string | null;
   /** Sentences of the text with no Citation in them, each named by its paragraph, at most `MAX_UNCITED`. */
@@ -1193,6 +1201,87 @@ const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] = [
   ["object", "agents.check.changeObject"],
   ["too-long", "agents.check.changeTooLong"],
 ];
+
+/** The words for a stretch of names a change moved, by how far it reaches and which way. */
+const MOVED_LINES: Readonly<
+  Record<"on" | "range", Readonly<Record<"higher" | "lower", MessageKey>>>
+> = {
+  on: { higher: "agents.propose.moved.on.higher", lower: "agents.propose.moved.on.lower" },
+  range: {
+    higher: "agents.propose.moved.range.higher",
+    lower: "agents.propose.moved.range.lower",
+  },
+};
+
+const rowsSaid = (rows: number, t: Say) =>
+  t(rows === 1 ? "agents.mind.rows.one" : "agents.mind.rows.other", { rows });
+
+const MAX_NAME_STRETCHES = 5;
+
+/** Names as stretches of names in a row, "¶4 to ¶9, ¶12", then how many paragraphs more. */
+function namesSaid(names: readonly string[], t: Say): string {
+  const stretches: { from: string; to: string; count: number }[] = [];
+  for (const name of names) {
+    const last = stretches.at(-1);
+    if (last && Number(name.slice(1)) === Number(last.to.slice(1)) + 1) {
+      last.to = name;
+      last.count++;
+    } else stretches.push({ from: name, to: name, count: 1 });
+  }
+  const listed = stretches.slice(0, MAX_NAME_STRETCHES);
+  const said = listed.map(({ from, to }) =>
+    from === to ? from : t("agents.propose.namesFromTo", { from, to }),
+  );
+  const more = names.length - listed.reduce((sum, each) => sum + each.count, 0);
+  if (more > 0) said.push(t("agents.propose.namesMore", { count: more }));
+  return said.join(t("agents.propose.namesJoin"));
+}
+
+/**
+ * What a call took out beyond the names it gave, so an answer of "applied" hides none of it; of a
+ * call whose changes wait for the User, what it takes out once the User applies them.
+ */
+function takenOutLine(taken: TakenOut, waits: boolean, t: Say): string | null {
+  const lines = taken.tables.map(({ name, rows }) =>
+    t(waits ? "agents.propose.tableTakenOutWaits" : "agents.propose.tableTakenOut", {
+      name,
+      rows: rowsSaid(rows, t),
+    }),
+  );
+  if (taken.names.length > 0) {
+    const one = taken.names.length === 1;
+    lines.push(
+      t(
+        waits
+          ? one
+            ? "agents.propose.alsoTakesOutWaits.one"
+            : "agents.propose.alsoTakesOutWaits.other"
+          : one
+            ? "agents.propose.alsoTookOut.one"
+            : "agents.propose.alsoTookOut.other",
+        { count: taken.names.length, names: namesSaid(taken.names, t) },
+      ),
+    );
+  }
+  return lines.length === 0 ? null : lines.join(" ");
+}
+
+/** What a change did to the names the agent read, a sentence a stretch; null when it moved none. */
+function movedLine(stretches: readonly MovedNames[], t: Say): string | null {
+  if (stretches.length === 0) return null;
+  return stretches
+    .map(({ from, to, by }) => {
+      const count = Math.abs(by);
+      if (to === from) {
+        return t("agents.propose.moved.one", { from, now: `¶${Number(from.slice(1)) + by}` });
+      }
+      const way = by > 0 ? "higher" : "lower";
+      return to === null
+        ? t(MOVED_LINES.on[way], { from, count })
+        : t(MOVED_LINES.range[way], { from, to, count });
+    })
+    .join(" ");
+}
 
 /** Reasons a change wasn't kept that ask the agent to re-report that sentence (#3973). */
 const ACTIONABLE_CHANGE_NOT_KEPT: ReadonlySet<ChangeNotKept> = new Set([
@@ -6290,6 +6379,7 @@ export function createAgentAccess(
     busy: t("agents.mind.busy"),
     yours: t("agents.mind.yours"),
     yoursRemoved: t("agents.mind.yoursRemoved"),
+    table: (rows: number) => t("agents.mind.table", { rows: rowsSaid(rows, t) }),
     untitledTab: (number: number) => t("noteTabs.defaultTitle", { n: number }),
   });
 
@@ -9116,9 +9206,15 @@ export function createAgentAccess(
         const mapWriteError = (error: unknown): never => {
           if (error instanceof ChangeRefused) {
             const line = error.left ? visuals.line(error.left) : "";
+            const { rows } = error.values;
             throw new AgentRefusedError(
               "invalid",
-              t(error.key, { ...error.values, name: error.paragraph, line }),
+              t(error.key, {
+                ...error.values,
+                ...(typeof rows === "number" && { rows: rowsSaid(rows, t) }),
+                name: error.paragraph,
+                line,
+              }),
             );
           }
           if (!(error instanceof HeldParagraph)) throw error;
@@ -9134,10 +9230,16 @@ export function createAgentAccess(
         // while the Note's words stand as they were then: its own change landing, a window saving
         // the Note again or a Check moved it on, not the User (#3917). A paragraph it changes must
         // still be as much the User's, and cite only what the pairing reaches, as it was then.
-        const builtOnTold = (blocks: Y.XmlFragment, note: NamedNote): AskedChange[] => {
+        // `read`: the names as that version told them, which the agent holds as it writes.
+        const builtOnTold = (
+          blocks: Y.XmlFragment,
+          note: NamedNote,
+        ): { changes: AskedChange[]; read: readonly { name: string; blockId: string }[] } => {
           const kept = deps.versions.get(key);
           const then = kept?.told.find((each) => each.version === version);
-          if (!then && note.version === version) return resolvedAsked;
+          if (!then && note.version === version) {
+            return { changes: resolvedAsked, read: note.paragraphs };
+          }
           const settled = settledOf(blocks, pairing.id, reaches);
           // A version still current holds the words it was told; an older one must settle as it.
           if (!then || (note.version !== version && then.settled !== settled.version)) {
@@ -9158,7 +9260,7 @@ export function createAgentAccess(
             then.endedAt !== undefined && kept?.told.at(-1)?.version === version
               ? now.get(then.endedAt)
               : undefined;
-          return resolvedAsked.map((change, index) => {
+          const changes = resolvedAsked.map((change, index) => {
             if (change.n === null) {
               return index === 0 && goesOn !== undefined ? { ...change, n: goesOn } : change;
             }
@@ -9194,15 +9296,17 @@ export function createAgentAccess(
               throw new AgentRefusedError("changed", t("agents.problem.changedByYou"));
             return { ...change, n };
           });
+          const read = [...then.blocks].map(([n, blockId]) => ({ name: `¶${n}`, blockId }));
+          return { changes, read };
         };
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
-          const changes = builtOnTold(blocks, note);
+          const { changes, read } = builtOnTold(blocks, note);
           if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) {
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
           const placed = placeChanges(changes, note, t);
-          return { note, placed };
+          return { note, placed, read };
         };
         /** The Note as the call leaves it, as it tells the agent so. */
         const leftAs = (blocks: Y.XmlFragment) => ({
@@ -9253,7 +9357,7 @@ export function createAgentAccess(
           blocks: Y.XmlFragment,
           mode: "core-accept" | "editor-stage" | "held" | "standard",
         ) => {
-          const { note, placed } = assertVersionAndPlace(blocks);
+          const { note, placed, read } = assertVersionAndPlace(blocks);
           askedHere =
             mode === "standard" &&
             front !== null &&
@@ -9348,17 +9452,29 @@ export function createAgentAccess(
                   blocks,
                   (each) => each.request !== request && requestOwn.has(each.request),
                 );
+          const left = leftAs(blocks);
           return {
             ...proposed,
             kinds,
             summary,
             aiUse,
             stateVector,
+            readBefore: read,
             moved,
             holds,
             earlier,
             adds: addsOf(placed, note),
-            ...leftAs(blocks),
+            ...left,
+            takenOut: takenOutBeyond(
+              read,
+              note,
+              new Set(
+                placed.flatMap((change) =>
+                  change.kind === "add" ? [] : (note.paragraphs[change.at]?.blockId ?? []),
+                ),
+              ),
+              left.now,
+            ),
           };
         };
         let written: ReturnType<typeof write>;
@@ -9520,6 +9636,10 @@ export function createAgentAccess(
           : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
         const lastParagraph = written.now.paragraphs.at(-1)?.name ?? null;
+        // First, where it can't be missed: a later change by a name read before this one would
+        // land in another paragraph (#3970).
+        const moved = movedLine(movedNames(written.readBefore, written.now.paragraphs), t);
+        const removed = takenOutLine(written.takenOut, !applied, t);
         const paragraphByBlock = new Map(
           written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
         );
@@ -9544,6 +9664,8 @@ export function createAgentAccess(
             citations,
             leftOut(written.refused),
             (told, refused) => ({
+              ...(moved !== null && { moved }),
+              ...(removed !== null && { removed }),
               mindId: mind.id,
               status: applied ? ("applied" as const) : ("waiting" as const),
               waiting: applied ? 0 : written.waiting + written.earlier,

@@ -9194,6 +9194,9 @@ export const en = {
   // language, as read_mind's description names it (#3753).
   "agents.mind.yours": "✓",
   "agents.mind.yoursRemoved": "✗",
+  "agents.mind.table": "(table, {rows})",
+  "agents.mind.rows.one": "1 row",
+  "agents.mind.rows.other": "{rows} rows",
   "agents.mind.busy": "(being written)",
   // Before a paragraph of a note the agent wrote that holds the User's own words (#3371).
   "agents.mind.usersWrote": "(the User wrote this)",
@@ -9244,6 +9247,11 @@ export const en = {
     "It waits for the User in the note, and so do your earlier changes in this request: together they rewrite most of their own text, so they can choose Apply or Discard.",
   "agents.propose.windowGoneWithEarlier":
     "It waits for the User in the note, and so do your earlier changes in this request: the window they asked from has closed or reloaded, so they accept or reject them there.",
+  "agents.propose.moved.on.higher": "Names you read from {from} on are now {count} higher.",
+  "agents.propose.moved.on.lower": "Names you read from {from} on are now {count} lower.",
+  "agents.propose.moved.range.higher": "Names you read from {from} to {to} are now {count} higher.",
+  "agents.propose.moved.range.lower": "Names you read from {from} to {to} are now {count} lower.",
+  "agents.propose.moved.one": "The paragraph you read as {from} is now {now}.",
   "agents.propose.ownOutsideSelection":
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
   "agents.propose.firstAdd":
@@ -9268,6 +9276,23 @@ export const en = {
     "{name} changes a table another change in this call changes too: send the table once, whole, to its name.",
   "agents.propose.tableAndText":
     "{name} is in a table: send one table alone, which replaces it there, and other text as a change of its own after the table.",
+  "agents.propose.tableWords":
+    "{name} is a table of {rows}: text that is no table would take its place. To add the text before it, send it to {before}; to change the table, send it whole as a table; to take it out, send {name} with remove.",
+  "agents.propose.tableWordsWithTable":
+    "{name} is a table of {rows}: text that is no table would take its place. To add the text before it, send the text and then the table, whole, to {name}; to change the table, send it whole as a table; to take it out, send {name} with remove.",
+  "agents.propose.tableTakenOut": "The table {name} is taken out, with its {rows}.",
+  "agents.propose.tableTakenOutWaits":
+    "The table {name}, with its {rows}, goes once the User applies this change.",
+  "agents.propose.alsoTakesOutWaits.one":
+    "Once the User applies this change, it also takes out {names}, which you didn’t name.",
+  "agents.propose.alsoTakesOutWaits.other":
+    "Once the User applies this change, it also takes out {count} paragraphs you didn’t name: {names}.",
+  "agents.propose.alsoTookOut.one": "This also took out {names}, which you didn’t name.",
+  "agents.propose.alsoTookOut.other":
+    "This also took out {count} paragraphs you didn’t name: {names}.",
+  "agents.propose.namesFromTo": "{from} to {to}",
+  "agents.propose.namesMore": "{count} more",
+  "agents.propose.namesJoin": ", ",
   "agents.propose.tableWidth":
     "In {name}, a row has {sent} cells and the table has {expected} columns: send each row with {expected} cells, an empty one as | |.",
   "agents.propose.tableHandle":

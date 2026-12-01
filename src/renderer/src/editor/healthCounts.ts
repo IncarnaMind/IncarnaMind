@@ -164,14 +164,6 @@ const inBlocks = (
   return false;
 };
 
-const inTable = (doc: ProseMirrorNode, pos: number): boolean => {
-  const $pos = doc.resolve(pos);
-  for (let depth = $pos.depth; depth > 0; depth--) {
-    if ($pos.node(depth).type.name === "table") return true;
-  }
-  return false;
-};
-
 /** Each table's grid, read once while the table stays the same. */
 const grids = new WeakMap<ProseMirrorNode, SourceGrid>();
 
@@ -316,7 +308,11 @@ function readParagraphSentences(
   paragraph: ProseMirrorNode,
   fallbackToWorkbookCells: boolean,
 ): readonly ParagraphSentence[] {
-  const places = claimPlaces(paragraph, 0, proposed);
+  let hasProposed = false;
+  paragraph.forEach((child) => {
+    if (!hasProposed && proposed(child)) hasProposed = true;
+  });
+  const places = hasProposed ? claimPlaces(paragraph, 0, proposed) : claimPlaces(paragraph, 0);
   const { inline } = places;
   const citations = inline.flatMap(({ node: child, at, pos: place }) =>
     child.type.name === CITATION_NODE
@@ -371,12 +367,89 @@ function sentencesOf(
   return read;
 }
 
+/** Whether claims are sorted and non-overlapping, so lookups can halve instead of scanning every claim (#3943). */
+function claimsDisjoint(claims: readonly ShownClaim[]): boolean {
+  for (let i = 1; i < claims.length; i++) {
+    const prev = claims[i - 1];
+    const curr = claims[i];
+    if (prev && curr && prev.to > curr.from) return false;
+  }
+  return true;
+}
+
+function claimOverlapping(
+  claims: readonly ShownClaim[],
+  disjoint: boolean,
+  from: number,
+  to: number,
+): ShownClaim | null {
+  if (!disjoint) return claims.find((each) => each.from < to && each.to > from) ?? null;
+  let low = 0;
+  let high = claims.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const each = claims[mid];
+    if (each && each.to <= from) low = mid + 1;
+    else high = mid;
+  }
+  const hit = claims[low];
+  return hit && hit.from < to && hit.to > from ? hit : null;
+}
+
+function claimsWithin(
+  claims: readonly ShownClaim[],
+  disjoint: boolean,
+  from: number,
+  to: number,
+): ShownClaim[] {
+  if (!disjoint) return claims.filter((claim) => claim.from >= from && claim.to <= to);
+  let low = 0;
+  let high = claims.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const each = claims[mid];
+    if (each && each.from < from) low = mid + 1;
+    else high = mid;
+  }
+  const found: ShownClaim[] = [];
+  for (let i = low; i < claims.length; i++) {
+    const each = claims[i];
+    if (!each || each.from > to) break;
+    if (each.to <= to) found.push(each);
+  }
+  return found;
+}
+
+function chartClaimAt(
+  claims: readonly ShownClaim[],
+  disjoint: boolean,
+  from: number,
+): ShownClaim | null {
+  if (!disjoint)
+    return claims.find((claim) => claim.kind === "chart" && claim.from === from) ?? null;
+  let low = 0;
+  let high = claims.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const each = claims[mid];
+    if (each && each.from < from) low = mid + 1;
+    else high = mid;
+  }
+  for (let i = low; i < claims.length; i++) {
+    const each = claims[i];
+    if (!each || each.from > from) break;
+    if (each.kind === "chart") return each;
+  }
+  return null;
+}
+
 function eachSentence(
   doc: ProseMirrorNode,
   input: SentenceInput,
   visit: (place: SentencePlace) => void,
   visitTable?: (table: ProseMirrorNode, pos: number) => void,
 ): void {
+  const disjointClaims = claimsDisjoint(input.claims);
   const skipped = input.skipped ?? new Set<string>();
   const uncheckedBlocks = input.uncheckedBlocks ?? new Set<string>();
   const kept = input.kept ?? [];
@@ -400,8 +473,14 @@ function eachSentence(
     { rowLabel: string; colHeading: string; column: number; rowCells: WorkbookRowCell[] }
   >();
   let tableHeadings: string[] = [];
-  doc.descendants((node, pos) => {
-    if (UNCOUNTED.has(node.type.name) || proposed(node)) return false;
+  const walk = (node: ProseMirrorNode, pos: number, blockId: unknown, table: boolean): void => {
+    const descend = () => {
+      const nextTable = table || node.type.name === "table";
+      node.forEach((child, offset) => {
+        walk(child, pos + 1 + offset, blockId, nextTable);
+      });
+    };
+    if (UNCOUNTED.has(node.type.name) || proposed(node)) return;
     // An Analysis's own table and its caption are its run's, never sentences to check (#2378).
     if (
       node.type.name === "table" &&
@@ -409,7 +488,7 @@ function eachSentence(
       (input.tableKept?.(node) ?? true)
     ) {
       visitTable?.(node, pos);
-      return false;
+      return;
     }
     if (workbook) {
       if (node.type.name === "table") {
@@ -421,10 +500,11 @@ function eachSentence(
             tableHeadings.push(para ? cellWords(para) : "");
           });
         }
-        return true;
+        descend();
+        return;
       }
       if (node.type.name === "tableRow") {
-        if (node.firstChild?.type.name === "tableHeader") return false;
+        if (node.firstChild?.type.name === "tableHeader") return;
         let offset = pos + 1;
         const cells = workbookRowCells(node, typedIds, formulaIds).map((cell, index) => {
           const from = offset;
@@ -432,9 +512,9 @@ function eachSentence(
           return { ...cell, from, to: offset };
         });
         const rowEnd = pos + node.nodeSize;
-        const rowClaims = input.claims.filter((claim) => claim.from >= pos && claim.to <= rowEnd);
+        const rowClaims = claimsWithin(input.claims, disjointClaims, pos, rowEnd);
         const texts = cells.map((c) => c.text);
-        if (rowClaims.length === 0 && isWorkbookSectionRow(texts)) return false;
+        if (rowClaims.length === 0 && isWorkbookSectionRow(texts)) return;
         if (perCellWorkbook) {
           if (isOnlyWorkedOutRow(cells)) {
             for (const c of cells) {
@@ -448,7 +528,7 @@ function eachSentence(
           }
         } else {
           if (typedIds !== null && rowClaims.length === 0 && isOnlyWorkedOutRow(cells)) {
-            return false;
+            return;
           }
           const anchorIndex = cells.findIndex((c) => c.text !== "");
           const anchor = anchorIndex >= 0 ? cells[anchorIndex] : undefined;
@@ -480,24 +560,24 @@ function eachSentence(
             rowCells,
           });
         });
-        return true;
+        descend();
+        return;
       }
-      if (node.type.name === "tableCell" && skippedCells.has(pos)) return false;
+      if (node.type.name === "tableCell" && skippedCells.has(pos)) return;
     }
     if (
       node.type.name === "paragraph" &&
       holdsTableMarker(node) &&
       onlyNamesItsTable(lineText(node))
     )
-      return false;
+      return;
     if (node.type.name === CHART_NODE) {
       const chart = readChart(node.attrs);
-      if (chartPoints(chart).length === 0 || fromAnalysisOnly(chart)) return false;
+      if (chartPoints(chart).length === 0 || fromAnalysisOnly(chart)) return;
       const text = chartCheckText(chart);
       const from = pos;
       const to = pos + node.nodeSize;
-      const claim =
-        input.claims.find((claim) => claim.kind === "chart" && claim.from === from) ?? null;
+      const claim = chartClaimAt(input.claims, disjointClaims, from);
       const inUncheckedBlock = inBlocks(doc, pos, node, uncheckedBlocks);
       visit({
         kind: "chart",
@@ -518,23 +598,24 @@ function eachSentence(
         }),
         ...(inUncheckedBlock && { inUncheckedBlock: true }),
       });
-      return false;
+      return;
     }
-    if (!node.isTextblock) return true;
-    if (node.type.name !== "paragraph") return false;
+    if (!node.isTextblock) {
+      descend();
+      return;
+    }
+    if (node.type.name !== "paragraph") return;
     const ownId = node.attrs[BLOCK_ID_ATTRIBUTE];
     if (
       typedIds === null &&
       formulaIds !== null &&
       typeof ownId === "string" &&
       formulaIds.has(ownId) &&
-      !input.claims.some((each) => each.from < pos + node.nodeSize && each.to > pos)
+      claimOverlapping(input.claims, disjointClaims, pos, pos + node.nodeSize) === null
     ) {
-      return false;
+      return;
     }
-    const blockId = doc.resolve(pos + 1).node(1).attrs[BLOCK_ID_ATTRIBUTE];
     const inUncheckedBlock = inBlocks(doc, pos, node, uncheckedBlocks);
-    const table = inTable(doc, pos);
     const value = table && inValueCell(doc, pos);
     const cellInfo = (() => {
       if (!workbook || !table) return undefined;
@@ -548,7 +629,7 @@ function eachSentence(
       const to = pos + sentence.to;
       const words = sentence.text;
       const { hasFigures } = sentence;
-      const claim = input.claims.find((each) => each.from < to && each.to > from) ?? null;
+      const claim = claimOverlapping(input.claims, disjointClaims, from, to);
       if (
         perCellWorkbook &&
         cellInfo &&
@@ -590,7 +671,9 @@ function eachSentence(
         ...(inUncheckedBlock && { inUncheckedBlock: true }),
       });
     }
-    return false;
+  };
+  doc.forEach((child, offset) => {
+    walk(child, offset, child.attrs[BLOCK_ID_ATTRIBUTE], false);
   });
 }
 

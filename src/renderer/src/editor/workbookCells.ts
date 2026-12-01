@@ -14,6 +14,7 @@ import { readProposalAttribute } from "../../../shared/proposals";
 import { INLINE_NODE } from "../../../shared/sentences";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { onlyLabelsItsRow, type WorkbookRowCell } from "../../../shared/workbookTable";
+import type { ChangedTextBlock } from "./changedBlocks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 
 /** Words or a node a change adds: not the Mind's until it is accepted. */
@@ -96,4 +97,54 @@ export function rowLabelAt(
   const cells = workbookRowCells($pos.node(depth - 1), typedIds, formulaIds);
   const column = $pos.index(depth - 1);
   return (sentence) => onlyLabelsItsRow(cells, column, sentence.trim());
+}
+
+/**
+ * `changed` with the first paragraph of every other cell in each changed cell's row, in document
+ * order, for a workbook checked cell by cell: whether a cell only labels its row reads the whole row
+ * (`rowLabelAt`), so an edit elsewhere in the row can make a label's old mark one again, or take it
+ * away (#3506).
+ */
+export function withRowsOfChanged(
+  doc: ProseMirrorNode,
+  changed: readonly ChangedTextBlock[],
+  workbook: WorkbookCheck | null,
+): readonly ChangedTextBlock[] {
+  if (!workbook?.typedBlocks || workbook.cells === undefined) return changed;
+  const rows = new Map<number, ProseMirrorNode>();
+  for (const { afterFrom } of changed) {
+    const $pos = doc.resolve(afterFrom + 1);
+    const depth = $pos.depth - 2;
+    if (depth >= 1 && $pos.node(depth).type.name === "tableRow")
+      rows.set($pos.start(depth), $pos.node(depth));
+  }
+  if (rows.size === 0) return changed;
+  const known = new Set(changed.map((each) => each.afterFrom));
+  const others: { afterFrom: number; block: ProseMirrorNode }[] = [];
+  for (const [start, row] of rows)
+    row.forEach((cell, offset) => {
+      const block = cell.firstChild;
+      const afterFrom = start + offset + 1;
+      if (block?.isTextblock && !known.has(afterFrom)) others.push({ afterFrom, block });
+    });
+  others.sort((a, b) => a.afterFrom - b.afterFrom);
+  const all: ChangedTextBlock[] = [];
+  let at = 0;
+  let shift = 0;
+  for (const { afterFrom, block } of others) {
+    for (let next = changed[at]; next && next.afterFrom < afterFrom; next = changed[++at]) {
+      all.push(next);
+      shift = next.afterTo - next.beforeTo;
+    }
+    const afterTo = afterFrom + block.nodeSize;
+    all.push({
+      beforeFrom: afterFrom - shift,
+      beforeTo: afterTo - shift,
+      afterFrom,
+      afterTo,
+      block,
+    });
+  }
+  all.push(...changed.slice(at));
+  return all;
 }

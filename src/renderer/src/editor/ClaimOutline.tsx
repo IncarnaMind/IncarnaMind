@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import type { Transaction } from "@tiptap/pm/state";
 import { useLayoutEffect, useState } from "react";
 import { claimByKey } from "./claimChecks";
 import { type Box, lineBoxes } from "./lineBoxes";
@@ -38,6 +39,19 @@ export function ClaimOutline({
 
   useLayoutEffect(() => {
     let frame = 0;
+    let lastRange: { from: number; to: number; inTable: boolean } | null = null;
+    let lastWidth: number | null = null;
+    const isInTable = (pos: number): boolean => {
+      try {
+        const $pos = editor.state.doc.resolve(Math.min(pos, editor.state.doc.content.size));
+        for (let depth = 1; depth <= $pos.depth; depth++) {
+          if ($pos.node(depth).type.spec.tableRole === "table") return true;
+        }
+      } catch {
+        return true;
+      }
+      return false;
+    };
     const measure = () => {
       frame = 0;
       if (editor.isDestroyed) return;
@@ -47,9 +61,15 @@ export function ClaimOutline({
           ? null
           : claimByKey(editor.state, id)?.sentence;
       if (!sentence) {
+        lastRange = null;
         setBoxes([]);
         return;
       }
+      lastRange = {
+        from: sentence.from,
+        to: sentence.to,
+        inTable: isInTable(sentence.from),
+      };
       if ("node" in sentence && sentence.node) {
         const element = editor.view.nodeDOM(sentence.from);
         if (!(element instanceof HTMLElement)) {
@@ -88,26 +108,55 @@ export function ClaimOutline({
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
     };
+    const onTransaction = ({ transaction }: { transaction: Transaction }) => {
+      if (!transaction.docChanged) return;
+      if (lastRange !== null && !lastRange.inTable && transaction.steps.length > 0) {
+        let minOldStart = Number.POSITIVE_INFINITY;
+        let hasRange = false;
+        for (const step of transaction.steps) {
+          step.getMap().forEach((oldStart) => {
+            hasRange = true;
+            if (oldStart < minOldStart) minOldStart = oldStart;
+          });
+        }
+        if (hasRange && minOldStart > lastRange.to) return;
+      }
+      schedule();
+    };
     measure();
-    editor.on("transaction", schedule);
-    const resizes = new ResizeObserver(schedule);
+    editor.on("transaction", onTransaction);
+    const resizes = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? editor.view.dom.clientWidth;
+      if (lastWidth === null) {
+        lastWidth = width;
+        return;
+      }
+      if (Math.abs(width - lastWidth) < 0.5) return;
+      lastWidth = width;
+      schedule();
+    });
     resizes.observe(editor.view.dom);
     document.fonts.addEventListener("loadingdone", schedule);
     return () => {
       cancelAnimationFrame(frame);
-      editor.off("transaction", schedule);
+      editor.off("transaction", onTransaction);
       resizes.disconnect();
       document.fonts.removeEventListener("loadingdone", schedule);
     };
   }, [editor, id, layer, rangeOf]);
 
-  return boxes.map((box) => (
+  return boxes.map((box, index) => (
     <div
-      key={`${box.top}:${box.left}`}
+      // biome-ignore lint/suspicious/noArrayIndexKey: outline lines reuse DOM nodes as a sentence shifts vertically (#3943).
+      key={index}
       data-testid="claim-outline"
       aria-hidden="true"
       className="claim-outline"
-      style={box}
+      style={{
+        width: box.width,
+        height: box.height,
+        translate: `${box.left}px ${box.top}px`,
+      }}
     />
   ));
 }

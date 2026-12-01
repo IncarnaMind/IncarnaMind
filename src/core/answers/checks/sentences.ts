@@ -1013,6 +1013,34 @@ export function markedSentences(blocks: Y.XmlFragment): MarkedSentence[] {
   return firstMarks(blocks, marksOfBlock);
 }
 
+/**
+ * Fast check for whether any sentence, chart or calculated figure holds a `checking` mark,
+ * avoiding full `readClaimCheck` parsing across hundreds of marks on every cold open (#3943).
+ */
+export function hasCheckingMark(blocks: Y.XmlFragment): boolean {
+  const isChecking = (raw: unknown): boolean =>
+    typeof raw === "object" && raw !== null && (raw as { state?: unknown }).state === "checking";
+  for (const { element } of textBlocks(blocks, { charts: true })) {
+    if (element.nodeName === CHART_NODE) {
+      if (isChecking(element.getAttribute(CLAIM_CHECK_MARK))) return true;
+      continue;
+    }
+    for (const child of element.toArray()) {
+      if (child instanceof Y.XmlElement && child.nodeName === CALCULATED_FIGURE_NODE) {
+        if (isChecking(child.getAttribute(CLAIM_CHECK_MARK))) return true;
+        continue;
+      }
+      if (!(child instanceof Y.XmlText)) continue;
+      for (const run of child.toDelta() as Run[]) {
+        if (!run.attributes) continue;
+        const found = countingCheckOf(run.attributes);
+        if (found && isChecking(found.attrs) && !blank(run)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Whether a check holds the User's keep as their own view, of it whole or of a part or figure. */
 const holdsKeep = (value: unknown): boolean =>
   Array.isArray(value)
