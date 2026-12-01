@@ -1395,6 +1395,7 @@ test("readRecord strips prior explanation and evidence when a check is stale for
       documents: docs,
       kept: [],
       folderId: setup.folderId,
+      title: "",
       t: translatorFor("en"),
       model: () => null,
       readQuote: (attrs) => attrs.quote ?? null,

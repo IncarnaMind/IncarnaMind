@@ -61,9 +61,21 @@ export interface QueuedClaim {
   place?: RecordCitePlace;
   /** Where it is checked, when not where the run's other claims are. */
   scope?: ClaimCheckRequest["scope"];
-  previous?: readonly ClaimCheckPart[];
+  previous?: EarlierCheck;
   priorParts?: readonly ClaimCheckPart[];
 }
+
+/** What an earlier check gave a sentence's very words: its parts, and what it judged them with. */
+export interface EarlierCheck extends Pick<ClaimCheckAttributes, "judgedWith"> {
+  parts: readonly ClaimCheckPart[];
+}
+
+/** `check`'s parts, or `parts` in their place, with what it judged them with; none without parts. */
+export const earlierOf = (
+  check: Pick<ClaimCheckAttributes, "judgedWith" | "parts"> | undefined,
+  parts = check?.parts,
+): EarlierCheck | undefined =>
+  parts && { parts, ...(check?.judgedWith && { judgedWith: check.judgedWith }) };
 
 export interface RunChecksOptions extends CheckRuns {
   content: Pick<MindContent, "edit">;
@@ -82,8 +94,8 @@ type WithResult = (
   sourceText?: string,
   priorParts?: readonly ClaimCheckPart[],
   before?: ClaimCheckAttributes | null,
-  /** The parts an earlier check gave this very text, unlike `priorParts`, which may be of words since changed. */
-  sameTextParts?: readonly ClaimCheckPart[],
+  /** An earlier check of this very text, unlike `priorParts`, which may be of words since changed. */
+  sameText?: EarlierCheck,
 ) => ClaimCheckAttributes;
 
 /** A sentence's mark Not checked for `reason`: its figures and each part still checking say so too. */

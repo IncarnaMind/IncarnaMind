@@ -9,7 +9,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import { COMPARISON_TABLE_NODE, MIND_CONTENT_FIELD } from "../../src/core";
+import { CLAIM_CHECK_MARK, COMPARISON_TABLE_NODE, MIND_CONTENT_FIELD } from "../../src/core";
 import { createElement, type NodeJSON, nodeOf } from "../../src/core/answers/blocks";
 import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
 import { readWorkbook } from "../../src/core/documents/formats/xlsx";
@@ -513,6 +513,55 @@ describe("a Block dropped with the copy key", () => {
       questions.map(({ node }) => node.attrs.id).sort(),
     );
     expect(blockWith(editor, "answer", "answer-1").node.attrs.questionId).toBe("question-1");
+  });
+  const SAID = "The Alder ferry opens each morning.";
+  const checked = (id: string): NodeJSON => ({
+    type: "paragraph",
+    attrs: { id },
+    content: [
+      {
+        type: "text",
+        text: SAID,
+        marks: [{ type: CLAIM_CHECK_MARK, attrs: { id: `check-of-${id}`, state: "supported" } }],
+      },
+    ],
+  });
+  const checksIn = (node: ProseMirrorNode) => {
+    const ids: unknown[] = [];
+    node.descendants((child) => {
+      for (const mark of child.marks)
+        if (mark.type.name === CLAIM_CHECK_MARK) ids.push(mark.attrs.id);
+    });
+    return ids;
+  };
+
+  // protects=a checked sentence dropped as a copy, as under another heading, is a sentence of its own to check, as a pasted one is, and the original keeps its check (#3986); fails_when=the copy carries the original's check, which reads the original's headings, or the original loses it; no_claim=the browser's own drag events.
+  test("a checked sentence copied is checked where it stands; the original keeps its check", () => {
+    const editor = noteWith(checked("line-1"));
+    const original = blockWith(editor, "paragraph", "line-1");
+    dropCopy(
+      editor,
+      original.pos,
+      original.pos + original.node.nodeSize,
+      editor.state.doc.content.size,
+    );
+
+    const lines = blocksOf(editor, "paragraph").filter(({ node }) => node.textContent === SAID);
+    expect(lines.map(({ node }) => [node.attrs.id === "line-1", checksIn(node)])).toEqual([
+      [true, ["check-of-line-1"]],
+      [false, []],
+    ]);
+  });
+
+  // protects=a checked sentence moved by a drop keeps its check, which then reads the headings it moved under (#3986); fails_when=a move drops the sentence's check
+  test("a checked sentence moved keeps its check", () => {
+    const editor = noteWith(checked("line-1"), paragraph("Pellin"));
+    const line = blockWith(editor, "paragraph", "line-1");
+    const tr = editor.state.tr.delete(line.pos, line.pos + line.node.nodeSize);
+    tr.insert(tr.doc.content.size, line.node).setMeta("uiEvent", "drop");
+    editor.view.dispatch(tr);
+
+    expect(checksIn(blockWith(editor, "paragraph", "line-1").node)).toEqual(["check-of-line-1"]);
   });
 });
 

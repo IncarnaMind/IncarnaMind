@@ -1328,6 +1328,7 @@ function scheduleInput(blocks: Y.XmlFragment) {
     blocks,
     versions: new Map<string, string>(),
     folderId: null,
+    title: "",
     scope: null,
     documents: NO_SOURCE_DOCUMENTS,
   };
