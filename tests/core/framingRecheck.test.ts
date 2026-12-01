@@ -19,6 +19,7 @@ import {
   type ClaimCheckAttributes,
   type JudgedWith,
 } from "../../src/core";
+import type { SentenceFrame } from "../../src/core/answers/checks/figureOccurrences";
 import { TITLE_FRAMES } from "../../src/core/answers/checks/standing";
 import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { cardStageOf, wholeCheckStands } from "../../src/renderer/src/editor/checkCardStage";
@@ -60,7 +61,8 @@ const structured = <T>(result: unknown): T =>
 
 interface Drawn {
   task?: string;
-  sentences?: { n: number; text: string }[];
+  frames?: ({ id: number } & SentenceFrame)[];
+  sentences?: { n: number; text: string; frame?: number }[];
 }
 
 /** A core whose Library has the one Document, in a Folder an outside agent is connected to. */
@@ -104,28 +106,41 @@ interface Way {
   check(on: Harbours, mindId: string, first: boolean): Promise<string[]>;
 }
 
-/** The User's own AI, over `check_mind_yourself` and `report_check`: each claim Supported. */
+/**
+ * The User's own AI's check of the Note, over `check_mind_yourself` and `report_check`: each
+ * claim Supported. The sentences it checks, and the frame each was handed out with.
+ */
+async function outsideCheck({ agent, cite }: Harbours, mindId: string) {
+  const checked: string[] = [];
+  const frames = new Map<string, SentenceFrame | undefined>();
+  for (;;) {
+    const drawn = (await called(agent, "check_mind_yourself", { mindId })).given as Drawn;
+    const sentences = drawn.sentences ?? [];
+    if (!drawn.task || sentences.length === 0) return { checked, frames };
+    for (const each of sentences) {
+      checked.push(each.text);
+      frames.set(
+        each.text,
+        drawn.frames?.find((frame) => frame.id === each.frame),
+      );
+    }
+    const reported = await called(agent, "report_check", {
+      mindId,
+      task: drawn.task,
+      results: sentences.map(({ n, text }) =>
+        claims(text)
+          ? { n, verdict: "supported", cites: [cite], explanation: "Stated in Harbours." }
+          : { n, verdict: "nothing to check" },
+      ),
+    });
+    expect(reported.refused).toBe(false);
+  }
+}
+
+/** The User's own AI, as `outsideCheck`. */
 const OUTSIDE: Way = {
   name: "the User's own AI",
-  async check({ agent, cite }, mindId) {
-    const checked: string[] = [];
-    for (;;) {
-      const drawn = (await called(agent, "check_mind_yourself", { mindId })).given as Drawn;
-      const sentences = drawn.sentences ?? [];
-      if (!drawn.task || sentences.length === 0) return checked;
-      checked.push(...sentences.map((each) => each.text));
-      const reported = await called(agent, "report_check", {
-        mindId,
-        task: drawn.task,
-        results: sentences.map(({ n, text }) =>
-          claims(text)
-            ? { n, verdict: "supported", cites: [cite], explanation: "Stated in Harbours." }
-            : { n, verdict: "nothing to check" },
-        ),
-      });
-      expect(reported.refused).toBe(false);
-    }
-  },
+  check: async (on, mindId) => (await outsideCheck(on, mindId)).checked,
 };
 
 /** IncarnaMind's Check this Note: the whole Note first, then what needs a check. */
@@ -428,6 +443,25 @@ const NINETY = HARBOURS.flatMap((harbour) => [`## ${harbour} harbour`, ...berths
 );
 const UNDER_OSTREY = sorted(...berthsAt("Ostrey"));
 
+const USD = "Amounts in USD.";
+const EUR = "Amounts in EUR.";
+
+/** 2,153 characters of a harbour log, a paragraph a day, none of them a claim. */
+const LOG = Array.from(
+  { length: 23 },
+  (_, day) =>
+    `Day ${day + 1} of the harbour log records the tides, the weather, the wind and the boats that came in.`,
+);
+
+/** The Note's opening line, then a heading over the log, and a sentence after it. */
+const OPENED_LONG = [USD, "## Larkmoor", ...LOG, ALDER].join("\n\n");
+
+/** An H1's opening line, then an H2 over the log, and a sentence after it. */
+const UNDER_LONG_H2 = ["# Harbours", USD, "## Larkmoor", ...LOG, ALDER].join("\n\n");
+
+/** The Note's opening line, then a heading over the log, and a list after it. */
+const LISTED_LONG = [USD, "## Larkmoor", ...LOG, `- ${ALDER}\n- ${BIRCH}`].join("\n\n");
+
 /** The cells a table edit asks a new check of for what frames them, and the cell it edited itself. */
 interface TableEdit {
   again: string[];
@@ -616,6 +650,22 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
     );
     expect((await it.seen()).again).toEqual(sorted(ALDER, BIRCH, CEDAR));
   });
+
+  // protects=the Note's opening line and an enclosing section's opening line frame a sentence however much prose stands above it in its own section, which its frame doesn't hold: an edit to them asks a new check of it, and that check settles it (#3986); fails_when=the sentence's own section's prose uses up the room, the opening line is left out of what frames it, and its edit leaves the mark Supported
+  test.each([
+    ["the Note's opening line", OPENED_LONG],
+    ["an H1's opening line", UNDER_LONG_H2],
+  ])(
+    "%s frames a sentence after 2,000 characters of its own section's prose",
+    async (_, markdown) => {
+      const it = await note(markdown);
+      expect((await it.seen()).marks[ALDER]).toBe("supported");
+      retype(it.client, "paragraph", USD, EUR);
+      expect((await it.seen()).marks[ALDER]).toBe("needs-recheck (context)");
+      expect(await it.again()).toEqual([ALDER]);
+      expect((await it.seen()).marks[ALDER]).toBe("supported");
+    },
+  );
 
   // protects=a table's caption, header row, row label or another cell of the row edited asks again for the cells it frames, and a cell edited itself shows it was edited (#3986); fails_when=a cell framed by the edit stays Supported, a cell of another row is asked again, or the edited cell reads as anything but edited
   test.each<[string, (client: MindClient) => void, TableEdit]>([
@@ -1022,6 +1072,44 @@ describe("a sentence checked on its own", () => {
     ]);
     expect((await seenIn(on, mindId, client, "en")).marks).toEqual({ [ALDER]: "supported" });
     expect(storedChecks(client).get(ALDER)?.judgedWith).not.toEqual(before.judgedWith);
+  });
+});
+
+/** A Note of `markdown` checked by the User's own AI: the frame each sentence was handed with. */
+async function handedOut(markdown: string) {
+  const on = await harbours();
+  const { mindId } = structured<{ mindId: string }>(
+    await on.agent.callTool({
+      name: "create_mind",
+      arguments: { title: "Harbour notes", folderId: on.folderId, markdown },
+    }),
+  );
+  const client = await connectToMind(on.core, mindId);
+  await client.settled();
+  const { frames } = await outsideCheck(on, mindId);
+  await client.settled();
+  return { frames, client };
+}
+
+describe("the frame the User's own AI is handed with a sentence", () => {
+  // protects=the lines above a sentence that its frame holds take the room of 2,000 characters, and its own section's prose, which an ordinary paragraph's frame doesn't hold, takes none: the Note's and an enclosing section's opening lines reach it past a long section (#3986); fails_when=the sentence's own section's prose uses up the room and its frame lacks the opening line
+  test.each([
+    ["the Note's opening line", OPENED_LONG],
+    ["an H1's opening line", UNDER_LONG_H2],
+  ])("%s, past 2,000 characters of the sentence's own section's prose", async (_, markdown) => {
+    const { frames } = await handedOut(markdown);
+    expect(frames.get(ALDER)?.above).toContain(USD);
+  });
+
+  // protects=a list's own section's lines lead into it, so they take the room first, nearest first, and a list after 2,000 characters of them is framed and recorded as before (#3986); fails_when=a list's frame or stored digest changes, or its own lines give way to the Note's opening line
+  test("a list after 2,000 characters of its own section's prose is framed by them, as before", async () => {
+    const { frames, client } = await handedOut(LISTED_LONG);
+    expect(frames.get(ALDER)?.above).not.toContain(USD);
+    expect(frames.get(ALDER)?.above).toContain(LOG.at(-1));
+    expect([...storedChecks(client)].map(([text, check]) => [text, check.judgedWith])).toEqual([
+      [ALDER, { framing: "briQ8Q_xe15IR8I3yWj5Y9" }],
+      [BIRCH, { framing: "briQ8Q_xe15IR8I3yWj5Y9" }],
+    ]);
   });
 });
 

@@ -742,9 +742,15 @@ function chainOf(heading: Y.XmlElement, read: SectionsRead): Chain {
  * ("# Report / All amounts below are in thousands. / ## North"), and last the Note's lines before
  * its first heading. A sibling section's lines aren't its, nor is a table or chart above, with its
  * caption, which states its own cells' units, nor a Block the User left out of what a model is
- * sent. Lines are read up to a bound, nearest first; the headings above always are.
+ * sent. Lines are read up to a bound, nearest first; the headings above always are. Without
+ * `ownLines`, the nearest section's lines aren't read and take none of the bound.
  */
-function sectionsAbove(block: Y.XmlElement, skipTitle = "", read = sectionsRead()): SectionAbove[] {
+function sectionsAbove(
+  block: Y.XmlElement,
+  skipTitle = "",
+  read = sectionsRead(),
+  ownLines = true,
+): SectionAbove[] {
   let chain: Chain;
   if (block.nodeName === "heading") chain = chainOf(block, read);
   else {
@@ -764,12 +770,15 @@ function sectionsAbove(block: Y.XmlElement, skipTitle = "", read = sectionsRead(
     }
     return kept;
   };
-  const sections = chain.sections.map(({ heading, lines }): SectionAbove => {
+  const sections = chain.sections.map(({ heading, lines }, index): SectionAbove => {
     const text = leftOut(heading) ? "" : headingWords(heading);
-    return { heading: skipTitle !== "" && text === skipTitle ? "" : text, lines: bounded(lines) };
+    return {
+      heading: skipTitle !== "" && text === skipTitle ? "" : text,
+      lines: index === 0 && !ownLines ? [] : bounded(lines),
+    };
   });
   // Lines before the first heading open the whole Note.
-  return [...sections, { lines: bounded(chain.first) }];
+  return [...sections, { lines: sections.length === 0 && !ownLines ? [] : bounded(chain.first) }];
 }
 
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
@@ -1097,7 +1106,8 @@ export interface SentenceContext {
  * - enclosing heading chain (dropping a heading only when its trimmed text equals `title`);
  * - Note opening lines before the first heading, enclosing outer-section opening lines, and
  *   multi-paragraph lead-ins above a list or table (plus nested list lead-ins), cut from the end
- *   at `ABOVE_CHARACTERS` (2,000) as `sectionsAbove` does;
+ *   at `ABOVE_CHARACTERS` (2,000) as `sectionsAbove` does; another Block's own section's lines
+ *   aren't read and take none of it;
  * - table caption (non-heading, not excluded), header row, full current row, and cell row/column.
  *
  * `read`, when given, keeps what stands above a Block for the next sentence under it: a list's
@@ -1114,7 +1124,11 @@ export function sentenceContext(
   const outerList = outerListOf(block);
   const skipTitle = title.trim();
   const anchor = outerList ?? block;
-  const sections = read?.sections.get(anchor) ?? sectionsAbove(anchor, skipTitle, read);
+  // Own-section prose lines frame lists and tables (multi-paragraph lead-ins); outer-section
+  // opening lines and lines before the first heading frame every sentence under a heading.
+  // Whether they count is the anchor's own, so what `read` keeps for it serves every sentence.
+  const ownLines = LISTS.has(anchor.nodeName) || anchor.nodeName === "table";
+  const sections = read?.sections.get(anchor) ?? sectionsAbove(anchor, skipTitle, read, ownLines);
   read?.sections.set(anchor, sections);
   const heading = clipHeadings(
     sections
@@ -1122,14 +1136,10 @@ export function sentenceContext(
       .reverse()
       .map((section) => section.heading ?? ""),
   );
-  // Own-section prose lines frame lists and tables (multi-paragraph lead-ins); outer-section
-  // opening lines and lines before the first heading frame every sentence under a heading.
-  const keepOwnLines = outerList !== null || block.nodeName === "table";
   const proseLines: string[] = [];
   for (let i = sections.length - 1; i >= 0; i--) {
     const section = sections[i];
     if (!section) continue;
-    if (i === 0 && !keepOwnLines) continue;
     for (let j = section.lines.length - 1; j >= 0; j--) {
       const line = section.lines[j];
       if (line) proseLines.push(line);
