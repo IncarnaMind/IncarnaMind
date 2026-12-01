@@ -9133,10 +9133,16 @@ export function createAgentAccess(
         // while the Note's words stand as they were then: its own change landing, a window saving
         // the Note again or a Check moved it on, not the User (#3917). A paragraph it changes must
         // still be as much the User's, and cite only what the pairing reaches, as it was then.
-        const builtOnTold = (blocks: Y.XmlFragment, note: NamedNote): AskedChange[] => {
+        // `read`: the names as that version told them, which the agent holds as it writes.
+        const builtOnTold = (
+          blocks: Y.XmlFragment,
+          note: NamedNote,
+        ): { changes: AskedChange[]; read: readonly { name: string; blockId: string }[] } => {
           const kept = deps.versions.get(key);
           const then = kept?.told.find((each) => each.version === version);
-          if (!then && note.version === version) return resolvedAsked;
+          if (!then && note.version === version) {
+            return { changes: resolvedAsked, read: note.paragraphs };
+          }
           const settled = settledOf(blocks, pairing.id, reaches);
           // A version still current holds the words it was told; an older one must settle as it.
           if (!then || (note.version !== version && then.settled !== settled.version)) {
@@ -9157,7 +9163,7 @@ export function createAgentAccess(
             then.endedAt !== undefined && kept?.told.at(-1)?.version === version
               ? now.get(then.endedAt)
               : undefined;
-          return resolvedAsked.map((change, index) => {
+          const changes = resolvedAsked.map((change, index) => {
             if (change.n === null) {
               return index === 0 && goesOn !== undefined ? { ...change, n: goesOn } : change;
             }
@@ -9193,15 +9199,17 @@ export function createAgentAccess(
               throw new AgentRefusedError("changed", t("agents.problem.changedByYou"));
             return { ...change, n };
           });
+          const read = [...then.blocks].map(([n, blockId]) => ({ name: `¶${n}`, blockId }));
+          return { changes, read };
         };
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
-          const changes = builtOnTold(blocks, note);
+          const { changes, read } = builtOnTold(blocks, note);
           if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) {
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
           const placed = placeChanges(changes, note, t);
-          return { note, placed };
+          return { note, placed, read };
         };
         /** The Note as the call leaves it, as it tells the agent so. */
         const leftAs = (blocks: Y.XmlFragment) => ({
@@ -9252,7 +9260,7 @@ export function createAgentAccess(
           blocks: Y.XmlFragment,
           mode: "core-accept" | "editor-stage" | "held" | "standard",
         ) => {
-          const { note, placed } = assertVersionAndPlace(blocks);
+          const { note, placed, read } = assertVersionAndPlace(blocks);
           askedHere =
             mode === "standard" &&
             front !== null &&
@@ -9353,7 +9361,7 @@ export function createAgentAccess(
             summary,
             aiUse,
             stateVector,
-            readBefore: note.paragraphs,
+            readBefore: read,
             moved,
             holds,
             earlier,

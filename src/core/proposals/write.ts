@@ -2710,7 +2710,8 @@ export function createRewriteStream(
     /**
      * The selection is the one paragraph an agent named for its change: the text's first
      * paragraph is its new words, whatever they say, unless the text makes it another kind of
-     * Block; the rest follow it (#3970).
+     * Block; the rest follow it (#3970). A list item too, however unlike: the name says which
+     * item, where `counterpart` would take it out and add the new one after it.
      */
     oneForOne?: boolean;
   } = {},

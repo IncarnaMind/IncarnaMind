@@ -579,7 +579,7 @@ export interface MovedNames {
  * what took its place; one gone ends a stretch, so each says only what holds for every name in it.
  */
 export function movedNames(
-  before: readonly NamedParagraph[],
+  before: readonly Pick<NamedParagraph, "name" | "blockId">[],
   after: readonly NamedParagraph[],
 ): MovedNames[] {
   const now = new Map<string, string>();
@@ -635,6 +635,11 @@ export function namedNote(
   let titled = false;
   const first = blocks.get(0);
   const opening = first instanceof Y.XmlElement && first.nodeName === NOTE_TAB_NODE;
+  const top = blocks.get(opening ? 1 : 0);
+  const titleId =
+    top instanceof Y.XmlElement && top.nodeName === "heading"
+      ? top.getAttribute(BLOCK_ID_ATTRIBUTE)
+      : undefined;
   /** Each table met, with the place of its own name: none for one another's change adds. */
   const tableNames = new Map<Y.XmlElement, number | null>();
   const tableElements = new Map<string, Y.XmlElement>();
@@ -642,9 +647,21 @@ export function namedNote(
   const replaced = new Set<Y.XmlElement>();
   /** The first Block put in each one's place, to the Block id it takes the name of. */
   const takers = new Map<Y.XmlElement, string>();
+  /** Whether the loop below names anything in `replacement`, as it names an added Block. */
+  const takesAName = (replacement: Y.XmlElement) =>
+    (replacement.parent === blocks && visualLine(replacement) !== null) ||
+    textBlocksOf(replacement).some(({ element }) => {
+      for (let at: unknown = enclosingTable(element); at instanceof Y.XmlElement; at = at.parent) {
+        if (at === replacement) return true;
+      }
+      const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+      return typeof id === "string" && id !== "" && escapeOpening(onceIn?.(id) ?? "").trim() !== "";
+    });
+  // Put in the place of a Block that takes no name, such as code, a formula or a rule, the Block
+  // keeps its name, taken out, so a change by that name still lands in its place (#3970).
   const replacing = (element: Y.XmlElement, blockId: string) => {
     const replacement = onceIn === null ? null : replacementOf(element, own);
-    if (!replacement) return false;
+    if (!replacement || !takesAName(replacement)) return false;
     replaced.add(element);
     takers.set(replacement, blockId);
     return true;
@@ -719,6 +736,7 @@ export function namedNote(
     }
     let held: NamedParagraph["held"] = null;
     let yours: NamedParagraph["yours"] = added ? "added" : undefined;
+    let emptied = false;
     let text = added ? (onceIn?.(blockId) ?? "") : "";
     if (!added) {
       const { from, to } = wholeOf(element, blockId);
@@ -730,7 +748,8 @@ export function namedNote(
       if (changed !== undefined) {
         held = null;
         // A table cell this run emptied stays in its table: it reads as taken out, under its name.
-        yours = changed === null || changed.trim() === "" ? "removed" : "changed";
+        emptied = changed !== null && changed.trim() === "";
+        yours = changed === null || emptied ? "removed" : "changed";
       }
       text =
         changed ??
@@ -739,12 +758,14 @@ export function namedNote(
           : escapeNames(heldWords(element)));
     }
     text = escapeOpening(text);
-    if (text.trim() === "" && yours !== "removed") continue;
+    if (text.trim() === "" && !emptied) continue;
+    const takes = takesOf(element);
+    // A heading put in the title's place is the title.
     const title =
       options.title === true &&
       paragraphs.length === 0 &&
       element.nodeName === "heading" &&
-      blocks.get(opening ? 1 : 0) === element;
+      (blocks.get(opening ? 1 : 0) === element || (takes !== null && takes.takes === titleId));
     titled ||= title;
     const namedParagraph: NamedParagraph = {
       name: title ? "¶0" : paragraphName(paragraphs.length - (titled ? 1 : 0)),
@@ -753,7 +774,7 @@ export function namedNote(
       held,
       users: options.users && !title ? usersWordsIn(element) : null,
       ...(yours && { yours }),
-      ...takesOf(element),
+      ...takes,
     };
     paragraphs.push(namedParagraph);
     byId.set(blockId, namedParagraph);
