@@ -55,6 +55,7 @@ export const EARLIER_SKILL_HASHES: readonly string[] = [
   "0c28eeab81cccd779053943066b2ca662d80a42e211ab979e97f6e9f81ea86cb",
   "0f20964af3531aaa3938718579fa7f5cf9e66da0afcf9203566e3aa280740d4a",
   "213404a51a6b3ce36836123838fbe64d77d4a0bf506096afc26294e5b847712c",
+  "53b9d6ad04ee6d54a5ca19e8f0839081e14af6e5c02c846f9284bc537bbaf01a",
 ];
 
 export const SKILL_MARKDOWN = `---
@@ -85,7 +86,7 @@ Only when the User asks to organize Documents or suggest Tags (for example, “�
 ## To answer a question
 
 1. \`search\` with the words a Document would use (try the Document's language, and another phrasing if the first finds nothing). Each Passage comes with its Location and text.
-2. \`read_passages\` when a Passage is not enough: the Passages around it, or the Document from its start.
+2. \`read_passages\` when a Passage is not enough: the Passages around it, or the Document from its start. From many Documents, the same few facts from each come from one \`search\` with \`phrases\` (the words those sentences use), never a search per Document; their whole text comes from \`read_passages\` by \`folderId\`, every \`part\` \`list_minds\` counts asked for in one turn with the \`plan\` it gives.
 3. For an ordinary question in a Note's conversation inside IncarnaMind, pass \`cited: true\` to \`search\` / \`read_passages\` and put each sentence's \`[cite:…]\` token directly after each fact in your reply (skip \`cite\` and \`check_citations\`). For chat outside IncarnaMind, \`cite\` the exact words each claim rests on, copied from a Passage, all in one call, write your draft with a token after each claim, and run \`check_citations\` on your draft before you finish. Fix a token that is not found, and add one to, or drop, each sentence it lists as uncited.
 4. If the User asked you to write, draft or summarize something in IncarnaMind, pass \`cited: true\` to \`search\` / \`read_passages\`, skip \`cite\`, and write straight into the Note with \`read_mind\` (\`named\`) and \`propose_changes\`, or as a new Note with \`create_mind\` when they ask for a new Note or outside a Note's conversation with no Note named — putting each sentence's \`[cite:…]\` token right after each claim. Do not stop at \`check_citations\` and reply only in chat.
 

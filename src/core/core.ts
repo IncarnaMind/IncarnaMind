@@ -7423,6 +7423,7 @@ export function createCore(adapters: CoreAdapters): Core {
           };
         }),
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
+      withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
       liveDocuments: () => documents.names(),
       mindBlocks: (mindId, look) => content.peek(mindId, look),
       editMind: (mindId, change) => content.edit(mindId, change),

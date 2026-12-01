@@ -24,7 +24,7 @@ interface Read {
   passages: { passageId: string; location: string | null; text: string; timedText?: string }[];
   previous: string | null;
   next: string | null;
-  left?: string;
+  state: string;
 }
 
 const PLACES = ["Kendal", "Leeds", "Preston", "Bristol", "Inverness", "Lancaster"];
@@ -106,7 +106,7 @@ describe("an agent reading a Document", () => {
     expect(whole.result.isError ?? false).toBe(false);
     expect(estimateTokens(whole.text)).toBeLessThanOrEqual(READ_PART_TOKENS);
     expect(whole.read).toMatchObject({ documentId: short.id, previous: null, next: null });
-    expect(whole.read.left).toBeUndefined();
+    expect(whole.read.state).toBe(translate("en", "agents.read.state.whole"));
     expect(whole.read.passages.length).toBeGreaterThan(4);
     expect(words(whole.read.passages.map((each) => each.text).join("\n"))).toBe(words(shortText));
 
@@ -152,9 +152,9 @@ describe("an agent reading a Document", () => {
     let seen = 0;
     for (const part of read) {
       seen += part.read.passages.length;
-      expect(part.read.left).toBe(
+      expect(part.read.state).toBe(
         part.read.next === null
-          ? undefined
+          ? translate("en", "agents.read.state.end")
           : translate("en", "agents.read.left.other", {
               count: ids.length - seen,
               total: ids.length,
@@ -288,7 +288,7 @@ describe("an agent reading a Document", () => {
 
   // protects=an input a read doesn't use, or asks for more than it gives, is answered, not refused (#3586); fails_when=after or before with a documentId or from, or more than three around a Passage, is refused
   it("answers before and after it doesn't use, and gives three around a Passage when asked for more", async () => {
-    const { read, long } = await library();
+    const { read, long, parts } = await library();
     const first = await read({ documentId: long.id });
     for (const args of [
       { documentId: long.id, after: 50 },
@@ -308,7 +308,10 @@ describe("an agent reading a Document", () => {
       (await read({ passageId: middle?.passageId, before: 3, after: 3 })).read,
     );
     expect(asked.read.passages).toHaveLength(7);
-    expect(asked.read.left).toBeUndefined();
+    const total = (await parts(long.id)).flatMap((part) => part.read.passages).length;
+    expect(asked.read.state).toBe(
+      translate("en", "agents.read.left.other", { count: total - 14, total }),
+    );
   });
 
   // protects=an agent citing what it read gets the good quotes cited and is told which Passage it named that it doesn't have (#3573, #3597); fails_when=one unknown passageId refuses the whole call or hides which passageId wasn't found

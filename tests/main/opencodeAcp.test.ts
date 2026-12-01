@@ -70,7 +70,13 @@ const KEY = "opencode-conv-1";
 
 let bin: string;
 let conversations: string;
-let starts: { args: string[]; env: Record<string, string>; cwd: string | undefined }[];
+let starts: {
+  args: string[];
+  env: Record<string, string>;
+  cwd: string | undefined;
+  /** What IncarnaMind wrote to it, whether or not it read that before it ended. */
+  input: () => string[];
+}[];
 
 beforeEach(async () => {
   bin = await realpath(await mkdtemp(join(tmpdir(), "opencode-acp-")));
@@ -91,7 +97,8 @@ beforeEach(async () => {
       args: string[],
       options: { cwd?: string; env?: Record<string, string> },
     ) => {
-      starts.push({ args, env: options.env ?? {}, cwd: options.cwd });
+      const start = { args, env: options.env ?? {}, cwd: options.cwd, input: (): string[] => [] };
+      starts.push(start);
       const inherited: NodeJS.ProcessEnv = {
         ...process.env,
         HOME: shell.HOME,
@@ -118,6 +125,8 @@ beforeEach(async () => {
         child.once("spawn", resolve);
         child.once("error", reject);
       });
+      const written = vi.spyOn(child.stdin, "write");
+      start.input = () => written.mock.calls.map(([chunk]) => String(chunk));
       return child;
     },
   );
@@ -142,6 +151,18 @@ const answers = async () =>
   (await jsonLines("answers.jsonl")).map((each) => each.result as Record<string, unknown>);
 const sent = async (method: string) =>
   (await jsonLines("requests.jsonl"))
+    .filter((each) => each.method === method)
+    .map((each) => each.params as Record<string, unknown>);
+/**
+ * The `method` messages IncarnaMind wrote to the newest `opencode acp`: Stop ends it as it writes
+ * `session/cancel`, so OpenCode may be ended before it reads it (#1741).
+ */
+const wrote = (method: string) =>
+  (starts.findLast((each) => each.args[0] === "acp")?.input() ?? [])
+    .join("")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
     .filter((each) => each.method === method)
     .map((each) => each.params as Record<string, unknown>);
 
@@ -632,9 +653,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       await expect(askRun.ended).rejects.toThrow();
       expect(withdrawn?.aborted).toBe(true);
       await expect.poll(() => pidsAsk.some(processRunning), { timeout: 10_000 }).toBe(false);
-      expect(await sent("session/cancel")).toEqual([{ sessionId: expect.any(String) }]);
+      expect(wrote("session/cancel")).toEqual([{ sessionId: expect.any(String) }]);
 
-      await writeFile(join(bin, "requests.jsonl"), "");
       await mode("conv-wait-running");
       const stopRun = new AbortController();
       const running = converse({ signal: stopRun.signal });
@@ -651,7 +671,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       stopRun.abort();
       await expect(running.ended).rejects.toThrow();
       await expect.poll(() => pidsRun.some(processRunning), { timeout: 10_000 }).toBe(false);
-      expect(await sent("session/cancel")).toEqual([{ sessionId: expect.any(String) }]);
+      expect(wrote("session/cancel")).toEqual([{ sessionId: expect.any(String) }]);
     },
     30_000,
   );

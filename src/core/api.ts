@@ -14224,6 +14224,7 @@ export type AgentToolName = (typeof AGENT_TOOLS)[number];
  * - "no-folders": it has no Folders to read yet;
  * - "outside-scope": what it asked for is outside its Folders;
  * - "not-found": no such Passage, Document, Mind or Citation;
+ * - "not-read": the Documents it asked for aren't read yet, failed or have no text (#3970);
  * - "chat-not-ready": `ask` needs a chat model that is set up and allowed;
  * - "read-only": it may read but not propose changes (`AgentPairing.propose`);
  * - "changed": the Note changed since the agent read it, so its paragraphs' names may not hold, or
@@ -14241,6 +14242,7 @@ export type AgentProblem =
   | "no-folders"
   | "outside-scope"
   | "not-found"
+  | "not-read"
   | "chat-not-ready"
   | "read-only"
   | "changed"
