@@ -2,8 +2,7 @@
  * Electron implementations of the core's adapters. This is the only place that
  * turns Electron APIs into capabilities the core can use.
  */
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
@@ -60,6 +59,7 @@ import { agentLauncher } from "./agentLauncher";
 import { appFolders, pathFolders } from "./agentPlaces";
 import { createAgentSkillFiles } from "./agentSkillFiles";
 import { createElectronAnalysisRuntime } from "./analysis";
+import { buildIdentity } from "./buildIdentity";
 import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
@@ -480,21 +480,6 @@ function pythonFolder(): string {
  * test turns on run_code, which the catalog offers to no model yet (#2351). Only a test build
  * (`electron-vite build --mode test`) honours it.
  */
-/**
- * This build's identity (`CoreAdapters.build`): a release's version; a build run from its folder
- * also gives each of its main-process files' name, size and time, which a build writes again
- * whenever the code changes, though its version stays the same.
- */
-function buildIdentity(): string {
-  if (app.isPackaged) return app.getVersion();
-  const files = createHash("sha256");
-  for (const name of readdirSync(__dirname, { recursive: true, encoding: "utf8" }).sort()) {
-    const file = statSync(join(__dirname, name));
-    if (file.isFile()) files.update(`${name}\0${file.size}\0${file.mtimeMs}\n`);
-  }
-  return `${app.getVersion()}+${files.digest("base64url").slice(0, 16)}`;
-}
-
 function testModelFacts(): Pick<CoreAdapters, "modelFacts"> {
   const given =
     import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_MODEL_FACTS : undefined;
@@ -1160,7 +1145,7 @@ export async function createElectronAdapters(
     codeRuntime: codeRuntime(log),
     ...testModelFacts(),
     ...testReadingHold(),
-    build: buildIdentity(),
+    build: buildIdentity(app.getVersion(), app.isPackaged, __dirname),
     paths: {
       dataDir,
       builtInSkills: builtInSkillsFolder(),

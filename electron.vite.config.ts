@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
 import type { Plugin } from "vite";
+import { buildId } from "./scripts/buildId";
 import { preparePythonRuntime } from "./scripts/pythonRuntime";
 
 /** Where the renderer finds pdf.js's data files, relative to its page (see src/renderer/src/viewer/pdfjs.ts). */
@@ -130,7 +131,7 @@ const SIGN_IN_ROUTES = { __EXPERIMENTAL_SIGN_IN_ROUTES__: "true" };
 
 export default defineConfig({
   main: {
-    define: SIGN_IN_ROUTES,
+    define: { ...SIGN_IN_ROUTES, __BUILD_ID__: JSON.stringify(buildId(__dirname)) },
     build: {
       rollupOptions: {
         input: {

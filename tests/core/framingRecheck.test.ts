@@ -48,6 +48,7 @@ import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/che
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { recordRows } from "../helpers/csv";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { refuseWrites } from "../helpers/failingStorage";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
@@ -1265,6 +1266,39 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
 
     laterBuild.reading = "as-built";
     expect(await homeRow(core, it.mindId, it.on.folderId)).toMatchObject(rowWaiting(2));
+  });
+
+  test("an open Note whose changes storage refuses and whose frames can't be read: three tries, then its row waits", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir } = it.on;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    const failures = () =>
+      logged.mock.calls.filter(([error]) => {
+        const said = String(error);
+        return said.startsWith(`Error: Mind ${it.mindId}:`) && said.includes("frames for Home");
+      }).length;
+
+    readingIs("fails");
+    const mend = refuseWrites(dataDir);
+    try {
+      retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+      await it.client.settled();
+      expect((await core.unsavedChanges())?.mindIds).toEqual([it.mindId]);
+      for (let read = 0; read < 5; read++) {
+        const [row] = await core.readMindContents([it.mindId]);
+        expect(row?.judged).toBeNull();
+      }
+      expect(failures()).toBe(3);
+    } finally {
+      mend();
+    }
+
+    laterBuild.reading = "as-built";
+    const window = await connectToMind(core, it.mindId);
+    retype(window, "heading", "Pellin", "Pellin Bay");
+    await window.settled();
+    expect(await homeRow(core, it.mindId, it.on.folderId)).toMatchObject(rowWaiting(3));
   });
 });
 

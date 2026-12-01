@@ -14,9 +14,15 @@ const JUDGED_WITH = "judgedWith";
 
 /**
  * How many times one session works a Note's results out again after it failed, while the Note is
- * stored as it was: each failure is logged, and its row waits meanwhile.
+ * stored as it was, or open with its changes not stored: each failure is logged, and its row waits.
  */
 const TRIES = 3;
+
+/**
+ * The key an open Note's failures count under while its changes aren't stored, as while storage
+ * refuses writes: it has no stored rows to be keyed by until they are.
+ */
+const UNSTORED = "unstored";
 
 /** The results kept; throws when what was kept can't be read. */
 function readResults(text: string): ReframedResults {
@@ -159,15 +165,14 @@ export function createReframedResults(options: {
     const key = storedKey === null ? null : digestOf(storedKey, title);
     const known = key === null ? null : kept(mindId, key);
     if (known) return known;
-    if (key !== null && givenUp(mindId, key)) return null;
+    if (givenUp(mindId, key ?? UNSTORED)) return null;
     if (content.isLoaded(mindId)) {
       try {
         const results = content.peek(mindId, workedOut(title));
         if (key !== null) store(mindId, key, results);
         return results;
       } catch (error) {
-        if (key === null) throw error;
-        failedOn(mindId, key, error, "working out its open results' frames for Home");
+        failedOn(mindId, key ?? UNSTORED, error, "working out its open results' frames for Home");
         return null;
       }
     }
