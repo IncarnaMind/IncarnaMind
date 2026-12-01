@@ -15,6 +15,7 @@ import {
   partialUnreadNote,
 } from "../../src/core/documents/notRead";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { buildAgentShim, connectModernAgent, startAgentsCore } from "../helpers/agents";
 import { askAndFinish, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, NO_MODEL_FILES, startCore } from "../helpers/core";
@@ -53,12 +54,18 @@ describe("notReadLineOfPages and partialUnreadNote (#3995)", () => {
     );
     expect(twoHundred.length).toBeLessThan(120);
 
-    // Unread form fields with and without unread scanned pages.
+    // Unread form fields with and without unread scanned pages (including >3 page ranges without double "and").
     expect(notReadLineOfPages([], true)).toBe(
       "Some form fields not read: PDF form fields couldn't be read.",
     );
     expect(notReadLineOfPages([4, 5, 6], true)).toBe(
       "Pages 4 to 6 and some form fields not read: scanned pages and PDF form fields couldn't be read.",
+    );
+    expect(notReadLineOfPages([1, 3, 5, 7], true)).toBe(
+      "Pages 1, 3, 5, 1 more page, and some form fields not read: scanned pages and PDF form fields couldn't be read.",
+    );
+    expect(notReadLineOfPages([1, 3, 5, 7, 9], true)).toBe(
+      "Pages 1, 3, 5, 2 more pages, and some form fields not read: scanned pages and PDF form fields couldn't be read.",
     );
 
     // Document with no unread pages adds nothing; missing file adds nothing; 0-Passage PDF adds nothing.
@@ -96,7 +103,8 @@ describe("notReadLineOfPages and partialUnreadNote (#3995)", () => {
       }),
     ).toBeNull();
 
-    // partialUnreadNote emits the same Read in part summary used by workbooks, skipping 0-page whole-scan failures.
+    // partialUnreadNote emits Read in part only for PDFs marked partial (those with Passages),
+    // skipping 0-Passage whole-scan and 0-Passage forms-unread PDFs.
     expect(
       partialUnreadNote([
         {
@@ -106,6 +114,7 @@ describe("notReadLineOfPages and partialUnreadNote (#3995)", () => {
           extension: null,
           documentId: "1",
           pages: [4, 5, 6],
+          partial: true,
         },
       ]),
     ).toBe(
@@ -120,24 +129,43 @@ describe("notReadLineOfPages and partialUnreadNote (#3995)", () => {
           extension: null,
           documentId: "2",
           pages: [],
-        },
-      ]),
-    ).toBe("");
-    expect(
-      withPassageNotes("Page 1 passage", [
-        {
-          id: "3",
-          name: "Form.pdf",
-          reason: "pages",
-          extension: null,
-          documentId: "3",
-          pages: [],
           forms: true,
         },
       ]),
-    ).toContain(
+    ).toBe("");
+    const partialFormNotes = withPassageNotes("Page 1 passage", [
+      {
+        id: "3",
+        name: "Form.pdf",
+        reason: "pages",
+        extension: null,
+        documentId: "3",
+        pages: [],
+        forms: true,
+        partial: true,
+      },
+    ]);
+    expect(partialFormNotes).toContain(
       'Read in part: "Form.pdf" (Some form fields not read: PDF form fields couldn\'t be read).',
     );
+    expect(partialFormNotes).toContain("[?] is IncarnaMind's unreadable-field status");
+    expect(partialFormNotes).not.toContain(
+      "IncarnaMind couldn't read the text of some Documents in the search",
+    );
+    const wholeFormNotes = withPassageNotes("Other passage", [
+      {
+        id: "4",
+        name: "ScannedForm.pdf",
+        reason: "pages",
+        extension: null,
+        documentId: "4",
+        pages: [],
+        forms: true,
+      },
+    ]);
+    expect(wholeFormNotes).toContain('"ScannedForm.pdf" (some page content couldn\'t be read)');
+    expect(wholeFormNotes).toContain("[?] is IncarnaMind's unreadable-field status");
+    expect(wholeFormNotes).not.toContain("Read in part:");
   });
 });
 
@@ -449,8 +477,209 @@ describe("PDF unread pages and form fields across Tools, check, and Answers (#39
       { textRecognizer: recognizer, textRecognitionModelSource: NO_MODEL_FILES },
     );
     await askAndFinish(core, client, mind.id, "What is the harbour tariff?");
-    expect(seenToolResults.join("\n")).toContain(
+    const shown = seenToolResults.join("\n");
+    expect(shown).toContain(
       'Read in part: "Tariff schedule.pdf" (Page 2 not read: scanned page the text reader couldn\'t read).',
     );
+    expect(shown).not.toContain(
+      "IncarnaMind couldn't read the text of some Documents in the search",
+    );
+  }, 60_000);
+
+  // protects=a 0-Passage forms-unread PDF stays out of Read in part and appears only in unreadDocumentsNote, while a partly read form PDF appears once under Read in part and keeps PDF form guidance (#3995); fails_when=partialUnreadNote lists a 0-Passage forms-unread PDF or drops PDF_UNREAD_FIELD guidance for a partly read form PDF.
+  test("Answers keep a 0-Passage forms-unread PDF out of Read in part and keep form guidance for a partly read form PDF", async () => {
+    const xfa =
+      '<?xml version="1.0"?><xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><record>unread-xfa</record></xfa:data></xfa:datasets></xdp:xdp>';
+    const runWith = async (docs: { name: string; contents: string | Uint8Array }[]) => {
+      const seen: string[] = [];
+      const model = scriptedModel((call: ModelCall) => {
+        const searches = call.results.filter((result) => result.tool === "search_documents");
+        if (searches.length === 0) {
+          return { calls: [{ tool: "search_documents", input: { query: "inspection batch" } }] };
+        }
+        seen.push(...searches.map((result) => result.text));
+        return { text: "Checked." };
+      });
+      const { core, client, mind } = await setUpWithDocuments(model, docs);
+      await askAndFinish(core, client, mind.id, "What does the inspection form say?");
+      return seen.join("\n");
+    };
+
+    const zeroPassage = await runWith([
+      { name: "Notes.md", contents: "# Inspection notes\n\nInspection batch summary for dock 4." },
+      { name: "Scanned form.pdf", contents: buildPdf([{ image: true }], { xfa }) },
+    ]);
+    expect(zeroPassage).toContain('"Scanned form.pdf" (some page content couldn\'t be read)');
+    expect(zeroPassage).toContain("[?] is IncarnaMind's unreadable-field status");
+    expect(zeroPassage).not.toContain("Read in part:");
+
+    const partialForm = await runWith([
+      {
+        name: "Inspection form.pdf",
+        contents: buildPdf([{ lines: ["Inspection batch BIRCH-42 for dock 4."] }], { xfa }),
+      },
+    ]);
+    expect(partialForm).toContain(
+      'Read in part: "Inspection form.pdf" (Some form fields not read: PDF form fields couldn\'t be read).',
+    );
+    expect(partialForm).toContain("[?] is IncarnaMind's unreadable-field status");
+    expect(partialForm).not.toContain(
+      "IncarnaMind couldn't read the text of some Documents in the search",
+    );
+  }, 60_000);
+
+  // protects=citing a partly read PDF by file path succeeds on its readable pages, carries notRead (with text: null) when a quote isn't found, refuses a 0-Passage unreadable PDF, and batched unreadPartial reports exact page ranges for multiple partly read PDFs (#3995); fails_when=citedFiles rejects status==='failed' PDFs with Passages, drops notRead on not-found, or drops unread pages when batching multiple PDFs.
+  test("cite by file path works on readable pages of partly read PDFs, reports notRead on not-found, still refuses 0-Passage PDFs, and batches multiple partly read PDFs", async () => {
+    const recognizer = createFakeTextRecognizer({
+      script: {
+        pages: {
+          "1": { fail: "Page 1 scan unreadable." },
+          "2": { fail: "Page 2 scan unreadable." },
+          "3": { fail: "Page 3 scan unreadable." },
+        },
+      },
+    });
+    const kept = await createTempDataFolder();
+    const { core } = await startAgentsCore(
+      scriptedModel(() => ({ text: "ok" })),
+      {
+        canvasFiles: createCanvasFiles(join(kept, "Canvases")),
+        textRecognizer: recognizer,
+        textRecognitionModelSource: NO_MODEL_FILES,
+      },
+    );
+    const sources = await createTempDataFolder();
+
+    const inLibraryPath = join(sources, "HarbourReport.pdf");
+    await writeFile(
+      inLibraryPath,
+      buildPdf([
+        { lines: ["Page 1: north basin mooring fee is 42 euros per night."] },
+        { scan: SCAN_IMAGE },
+        { lines: ["Page 3: closing summary of berth capacity."] },
+      ]),
+    );
+    const secondPartialPath = join(sources, "AnnexReport.pdf");
+    await writeFile(
+      secondPartialPath,
+      buildPdf([
+        { lines: ["Page 1: annex berth allocation schedule."] },
+        { scan: SCAN_IMAGE },
+        { scan: SCAN_IMAGE },
+      ]),
+    );
+    const outsidePartialPath = join(sources, "OutsideBrief.pdf");
+    await writeFile(
+      outsidePartialPath,
+      buildPdf([
+        { lines: ["Page 1: outside brief confirms crane surcharge of 19 euros."] },
+        { scan: SCAN_IMAGE },
+      ]),
+    );
+    const xfa =
+      '<?xml version="1.0"?><xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><record>unread-xfa</record></xfa:data></xfa:datasets></xdp:xdp>';
+    const zeroPassageScanPath = join(sources, "UnreadableScan.pdf");
+    await writeFile(zeroPassageScanPath, buildPdf([{ scan: SCAN_IMAGE }]));
+    const zeroPassageFormPath = join(sources, "UnreadableForm.pdf");
+    await writeFile(zeroPassageFormPath, buildPdf([{ image: true }], { xfa }));
+
+    const [inLibraryDoc, secondDoc, zeroScanDoc, zeroFormDoc] = await addAndProcess(core, [
+      inLibraryPath,
+      secondPartialPath,
+      zeroPassageScanPath,
+      zeroPassageFormPath,
+    ]);
+    if (!inLibraryDoc || !secondDoc || !zeroScanDoc || !zeroFormDoc) {
+      throw new Error("Expected PDFs to process");
+    }
+
+    const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    await core.assignDocumentGroup(inLibraryDoc.id, folder.id);
+    await core.assignDocumentGroup(secondDoc.id, folder.id);
+    await core.assignDocumentGroup(zeroScanDoc.id, folder.id);
+    await core.assignDocumentGroup(zeroFormDoc.id, folder.id);
+    await core.setAgentsEnabled(true);
+
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectModernAgent(launch);
+    const call = async <T>(name: string, args: Record<string, unknown>): Promise<T> =>
+      structured<T>(await agent.callTool({ name, arguments: args }));
+
+    // Batched unreadPartial across multiple partly read PDFs returns exact page ranges for each.
+    const multiSearch = await call<{ notRead?: string }>("search", {
+      query: "berth",
+      folderIds: [folder.id],
+    });
+    expect(multiSearch.notRead).toContain(
+      '"HarbourReport" (Page 2 not read: scanned page the text reader couldn\'t read)',
+    );
+    expect(multiSearch.notRead).toContain(
+      '"AnnexReport" (Pages 2 to 3 not read: scanned pages the text reader couldn\'t read)',
+    );
+
+    type Cited = {
+      citations: {
+        check: string;
+        cite: string | null;
+        text: string | null;
+        notRead?: string;
+      }[];
+    };
+
+    // (a) Partly read PDF in shared Folder AND outside Library: readable page quote succeeds.
+    const foundInLib = await call<Cited>("cite", {
+      citations: [{ path: inLibraryPath, quote: "north basin mooring fee is 42 euros per night." }],
+    });
+    expect(foundInLib.citations[0]?.check).toBe("found");
+    expect(foundInLib.citations[0]?.cite).toMatch(/^\[cite:/);
+    expect(foundInLib.citations[0]?.notRead).toBeUndefined();
+
+    const foundOutside = await call<Cited>("cite", {
+      citations: [{ path: outsidePartialPath, quote: "crane surcharge of 19 euros." }],
+    });
+    expect(foundOutside.citations[0]?.check).toBe("found");
+    expect(foundOutside.citations[0]?.cite).toMatch(/^\[cite:/);
+    expect(foundOutside.citations[0]?.notRead).toBeUndefined();
+
+    // (b) Quote not on readable pages returns check: "not-found", text: null, and notRead naming page 2.
+    const missedInLib = await call<Cited>("cite", {
+      citations: [{ path: inLibraryPath, quote: "quote from scanned page two" }],
+    });
+    expect(missedInLib.citations[0]).toMatchObject({
+      check: "not-found",
+      cite: null,
+      text: null,
+      notRead: "Page 2 not read: scanned page the text reader couldn't read.",
+    });
+
+    const missedOutside = await call<Cited>("cite", {
+      citations: [{ path: outsidePartialPath, quote: "quote from scanned page two" }],
+    });
+    expect(missedOutside.citations[0]).toMatchObject({
+      check: "not-found",
+      cite: null,
+      text: null,
+      notRead: "Page 2 not read: scanned page the text reader couldn't read.",
+    });
+
+    // (c) 0-Passage failed PDFs (both pages-unread and forms-unread) are still refused.
+    const refusedZeroScan = (await agent.callTool({
+      name: "cite",
+      arguments: { citations: [{ path: zeroPassageScanPath, quote: "anything" }] },
+    })) as { isError?: boolean };
+    expect(refusedZeroScan.isError).toBe(true);
+
+    const refusedZeroForm = (await agent.callTool({
+      name: "cite",
+      arguments: { citations: [{ path: zeroPassageFormPath, quote: "anything" }] },
+    })) as { isError?: boolean };
+    expect(refusedZeroForm.isError).toBe(true);
+
+    await agent.close();
   }, 60_000);
 });

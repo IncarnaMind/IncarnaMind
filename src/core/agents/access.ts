@@ -479,6 +479,8 @@ export interface AgentCited {
   location: string | null;
   /** When not found: the Passage's text, to copy the quote from exactly; never a file's. */
   text: string | null;
+  /** When not found in a file read in part: which pages, form fields or sheets weren't read (#3995). */
+  notRead?: string;
 }
 
 export interface AgentCiteResult {
@@ -5385,6 +5387,7 @@ export function createAgentAccess(
         });
       } else {
         byKey.set(key, null);
+        const reason = t("agents.propose.citationNotFoundFile");
         failedReports.push({
           cite: clip(tag.raw, 120),
           check: "not-found",
@@ -5392,7 +5395,7 @@ export function createAgentAccess(
           location: null,
           quote: tag.quote,
           changed: false,
-          text: t("agents.propose.citationNotFoundFile"),
+          text: filed.notRead ? `${reason} ${filed.notRead}` : reason,
         });
       }
     }
@@ -7103,6 +7106,7 @@ export function createAgentAccess(
                 : null,
               // The agent has the file: IncarnaMind gives back nothing of it but where its quote is.
               text: null,
+              ...(!found && filed.notRead ? { notRead: filed.notRead } : {}),
             };
             if (!fits(answer, at)) break;
             continue;

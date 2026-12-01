@@ -285,7 +285,6 @@ import {
 import { keywordSearch, windowedPassagesBySeq } from "./documents/search";
 import type { Reranker } from "./documents/searchTool";
 import { tunedSearch } from "./documents/searchTuning";
-import { findUnreadDocuments } from "./documents/unread";
 import { createViewing } from "./documents/viewing";
 import { fsWatchFolder } from "./documents/watcher";
 import { createWebPages, wallKey } from "./documents/web";
@@ -2159,7 +2158,7 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   const unreadIn = (wanted: SearchScope | null): UnreadFile[] => {
     const inScope = scopeDocuments(wanted);
-    const unread = findUnreadDocuments(documents.unread(inScope ?? undefined));
+    const unread = documents.unreadFiles(inScope ?? undefined);
     // Files in a format not read belong to folders on disk only: a Tag or a Document can't name
     // them. A folder holds those in it and under it, even where no Document is.
     const named = wanted ? foldersOnDisk(wanted.folderIds) : null;
@@ -2556,7 +2555,7 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.passagesCovering(documentId, from, to, overlapping),
       recheckWhereSelected: (quote) => recheckWhereSelected(documents, quote),
       searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds ?? undefined),
-      unread: (documentIds) => findUnreadDocuments(documents.unread(documentIds ?? undefined)),
+      unread: (documentIds) => documents.unreadFiles(documentIds ?? undefined),
       reading: (documentIds) =>
         documents.reading(documentIds ?? undefined).map((each) => ({ name: each.name })),
       search: searchDocuments,

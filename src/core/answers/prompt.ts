@@ -308,6 +308,14 @@ export function withPassageNotes(
   unread: readonly UnreadFile[],
   reading: readonly { name: string }[] = [],
 ): string {
+  const unreadNote = unreadDocumentsNote(unread);
+  const partialNote = partialUnreadNote(unread);
+  const partialForms =
+    partialNote !== "" &&
+    unread.some((file) => file.partial === true && file.forms === true) &&
+    !unread.some((file) => file.reason !== "parts" && file.partial !== true && file.forms === true)
+      ? PDF_FORMS_GUIDANCE
+      : "";
   return [
     passages,
     datedDocumentsNote(passages),
@@ -316,8 +324,9 @@ export function withPassageNotes(
     bracketedAmountsNote(passages),
     formulaRowsNote(passages),
     setAsideRowsNote(passages),
-    unreadDocumentsNote(unread),
-    partialUnreadNote(unread),
+    unreadNote,
+    partialNote,
+    partialForms,
     stillReadingNote(reading),
   ]
     .filter((part) => part !== "")
@@ -785,19 +794,20 @@ const UNREAD_WORDS: Record<WholeReason, (pages: readonly number[]) => string> = 
  * there instead of taking another Document's figure for it. Names each, with
  * why; empty when there are none.
  */
+const PDF_FORMS_GUIDANCE = `A partially read page may still have searchable Passages. Values missing from its Passages are unknown, not evidence that a field is blank or absent. In PDF form text, ${PDF_UNREAD_FIELD} is IncarnaMind's unreadable-field status, not text written in the PDF or a field value. It does not show whether that field is blank or filled. ${PDF_BLANK_FIELD} denotes a readable blank field. Never report a ${PDF_UNREAD_FIELD} field as blank, absent, or a recorded value.`;
+
 export function unreadDocumentsNote(unread: readonly UnreadFile[]): string {
-  // The line beside the Answer still names a workbook read in part (#740).
+  // The line beside the Answer still names a workbook or PDF read in part (#740, #3995).
   const whole = unread.filter(
-    (file): file is UnreadFile & { reason: WholeReason } => file.reason !== "parts",
+    (file): file is UnreadFile & { reason: WholeReason } =>
+      file.reason !== "parts" && file.partial !== true,
   );
   if (whole.length === 0) return "";
   const named = whole
     .slice(0, NAMED_UNREAD)
     .map((file) => `"${listedName(file.name)}" (${UNREAD_WORDS[file.reason](file.pages)})`);
   const more = whole.length - named.length;
-  const partial = whole.some((file) => file.forms === true)
-    ? ` A partially read page may still have searchable Passages. Values missing from its Passages are unknown, not evidence that a field is blank or absent. In PDF form text, ${PDF_UNREAD_FIELD} is IncarnaMind's unreadable-field status, not text written in the PDF or a field value. It does not show whether that field is blank or filled. ${PDF_BLANK_FIELD} denotes a readable blank field. Never report a ${PDF_UNREAD_FIELD} field as blank, absent, or a recorded value.`
-    : "";
+  const partial = whole.some((file) => file.forms === true) ? ` ${PDF_FORMS_GUIDANCE}` : "";
   return `IncarnaMind couldn't read the text of some Documents in the search, so no Passage comes from that text: ${named.join(", ")}${more > 0 ? `, and ${more} more` : ""}. If the Passages don't clearly answer the Question and it may be about one of them, say in one sentence that it couldn't be read, so the answer may be there, rather than taking another Document's figure for it.${partial}`;
 }
 
@@ -840,7 +850,7 @@ function documentNames({ total, names }: ListedDocuments): string {
 function unreadInLibrary(unread: readonly UnreadFile[]): string {
   const whole = unread.filter(
     (file): file is UnreadFile & { reason: WholeReason } =>
-      file.documentId !== null && file.reason !== "parts",
+      file.documentId !== null && file.reason !== "parts" && file.partial !== true,
   );
   if (whole.length === 0) return "";
   const named = whole
