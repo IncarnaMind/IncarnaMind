@@ -279,19 +279,39 @@ describe("asks from outside the composer box while an Answer streams", () => {
     expect(queuedLine()).toBeNull();
   });
 
-  test("case 2: a Library ask replaces an already-queued typed message, matching a second Enter", async () => {
-    const { useComposer } = await import("../../src/renderer/src/composer");
+  test("case 2: a Library ask returns a displaced queued Question (with pastes, quotes, and any unsent draft) to the box", async () => {
+    const { NO_MIND, useComposer } = await import("../../src/renderer/src/composer");
     const { queueAsk, useAskQueue } = await import("../../src/renderer/src/askQueue");
     const { noMoveSince } = await import("../../src/renderer/src/conversations");
 
     await setStreaming("streaming");
     await mountComposer();
 
-    // A typed message is already queued in the single waiting slot.
+    const paste = {
+      id: "paste-1",
+      text: "Long pasted passage",
+      place: { mindId: null, conversationId: "conv-1" },
+    };
+    const quote = {
+      documentId: "doc-1",
+      documentName: "Tides",
+      quote: "Spring tides happen at new moon.",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+    };
+
+    // A typed Question (with pastes and quotes) is already queued in the single waiting slot.
     await act(async () => {
       queueAsk({
-        input: { mindId: null, text: "typed first" },
-        draft: { text: "typed first", pastes: [], skill: null, analyse: false, quotes: [] },
+        input: { mindId: null, text: "typed first", quotes: [quote] },
+        draft: {
+          text: "typed first",
+          pastes: [paste],
+          skill: null,
+          analyse: false,
+          quotes: [quote],
+        },
         stayed: noMoveSince(),
       });
     });
@@ -299,14 +319,49 @@ describe("asks from outside the composer box while an Answer streams", () => {
     expect(useAskQueue.getState().waiting?.input.text).toBe("typed first");
     expect(container.querySelectorAll('[data-testid="ask-queued"]')).toHaveLength(1);
 
-    // Library ask replaces the one waiting slot; only the newer one is asked.
+    // Library ask takes the slot and returns the displaced Question to the box unsent.
     await act(async () => useComposer.getState().requestAsk("from library"));
     await flush();
     expect(container.querySelectorAll('[data-testid="ask-queued"]')).toHaveLength(1);
     expect(useAskQueue.getState().waiting?.input.text).toBe("from library");
+    const returned = useComposer.getState().draft(NO_MIND);
+    expect(returned.text).toBe("typed first");
+    expect(returned.pastes).toEqual([paste]);
+    expect(returned.quotes).toEqual([quote]);
 
     await setStreaming("done");
     expect(askedInputs.map((each) => each.text)).toEqual(["from library"]);
+    expect(useComposer.getState().draft(NO_MIND).text).toBe("typed first");
+
+    // Same when the box also holds an unsent draft: both are kept, displaced queued words first.
+    askedInputs = [];
+    await setStreaming("streaming");
+    await act(async () => {
+      useComposer.getState().update(NO_MIND, { text: "unsent draft", pastes: [], quotes: [] });
+      queueAsk({
+        input: { mindId: null, text: "queued before" },
+        draft: {
+          text: "queued before",
+          pastes: [paste],
+          skill: null,
+          analyse: false,
+          quotes: [quote],
+        },
+        stayed: noMoveSince(),
+      });
+    });
+    await flush();
+    await act(async () => useComposer.getState().requestAsk("second from library"));
+    await flush();
+    expect(useAskQueue.getState().waiting?.input.text).toBe("second from library");
+    const merged = useComposer.getState().draft(NO_MIND);
+    expect(merged.text).toBe("queued before\nunsent draft");
+    expect(merged.pastes).toEqual([paste]);
+    expect(merged.quotes).toEqual([quote]);
+
+    await setStreaming("done");
+    expect(askedInputs.map((each) => each.text)).toEqual(["second from library"]);
+    expect(useComposer.getState().draft(NO_MIND).text).toBe("queued before\nunsent draft");
   });
 
   test("case 3: an unsent draft in the composer box stays untouched", async () => {

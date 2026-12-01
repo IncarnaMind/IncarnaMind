@@ -23,7 +23,7 @@ import {
   scopeIds,
 } from "../../../shared/searchScope";
 import { useAnswers } from "../answers";
-import { queueAsk } from "../askQueue";
+import { giveBackQueuedAsk, queueAsk } from "../askQueue";
 import { useAgentsToAsk, useReadAgentsToAsk } from "../askYourAi";
 import { composerHandle, useHandle } from "../commands/handles";
 import { shortcutLabel } from "../commands/keymap";
@@ -712,6 +712,8 @@ export function Composer({
     // box and is asked when it is done, so a second Enter never asks it twice (#2866). The
     // button is Stop meanwhile.
     if (answerBeingWritten() !== null) {
+      // An ask from outside the box returns any displaced waiting Question to the box unsent.
+      if (said !== undefined) giveBackQueuedAsk(key);
       queueAsk({
         input,
         draft: {
