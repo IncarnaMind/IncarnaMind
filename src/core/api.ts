@@ -13781,7 +13781,9 @@ export type NoteTurnProblem =
   /** The agent never finished loading IncarnaMind's Tools before the turn started (#3966). */
   | "tools-unavailable"
   /** A path IncarnaMind hands the agent holds characters it can't take (#3966). */
-  | "unusable-path";
+  | "unusable-path"
+  /** What it read was more than its model holds at once (#3970). */
+  | "too-long";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",

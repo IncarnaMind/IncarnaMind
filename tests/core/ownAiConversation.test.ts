@@ -37,6 +37,7 @@ import {
 } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { sendsAgain } from "../../src/renderer/src/components/noteAsk/sendsAgain";
 import { sentenceReasonText } from "../../src/renderer/src/cost";
 import { writeAccepted } from "../../src/renderer/src/editor/arrivedChanges";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -1006,6 +1007,15 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const { core, mindId, ended } = await written(run.adapter);
     await core.askInNote({ mindId, words: "anything new?" });
     expect(await ended()).toMatchObject({ state: "failed", problem: "compaction" });
+  });
+
+  // protects=a run whose agent said what it read is more than its model holds ends with its own line, which names that and offers no Try again (#3970); fails_when=it reads as a plain failure the User is told to send again, which fails the same way
+  it("ends with its own reason when what it read is more than its model holds", async () => {
+    const run = runner(async () => ({ kind: "failed", reason: "too-long" }));
+    const { core, mindId, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "summarize the Folder" });
+    expect(await ended()).toMatchObject({ state: "failed", problem: "too-long" });
+    expect(sendsAgain("too-long")).toBe(false);
   });
 
   // protects=a Claude Code that didn't take the hook a Note's conversation needs ends the request with the line that says to update it (#3653); fails_when=the User is told only to try again, which fails the same way for ever

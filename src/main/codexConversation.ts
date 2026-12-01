@@ -60,6 +60,7 @@ function failureOf(error: unknown): OwnAiFailure | null {
   const info = object(error).codexErrorInfo;
   if (info === "unauthorized") return "signed-out";
   if (info === "usageLimitExceeded" || info === "sessionBudgetExceeded") return "plan-limit";
+  if (info === "contextWindowExceeded") return "too-long";
   return null;
 }
 
