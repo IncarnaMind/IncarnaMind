@@ -20,6 +20,7 @@ import {
   sidebarFolder,
   writeNote,
 } from "./app";
+import { cardWidth, detailsPressedTwice, foldedRoomTo, pushNoteTop } from "./ownAskDetails";
 
 /*
  * What the User's own Codex asks in a Note's conversation, and does with its own tools (#3653):
@@ -150,12 +151,257 @@ async function endedAtAskLine(window: Page): Promise<string> {
   return said;
 }
 
+/** The answers Codex has heard since answers.jsonl was emptied, each as its decision's name. */
+const heardAnswers = async () =>
+  (await readFile(join(bin, "answers.jsonl"), "utf8"))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const decision: unknown = JSON.parse(line).result?.decision;
+      return typeof decision === "object" && decision !== null
+        ? Object.keys(decision).join()
+        : decision;
+    });
+
+/** How a card lays out its answers: on one row, split, or one under another. */
+const layoutOf = (card: Locator) =>
+  card
+    .getByTestId("own-ask-answers")
+    .evaluate((row) =>
+      row.hasAttribute("data-stacked")
+        ? "stacked"
+        : row.hasAttribute("data-split")
+          ? "split"
+          : "row",
+    );
+
+/** Moves the focus by Tab, then back by Shift+Tab, until it is on one of the card's answers. */
+async function tabToAnswer(window: Page, card: Locator): Promise<string | null> {
+  const focused = () =>
+    card.evaluate((node) => {
+      const at = document.activeElement;
+      return at?.matches(".approval-button") && node.contains(at)
+        ? at.getAttribute("data-testid")
+        : null;
+    });
+  for (const key of [...Array(4).fill("Tab"), ...Array(10).fill("Shift+Tab")]) {
+    const now = await focused();
+    if (now) return now;
+    await window.keyboard.press(key);
+  }
+  return focused();
+}
+
 /** The folder of the Note's one conversation. */
 async function conversationFolder(): Promise<string> {
   const conversations = conversationsOf(dataDir, home);
   const [key] = (await readdir(conversations)).filter((name) => !name.startsWith("."));
   return join(conversations, key ?? "");
 }
+
+test("on the User's own Codex, a command it offers both lasting answers for, its answer for this request and a rule for every session: what each covers; the rule's Details stay where they were pressed, so a second press there 700 ms later only closes them, never answering; opened, they are never read between two answers but above or under them all, on one row, split or one under another, and start with that answer's own words, in English and Chinese; the answer pressed is the one Codex hears", async () => {
+  test.setTimeout(150_000);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownCodex: join(bin, "codex"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const mindId = await harbourNotes(window);
+    await setWindowSize(app, window, 900, 900);
+    let consented = false;
+    for (const [language, narrow, laid, separator] of [
+      ["en", null, "split", ": "],
+      ["en", 200, "stacked", ": "],
+      ["zh-CN", null, "row", "："],
+      ["zh-CN", 200, "split", "："],
+    ] as const) {
+      const at = [language, laid];
+      await setLanguage(window, language);
+      // A card too narrow for Deny and Allow once on one row, as a narrower Note's would be.
+      await cardWidth(window, narrow);
+      const before = (await outcomesOf(window, mindId)).length;
+      await send(window, "conv-both", "Write the late crossings report");
+      if (!consented) {
+        const consent = window.getByTestId("consent-dialog");
+        await expect(consent).toBeVisible({ timeout: 20_000 });
+        await pointAndClick(window, consent.getByTestId("consent-allow"));
+        consented = true;
+      }
+      const card = await cardOf(window);
+      await expect(card.locator("[data-lasting]:not([hidden])")).toHaveCount(2);
+      await expect(card.getByTestId("own-ask-covers")).toHaveCount(2);
+      if (language === "en") {
+        await expect(card.getByTestId("own-ask-suggested")).toHaveText("Don’t ask again anywhere");
+      }
+      const answers = card.getByTestId("own-ask-answers");
+      await expect
+        .poll(() =>
+          answers.evaluate((row) =>
+            row.hasAttribute("data-stacked")
+              ? "stacked"
+              : row.hasAttribute("data-split")
+                ? "split"
+                : "row",
+          ),
+        )
+        .toBe(laid);
+      const more = card.getByTestId("own-ask-covers-more");
+      await expect(more).toHaveCount(1);
+      await writeFile(join(bin, "answers.jsonl"), "");
+      expect([...at, await detailsPressedTwice(window, card)]).toEqual([...at, []]);
+      await window.waitForTimeout(600);
+      expect([...at, await readFile(join(bin, "answers.jsonl"), "utf8")]).toEqual([...at, ""]);
+      await pointAndClick(window, more);
+      await expect(more).toHaveAttribute("aria-expanded", "true");
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const opened = card.locator('[data-testid="own-ask-grants"]:not(.sr-only)');
+      await expect(opened).toHaveCount(1);
+      // The open Details text never between two answers: above them all, or under them all.
+      const astray = await card.evaluate((node) => {
+        const text = node
+          .querySelector('[data-testid="own-ask-grants"]:not(.sr-only)')
+          ?.getBoundingClientRect();
+        const shown = [
+          ...node.querySelectorAll('[data-testid="own-ask-answers"] .approval-button'),
+        ].filter((each) => each.getClientRects().length > 0);
+        const under = shown.filter(
+          (each) => !text || each.getBoundingClientRect().top >= text.bottom - 0.5,
+        );
+        const over = shown.filter(
+          (each) => !text || each.getBoundingClientRect().bottom <= text.top + 0.5,
+        );
+        return under.length === shown.length || over.length === shown.length
+          ? []
+          : shown.map((each) => each.textContent);
+      });
+      expect.soft([...at, astray]).toEqual([...at, []]);
+      const label = (await card.getByTestId("own-ask-suggested").textContent()) ?? "";
+      expect
+        .soft([...at, ((await opened.textContent()) ?? "").startsWith(`${label}${separator}`)])
+        .toEqual([...at, true]);
+      const rule = language === "en" && !narrow;
+      await writeFile(join(bin, "answers.jsonl"), "");
+      await pointAndClick(window, card.getByTestId(rule ? "own-ask-suggested" : "own-ask-deny"));
+      await ended(window, mindId, before);
+      expect([...at, await heardAnswers()]).toEqual([
+        ...at,
+        [rule ? "acceptWithExecpolicyAmendment" : "cancel"],
+      ]);
+    }
+    await setLanguage(window, "en");
+  } finally {
+    await app.close();
+  }
+});
+
+test("on the User's own Codex, Details pressed and then pressed again where it was, 700 ms later or as a double-click, only closes it and never answers, and neither press changes the height of the purpose or the command's box above it: the card 200, 240, 300 and 700 px wide in a box that grows to 520 or 440 px, and 700 wide to 400 or 340, in English and Chinese, with the rule alone and with both lasting answers, on one row, split and one under another, and 300 and 240 px wide in a box of 520 px at 125%; an answer pressed once the pointer has moved onto it answers, and so do Tab and Enter", async () => {
+  test.setTimeout(600_000);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownCodex: join(bin, "codex"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  const zoom = (factor: number) =>
+    app.evaluate(({ BrowserWindow }, by) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(by);
+    }, factor);
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const mindId = await harbourNotes(window);
+    await setWindowSize(app, window, 900, 900);
+    const runs = [
+      ...[200, 240, 300, 700].flatMap((width) =>
+        (width === 700 ? [520, 440, 400, 340] : [520, 440]).flatMap((tall) =>
+          (["en", "zh-CN"] as const).flatMap((language) =>
+            (["conv-rule", "conv-both"] as const).map((mode) => ({
+              factor: 1,
+              width,
+              tall,
+              language,
+              mode,
+            })),
+          ),
+        ),
+      ),
+      ...[300, 240].map((width) => ({
+        factor: 1.25,
+        width,
+        tall: 520,
+        language: "en" as const,
+        mode: "conv-both" as const,
+      })),
+    ];
+    let consented = false;
+    const laid = new Set<string>();
+    const pressed: string[] = [];
+    for (const [index, { factor, width, tall, language, mode }] of runs.entries()) {
+      const where = [factor, width, tall, language, mode];
+      await zoom(factor);
+      await setLanguage(window, language);
+      await cardWidth(window, width);
+      await pushNoteTop(window, 0);
+      const before = (await outcomesOf(window, mindId)).length;
+      await writeFile(join(bin, "answers.jsonl"), "");
+      await send(window, mode, "Write the late crossings report");
+      if (!consented) {
+        const consent = window.getByTestId("consent-dialog");
+        await expect(consent).toBeVisible({ timeout: 20_000 });
+        await pointAndClick(window, consent.getByTestId("consent-allow"));
+        consented = true;
+      }
+      const card = await cardOf(window);
+      await expect(card.locator("[data-lasting]:not([hidden])")).toHaveCount(
+        mode === "conv-both" ? 2 : 1,
+      );
+      await foldedRoomTo(window, card, tall);
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const more = card.getByTestId("own-ask-covers-more");
+      // Too short to keep a lasting answer, with Details, as the card was first drawn.
+      if ((await more.count()) === 0) {
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        await ended(window, mindId, before);
+        continue;
+      }
+      pressed.push(where.join(" "));
+      laid.add(await layoutOf(card));
+      const stillAsking = async (press: string) => {
+        // What a press sent reaches the stand-in well within this; there is nothing to wait on
+        // for an answer that must never come.
+        await window.waitForTimeout(600);
+        expect([
+          ...where,
+          press,
+          await heardAnswers(),
+          (await outcomesOf(window, mindId)).at(-1),
+        ]).toEqual([...where, press, [], "working"]);
+      };
+      expect([...where, await detailsPressedTwice(window, card)]).toEqual([...where, []]);
+      await stillAsking("700 ms later");
+      await more.evaluate((node) => node.scrollIntoView({ block: "nearest" }));
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const box = await more.boundingBox();
+      if (!box) throw new Error(`Details not drawn at ${where.join(" ")}`);
+      await window.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(more).toHaveAttribute("aria-expanded", "false");
+      await stillAsking("double-click");
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      if (index % 2 === 0) {
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+      } else {
+        expect([...where, await tabToAnswer(window, card)]).toEqual([...where, "own-ask-deny"]);
+        await window.keyboard.press("Enter");
+      }
+      await ended(window, mindId, before);
+      expect([...where, await heardAnswers()]).toEqual([...where, ["cancel"]]);
+    }
+    await zoom(1);
+    expect([pressed.length >= 24, [...laid].sort()]).toEqual([true, ["row", "split", "stacked"]]);
+  } finally {
+    await app.close();
+  }
+});
 
 test("on the User's own Codex: the first request asks in Codex's words; a command asks with Codex's own answers, runs once allowed and not when denied, which says in one line that it stopped; its answer for this request; a write that steers says so; Stop with a card open ends all it started; a setting that never asks is said once; Settings › Privacy lists what a request sends in Codex's own words", async () => {
   test.setTimeout(150_000);
