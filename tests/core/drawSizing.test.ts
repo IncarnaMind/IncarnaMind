@@ -15,6 +15,7 @@ import {
   RESULT_TOKENS,
   resultFits,
   resultSize,
+  sizesAdded,
 } from "../../src/core/agents/resultBound";
 import { estimateTokens } from "../../src/core/answers/context";
 import { translate } from "../../src/shared/i18n";
@@ -89,12 +90,6 @@ type Envelope = { sentences: readonly object[] } & Record<string, unknown>;
 
 const withSentence = (task: Envelope, sentence: object) => ({ ...task, sentences: [sentence] });
 
-const summed = (parts: readonly JsonSize[]) => ({
-  wide: parts.reduce((sum, part) => sum + part.wide, 0),
-  other: parts.reduce((sum, part) => sum + part.other, 0),
-  bytes: parts.reduce((sum, part) => sum + part.bytes, 0),
-});
-
 /** `sentence` with wide or other characters added to bring its whole task to `target`. */
 function sizedTo(
   task: Envelope,
@@ -132,7 +127,7 @@ describe("a sentence's task alone, sized from its parts (#3948)", () => {
       };
       const whole = withSentence(task, sentence);
       const parts = [jsonSize(task), jsonSize(sentence)];
-      expect(summed(parts), JSON.stringify(sentence)).toEqual(jsonSize(whole));
+      expect(sizesAdded(parts), JSON.stringify(sentence)).toEqual(jsonSize(whole));
       const narrow = { tokens: resultSize(whole).tokens, bytes: resultSize(whole).bytes - 1 };
       for (const bound of [DEFAULT_RESULT_BOUND, narrow]) {
         expect(joinedFits(parts, bound)).toBe(resultFits(whole, bound));
