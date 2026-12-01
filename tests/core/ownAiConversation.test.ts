@@ -740,11 +740,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await ended();
 
     const [request] = run.runs;
+    expect(request?.instructions).toContain("Cover every Document asked about:");
     expect(request?.instructions).toContain(
-      "Cover every Document asked about as far as fits in your context",
-    );
-    expect(request?.instructions).toContain(
-      "ask read_passages (by folderId or documentIds) for every part at once",
+      "call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan",
     );
     expect(request?.instructions).toContain("name which ones were left out");
     expect(request?.instructions.length).toBeLessThanOrEqual(4_762);
