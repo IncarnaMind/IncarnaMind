@@ -6,6 +6,8 @@
  * still finds every such sentence.
  */
 
+import { normaliseText } from "../../shared/text";
+
 /** The most phrases one search takes. */
 export const MAX_PHRASES = 8;
 /** The most parts those phrases make once each is taken apart at its sentence ends. */
@@ -31,13 +33,17 @@ const STOP_WORDS = new Set(
 const PHRASE_ENDS = /(?<=[.!?])\s+|[。！？；;\n]+/u;
 const TRAILING = /[\s.!?。！？;；,，:：]+$/u;
 
-/** Text as a phrase is matched in it: case and runs of white space set aside. */
+/**
+ * Text as a phrase is matched in it, by the one normaliser quotes are matched by: full-width forms,
+ * quote marks and runs of white space folded, case set aside ("O’Brien" reads "o'brien", "２０２５"
+ * "2025"). Only matching reads it so: what is shown stays word for word.
+ */
 export function matchable(text: string): string {
-  return text.toLowerCase().replace(/\s+/gu, " ").trim();
+  return normaliseText(text).toLowerCase();
 }
 
 function wordsOf(text: string): string[] {
-  return text.toLowerCase().match(WORD) ?? [];
+  return matchable(text).match(WORD) ?? [];
 }
 
 /** A phrase as it is matched: its words in a row, and those a sentence must hold in order. */
@@ -177,7 +183,7 @@ export function documentHits<S extends PlacedSentence>(
       found.pop();
     }
     const plain = matchable(sentence.text);
-    const words = wordsOf(sentence.text);
+    const words = plain.match(WORD) ?? [];
     const holds = phrases.flatMap((phrase, index) => {
       const rank = rankOf(plain, words, phrase);
       return rank === null ? [] : [{ index, rank }];

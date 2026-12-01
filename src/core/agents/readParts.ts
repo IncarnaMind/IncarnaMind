@@ -29,8 +29,6 @@ export interface PartSegment {
   documentId: string;
   from: number;
   to: number;
-  first: string;
-  last: string;
 }
 
 /** The most Passage text one plan weighs: past it, a Folder is searched, not read whole. */
@@ -104,12 +102,9 @@ export function planParts(
           documentId: document.documentId,
           from: passage.position,
           to: passage.position,
-          first: passage.passageId,
-          last: passage.passageId,
         };
       } else {
         segment.to = passage.position;
-        segment.last = passage.passageId;
       }
       used = { tokens: used.tokens + adds.tokens, bytes: used.bytes + adds.bytes };
     }

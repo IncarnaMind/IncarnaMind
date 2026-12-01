@@ -391,6 +391,13 @@ export function createAgentServer(
         left: z.string().optional(),
         notRead,
         unread,
+        since: z
+          .string()
+          .optional()
+          .describe(
+            "Documents read after these parts were counted, so not in them, and how to read them.",
+          ),
+        sinceIds: z.array(z.string()).optional(),
       }),
       annotations: READ_ONLY,
     },

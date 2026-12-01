@@ -1071,8 +1071,8 @@ describe("a phrase search the agent stops (#3970)", () => {
     expect(found.phrases).toEqual([{ phrase: "spring tides", documents: 1, without: 0 }]);
   });
 
-  // protects=the next page of a phrase search is refused once a Document on the pages before it was read again with other text, as when one leaves; fails_when=page 2 is answered and the agent keeps a figure from page 1 that the Document no longer holds
-  it("refuses the next page once a Document before it has other text", async () => {
+  // protects=a phrase search pages on by whole Document while those before the next page change, leave or arrive, telling each once; only a next page whose earlier pages aren't kept is refused, and the search from 0 it names then pages on (#3970); fails_when=a Document that keeps changing, as a Meeting being recorded, makes every next page refused, or one is told twice or skipped
+  it("pages on while Documents before the next page change, telling each once", async () => {
     const ids = Array.from({ length: 420 }, (_, at) => `report-${String(at).padStart(3, "0")}`);
     const versions = new Map(ids.map((id) => [id, "v1"]));
     const access = accessAnswering(
@@ -1085,23 +1085,27 @@ describe("a phrase search the agent stops (#3970)", () => {
         ],
       },
     );
-    const first = await access.searchPhrases({ phrases: ["spring tides"] });
-    expect(first.nextFrom).toBeGreaterThan(0);
-    const again = await access.searchPhrases({ phrases: ["spring tides"], from: first.nextFrom });
-    expect(again.documents.length).toBeGreaterThan(0);
-    versions.set(ids[0] ?? "", "v2");
-    await expect(
-      access.searchPhrases({ phrases: ["spring tides"], from: first.nextFrom }),
-    ).rejects.toThrow("from 0 again");
-    versions.set(ids[0] ?? "", "v1");
-    await access.searchPhrases({ phrases: ["spring tides"] });
-    ids.splice(1);
-    await expect(
-      access.searchPhrases({ phrases: ["spring tides"], from: first.nextFrom }),
-    ).rejects.toThrow("from 0 again");
-    await expect(
-      access.searchPhrases({ phrases: ["no such words"], from: first.nextFrom }),
-    ).rejects.toThrow("from 0 again");
+    const told: string[] = [];
+    let pages = 0;
+    for (let from: number | undefined = 0; from !== undefined; pages += 1) {
+      const page = await access.searchPhrases({ phrases: ["spring tides"], from });
+      told.push(...page.documents.map((each) => each.documentId));
+      versions.set(ids[0] ?? "", `v${pages + 2}`);
+      if (pages === 0) ids.splice(1, 1);
+      if (pages === 0) ids.push("report-999");
+      from = page.nextFrom;
+    }
+    expect(pages).toBeGreaterThan(1);
+    expect(new Set(told).size).toBe(told.length);
+    expect([...told].sort()).toEqual([...ids, "report-001"].sort((a, b) => a.localeCompare(b)));
+
+    await expect(access.searchPhrases({ phrases: ["twice a month"], from: 3 })).rejects.toThrow(
+      "aren’t kept any more",
+    );
+    const again = await access.searchPhrases({ phrases: ["twice a month"] });
+    expect(again.nextFrom).toBeGreaterThan(0);
+    const next = await access.searchPhrases({ phrases: ["twice a month"], from: again.nextFrom });
+    expect(next.documents.length).toBeGreaterThan(0);
   });
 
   // protects=a search names as not read only the Documents it searched, never one filed in its Folder while it ran; fails_when=a Document added during the search is counted and named as one it couldn't read

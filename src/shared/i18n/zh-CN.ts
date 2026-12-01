@@ -8273,8 +8273,8 @@ export const zhCN = {
     "还有 {count} 个文档未列出：请用相同的 phrases 并把 from 设为 {from} 再次调用 search。",
   "agents.search.phrasesClipped":
     "“{document}”中找到的句子没有全部放下：more 是其余的句数；用更长的短语可以找得更少。",
-  "agents.search.phrasesChanged":
-    "要搜索的文档在上一页之后有了改动：请用相同的 phrases 从 0 重新调用 search。",
+  "agents.search.phrasesForgotten":
+    "这一页之前的各页已不再保留，例如在多次其他搜索之后：请用相同的 phrases 从 0 重新调用 search。",
   "agents.search.phrasesNone":
     "这些文档中没有句子含有 {phrases}：请少写几个词，只写这类句子都有的词，不写会变化的名称和数字。",
   "agents.search.stopped": "搜索在完成前被停止了。",
@@ -8343,10 +8343,11 @@ export const zhCN = {
   "agents.read.partsTooMuch":
     "这些文档内容太多，无法整篇读取：请用 phrases 搜索，或一次少读几个文档。",
   "agents.read.noSuchPart": "没有第 {part} 部分：这些文档共分 {parts} 部分。",
-  "agents.read.partsChanged":
-    "分部分读取期间，这些文档有了改动：请从第 1 部分起重新读取每一部分，第 1 部分会给出现在的部分数。",
-  "agents.read.partsRelist":
-    "list_minds 统计各部分之后，这个文件夹中的文档有了改动：请再次调用 list_minds，然后读取它统计的每一部分。",
+  "agents.read.since.line":
+    "这些文档在统计各部分之后才读取完成，所以不在其中：{names}。用 read_passages 并把 documentIds 设为 sinceIds，从第 1 部分起读取它们。",
+  "agents.read.since.many": "有 {count} 篇文档在统计各部分之后才读取完成，所以不在其中：{restart}",
+  "agents.read.since.relist": "请再次调用 list_minds，然后读取它统计的每一部分。",
+  "agents.read.since.again": "请从第 1 部分起重新读取每一部分，第 1 部分会把它们都算进去。",
   "agents.read.partsOrOne":
     "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
   "agents.read.unread": "未读取：“{document}”（{why}）。",
@@ -8356,7 +8357,8 @@ export const zhCN = {
   "agents.unread.why.reading": "仍在读取",
   "agents.unread.why.failed": "无法读取",
   "agents.unread.why.noText": "没有文字",
-  "agents.unread.relist": "各部分只包含已读取的文档：其余文档读取完成后，请再次调用 list_minds。",
+  "agents.unread.relist":
+    "各部分只包含现在已读取的文档：统计之后才读取的文档，会在每一部分中列出，并说明如何读取。",
   "agents.read.partLeft.one":
     "本部分有 1 个文档没能完整放下：请先用 read_passages 从它的 next 接着读，再写关于它的内容。",
   "agents.read.partLeft.other":

@@ -8838,8 +8838,8 @@ export const en = {
     "{count} more Documents to show: call search with the same phrases and from {from}.",
   "agents.search.phrasesClipped":
     "Not every sentence found in “{document}” fit: more counts the rest; longer phrases find fewer.",
-  "agents.search.phrasesChanged":
-    "The Documents to search changed since the page before: call search with the same phrases from 0 again.",
+  "agents.search.phrasesForgotten":
+    "The pages before this one aren’t kept any more, as after many other searches: call search with the same phrases from 0 again.",
   "agents.search.phrasesNone":
     "No sentence in these Documents holds {phrases}: send fewer words, only those every such sentence shares, without the names and figures that change.",
   "agents.search.stopped": "The search was stopped before it finished.",
@@ -8914,10 +8914,12 @@ export const en = {
   "agents.read.partsTooMuch":
     "There is too much in these Documents to read whole: search them with phrases, or read fewer at once.",
   "agents.read.noSuchPart": "There is no part {part}: these Documents take {parts}.",
-  "agents.read.partsChanged":
-    "These Documents changed while you read them in parts: read every part again from part 1, which says how many there are now.",
-  "agents.read.partsRelist":
-    "The Documents in this Folder changed after list_minds counted their parts: call list_minds again, then read every part it counts.",
+  "agents.read.since.line":
+    "Read after these parts were counted, so not in them: {names}. read_passages with documentIds set to sinceIds, from part 1, reads them.",
+  "agents.read.since.many":
+    "{count} Documents were read after these parts were counted, so aren’t in them: {restart}",
+  "agents.read.since.relist": "call list_minds again, then read every part it counts.",
+  "agents.read.since.again": "read every part again from part 1, which counts them all.",
   "agents.read.partsOrOne":
     "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
   "agents.read.unread": "Not read: “{document}” ({why}).",
@@ -8928,7 +8930,7 @@ export const en = {
   "agents.unread.why.failed": "could not be read",
   "agents.unread.why.noText": "no text",
   "agents.unread.relist":
-    "Parts hold only the Documents read: call list_minds again once the rest are.",
+    "Parts hold the Documents read now: each part names one read after it was counted, and how to read it.",
   "agents.read.partLeft.one":
     "1 Document in this part didn’t fit whole: read on with read_passages from its next before you write about it.",
   "agents.read.partLeft.other":
