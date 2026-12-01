@@ -737,10 +737,20 @@ export function readRecord(sources: RecordSources): {
       }
       says = staleForReach || hasWalled ? null : check.says;
     } else if (partRows !== null) {
+      const head = check.evidence
+        ? resolvePassages(
+            [{ citation: check.evidence, wholePassage: restsOnPassage(check) }],
+            sources,
+            staleForReach,
+          )
+        : null;
       const builtParts = partRows.map(({ part, label }) =>
         buildPartItem(part, label, check, sources, staleForReach),
       );
-      hasWalled = hasWalled || builtParts.some((each) => each.hasWalled);
+      hasWalled =
+        hasWalled || (head?.hasWalled ?? false) || builtParts.some((each) => each.hasWalled);
+      evidence = head?.evidence ?? null;
+      judgedOn = head?.judgedOn ?? null;
       parts = hasWalled
         ? builtParts.map(({ item }) => ({ ...item, says: null }))
         : builtParts.map((each) => each.item);

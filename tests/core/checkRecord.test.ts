@@ -3128,6 +3128,9 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const workPartAText = "Dune colonies stayed steady";
     const workPartBText = "neap tides rise seven metres";
     const workingSentence = `${workPartAText}, and ${workPartBText}.`;
+    const walledDecidingA = "Spring tides arrive monthly";
+    const walledDecidingB = "terns nest in winter";
+    const walledDecidingSentence = `${walledDecidingA}, and ${walledDecidingB}.`;
     const secretCite = {
       documentId: secretGulls.id,
       documentName: secretGulls.name,
@@ -3221,6 +3224,42 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           }),
         }),
       ),
+      paragraph(
+        randomUUID(),
+        text(walledDecidingSentence, {
+          type: "claimCheck",
+          attrs: checked(secretGulls, walledDecidingSentence, "contradicted", localModel, {
+            evidence: secretCite,
+            says: "Secret gulls contradicts winter nesting.",
+            versions: [
+              { documentId: tides.id, contentHash: tides.contentHash },
+              { documentId: secretGulls.id, contentHash: secretGulls.contentHash },
+            ],
+            parts: [
+              {
+                ...pendingPart({ span: { start: 0, end: walledDecidingA.length }, kind: "fact" }),
+                verdict: "supported",
+                evidence: [tidesCite],
+                says: "Tides confirms spring tides.",
+                versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+              },
+              {
+                ...pendingPart({
+                  span: {
+                    start: walledDecidingA.length + 6,
+                    end: walledDecidingSentence.length - 1,
+                  },
+                  kind: "fact",
+                }),
+                verdict: "contradicted",
+                evidence: [secretCite],
+                says: "Secret gulls says terns nest on the dunes in spring.",
+                versions: [{ documentId: secretGulls.id, contentHash: secretGulls.contentHash }],
+              },
+            ],
+          }),
+        }),
+      ),
     ]);
     await client.settled();
 
@@ -3247,6 +3286,24 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     }
 
     const rows = recordRows(csvText);
+    // Open deciding part keeps its Document and Quote on the Sentence row; walled deciding part shows Kept inside.
+    const openHeadRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === sentence);
+    expect(openHeadRow).toMatchObject({
+      Result: "Contradicted",
+      Document: "Tides",
+      Quote: QUOTE,
+      "What it says": "",
+    });
+    const walledHeadRow = rows.find(
+      (r) => r.Kind === "Sentence" && r.Sentence === walledDecidingSentence,
+    );
+    expect(walledHeadRow).toMatchObject({
+      Result: "Contradicted",
+      Document: "Kept inside Walled Coast",
+      File: "",
+      Quote: "",
+      "What it says": "",
+    });
     const partARow = rows.find((r) => r.Kind === "Part" && r.Sentence === partAText);
     expect(partARow).toMatchObject({
       Result: "Supported",
@@ -3275,6 +3332,17 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     });
     expect(htmlText).toContain("Kept inside Walled Coast");
     expect(htmlText).toContain("Tides");
+    // Printed page also carries the deciding part's Document/Quote before the parts list, or Kept inside when walled.
+    const openBlockStart = htmlText.indexOf(sentence);
+    const openPartsStart = htmlText.indexOf('<ul class="record-parts">', openBlockStart);
+    expect(htmlText.slice(openBlockStart, openPartsStart)).toContain("Tides");
+    expect(htmlText.slice(openBlockStart, openPartsStart)).toContain(QUOTE);
+    const walledBlockStart = htmlText.indexOf(walledDecidingSentence);
+    const walledPartsStart = htmlText.indexOf('<ul class="record-parts">', walledBlockStart);
+    expect(htmlText.slice(walledBlockStart, walledPartsStart)).toContain(
+      "Kept inside Walled Coast",
+    );
+    expect(htmlText.slice(walledBlockStart, walledPartsStart)).not.toContain("Secret gulls");
   });
 
   // protects=a stale mark whose visible Document changed since the check, with one Passage walled, exports Needs re-check, withholds the stored explanation, and still emits the Kept inside row in CSV and PDF (#3973); fails_when=a stale mark with a wall stays Contradicted, leaks its stored explanation, or drops the Kept inside row.
