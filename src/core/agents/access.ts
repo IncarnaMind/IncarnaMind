@@ -5730,7 +5730,7 @@ export function createAgentAccess(
           mindId: mind.id,
           title,
           task,
-          how: withSheetNotes(leadOf(how, list), sheetsNext, sheetNotes),
+          how: withSheetNotes(how, sheetsNext, sheetNotes),
           ...(listFrames.length > 0 && { frames: listFrames }),
           sentences: list.map(shown),
           ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
@@ -5812,8 +5812,11 @@ export function createAgentAccess(
           how = rules.how,
         ) => {
           const list = eligible.slice(0, count);
-          // The page just after the rules came alone is a call's, which no report leads.
+          // The page just after the rules came alone is a call's, which no report leads, and the
+          // facts came with the rules: led by nothing, a sentence is too long or not the same way
+          // whatever the check holds (#3948).
           const first = how === pointer ? undefined : redoLead(list);
+          const said = first === undefined ? how : `${first}\n${how}`;
           return buildTask(
             list,
             eligible.length - count,
@@ -5822,7 +5825,7 @@ export function createAgentAccess(
             sheetsNext,
             sheetNotes,
             tooLongItems.length,
-            first === undefined ? how : `${first}\n${how}`,
+            how === pointer ? said : leadOf(said, list),
           );
         };
         const fitting = (how: string, wrap: (page: AgentCheckTask) => object): number => {
