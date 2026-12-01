@@ -63,10 +63,19 @@ function asVersion5(dataDir: string, current: readonly string[] = []): void {
       for (const id of current) {
         const row = db.get<{ name: string }>("SELECT name FROM documents WHERE id = ?", [id]);
         if (!row) continue;
-        db.run("DELETE FROM document_names_fts WHERE document_id = ?", [id]);
+        db.run("INSERT OR IGNORE INTO document_name_rows (document_id) VALUES (?)", [id]);
+        const nameRow = db.get<{ row: number }>(
+          "SELECT row FROM document_name_rows WHERE document_id = ?",
+          [id],
+        )?.row;
+        db.run("DELETE FROM document_names_fts WHERE rowid = ?", [nameRow ?? null]);
         const name = keywordText(row.name);
         if (name !== "") {
-          db.run("INSERT INTO document_names_fts (document_id, text) VALUES (?, ?)", [id, name]);
+          db.run("INSERT INTO document_names_fts (rowid, document_id, text) VALUES (?, ?, ?)", [
+            nameRow ?? null,
+            id,
+            name,
+          ]);
         }
         for (const { seq, text } of db.all<{ seq: number; text: string }>(
           "SELECT seq, text FROM passages WHERE document_id = ? AND deleted_at IS NULL",

@@ -58,4 +58,43 @@ describe("a batch of Documents says when it has landed", () => {
     expect(seen.map((each) => each.adding)).toEqual([true, false]);
     batches.close();
   });
+
+  // protects=a landed batch reads its Documents at most once a progress interval, so adding thousands at once doesn't slow as each is read (#3989); fails_when=each change of a landed batch's Document reads the whole batch at once
+  test("once landed, a batch's changes are said on the progress timer, not each at once (#3989)", () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      const batches = createBatches({
+        db: {
+          all: () => {
+            reads++;
+            return [
+              {
+                id: "a",
+                status: "queued",
+                has_text: 0,
+                group_id: null,
+                sorting: null,
+                waits_in: null,
+              },
+            ];
+          },
+        } as unknown as Database,
+        emit: () => undefined,
+        file: () => undefined,
+      });
+      const id = batches.begin(null);
+      batches.added(id, "a");
+      batches.done(id);
+      const landed = reads;
+
+      for (let change = 0; change < 100; change++) batches.changed(["a"]);
+      expect(reads).toBe(landed);
+      vi.advanceTimersByTime(250);
+      expect(reads).toBe(landed + 1);
+      batches.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
