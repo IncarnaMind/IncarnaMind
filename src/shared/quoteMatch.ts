@@ -227,12 +227,15 @@ function withoutLigatures(needle: string): string {
   return folded;
 }
 
+/** A text's units as they are read: some are kept and shared, so nothing writes to them. */
+type Units = readonly Readonly<NormalisedUnit>[];
+
 /**
  * A text's units read as `withoutLigatures` reads a needle: a copy with the
  * letters after each ligature's "f" marked `removed`, so offsets still point
  * into the text.
  */
-function unitsWithoutLigatures(read: readonly NormalisedUnit[]): NormalisedUnit[] {
+function unitsWithoutLigatures(read: Units): NormalisedUnit[] {
   const units = read.map((unit) => ({ ...unit }));
   for (let changed = true; changed; ) {
     changed = false;
@@ -300,36 +303,47 @@ function matchUnits(text: string, numbers?: GroupSpaces): NormalisedUnit[] {
   return folded;
 }
 
-/**
- * About how many characters of texts `textUnits` keeps read: their units take about 75 bytes a
- * character.
- */
-const KEPT_CHARACTERS = 200_000;
+/** About how many units `textUnits` keeps of the texts it has read: about 72 bytes each. */
+export const KEPT_UNITS = 200_000;
+/** What one kept reading takes besides its units, as units: its arrays, entries and text. */
+export const UNITS_A_READING = 6;
 
-/** Each text's units by how numbers are read in it, the one used last at the end. */
-const keptTexts = new Map<string, Map<GroupSpaces | undefined, readonly NormalisedUnit[]>>();
-let keptCharacters = 0;
+/**
+ * Each text's units by how numbers are read in it, and the units they take, the text used last at
+ * the end.
+ */
+const keptTexts = new Map<
+  string,
+  { readings: Map<GroupSpaces | undefined, Units>; size: number }
+>();
+let keptUnits = 0;
 
 /**
  * `matchUnits` of a text quotes are looked for in, kept for the next quote looked for in it: a
  * check looks for every sentence's quotes in the same few pages, report after report (#3948).
  * Shared, so never changed: a reading that marks more units marks a copy.
  */
-function textUnits(text: string, numbers?: "text"): readonly NormalisedUnit[] {
-  if (text.length > KEPT_CHARACTERS) return matchUnits(text, numbers);
-  const readings =
-    keptTexts.get(text) ?? new Map<GroupSpaces | undefined, readonly NormalisedUnit[]>();
-  keptTexts.delete(text);
-  keptTexts.set(text, readings);
-  const known = readings.get(numbers);
+function textUnits(text: string, numbers?: "text"): Units {
+  const kept = keptTexts.get(text);
+  const known = kept?.readings.get(numbers);
+  if (kept) {
+    keptTexts.delete(text);
+    keptTexts.set(text, kept);
+  }
   if (known) return known;
   const units = matchUnits(text, numbers);
-  readings.set(numbers, units);
-  keptCharacters += text.length;
+  // A run of spaces is one unit, but the text is kept whole as the key.
+  const size = Math.max(units.length, text.length) + UNITS_A_READING;
+  if (size > KEPT_UNITS) return units;
+  const entry = kept ?? { readings: new Map<GroupSpaces | undefined, Units>(), size: 0 };
+  entry.readings.set(numbers, units);
+  entry.size += size;
+  keptTexts.set(text, entry);
+  keptUnits += size;
   for (const [oldest, its] of keptTexts) {
-    if (keptCharacters <= KEPT_CHARACTERS) break;
+    if (keptUnits <= KEPT_UNITS) break;
     keptTexts.delete(oldest);
-    keptCharacters -= oldest.length * its.size;
+    keptUnits -= its.size;
   }
   return units;
 }
@@ -349,11 +363,11 @@ type Accept = (needle: string, first: number, last: number) => boolean;
  * a digit, a decimal point or a minus sign, and one that ends with a digit
  * mustn't be followed by a digit or decimals.
  */
-function wholeNumbers(units: readonly NormalisedUnit[]): Accept {
+function wholeNumbers(units: Units): Accept {
   const liveBefore = (at: number, steps: number) => {
     let found = 0;
     for (let index = at - 1; index >= 0; index--) {
-      const unit = units[index] as NormalisedUnit;
+      const unit = units[index] as Readonly<NormalisedUnit>;
       if (unit.removed) continue;
       if (++found === steps) return unit;
     }
@@ -362,13 +376,14 @@ function wholeNumbers(units: readonly NormalisedUnit[]): Accept {
   const liveAfter = (at: number, steps: number) => {
     let found = 0;
     for (let index = at + 1; index < units.length; index++) {
-      const unit = units[index] as NormalisedUnit;
+      const unit = units[index] as Readonly<NormalisedUnit>;
       if (unit.removed) continue;
       if (++found === steps) return unit;
     }
     return undefined;
   };
-  const digit = (unit: NormalisedUnit | undefined) => unit !== undefined && DIGIT.test(unit.char);
+  const digit = (unit: Readonly<NormalisedUnit> | undefined) =>
+    unit !== undefined && DIGIT.test(unit.char);
   return (needle, first, last) => {
     if (DIGIT.test(needle[0] ?? "")) {
       const before = liveBefore(first, 1);
@@ -396,7 +411,7 @@ const matches = (unit: string, wanted: string): boolean =>
   unit === wanted || (wanted === FOOTNOTE_MARK_CHAR && DIGIT.test(unit));
 
 /** The index of the last unit of a match of `needle` starting at `first`, or -1. */
-function matchAt(units: readonly NormalisedUnit[], needle: string, first: number): number {
+function matchAt(units: Units, needle: string, first: number): number {
   let at = first;
   let last = -1;
   for (let index = 0; index < needle.length; ) {
@@ -416,13 +431,13 @@ function matchAt(units: readonly NormalisedUnit[], needle: string, first: number
 
 /** The first match of `needle` in `units` starting at or after unit `from`, as unit indices. */
 function findFrom(
-  units: readonly NormalisedUnit[],
+  units: Units,
   needle: string,
   from: number,
   accept?: Accept,
 ): { first: number; last: number } | null {
   for (let first = from; first < units.length; first++) {
-    const unit = units[first] as NormalisedUnit;
+    const unit = units[first] as Readonly<NormalisedUnit>;
     if (unit.removed || !matches(unit.char, needle[0] as string)) continue;
     const last = matchAt(units, needle, first);
     if (last >= 0 && (!accept || accept(needle, first, last))) return { first, last };
@@ -442,7 +457,7 @@ function longEnough(part: string): boolean {
 
 /** Where `needle` is in `units`, whole or part by part (see `findQuote`), as ranges of the text. */
 function findNeedle(
-  units: readonly NormalisedUnit[],
+  units: Units,
   needle: string,
   accept?: Accept,
   unique = false,
@@ -457,8 +472,8 @@ function findNeedle(
     while (widen && from > 0 && units[from - 1]?.removed && !units[from - 1]?.optional) from--;
     while (widen && units[to + 1]?.removed && !units[to + 1]?.optional) to++;
     return {
-      start: (units[from] as NormalisedUnit).start,
-      end: (units[to] as NormalisedUnit).end,
+      start: (units[from] as Readonly<NormalisedUnit>).start,
+      end: (units[to] as Readonly<NormalisedUnit>).end,
     };
   };
 
@@ -599,9 +614,7 @@ function findRead(
   acceptMatch?: MatchOptions["acceptMatch"],
 ): TextRange[] | "ambiguous" | null {
   const shape = withoutLigatureLetters ? withoutLigatures : (needle: string) => needle;
-  const read = withoutLigatureLetters
-    ? unitsWithoutLigatures
-    : (units: readonly NormalisedUnit[]) => units;
+  const read = withoutLigatureLetters ? unitsWithoutLigatures : (units: Units) => units;
   if (!numbers)
     return findNeedle(
       read(textUnits(text)),

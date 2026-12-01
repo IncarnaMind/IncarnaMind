@@ -214,6 +214,9 @@ import {
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
   fitWhile as fitWhileBound,
+  type JsonSize,
+  joinedFits,
+  jsonSize,
   type ResultBound,
   resultFits as resultFitsBound,
   resultSize,
@@ -8214,6 +8217,7 @@ export function createAgentAccess(
                   : "agents.check.sentencesLeft.other";
             // Every sentence is sized alone in a task of its own, all saying the same counts.
             const moreTexts = new Map<string, string | undefined>();
+            const shown = ({ id: _id, ...sentence }: (typeof pendingSentences)[number]) => sentence;
             const buildTask = (
               list: typeof pendingSentences,
               rest: number,
@@ -8240,7 +8244,7 @@ export function createAgentAccess(
                 task,
                 how: withSheetNotes(how, sheetsNext, sheetNotes),
                 ...(listFrames.length > 0 && { frames: listFrames }),
-                sentences: list.map(({ id: _id, ...restSentence }) => restSentence),
+                sentences: list.map(shown),
                 ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
                 ...(sheetsNext !== undefined && { sheetsNext }),
                 ...(checkNotRead !== null && { notRead: checkNotRead }),
@@ -8277,24 +8281,38 @@ export function createAgentAccess(
             // Sentences too long to fit whole even alone are never cut: mark Not checked ("too-long").
             const tooLongItems: typeof pendingSentences = [];
             let eligible: typeof pendingSentences = [];
-            for (const sentence of pendingSentences) {
-              if (
-                !resultFits(
-                  buildTask(
+            // A sentence's task alone is written out as its frame's task with no sentence, the
+            // sentence's JSON between the brackets: each part is sized once, and the sizes add
+            // up (#3948).
+            const envelopes = new Map<number | undefined, Map<number, JsonSize>>();
+            const envelopeOf = (sentence: (typeof pendingSentences)[number], longCount: number) => {
+              const byCount = envelopes.get(sentence.frame) ?? new Map<number, JsonSize>();
+              envelopes.set(sentence.frame, byCount);
+              let size = byCount.get(longCount);
+              if (size === undefined) {
+                size = jsonSize({
+                  ...buildTask(
                     [sentence],
                     pendingSentences.length - 1,
                     pendingSentences.length,
                     undefined,
                     undefined,
                     [],
-                    tooLongItems.length + 1,
+                    longCount,
                   ),
-                )
-              ) {
-                tooLongItems.push(sentence);
-              } else {
-                eligible.push(sentence);
+                  sentences: [],
+                });
+                byCount.set(longCount, size);
               }
+              return size;
+            };
+            for (const sentence of pendingSentences) {
+              const alone = [
+                envelopeOf(sentence, tooLongItems.length + 1),
+                jsonSize(shown(sentence)),
+              ];
+              if (joinedFits(alone, bound)) eligible.push(sentence);
+              else tooLongItems.push(sentence);
             }
             if (tooLongItems.length > 0) {
               markTooLongBatch(tooLongItems);
