@@ -19,6 +19,7 @@
  *   turned away by its provider, kept inside a wall) is none.
  */
 import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
+import type { Logger } from "../../adapters";
 import type { ClaimCheckFailure, ClaimCheckResult, RecordAiUseInput, RunStop } from "../../api";
 import type { PreparedChatModel } from "../../providers/chat";
 import { BEFORE_REPLY } from "../../providers/modelRefusal";
@@ -74,6 +75,8 @@ export interface CheckRuns {
   claimTimeLimitMs?: number;
   recordAiUse(inputs: RecordAiUseInput[]): void;
   now(): Date;
+  /** Where a run's sentence checks are logged as each starts and lands, by id; none when left out. */
+  log?: Logger;
 }
 
 /**
