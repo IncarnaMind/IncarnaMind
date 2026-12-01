@@ -148,8 +148,6 @@ import {
   passagesCovering,
   passagesInWindow,
   phraseDocuments,
-  type RankedPassage,
-  rankedBefore,
   rankedPage,
   type SearchPage,
   textSearch,
@@ -2854,11 +2852,11 @@ export function createDocuments(options: DocumentsOptions) {
 
     /**
      * One page of an agent's search (#3989), and what the whole search matched: a result for each
-     * Document, its best Passage with up to `perDocument` in all, in the Document's order, of those
-     * ranked before the first Document the page leaves out; or with no `perDocument`, a result for
-     * each matching Passage. The order doesn't depend on the page (see `rankedPage`). With vector
-     * search (embeddings on), hybrid search's best Passages come first, as its Tool ranks them, and
-     * keyword search's order goes on with the rest.
+     * Document, its best Passage with up to `perDocument` in all of those that match best, in the
+     * Document's order; or with no `perDocument`, a result for each matching Passage. The order
+     * doesn't depend on the page (see `rankedPage`). With vector search (embeddings on), hybrid
+     * search's best Passages come first, as its Tool ranks them, and keyword search's order goes
+     * on with the rest.
      */
     async searchPage(
       query: string,
@@ -2884,7 +2882,6 @@ export function createDocuments(options: DocumentsOptions) {
         ? vectors.search(vector, HYBRID_CANDIDATES, scope).map((hit) => hit.seq)
         : [];
       let first: { seq: number; documentId: string }[] = [];
-      let fused: number[] = [];
       if (similar.length > 0) {
         const keyword = rankedPage(db, query, scope, {
           byDocument: false,
@@ -2892,7 +2889,7 @@ export function createDocuments(options: DocumentsOptions) {
           count: HYBRID_CANDIDATES,
         }).hits.map((hit) => hit.seq);
         const lists = distinctPassages(db, [keyword, similar]);
-        fused = fuseRankings(
+        const fused = fuseRankings(
           lists,
           Number.POSITIVE_INFINITY,
           keywordOnlyPassages(db, lists[0] ?? [], model.id),
@@ -2908,14 +2905,11 @@ export function createDocuments(options: DocumentsOptions) {
           return [{ seq, documentId }];
         });
       }
-      // By Document, the first one left out too: a Document's further Passages are shown when
-      // ranked before it.
-      const asked = options.count + (byDocument ? 1 : 0);
-      const fromFirst = first.slice(options.offset, options.offset + asked);
+      const fromFirst = first.slice(options.offset, options.offset + options.count);
       const rest = rankedPage(db, query, scope, {
         byDocument,
         offset: Math.max(0, options.offset - first.length),
-        count: asked - fromFirst.length,
+        count: options.count - fromFirst.length,
         skip: byDocument ? first.map((each) => each.documentId) : first.map((each) => each.seq),
       });
       const held = wordsHeld(
@@ -2923,44 +2917,26 @@ export function createDocuments(options: DocumentsOptions) {
         query,
         first.map((each) => each.documentId),
       );
-      const ranked = [
+      const hits = [
         ...fromFirst.map((each) => ({ ...each, matched: held.get(each.documentId) ?? 0 })),
         ...rest.hits,
       ];
-      const hits = ranked.slice(0, options.count);
       const best = bestPassagesOf(
         db,
         query,
         hits.filter((hit) => hit.matched > 0).map((hit) => hit.documentId),
         options.perDocument ?? 0,
       );
-      const fusedAt = new Map(fused.map((seq, index) => [seq, index]));
-      const leftOut = ranked[options.count];
-      const keywordLeftOut = rest.hits.find((hit) => hit.seq === leftOut?.seq);
-      // Ranked as the search ranks Passages: hybrid search's first, then keyword search's.
-      const beforeLeftOut = (passage: RankedPassage) => {
-        if (leftOut === undefined) return true;
-        const at = fusedAt.get(passage.seq);
-        const leftOutAt = fusedAt.get(leftOut.seq);
-        if (leftOutAt !== undefined) return at !== undefined && at < leftOutAt;
-        return (
-          at !== undefined ||
-          (keywordLeftOut !== undefined && rankedBefore(passage, keywordLeftOut))
-        );
-      };
-      const shownOf = (hit: { seq: number; documentId: string }) => {
-        const further = (best.get(hit.documentId) ?? [])
-          .filter((passage) => passage.seq !== hit.seq && beforeLeftOut(passage))
-          .sort(
-            (a, b) => (fusedAt.get(a.seq) ?? fused.length) - (fusedAt.get(b.seq) ?? fused.length),
-          );
-        return [hit.seq, ...further.map((passage) => passage.seq)].slice(
-          0,
-          options.perDocument ?? 1,
-        );
-      };
       const matched = new Map(hits.map((hit) => [hit.documentId, hit.matched]));
-      const passages = windowedPassagesBySeq(db, hits.flatMap(shownOf));
+      const passages = windowedPassagesBySeq(
+        db,
+        hits.flatMap((hit) =>
+          [hit.seq, ...(best.get(hit.documentId) ?? []).filter((seq) => seq !== hit.seq)].slice(
+            0,
+            options.perDocument ?? 1,
+          ),
+        ),
+      );
       const at = new Map(hits.map((hit, index) => [hit.documentId, index]));
       if (byDocument) {
         passages.sort(

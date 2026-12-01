@@ -103,23 +103,11 @@ export function keywordSearch(
 }
 
 /** A result of `rankedPage`: a Passage, and how many of its Document's Passages matched. */
-/** A Passage as keyword search ranks it: by `score` (lower first), then `position`, then `seq`. */
-export interface RankedPassage {
+export interface RankedHit {
   seq: number;
-  score: number;
-  position: number;
-}
-
-export interface RankedHit extends RankedPassage {
   documentId: string;
   /** Its Document's Passages whose text holds a word of the query; 0 when only its name does. */
   matched: number;
-}
-
-/** Whether keyword search ranks `a` before `b`. */
-export function rankedBefore(a: RankedPassage, b: RankedPassage): boolean {
-  if (a.score !== b.score) return a.score < b.score;
-  return a.position !== b.position ? a.position < b.position : a.seq < b.seq;
 }
 
 export interface RankedPage {
@@ -165,8 +153,6 @@ export function rankedPage(
     seq: number | null;
     documentId: string | null;
     matched: number | null;
-    score: number | null;
-    position: number | null;
   }>(
     `WITH
      names AS MATERIALIZED (
@@ -218,11 +204,11 @@ export function rankedPage(
        }
      ),
      page AS (
-       SELECT seq, document_id, matched, score, position FROM results
+       SELECT seq, document_id, matched FROM results
        ORDER BY score, position, seq LIMIT ?6 OFFSET ?5
      )
      SELECT t.passages, t.documents, (SELECT count(*) FROM results) AS results,
-       page.seq, page.document_id AS documentId, page.matched, page.score, page.position
+       page.seq, page.document_id AS documentId, page.matched
      FROM (SELECT sum(matched) AS passages, count(*) AS documents FROM docs) t
      LEFT JOIN page ON 1`,
     [
@@ -238,15 +224,7 @@ export function rankedPage(
     hits: rows.flatMap((row) =>
       row.seq === null || row.documentId === null
         ? []
-        : [
-            {
-              seq: row.seq,
-              documentId: row.documentId,
-              matched: row.matched ?? 0,
-              score: row.score ?? 0,
-              position: row.position ?? 0,
-            },
-          ],
+        : [{ seq: row.seq, documentId: row.documentId, matched: row.matched ?? 0 }],
     ),
     results: rows[0]?.results ?? 0,
     passages: rows[0]?.passages ?? 0,
@@ -256,29 +234,24 @@ export function rankedPage(
 
 /**
  * Of each of these Documents, up to `most` of its Passages whose text holds a word of the query,
- * best first, each scored as `rankedPage` scores it (#3989).
+ * best first by the rank `rankedPage` orders them by (#3989).
  */
 export function bestPassagesOf(
   db: Database,
   query: string,
   documentIds: readonly string[],
   most: number,
-): Map<string, RankedPassage[]> {
+): Map<string, number[]> {
   const match = keywordQuery(query);
-  const best = new Map<string, RankedPassage[]>();
+  const best = new Map<string, number[]>();
   if (!match || documentIds.length === 0 || most < 1) return best;
   // Each Document's Passages by their range of seqs, the ranges first: the index looked up for one
   // Passage at a time took ten times as long at 10,000 Documents (#3989).
-  const rows = db.all<RankedPassage & { documentId: string }>(
+  const rows = db.all<{ seq: number; documentId: string }>(
     `WITH ranges AS MATERIALIZED (
        SELECT document_id, min(seq) AS low, max(seq) AS high FROM passages
        WHERE document_id IN (SELECT value FROM json_each(?2)) AND deleted_at IS NULL
        GROUP BY document_id
-     ),
-     names AS MATERIALIZED (
-       SELECT document_id, ?4 * bm25(document_names_fts) AS score
-       FROM document_names_fts WHERE document_names_fts MATCH ?1
-         AND document_id IN (SELECT value FROM json_each(?2))
      ),
      scored AS MATERIALIZED (
        SELECT p.seq, p.document_id, p.position, bm25(passages_fts) AS score
@@ -286,17 +259,17 @@ export function bestPassagesOf(
        WHERE passages_fts MATCH ?1 AND passages_fts.rowid BETWEEN r.low AND r.high
          AND p.seq = passages_fts.rowid AND p.document_id = r.document_id AND p.deleted_at IS NULL
      )
-     SELECT seq, document_id AS documentId, score, position FROM (
-       SELECT s.seq, s.document_id, s.position, s.score + coalesce(n.score, 0) AS score,
-         row_number() OVER (PARTITION BY s.document_id ORDER BY s.score, s.position, s.seq) AS nth
-       FROM scored s LEFT JOIN names n USING (document_id)
+     SELECT seq, document_id AS documentId FROM (
+       SELECT seq, document_id,
+         row_number() OVER (PARTITION BY document_id ORDER BY score, position, seq) AS nth
+       FROM scored
      ) WHERE nth <= ?3 ORDER BY document_id, nth`,
-    [match, JSON.stringify(documentIds), most, DOCUMENT_NAME_WEIGHT],
+    [match, JSON.stringify(documentIds), most],
   );
-  for (const { documentId, ...passage } of rows) {
-    const passages = best.get(documentId);
-    if (passages) passages.push(passage);
-    else best.set(documentId, [passage]);
+  for (const row of rows) {
+    const seqs = best.get(row.documentId);
+    if (seqs) seqs.push(row.seq);
+    else best.set(row.documentId, [row.seq]);
   }
   return best;
 }
