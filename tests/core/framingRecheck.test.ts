@@ -14,6 +14,7 @@ import { beforeAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
+  type CheckSentencesInput,
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
   type JudgedWith,
@@ -932,8 +933,8 @@ describe("a mark's record of what it was judged with, as builds read and write i
 });
 
 describe("a sentence checked on its own", () => {
-  // protects=a sentence checked on its own records what frames it, so its heading edited asks a new check of it and another section's doesn't (#3986); fails_when=its mark lands with no record, a heading edit leaves it Supported, or another heading's edit flips it
-  test("records what frames it, and its heading edited asks for a new check", async () => {
+  /** The sections' Note, with the Alder line checked on its own, as the User selects it and presses Check. */
+  async function alderChecked() {
     const on = await harbours();
     const { mindId } = structured<{ mindId: string }>(
       await on.agent.callTool({
@@ -944,15 +945,30 @@ describe("a sentence checked on its own", () => {
     const client = await connectToMind(on.core, mindId);
     await client.settled();
     const blockId = String(blockOf(client, "paragraph", ALDER).getAttribute(BLOCK_ID_ATTRIBUTE));
-    const result = await on.core.checkSentences({
-      requestId: randomUUID(),
-      mindId,
-      action: "check-against-documents",
-      from: { blockId, offset: 0 },
-      to: { blockId, offset: ALDER.length },
-    });
-    expect(result.kind).toBe("checked");
-    await client.settled();
+    const check = async (part?: CheckSentencesInput["part"]) => {
+      const before = on.calls.length;
+      const result = await on.core.checkSentences({
+        requestId: randomUUID(),
+        mindId,
+        action: "check-against-documents",
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: ALDER.length },
+        ...(part && { part }),
+      });
+      expect(result.kind).toBe("checked");
+      await client.settled();
+      return on.calls
+        .slice(before)
+        .filter((call) => isCheckRun(call) && call.fresh)
+        .map(sentenceOf);
+    };
+    expect(await check()).toEqual([ALDER]);
+    return { on, mindId, client, check };
+  }
+
+  // protects=a sentence checked on its own records what frames it, so its heading edited asks a new check of it and another section's doesn't (#3986); fails_when=its mark lands with no record, a heading edit leaves it Supported, or another heading's edit flips it
+  test("records what frames it, and its heading edited asks for a new check", async () => {
+    const { on, mindId, client } = await alderChecked();
     expect([...storedChecks(client)].map(([text, check]) => [text, check.judgedWith])).toEqual([
       [ALDER, { framing: expect.any(String) }],
     ]);
@@ -963,6 +979,49 @@ describe("a sentence checked on its own", () => {
     expect((await seenIn(on, mindId, client, "en")).marks).toEqual({
       [ALDER]: "needs-recheck (context)",
     });
+  });
+
+  // protects=Check anyway on the part of a sentence its check left out, after its heading changed, judges the whole sentence again under the new heading and records that, so the sentence no longer asks a new check (#3986); fails_when=the part's check keeps the record from before the heading edit and the sentence still shows Needs re-check, or only the part is judged
+  test("its left-out part checked after its heading changed: the whole sentence is judged under the new heading", async () => {
+    const { on, mindId, client, check } = await alderChecked();
+    const view = ALDER.indexOf("each");
+    rewriteChecks(client, (each) => {
+      const [whole] = each.parts ?? [];
+      if (!whole) throw new Error("The check has no part.");
+      return {
+        ...each,
+        parts: [
+          { ...whole, span: { start: 0, end: view } },
+          {
+            span: { start: view, end: ALDER.length },
+            kind: "opinion",
+            verdict: null,
+            evidence: [],
+            says: null,
+            unsupported: null,
+            calculation: null,
+            reason: null,
+            detail: null,
+            versions: [],
+            excluded: [],
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+          },
+        ],
+      };
+    });
+    retype(client, "heading", "Larkmoor", "Larkmoor North");
+    expect((await seenIn(on, mindId, client, "en")).marks).toEqual({
+      [ALDER]: "needs-recheck (context)",
+    });
+    const before = storedChecks(client).get(ALDER);
+    if (!before) throw new Error("The Alder line has no check.");
+
+    expect(await check({ id: before.id, span: { start: view, end: ALDER.length } })).toEqual([
+      ALDER,
+    ]);
+    expect((await seenIn(on, mindId, client, "en")).marks).toEqual({ [ALDER]: "supported" });
+    expect(storedChecks(client).get(ALDER)?.judgedWith).not.toEqual(before.judgedWith);
   });
 });
 

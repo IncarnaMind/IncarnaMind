@@ -1202,10 +1202,7 @@ export function createChecks(options: ChecksOptions) {
       versions: [],
       excluded: [],
       checkedAt: startedAt,
-      // A part is judged within its sentence's check, with what that was judged with (#3986).
-      ...(owner?.check
-        ? owner.check.judgedWith && { judgedWith: owner.check.judgedWith }
-        : { judgedWith: { framing } }),
+      judgedWith: { framing },
     };
     const priorFigures =
       allMarks(blocks).find(
