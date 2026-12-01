@@ -294,7 +294,7 @@ describe("a search of a large Library (#3989)", () => {
     await agent.close();
   });
 
-  // protects=with embeddings on, hybrid search's order still gives each Document once, with at most three of its Passages, each further one holding a word of the query (#3989); fails_when=a page by hybrid search repeats a Document or a Passage, shows more than three of one Document's Passages, or shows a further Passage the keyword index didn't match
+  // protects=with embeddings on, hybrid search's order still gives each Document once, with at most three of its Passages, each further one holding a word of the query and ranked before the first Document left out (#3989); fails_when=a page by hybrid search repeats a Document or a Passage, shows more than three of one Document's Passages, or shows a further Passage the keyword index didn't match or hybrid search ranks after a Document left off the page
   it("gives each Document once with embeddings on", async () => {
     const { agent, folder } = await harbour(crossing(), {}, { embeddings: true });
     const pages = await everyPage(agent, { query: "ferry", folderIds: [folder.id] });
@@ -308,6 +308,8 @@ describe("a search of a large Library (#3989)", () => {
     const ids = results.flat().map((each) => each.passageId);
     expect(new Set(ids).size).toBe(ids.length);
     expect(results.every((each) => each.length <= 3)).toBe(true);
+    const notes = results.find((each) => each[0]?.document === "Crossing notes") ?? [];
+    expect(notes.every((each) => each.text.includes("cargo ferry"))).toBe(true);
     expect(
       results.every((each) => each.slice(1).every((passage) => /ferry/i.test(passage.text))),
     ).toBe(true);
