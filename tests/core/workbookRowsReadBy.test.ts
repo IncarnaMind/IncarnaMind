@@ -124,15 +124,18 @@ async function workbookNote(build = harbourBudget) {
     const drawn: string[] = [];
     const asked: string[] = [];
     const sheets: string[] = [];
+    const hows: string[] = [];
     const rowTexts = new Map<string, string>();
     for (;;) {
       const given = structured<{
         task?: string;
+        how?: string;
         sentences?: { n: number; text: string; cell?: string; rowText?: string }[];
         sheets?: string[];
       }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
       const sentences = given.sentences ?? [];
       sheets.push(...(given.sheets ?? []));
+      if (given.how !== undefined) hows.push(given.how);
       for (const { cell, rowText } of sentences) if (cell && rowText) rowTexts.set(cell, rowText);
       if (!given.task || sentences.length === 0) break;
       const results = [];
@@ -154,7 +157,7 @@ async function workbookNote(build = harbourBudget) {
       );
     }
     await client.settled();
-    return { replies, drawn, asked, sheets, rowTexts };
+    return { replies, drawn, asked, sheets, hows, rowTexts };
   };
 
   /** Each figure's mark as the Note shows it, in the workbook's order. */
@@ -475,6 +478,29 @@ describe("A workbook's figure, read by the rows without figures that apply to it
     const bySheet = skips.filter((skip) => !skip.byRows).map((skip) => skip.cell);
     expect(byRows).toHaveLength(7);
     expect(bySheet.sort()).toEqual(byRows.sort());
+  });
+
+  // protects=where the line above sheets asks rows, the sentence that lists what a report holds asks it too, beside the task; a workbook with no row without figures is told as before; fails_when=a model that builds its report from that sentence alone is never asked for rows, or one is asked for rows it can't give
+  test("the report's instruction asks rows beside the task, only when the sheets list rows", async () => {
+    const asked = await (await workbookNote()).check();
+    expect(asked.hows[0]).toContain(
+      'Then call `report_check` once, with the task given here, `rows` (for each row the line above `sheets` lists, "all" or the figures it applies to) and a result for every sentence: ',
+    );
+    const none = await (
+      await workbookNote((book) => {
+        book
+          .sheet("Budget")
+          .text("A1", "Item")
+          .text("B1", "2026")
+          .text("A2", "Rent")
+          .number("B2", 14000);
+      })
+    ).check();
+    expect(none.sheets[0]).not.toMatch(/^Rows without figures/);
+    expect(none.hows[0]).toContain(
+      "Then call `report_check` once, with the task given here and a result for every sentence: ",
+    );
+    expect(none.hows[0]).not.toContain("`rows`");
   });
 
   // protects=a key that isn't a row without figures is said back, with what to send instead, and changes nothing; a row's name is read however the sheet is quoted or cased, and a figure by its cell or row number on the row's sheet; fails_when=the reply is silent about them, tells the agent to name a figure by its row instead of a label it never wrote, or the record names a row nobody was given

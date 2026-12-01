@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task1>",
-      "how": "#e807617a6721a026 (17038)",
+      "how": "#640733ed5f55b44b (17127)",
       "sentences": [
         {
           "n": 1,
@@ -215,9 +215,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#779a8c3984a19c70 (7011)"
+        "#d1b337f17b6a00e2 (6904)"
       ],
-      "sheetsNext": 67,
+      "sheetsNext": 66,
       "more": "140 of 169 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -260,7 +260,7 @@
         28,
         29
       ],
-      "next": "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: 67 (and follow each sheetsNext), then call report_check again."
+      "next": "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: 66 (and follow each sheetsNext), then call report_check again."
     }
   },
   {
@@ -279,7 +279,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#df4ed9e69d4c12a8 (10301)"
+        "#cd07e7e7a5f146b7 (10408)"
       ]
     }
   },
@@ -505,7 +505,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task2>",
-      "how": "#4f543dd56971c29c (17038)",
+      "how": "#aa60e1193c9e2e00 (17127)",
       "sentences": [
         {
           "n": 1,
@@ -685,9 +685,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#d1b337f17b6a00e2 (6904)"
+        "#482ebc30233329ac (6797)"
       ],
-      "sheetsNext": 66,
+      "sheetsNext": 65,
       "more": "115 of 140 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -701,7 +701,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#cd07e7e7a5f146b7 (10408)"
+        "#edd4de72bf511d83 (10515)"
       ]
     }
   },
@@ -920,7 +920,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task3>",
-      "how": "#e807617a6721a026 (17038)",
+      "how": "#640733ed5f55b44b (17127)",
       "sentences": [
         {
           "n": 1,
@@ -1125,9 +1125,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#eb778a6928e87918 (7010)"
+        "#f9acd20bf2a9d6e5 (6903)"
       ],
-      "sheetsNext": 67,
+      "sheetsNext": 66,
       "more": "140 of 168 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -1141,7 +1141,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#df4ed9e69d4c12a8 (10301)"
+        "#cd07e7e7a5f146b7 (10408)"
       ]
     }
   },
@@ -1367,7 +1367,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task4>",
-      "how": "#4f543dd56971c29c (17038)",
+      "how": "#aa60e1193c9e2e00 (17127)",
       "sentences": [
         {
           "n": 1,
@@ -1547,9 +1547,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#f9acd20bf2a9d6e5 (6903)"
+        "#51804e0efac24321 (6796)"
       ],
-      "sheetsNext": 66,
+      "sheetsNext": 65,
       "more": "115 of 140 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -1563,7 +1563,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#cd07e7e7a5f146b7 (10408)"
+        "#edd4de72bf511d83 (10515)"
       ]
     }
   },
@@ -1814,7 +1814,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task5>",
-      "how": "#4f543dd56971c29c (17038)",
+      "how": "#aa60e1193c9e2e00 (17127)",
       "sentences": [
         {
           "n": 1,
@@ -1994,9 +1994,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#f9acd20bf2a9d6e5 (6903)"
+        "#51804e0efac24321 (6796)"
       ],
-      "sheetsNext": 66,
+      "sheetsNext": 65,
       "more": "90 of 115 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -2010,7 +2010,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#cd07e7e7a5f146b7 (10408)"
+        "#edd4de72bf511d83 (10515)"
       ]
     }
   },
@@ -2286,7 +2286,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task6>",
-      "how": "#4f543dd56971c29c (17038)",
+      "how": "#aa60e1193c9e2e00 (17127)",
       "sentences": [
         {
           "n": 1,
@@ -2466,9 +2466,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#f9acd20bf2a9d6e5 (6903)"
+        "#51804e0efac24321 (6796)"
       ],
-      "sheetsNext": 66,
+      "sheetsNext": 65,
       "more": "65 of 90 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -2482,7 +2482,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#cd07e7e7a5f146b7 (10408)"
+        "#edd4de72bf511d83 (10515)"
       ]
     }
   },
@@ -2783,7 +2783,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task7>",
-      "how": "#5b3be45966114051 (17038)",
+      "how": "#a8203d177c1c07b4 (17127)",
       "sentences": [
         {
           "n": 1,
@@ -2952,21 +2952,14 @@
           "cell": "PL!A124",
           "column": "Line item",
           "rowText": "PL!124: Line item: Commentary row 121: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 25,
-          "text": "Commentary row 122: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A125",
-          "column": "Line item",
-          "rowText": "PL!125: Line item: Commentary row 122: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#51804e0efac24321 (6796)"
+        "#eb778a6928e87918 (7010)"
       ],
-      "sheetsNext": 65,
-      "more": "40 of 65 sentences remain: report these with report_check, then call check_mind_yourself again."
+      "sheetsNext": 67,
+      "more": "41 of 65 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
   {
@@ -2979,7 +2972,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#edd4de72bf511d83 (10515)"
+        "#df4ed9e69d4c12a8 (10301)"
       ]
     }
   },
@@ -3291,8 +3284,7 @@
         "cell:<id129>:0:qjdtndgv48",
         "cell:<id130>:0:1u1exit2u2",
         "cell:<id131>:0:1976vs442cv",
-        "cell:<id132>:0:1efcosr9uh0",
-        "cell:<id133>:0:1rnkb0jufpb"
+        "cell:<id132>:0:1efcosr9uh0"
       ],
       "unexamined": []
     },
@@ -3305,190 +3297,183 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task8>",
-      "how": "#5b3be45966114051 (17038)",
+      "how": "#a8203d177c1c07b4 (17127)",
       "sentences": [
         {
           "n": 1,
+          "text": "Commentary row 122: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A125",
+          "column": "Line item",
+          "rowText": "PL!125: Line item: Commentary row 122: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 2,
           "text": "Commentary row 123: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A126",
           "column": "Line item",
           "rowText": "PL!126: Line item: Commentary row 123: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 2,
+          "n": 3,
           "text": "Commentary row 124: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A127",
           "column": "Line item",
           "rowText": "PL!127: Line item: Commentary row 124: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 3,
+          "n": 4,
           "text": "Commentary row 125: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A128",
           "column": "Line item",
           "rowText": "PL!128: Line item: Commentary row 125: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 4,
+          "n": 5,
           "text": "Commentary row 126: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A129",
           "column": "Line item",
           "rowText": "PL!129: Line item: Commentary row 126: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 5,
+          "n": 6,
           "text": "Commentary row 127: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A130",
           "column": "Line item",
           "rowText": "PL!130: Line item: Commentary row 127: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 6,
+          "n": 7,
           "text": "Commentary row 128: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A131",
           "column": "Line item",
           "rowText": "PL!131: Line item: Commentary row 128: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 7,
+          "n": 8,
           "text": "Commentary row 129: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A132",
           "column": "Line item",
           "rowText": "PL!132: Line item: Commentary row 129: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 8,
+          "n": 9,
           "text": "Commentary row 130: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A133",
           "column": "Line item",
           "rowText": "PL!133: Line item: Commentary row 130: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 9,
+          "n": 10,
           "text": "Commentary row 131: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A134",
           "column": "Line item",
           "rowText": "PL!134: Line item: Commentary row 131: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 10,
+          "n": 11,
           "text": "Commentary row 132: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A135",
           "column": "Line item",
           "rowText": "PL!135: Line item: Commentary row 132: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 11,
+          "n": 12,
           "text": "Commentary row 133: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A136",
           "column": "Line item",
           "rowText": "PL!136: Line item: Commentary row 133: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 12,
+          "n": 13,
           "text": "Commentary row 134: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A137",
           "column": "Line item",
           "rowText": "PL!137: Line item: Commentary row 134: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 13,
+          "n": 14,
           "text": "Commentary row 135: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A138",
           "column": "Line item",
           "rowText": "PL!138: Line item: Commentary row 135: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 14,
+          "n": 15,
           "text": "Commentary row 136: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A139",
           "column": "Line item",
           "rowText": "PL!139: Line item: Commentary row 136: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 15,
+          "n": 16,
           "text": "Commentary row 137: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A140",
           "column": "Line item",
           "rowText": "PL!140: Line item: Commentary row 137: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 16,
+          "n": 17,
           "text": "Commentary row 138: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A141",
           "column": "Line item",
           "rowText": "PL!141: Line item: Commentary row 138: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 17,
+          "n": 18,
           "text": "Commentary row 139: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A142",
           "column": "Line item",
           "rowText": "PL!142: Line item: Commentary row 139: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 18,
+          "n": 19,
           "text": "Commentary row 140: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A143",
           "column": "Line item",
           "rowText": "PL!143: Line item: Commentary row 140: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 19,
+          "n": 20,
           "text": "Commentary row 141: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A144",
           "column": "Line item",
           "rowText": "PL!144: Line item: Commentary row 141: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 20,
+          "n": 21,
           "text": "Commentary row 142: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A145",
           "column": "Line item",
           "rowText": "PL!145: Line item: Commentary row 142: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 21,
+          "n": 22,
           "text": "Commentary row 143: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A146",
           "column": "Line item",
           "rowText": "PL!146: Line item: Commentary row 143: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 22,
+          "n": 23,
           "text": "Commentary row 144: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A147",
           "column": "Line item",
           "rowText": "PL!147: Line item: Commentary row 144: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 23,
+          "n": 24,
           "text": "Commentary row 145: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A148",
           "column": "Line item",
           "rowText": "PL!148: Line item: Commentary row 145: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 24,
-          "text": "Commentary row 146: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A149",
-          "column": "Line item",
-          "rowText": "PL!149: Line item: Commentary row 146: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 25,
-          "text": "Commentary row 147: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A150",
-          "column": "Line item",
-          "rowText": "PL!150: Line item: Commentary row 147: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#51804e0efac24321 (6796)"
+        "#eb778a6928e87918 (7010)"
       ],
-      "sheetsNext": 65,
-      "more": "15 of 40 sentences remain: report these with report_check, then call check_mind_yourself again."
+      "sheetsNext": 67,
+      "more": "17 of 41 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
   {
@@ -3501,7 +3486,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#edd4de72bf511d83 (10515)"
+        "#df4ed9e69d4c12a8 (10301)"
       ]
     }
   },
@@ -3837,9 +3822,7 @@
         "cell:<id153>:0:20ntc3gvp5x",
         "cell:<id154>:0:1cerh7ftndx",
         "cell:<id155>:0:1mgy70aoz88",
-        "cell:<id156>:0:ubyu4rgw4e",
-        "cell:<id157>:0:285xfv7zvlf",
-        "cell:<id158>:0:y8kvhftqot"
+        "cell:<id156>:0:ubyu4rgw4e"
       ],
       "unexamined": []
     },
@@ -3852,108 +3835,122 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task9>",
-      "how": "#3004464d8e375ad0 (17038)",
+      "how": "#e6ac5e5da2fca846 (17127)",
       "sentences": [
         {
           "n": 1,
+          "text": "Commentary row 146: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A149",
+          "column": "Line item",
+          "rowText": "PL!149: Line item: Commentary row 146: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 2,
+          "text": "Commentary row 147: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A150",
+          "column": "Line item",
+          "rowText": "PL!150: Line item: Commentary row 147: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 3,
           "text": "Commentary row 148: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A151",
           "column": "Line item",
           "rowText": "PL!151: Line item: Commentary row 148: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 2,
+          "n": 4,
           "text": "Commentary row 149: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A152",
           "column": "Line item",
           "rowText": "PL!152: Line item: Commentary row 149: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 3,
+          "n": 5,
           "text": "Commentary row 150: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A153",
           "column": "Line item",
           "rowText": "PL!153: Line item: Commentary row 150: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 4,
+          "n": 6,
           "text": "Commentary row 151: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A154",
           "column": "Line item",
           "rowText": "PL!154: Line item: Commentary row 151: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 5,
+          "n": 7,
           "text": "Commentary row 152: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A155",
           "column": "Line item",
           "rowText": "PL!155: Line item: Commentary row 152: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 6,
+          "n": 8,
           "text": "Commentary row 153: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A156",
           "column": "Line item",
           "rowText": "PL!156: Line item: Commentary row 153: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 7,
+          "n": 9,
           "text": "Commentary row 154: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A157",
           "column": "Line item",
           "rowText": "PL!157: Line item: Commentary row 154: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 8,
+          "n": 10,
           "text": "Commentary row 155: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A158",
           "column": "Line item",
           "rowText": "PL!158: Line item: Commentary row 155: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 9,
+          "n": 11,
           "text": "Commentary row 156: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A159",
           "column": "Line item",
           "rowText": "PL!159: Line item: Commentary row 156: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 10,
+          "n": 12,
           "text": "Commentary row 157: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A160",
           "column": "Line item",
           "rowText": "PL!160: Line item: Commentary row 157: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 11,
+          "n": 13,
           "text": "Commentary row 158: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A161",
           "column": "Line item",
           "rowText": "PL!161: Line item: Commentary row 158: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 12,
+          "n": 14,
           "text": "Commentary row 159: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A162",
           "column": "Line item",
           "rowText": "PL!162: Line item: Commentary row 159: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 13,
+          "n": 15,
           "text": "Commentary row 160: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A163",
           "column": "Line item",
           "rowText": "PL!163: Line item: Commentary row 160: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 14,
+          "n": 16,
           "text": "Units",
           "cell": "PL!A164",
           "column": "Line item",
           "rowText": "PL!164: Line item: Units | Amount: £ millions"
         },
         {
-          "n": 15,
+          "n": 17,
           "text": "£ millions",
           "cell": "PL!B164",
           "row": "Units",
@@ -3963,9 +3960,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#f3bff2328bc0c2ff (10113)"
+        "#5feae16baf0fb0a7 (9471)"
       ],
-      "sheetsNext": 96
+      "sheetsNext": 90
     }
   },
   {
@@ -3978,7 +3975,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#8227d12a6ed1b0ce (7198)"
+        "#c48c3e8cb2a0edcb (7840)"
       ]
     }
   },

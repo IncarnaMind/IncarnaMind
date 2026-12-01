@@ -4721,6 +4721,10 @@ export function createAgentAccess(
   /** The workbook `sheets` text this connection last received, so unchanged sheets aren't resent. */
   let lastSheetsKey: string | null = null;
 
+  const rowsAsked = (
+    sheets: readonly string[] | undefined,
+    sheetFraming: readonly SheetFramingInput[] | undefined,
+  ): boolean => (sheets?.length ?? 0) > 0 && rowsWithoutFiguresOf(sheetFraming).listed.length > 0;
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
    * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
@@ -4735,7 +4739,7 @@ export function createAgentAccess(
     build: (part: DrawnPart) => object,
     allowEmpty = false,
     includeUnchangedSheets = false,
-    howOf?: (framed: boolean) => string,
+    howOf?: (framed: boolean, rows: boolean) => string,
   ): Promise<Judged<DrawnTask>> => {
     const take = (most: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
@@ -4751,7 +4755,6 @@ export function createAgentAccess(
       }
       draws += 1;
       const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
-      const how = howOf?.(drawn.value.framed === true);
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
       if (!sheets || sheets.length === 0) {
         fallbackNonWorkbookTasks.add(task);
@@ -4794,6 +4797,7 @@ export function createAgentAccess(
           : undefined;
       const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
       const sentSheetFraming = sentSheets ? sheetFraming : undefined;
+      const how = howOf?.(drawn.value.framed === true, rowsAsked(sentSheets, sentSheetFraming));
       heldTask = task;
       tasksGiven.push(task);
       let read: Awaited<ReturnType<typeof withPassages>>;
@@ -9647,7 +9651,7 @@ export function createAgentAccess(
               buildDrawn,
               false,
               true,
-              (framed) => howToJudge(mind.folderId, true, framed),
+              (framed, rows) => howToJudge(mind.folderId, true, framed, rows),
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
@@ -9748,7 +9752,12 @@ export function createAgentAccess(
           };
           let tooLongNotice: string | undefined;
           if (pendingSentences.length > 0) {
-            const how = howToJudge(mind.folderId, false, framed === true);
+            const how = howToJudge(
+              mind.folderId,
+              false,
+              framed === true,
+              rowsAsked(sheets, sheetFraming),
+            );
             const tooLongText = (count: number) =>
               count > 0
                 ? t(

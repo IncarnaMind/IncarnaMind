@@ -609,6 +609,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
 
     const drawnAll: NonNullable<WorkbookGiven["sentences"]> = [];
     const initialSheets: (string[] | undefined)[] = [];
+    const initialHows: (string | undefined)[] = [];
     const followUpSheets: (string[] | undefined)[] = [];
     const bytes: number[] = [];
 
@@ -617,6 +618,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       const first = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
       bytes.push(first.bytes);
       initialSheets.push(first.given.sheets);
+      initialHows.push(first.given.how);
       await syncFour();
 
       let given = first.given;
@@ -665,6 +667,12 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
         expect(sheets?.[1]).toContain("All amounts in £ thousands.");
       }
       expect(followUpSheets.every((s) => s === undefined)).toBe(true);
+      // Each run's report instruction asks rows beside the task, as the line above its sheets does.
+      for (const how of initialHows) {
+        expect(how).toContain(
+          'Then call `report_check` with the task given here, `rows` (for each row the line above `sheets` lists, "all" or the figures it applies to) and a result for every one of its sentences: ',
+        );
+      }
       expect(Math.max(...bytes)).toBeLessThan(40_000);
       expect(env.progress.at(-1)).toMatchObject({
         mindId: env.mindId,
