@@ -16,6 +16,7 @@ import { holdStyleCatalogue } from "./citationStylePicker";
 import { showComingUp } from "./comingUp";
 import { menuEntries, menuGroupOf, menuKinds } from "./commands/menus";
 import { COMMAND_GROUPS, commands } from "./commands/registry";
+import { askCardAlone } from "./components/noteAsk/askCardAlone";
 import { usePanelFault } from "./components/PanelBoundary";
 import { findable } from "./finding";
 import { currentTabOf } from "./layoutSlice";
@@ -97,6 +98,7 @@ export function installTestHooks(): void {
         },
       }),
     holdStyleCatalogue,
+    askCardAlone,
     motionRunning,
     setMotionSpeed,
     leavingCopies,
