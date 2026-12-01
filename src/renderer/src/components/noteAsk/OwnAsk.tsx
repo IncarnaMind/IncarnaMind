@@ -361,6 +361,50 @@ function keyedInPlace(event: FocusEvent<HTMLElement>) {
   if (event.currentTarget.matches(":focus-visible")) inPlace(event.currentTarget);
 }
 
+/**
+ * Where what a box holds shows, in the window: below its top and above its foot, the padding at its
+ * end or, while more of a card is below, the solid foot of the card's fade (styles.css).
+ */
+function shownIn(scroller: HTMLElement) {
+  const start = scroller.getBoundingClientRect().top + scroller.clientTop;
+  const foot = Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0;
+  const edge = Math.min(start + scroller.clientHeight, window.innerHeight);
+  return {
+    top: Math.max(start, 0),
+    bottom: Math.min(edge, start + scroller.clientHeight - foot),
+    edge,
+  };
+}
+
+type Span = { top: number; bottom: number };
+
+/** Marks a card that reaches past its box's `edge`, where its fade shows (styles.css). */
+function markMoreBelow(card: HTMLElement, edge: number) {
+  card.toggleAttribute("data-more-below", card.getBoundingClientRect().bottom > edge + 1);
+}
+
+/** Whether `most` px of `part`, or all of a shorter one, shows in `band`, or as much as it holds. */
+function showsIn(part: Span, band: Span, most = Number.POSITIVE_INFINITY) {
+  return (
+    Math.min(part.bottom, band.bottom) - Math.max(part.top, band.top) >=
+    Math.min(part.bottom - part.top, most, band.bottom - band.top) - 1
+  );
+}
+
+/**
+ * Whether Enter or Space on `part`, an answer or a Details link, only brings it into view: one not
+ * wholly shown in its box, under the fade's solid foot or past the box's top, is never pressed
+ * unseen (#3942). A later press acts on it.
+ */
+function keyedOutOfView(event: KeyboardEvent<HTMLElement>, part: HTMLElement) {
+  if (event.key !== "Enter" && event.key !== " ") return false;
+  const scroller = scrollerOf(part);
+  if (!scroller || showsIn(part.getBoundingClientRect(), shownIn(scroller))) return false;
+  event.preventDefault();
+  inPlace(part);
+  return true;
+}
+
 /** Part of a command's text as drawn, from the top of the text. */
 interface Drawn {
   top: number;
@@ -859,14 +903,8 @@ function useFit(
       says = Math.min(3, Math.max(0, lines));
     }
     const frame = scroller.getBoundingClientRect();
-    const top = Math.max(frame.top + scroller.clientTop, 0);
-    const edge = Math.min(
-      frame.top + scroller.clientTop + scroller.clientHeight,
-      window.innerHeight,
-    );
-    // Nothing of the card shows in the box's foot: at the box's end that is its padding, and while
-    // more of the card is below, the fade's solid foot (styles.css).
-    const bottom = Math.min(edge, frame.top + scroller.clientTop + scroller.clientHeight - foot);
+    const band = shownIn(scroller);
+    const { top, bottom, edge } = band;
     const thing = shown?.getBoundingClientRect();
     const parts = [
       ...(thing
@@ -884,10 +922,8 @@ function useFit(
      * box shorter than that, as much as it holds.
      */
     const shows = (by: number) =>
-      parts.some(
-        (part) =>
-          Math.min(part.bottom - by, bottom) - Math.max(part.top - by, top) >=
-          Math.min(part.bottom - part.top, 2 * line + 6, bottom - top) - 1,
+      parts.some((part) =>
+        showsIn({ top: part.top - by, bottom: part.bottom - by }, band, 2 * line + 6),
       );
     // The answers with all that is read before one is pressed: what a lasting one covers, its
     // Details link and its Details text once open (#3988).
@@ -978,7 +1014,7 @@ function useFit(
     // More of it below, a scroll away: its foot fades, as the box of the thing itself does, down
     // through the box's own foot to its edge, which a sticky fade alone stops short of.
     setStyle(element, "--own-ask-foot", `${foot}px`);
-    element.toggleAttribute("data-more-below", element.getBoundingClientRect().bottom > edge + 1);
+    markMoreBelow(element, edge);
   };
   // After each change of the card: a line shown or gone, or a step given up, moves what it needs.
   useLayoutEffect(() => measure.current());
@@ -1000,6 +1036,15 @@ function useFit(
     const observer = new ResizeObserver(measureNow);
     observer.observe(scroller);
     observer.observe(element);
+    // Moved in its box by what is above it, with no scroll and no change of size (at the top of the
+    // box nothing anchors the scroll): its fade comes or goes as it comes to reach past the box's
+    // edge, the line this watches, or stops. Only its fade: its fit measured from here as well, a
+    // frame after it is drawn, showed its answers with its command's second line out of view.
+    const crossing = new IntersectionObserver(
+      () => markMoreBelow(element, shownIn(scroller).edge),
+      { root: scroller, rootMargin: "-100% 0px 0px 0px" },
+    );
+    crossing.observe(element);
     scroller.addEventListener("scroll", scrolled, { passive: true });
     // The command's own box scrolls too, drawing what it holds.
     element.addEventListener("scroll", measureNow, { capture: true, passive: true });
@@ -1007,6 +1052,7 @@ function useFit(
     return () => {
       for (const kind of ends) window.removeEventListener(kind, release, { capture: true });
       observer.disconnect();
+      crossing.disconnect();
       scroller.removeEventListener("scroll", scrolled);
       element.removeEventListener("scroll", measureNow, { capture: true });
       window.removeEventListener("resize", measureNow);
@@ -1678,8 +1724,10 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
             // Details sits among the answers when they are split or one under another: it never waits.
-            if (![...buttons.current.values()].some((each) => each === event.target)) return;
-            early.current.key = waiting || event.repeat;
+            const pressed = [...buttons.current.values()].find((each) => each === event.target);
+            if (!pressed) return;
+            const unseen = keyedOutOfView(event, pressed);
+            early.current.key = waiting || event.repeat || unseen;
             if (early.current.key) event.preventDefault();
           }}
           onKeyDown={move}
@@ -1780,6 +1828,12 @@ function Covers({
               aria-expanded={open}
               data-other={t(open ? "ownAsk.covers.details" : "ownAsk.covers.hide")}
               onFocus={keyedInPlace}
+              onKeyDown={(event) => {
+                // Held, it toggles once.
+                if (event.repeat && (event.key === "Enter" || event.key === " ")) {
+                  event.preventDefault();
+                } else keyedOutOfView(event, event.currentTarget);
+              }}
               onClick={toggle}
               className="own-ask-link"
             >
