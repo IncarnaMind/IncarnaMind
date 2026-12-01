@@ -200,7 +200,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
         const passages1 = new Map((first.given.passages ?? []).map((p) => [p.ref, p.text]));
         // Draw 1: sheet heading "Plan" (1), Plan!A2 (2), Plan!B2 (3).
         expect(first.given.sentences?.map((s) => s.n)).toEqual([1, 2, 3]);
-        expect(first.given.sheets?.[0]).toContain("Excludes one-off items");
+        expect(first.given.sheets?.join("\n")).toContain("Excludes one-off items");
 
         // Report Draw 1 -> returns Draw 2 with 10 cells (n = 4..13, leaving Row 8 undrawn).
         const after1 = await callWorkbookTool(agent, "report_check", {
@@ -265,7 +265,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       expect(end).toMatchObject({ outcome: "landed", problem: null });
       expect(draw2Numbers).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
       expect(draw2Refused).toBe(true);
-      expect(refreshedSheets?.[0]).toContain("Includes one-off items");
+      expect(refreshedSheets?.join("\n")).toContain("Includes one-off items");
     } finally {
       await env.core.close();
     }
@@ -609,6 +609,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
 
     const drawnAll: NonNullable<WorkbookGiven["sentences"]> = [];
     const initialSheets: (string[] | undefined)[] = [];
+    const initialHows: (string | undefined)[] = [];
     const followUpSheets: (string[] | undefined)[] = [];
     const bytes: number[] = [];
 
@@ -617,6 +618,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       const first = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
       bytes.push(first.bytes);
       initialSheets.push(first.given.sheets);
+      initialHows.push(first.given.how);
       await syncFour();
 
       let given = first.given;
@@ -657,12 +659,20 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       expect(cellItems).toHaveLength(48);
       expect(new Set(cellItems.map((s) => s.cell)).size).toBe(48);
       for (const item of cellItems) expect(item.cell).toMatch(/^(Budget|Actual)![A-Z]+\d+$/);
-      // Every run's initial check_mind_yourself received all 3 sheets; unchanged follow-ups omitted sheets.
+      // Every run's initial check_mind_yourself received all 3 sheets, under the line naming their
+      // rows without figures (#3986); unchanged follow-ups omitted sheets.
       for (const sheets of initialSheets) {
-        expect(sheets).toHaveLength(3);
-        expect(sheets?.[0]).toContain("All amounts in £ thousands.");
+        expect(sheets).toHaveLength(4);
+        expect(sheets?.[0]).toMatch(/^Rows without figures: /);
+        expect(sheets?.[1]).toContain("All amounts in £ thousands.");
       }
       expect(followUpSheets.every((s) => s === undefined)).toBe(true);
+      // Each run's report instruction asks rows beside the task, as the line above its sheets does.
+      for (const how of initialHows) {
+        expect(how).toContain(
+          'Then call `report_check` with the task given here, `rows` (for each row the line above `sheets` lists, "all" or the figures it applies to) and a result for every one of its sentences: ',
+        );
+      }
       expect(Math.max(...bytes)).toBeLessThan(40_000);
       expect(env.progress.at(-1)).toMatchObject({
         mindId: env.mindId,

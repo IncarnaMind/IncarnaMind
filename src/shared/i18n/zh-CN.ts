@@ -8448,6 +8448,14 @@ export const zhCN = {
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
   "agents.check.framingChanged":
     "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留。请重新调用 check_mind_yourself 核对。",
+  "agents.check.rowsNotRead":
+    "无法读取 rows 中的：{rows}。请按 sheets 中的行名写出数字所在的行，例如“{example}”，不要写标签；无法读取的行对每个数字都生效。",
+  "agents.check.rowsNotListed":
+    "无法读取 rows 中的：{rows}。sheets 上方那行没有把它们列为无数字的行。只回答那行列出的行，并使用那行给出的行名。",
+  "agents.check.rowsNotAnswered":
+    "无法读取 rows 中的：{rows}。每一行只给一个答案：“all”或它适用的数字列表；在此之前，这些行对每个数字都生效。",
+  "agents.check.rowsNotMap":
+    "无法读取 rows：请发送一个对象，为 sheets 上方那行列出的每一行写“all”或它适用的数字。在此之前，这些行对每个数字都生效。",
   "agents.check.framingChanged.one":
     "第 {sentences} 句上方的上下文在交回前已变动，这条结果未保留。请重新调用 check_mind_yourself 核对。",
   "agents.check.framingChanged.shared":

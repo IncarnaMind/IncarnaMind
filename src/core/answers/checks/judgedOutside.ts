@@ -31,12 +31,17 @@ import {
   resolveBases,
   resolveBasesWithActiveSkips,
   resolveWorkbookSheets,
+  rowTextAsGiven,
   unmarkedRowAboveChanged,
   type WorkbookBases,
+  type WorkbookRowsApplying,
   type WorkbookSheetFraming,
   type WorkbookTableInput,
   workbookBases,
   workbookItemKey,
+  workbookReadBy,
+  workbookRowsApplying,
+  workbookSkipKey,
 } from "../../../shared/workbookTable";
 import {
   ANSWER_BLOCK,
@@ -124,7 +129,8 @@ export type Worked =
       versions?: readonly CheckedVersion[];
     };
 
-export interface JudgedSentence {
+/** One result of a report, with what its `rows` says each row without figures applies to (#3986). */
+export interface JudgedSentence extends WorkbookRowsApplying {
   /** The sentence's number in the task. */
   n: number;
   verdict: JudgedVerdict;
@@ -385,6 +391,14 @@ export interface LandedCheck {
   unknown: number[];
   /** Each change given that wasn't kept, why, and the sentence text IncarnaMind holds for `n` (#3973). */
   changesNotKept: { n: number; why: ChangeNotKept; text?: string }[];
+  /** What of `rows` couldn't be read, as the agent wrote it (`workbookRowsApplying`, #3986). */
+  rowsNotGiven?: string[];
+  /** The keys of `rows` that aren't rows without figures, as the agent wrote them (#3986). */
+  rowsNotListed?: string[];
+  /** Rows answered with neither "all" nor a list, and each spelling of one answered twice (#3986). */
+  rowsNotAnswered?: string[];
+  /** A row with a figure as `sheets` names it, for the reply to show a figure's row by (#3986). */
+  rowExample?: string;
   /**
    * The results marked with an explanation in another language than the Note's, the first time in
    * this check a sentence's is, with the Note's language to report them again in (#3886).
@@ -609,12 +623,19 @@ function workbookSheetsOf(
   const sheetFraming: WorkbookSheetFraming[] = resolvedSheets
     ? sortedPages.flatMap((page) => {
         const entry = resolvedSheets[page];
-        return entry && (entry.class1Lines.length > 0 || entry.class2Lines.length > 0)
+        return entry &&
+          (entry.class1Lines.length > 0 ||
+            entry.class2Lines.length > 0 ||
+            entry.rowKinds.withoutFigures.length > 0 ||
+            entry.rowKinds.asTyped.length > 0)
           ? [
               {
                 headerLine: entry.headerLine,
                 class1Lines: entry.class1Lines,
                 class2Lines: entry.class2Lines,
+                rowsWithoutFigures: entry.rowKinds.withoutFigures,
+                holdsFigures: entry.rowKinds.withFigures.length > 0,
+                asTyped: entry.rowKinds.asTyped,
               },
             ]
           : [];
@@ -1326,11 +1347,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               frames.push({ id: frame, ...ctx.frame });
             }
           }
-          const rowText = perCellWorkbook
+          const kept = perCellWorkbook
             ? resolvedBasis?.items.get(
                 workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
               )?.rowText
             : undefined;
+          const rowText = kept && rowTextAsGiven(kept, ctx?.cell);
           return {
             n: numbers[index] ?? index + 1,
             text: perCellWorkbook ? sentence.text : sentence.said,
@@ -1773,6 +1795,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const explainAgain: number[] = [];
         const explainAgainTexts: { n: number; text: string }[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
+        const rowsNotGiven = new Set<string>();
+        const rowsNotListed = new Set<string>();
+        const rowsNotAnswered = new Set<string>();
+        let applying: ReturnType<typeof workbookRowsApplying> | undefined;
+        let rowExample: string | undefined;
+        const readByOf = (
+          said: Readonly<Record<string, unknown>>,
+          cellRef: string,
+          by: ResolvedWorkbookBasis,
+        ) => {
+          applying ??= workbookRowsApplying(by.rowKinds());
+          rowExample ??= by.rowKinds().withFigures[0];
+          return applying(said, cellRef);
+        };
         const evidenceUnkept: EvidenceUnkeptResult[] = [];
         const heldTextOf = (sentence: Line): string =>
           sentence.inWorkbookCell ? sentence.text : sentence.said;
@@ -1956,6 +1992,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 )
               : undefined;
           const workbookBasisHash = workbookItem?.basisHash;
+          const readBy =
+            workbookItem?.cellRef !== undefined && handoutEval && each.rowsApply
+              ? readByOf(each.rowsApply, workbookItem.cellRef, handoutEval)
+              : undefined;
+          for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
+          for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
+          for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
           const mark: ClaimCheckAttributes = {
             id: randomUUID(),
             request,
@@ -1982,6 +2025,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   file:
                     workbookBasisHash ??
                     judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
+                  ...(workbookItem &&
+                    handoutEval &&
+                    readBy && {
+                      rows: workbookReadBy(
+                        workbookItem,
+                        readBy.rows,
+                        handoutEval.sheetRows(),
+                        handoutEval.rowKinds(),
+                      ),
+                    }),
                 }
               : { framing: framing(sentence.element) },
           };
@@ -2094,6 +2147,26 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               if (basis) {
                 deleteCellSkips(item.sentence.blockId, basis.sentenceIndex);
                 addSkip(basis.skipKey);
+                const readBy =
+                  basis.cellRef !== undefined && item.each.rowsApply
+                    ? readByOf(item.each.rowsApply, basis.cellRef, handoutEval)
+                    : undefined;
+                for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
+                for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
+                for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
+                if (readBy)
+                  addSkip(
+                    workbookSkipKey(
+                      item.sentence.blockId,
+                      basis.sentenceIndex,
+                      workbookReadBy(
+                        basis,
+                        readBy.rows,
+                        handoutEval.sheetRows(),
+                        handoutEval.rowKinds(),
+                      ),
+                    ),
+                  );
               }
             } else {
               addSkip(item.sentence.key);
@@ -2235,6 +2308,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             changed,
             unknown,
             changesNotKept,
+            rowsNotGiven: [...rowsNotGiven],
+            rowsNotListed: [...rowsNotListed],
+            rowsNotAnswered: [...rowsNotAnswered],
+            ...(rowsNotGiven.size > 0 && rowExample !== undefined && { rowExample }),
             explainIn:
               language !== null && explainAgain.length > 0
                 ? { language, sentences: explainAgain, texts: explainAgainTexts }

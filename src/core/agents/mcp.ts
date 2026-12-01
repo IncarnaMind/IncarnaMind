@@ -899,6 +899,14 @@ export function createAgentServer(
             explanation: z.string().optional(),
           }),
         ),
+        // Any value is taken, so a malformed answer never refuses the report: what can't be read
+        // is said back and counts for every figure (#3986).
+        rows: z
+          .unknown()
+          .optional()
+          .describe(
+            'With `sheets`, an object: for each row without figures it lists, "all" (every figure on its sheet) or the rows of the figures it applies to. One left out applies to every figure.',
+          ),
       }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -914,6 +922,10 @@ export function createAgentServer(
           .array(z.number())
           .optional()
           .describe("Sentences whose enclosing framing changed before this report, to draw again."),
+        rowsNotGiven: z
+          .array(z.string())
+          .optional()
+          .describe("What of `rows` couldn't be read, as you sent it; next says what to send."),
         next: z.string().nullable(),
         task: z.string().optional().describe("The next sentences' task, to pass to report_check."),
         frames: z
