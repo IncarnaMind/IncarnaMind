@@ -831,7 +831,7 @@ export interface AgentReportInput {
   }[];
   /**
    * For a workbook, what each row of `sheets` without figures applies to: "all", every figure on
-   * its sheet, or the rows of the figures it applies to (#3986).
+   * its sheet, or the figures it applies to, by their rows or cells (#3986).
    */
   rows?: Record<string, string | (string | number)[]>;
 }
@@ -1130,7 +1130,7 @@ const READY_QUOTE_CHARS = 300;
 const EXPLANATION_CHARS = 1_000;
 /** The longest Location a result names: a heading's path, a page, a time. */
 const LOCATION_CHARS = 200;
-/** The most rows named that `sheets` doesn't give a report tells back, each as long as this at most. */
+/** The most of `rows` a report tells back it couldn't read, each as long as this at most. */
 const ROWS_NOT_GIVEN = 20;
 const ROW_NAME_CHARS = 100;
 
