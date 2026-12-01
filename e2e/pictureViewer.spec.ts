@@ -231,6 +231,25 @@ test("a Note's two pictures open from the keyboard, step, zoom, copy, save and c
     await expect.poll(async () => (await copiedPictures(window)).length).toBe(1);
     expect((await copiedPictures(window))[0]?.type).toBe("image/png");
 
+    // A Copy asked the moment the last one has landed copies again, however soon (#1741).
+    await stubPictureClipboard(window);
+    await window.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const copied = (globalThis as { copiedPictures?: unknown[] }).copiedPictures ?? [];
+          const ask = () =>
+            document.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true }));
+          const landed = () => {
+            if (copied.length === 0) return void setTimeout(landed, 0);
+            ask();
+            resolve();
+          };
+          ask();
+          landed();
+        }),
+    );
+    await expect.poll(async () => (await copiedPictures(window)).length).toBe(2);
+
     // Esc closes it, and the focus goes back to the picture.
     await window.keyboard.press("Escape");
     await expect(viewer(window)).toBeHidden();

@@ -5,6 +5,7 @@ import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
+  controlReads,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -224,7 +225,7 @@ test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed 
 });
 
 test("by the keyboard: ⌘K highlights the selection and finds a highlight's words and a note's words", async () => {
-  const { window, viewer } = await openMarkdown();
+  const { app, window, viewer } = await openMarkdown();
   const words = "18 months from notice";
 
   // The selection, then ⌘K's own command: no mouse touches the menu.
@@ -247,9 +248,13 @@ test("by the keyboard: ⌘K highlights the selection and finds a highlight's wor
   await popover.getByTestId("annotation-note-start").focus();
   await window.keyboard.press("Enter");
   await window.keyboard.type("Check the notice period with the client.");
+  // Esc while ⌘Enter's save is still on its way closes the note too, and the note is kept (#1741).
+  await controlReads(app, "core:updateAnnotation", { hold: 1 });
   await window.keyboard.press("ControlOrMeta+Enter");
+  await expect.poll(() => controlReads(app, "core:updateAnnotation", {})).toBe(1);
   await window.keyboard.press("Escape");
   await expect(popover).toHaveCount(0);
+  await controlReads(app, "core:updateAnnotation", { settle: "resolve" });
 
   // ⌘K finds the note's words, and the highlight's.
   await window.keyboard.press("ControlOrMeta+k");
