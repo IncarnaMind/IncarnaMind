@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import {
   acceptPlainTextKeys,
@@ -271,10 +272,14 @@ async function openFromSidebar(
   );
 }
 
-/** Keydown to the next frame: the middle key of twenty, and the slowest. */
+/**
+ * Keydown to the next frame: the middle key of twenty, and the slowest; and how many places in the
+ * text a key had measured on the screen (ProseMirror's `coordsAtPos`).
+ */
 interface Keys {
   median: number;
   slowest: number;
+  measures: number;
 }
 
 /** The key at `share` of the way from the fastest to the slowest, to a tenth of a millisecond. */
@@ -284,18 +289,49 @@ const quantile = (keys: readonly number[], share: number) => {
   return Math.round(at * 10) / 10;
 };
 
-/** Twenty keys at the end of bullet `index`, as a person types them: each from keydown to the next frame. */
-async function typeKeys(window: Page, index: number): Promise<number[]> {
+/**
+ * Counts each place in the text measured on the screen, in every editor of the window: the work
+ * the margin does for each mark it places.
+ */
+async function countMeasures(editor: Locator) {
+  await editor.evaluate((dom) => {
+    const w = window as unknown as { __measures?: number };
+    if (w.__measures !== undefined) return;
+    w.__measures = 0;
+    const { view } = (dom as unknown as { editor: Editor }).editor;
+    const prototype = Object.getPrototypeOf(view) as typeof view;
+    const own = prototype.coordsAtPos;
+    prototype.coordsAtPos = function (this: typeof view, ...args) {
+      w.__measures = (w.__measures ?? 0) + 1;
+      return own.apply(this, args);
+    };
+  });
+}
+
+const measures = (window: Page) =>
+  window.evaluate(() => (window as unknown as { __measures?: number }).__measures ?? 0);
+
+/**
+ * Twenty keys at the end of bullet `index`, as a person types them: each from keydown to the next
+ * frame, and the places in the text the twenty had measured.
+ */
+async function typeKeys(
+  window: Page,
+  index: number,
+): Promise<{ keys: number[]; measured: number }> {
   const target = frontMind(window).locator(".ProseMirror li").nth(index);
   await target.scrollIntoViewIfNeeded();
+  await countMeasures(frontMind(window).getByTestId("mind-editor"));
   await pointAndClick(window, target);
   await takeKeyLatency(window);
   await window.keyboard.press("End");
   await takeKeyLatency(window, { keys: 1 });
+  const before = await measures(window);
   await window.keyboard.type(" and more".padEnd(20, "x").slice(0, 20), { delay: 40 });
   await expect
     .poll(() => window.evaluate(() => (window as unknown as { __keys: number[] }).__keys.length))
     .toBeGreaterThanOrEqual(20);
+  const measured = (await measures(window)) - before;
   const typed = await window.evaluate(() => {
     const w = window as unknown as { __keys: number[] };
     const keys = w.__keys;
@@ -305,12 +341,16 @@ async function typeKeys(window: Page, index: number): Promise<number[]> {
   // Takes the words back, so each measure types into the same Note.
   for (let n = 0; n < 20; n++) await window.keyboard.press("Backspace");
   await takeKeyLatency(window, { keys: 20 });
-  return typed;
+  return { keys: typed, measured };
 }
 
 async function typeAt(window: Page, index: number): Promise<Keys> {
-  const typed = await typeKeys(window, index);
-  return { median: quantile(typed, 0.5), slowest: quantile(typed, 0.95) };
+  const { keys, measured } = await typeKeys(window, index);
+  return {
+    median: quantile(keys, 0.5),
+    slowest: quantile(keys, 0.95),
+    measures: Math.round((measured / keys.length) * 10) / 10,
+  };
 }
 
 /** What `during` gives, and the length of each frame drawn while it ran. */
@@ -394,6 +434,7 @@ const middleOf = (values: readonly number[]) =>
 const keysOf = (runs: readonly Keys[]): Keys => ({
   median: middleOf(runs.map((each) => each.median)),
   slowest: middleOf(runs.map((each) => each.slowest)),
+  measures: Math.max(...runs.map((each) => each.measures)),
 });
 
 /**
@@ -570,13 +611,13 @@ for (const size of [30, 110, 200])
         const unchecked = await measure(0);
         const bullets = await frontMind(window).locator(".ProseMirror li").count();
         const typedUnchecked = await framesDuring(window, async () => [
-          ...(await typeKeys(window, bullets - 2)),
-          ...(await typeKeys(window, bullets - 2)),
-          ...(await typeKeys(window, bullets - 2)),
+          ...(await typeKeys(window, bullets - 2)).keys,
+          ...(await typeKeys(window, bullets - 2)).keys,
+          ...(await typeKeys(window, bullets - 2)).keys,
         ]);
         // The check's first run, its marks landing as a real one lands them while the User types.
         const landing = await framesDuring(window, () =>
-          arrive(false, () => typeKeys(window, bullets - 2), LANDING_GAP_MS),
+          arrive(false, async () => (await typeKeys(window, bullets - 2)).keys, LANDING_GAP_MS),
         );
         const landed = landing.result.runs.flat();
         const whileLanding = {
@@ -636,6 +677,11 @@ for (const size of [30, 110, 200])
         );
         expect(typedWhile.slowest, "the slowest keys while marks arrive").toBeLessThanOrEqual(
           INPUT_CEILING_MS,
+        );
+        // The margin measured every checked sentence again at each key: a key measures the
+        // sentence typed in, however many the Note holds.
+        expect(checked.typed.measures, "places measured at a key, checked").toBeLessThanOrEqual(
+          unchecked.typed.measures + 4,
         );
         // Every check's Citations drawn again for each batch of results held a frame for as long.
         const frames = unchecked.scrolled * 2 + FRAME_ALLOWANCE_MS;
