@@ -13,8 +13,8 @@ import { mindFolded } from "../mindColumn";
 import { motionMode, subscribeMotion } from "../motion";
 import { ClaimMark } from "./ClaimCheckCard";
 import { ClaimOutline } from "./ClaimOutline";
+import { textBlocksChanged } from "./changedBlocks";
 import { useCardPlace } from "./checkPlace";
-import { textBlockEdited } from "./citationNumbers";
 import {
   everyResultShown,
   markKeyOf,
@@ -222,14 +222,13 @@ function tableAround(doc: ProseMirrorNode, at: number): number | null {
 }
 
 /**
- * Whether a change to the editor's DOM may move marks: not one in the
- * block being typed in (`measure` checks that block), to a node removed since
- * (its removal is a change of its own), or an attribute set to the value it
- * had (the editor sets its own at every change).
+ * Whether a change to the editor's DOM may move marks: not one to a node
+ * removed since (its removal is a change of its own), or an attribute set to
+ * the value it had (the editor sets its own at every change).
  */
-function mayMoveMarks(record: MutationRecord, typedIn: Node | null): boolean {
+function mayMoveMarks(record: MutationRecord): boolean {
   const { target } = record;
-  if (!target.isConnected || typedIn?.contains(target)) return false;
+  if (!target.isConnected) return false;
   return (
     record.type !== "attributes" ||
     record.oldValue !== (target as Element).getAttribute(record.attributeName ?? "")
@@ -264,12 +263,13 @@ const sameMarks = (a: readonly Mark[], b: readonly Mark[]) =>
  * (`marginMarks.ts`). A Citation's own check isn't here: it shows on its
  * marker, in the text.
  *
- * It is an overlay beside the editor that measures the sentences: again after
- * every change to the Mind, every change to the editor's DOM (Answers stream
- * in, formulas render), every resize and every font load, at most once a
- * frame. Typing in a text block with no check in it, most of what happens,
- * is the exception: it moves no mark unless the block grows or shrinks, so
- * only the block is measured then. When a check finishes, its mark appears
+ * It is an overlay beside the editor that measures the sentences, at most once
+ * a frame: every sentence after a block is added, removed or moved, a block
+ * grows or shrinks, the window resizes or a font loads; only the sentences of
+ * the text blocks a change reached (a key, a paste, a check landing, an Answer
+ * streaming in) while each keeps its height; and none when the text stays as
+ * it was (a check read again, the selection moving), which changes only how
+ * the marks show (#3943). When a check finishes, its mark appears
  * after those above it, 40ms apart, and left to right within a line (not with
  * reduced motion: see styles.css). Under 760px the column keeps to the text's
  * 40px gutter.
@@ -391,42 +391,80 @@ export function MarginChecks({
 
   useEffect(() => {
     let frame = 0;
-    /** Whether the next frame measures every mark, rather than those `typedIn` may have moved. */
+    /** Whether the next frame measures every mark, rather than those in the `touched` blocks. */
     let all = true;
+    /** Whether the next frame reads how the marks show again: the checks or the selection changed. */
+    let rereading = false;
     /**
-     * The text block typed in since the last frame, when nothing else changed (`textBlockEdited`),
-     * or the table it is in (`tableAround`).
+     * The blocks changed since the last frame, each a text block or the table it is in
+     * (`tableAround`), by where it starts: only their marks may have moved while each keeps its
+     * height.
      */
-    let typedIn: HTMLElement | null = null;
-    /** The block typed in when the marks were last measured, its height then, and if it held checks. */
-    let typed: { block: HTMLElement; height: number; checked: boolean } | null = null;
-    /** Where `typedIn` starts in the document. */
-    let typedAt = 0;
+    const touched = new Map<HTMLElement, number>();
+    /** Each block's height when it was last measured, and whether it held a check then. */
+    let boxes = new WeakMap<HTMLElement, { height: number; checked: boolean }>();
+    /** Whether the marks were last measured folded into the text. */
+    let measuredFolded: boolean | null = null;
     /** The checks' marks as last measured, by key: where each stood. */
     let last = new Map<string, Measured>();
+    /** The block a position's marks move with: its text block, or the table that is in. */
+    const blockAt = (pos: number): { at: number; dom: HTMLElement } | null => {
+      const { doc } = editor.state;
+      const $pos = doc.resolve(pos);
+      const text =
+        $pos.depth > 0 && $pos.parent.isTextblock
+          ? $pos.before()
+          : $pos.nodeAfter?.isTextblock
+            ? pos
+            : null;
+      if (text === null) return null;
+      const at = tableAround(doc, text) ?? text;
+      const dom = editor.view.nodeDOM(at);
+      return dom instanceof HTMLElement ? { at, dom } : null;
+    };
     const measure = () => {
       frame = 0;
       const column = layer.current;
       if (!column || editor.isDestroyed) return;
-      const block = typedIn;
-      typedIn = null;
-      const height = block?.getBoundingClientRect().height ?? 0;
-      const checked = block ? block.querySelector("[data-claim-check]") !== null : false;
-      // Typing that keeps its block's height moves only the marks in that block, if any: none
-      // when it holds no check, and held none before the key, which may have taken its last.
-      const only =
-        !all && block && typed?.block === block && typed.height === height ? block : null;
-      if (only && !checked && !typed?.checked) return;
-      // Nothing outside that block moved: each other mark stays where it was measured, rather
-      // than every sentence of the Note being measured again at each key (#3943).
-      const typedNode = only ? editor.state.doc.nodeAt(typedAt) : null;
-      const movedIn = (claim: ShownClaim) =>
-        !typedNode ||
-        (claim.sentence.from >= typedAt && claim.sentence.from < typedAt + typedNode.nodeSize);
-      all = false;
-      typed = block ? { block, height, checked } : null;
-      const rect = column.getBoundingClientRect();
       const folded = foldedNow.current;
+      const reread = rereading;
+      rereading = false;
+      const changed = [...touched].map(([dom, at]) => {
+        const node = editor.view.nodeDOM(at) === dom ? editor.state.doc.nodeAt(at) : null;
+        return {
+          dom,
+          from: at,
+          to: node ? at + node.nodeSize : null,
+          height: node ? dom.getBoundingClientRect().height : null,
+          checked: node ? dom.querySelector("[data-claim-check]") !== null : false,
+        };
+      });
+      touched.clear();
+      // A change inside blocks that each keep their height moves only the marks in them, if any:
+      // none when they hold no check, and held none before, which the change may have taken.
+      // Every other mark stays where it was measured, rather than every sentence of the Note
+      // being measured again at each key or each check landing (#3943).
+      const inPlace =
+        !all &&
+        folded === measuredFolded &&
+        changed.every(({ dom, height }) => height !== null && boxes.get(dom)?.height === height);
+      if (
+        inPlace &&
+        !reread &&
+        changed.every(({ dom, checked }) => !checked && !boxes.get(dom)?.checked)
+      )
+        return;
+      all = false;
+      measuredFolded = folded;
+      if (!inPlace) boxes = new WeakMap();
+      for (const { dom, height, checked } of changed)
+        if (height !== null) boxes.set(dom, { height, checked });
+      const movedIn = (claim: ShownClaim) =>
+        !inPlace ||
+        changed.some(
+          ({ from, to }) => to !== null && claim.sentence.from >= from && claim.sentence.from < to,
+        );
+      const rect = column.getBoundingClientRect();
       const measured: Measured[] = [];
       const revealing = new Set<string>();
       const everyResult = everyResultShown(editor.state);
@@ -456,6 +494,12 @@ export function MarginChecks({
             continue;
           }
           if (!coords) continue;
+          const block = inPlace ? null : blockAt(claim.sentence.from);
+          if (block && !boxes.has(block.dom))
+            boxes.set(block.dom, {
+              height: block.dom.getBoundingClientRect().height,
+              checked: true,
+            });
           place = {
             middle: (coords.top + coords.bottom) / 2 - rect.top,
             lineTop: coords.top - rect.top,
@@ -550,16 +594,30 @@ export function MarginChecks({
     };
     request();
 
+    let stateNow = editor.state;
     const onTransaction = ({ transaction }: { transaction: Transaction }) => {
-      const edited = textBlockEdited(transaction);
-      const at = edited === null ? null : (tableAround(transaction.doc, edited) ?? edited);
-      const block = at === null ? null : editor.view.nodeDOM(at);
-      if (!(block instanceof HTMLElement) || (typedIn && typedIn !== block)) {
+      const before = stateNow;
+      stateNow = editor.state;
+      if (!transaction.docChanged) {
+        // No text moved, so no mark did: a check read again or the selection moved changes only
+        // how the marks show. The editor's keys send transactions that change nothing at all.
+        if (
+          shownClaims(before) !== shownClaims(stateNow) ||
+          !before.selection.eq(stateNow.selection)
+        ) {
+          rereading = true;
+          schedule();
+        }
+        return;
+      }
+      for (const [dom, at] of touched) touched.set(dom, transaction.mapping.map(at));
+      const changed = textBlocksChanged(transaction.before, transaction.doc);
+      const blocks = changed?.map(blockAt) ?? [null];
+      if (blocks.some((block) => block === null)) {
         request();
         return;
       }
-      typedIn = block;
-      typedAt = at ?? 0;
+      for (const block of blocks) if (block) touched.set(block.dom, block.at);
       schedule();
     };
     editor.on("transaction", onTransaction);
@@ -578,8 +636,22 @@ export function MarginChecks({
     });
     if (pane) paneResizes.observe(pane);
     // React draws node views after the transaction; Answers stream in; KaTeX renders.
+    const blockOf = (target: Node) => {
+      const block = blockAt(editor.view.posAtDOM(target, 0));
+      return block?.dom.contains(target) ? block : null;
+    };
     const mutations = new MutationObserver((records) => {
-      if (records.some((record) => mayMoveMarks(record, typedIn))) request();
+      for (const record of records) {
+        if (!mayMoveMarks(record)) continue;
+        if ([...touched.keys()].some((dom) => dom.contains(record.target))) continue;
+        const block = blockOf(record.target);
+        if (!block) {
+          request();
+          return;
+        }
+        touched.set(block.dom, block.at);
+        schedule();
+      }
     });
     mutations.observe(editor.view.dom, {
       subtree: true,

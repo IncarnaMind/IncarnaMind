@@ -545,9 +545,37 @@ const OF_FIGURES: ReadonlySet<keyof ClaimContext> = new Set([
   "figurePlaces",
 ]);
 
+/** Whether a figure foots the same in two contexts: both unknown yet, or its totals and their wait. */
+function footsAlike(id: string, a: NoteFooting, b: NoteFooting): boolean {
+  if (a === b) return true;
+  if (a === "not-yet-known" || b === "not-yet-known") return false;
+  const was = a.get(id);
+  const now = b.get(id);
+  return was === now || (was?.waiting === now?.waiting && was?.footing === now?.footing);
+}
+
+/**
+ * Whether a check's own figures read the same against two contexts (`figureCheckShown`): each one's
+ * context and how it foots. A key typed in one sentence brings new contexts for that sentence's
+ * figures only, and every other check's reading stands (#3943).
+ */
+function figuresReadAlike(check: ClaimCheckAttributes, a: ClaimContext, b: ClaimContext): boolean {
+  const figures = check.figures ?? [];
+  if (figures.length === 0) return true;
+  return (
+    (a.figureContexts == null) === (b.figureContexts == null) &&
+    figures.every(
+      (figure) =>
+        a.figureContexts?.get(figure.id) === b.figureContexts?.get(figure.id) &&
+        footsAlike(figure.id, a.footing, b.footing),
+    )
+  );
+}
+
 /**
  * Whether a check reads the same against two contexts: everything of them it reads is the same. Of
- * what results would be judged with now it reads only its own line.
+ * what results would be judged with now it reads only its own line, and of the figures' contexts
+ * and footing only its own figures'.
  */
 function readsAlike(check: ClaimCheckAttributes, a: ClaimContext, b: ClaimContext): boolean {
   if (a === b) return true;
@@ -560,7 +588,7 @@ function readsAlike(check: ClaimCheckAttributes, a: ClaimContext, b: ClaimContex
       sameJudgedWith(a.judgedNow?.get(check.id), b.judgedNow?.get(check.id))
     )
       continue;
-    if (OF_FIGURES.has(key) && !check.figures?.length) continue;
+    if (OF_FIGURES.has(key) && figuresReadAlike(check, a, b)) continue;
     return false;
   }
   return true;
@@ -978,7 +1006,10 @@ export function keptSpans(state: EditorState): readonly KeptMark[] {
 }
 
 /** Compares the checks with the Documents and the Mind's Folder and scope as they are now. */
-export function setClaimContext(view: EditorView, context: ClaimContext): void {
+export function setClaimContext(
+  view: Pick<EditorView, "state" | "dispatch">,
+  context: ClaimContext,
+): void {
   const now = claimsKey.getState(view.state)?.context;
   const sameScopes =
     now?.scope === context.scope ||
@@ -1049,14 +1080,10 @@ export const ClaimChecks = Extension.create({
                 rooms ?? claims.rooms,
                 every ?? claims.everyResult,
               );
+            // An edit keeps the figures' contexts until the next are read, as it keeps their
+            // footing: a figure of the edited sentence reads as edited by its own words at once.
             return tr.docChanged
-              ? stateOf(
-                  tr.doc,
-                  { ...claims.context, figureContexts: null },
-                  claims.inline,
-                  claims.rooms,
-                  claims.everyResult,
-                )
+              ? stateOf(tr.doc, claims.context, claims.inline, claims.rooms, claims.everyResult)
               : claims;
           },
         },
