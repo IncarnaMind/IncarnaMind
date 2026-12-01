@@ -169,8 +169,8 @@ export function NoteColumn({
 
 const isHeld = (turn: NoteTurn) => turn.outcome === "held";
 
-/** Marks a box of the conversation scrolled past its start, where its top fades out (styles.css). */
-export const markScrolled = (element: HTMLElement) =>
+/** Marks the turns scrolled past their start, where their top fades out (styles.css). */
+const markScrolled = (element: HTMLElement) =>
   element.toggleAttribute("data-scrolled", element.scrollTop > 0);
 
 /**

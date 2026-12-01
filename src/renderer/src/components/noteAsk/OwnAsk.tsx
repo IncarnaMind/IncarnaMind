@@ -860,10 +860,13 @@ function useFit(
     }
     const frame = scroller.getBoundingClientRect();
     const top = Math.max(frame.top + scroller.clientTop, 0);
-    const bottom = Math.min(
+    const edge = Math.min(
       frame.top + scroller.clientTop + scroller.clientHeight,
       window.innerHeight,
     );
+    // Nothing of the card shows in the box's foot: at the box's end that is its padding, and while
+    // more of the card is below, the fade's solid foot (styles.css).
+    const bottom = Math.min(edge, frame.top + scroller.clientTop + scroller.clientHeight - foot);
     const thing = shown?.getBoundingClientRect();
     const parts = [
       ...(thing
@@ -975,7 +978,7 @@ function useFit(
     // More of it below, a scroll away: its foot fades, as the box of the thing itself does, down
     // through the box's own foot to its edge, which a sticky fade alone stops short of.
     setStyle(element, "--own-ask-foot", `${foot}px`);
-    element.toggleAttribute("data-more-below", element.getBoundingClientRect().bottom > bottom + 1);
+    element.toggleAttribute("data-more-below", element.getBoundingClientRect().bottom > edge + 1);
   };
   // After each change of the card: a line shown or gone, or a step given up, moves what it needs.
   useLayoutEffect(() => measure.current());

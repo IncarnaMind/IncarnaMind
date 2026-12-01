@@ -54,7 +54,7 @@ import { WindowColumnContext } from "../tabs/windowColumn";
 import { ConversationMenu } from "./ConversationMenu";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill } from "./NoteAskPill";
-import { markScrolled, NoteColumn, NoteConversationBody } from "./NoteColumn";
+import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
 import { ASKS_NOTHING, focusInPlace, QuestionCard } from "./OwnAsk";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
@@ -427,10 +427,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       panel={
         asking ? (
           <div data-testid="note-ask-panel" className="note-ask-panel own-ask-panel">
-            <div
-              className="note-ask-panel-body"
-              onScroll={(event) => markScrolled(event.currentTarget)}
-            >
+            <div className="note-ask-panel-body">
               <QuestionCard
                 key={question.id}
                 question={question}
