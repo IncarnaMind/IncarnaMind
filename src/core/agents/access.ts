@@ -1942,14 +1942,24 @@ function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): N
 /** A sentence a phrase search looks in, with the Passage it is read from and its handle's span. */
 interface CountedDocument {
   version: string;
-  passages: readonly { position: number; passageId: string }[];
+  /** Each Passage by its place and a fingerprint of its words: a new version renumbers them all. */
+  passages: readonly { position: number; words: string }[];
+}
+
+/** A short fingerprint of a Passage's words, to tell one that changed from one only stored again. */
+function wordsPrint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < text.length; at += 1) {
+    hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193);
+  }
+  return `${text.length}:${(hash >>> 0).toString(36)}`;
 }
 
 /** Parts of many Documents as planned, and the Documents read when they were (#3970). */
 interface PartPlan {
   ids: readonly string[];
   plan: PartSegment[][];
-  /** Each Document split over parts as counted: its version, and its Passages in order. */
+  /** Each Document split over parts as counted: its version, and its Passages' words in order. */
   split: ReadonlyMap<string, CountedDocument>;
   /** The split Documents a part has named as changed before it: each once a plan. */
   reread: Set<string>;
@@ -3221,7 +3231,7 @@ export function createAgentAccess(
       count += passages.length;
       counted.set(documentId, {
         version: first.contentHash,
-        passages: passages.map(({ position, passageId }) => ({ position, passageId })),
+        passages: passages.map(({ position, text }) => ({ position, words: wordsPrint(text) })),
       });
       if (chars > Math.min(room, MAX_PARTED_CHARS) || count > MAX_PARTED_PASSAGES) {
         return { plan: null, chars };
@@ -3284,9 +3294,10 @@ export function createAgentAccess(
   };
 
   /**
-   * Whether a later part of a Document split over parts finds the Passages before it other than
-   * those counted, as when it was edited near its start, not yet named in this plan; an end added
-   * since, as a Meeting being recorded adds, leaves them as they were (#3970).
+   * Whether a later part of a Document split over parts finds the words before it other than those
+   * counted, as when it was edited near its start, not yet named in this plan. Words, not Passage
+   * ids: each version stores every Passage again under a new id, so an end added since, as a
+   * Meeting being recorded adds, leaves the words before as they were (#3970).
    */
   const changedBefore = (served: PartPlan, segment: PartSegment, version: string | undefined) => {
     const counted = served.split.get(segment.documentId);
@@ -3298,7 +3309,10 @@ export function createAgentAccess(
     const now = deps.passagesBetween(segment.documentId, 0, segment.from - 1);
     return (
       now.length !== before.length ||
-      now.some((each, at) => each.passageId !== before[at]?.passageId)
+      now.some(
+        (each, at) =>
+          each.position !== before[at]?.position || wordsPrint(each.text) !== before[at]?.words,
+      )
     );
   };
 

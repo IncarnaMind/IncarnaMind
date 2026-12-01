@@ -1069,22 +1069,18 @@ function partedLibrary(texts: Record<string, string[]>) {
       },
     },
   );
-  const insert = (documentId: string, at: number, text: string) => {
+  // As the Library stores a new version: every Passage again, under a new id.
+  const change = (documentId: string, edit: (texts: string[]) => void) => {
     const document = held.get(documentId);
     if (!document) throw new Error("No such Document.");
     document.version += 1;
-    document.ids.splice(at, 0, `${documentId}-new-${document.version}`);
-    document.texts.splice(at, 0, text);
+    edit(document.texts);
+    document.ids = document.texts.map((_, at) => `${documentId}-v${document.version}-${at}`);
   };
-  const append = (documentId: string, texts: string[]) => {
-    const document = held.get(documentId);
-    if (!document) throw new Error("No such Document.");
-    document.version += 1;
-    for (const text of texts) {
-      document.ids.push(`${documentId}-${document.ids.length}`);
-      document.texts.push(text);
-    }
-  };
+  const insert = (documentId: string, at: number, text: string) =>
+    change(documentId, (texts) => texts.splice(at, 0, text));
+  const append = (documentId: string, texts: string[]) =>
+    change(documentId, (held) => held.push(...texts));
   return { access, indexed, insert, append, passagesRead: () => asked };
 }
 
@@ -1122,7 +1118,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
     expect(library.passagesRead() - readBefore).toBeLessThan(100);
   });
 
-  // protects=a later part of a Document split over parts, served after the Document was edited before that part's start, is still served and names the Document once, by id, to read again from part 1, while an end added since names nothing (#3970); fails_when=text inserted near the start makes the later part repeat or drop a Passage without a word, or an appended end, as a Meeting being recorded adds, is named as a change
+  // protects=a later part of a Document split over parts, served after the Document was edited before that part's start, is still served and names the Document once, by id, to read again from part 1, while an end added since names nothing though each version stores every Passage under a new id (#3970); fails_when=text inserted near the start makes the later part repeat or drop a Passage without a word, or an appended end, as a Meeting being recorded adds, is named as a change
   it("names a split Document edited before a later part, once, and not one that only grew", async () => {
     const edited = partedLibrary({ a: Array.from({ length: 60 }, (_, at) => paragraph(at)) });
     const first = await edited.access.readParts({ documentIds: ["a"], part: 1 });
