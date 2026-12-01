@@ -148,6 +148,138 @@ function corruptCitationRange(
   }
 }
 
+/**
+ * A one-sentence Note checked straight through the outside check, as a run reports on it: `report`
+ * cites its Document with the Units given, and `judgeBetween` lands another verdict on it (#3961).
+ */
+async function oneSentenceCheck(
+  core: Awaited<ReturnType<typeof startAgentsCore>>["core"],
+  name: string,
+  keepEvidence?: Parameters<typeof createJudgedOutside>[0]["keepEvidence"],
+) {
+  const TEXT = "Sentence 1 states fact 1.";
+  const sources = await createSourceFolder();
+  const [doc] = await addAndProcess(core, [
+    await writeSourceFile(sources, "costs.md", "Costs were $40."),
+  ]);
+  if (!doc?.contentHash) throw new Error("Document missing.");
+  const folder = await core.createLibraryGroup({ name, description: "" });
+  await core.assignDocumentGroup(doc.id, folder.id);
+  const mind = await core.createMind({ title: name, folderId: folder.id });
+  const client = await connectToMind(core, mind.id);
+  writeMind(client, [note(TEXT)]);
+  await client.settled();
+
+  const blocks = client.doc.getXmlFragment("blocks");
+  const settings = client.doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+  const inDoc = <T>(fn: () => T): T => {
+    const box: { value: T }[] = [];
+    client.doc.transact(() => {
+      box.push({ value: fn() });
+    });
+    const [first] = box;
+    if (!first) throw new Error("Transaction did not run.");
+    return first.value;
+  };
+  const judgedOutside = createJudgedOutside({
+    content: {
+      read: (_id, fn) => fn(blocks),
+      edit: (_id, fn) => inDoc(() => fn(blocks)),
+      readSettings: (_id, fn) => fn(settings),
+      editSettings: (_id, fn) => inDoc(() => fn(settings)),
+    },
+    scopeOf: () => ({
+      searchable: 1,
+      reading: 0,
+      empty: null,
+      folderId: folder.id,
+      check: {
+        scope: { documentIds: [doc.id], excluded: new Map() },
+        wanted: { folderIds: [folder.id], tagIds: [], documentIds: [] },
+        marked: { kind: "folder", folderId: folder.id, widened: false },
+      },
+    }),
+    documentVersions: () => new Map([[doc.id, doc.contentHash]]),
+    searched: () => [doc.id],
+    citedOutside: () => false,
+    requireMind: () => undefined,
+    withResult: (check, result) => ({
+      ...check,
+      state: result.verdict === "supported" ? "supported" : "not-checked",
+      reason: result.verdict === "not-checked" ? result.reason : null,
+      evidence: "evidence" in result ? result.evidence : null,
+    }),
+    ...(keepEvidence && { keepEvidence }),
+    retainEvidence: () => undefined,
+    now: () => new Date("2026-11-30T00:00:00Z"),
+  });
+  const reach = new Set([doc.id]);
+  const drawn = judgedOutside.task(mind.id, reach);
+  if (!drawn.ok) throw new Error(drawn.reason);
+  const { task } = drawn.value;
+  const n = drawn.value.sentences[0]?.n ?? 0;
+  const report = (runKey: string, pageFrom: number | null, pageTo: number | null) =>
+    judgedOutside.land(
+      mind.id,
+      reach,
+      "Claude Code",
+      task,
+      [
+        {
+          n,
+          verdict: "supported",
+          explanation: "Supported.",
+          evidence: [
+            {
+              passageId: "p-costs",
+              documentId: doc.id,
+              documentName: doc.name,
+              contentHash: doc.contentHash ?? "",
+              pageFrom,
+              pageTo,
+              location: null,
+              quote: "Costs were $40.",
+              check: "found",
+              checkReason: null,
+            },
+          ],
+        },
+      ],
+      null,
+      undefined,
+      runKey,
+    );
+  const judgeBetween = (id: string, read: "now" | "earlier" = "now") =>
+    inDoc(() => {
+      const block = blocks.get(0);
+      if (!(block instanceof Y.XmlElement)) throw new Error("Block missing.");
+      markSentence(block, 0, TEXT.length, {
+        id,
+        request: "req-between",
+        action: "check-against-documents",
+        state: "supported",
+        reason: null,
+        detail: null,
+        providerId: null,
+        modelId: "Built-in",
+        text: TEXT,
+        evidence: null,
+        says: "Supported.",
+        unsupported: null,
+        calculation: null,
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        scope: { folderId: folder.id, widened: false },
+        versions:
+          read === "earlier" ? [{ documentId: doc.id, contentHash: "an-earlier-version" }] : [],
+        excluded: [],
+        checkedAt: "2026-11-30T00:01:00.000Z",
+      });
+    });
+  const refused = { ok: true, value: { unconfirmed: [n] } };
+  return { judgedOutside, mind, blocks, report, judgeBetween, refused, n };
+}
+
 describe("Check integrity after marks (#3961)", () => {
   beforeAll(async () => {
     await buildAgentShim();
@@ -3341,126 +3473,12 @@ describe("Check integrity after marks (#3961)", () => {
 
   // protects=#3961 & PR review 4742548765: a sentence refused for one reason, then judged by another check, then refused twice for a different reason keeps that check's verdict, on the repeat and at finalization: its first refusal's marks stay the ones a newer verdict is measured against; fails_when=the second reason's repeat or finalization replaces the newer Supported mark. A report reaches only one refusal reason today, so this drives the check's landing with raw evidence.
   it("keeps a verdict that landed between refusals for different reasons", async () => {
-    const TEXT = "Sentence 1 states fact 1.";
     const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
     try {
-      const sources = await createSourceFolder();
-      const [doc] = await addAndProcess(core, [
-        await writeSourceFile(sources, "costs.md", "Costs were $40."),
-      ]);
-      if (!doc?.contentHash) throw new Error("Document missing.");
-      const folder = await core.createLibraryGroup({ name: "ReasonChange", description: "" });
-      await core.assignDocumentGroup(doc.id, folder.id);
-      const mind = await core.createMind({ title: "Reason change", folderId: folder.id });
-      const client = await connectToMind(core, mind.id);
-      writeMind(client, [note(TEXT)]);
-      await client.settled();
-
-      const blocks = client.doc.getXmlFragment("blocks");
-      const settings = client.doc.getMap<unknown>(MIND_SETTINGS_FIELD);
-      const inDoc = <T>(fn: () => T): T => {
-        const box: { value: T }[] = [];
-        client.doc.transact(() => {
-          box.push({ value: fn() });
-        });
-        const [first] = box;
-        if (!first) throw new Error("Transaction did not run.");
-        return first.value;
-      };
-      const judgedOutside = createJudgedOutside({
-        content: {
-          read: (_id, fn) => fn(blocks),
-          edit: (_id, fn) => inDoc(() => fn(blocks)),
-          readSettings: (_id, fn) => fn(settings),
-          editSettings: (_id, fn) => inDoc(() => fn(settings)),
-        },
-        scopeOf: () => ({
-          searchable: 1,
-          reading: 0,
-          empty: null,
-          folderId: folder.id,
-          check: {
-            scope: { documentIds: [doc.id], excluded: new Map() },
-            wanted: { folderIds: [folder.id], tagIds: [], documentIds: [] },
-            marked: { kind: "folder", folderId: folder.id, widened: false },
-          },
-        }),
-        documentVersions: () => new Map([[doc.id, doc.contentHash]]),
-        searched: () => [doc.id],
-        citedOutside: () => false,
-        requireMind: () => undefined,
-        withResult: (check, result) => ({
-          ...check,
-          state: result.verdict === "supported" ? "supported" : "not-checked",
-          reason: result.verdict === "not-checked" ? result.reason : null,
-          evidence: "evidence" in result ? result.evidence : null,
-        }),
-        retainEvidence: () => undefined,
-        now: () => new Date("2026-11-30T00:00:00Z"),
-      });
-      const reach = new Set([doc.id]);
-      const drawn = judgedOutside.task(mind.id, reach);
-      if (!drawn.ok) throw new Error(drawn.reason);
-      const { task } = drawn.value;
-      const n = drawn.value.sentences[0]?.n ?? 0;
-      const report = (runKey: string, pageFrom: number | null, pageTo: number | null) =>
-        judgedOutside.land(
-          mind.id,
-          reach,
-          "Claude Code",
-          task,
-          [
-            {
-              n,
-              verdict: "supported",
-              explanation: "Supported.",
-              evidence: [
-                {
-                  passageId: "p-costs",
-                  documentId: doc.id,
-                  documentName: doc.name,
-                  contentHash: doc.contentHash ?? "",
-                  pageFrom,
-                  pageTo,
-                  location: null,
-                  quote: "Costs were $40.",
-                  check: "found",
-                  checkReason: null,
-                },
-              ],
-            },
-          ],
-          null,
-          undefined,
-          runKey,
-        );
-      const judgeBetween = (id: string) =>
-        inDoc(() => {
-          const block = blocks.get(0);
-          if (!(block instanceof Y.XmlElement)) throw new Error("Block missing.");
-          markSentence(block, 0, TEXT.length, {
-            id,
-            request: "req-between",
-            action: "check-against-documents",
-            state: "supported",
-            reason: null,
-            detail: null,
-            providerId: null,
-            modelId: "Built-in",
-            text: TEXT,
-            evidence: null,
-            says: "Supported.",
-            unsupported: null,
-            calculation: null,
-            citedCaseUnchecked: false,
-            citedCaseFound: false,
-            scope: { folderId: folder.id, widened: false },
-            versions: [],
-            excluded: [],
-            checkedAt: "2026-11-30T00:01:00.000Z",
-          });
-        });
-      const refused = { ok: true, value: { unconfirmed: [n] } };
+      const { judgedOutside, mind, blocks, report, judgeBetween, refused } = await oneSentenceCheck(
+        core,
+        "Reason change",
+      );
 
       expect(report("repeat", 5, 1)).toMatchObject(refused);
       judgeBetween("between-repeat");
@@ -3477,6 +3495,78 @@ describe("Check integrity after marks (#3961)", () => {
       expect(judgedOutside.finalizeUnkept(mind.id, undefined, "finalized")).toBe(0);
       expect(markedSentences(blocks)[0]?.check).toMatchObject({
         id: "between-finalized",
+        state: "supported",
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 & PR review 4743855676: a report repaired after a bad-evidence refusal, whose evidence can't then be kept, never writes Not checked over a verdict that landed since the refusal; fails_when=the retention fallback replaces that Supported with evidence-unkept
+  it("keeps a verdict that landed since a refusal when the repaired report's evidence can't be kept", async () => {
+    const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
+    try {
+      const { blocks, report, judgeBetween, refused } = await oneSentenceCheck(
+        core,
+        "Unkept after a verdict",
+        () => ({ ok: false, reason: "Simulated retain failure." }),
+      );
+
+      expect(report("run", 5, 1)).toMatchObject(refused);
+      judgeBetween("between");
+      expect(report("run", 1, 1)).toMatchObject({
+        ok: true,
+        value: { marked: 0, unconfirmed: [], evidenceUnkept: [] },
+      });
+      expect(markedSentences(blocks)[0]?.check).toMatchObject({
+        id: "between",
+        state: "supported",
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 & PR review 4744913277: a verdict that landed since a refusal ends the refusal only while it stands for the agent's Documents; one read at an earlier Document version stays on the Note and the sentence is asked for again; fails_when=the stale verdict counts as landed and the sentence is never reported again
+  it("counts a verdict that landed since a refusal only while it stands for the agent's Documents", async () => {
+    const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
+    try {
+      const repeated = await oneSentenceCheck(core, "Stale verdict, repeated refusal");
+      expect(repeated.report("run", 5, 1)).toMatchObject(repeated.refused);
+      repeated.judgeBetween("stale-repeat", "earlier");
+      expect(repeated.report("run", 5, 1)).toMatchObject({
+        ok: true,
+        value: {
+          marked: 0,
+          unconfirmed: [repeated.n],
+          evidenceUnkept: [{ n: repeated.n, ended: false }],
+        },
+      });
+      expect(markedSentences(repeated.blocks)[0]?.check).toMatchObject({
+        id: "stale-repeat",
+        state: "supported",
+      });
+      expect(repeated.report("run", 5, 1)).toMatchObject({
+        ok: true,
+        value: { unconfirmed: [], evidenceUnkept: [{ n: repeated.n, ended: true }] },
+      });
+
+      const unkept = await oneSentenceCheck(core, "Stale verdict, unkept", () => ({
+        ok: false,
+        reason: "Simulated retain failure.",
+      }));
+      expect(unkept.report("run", 5, 1)).toMatchObject(unkept.refused);
+      unkept.judgeBetween("stale-unkept", "earlier");
+      expect(unkept.report("run", 1, 1)).toMatchObject({
+        ok: true,
+        value: {
+          marked: 0,
+          unconfirmed: [unkept.n],
+          evidenceUnkept: [{ n: unkept.n, ended: false }],
+        },
+      });
+      expect(markedSentences(unkept.blocks)[0]?.check).toMatchObject({
+        id: "stale-unkept",
         state: "supported",
       });
     } finally {
@@ -3701,6 +3791,95 @@ describe("Check integrity after marks (#3961)", () => {
       const left = marks.find(({ check }) => check.text === LEFT)?.check;
       expect(left?.state).toBe("not-checked");
       expect(left?.reason).toBe("evidence-unkept");
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 & PR review 4743855706: a check the User pressed finalizes only its own runs' refused evidence when it ends, never that of another agent still checking the same Note; fails_when=the pressed check's end marks the other agent's refused sentence Not checked
+  it("leaves another agent's refused sentence to that agent when a pressed check ends", async () => {
+    const TEXT = "Costs were $40.";
+    const runner = makeRunner(async (agent) => {
+      await agent.close();
+      return { kind: "finished", reply: "Nothing to report." };
+    });
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: runner },
+      { modelSetUp: false },
+    );
+    try {
+      const sources = await createSourceFolder();
+      const docs = await addAndProcess(core, [await writeSourceFile(sources, "costs.md", TEXT)]);
+      const folder = await core.createLibraryGroup({ name: "OwnRunsOnly", description: "" });
+      for (const doc of docs) await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Desktop",
+        client: "claude-desktop",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: false,
+      });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const { mindId } = structured<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: { title: "Own runs only", markdown: TEXT, folderId: folder.id },
+          }),
+        );
+        const client = await connectToMind(core, mindId);
+        await client.settled();
+        const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        const n = given.sentences[0]?.n ?? 0;
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Costs $40" } }),
+        );
+        const cite = async () => {
+          const { citations } = structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: { citations: [{ passageId: passages[0]?.passageId ?? "", quote: TEXT }] },
+            }),
+          );
+          return citations[0]?.cite ?? "";
+        };
+        const report = async (token: string) =>
+          structured<{ marked: number; unconfirmed: number[] }>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: given.task,
+                results: [{ n, verdict: "supported", cites: [token] }],
+              },
+            }),
+          );
+        const badToken = await cite();
+        corruptCitationRange(dataDir, badToken, 3, null);
+        expect(await report(badToken)).toMatchObject({ marked: 0, unconfirmed: [n] });
+
+        const ends: OwnAiCheckEnd[] = [];
+        core.on("agents.ownCheck", (end) => ends.push(end));
+        await core.checkWithOwnAi(mindId);
+        await expect.poll(() => ends.length).toBeGreaterThan(0);
+        await client.settled();
+        expect(markedSentences(client.blocks)).toEqual([]);
+
+        expect(await report(await cite())).toMatchObject({ marked: 1, unconfirmed: [] });
+        await client.settled();
+        expect(markedSentences(client.blocks)[0]?.check.state).toBe("supported");
+      } finally {
+        await agent.close();
+      }
     } finally {
       await core.close();
     }
