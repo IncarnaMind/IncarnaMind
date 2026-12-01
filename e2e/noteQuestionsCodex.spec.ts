@@ -20,7 +20,7 @@ import {
   sidebarFolder,
   writeNote,
 } from "./app";
-import { detailsPressedTwice } from "./ownAskDetails";
+import { cardWidth, detailsPressedTwice, foldedRoomTo, pushNoteTop } from "./ownAskDetails";
 
 /*
  * What the User's own Codex asks in a Note's conversation, and does with its own tools (#3653):
@@ -151,6 +151,47 @@ async function endedAtAskLine(window: Page): Promise<string> {
   return said;
 }
 
+/** The answers Codex has heard since answers.jsonl was emptied, each as its decision's name. */
+const heardAnswers = async () =>
+  (await readFile(join(bin, "answers.jsonl"), "utf8"))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const decision: unknown = JSON.parse(line).result?.decision;
+      return typeof decision === "object" && decision !== null
+        ? Object.keys(decision).join()
+        : decision;
+    });
+
+/** How a card lays out its answers: on one row, split, or one under another. */
+const layoutOf = (card: Locator) =>
+  card
+    .getByTestId("own-ask-answers")
+    .evaluate((row) =>
+      row.hasAttribute("data-stacked")
+        ? "stacked"
+        : row.hasAttribute("data-split")
+          ? "split"
+          : "row",
+    );
+
+/** Moves the focus by Tab, then back by Shift+Tab, until it is on one of the card's answers. */
+async function tabToAnswer(window: Page, card: Locator): Promise<string | null> {
+  const focused = () =>
+    card.evaluate((node) => {
+      const at = document.activeElement;
+      return at?.matches(".approval-button") && node.contains(at)
+        ? at.getAttribute("data-testid")
+        : null;
+    });
+  for (const key of [...Array(4).fill("Tab"), ...Array(10).fill("Shift+Tab")]) {
+    const now = await focused();
+    if (now) return now;
+    await window.keyboard.press(key);
+  }
+  return focused();
+}
+
 /** The folder of the Note's one conversation. */
 async function conversationFolder(): Promise<string> {
   const conversations = conversationsOf(dataDir, home);
@@ -179,15 +220,7 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
       const at = [language, laid];
       await setLanguage(window, language);
       // A card too narrow for Deny and Allow once on one row, as a narrower Note's would be.
-      await window.evaluate((px) => {
-        let style = document.getElementById("own-ask-card-width");
-        if (!style) {
-          style = document.createElement("style");
-          style.id = "own-ask-card-width";
-          document.head.append(style);
-        }
-        style.textContent = px ? `[data-testid="own-ask-card"] { max-width: ${px}px; }` : "";
-      }, narrow);
+      await cardWidth(window, narrow);
       const before = (await outcomesOf(window, mindId)).length;
       await send(window, "conv-both", "Write the late crossings report");
       if (!consented) {
@@ -252,18 +285,119 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
       await writeFile(join(bin, "answers.jsonl"), "");
       await pointAndClick(window, card.getByTestId(rule ? "own-ask-suggested" : "own-ask-deny"));
       await ended(window, mindId, before);
-      const heard = (await readFile(join(bin, "answers.jsonl"), "utf8"))
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => {
-          const decision: unknown = JSON.parse(line).result?.decision;
-          return typeof decision === "object" && decision !== null
-            ? Object.keys(decision).join()
-            : decision;
-        });
-      expect([...at, heard]).toEqual([...at, [rule ? "acceptWithExecpolicyAmendment" : "cancel"]]);
+      expect([...at, await heardAnswers()]).toEqual([
+        ...at,
+        [rule ? "acceptWithExecpolicyAmendment" : "cancel"],
+      ]);
     }
     await setLanguage(window, "en");
+  } finally {
+    await app.close();
+  }
+});
+
+test("on the User's own Codex, Details pressed and then pressed again where it was, 700 ms later or as a double-click, only closes it and never answers, and neither press changes the height of the purpose or the command's box above it: the card 200, 240, 300 and 700 px wide in a box that grows to 520 or 440 px, and 700 wide to 400 or 340, in English and Chinese, with the rule alone and with both lasting answers, on one row, split and one under another, and 300 and 240 px wide in a box of 520 px at 125%; an answer pressed once the pointer has moved onto it answers, and so do Tab and Enter", async () => {
+  test.setTimeout(600_000);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownCodex: join(bin, "codex"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  const zoom = (factor: number) =>
+    app.evaluate(({ BrowserWindow }, by) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(by);
+    }, factor);
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const mindId = await harbourNotes(window);
+    await setWindowSize(app, window, 900, 900);
+    const runs = [
+      ...[200, 240, 300, 700].flatMap((width) =>
+        (width === 700 ? [520, 440, 400, 340] : [520, 440]).flatMap((tall) =>
+          (["en", "zh-CN"] as const).flatMap((language) =>
+            (["conv-rule", "conv-both"] as const).map((mode) => ({
+              factor: 1,
+              width,
+              tall,
+              language,
+              mode,
+            })),
+          ),
+        ),
+      ),
+      ...[300, 240].map((width) => ({
+        factor: 1.25,
+        width,
+        tall: 520,
+        language: "en" as const,
+        mode: "conv-both" as const,
+      })),
+    ];
+    let consented = false;
+    const laid = new Set<string>();
+    const pressed: string[] = [];
+    for (const [index, { factor, width, tall, language, mode }] of runs.entries()) {
+      const where = [factor, width, tall, language, mode];
+      await zoom(factor);
+      await setLanguage(window, language);
+      await cardWidth(window, width);
+      await pushNoteTop(window, 0);
+      const before = (await outcomesOf(window, mindId)).length;
+      await writeFile(join(bin, "answers.jsonl"), "");
+      await send(window, mode, "Write the late crossings report");
+      if (!consented) {
+        const consent = window.getByTestId("consent-dialog");
+        await expect(consent).toBeVisible({ timeout: 20_000 });
+        await pointAndClick(window, consent.getByTestId("consent-allow"));
+        consented = true;
+      }
+      const card = await cardOf(window);
+      await expect(card.locator("[data-lasting]:not([hidden])")).toHaveCount(
+        mode === "conv-both" ? 2 : 1,
+      );
+      await foldedRoomTo(window, card, tall);
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const more = card.getByTestId("own-ask-covers-more");
+      // Too short to keep a lasting answer, with Details, as the card was first drawn.
+      if ((await more.count()) === 0) {
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        await ended(window, mindId, before);
+        continue;
+      }
+      pressed.push(where.join(" "));
+      laid.add(await layoutOf(card));
+      const stillAsking = async (press: string) => {
+        // What a press sent reaches the stand-in well within this; there is nothing to wait on
+        // for an answer that must never come.
+        await window.waitForTimeout(600);
+        expect([
+          ...where,
+          press,
+          await heardAnswers(),
+          (await outcomesOf(window, mindId)).at(-1),
+        ]).toEqual([...where, press, [], "working"]);
+      };
+      expect([...where, await detailsPressedTwice(window, card)]).toEqual([...where, []]);
+      await stillAsking("700 ms later");
+      await more.evaluate((node) => node.scrollIntoView({ block: "nearest" }));
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const box = await more.boundingBox();
+      if (!box) throw new Error(`Details not drawn at ${where.join(" ")}`);
+      await window.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(more).toHaveAttribute("aria-expanded", "false");
+      await stillAsking("double-click");
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      if (index % 2 === 0) {
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+      } else {
+        expect([...where, await tabToAnswer(window, card)]).toEqual([...where, "own-ask-deny"]);
+        await window.keyboard.press("Enter");
+      }
+      await ended(window, mindId, before);
+      expect([...where, await heardAnswers()]).toEqual([...where, ["cancel"]]);
+    }
+    await zoom(1);
+    expect([pressed.length >= 24, [...laid].sort()]).toEqual([true, ["row", "split", "stacked"]]);
   } finally {
     await app.close();
   }

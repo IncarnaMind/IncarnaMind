@@ -6,7 +6,8 @@
 // offering Codex's lasting answer and, as Codex 0.170 does, "cancel" alone for no, which ends its
 // turn; and runs it when allowed; "conv-session" asks the same offering "for this session";
 // "conv-both" asks to run a report script offering both, "for this session" and a rule for every
-// session whose start is longer than the card's few words;
+// session whose start is longer than the card's few words; "conv-rule" asks the same offering the
+// rule alone;
 // "conv-network" asks to run a command in another folder that reaches example.com; "conv-permissions"
 // asks to run one with more files than its sandbox allows; "conv-unasked" runs `ls` and writes
 // notes.md unasked; "conv-steering" asks to write a skill under .agents; "conv-tool" uses
@@ -142,13 +143,13 @@ async function act(mode, prompt) {
   } else if (mode === "conv-session") {
     const done = await command("touch marker.txt", ["accept", "acceptForSession", "cancel"]);
     return commandTurn(done, said);
-  } else if (mode === "conv-both") {
+  } else if (mode === "conv-both" || mode === "conv-rule") {
     const start = ["python3", "tools/harbour/late_crossings_report.py", "--season"];
     const done = await command(
       `${start.join(" ")} autumn-2026 --out late-crossings.md`,
       [
         "accept",
-        "acceptForSession",
+        ...(mode === "conv-both" ? ["acceptForSession"] : []),
         { acceptWithExecpolicyAmendment: { execpolicy_amendment: start } },
         "cancel",
       ],

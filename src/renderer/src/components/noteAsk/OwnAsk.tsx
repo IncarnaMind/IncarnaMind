@@ -351,6 +351,95 @@ function keyedInPlace(event: FocusEvent<HTMLElement>) {
 }
 
 /**
+ * How far below the top of a command's text its second line with anything to see ends, as drawn;
+ * all of it where fewer lines have any (#3988). Blank lines before them are read with them.
+ */
+function seenThrough(text: HTMLElement): number {
+  const top = text.getBoundingClientRect().top;
+  const lines: { top: number; bottom: number }[] = [];
+  const range = document.createRange();
+  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (const run of (node.textContent ?? "").matchAll(/\S+/g)) {
+      range.setStart(node, run.index);
+      range.setEnd(node, run.index + run[0].length);
+      for (const rect of range.getClientRects()) {
+        const last = lines.at(-1);
+        if (last && rect.top < last.bottom - 1) last.bottom = Math.max(last.bottom, rect.bottom);
+        else if (last && lines.length === 2) return last.bottom - top;
+        else lines.push({ top: rect.top, bottom: rect.bottom });
+      }
+    }
+  }
+  const second = lines[1];
+  return second ? second.bottom - top : text.getBoundingClientRect().height;
+}
+
+/** Spans of a text drawn so far, from its top, with `from` to `to` added: those that meet join. */
+function withDrawn(spans: readonly (readonly [number, number])[], from: number, to: number) {
+  const all = [...spans, [from, to] as const].sort((a, b) => a[0] - b[0]);
+  const joined: [number, number][] = [];
+  for (const [start, end] of all) {
+    const last = joined.at(-1);
+    if (last && start <= last[1] + 1) last[1] = Math.max(last[1], end);
+    else joined.push([start, end]);
+  }
+  return joined;
+}
+
+/** How far, in CSS pixels, the pointer may move from where it pressed and still be on that spot. */
+const SAME_SPOT = 4;
+
+interface Pointed {
+  clientX: number;
+  clientY: number;
+}
+
+/** An answer that grants something lasting, with Details to open. */
+type Lasting = Extract<NoteAnswer, "suggested" | "request">;
+
+/**
+ * After a pointer's press opens or closes a lasting answer's Details, a press on that spot does the
+ * same again, whatever has been drawn there since, and never answers (#3988): the spot holds until
+ * the pointer moves off it, a press or a tap lands elsewhere, or a key is pressed.
+ */
+function sameSpot() {
+  let spot: { x: number; y: number; kind: Lasting } | null = null;
+  let on = false;
+  const near = (event: Pointed) =>
+    spot !== null && Math.hypot(event.clientX - spot.x, event.clientY - spot.y) <= SAME_SPOT;
+  const holds = (event: Pointed & { detail: number }) => on && event.detail > 0 && near(event);
+  return {
+    /** Details toggled: by a pointer's press at `event`, or by a key or a screen reader's action. */
+    toggled(event: Pointed & { detail: number }, kind: Lasting) {
+      spot = event.detail > 0 ? { x: event.clientX, y: event.clientY, kind } : null;
+    },
+    /** Whether a click is a press on the spot, which only toggles Details again. */
+    holds,
+    down(event: Pointed) {
+      on = near(event);
+      if (!on) spot = null;
+    },
+    mouseDown(event: { preventDefault: () => void }) {
+      if (on) event.preventDefault();
+    },
+    /** The Details a click toggles again in place of what it is on, where it is on the spot. */
+    click(event: Pointed & { detail: number }): Lasting | null {
+      const kind = holds(event) ? (spot?.kind ?? null) : null;
+      on = false;
+      return kind;
+    },
+    moved(event: Pointed) {
+      if (!near(event)) spot = null;
+    },
+    keyed() {
+      spot = null;
+      on = false;
+    },
+  };
+}
+
+/**
  * Whether a lasting answer's Details open above the card's answers: where the box the card is in
  * grows upward to show them, or keeps a card it shows whole at its foot as the card grows, only
  * what opens above a Details link leaves it where it was pressed. With room under the card, or a
@@ -411,11 +500,13 @@ function setStyle(element: HTMLElement, name: string, value: string) {
  * leaves, from twelve lines down to three; over the Note, where three would not fit, the box the
  * card is in grows over the Note, up to its top; then the card gives up what `Tight` says, in turn,
  * all but its lasting answers once the User has opened what one grants (`keep`, #3988); past all of
- * that the card scrolls as one piece, from its top. Its answers show, and Tab reaches them, only
- * while two lines of what it would do show with them: a command's own first two, else the line that
- * names what it would do, the thing itself once shown, or a change once shown; where even all of
- * that can't show them together (`short`), once those two lines have been drawn in the box for this
- * `question`, at some scroll. A command's purpose takes up to three lines, fewer only where its
+ * that the card scrolls as one piece, from its top. Open Details take no room from any of that. Its
+ * answers show, and Tab reaches them, only while two lines of what it would do show with them: the
+ * last two of a command's lines from its start through its second with anything to see, once all
+ * of those have been drawn, else the line that names what it would do, the thing itself once shown,
+ * or a change once shown; where even all of that can't show them together (`short`), once those
+ * lines have been drawn in the box for this `question`, at some scrolls. A command's purpose takes
+ * up to three lines, fewer only where its
  * heading, the purpose and two lines of the command would not show together, and one beside the
  * heading where even one under it would not (`said` 0, #3988). A part pressed stays where it was
  * pressed through what the press changes (`hold`).
@@ -437,7 +528,12 @@ function useFit(
   const [said, setSaid] = useState(3);
   const [view, setView] = useState(0);
   // Scrolled past is not seen: a scrollbar dragged to the end passes what it would do undrawn.
-  const seenFor = useRef({ question: "", seen: false });
+  const seenFor = useRef<{ question: string; seen: boolean; drawn: [number, number][] }>({
+    question: "",
+    seen: false,
+    drawn: [],
+  });
+  const through = useRef({ size: "", at: 0 });
   // What a press opens or closes moves the rest of the card, never what was pressed, until the User
   // scrolls, presses or types again (#3988): a scroll it didn't make, as a screen reader's, ends it.
   const held = useRef<{ part: HTMLElement; top: number; at: number } | null>(null);
@@ -472,7 +568,16 @@ function useFit(
     const at = element.getBoundingClientRect();
     const line = shown ? Number.parseFloat(getComputedStyle(shown).lineHeight) || 18 : 18;
     const least = ((fit.tight >= 1 ? 2 : 3) * line + 12) * (shown ? 1 : 0);
-    const rest = at.height - (shown ? shown.getBoundingClientRect().height : 0);
+    // What open Details say grows the box the card is in where it can, and is never made room for
+    // by the rest of the card: a toggle changes the size of nothing above its link (#3988).
+    const opened = [...element.querySelectorAll<HTMLElement>(".own-ask-granted")].reduce(
+      (sum, text) =>
+        sum +
+        text.getBoundingClientRect().height +
+        (Number.parseFloat(getComputedStyle(text.parentElement ?? text).rowGap) || 0),
+      0,
+    );
+    const rest = at.height - (shown ? shown.getBoundingClientRect().height : 0) - opened;
     const need = head + rest + (shown ? Math.min(least, shown.scrollHeight) : 0) + foot;
     const note = noteScrollerOf(scroller);
     const drawn = note ? scroller.closest<HTMLElement>(".note-ask-box") : null;
@@ -485,9 +590,10 @@ function useFit(
         drawn.getBoundingClientRect().top -
         note.getBoundingClientRect().top;
       // Grown past its own height, 40vh in styles.css.
-      const grown = need > window.innerHeight * 0.4;
-      const over = grown ? overLine(note, drawn, scroller, Math.min(need, most)) : 0;
-      setStyle(scroller, "--own-ask-least", `${Math.ceil(need) + over}px`);
+      const whole = need + opened;
+      const grown = whole > window.innerHeight * 0.4;
+      const over = grown ? overLine(note, drawn, scroller, Math.min(whole, most)) : 0;
+      setStyle(scroller, "--own-ask-least", `${Math.ceil(whole) + over}px`);
       setStyle(scroller, "--own-ask-limit", `${Math.floor(most)}px`);
       // Its fade ends at the Note's top, never over the tabs above it.
       const above = drawn.getBoundingClientRect().top - note.getBoundingClientRect().top;
@@ -537,15 +643,37 @@ function useFit(
             element.querySelector('[data-testid="own-ask-change"]'),
           ].flatMap((part) => (part ? [part.getBoundingClientRect()] : []))),
     ];
+    // A command is read from its start through its second line with anything to see (#3988): the
+    // last two of those lines are what must show with the answers, inside the command's own box.
+    const text = command && thing ? shown?.querySelector<HTMLElement>(".own-ask-value") : null;
+    const textAt = text?.getBoundingClientRect();
+    let read = 0;
+    let within = { top: Number.NEGATIVE_INFINITY, bottom: Number.POSITIVE_INFINITY };
+    if (text && textAt && shown) {
+      const size = `${textAt.width}x${textAt.height}`;
+      if (through.current.size !== size) {
+        through.current = { size, at: seenThrough(text) };
+        seenFor.current.drawn = [];
+      }
+      read = through.current.at;
+      const inner = shown.getBoundingClientRect().top + shown.clientTop;
+      within = { top: inner, bottom: inner + shown.clientHeight };
+    }
+    const reads =
+      text && textAt
+        ? [{ top: textAt.top + Math.max(0, read - 2 * line - 6), bottom: textAt.top + read }]
+        : parts;
     /**
      * Whether two lines of a part, or all of a shorter one, show with the box scrolled by `by`: in a
      * box shorter than that, as much as it holds.
      */
     const shows = (by: number) =>
-      parts.some(
+      reads.some(
         (part) =>
-          Math.min(part.bottom - by, bottom) - Math.max(part.top - by, top) >=
-          Math.min(part.bottom - part.top, 2 * line + 6, bottom - top) - 1,
+          Math.min(part.bottom, within.bottom, bottom + by) -
+            Math.max(part.top, within.top, top + by) >=
+          Math.min(part.bottom - part.top, 2 * line + 6, bottom - top, within.bottom - within.top) -
+            1,
       );
     // The answers with all that is read before one is pressed: what a lasting one covers, its
     // Details link and its Details text once open (#3988).
@@ -584,14 +712,18 @@ function useFit(
     if (tight > fit.tight) now.took = null;
     const cap = Number.parseFloat(getComputedStyle(scroller).maxHeight);
     const view = Number.isFinite(cap) ? cap : scroller.clientHeight;
-    const room = shown
-      ? Math.round(
-          Math.max(
-            (tight >= 1 ? 2 : 3) * line + 12,
-            Math.min(12 * line + 12, view - head - foot - rest),
-          ),
-        )
-      : null;
+    // The box of the thing itself keeps the height it had while Details are open, the box the card
+    // is in grown for them or not (#3988).
+    const room = !shown
+      ? null
+      : opened > 0 && fit.room !== null
+        ? fit.room
+        : Math.round(
+            Math.max(
+              (tight >= 1 ? 2 : 3) * line + 12,
+              Math.min(12 * line + 12, view - head - foot - rest),
+            ),
+          );
     setFit((was) => (was.room === room && was.tight === tight ? was : { room, tight }));
     setView(Math.round(scroller.clientHeight));
 
@@ -604,17 +736,32 @@ function useFit(
         : row.top < top
           ? row.top - top
           : 0;
-    // Too short for what it would do and its answers together, with nothing left to give up: the
-    // answers show once what it would do has been drawn in view, as it scrolls by (#3988).
-    const short = !reach && tight === levels.at(-1);
-    if (seenFor.current.question !== question) seenFor.current = { question, seen: false };
-    if (shows(0)) seenFor.current.seen = true;
-    const seenOnce = seenFor.current.seen;
+    // Too short for what it would do and its answers together, with nothing left to give up, or
+    // nothing it gives up for open Details: the answers show once what it would do has been drawn
+    // in view, as it scrolls by (#3988).
+    const short = !reach && (tight === levels.at(-1) || opened > 0);
+    if (seenFor.current.question !== question) {
+      seenFor.current = { question, seen: false, drawn: [] };
+    }
+    const once = seenFor.current;
+    if (text && textAt) {
+      const from = Math.max(top, within.top) - textAt.top;
+      const to = Math.min(bottom, within.bottom) - textAt.top;
+      if (to > from) once.drawn = withDrawn(once.drawn, from, to);
+      once.seen ||= once.drawn.some(([start, end]) => start <= 1 && end >= read - 1);
+    } else if (shows(0)) {
+      once.seen = true;
+    }
+    const seenOnce = once.seen;
     const next = {
-      shown: shows(0) || (short && seenOnce),
+      shown: seenOnce && (shows(0) || short),
       reachable: short
         ? seenOnce
-        : shows(0) && row !== undefined && row.bottom - row.top <= bottom - top && shows(by),
+        : seenOnce &&
+          shows(0) &&
+          row !== undefined &&
+          row.bottom - row.top <= bottom - top &&
+          shows(by),
       short,
     };
     setSeen((was) =>
@@ -646,11 +793,14 @@ function useFit(
     observer.observe(scroller);
     observer.observe(element);
     scroller.addEventListener("scroll", scrolled, { passive: true });
+    // The command's own box scrolls too, drawing what it holds.
+    element.addEventListener("scroll", measureNow, { capture: true, passive: true });
     window.addEventListener("resize", measureNow);
     return () => {
       for (const kind of ends) window.removeEventListener(kind, release, { capture: true });
       observer.disconnect();
       scroller.removeEventListener("scroll", scrolled);
+      element.removeEventListener("scroll", measureNow, { capture: true });
       window.removeEventListener("resize", measureNow);
       scroller.style.removeProperty("--own-ask-least");
       scroller.style.removeProperty("--own-ask-limit");
@@ -770,7 +920,7 @@ export function QuestionCard({
     shownBox,
     namedLine,
     actions,
-    `${question.id}\u0000${open}\u0000${change}\u0000${language}\u0000${keep}`,
+    `${question.id}\u0000${open}\u0000${change}\u0000${language}`,
   );
   const lastingGone = fit.tight >= 2;
   const isLasting = (kind: NoteAnswer) => kind === "suggested" || kind === "request";
@@ -841,6 +991,7 @@ export function QuestionCard({
   // A press, or a key held, that began while the answers took none never answers when it ends
   // after: it was on its way before the card could be read.
   const early = useRef({ pointer: false, key: false });
+  const [spot] = useState(sameSpot);
   // The first press of a double-click: its second press answers only where the first was.
   const firstPress = useRef<EventTarget | null>(null);
   useEffect(() => {
@@ -853,7 +1004,7 @@ export function QuestionCard({
   const answer = (chosen: NoteAnswer, event: MouseEvent<HTMLButtonElement>) => {
     // A click a key gives has no count of presses.
     const by = event.detail === 0 ? "key" : "pointer";
-    if (waiting || early.current[by]) return;
+    if (waiting || early.current[by] || spot.holds(event)) return;
     const first = firstPress.current;
     if (event.detail > 1 && !(first instanceof Node && event.currentTarget.contains(first))) return;
     focusNoteAsk(mindId, card.current);
@@ -898,6 +1049,46 @@ export function QuestionCard({
     refocus.current = null;
     if (!link && (!active || active === document.body)) focusNoteAsk(mindId, card.current);
   });
+  const toggleDetails = (kind: Lasting, link: HTMLElement) => {
+    if (document.activeElement === link) refocus.current = kind;
+    fit.hold(link);
+    if (!detailed.suggested && !detailed.request && card.current) {
+      setOpensUp(opensAbove(card.current));
+    }
+    setDetailed((was) => ({ ...was, [kind]: !was[kind] }));
+    setKeep(true);
+  };
+  const pressedAgain = useRef((_kind: Lasting) => {});
+  pressedAgain.current = (kind) => {
+    const link = detailsLinks.current.get(kind);
+    if (link) toggleDetails(kind, link);
+  };
+  // Before anything the press lands on, in the card or out of it as the card moves away under it.
+  useEffect(() => {
+    const down = (event: PointerEvent) => spot.down(event);
+    const mouseDown = (event: globalThis.MouseEvent) => spot.mouseDown(event);
+    const click = (event: globalThis.MouseEvent) => {
+      const kind = spot.click(event);
+      if (!kind) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      pressedAgain.current(kind);
+    };
+    const moved = (event: PointerEvent) => spot.moved(event);
+    const keyed = () => spot.keyed();
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("mousedown", mouseDown, true);
+    document.addEventListener("click", click, true);
+    document.addEventListener("pointermove", moved, { capture: true, passive: true });
+    document.addEventListener("keydown", keyed, true);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("mousedown", mouseDown, true);
+      document.removeEventListener("click", click, true);
+      document.removeEventListener("pointermove", moved, true);
+      document.removeEventListener("keydown", keyed, true);
+    };
+  }, [spot]);
   // Where two lasting answers are offered, the Details text of each starts with its words (#3988).
   const twoLasting = drawn.filter(isLasting).length > 1;
   const grantsText = (kind: NoteAnswer) => {
@@ -926,13 +1117,9 @@ export function QuestionCard({
           else detailsLinks.current.delete(kind);
         }}
         toggle={(event) => {
-          if (document.activeElement === event.currentTarget) refocus.current = kind;
-          fit.hold(event.currentTarget);
-          if (!detailed.suggested && !detailed.request && card.current) {
-            setOpensUp(opensAbove(card.current));
-          }
-          setDetailed((was) => ({ ...was, [kind]: !was[kind] }));
-          setKeep(true);
+          if (spot.holds(event)) return;
+          spot.toggled(event, kind);
+          toggleDetails(kind, event.currentTarget);
         }}
         above={above && detailed[kind]}
       >

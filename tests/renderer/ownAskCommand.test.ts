@@ -422,3 +422,120 @@ describe("a press across the wait", () => {
     expect(answered).toEqual([answer]);
   });
 });
+
+describe("a press where Details was pressed", () => {
+  // The card a reader of #3988 mounted alone, in a box 300 px wide and 520 high, where opening the
+  // rule's Details drew the answer for this request where the link had been.
+  const question: Partial<NoteQuestion> = {
+    answers: ["deny", "request", "suggested", "once"],
+    suggested: [
+      {
+        kind: "rules",
+        kept: "conversation",
+        rules: [{ kind: "commands", start: "python3 late_crossings.py" }],
+      },
+      { kind: "mode", kept: "request", mode: "acceptEdits" },
+      { kind: "folders", kept: "request", folders: [""] },
+    ],
+    forRequest: [
+      { kind: "mode", kept: "request", mode: "acceptEdits" },
+      { kind: "folders", kept: "request", folders: [""] },
+    ],
+  };
+  const SPOT = { clientX: 150, clientY: 300 };
+
+  async function shownCard() {
+    vi.useFakeTimers();
+    const shown = await card(
+      asked(
+        "python3 late_crossings.py --crossing 07:40 delays-2026.csv > late.md",
+        "Count the late crossings",
+      ),
+      "Claude Code",
+      question,
+      "conversation-1",
+    );
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(shown.querySelector("[data-answers-wait]")).toBeNull();
+    return shown;
+  }
+  const part = (shown: HTMLElement, id: string) => {
+    const found = shown.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    if (!found) throw new Error(`No ${id}`);
+    return found;
+  };
+  const send = async (target: EventTarget, type: string, fields: Record<string, unknown>) => {
+    const event = Object.assign(
+      new window.Event(type, { bubbles: true, cancelable: true }),
+      fields,
+    );
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+  /** A pointer's press and lift on `target` at `at`, as a click counting `count` presses. */
+  const press = async (target: HTMLElement, at = SPOT, count = 1) => {
+    await send(target, "pointerdown", at);
+    const down = await send(target, "mousedown", { ...at, detail: count });
+    await send(target, "click", { ...at, detail: count });
+    return down;
+  };
+  const details = (shown: HTMLElement) =>
+    part(shown, "own-ask-covers-more").getAttribute("aria-expanded");
+
+  // protects=after a pointer's press opens or closes Details, a press on that spot, 700 ms later or as a double-click's second, toggles Details again and never answers, whatever the card has drawn there since, as the answer for this request where the reader's card drew it (#3988); fails_when=the second press answers what the layout moved under the pointer
+  test("toggles Details again and never answers, whatever is drawn there now", async () => {
+    const shown = await shownCard();
+    await press(part(shown, "own-ask-covers-more"));
+    expect(details(shown)).toBe("true");
+    await act(async () => vi.advanceTimersByTime(700));
+    const down = await press(part(shown, "own-ask-request"));
+    expect([details(shown), down.defaultPrevented, answered]).toEqual(["false", true, []]);
+    await press(part(shown, "own-ask-request"), SPOT, 2);
+    expect([details(shown), answered]).toEqual(["true", []]);
+    // A hand's tremor is still the spot.
+    await send(document.body, "pointermove", { clientX: 153, clientY: 301 });
+    await press(part(shown, "own-ask-once"), { clientX: 153, clientY: 301 });
+    expect([details(shown), answered]).toEqual(["false", []]);
+  });
+
+  // protects=the spot ends once the pointer moves off it, a press lands elsewhere or a key is pressed, and an answer reached then answers; fails_when=a press on an answer the pointer was moved to, or reached by a key, still toggles Details
+  test.each([
+    [
+      "the pointer moved off it",
+      (body: HTMLElement) => send(body, "pointermove", { clientX: 160, clientY: 300 }),
+    ],
+    [
+      "a tap elsewhere",
+      (body: HTMLElement) => send(body, "pointerdown", { clientX: 150, clientY: 340 }),
+    ],
+    ["a key", (body: HTMLElement) => send(body, "keydown", { key: "Tab" })],
+  ])("ends with %s", async (_way, end) => {
+    const shown = await shownCard();
+    await press(part(shown, "own-ask-covers-more"));
+    await end(document.body);
+    await press(part(shown, "own-ask-request"));
+    expect([details(shown), answered]).toEqual(["true", ["request"]]);
+  });
+
+  // protects=Details opened by a key or a screen reader's action leaves no spot, so a press after answers as it would; fails_when=a press after Details opened by a key toggles it
+  test("leaves no spot when a key opened it", async () => {
+    const shown = await shownCard();
+    await send(part(shown, "own-ask-covers-more"), "click", { ...SPOT, detail: 0 });
+    expect(details(shown)).toBe("true");
+    await press(part(shown, "own-ask-request"));
+    expect(answered).toEqual(["request"]);
+  });
+
+  // protects=a press on the spot that lands outside the card, as it moves away under the pointer, toggles Details too; fails_when=only a press inside the card is held to the spot
+  test("toggles Details from outside the card too", async () => {
+    const shown = await shownCard();
+    const elsewhere = document.createElement("p");
+    document.body.append(elsewhere);
+    await press(part(shown, "own-ask-covers-more"));
+    await press(elsewhere);
+    expect([details(shown), answered]).toEqual(["false", []]);
+    elsewhere.remove();
+  });
+});

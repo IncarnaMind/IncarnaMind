@@ -283,19 +283,20 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
     }
     // The card never takes the focus: Shift+Tab from the input reaches its answers, on Deny (#3653),
     // while they are in reach: not while what the card would do is out of view (#3942). Where the
-    // two can't show together, it reaches the command, or the line that names what the card would
-    // do, and Tab goes on from it to them (#3988).
+    // two can't show together, or the command hasn't been read yet, it reaches the command, or the
+    // line that names what the card would do, and Tab goes on from it to them (#3988).
     if (event.key === "Tab" && event.shiftKey && question) {
       const card = nearestTo<HTMLElement>(
         event.currentTarget,
         `[data-testid="own-ask-card"][data-mind-id="${CSS.escape(mindId)}"]`,
       );
-      const first = card?.querySelector<HTMLElement>(
-        card.hasAttribute("data-short")
-          ? '.own-ask-shown[tabindex="0"], [data-testid="own-ask-facts"][tabindex="0"]'
-          : '[data-testid="own-ask-deny"]',
-      );
-      if (first && first.tabIndex === 0) {
+      const first = [
+        ...(card?.hasAttribute("data-short") ? [] : ['[data-testid="own-ask-deny"]']),
+        '.own-ask-shown[tabindex="0"], [data-testid="own-ask-facts"][tabindex="0"]',
+      ]
+        .map((selector) => card?.querySelector<HTMLElement>(selector))
+        .find((each) => each?.tabIndex === 0);
+      if (first) {
         event.preventDefault();
         focusInPlace(first);
         return;

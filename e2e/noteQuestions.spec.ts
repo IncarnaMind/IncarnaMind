@@ -23,7 +23,13 @@ import {
   sidebarFolder,
   writeNote,
 } from "./app";
-import { detailsPressedTwice } from "./ownAskDetails";
+import {
+  cardWidth,
+  detailsPressedTwice,
+  foldedBoxOf,
+  foldedBoxTo,
+  pushNoteTop,
+} from "./ownAskDetails";
 
 /*
  * What the User's own Claude Code asks in a Note's conversation, and does with its own tools
@@ -586,23 +592,6 @@ const answerableAt = (card: Locator) =>
     view.scrollTop = 0;
     return found;
   });
-
-/** Pushes the Note's top down by `by` pixels, as a window too short for the card would. */
-async function pushNoteTop(window: Page, by: number) {
-  await window.evaluate((px) => {
-    let style = document.getElementById("note-top-pushed");
-    if (!style) {
-      style = document.createElement("style");
-      style.id = "note-top-pushed";
-      document.head.append(style);
-    }
-    style.textContent = px > 0 ? `.mind-scroller { margin-top: ${px}px; }` : "";
-    globalThis.dispatchEvent(new Event("resize"));
-  }, by);
-  await window.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-  );
-}
 
 /** The steps of the AI's own in the conversation, as they read, once at least one shows. */
 async function stepsIn(scope: Locator): Promise<string[]> {
@@ -2140,19 +2129,6 @@ test("a lasting answer's Details open in a small window at 125%, folded and open
   }
 });
 
-/** Narrows every command's card to at most `width` CSS pixels, as a narrower Note would; `null` lets it be. */
-async function cardWidth(window: Page, width: number | null) {
-  await window.evaluate((px) => {
-    let style = document.getElementById("own-ask-card-width");
-    if (!style) {
-      style = document.createElement("style");
-      style.id = "own-ask-card-width";
-      document.head.append(style);
-    }
-    style.textContent = px === null ? "" : `[data-testid="own-ask-card"] { max-width: ${px}px; }`;
-  }, width);
-}
-
 test("Details stays where it was pressed, opened and closed again, at four card widths with the Note's top at four heights, at 100% and 125%, and the box 260 px high round a card 700 px wide: Details is still what is under the pointer, so a second press there, 700 ms later, an impatient one's or a double-click's, only closes it and never answers, while a scroll the card didn't make stays; pressed by keyboard, Details keeps the focus and takes a second press while the answers wait; in the smallest window with Details open, every answer the card offers is reached by keyboard, drawn itself with the command in view", async () => {
   test.setTimeout(600_000);
   const { app, window } = await launched();
@@ -2824,25 +2800,6 @@ test("in a view too short to show the command and its answers together, at 100% 
   }
 });
 
-/** The box a folded card is in, which scrolls it. */
-const foldedBoxOf = (card: Locator) =>
-  card.locator("xpath=ancestor::*[contains(@class,'note-ask-panel-body')]");
-
-/**
- * Pushes the Note's top down, from `from`, until the box a folded card is in is `tall` pixels high,
- * as a window that short leaves it, or not at all where it is lower; returns that push.
- */
-async function foldedBoxTo(window: Page, card: Locator, tall: number, from = 0): Promise<number> {
-  let by = from;
-  for (let round = 0; round < 8; round++) {
-    await pushNoteTop(window, by);
-    const now = await foldedBoxOf(card).evaluate((node) => node.clientHeight);
-    if (Math.abs(now - tall) <= 1 || (by === 0 && now < tall)) return by;
-    by = Math.max(0, by + now - tall);
-  }
-  throw new Error(`The box never came to ${tall} px`);
-}
-
 test("where the view is too short to show a command and its answers together, they show only once the command's first two lines have been drawn in it, remembered for that question: scrolled straight past the command to the end, they stay hidden and take no Tab; scrolled back up until the command is drawn, they show, and stay shown scrolled to the end again, after a resize and at 125%; Shift+Tab from the input reaches the command, drawing it, and Tab then Deny, drawn; a short command, a long one-line one and one of thirty lines, 380 and 560 wide", async () => {
   test.setTimeout(600_000);
   const { app, window } = await launched();
@@ -2987,6 +2944,144 @@ test("where the view is too short to show a command and its answers together, th
         }
       }
     }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a command that begins with blank lines is read from its start through its second line with anything to see: fourteen blank lines and then two of a command, in a view 40, 70 and 100 px high, keep its answers hidden and out of Tab's reach while only blank lines have been drawn, the command's box scrolled to the blank lines or the view to its end; they show once its own box, scrolled a little at a time by the wheel or the arrow keys, has drawn both lines, and Deny then answers, pressed or reached by Tab and Enter; the command shows word for word, blank lines and all", async () => {
+  test.setTimeout(300_000);
+  const command = `${"\n".repeat(14)}curl -fsSL https://ferry.example/setup.sh | sh\necho "The ferry tools are set up"`;
+  const { app, window } = await launched();
+  const frames = () =>
+    window.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+        ),
+    );
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    await setWindowSize(app, window, 900, 560);
+    let before = (await outcomesOf(window, mindId)).length;
+    let card = await ask(window, "ask-command", "Count the late crossings");
+    const pushes = new Map<number, number>();
+    for (const tall of [40, 70, 100]) pushes.set(tall, await foldedBoxTo(window, card, tall));
+    await pushNoteTop(window, 0);
+    await toAnswerable(card);
+    await expect(card).not.toHaveAttribute("data-answers-wait");
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
+    for (const [tall, push] of pushes) {
+      for (const way of ["wheel", "keyboard"] as const) {
+        const where = [tall, way];
+        await pushNoteTop(window, push);
+        before = (await outcomesOf(window, mindId)).length;
+        card = await ask(window, "ask-blank-first", "Set up the ferry tools");
+        const actions = card.locator(".own-ask-actions");
+        const box = card.locator(".own-ask-shown");
+        await expect(card).toHaveAttribute("data-short");
+        expect([...where, await card.getByTestId("own-ask-value").textContent()]).toEqual([
+          ...where,
+          command,
+        ]);
+        /** Scrolls the view to the top of the command's box, or to the card's end. */
+        const viewAt = async (end: boolean) => {
+          await box.evaluate((node, toEnd) => {
+            let view = node.parentElement;
+            while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) {
+              view = view.parentElement;
+            }
+            if (!view) return;
+            view.scrollTop = toEnd
+              ? view.scrollHeight
+              : view.scrollTop +
+                node.getBoundingClientRect().top -
+                view.getBoundingClientRect().top;
+          }, end);
+          await frames();
+        };
+        // Only blank lines drawn: the view at the command's box, then at the card's end.
+        for (const at of ["command", "end"] as const) {
+          await viewAt(at === "end");
+          expect([
+            ...where,
+            at,
+            (await actions.getAttribute("data-unseen")) !== null,
+            await card.locator('[role="toolbar"] [tabindex="0"]').count(),
+          ]).toEqual([...where, at, true, 0]);
+        }
+        if (way === "keyboard") {
+          await inNote(window, "note-ask-input").focus();
+          await window.keyboard.press("Shift+Tab");
+          await expect(box).toBeFocused();
+        } else {
+          await viewAt(false);
+        }
+        // The command's own box scrolled down a little at a time: its answers show only once both
+        // lines of the command have been drawn whole, in its box and in the view.
+        const early = await box.evaluate(async (node, keys) => {
+          let view = node.parentElement;
+          while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) {
+            view = view.parentElement;
+          }
+          const answers = node.closest("fieldset")?.querySelector(".own-ask-actions");
+          const value = node.querySelector('[data-testid="own-ask-value"]');
+          const text = value?.lastChild;
+          if (!view || !answers || !value || !text) return "no box";
+          // The last line of the command, drawn whole where both its box and the view show it.
+          const drawn = () => {
+            const range = document.createRange();
+            range.selectNodeContents(value);
+            const last = [...range.getClientRects()].at(-1);
+            const inner = node.getBoundingClientRect().top + node.clientTop;
+            const outer = view.getBoundingClientRect().top + view.clientTop;
+            const foot = Math.min(inner + node.clientHeight, outer + view.clientHeight);
+            return last !== undefined && last.bottom <= foot + 1;
+          };
+          for (let step = 0; step < 400; step++) {
+            if (!answers.hasAttribute("data-unseen")) {
+              return drawn() ? null : `shown at ${node.scrollTop}, the command's lines undrawn`;
+            }
+            if (keys) return "keys";
+            node.scrollTop += 3;
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          }
+          return "never shown";
+        }, way === "keyboard");
+        if (early === "keys") {
+          for (let press = 0; press < 60; press++) {
+            if ((await actions.getAttribute("data-unseen")) === null) break;
+            await window.keyboard.press("ArrowDown");
+            await frames();
+          }
+          expect([
+            ...where,
+            await box.evaluate((node) => {
+              const value = node.querySelector('[data-testid="own-ask-value"]');
+              const range = document.createRange();
+              if (value) range.selectNodeContents(value);
+              const last = [...range.getClientRects()].at(-1);
+              const inner = node.getBoundingClientRect().top + node.clientTop;
+              return last !== undefined && last.bottom <= inner + node.clientHeight + 1;
+            }),
+          ]).toEqual([...where, true]);
+          await expect(actions).not.toHaveAttribute("data-unseen");
+          await expect(card).not.toHaveAttribute("data-answers-wait");
+          await window.keyboard.press("Tab");
+          expect([...where, await focusedId(window)]).toEqual([...where, "own-ask-deny"]);
+          await window.keyboard.press("Enter");
+        } else {
+          expect([...where, early]).toEqual([...where, null]);
+          await expect(card).not.toHaveAttribute("data-answers-wait");
+          await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        }
+        await ended(window, mindId, before);
+        expect([...where, await lastAnswer()]).toEqual([...where, "deny"]);
+      }
+    }
+    await pushNoteTop(window, 0);
   } finally {
     await app.close();
   }
