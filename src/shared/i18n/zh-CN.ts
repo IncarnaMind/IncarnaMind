@@ -8435,6 +8435,9 @@ export const zhCN = {
   "agents.check.sheetsMore":
     "工作簿内容还有后续部分：请先用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完剩余部分后再做判断。",
   "agents.check.sheetsDone": "工作簿的所有部分都已给出，请判断各句并调用 report_check。",
+  "agents.check.counted":
+    "这次核对已完成：counts 是笔记页面现在统计的结果。请把这些数字告诉用户，不要自己另行计数。",
+  "agents.check.reportedStand": "这次核对中已经提交的结果依然有效：这里是还需判断的句子。",
   "agents.check.reportNothingLeft":
     "这篇笔记没有要核对的句子了：需要结果的句子都已经有了结果。请回答用户。",
   "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",

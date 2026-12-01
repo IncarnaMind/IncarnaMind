@@ -28,6 +28,7 @@ interface Page extends Given {
   how?: string;
   more?: string;
   documentId?: string;
+  counts?: Record<string, number>;
 }
 
 const tokensOf = (given: unknown) => resultSize(given as object).tokens;
@@ -176,6 +177,65 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
       const shown = (again.given.sentences ?? []).map(({ n, text }) => ({ n, text }));
       expect(shown.length).toBeGreaterThan(0);
       expect(shown).toEqual(held.slice(0, shown.length));
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=a check_mind_yourself call after a report of the same check says the results already reported stand, in a check of what is left and in one of every sentence again, and the first call says nothing of them; fails_when=the mid-check call gives no such line, or the first call claims results it has none of
+  it("says the results already reported stand when check_mind_yourself is called mid-check", async () => {
+    const { core, agent, mindId } = await library(PIERS);
+    const stand = "The results you already reported in this check stand";
+    try {
+      const first = await page(agent, "check_mind_yourself", { mindId });
+      expect(first.given.more).not.toContain(stand);
+      await report(agent, mindId, first.given);
+      const later = await page(agent, "check_mind_yourself", { mindId });
+      expect(later.given.more).toContain(stand);
+      for (let next = later.given; (next.sentences ?? []).length > 0; ) {
+        next = (await report(agent, mindId, next)).given;
+      }
+      const again = await page(agent, "check_mind_yourself", { mindId, again: true });
+      expect(again.given.more).not.toContain(stand);
+      await report(agent, mindId, again.given);
+      const againLater = await page(agent, "check_mind_yourself", { mindId, again: true });
+      expect(againLater.given.more).toContain(stand);
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=the report that ends a check asked for in chat gives the Note's results as its page counts them, all its pages together, and says to tell the User those numbers; fails_when=the last result has no counts, counts only its own page, or a report mid-check carries counts
+  it("gives the whole check's counts in the result of the report that ends it", async () => {
+    const { core, agent, mindId } = await library(PIERS);
+    try {
+      const first = await page(agent, "check_mind_yourself", { mindId });
+      const firstCount = (first.given.sentences ?? []).length;
+      let next = (await report(agent, mindId, first.given)).given;
+      expect(next.counts).toBeUndefined();
+      let pages = 1;
+      while ((next.sentences ?? []).length > 0) {
+        next = (
+          await page(agent, "report_check", {
+            mindId,
+            task: next.task,
+            results: (next.sentences ?? []).map(({ n }) => ({ n, verdict: "own view" })),
+          })
+        ).given;
+        pages += 1;
+        if ((next.sentences ?? []).length > 0) expect(next.counts).toBeUndefined();
+      }
+      expect(pages).toBeGreaterThanOrEqual(2);
+      expect(next.counts).toEqual({
+        supported: 0,
+        needLook: firstCount,
+        notChecked: 0,
+        canBeCited: 0,
+        ownViews: PIERS.length - firstCount,
+      });
+      expect(next.next).toContain("Tell the User these numbers, not a count of your own.");
     } finally {
       await agent.close();
       await core.close();

@@ -610,10 +610,8 @@ export interface AgentCheckedClaim {
   cite: string | null;
 }
 
-/** A Note's results, counted as its page counts them. */
-export interface AgentCheckedNote {
-  /** The models that judged, as the Note's check record names them. */
-  models: string[];
+/** How many of a Note's sentences its page counts in each result. */
+export interface AgentCheckCounts {
   /** How many sentences the Note's page counts as supported. */
   supported: number;
   /** How many need a look: unsupported, contradicted, or a quote not found. */
@@ -624,6 +622,12 @@ export interface AgentCheckedNote {
   canBeCited: number;
   /** How many sentences the check found to be the writer's own view (#3322): none needs a look. */
   ownViews: number;
+}
+
+/** A Note's results, counted as its page counts them. */
+export interface AgentCheckedNote extends AgentCheckCounts {
+  /** The models that judged, as the Note's check record names them. */
+  models: string[];
   /** The first `MAX_CHECKED_CLAIMS` of the sentences that need a look, then those not checked, then those that can be cited, each in the Note's order. */
   claims: AgentCheckedClaim[];
   /** When not every claim fits (#3941): how many more are in the Note. */
@@ -758,6 +762,8 @@ export interface AgentReported {
   notRead?: string;
   /** With the next sentences of a check asked for in chat, how many remain after them (#3948). */
   more?: string;
+  /** When a check that answers the User ends, its Note's results as the page counts them. */
+  counts?: AgentCheckCounts;
 }
 
 /** Sentences drawn from a shared check, with the workbook sheets this connection is still to be given (#3974). */
@@ -1471,6 +1477,16 @@ const joinLeft = (...parts: (string | undefined)[]): string | undefined => {
   const kept = parts.filter((part): part is string => Boolean(part));
   return kept.length > 0 ? kept.join("\n") : undefined;
 };
+
+type AgentCheckRecord = Awaited<ReturnType<AgentAccessDeps["checkRecord"]>>;
+
+/** A mark the User's wider or whole-Library check left says what Documents beyond the agent's Folders hold. */
+const beyondReach = (item: AgentCheckRecord["sentences"][number]) =>
+  item.scope.widened || item.scope.chosen != null || item.userLibrary === true;
+
+/** Told as not checked, whatever the wider check found: what a Document it can't read holds stays there. */
+const toldRow = (item: AgentCheckRecord["sentences"][number]): CheckRow | null =>
+  beyondReach(item) ? "toCheck" : item.row;
 
 /** A Citation the AI has something to do about: not found, unknown, unchecked, changed, or not attached. */
 const needsLook = (citation: AgentCheckedCitation) =>
@@ -3635,7 +3651,8 @@ export function createAgentAccess(
    * The next page of a check of `mind` its own AI was asked for in chat (#3342), as
    * `check_mind_yourself` gives it, or as `report_check` hands it on `around` what the report
    * says (#3948). A sentence that fits only on a page of its own without the rules waits for one:
-   * the rules go alone before it, or the report says to call for it.
+   * the rules go alone before it, or the report says to call for it. With `reportedBefore`, an
+   * earlier report of this check landed, and the page says its results stand.
    */
   const directPage = <R extends object>(
     pairing: AdmittedPairing,
@@ -3645,6 +3662,7 @@ export function createAgentAccess(
     notRead: string | null,
     runKey: string,
     mayLeaveOut: boolean,
+    reportedBefore: boolean,
     around: (page: AgentCheckTask) => R,
   ): DirectPage<R> => {
     const found = deps.checkTask(
@@ -3761,6 +3779,7 @@ export function createAgentAccess(
         let more = moreTexts.get(moreKey);
         if (!moreTexts.has(moreKey)) {
           more = joinLeft(
+            reportedBefore ? t("agents.check.reportedStand") : undefined,
             tooLongText(longCount),
             rest > 0
               ? t(
@@ -5461,13 +5480,8 @@ export function createAgentAccess(
     return { text: t("agents.ask.request.organize", { scope }), target: nextTarget };
   }
 
-  /**
-   * The results a Note holds, as its page counts them, and what a Document says of each sentence
-   * that needs a look: what this agent reaches only. The Documents read are in `read`.
-   */
-  const checkedNote = async (
-    mindId: string,
-  ): Promise<{ note: AgentCheckedNote; listed: number; read: string[] }> => {
+  /** A Note's check record as this agent reaches it, and what it reaches. */
+  const reachedRecord = async (mindId: string) => {
     // What the agent reaches may have changed while a Check ran, and again while its record is
     // read: a result resting on a Document the agent doesn't reach doesn't stand for it, so the
     // record is read again with what it reaches once it is read, and nothing told goes beyond.
@@ -5494,25 +5508,41 @@ export function createAgentAccess(
       libVersion = nowLib;
       record = await deps.checkRecord(mindId, inScope, libVersion);
     }
-    const read = new Set<string>();
-    // A mark the User's wider or whole-Library check left says what Documents beyond the agent's Folders hold.
-    const beyond = (item: (typeof record.sentences)[number]) =>
-      item.scope.widened || item.scope.chosen != null || item.userLibrary === true;
-    // Told as not checked, whatever the wider check found: what a Document it can't read holds stays there.
-    const rowOf = (item: (typeof record.sentences)[number]) =>
-      beyond(item) ? "toCheck" : item.row;
+    return { record, granted, inScope, libVersion };
+  };
+
+  /** How many of a Note's sentences its page counts in each result, as this agent may be told. */
+  const countedNote = (record: AgentCheckRecord): AgentCheckCounts => {
     const counted = (row: CheckRow) =>
-      record.sentences.filter((item) => rowOf(item) === row).length;
+      record.sentences.filter((item) => toldRow(item) === row).length;
+    return {
+      supported: counted("supported"),
+      needLook: counted("look"),
+      notChecked: counted("toCheck") + counted("cantCheck") + (record.notChecked ?? 0),
+      canBeCited: counted("notYetCited"),
+      ownViews: counted("ownViews"),
+    };
+  };
+
+  /**
+   * The results a Note holds, as its page counts them, and what a Document says of each sentence
+   * that needs a look: what this agent reaches only. The Documents read are in `read`.
+   */
+  const checkedNote = async (
+    mindId: string,
+  ): Promise<{ note: AgentCheckedNote; listed: number; read: string[] }> => {
+    const { record, granted, inScope, libVersion } = await reachedRecord(mindId);
+    const read = new Set<string>();
     const listed = CLAIM_GROUPS.flatMap(([rows, group]) =>
       record.sentences
-        .filter((item) => rows.some((row) => row === rowOf(item)))
+        .filter((item) => rows.some((row) => row === toldRow(item)))
         .map((item) => ({ ...item, group })),
     );
     const claims = listed.slice(0, MAX_CHECKED_CLAIMS).map((item): AgentCheckedClaim => {
       const unsaid = { says: null, document: null, location: null, quote: null, cite: null };
       const sentence = clip(item.text, READY_QUOTE_CHARS);
       const { group } = item;
-      if (beyond(item)) {
+      if (beyondReach(item)) {
         return { sentence, group, result: "not-checked", reason: "beyond-reach", ...unsaid };
       }
       // What the page calls Supported, not yet cited reads Supported here, not as the Not checked, found elsewhere it is stored as.
@@ -5573,15 +5603,7 @@ export function createAgentAccess(
       };
     });
     return {
-      note: {
-        models: record.models,
-        supported: counted("supported"),
-        needLook: counted("look"),
-        notChecked: counted("toCheck") + counted("cantCheck") + (record.notChecked ?? 0),
-        canBeCited: counted("notYetCited"),
-        ownViews: counted("ownViews"),
-        claims,
-      },
+      note: { models: record.models, ...countedNote(record), claims },
       listed: listed.length,
       read: [...read],
     };
@@ -8594,14 +8616,16 @@ export function createAgentAccess(
           }
           const every = input?.again === true;
           if (!every) recheckDone.delete(mind.id);
+          const runKey = checkRunOf(pairing.id, mind.id);
           const next = directPage(
             pairing,
             mind,
             every,
             scopeMindId,
             checkNotRead,
-            checkRunOf(pairing.id, mind.id),
+            runKey,
             afterAlone,
+            checkRuns.get(mind.id)?.going === true,
             (page) => page,
           );
           if (next.kind === "page" || next.kind === "alone") {
@@ -9019,7 +9043,7 @@ export function createAgentAccess(
             lastDirectTaskByMind.delete(mind.id);
           }
           const title = mindName(mind);
-          const reportOf = (said: readonly string[]): AgentReported => {
+          const reportOf = (said: readonly string[], counts?: AgentCheckCounts): AgentReported => {
             const fullNext = said.length > 0 ? said.join("\n") : null;
             const fullReport: AgentReported = {
               mindId: mind.id,
@@ -9029,6 +9053,7 @@ export function createAgentAccess(
               unreported,
               ...(changed.length > 0 && { changed }),
               next: fullNext,
+              ...(counts && { counts }),
             };
             if (resultFits(fullReport)) return fullReport;
             const buildReported = (
@@ -9062,6 +9087,7 @@ export function createAgentAccess(
                 unreported: unreported.slice(0, rCount),
                 ...(cCount > 0 && { changed: changed.slice(0, cCount) }),
                 next: nextText,
+                ...(counts && { counts }),
               };
             };
             const nextMax = fullNext?.length ?? 0;
@@ -9152,6 +9178,7 @@ export function createAgentAccess(
                 checkNotRead,
                 reportRunKey,
                 true,
+                false,
                 ({ mindId: _mindId, title: _title, ...given }) => ({ ...baseReport, ...given }),
               );
             } catch (error) {
@@ -9166,7 +9193,8 @@ export function createAgentAccess(
           }
           // What was left may all have been too long to give.
           const ended = !morePending || page?.kind === "none";
-          if (!again && changed.length === 0 && explainIn === null && ended) {
+          const checkEnds = !again && changed.length === 0 && explainIn === null && ended;
+          if (checkEnds) {
             const unkept = share
               ? 0
               : (deps.finalizeUnkept?.(mind.id, undefined, reportRunKey) ?? 0);
@@ -9175,6 +9203,12 @@ export function createAgentAccess(
           } else if (!share) {
             checkRuns.set(mind.id, { scope: reportRunKey, going: true });
           }
+          // The AI tells the User the check's results, and its own count of what it reported has
+          // been wrong: it is given the page's. A check run answers no one.
+          const counts =
+            checkEnds && grant?.kind !== "check"
+              ? countedNote((await reachedRecord(mind.id)).record)
+              : undefined;
           notStopped(hears);
           const drawProblem =
             drawError ?? (more !== null && !more.ok ? notJudged(more.reason, mind).message : null);
@@ -9188,8 +9222,9 @@ export function createAgentAccess(
           const marksTooLong =
             page?.kind === "waits" || page?.kind === "none" ? page.tooLongNotice : undefined;
           const after = marksTooLong !== undefined ? [...lines, marksTooLong] : lines;
-          const result =
-            next && share
+          const result = counts
+            ? reportOf([...after, t("agents.check.counted")], counts)
+            : next && share
               ? packDrawn(mind.id, pairing.id, next, share.left, withDraw)
               : shown
                 ? shown.result

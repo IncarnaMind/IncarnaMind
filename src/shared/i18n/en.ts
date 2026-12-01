@@ -9023,6 +9023,10 @@ export const en = {
     "Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read every remaining part before judging.",
   "agents.check.sheetsDone":
     "All workbook sheet parts have been given; judge the sentences and call report_check.",
+  "agents.check.counted":
+    "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+  "agents.check.reportedStand":
+    "The results you already reported in this check stand: these are the sentences still to judge.",
   "agents.check.reportNothingLeft":
     "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
   "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
