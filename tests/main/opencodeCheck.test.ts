@@ -267,14 +267,18 @@ const filesHolding = async (secret: string): Promise<string[]> => {
   }
   return found;
 };
-const authSteps = async () => {
-  const file = join(bin, "auth-steps.jsonl");
+const notedLines = async (name: string) => {
+  const file = join(bin, name);
   if (!existsSync(file)) return [];
   return (await readFile(file, "utf8"))
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 };
+const authSteps = () => notedLines("auth-steps.jsonl");
+/** Each start of OpenCode that would fetch its model catalog, by its command. */
+const catalogFetches = async () =>
+  (await notedLines("catalog-fetches.jsonl")).map((each) => each.command);
 
 const makeOwnAi = () =>
   createOwnAi({
@@ -471,7 +475,7 @@ const SIGN_INS: SignInCase[] = [
 ];
 
 describe("OpenCode sealed background Check runner (#3967)", () => {
-  // protects=a check runs on the User's own key, handed over in memory from the User's store to the run's own, with the User's store, log folder and legacy auth.json untouched and no copy of the key left anywhere after (#3967); fails_when=the check reads auth.json, writes the User's store, names a provider on export, passes the key by an argument, a variable, a log or a file, or leaves it behind
+  // protects=a check runs on the User's own key, handed over in memory from the User's store to the run's own, with the User's store, log folder and legacy auth.json untouched and no copy of the key left anywhere after, and no start of OpenCode but the check's own asking for its model catalog (#3967); fails_when=the check reads auth.json, writes the User's store, names a provider on export, passes the key by an argument, a variable, a log or a file, or leaves it behind, or the preflight or the hand-over fetches the model catalog, which the export would cache in the User's store
   it("isolates XDG_DATA_HOME/OPENCODE_DB in 0o700 scratch, hands the User's key over in memory, leaves the User's store untouched, emits model, and cleans up", async () => {
     await seedUserStore([keyFor("deepseek")]);
     // A legacy sign-in OpenCode 2 would migrate once into a new database: never read for a check.
@@ -486,6 +490,7 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     const own = makeOwnAi();
     expect(await own.status("opencode")).toEqual({ kind: "ready" });
     starts = [];
+    await rm(join(bin, "catalog-fetches.jsonl"), { force: true });
 
     let startedCount = 0;
     const seenModels: string[] = [];
@@ -514,6 +519,12 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
       ["auth", "import", "--standalone"],
       ["acp", "--log-level", "none"],
     ]);
+    // Only the check's own start may fetch OpenCode's model catalog: a model newer than the one
+    // OpenCode was built with is known only from a fetched one.
+    expect(await catalogFetches()).toEqual(["acp"]);
+    for (const each of starts.filter((start) => start.args[0] !== "acp")) {
+      expect(each.env.OPENCODE_DISABLE_MODELS_FETCH).toBe("1");
+    }
 
     // Default model used (zero session/set_config_option override).
     expect(await sentRequests("session/set_config_option")).toEqual([]);
@@ -946,6 +957,7 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
       // A User with no store of OpenCode's gets none made by the check.
       expect(await userStoreNow()).toEqual(before);
       expect(starts.some((step) => step.args[1] === "export")).toBe(each.store !== null);
+      expect((await catalogFetches()).filter((command) => command !== "acp")).toEqual([]);
       expect(await readdir(scratchRoot)).toEqual([]);
       expect(await filesHolding(MARKER_KEY)).toEqual([]);
       expect(lines.join("\n")).not.toContain(MARKER_KEY);

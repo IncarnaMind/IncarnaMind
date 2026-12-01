@@ -4,8 +4,9 @@
 // without `--standalone`). Keeps sessions in
 // sessions.json beside INCARNAMIND_TEST_OWN_AI_MODE_FILE, logs every request in requests.jsonl,
 // every permission answer in answers.jsonl, spawn env in env.json, and debug invocations in
-// debug-args.json. Each session begun or resumed notes the folders it runs in, its program's and
-// its session's, as lines of "cwds" there (#3959).
+// debug-args.json, and each start that would fetch OpenCode's model catalog in
+// catalog-fetches.jsonl. Each session begun or resumed notes the folders it runs in, its program's
+// and its session's, as lines of "cwds" there (#3959).
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -38,6 +39,17 @@ const appendBeside = (name, value) => {
   const path = beside(name);
   if (path) appendFileSync(path, `${JSON.stringify(value)}\n`);
 };
+
+// OpenCode 2.4.2's server, which `acp` and every `--standalone` command start, refreshes its model
+// catalog from the network unless OPENCODE_DISABLE_MODELS_FETCH is set (#3967).
+const catalogOff = ["1", "true"].includes(
+  (process.env.OPENCODE_DISABLE_MODELS_FETCH ?? "").toLowerCase(),
+);
+if ((args[0] === "acp" || args.includes("--standalone")) && !catalogOff) {
+  appendBeside("catalog-fetches.jsonl", {
+    command: args[0] === "acp" ? "acp" : args.slice(0, 2).join(" "),
+  });
+}
 
 const mode = modeNow();
 

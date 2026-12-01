@@ -636,6 +636,18 @@ export const OPENCODE_CHECK_SEAL_ENV: Readonly<Record<string, string>> = {
 };
 
 /**
+ * What a sealed check's short starts of OpenCode, the preflight's and the sign-in hand-over's, set:
+ * the seal, and no refresh of OpenCode's model catalog from the network, which none of them needs
+ * and which the export, racing its own end, would cache in the User's database (#3967). The check's
+ * own `acp` keeps it: a model newer than the catalog OpenCode was built with is known only from a
+ * fetched one.
+ */
+export const OPENCODE_CHECK_SHORT_ENV: Readonly<Record<string, string>> = {
+  ...OPENCODE_CHECK_SEAL_ENV,
+  OPENCODE_DISABLE_MODELS_FETCH: "1",
+};
+
+/**
  * Free offline preflight before spawning a sealed OpenCode background Check (#3967):
  * 1. `opencode mcp list --standalone` with the sealed config (no IncarnaMind server attached) must
  *    report zero configured MCP servers, catching user `opencode.json` `policies` overriding `mcp.use`.
@@ -652,7 +664,7 @@ export async function preflightOpenCodeCheck(
 ): Promise<boolean> {
   const env: Record<string, string> = {
     ...extraEnv,
-    ...OPENCODE_CHECK_SEAL_ENV,
+    ...OPENCODE_CHECK_SHORT_ENV,
     OPENCODE_CONFIG_CONTENT: preflightConfigContent,
   };
   const mcp = await short(path, ["mcp", "list", "--standalone"], {

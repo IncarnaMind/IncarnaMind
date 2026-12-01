@@ -21,6 +21,7 @@ import {
   mergeOpenCodeCheckConfig,
   OPENCODE_CHECK_SEAL_ENV,
   OPENCODE_CHECK_SERVER,
+  OPENCODE_CHECK_SHORT_ENV,
   openCodeMcpServerFor,
   preflightOpenCodeCheck,
 } from "./opencode";
@@ -391,7 +392,7 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
     const handOver = await handOverOpenCodeSignIn({
       path: run.path,
       userStore,
-      sealed: { ...OPENCODE_CHECK_SEAL_ENV, OPENCODE_CONFIG_CONTENT: precheck.content },
+      sealed: { ...OPENCODE_CHECK_SHORT_ENV, OPENCODE_CONFIG_CONTENT: precheck.content },
       scratch: scratchEnv,
       cwd: workDir,
       signal: run.signal,
