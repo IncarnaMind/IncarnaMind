@@ -17,6 +17,7 @@ import {
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
   fitWhile,
+  partBoundFor,
   RESULT_BYTES,
   RESULT_TOKENS,
   resultBoundFor,
@@ -333,6 +334,30 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(resultFits({ text: "a".repeat(380) }, narrow)).toBe(true);
     expect(resultFits({ text: "a".repeat(420) }, narrow)).toBe(false);
     expect(fitWhile(500, (n) => ({ text: "a".repeat(n) }), narrow).count).toBe(389);
+  });
+
+  // protects=a part of many Documents' text takes a larger bound only from a host's own limit: Claude Code's stays under its 50,000 characters and, counting tokens at their most, its 25,000 tokens; OpenCode's under the 51,200 bytes it keeps; Codex, which gives its model less than it is sent, and any host not known keep the default (#3970); fails_when=a part's bound passes a host's limit, or a host not listed gets more than the default
+  it("bounds a part by each host's own limit, and an unknown host by the default", () => {
+    const claude = partBoundFor("claude-code");
+    expect(claude.bytes).toBeLessThan(50_000);
+    expect(claude.tokens).toBeLessThan(25_000);
+    expect(claude.ceiling).toBe(true);
+    expect(partBoundFor("opencode").bytes).toBeLessThan(51_200);
+    for (const client of ["codex", "another-host", null, undefined]) {
+      expect(partBoundFor(client)).toEqual(DEFAULT_RESULT_BOUND);
+    }
+    // At their most, a token for every two ASCII characters and two for any other.
+    const frame = JSON.stringify({ text: "" }).length;
+    expect(resultSize({ text: "a".repeat(1_000) }, claude).tokens).toBe(
+      Math.ceil((1_000 + frame) / 2),
+    );
+    expect(resultFits({ text: "a".repeat(claude.bytes - frame) }, claude)).toBe(true);
+    expect(resultFits({ text: "a".repeat(claude.bytes - frame + 1) }, claude)).toBe(false);
+    for (const character of ["仓", "क", "é", "🚢"]) {
+      const most = Math.floor((claude.tokens - Math.ceil(frame / 2)) / 2);
+      expect(resultFits({ text: character.repeat(most) }, claude)).toBe(true);
+      expect(resultFits({ text: character.repeat(most + 1) }, claude)).toBe(false);
+    }
   });
 
   // protects=any oversized Tool result logs only tool name and sizes via agents.resultOverBound and is bounded before MCP sends it, preserving committed write identity/status; fails_when=oversized callback isn't called, leaks payload text, or MCP sends an oversized result raw

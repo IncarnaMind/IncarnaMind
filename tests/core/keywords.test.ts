@@ -179,4 +179,30 @@ describe("A Document's name in the keyword index", { timeout: 30_000 }, () => {
     expect(await core.searchPassages("harbourmaster", { mode: "keyword" })).toEqual([]);
     core.close();
   });
+
+  // protects=a name is rewritten in place by its Document's own row of the name index, so a rename leaves no old name behind (#3989); fails_when=a renamed Document is still found by an old name, or holds two rows of the name index
+  test("a Document renamed twice is found by its newest name only, from one row (#3989)", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    const sources = await createSourceFolder();
+    const [document] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Lighthouse ledger.txt", LONG_ENGLISH),
+    ]);
+    if (!document) throw new Error("Nothing was added.");
+
+    await core.renameDocument(document.id, "Tide almanac");
+    await core.renameDocument(document.id, "Pier inventory");
+
+    for (const word of ["lighthouse", "tide"]) {
+      expect(await core.searchPassages(word, { mode: "keyword" })).toEqual([]);
+    }
+    const found = await core.searchPassages("pier", { mode: "keyword" });
+    expect(new Set(found.map((passage) => passage.documentId))).toEqual(new Set([document.id]));
+    expect(
+      queryDatabase(dataDir, "SELECT rowid FROM document_names_fts WHERE document_id = ?", [
+        document.id,
+      ]),
+    ).toHaveLength(1);
+    core.close();
+  });
 });

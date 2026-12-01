@@ -111,6 +111,13 @@ const shown = (window: Page) =>
         document.querySelectorAll(
           '[data-testid="proposals-bar"], [data-testid="note-ask-accept-all"]',
         ).length,
+      waiting:
+        (pane?.querySelectorAll(
+          "ins:not(:has(.proposal-applying)), del:not(:has(.proposal-applying)), .proposal-node:not(.proposal-applying)",
+        ).length ?? 0) +
+        document.querySelectorAll(
+          '[data-testid="proposals-bar"], [data-testid="note-ask-accept-all"]',
+        ).length,
     };
   });
 
@@ -165,6 +172,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect
         .poll(async () => (await shown(window)).state, { timeout: 30_000 })
         .toBe("landed");
+      // The pill turns landed while applyEnded is still clearing the three proposal-applying
+      // blocks; nothing ever shows as waiting for review, and the applying marks clear right after.
+      expect((await shown(window)).waiting).toBe(0);
+      await expect.poll(async () => (await shown(window)).review, { timeout: 30_000 }).toBe(0);
       const after = await shown(window);
       expect(after.text).toContain(copy.first);
       expect(after.text).toContain(copy.second);
