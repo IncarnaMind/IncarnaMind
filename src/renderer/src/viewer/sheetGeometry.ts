@@ -94,8 +94,9 @@ export class Axis {
 
 /**
  * Where to scroll one way so a cell from `start` to `end` shows in a view `size` long whose first
- * `held` pixels are covered by headers and frozen panes, moving as little as it can: its start
- * when it is wider than the room.
+ * `held` pixels are covered by headers and frozen panes, moving as little as it can: a cell with an
+ * edge out of view is brought in whole when it fits and up to its far edge when it doesn't; one
+ * longer than the room with any of it in view stays as it is.
  */
 export function scrollToShow(
   scroll: number,
@@ -104,9 +105,12 @@ export function scrollToShow(
   held: number,
   size: number,
 ): number {
-  if (start < scroll + held) return start - held;
-  if (end > scroll + size) return Math.min(start - held, end - size);
-  return scroll;
+  const before = start < scroll + held;
+  const after = end > scroll + size;
+  if (before === after) return scroll;
+  const fits = end - start <= size - held;
+  if (!fits && start < scroll + size && end > scroll + held) return scroll;
+  return before === fits ? start - held : end - size;
 }
 
 /** Excel's line height for a font size: 11pt text sits in a 15pt (20px) row. */

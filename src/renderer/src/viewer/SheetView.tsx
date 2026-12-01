@@ -912,6 +912,7 @@ function Grid({
   // The range stays drawn after the mouse comes up; its menu opens when the drag was one, or with Shift.
   const [dragging, setDragging] = useState(false);
   const dragMoved = useRef(false);
+  const pickedWithKeys = useRef(false);
   useEffect(() => {
     if (!dragging) return;
     const onUp = () => {
@@ -930,6 +931,7 @@ function Grid({
     // Cells are selected, not the words in them.
     event.preventDefault();
     keys.current?.focus();
+    pickedWithKeys.current = false;
     const anchor = event.shiftKey && pick ? pick.anchor : cell;
     setPick({ anchor, focus: cell });
     setMenuAnchor(null);
@@ -941,6 +943,7 @@ function Grid({
     const cell = cellAt(window.document.elementFromPoint(event.clientX, event.clientY));
     if (!cell) return;
     dragMoved.current = true;
+    pickedWithKeys.current = false;
     setPick((before) =>
       before && (before.focus.row !== cell.row || before.focus.column !== cell.column)
         ? { ...before, focus: cell }
@@ -963,6 +966,7 @@ function Grid({
         row: Math.min(Math.max(1, base.row + step[0]), model.usedRows),
         column: Math.min(Math.max(0, base.column + step[1]), Math.max(0, model.usedColumns - 1)),
       };
+      pickedWithKeys.current = true;
       setPick((before) => ({
         anchor: event.shiftKey ? (before?.anchor ?? base) : next,
         focus: next,
@@ -981,30 +985,37 @@ function Grid({
       else setPick(null);
     }
   };
-  // A cell moved to with the arrows is brought into view, drawn yet or not, clear of the headers
-  // and frozen panes.
+  // A cell picked is brought into view, drawn yet or not, as little as it takes, a merged cell by
+  // its whole extent. One moved to with the arrows comes out from under the headers and frozen
+  // panes too; one picked with the pointer, which is on it already, doesn't.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only as the cell moves, not the view
   useLayoutEffect(() => {
     const focus = pick?.focus;
     const element = scroller.current;
     if (!focus || !element) return;
-    if (focus.column >= model.frozen.columns) {
-      const start = ROW_HEADER_WIDTH + columns.start(focus.column);
+    const merge = model.merges.get(cellIndex(focus.row, focus.column));
+    const byKeys = pickedWithKeys.current;
+    const left = merge?.left ?? focus.column;
+    const right = Math.min(merge?.right ?? focus.column, columns.last);
+    if (left >= model.frozen.columns) {
+      const held = columns.start(model.frozen.columns);
       element.scrollLeft = scrollToShow(
         element.scrollLeft,
-        start,
-        start + columns.size(focus.column),
-        ROW_HEADER_WIDTH + columns.start(model.frozen.columns),
+        ROW_HEADER_WIDTH + columns.start(left),
+        ROW_HEADER_WIDTH + columns.start(right + 1),
+        byKeys ? ROW_HEADER_WIDTH + held : 0,
         element.clientWidth,
       );
     }
-    if (focus.row > model.frozen.rows) {
-      const start = HEADER_HEIGHT + rows.start(focus.row);
+    const top = merge?.top ?? focus.row;
+    const bottom = Math.min(merge?.bottom ?? focus.row, rows.last);
+    if (top > model.frozen.rows) {
+      const held = rows.start(model.frozen.rows + 1);
       element.scrollTop = scrollToShow(
         element.scrollTop,
-        start,
-        start + rows.size(focus.row),
-        HEADER_HEIGHT + rows.start(model.frozen.rows + 1),
+        HEADER_HEIGHT + rows.start(top),
+        HEADER_HEIGHT + rows.start(bottom + 1),
+        byKeys ? HEADER_HEIGHT + held : 0,
         element.clientHeight,
       );
     }
@@ -1209,6 +1220,20 @@ function Grid({
       while (index + spanColumns < to && (shownColumns[index + spanColumns] as number) <= right) {
         spanColumns++;
       }
+      // A kept column whose text runs on past the gap is out of view: its text is drawn after the
+      // gap only, so the cell is drawn once.
+      if (index < gapAt && carried?.column === leftmost) {
+        tds.push(
+          <td
+            key={column}
+            aria-hidden
+            className="viewer-grid-spacer"
+            colSpan={spanColumns > 1 ? spanColumns : undefined}
+          />,
+        );
+        index += spanColumns - 1;
+        continue;
+      }
       let spanRows = 1;
       let boxHeight = height;
       let bottom = row;
@@ -1401,8 +1426,8 @@ function Grid({
         >
           <colgroup>
             <col style={{ width: ROW_HEADER_WIDTH }} />
-            {shownColumns.map((column, index) => [
-              index === gapAt && <col key="gap" style={{ width: gapWidth }} />,
+            {shownColumns.flatMap((column, index) => [
+              ...(index === gapAt ? [<col key="gap" style={{ width: gapWidth }} />] : []),
               <col key={column} style={{ width: columns.size(column) }} />,
             ])}
             {tailWidth > 0 && <col style={{ width: tailWidth }} />}
@@ -1410,8 +1435,10 @@ function Grid({
           <thead>
             <tr aria-rowindex={1}>
               <td className="viewer-grid-corner" aria-colindex={1} />
-              {shownColumns.map((column, index) => [
-                index === gapAt && <td key="gap" aria-hidden className="viewer-grid-spacer" />,
+              {shownColumns.flatMap((column, index) => [
+                ...(index === gapAt
+                  ? [<td key="gap" aria-hidden className="viewer-grid-spacer" />]
+                  : []),
                 <th
                   key={column}
                   scope="col"

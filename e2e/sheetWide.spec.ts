@@ -21,9 +21,10 @@ import {
  * A sheet 200 columns wide draws about a screenful of cells, as a long one draws only its rows in
  * view (#3963), and what the User sees and does is as when every column was drawn: a merged title,
  * text running on and text centred across from columns not drawn, the frozen first row and column,
- * the arrows past the drawn edge, a range wider than the screen and its copy, a
- * Citation and its mark far off to the right, the quotes stepped between, the tab left and opened
- * again, zoom, and a screen reader's counts. Set INCARNAMIND_SCREENSHOTS to a folder to keep stills.
+ * the arrows past the drawn edge, a range wider than the screen and its copy, a Citation and its
+ * mark far off to the right, the quotes stepped between, the tab left and opened again, zoom, a
+ * screen reader's counts, and merged cells wider and taller than the view clicked and dragged
+ * across. Set INCARNAMIND_SCREENSHOTS to a folder to keep stills.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -77,6 +78,34 @@ function wideSheet(): string {
   return `${frozen}<cols><col min="2" max="2" width="26" customWidth="1"/></cols><sheetData>${rows.join("")}</sheetData><mergeCells count="1"><mergeCell ref="CC3:DQ3"/></mergeCells>`;
 }
 
+const SUMMARY = "Year in summary";
+const REGION = "Northern region";
+
+/**
+ * A sheet with no frozen panes and two merged cells larger than the view: a summary across E10:BZ12
+ * and a region down B30:B88; every other cell a figure.
+ */
+function mergedSheet(): string {
+  const inMerge = (row: number, column: number) =>
+    (row >= 10 && row <= 12 && column >= 4 && column <= 77) ||
+    (row >= 30 && row <= 88 && column === 1);
+  const rows: string[] = [];
+  for (let row = 1; row <= 100; row++) {
+    const cells: string[] = [];
+    for (let column = 0; column < 100; column++) {
+      const ref = `${columnName(column)}${row}`;
+      if (ref === "E10") cells.push(text(ref, SUMMARY, 2));
+      else if (ref === "B30") cells.push(text(ref, REGION, 1));
+      else if (inMerge(row, column)) continue;
+      else if (row === 1) cells.push(text(ref, `Measure ${column + 1}`, 1));
+      else if (column === 0) cells.push(text(ref, `Item ${row}`));
+      else cells.push(`<c r="${ref}"><v>${figure(row, column)}</v></c>`);
+    }
+    rows.push(`<row r="${row}">${cells.join("")}</row>`);
+  }
+  return `<sheetData>${rows.join("")}</sheetData><mergeCells count="2"><mergeCell ref="E10:BZ12"/><mergeCell ref="B30:B88"/></mergeCells>`;
+}
+
 let dataDir: string;
 let sources: string;
 test.beforeEach(async () => {
@@ -88,17 +117,17 @@ test.afterEach(async () => {
   await removeDataFolder(sources);
 });
 
-async function start(): Promise<{ app: ElectronApplication; window: Page; id: string }> {
-  const file = join(sources, "Regional measures.xlsx");
-  await writeFile(
-    file,
-    xlsxPackage({ sheets: [{ name: "Measures", xml: wideSheet() }], styles: STYLES }),
-  );
+async function start(
+  name = "Regional measures",
+  xml = wideSheet(),
+): Promise<{ app: ElectronApplication; window: Page; id: string }> {
+  const file = join(sources, `${name}.xlsx`);
+  await writeFile(file, xlsxPackage({ sheets: [{ name: "Measures", xml }], styles: STYLES }));
   const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [file]);
-  return { app, window, id: await documentIdOf(window, "Regional measures") };
+  return { app, window, id: await documentIdOf(window, name) };
 }
 
 const gridOf = (window: Page) => window.getByTestId("viewer").getByTestId("viewer-grid");
@@ -115,18 +144,48 @@ async function scrollGrid(grid: Locator, left: number, top: number): Promise<voi
   await grid.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
 }
 
-/** The part of the grid the cells scroll in, on screen: below the frozen row 1, right of the frozen column A. */
+const scrollOf = (grid: Locator) =>
+  grid.evaluate((element) => ({ left: element.scrollLeft, top: element.scrollTop }));
+
+/**
+ * The part of the grid the cells scroll in, on screen: below the column letters and right of the row
+ * numbers, and of the frozen row 1 and column A when they are frozen.
+ */
 const bodyOf = (grid: Locator) =>
   grid.evaluate((element) => {
     const outer = element.getBoundingClientRect();
-    const corner = element.querySelector('td[data-ref="A1"]')?.getBoundingClientRect();
+    const held = [
+      ...element.querySelectorAll<HTMLElement>('.viewer-grid-corner, td[data-ref="A1"]'),
+    ]
+      .filter((each) => getComputedStyle(each).position === "sticky")
+      .map((each) => each.getBoundingClientRect());
     return {
-      left: corner?.right ?? outer.left,
-      top: corner?.bottom ?? outer.top,
+      left: Math.max(outer.left, ...held.map((each) => each.right)),
+      top: Math.max(outer.top, ...held.map((each) => each.bottom)),
       right: outer.left + element.clientWidth,
       bottom: outer.top + element.clientHeight,
     };
   });
+
+/** The middle of the part of a cell in view, where a person would point at it. */
+async function middleOf(grid: Locator, ref: string): Promise<{ x: number; y: number }> {
+  const box = await cell(grid, ref).evaluate((element) => {
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    return { left, top, right, bottom };
+  });
+  const body = await bodyOf(grid);
+  const left = Math.max(box.left, body.left);
+  const top = Math.max(box.top, body.top);
+  const right = Math.min(box.right, body.right);
+  const bottom = Math.min(box.bottom, body.bottom);
+  if (right <= left || bottom <= top) throw new Error(`${ref} isn't in view.`);
+  return { x: (left + right) / 2, y: (top + bottom) / 2 };
+}
+
+async function clickShown(window: Page, grid: Locator, ref: string): Promise<void> {
+  const { x, y } = await middleOf(grid, ref);
+  await window.mouse.click(x, y);
+}
 
 /** Whether the cell is drawn and wholly in the part of the grid the cells scroll in. */
 async function shownWhole(grid: Locator, ref: string): Promise<boolean> {
@@ -275,7 +334,20 @@ test("the arrows move past the drawn edge, clear of the frozen row and column, a
   const { window, id } = await start();
   await openDocumentAt(window, { documentId: id });
   const grid = gridOf(window);
-  await pointAndClick(window, cell(grid, "C20"));
+  await expect(cell(grid, "C20")).toBeVisible();
+
+  // C20 partly under the frozen column A: a click picks it where it is; an arrow to B20, wholly
+  // under A, brings it out, and back to C20.
+  const widthOfB = (await columnStart(grid, "C")) - (await columnStart(grid, "B"));
+  await scrollGrid(grid, widthOfB + 20, 0);
+  const scrolled = await scrollOf(grid);
+  await clickShown(window, grid, "C20");
+  await expect(cell(grid, "C20")).toHaveAttribute("data-selected", "");
+  expect(await scrollOf(grid)).toEqual(scrolled);
+  await window.keyboard.press("ArrowLeft");
+  await expect(cell(grid, "B20")).toHaveAttribute("data-selected", "");
+  await expect.poll(() => shownWhole(grid, "B20")).toBe(true);
+  await window.keyboard.press("ArrowRight");
   await expect(cell(grid, "C20")).toHaveAttribute("data-selected", "");
 
   // Forty columns right, one key at a time, well past those drawn: the cell is drawn and in view.
@@ -374,4 +446,58 @@ test("a Citation far off to the right opens on its cell, drawn with its mark, ag
   await expect.poll(() => shownWhole(grid, "B40")).toBe(true);
   await pointAndClick(window, window.getByTestId("quote-steps-previous"));
   await expect.poll(() => shownWhole(grid, "GN160")).toBe(true);
+});
+
+test("a merged cell wider or taller than the view is picked where it is, and a drag across one ends on the cell let go on", async () => {
+  const { window, id } = await start("Yearly plan", mergedSheet());
+  await openDocumentAt(window, { documentId: id });
+  const grid = gridOf(window);
+  await expect(cell(grid, "B2")).toBeVisible();
+
+  // Scrolled right until the summary's last column BZ is in view, its first column E far off to
+  // the left: a click on it picks it, and the view stays where it is.
+  const room = await grid.evaluate((element) => ({
+    width: element.clientWidth,
+    height: element.clientHeight,
+  }));
+  const rowHeight = await cell(grid, "B2").evaluate(
+    (element) => element.getBoundingClientRect().height,
+  );
+  const top = await cell(grid, "B2").evaluate(
+    (element) =>
+      element.getBoundingClientRect().top -
+      (element.closest("table")?.getBoundingClientRect().top ?? 0),
+  );
+  await scrollGrid(grid, (await columnStart(grid, "CA")) - room.width + 160, 0);
+  const across = await scrollOf(grid);
+  await clickShown(window, grid, "E10");
+  await expect(cell(grid, "E10")).toHaveAttribute("data-selected", "");
+  await expect(cell(grid, "E10")).toHaveText(SUMMARY);
+  expect(await scrollOf(grid)).toEqual(across);
+
+  // Pressed on BW14, dragged up across the summary and let go on BV9: the range is BV9:BW14, and the
+  // view stays under the pointer.
+  const from = await middleOf(grid, "BW14");
+  const to = await middleOf(grid, "BV9");
+  await window.mouse.move(from.x, from.y);
+  await window.mouse.down();
+  await window.mouse.move(to.x, to.y, { steps: 12 });
+  await window.mouse.up();
+  await expect(window.getByTestId("viewer-selection-size")).toHaveText("6 rows × 2 columns");
+  for (const ref of ["BV9", "BW9", "BV14", "BW14"]) {
+    await expect(cell(grid, ref), ref).toHaveAttribute("data-selected", "");
+  }
+  await expect(cell(grid, "BU9")).not.toHaveAttribute("data-selected", "");
+  expect(await scrollOf(grid)).toEqual(across);
+  await still(window, "sheet-wide-merge-drag");
+  await window.keyboard.press("Escape");
+
+  // Scrolled down until the region's last row 88 is in view, its first row 30 out of sight above:
+  // a click on it picks it, and the view stays where it is.
+  await scrollGrid(grid, 0, top + 87 * rowHeight - room.height + 100);
+  const down = await scrollOf(grid);
+  await clickShown(window, grid, "B30");
+  await expect(cell(grid, "B30")).toHaveAttribute("data-selected", "");
+  await expect(cell(grid, "B30")).toHaveText(REGION);
+  expect(await scrollOf(grid)).toEqual(down);
 });
