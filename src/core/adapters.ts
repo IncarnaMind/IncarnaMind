@@ -83,7 +83,8 @@ export interface Paths {
   /**
    * Folders of IncarnaMind's own outside the data folder: the one where the User's own AI works
    * on a Note's conversations (#3959). A Linked folder that holds one skips it, as it skips the
-   * data folder, and none can be linked inside one. Not given: none.
+   * data folder, and none can be linked inside one. Not given: none. Read again at each scan and
+   * link, so one found only after the start counts from then.
    */
   ownFolders?: readonly string[];
   /**

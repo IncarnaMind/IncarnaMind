@@ -64,7 +64,13 @@ import {
   type MeetingSummarySource,
   type Mind,
 } from "../api";
-import { InvalidInputError, isRecord, NotFoundError, TranslatableError } from "../errors";
+import {
+  errorCodeOf,
+  InvalidInputError,
+  isRecord,
+  NotFoundError,
+  TranslatableError,
+} from "../errors";
 import type { Language } from "../language";
 import { parseFolderChoice } from "../minds";
 import type { Database } from "../storage";
@@ -364,8 +370,6 @@ export function linkTranscript(db: Database, meetingId: string, documentId: stri
     [meetingId, documentId],
   );
 }
-
-const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "unknown";
 
 export function createMeetings(options: MeetingsOptions) {
   const { db, now, capture, transcripts, screens, health, log } = options;
@@ -997,7 +1001,7 @@ export function createMeetings(options: MeetingsOptions) {
         deleteAudio(id, "expired");
       } catch (error) {
         // Tried again at the next sweep: a file that can't be removed now never stops the rest.
-        log.error("meeting.expireFailed", { meetingId: id, code: codeOf(error) });
+        log.error("meeting.expireFailed", { meetingId: id, code: errorCodeOf(error) });
         continue;
       }
       save(id, { audio_deleted_at: at, audio_expires_at: null });
@@ -1026,7 +1030,7 @@ export function createMeetings(options: MeetingsOptions) {
         health.forget(id);
         if (audioLeft) deleteAudio(id, "purged");
       } catch (error) {
-        log.error("meeting.purgeFailed", { meetingId: id, code: codeOf(error) });
+        log.error("meeting.purgeFailed", { meetingId: id, code: errorCodeOf(error) });
         failed.push(mind_id);
         continue;
       }
@@ -1341,7 +1345,7 @@ export function createMeetings(options: MeetingsOptions) {
         try {
           deleteAudio(row.id, "expired");
         } catch (error) {
-          log.error("meeting.resumeDeleteFailed", { meetingId: row.id, code: codeOf(error) });
+          log.error("meeting.resumeDeleteFailed", { meetingId: row.id, code: errorCodeOf(error) });
           throw new TranslatableError(
             { key: "error.meeting.resumeAudioNotDeleted" },
             { cause: error },
@@ -1379,7 +1383,7 @@ export function createMeetings(options: MeetingsOptions) {
           summary: before.summary,
         });
         if (stopped) transcripts?.stop(row.id);
-        log.error("meeting.resumeFailed", { meetingId: row.id, code: codeOf(error) });
+        log.error("meeting.resumeFailed", { meetingId: row.id, code: errorCodeOf(error) });
         changed();
         throw error;
       }
@@ -1804,7 +1808,7 @@ export function createMeetings(options: MeetingsOptions) {
       try {
         deleteAudio(row.id, "user");
       } catch (error) {
-        log.error("meeting.deleteAudioFailed", { meetingId: row.id, code: codeOf(error) });
+        log.error("meeting.deleteAudioFailed", { meetingId: row.id, code: errorCodeOf(error) });
         changed();
         throw new TranslatableError({ key: "error.meeting.audioNotDeleted" }, { cause: error });
       }

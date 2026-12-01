@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import type { Logger } from "../adapters";
 import type { CaptureEvent, CaptureHealth, CaptureHealthEvent } from "../api";
+import { errorCodeOf } from "../errors";
 import { KEEPS_UP } from "../transcription/model";
 
 /** The speed is written at most this often; events are written as they happen. */
@@ -42,8 +43,6 @@ export interface CaptureHealthOptions {
 }
 
 export type CaptureHealthRecords = ReturnType<typeof createCaptureHealth>;
-
-const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "unknown";
 
 const factorOf = (kept: Stored) =>
   kept.speechMs > 0 ? Math.round((kept.decodeMs / kept.speechMs) * 100) / 100 : null;
@@ -80,7 +79,7 @@ export function createCaptureHealth(options: CaptureHealthOptions) {
         stored = { ...stored, ...(JSON.parse(readFileSync(pathOf(meetingId), "utf8")) as Stored) };
       }
     } catch (error) {
-      log.error("capture.unreadable", { meetingId, code: codeOf(error) });
+      log.error("capture.unreadable", { meetingId, code: errorCodeOf(error) });
     }
     const loaded = { ...stored, savedAt: Date.now() };
     kept.set(meetingId, loaded);
@@ -102,7 +101,7 @@ export function createCaptureHealth(options: CaptureHealthOptions) {
       writeFileSync(partial, JSON.stringify(stored));
       renameSync(partial, path);
     } catch (error) {
-      log.error("capture.saveFailed", { meetingId, code: codeOf(error) });
+      log.error("capture.saveFailed", { meetingId, code: errorCodeOf(error) });
     }
   }
 
