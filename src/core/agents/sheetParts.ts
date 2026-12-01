@@ -45,6 +45,38 @@ export { sheetNameOfCellRef, sheetNameOfHeader };
 export const sheetContinuationNotice = (nextOffset: number): string =>
   `Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: ${nextOffset} (and follow each sheetsNext) to read every remaining part before judging.`;
 
+/**
+ * The sheets as an agent is given them: each row by the name `report_check`'s `rows` takes back,
+ * "Budget!8" in place of "Row 8", so naming a row it read is a copy; above a check's first part,
+ * what `rows` is for, with the last row of its first sheet as the example, a row an agent copying
+ * it by mistake names too many rather than too few (#3986). The rows' own lines, which what
+ * figures were judged with keeps, stay as they are.
+ */
+export function sheetsAsGiven(sheets: readonly string[], first: boolean): string[] {
+  let example: string | undefined;
+  const named = sheets.map((sheet) => {
+    let name: string | null = null;
+    let last: string | undefined;
+    const text = sheet
+      .split("\n")
+      .map((line) => {
+        name = sheetNameOfHeader(line) ?? name;
+        const row = name === null ? undefined : ROW_NUM_PREFIX.exec(line);
+        if (!row) return line;
+        last = `${name}!${row[1]}`;
+        return `${last}: ${line.slice(row[0].length)}`;
+      })
+      .join("\n");
+    example ??= last;
+    return text;
+  });
+  if (!first || example === undefined) return named;
+  return [
+    `In report_check \`rows\`, name each row here you read these figures by, as "${example}": unit lines, notes, headings above the column's own. If unsure, none.`,
+    ...named,
+  ];
+}
+
 export interface SheetLineEntry {
   header: string;
   sheetName: string;
@@ -347,8 +379,14 @@ export function packWorkbookSheets(options: {
 }): PackedWorkbookSheets {
   const maxTokens = options.maxTokens ?? SHEET_RESULT_MAX_TOKENS;
   const maxBytes = options.maxBytes ?? SHEET_RESULT_MAX_BYTES;
+  const given = (candidateSheets: readonly string[]): string[] =>
+    sheetsAsGiven(candidateSheets, options.from === undefined);
   const fits = (candidateSheets: string[], sheetsNext: number | undefined): boolean =>
-    fitsSheetResultBound(options.buildResult(candidateSheets, sheetsNext), maxTokens, maxBytes);
+    fitsSheetResultBound(
+      options.buildResult(given(candidateSheets), sheetsNext),
+      maxTokens,
+      maxBytes,
+    );
 
   const entries = options.plan ? options.plan.entries : flattenFramingSheets(options.framingSheets);
   const totalEntries = entries.length;
@@ -358,7 +396,7 @@ export function packWorkbookSheets(options: {
     const full = [...options.sheets];
     if (fits(full, undefined)) {
       return {
-        sheets: full,
+        sheets: given(full),
         sheetsNext: undefined,
         deliveredEnd: autoLimit,
         totalEntries,
@@ -368,7 +406,7 @@ export function packWorkbookSheets(options: {
     const autoAll = formatEntries(entries.slice(0, autoLimit));
     if (fits(autoAll, undefined)) {
       return {
-        sheets: autoAll,
+        sheets: given(autoAll),
         sheetsNext: undefined,
         deliveredEnd: autoLimit,
         totalEntries,
@@ -393,7 +431,7 @@ export function packWorkbookSheets(options: {
   const allRemaining = formatEntries(entries.slice(start, limit));
   if (fits(allRemaining, undefined)) {
     return {
-      sheets: allRemaining,
+      sheets: given(allRemaining),
       sheetsNext: undefined,
       deliveredEnd: limit,
       totalEntries,
@@ -417,7 +455,7 @@ export function packWorkbookSheets(options: {
   const count = options.from !== undefined && lo === 0 ? 1 : lo;
   const next = start + count;
   return {
-    sheets: count > 0 ? formatEntries(entries.slice(start, next)) : [],
+    sheets: count > 0 ? given(formatEntries(entries.slice(start, next))) : [],
     sheetsNext: next < limit ? next : undefined,
     deliveredEnd: next,
     totalEntries,

@@ -212,7 +212,13 @@ describe("A note's state (D266)", () => {
       notRecalculated: [9],
     });
     const state = noteStateOf(slope) ?? fail();
-    expect(state).toMatchObject({ kind: "checked", tone: "success", notRecalculated: 1 });
+    // Named after Checked, never under the ✓: the green is only for a Note with nothing left (#3986).
+    expect(state).toMatchObject({
+      kind: "checked",
+      tone: "neutral",
+      mark: "notChecked",
+      notRecalculated: 1,
+    });
     const words = (language: "en" | "zh-CN") =>
       noteStateParts(state, (key, params) => translate(language, key, params), language, now);
     expect(words("en").slice(1)).toEqual(["1 figure not recalculated"]);
@@ -487,7 +493,7 @@ describe("Reading a note's state from its Yjs document (Home and Export)", () =>
       const doc = source(sentences);
       const { health: readHealth, state } = read(doc);
       expect(readHealth.uncheckable).toHaveLength(1);
-      expect(state).toMatchObject({ kind: "checked", cantCheck: 1, needsCheck: 0 });
+      expect(state).toMatchObject({ kind: "checked", tone: "neutral", cantCheck: 1, needsCheck: 0 });
       const when = formatDateTime(CHECKED_AT, language);
       const parts = noteStateParts(
         state ?? fail(),
@@ -653,7 +659,13 @@ describe("Reading a note's state from its Yjs document (Home and Export)", () =>
       const doc = source(sentences);
       const { health: readHealth, state } = read(doc);
       expect(readHealth.recheck).toHaveLength(1);
-      expect(state).toMatchObject({ kind: "checked", cantCheck: 0, needsCheck: 1 });
+      expect(state).toMatchObject({
+        kind: "checked",
+        tone: "neutral",
+        mark: "recheck",
+        cantCheck: 0,
+        needsCheck: 1,
+      });
       const when = formatDateTime(CHECKED_AT, language);
       const parts = noteStateParts(
         state ?? fail(),

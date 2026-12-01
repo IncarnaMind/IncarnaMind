@@ -242,13 +242,14 @@ async function seenIn(on: Harbours, mindId: string, client: MindClient, language
   };
 }
 
-/** The Check control once a whole check stands and `count` sentences wait for a new one. */
-const waiting = (count: number) => ({
-  words: "Checked",
-  title: `Checked · ${count === 1 ? "1 not checked yet" : `${count} not checked yet`}`,
-  tone: "neutral",
-  mark: "notChecked",
-});
+/**
+ * The Check control once a whole check has run and `count` sentences ask for a new one: counted as
+ * Home's row counts them, with no ✓ (#3986).
+ */
+const waiting = (count: number) => {
+  const words = count === 1 ? "1 not checked yet" : `${count} not checked yet`;
+  return { words, title: words, tone: "neutral", mark: "recheck" };
+};
 
 const CHECKED = { words: "Checked", title: "Checked", tone: "success", mark: "checked" };
 
@@ -811,10 +812,10 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
     expect(seen.notChecked).toBe(1);
     expect(seen.button).toEqual(waiting(1));
     expect((await it.seen("zh-CN")).button).toEqual({
-      words: "已核对",
-      title: "已核对 · 1 句未核对",
+      words: "1 句未核对",
+      title: "1 句未核对",
       tone: "neutral",
-      mark: "notChecked",
+      mark: "recheck",
     });
 
     expect(await schedule()).toEqual(["needs-recheck (context)"]);

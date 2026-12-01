@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task1>",
-      "how": "#652e210dcddcfa13 (17038)",
+      "how": "#e807617a6721a026 (17038)",
       "sentences": [
         {
           "n": 1,
@@ -214,9 +214,10 @@
         }
       ],
       "sheets": [
-        "#c51c03e319eaea14 (7186)"
+        "In report_check `rows`, name each row here you read these figures by, as \"PL!68\": unit lines, notes, headings above the column's own. If unsure, none.",
+        "#779a8c3984a19c70 (7011)"
       ],
-      "sheetsNext": 68,
+      "sheetsNext": 67,
       "more": "140 of 169 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -259,7 +260,7 @@
         28,
         29
       ],
-      "next": "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: 68 (and follow each sheetsNext), then call report_check again."
+      "next": "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: 67 (and follow each sheetsNext), then call report_check again."
     }
   },
   {
@@ -278,7 +279,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#e9c6f4c97dcb721c (10288)"
+        "#df4ed9e69d4c12a8 (10301)"
       ]
     }
   },
@@ -504,7 +505,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task2>",
-      "how": "#652e210dcddcfa13 (17038)",
+      "how": "#e807617a6721a026 (17038)",
       "sentences": [
         {
           "n": 1,
@@ -683,9 +684,10 @@
         }
       ],
       "sheets": [
-        "#c51c03e319eaea14 (7186)"
+        "In report_check `rows`, name each row here you read these figures by, as \"PL!68\": unit lines, notes, headings above the column's own. If unsure, none.",
+        "#779a8c3984a19c70 (7011)"
       ],
-      "sheetsNext": 68,
+      "sheetsNext": 67,
       "more": "115 of 140 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -699,7 +701,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#e9c6f4c97dcb721c (10288)"
+        "#df4ed9e69d4c12a8 (10301)"
       ]
     }
   },
@@ -918,7 +920,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task3>",
-      "how": "#652e210dcddcfa13 (17038)",
+      "how": "#e807617a6721a026 (17038)",
       "sentences": [
         {
           "n": 1,
@@ -1122,9 +1124,10 @@
         }
       ],
       "sheets": [
-        "#5098e13df25fad13 (7185)"
+        "In report_check `rows`, name each row here you read these figures by, as \"PL!68\": unit lines, notes, headings above the column's own. If unsure, none.",
+        "#eb778a6928e87918 (7010)"
       ],
-      "sheetsNext": 68,
+      "sheetsNext": 67,
       "more": "140 of 168 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -1138,7 +1141,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#e9c6f4c97dcb721c (10288)"
+        "#df4ed9e69d4c12a8 (10301)"
       ]
     }
   },
@@ -1364,7 +1367,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task4>",
-      "how": "#652e210dcddcfa13 (17038)",
+      "how": "#e807617a6721a026 (17038)",
       "sentences": [
         {
           "n": 1,
@@ -1543,9 +1546,10 @@
         }
       ],
       "sheets": [
-        "#5098e13df25fad13 (7185)"
+        "In report_check `rows`, name each row here you read these figures by, as \"PL!68\": unit lines, notes, headings above the column's own. If unsure, none.",
+        "#eb778a6928e87918 (7010)"
       ],
-      "sheetsNext": 68,
+      "sheetsNext": 67,
       "more": "115 of 140 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -1559,7 +1563,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#e9c6f4c97dcb721c (10288)"
+        "#df4ed9e69d4c12a8 (10301)"
       ]
     }
   },
@@ -1810,7 +1814,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task5>",
-      "how": "#652e210dcddcfa13 (17038)",
+      "how": "#e807617a6721a026 (17038)",
       "sentences": [
         {
           "n": 1,
@@ -1989,9 +1993,10 @@
         }
       ],
       "sheets": [
-        "#5098e13df25fad13 (7185)"
+        "In report_check `rows`, name each row here you read these figures by, as \"PL!68\": unit lines, notes, headings above the column's own. If unsure, none.",
+        "#eb778a6928e87918 (7010)"
       ],
-      "sheetsNext": 68,
+      "sheetsNext": 67,
       "more": "90 of 115 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -2005,7 +2010,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#e9c6f4c97dcb721c (10288)"
+        "#df4ed9e69d4c12a8 (10301)"
       ]
     }
   },
@@ -2281,7 +2286,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task6>",
-      "how": "#652e210dcddcfa13 (17038)",
+      "how": "#e807617a6721a026 (17038)",
       "sentences": [
         {
           "n": 1,
@@ -2460,9 +2465,10 @@
         }
       ],
       "sheets": [
-        "#5098e13df25fad13 (7185)"
+        "In report_check `rows`, name each row here you read these figures by, as \"PL!68\": unit lines, notes, headings above the column's own. If unsure, none.",
+        "#eb778a6928e87918 (7010)"
       ],
-      "sheetsNext": 68,
+      "sheetsNext": 67,
       "more": "65 of 90 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
@@ -2476,7 +2482,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#e9c6f4c97dcb721c (10288)"
+        "#df4ed9e69d4c12a8 (10301)"
       ]
     }
   },
@@ -2949,7 +2955,8 @@
         }
       ],
       "sheets": [
-        "#fb90d3973a3c435c (7293)"
+        "In report_check `rows`, name each row here you read these figures by, as \"PL!70\": unit lines, notes, headings above the column's own. If unsure, none.",
+        "#3d3650423c8b300a (7224)"
       ],
       "sheetsNext": 69,
       "more": "41 of 65 sentences remain: report these with report_check, then call check_mind_yourself again."
@@ -2965,7 +2972,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#3cbc65971392bf0b (10180)"
+        "#9dd1e6e69adade59 (10087)"
       ]
     }
   },
@@ -3462,7 +3469,8 @@
         }
       ],
       "sheets": [
-        "#fb90d3973a3c435c (7293)"
+        "In report_check `rows`, name each row here you read these figures by, as \"PL!70\": unit lines, notes, headings above the column's own. If unsure, none.",
+        "#3d3650423c8b300a (7224)"
       ],
       "sheetsNext": 69,
       "more": "17 of 41 sentences remain: report these with report_check, then call check_mind_yourself again."
@@ -3478,7 +3486,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#3cbc65971392bf0b (10180)"
+        "#9dd1e6e69adade59 (10087)"
       ]
     }
   },
@@ -3951,7 +3959,8 @@
         }
       ],
       "sheets": [
-        "#26c051fc3349289e (9777)"
+        "In report_check `rows`, name each row here you read these figures by, as \"PL!93\": unit lines, notes, headings above the column's own. If unsure, none.",
+        "#ec565604666cbe0d (9685)"
       ],
       "sheetsNext": 92
     }
@@ -3966,7 +3975,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#2e5c03f3722d14db (7696)"
+        "#bd44c1243643fd35 (7626)"
       ]
     }
   },
@@ -4335,7 +4344,8 @@
       "sentences": [],
       "how": "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
       "sheets": [
-        "#232104d71f8b401c (17577)"
+        "In report_check `rows`, name each row here you read these figures by, as \"PL!164\": unit lines, notes, headings above the column's own. If unsure, none.",
+        "#55d7277e58df5ef0 (17413)"
       ],
       "checked": {
         "models": [

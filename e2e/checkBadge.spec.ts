@@ -125,11 +125,11 @@ test("a Note of plain notes says its state; its card, from ⌘K, has one count p
   await editor.click();
   await window.keyboard.press("End");
   await window.keyboard.type(" The harbour is quiet in winter.");
-  // Another claim arrives with no check: the button keeps the check's verdict without its ✓, and
-  // its tooltip says one waits (#3840).
-  await expect(button).toHaveAttribute("data-state", "checked");
+  // Another claim arrives with no check: the button counts it as Home's row does, with no ✓ and
+  // never the filled Check (#3840, #3986).
+  await expect(button).toHaveAttribute("data-state", "said");
   await expect(button).toHaveAttribute("data-tone", "neutral");
-  await expect(button).toHaveAttribute("title", "Checked · 1 not checked yet");
+  await expect(button).toHaveAttribute("title", "1 not checked yet");
 
   // ⌘K reaches the card from anywhere, named Checks, and its old name still finds it; Esc from
   // inside it puts the focus back.

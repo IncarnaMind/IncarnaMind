@@ -5315,7 +5315,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(afterSmallEdit.wholeCheck).toBe(false);
     expect(afterSmallEdit.button).toMatchObject({ kind: "check", words: "Check", count: "1" });
 
-    // Deleting the AI's touched block and typing in a new untouched block preserves #3840 (Checked).
+    // Deleting the AI's touched block and typing in a new untouched block never turns the filled Check, and is counted as Home's row counts it (#3840, #3986).
     const docNow = readMind(editedAgentClient);
     const userTyped = "Harbour lights turn on at dusk every evening.";
     writeMind(editedAgentClient, [
@@ -5326,7 +5326,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     const afterUserType = await noteCheckView(core, createdId);
     expect(afterUserType.health.unchecked).toEqual([]);
     expect(afterUserType.wholeCheck).toBe(true);
-    expect(afterUserType.button).toMatchObject({ kind: "checked", words: "Checked" });
+    expect(afterUserType.button).toMatchObject({ kind: "said", words: "1 not checked yet" });
 
     // 3. User-owned open Note already checked -> AI proposes addition -> applyAskedChanges -> Check 1, Undo restores Checked, later User edit preserves #3840.
     const checkedAt = "2026-11-27T10:00:00.000Z";
@@ -6218,7 +6218,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
 
     const { core, mindId, ended } = await written(run.adapter);
 
-    // 1. Reached sentence marked not-checked ("no-evidence") -> NOT in unchecked -> Checked (no Check loop).
+    // 1. Reached sentence marked not-checked ("no-evidence") -> NOT in unchecked -> counted as not checked yet, never the filled Check (no Check loop).
     await core.askInNote({ mindId, words: "no-evidence check" });
     await ended(1);
     const noEvidenceView = await noteCheckView(core, noEvidenceId);
@@ -6226,7 +6226,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(noEvidenceView.run?.uncheckedBlocks).toBeUndefined();
     expect(noEvidenceView.health.unchecked).toEqual([]);
     expect(noEvidenceView.wholeCheck).toBe(true);
-    expect(noEvidenceView.button).toMatchObject({ kind: "checked", words: "Checked" });
+    expect(noEvidenceView.button).toMatchObject({ kind: "said", words: "1 not checked yet" });
 
     // 2. Sentence typed by the User while check_mind_yourself -> report_check is in flight -> NOT in unchecked (#3840).
     await core.askInNote({ mindId, words: "typed during check" });
@@ -6245,7 +6245,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(typedView.run?.uncheckedBlocks).toBeUndefined();
     expect(typedView.health.unchecked).toEqual([]);
     expect(typedView.wholeCheck).toBe(true);
-    expect(typedView.button).toMatchObject({ kind: "checked", words: "Checked" });
+    expect(typedView.button).toMatchObject({ kind: "said", words: "1 not checked yet" });
 
     // 3. Partial report_check on a file check stores NO unchecked or uncheckedBlocks keys.
     await core.askInNote({ mindId, words: "check handed file" });
@@ -6475,6 +6475,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       sep: " ",
       checkWord: "Check",
       checkedWord: "Checked",
+      notCheckedWord: "1 not checked yet",
     },
     {
       language: "zh-CN" as const,
@@ -6488,6 +6489,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       sep: "",
       checkWord: "核对",
       checkedWord: "已核对",
+      notCheckedWord: "1 句未核对",
     },
   ])(
     "keeps a paragraph's Block marker for AI text appended after a task starts and clears it when only the User typed ($language)",
@@ -6503,6 +6505,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       sep,
       checkWord,
       checkedWord,
+      notCheckedWord,
     }) => {
       let aiAppendNoteId = "";
       let userTypeNoteId = "";
@@ -6742,7 +6745,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       expect(afterUserSameParagraph.run?.uncheckedBlocks).toBeUndefined();
       expect(afterUserSameParagraph.health.unchecked).toEqual([]);
       expect(afterUserSameParagraph.wholeCheck).toBe(true);
-      expect(afterUserSameParagraph.button).toMatchObject({ kind: "checked", words: checkedWord });
+      expect(afterUserSameParagraph.button).toMatchObject({ kind: "said", words: notCheckedWord });
     },
   );
 
