@@ -52,6 +52,7 @@ import { LIBRARY_FACTS, libraryRow, sourceWords } from "../../shared/libraryFact
 import { isListedMind } from "../../shared/listedMinds";
 import { mindName } from "../../shared/naming";
 import type { CheckRow } from "../../shared/noteHealth";
+import { summarizeNoteRead } from "../../shared/noteRead";
 import { noteWriterOf, recordNoteWriter } from "../../shared/noteWriter";
 import {
   addsOnly,
@@ -115,6 +116,7 @@ import {
   NOT_IN_A_FOLDER_ID,
   NOTE_TAB_NODE,
   type NoteCitation,
+  type NoteReadBatch,
   type RecordAiUseInput,
 } from "../api";
 import { citedTokens } from "../canvases/markers";
@@ -991,6 +993,18 @@ export interface AgentAnswer {
   left?: string;
 }
 
+export interface AgentReadNamedRef {
+  documentId?: string;
+  documentIds?: readonly string[];
+  passageId?: string;
+  folderId?: string;
+}
+
+export interface AgentReadNamed {
+  readonly items: readonly { readonly id: string; readonly name: string }[];
+  readonly folder?: { readonly id: string; readonly name: string };
+}
+
 /** Everything an outside agent can do: the methods of the core interface every transport uses. */
 export interface AgentAccess {
   /** Result-size bound for the connected AI program (#3941). */
@@ -1021,10 +1035,10 @@ export interface AgentAccess {
     stored?: ReadonlyMap<string, NoteCitation>,
   ): { report: AgentCheckedCitation; citation: Citation | null }[];
   /**
-   * The name of a Document this connection reaches, by its id or by one of its Passages, for the
-   * line above a Note's input (#3677); null for one it doesn't reach, or that isn't there.
+   * Reached Document ids and first two names (or Folder info) for a live `read_passages` or
+   * quoting progress event; null when nothing is reached (#3677, #3977).
    */
-  documentNamed(ref: { documentId?: string; passageId?: string }): string | null;
+  readNamed(ref: AgentReadNamedRef): AgentReadNamed | null;
   /** Opens a Citation in IncarnaMind's viewer, at its quote, in front: chat apps won't open links. */
   showCitation(input: AgentShowInput): Promise<AgentShown>;
   listSorting(after?: string): Promise<SortingBatch>;
@@ -2256,6 +2270,8 @@ interface Done<T> {
   summary?: string;
   /** The file it saved in the Output location, for the step a Note's conversation shows (#3751). */
   saved?: AgentSavedFile;
+  /** Bounded Document names and total count for a multi-Document read step (#3977). */
+  readBatch?: NoteReadBatch;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
 }
@@ -2892,6 +2908,7 @@ export function createAgentAccess(
       rest: Partial<AgentActivity>,
       requestId?: string,
       saved?: AgentSavedFile,
+      readBatch?: NoteReadBatch,
     ) => {
       const activity = {
         pairingId,
@@ -2910,7 +2927,11 @@ export function createAgentAccess(
       } catch (error) {
         deps.reportError(error);
       }
-      const heard = { ...activity, ...(saved && { saved }) };
+      const heard = {
+        ...activity,
+        ...(saved && { saved }),
+        ...(readBatch && { readBatch }),
+      };
       if (hears) hears.called(heard);
       else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
     };
@@ -2949,6 +2970,7 @@ export function createAgentAccess(
         },
         done.requestId,
         done.saved,
+        done.readBatch,
       );
       return bounded;
     } catch (error) {
@@ -4004,7 +4026,11 @@ export function createAgentAccess(
     pairing: AdmittedPairing,
     reach: ReadonlySet<string>,
     input: AgentReadInput,
-  ): Promise<{ result: AgentPartResult; passages: number }> => {
+  ): Promise<{
+    result: AgentPartResult;
+    passages: number;
+    folder: { id: string; name: string } | null;
+  }> => {
     const citing = input.cited === true;
     if (
       (input.folderId !== undefined && input.documentIds !== undefined) ||
@@ -4246,7 +4272,14 @@ export function createAgentAccess(
     };
     const total = read.reduce((sum, each) => sum + each.planned.length + each.grown.length, 0);
     const { count } = fitWhileBound(total, (taken) => build(taken, true), partBound);
-    return { result: build(count, false), passages: count };
+    const folder =
+      "folderId" in asked
+        ? {
+            id: asked.folderId,
+            name: (deps.folders().find((each) => each.id === asked.folderId)?.name ?? "").trim(),
+          }
+        : null;
+    return { result: build(count, false), passages: count, folder };
   };
 
   /** The phrases a search takes (#3970): each taken apart at its sentence ends, none twice. */
@@ -6838,14 +6871,19 @@ export function createAgentAccess(
     readParts(input) {
       return call("read_passages", "", [READ_DOCUMENTS], async (pairing) => {
         const reach = new Set(scopeOf(pairing, undefined));
-        const { result, passages } = await readPart(pairing, reach, input);
+        const { result, passages, folder } = await readPart(pairing, reach, input);
+        const named = summarizeNoteRead(
+          result.documents.map((each) => ({ id: each.documentId, name: each.document })),
+          folder,
+          t,
+        );
         return {
           result,
           bound: partBound,
           count: passages,
-          documentIds: result.documents.map((each) => each.documentId),
-          // The Documents it read, by their names: what the Note's line says it is reading (#3677).
-          summary: result.documents.map((each) => each.document).join(", "),
+          documentIds: [...named.documentIds],
+          summary: named.summary,
+          ...(named.readBatch && { readBatch: named.readBatch }),
         };
       });
     },
@@ -6995,7 +7033,7 @@ export function createAgentAccess(
                 result,
                 count: result.passages.length,
                 documentIds: [result.documentId],
-                summary: result.document,
+                summary: result.document.trim(),
               };
             } catch (error) {
               if (typeof input?.documentId === "string" && reach.has(input.documentId)) {
@@ -7074,7 +7112,7 @@ export function createAgentAccess(
             result,
             count: result.passages.length,
             documentIds: [documentId],
-            summary: first.documentName,
+            summary: first.documentName.trim(),
           };
         },
         () => failedSummary,
@@ -7680,18 +7718,68 @@ export function createAgentAccess(
       return { ...said, parts: plan.plan.length, plan: plan.handle };
     },
 
-    documentNamed({ documentId, passageId }) {
+    readNamed({ documentId, documentIds, passageId, folderId }) {
       const pairing = deps.reachOf(pairingId);
       const reach = new Set(scopeOf(pairing, undefined));
       if (passageId !== undefined) {
-        return findPassageInScope(pairing, reach, passageId)?.documentName ?? null;
+        const found = findPassageInScope(pairing, reach, passageId);
+        return found ? { items: [{ id: found.documentId, name: found.documentName }] } : null;
       }
-      if (documentId === undefined || !reach.has(documentId)) return null;
-      return (
-        deps.passagesBetween(documentId, 0, 0)[0]?.documentName ??
-        deps.documentsNamed([documentId])[0]?.name ??
-        null
-      );
+      if (documentId !== undefined) {
+        if (!reach.has(documentId)) return null;
+        const name =
+          deps.documentsNamed([documentId])[0]?.name ??
+          deps.passagesBetween(documentId, 0, 0)[0]?.documentName ??
+          "";
+        return { items: [{ id: documentId, name }] };
+      }
+      if (documentIds !== undefined) {
+        const seen = new Set<string>();
+        const reached: string[] = [];
+        for (const id of documentIds) {
+          if (seen.has(id) || !reach.has(id)) continue;
+          seen.add(id);
+          reached.push(id);
+        }
+        if (reached.length === 0) return null;
+        const firstTwo = reached.slice(0, 2);
+        const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
+        const items = reached.map((id, at) => ({
+          id,
+          name:
+            at < 2 ? (byId.get(id) ?? deps.passagesBetween(id, 0, 0)[0]?.documentName ?? "") : "",
+        }));
+        return { items };
+      }
+      if (folderId !== undefined) {
+        if (!reachedFolders(deps, pairing).has(folderId)) return null;
+        const folderName = (
+          deps.folders().find((folder) => folder.id === folderId)?.name ?? ""
+        ).trim();
+        const held = new Set(deps.noteTranscripts().map((each) => each.documentId));
+        const inFolder = deps
+          .documentsIn([folderId])
+          .filter((id) => reach.has(id) && !held.has(id));
+        const unreadIds = new Set(unreadOf(inFolder).map((each) => each.id));
+        const readable = inFolder.filter((id) => !unreadIds.has(id));
+        if (readable.length === 0 && folderName === "") return null;
+        if (folderName !== "" && readable.length > 2) {
+          const firstTwo = readable.slice(0, 2);
+          const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
+          return {
+            items: readable.map((id, at) => ({ id, name: at < 2 ? (byId.get(id) ?? "") : "" })),
+            folder: { id: folderId, name: folderName },
+          };
+        }
+        const ordered = deps
+          .documentsNamed(readable)
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+        return {
+          items: ordered.map((each) => ({ id: each.id, name: each.name })),
+          folder: { id: folderId, name: folderName },
+        };
+      }
+      return null;
     },
 
     checkCitations(input) {

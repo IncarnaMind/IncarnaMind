@@ -14,7 +14,9 @@
  */
 
 import { clockTime } from "../../shared/clock";
+import { translate } from "../../shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
+import { summarizeNoteRead } from "../../shared/noteRead";
 import type {
   Logger,
   OwnAiAsk,
@@ -49,6 +51,7 @@ import {
   type NoteDoing,
   type NoteHeldEdit,
   type NoteQuestion,
+  type NoteReadBatch,
   type NoteRequestInput,
   type NoteRequestStart,
   type NoteStep,
@@ -58,8 +61,9 @@ import {
   type RestoreDiscardedResult,
 } from "../api";
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
+import { LANGUAGE_NAMES } from "../language";
 import type { Database } from "../storage";
-import type { AgentNoteFolderParts } from "./access";
+import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 
@@ -78,7 +82,7 @@ const INSTRUCTIONS = [
   "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.",
   "The Note the conversation is in and the selection are the request's context, not its limit: use the User's other Notes and Documents when the request needs them or names them.",
   "When the request asks for writing (a summary, draft, report, brief, outline, rewrite, or edit), write it into a Note rather than answering only in the conversation: pass cited: true to search or read_passages so each source sentence comes with its [cite:…] token, and put those tokens directly after each claim in propose_changes or create_mind (no separate cite call needed). When writing from their Documents, state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. Otherwise write into the note whose mindId the first line gives (the Note the conversation is in) with read_mind (named: true) and propose_changes (your changes in the Note the conversation is in apply at once).",
-  "When the writing needs the same few facts from each of many Documents, call search once with phrases (the words those sentences use) rather than a search or a read for each Document; when it needs their whole text, read each Folder with read_passages, asking in one turn for every part the request or list_minds counts, with its plan.",
+  "Cover every Document asked about: for the same few facts from many Documents, call search once with phrases (the words those sentences use) rather than searching or reading each; for their whole text, call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan. If any asked Document is left unread, name which ones were left out instead of claiming you covered them all.",
   "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, write with ¶0+; otherwise where the User's cursor is, if the request says, else at the end.",
   "Answer a plain question, lookup, or explanation directly in the conversation without changing any Note. When answering from the User's Documents, pass cited: true to search or read_passages so each source sentence comes with its [cite:…] token, put those exact [cite:…] tokens directly after each fact in your reply (IncarnaMind turns them into clickable Citation chips — never replace them with plain Document names or '(Source: …)', and skip cite/check_citations), and state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing.",
   "When the request needs them, you may also use your own tools: commands, files, the web, and the skills and servers the User set up for you. Work in your current folder, which is this conversation's own. Your own settings decide what you may do; the User answers your questions in IncarnaMind.",
@@ -174,11 +178,7 @@ export interface OwnAiConversationsOptions {
   stopReplyChecks?(turnIds: readonly string[]): void;
   /** Releases retained check evidence for deleted reply turns inside the deletion transaction (#3889). */
   releaseReplyRetention?(turnIds: readonly string[]): void;
-  /** The name of a Document the connection reaches, by its id or one of its Passages; else null. */
-  documentNamed?(
-    pairingId: string,
-    ref: { documentId?: string; passageId?: string },
-  ): string | null;
+  readNamed?(pairingId: string, ref: AgentReadNamedRef): AgentReadNamed | null;
   /** The Folder a Note is in and the parts its Documents' whole text is read in; else null. */
   noteFolderParts?(pairingId: string, mindId: string): AgentNoteFolderParts | null;
   /** A grant for one run, which tells it of its own calls and changes, and of no one else's. */
@@ -1563,29 +1563,75 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
         Math.min(1_000, quietMs / 4),
       );
+    const uiLanguage = () =>
+      options.language?.() === LANGUAGE_NAMES["zh-CN"] ? ("zh-CN" as const) : ("en" as const);
     /**
      * What a call's whole input names that the line says while it runs: a search's words, or the
-     * Document a read reaches, by its name; null where the call names it only as it runs.
+     * Document or Folder a read reaches, by its name; null where the call names it only as it runs.
      */
-    const namedIn = (tool: AgentToolName, input: Record<string, unknown>): string | null => {
-      if (tool === "search") return typeof input.query === "string" ? input.query : null;
-      if (tool === "create_mind") return typeof input.title === "string" ? input.title : null;
+    const namedIn = (
+      tool: AgentToolName,
+      input: Record<string, unknown>,
+    ): {
+      summary: string;
+      readBatch?: NoteReadBatch;
+      documentIds?: readonly string[];
+    } | null => {
+      const one = (summary: string | null) => (summary !== null ? { summary } : null);
+      if (tool === "search") return one(typeof input.query === "string" ? input.query : null);
+      if (tool === "create_mind") return one(typeof input.title === "string" ? input.title : null);
       if (tool === "read_mind" || tool === "propose_changes") {
-        return input.mindId === mindId ? options.titleOf(mindId) : null;
+        return one(input.mindId === mindId ? options.titleOf(mindId) : null);
       }
-      if (tool !== "read_passages" || !options.documentNamed) return null;
+      if (tool !== "read_passages" || !options.readNamed) return null;
       const passageId = [input.passageId, input.from].find((each) => typeof each === "string");
-      if (typeof passageId === "string") return options.documentNamed(pairing.id, { passageId });
-      return typeof input.documentId === "string"
-        ? options.documentNamed(pairing.id, { documentId: input.documentId })
-        : null;
+      let ref: AgentReadNamedRef | null = null;
+      if (typeof passageId === "string") ref = { passageId };
+      else if (typeof input.documentId === "string") ref = { documentId: input.documentId };
+      else if (Array.isArray(input.documentIds)) {
+        const documentIds = input.documentIds.filter(
+          (id): id is string => typeof id === "string" && id !== "",
+        );
+        if (documentIds.length > 0) ref = { documentIds };
+      } else if (typeof input.folderId === "string") {
+        ref = { folderId: input.folderId };
+      }
+      if (!ref) return null;
+      const found = options.readNamed(pairing.id, ref);
+      if (!found) return null;
+      const lang = uiLanguage();
+      return summarizeNoteRead(found.items, found.folder, (key, params) =>
+        translate(lang, key, params),
+      );
     };
-    const doingCall = (of: Taken, tool: AgentToolName, summary: string) => {
-      const seen = of.named.get(tool) ?? new Set<string>();
-      if (summary !== "") seen.add(summary);
-      of.named.set(tool, seen);
+    const doingCall = (
+      of: Taken,
+      tool: AgentToolName,
+      summary: string,
+      readBatch?: NoteReadBatch,
+      documentIds?: readonly string[],
+    ) => {
+      let count: number;
+      if (tool === "read_passages") {
+        if (documentIds) {
+          for (const id of documentIds) of.readDocIds.add(id);
+        }
+        count = of.readDocIds.size;
+      } else {
+        const seen = of.named.get(tool) ?? new Set<string>();
+        if (summary !== "") seen.add(summary);
+        of.named.set(tool, seen);
+        count = seen.size;
+      }
       of.calledSince = true;
-      of.doing = { kind: "call", tool, summary, count: seen.size };
+      of.doing = {
+        kind: "call",
+        tool,
+        summary,
+        count,
+        ...(documentIds && documentIds.length > 0 && { documentIds }),
+        ...(readBatch && { readBatch }),
+      };
     };
     const outcomeOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> =>
       end.kind === "failed"
@@ -1912,13 +1958,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           const matching = [...now.activeCalls]
             .reverse()
             .find((each) => each.tool === step.name && each.summary === "");
-          if (matching) matching.summary = named;
-          else {
+          if (matching) {
+            matching.summary = named.summary;
+            if (named.readBatch) matching.readBatch = named.readBatch;
+            if (named.documentIds) matching.documentIds = named.documentIds;
+          } else {
             const queued = now.pendingSummaries.get(step.name) ?? [];
             queued.push(named);
             now.pendingSummaries.set(step.name, queued);
           }
-          doingCall(now, step.name, named);
+          doingCall(now, step.name, named.summary, named.readBatch, named.documentIds);
         }
       } else if (step.kind === "writing") {
         if (!isAgentTool(step.tool)) return;
@@ -1927,7 +1976,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         now.doing = { kind: "writing", tool: step.tool, text: "" };
       } else if (step.kind === "quoting") {
         // Only a Document the connection reaches: the quote is its own, from what it was given.
-        const document = options.documentNamed?.(pairing.id, { passageId: step.passageId });
+        const document = options
+          .readNamed?.(pairing.id, { passageId: step.passageId })
+          ?.items[0]?.name.trim();
         if (!document) return;
         now.doing = { kind: "quoting", document };
       } else if (now.doing?.kind !== "said" || now.calledSince) {
@@ -1942,7 +1993,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           kind: "call",
           tool: runningCall.tool,
           summary: runningCall.summary,
-          count: of.named.get(runningCall.tool)?.size ?? 0,
+          count:
+            runningCall.tool === "read_passages"
+              ? of.readDocIds.size
+              : (of.named.get(runningCall.tool)?.size ?? 0),
+          ...(runningCall.documentIds &&
+            runningCall.documentIds.length > 0 && { documentIds: runningCall.documentIds }),
+          ...(runningCall.readBatch && { readBatch: runningCall.readBatch }),
         };
       }
       for (let index = of.steps.length - 1; index >= 0; index -= 1) {
@@ -2140,53 +2197,49 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       const ids = call.documentIds ?? [];
-      if (call.outcome === "done" && call.tool === "search") for (const id of ids) of.found.add(id);
-      const readIds =
-        call.tool === "read_passages" && call.outcome === "done" ? [...new Set(ids)] : [];
-      if (readIds.length <= 1 && (call.outcome === "done" || call.tool !== "read_passages")) {
-        doingCall(of, call.tool, call.summary);
+      const uniqueIds = [...new Set(ids)];
+      if (call.outcome === "done" || call.tool !== "read_passages") {
+        doingCall(
+          of,
+          call.tool,
+          call.summary,
+          call.readBatch,
+          call.tool === "read_passages" && call.outcome === "done" ? uniqueIds : undefined,
+        );
       }
+      if (call.outcome === "done" && (call.tool === "search" || call.tool === "read_passages")) {
+        for (const id of uniqueIds) of.found.add(id);
+      }
+      const read =
+        call.tool === "read_passages" &&
+        call.outcome === "done" &&
+        !call.readBatch &&
+        uniqueIds.length === 1
+          ? uniqueIds[0]
+          : undefined;
       const mind = call.effects.find(({ scope }) => scope.kind === "mind")?.scope;
       const other = mind?.kind === "mind" && mind.mindId !== mindId ? mind.mindId : undefined;
-      if (readIds.length > 0) {
-        const single = readIds.length === 1;
-        const seen = of.named.get(call.tool) ?? new Set<string>();
-        let lastName = "";
-        for (const read of readIds) {
-          of.found.add(read);
-          const name =
-            (single ? call.summary : options.documentNamed?.(pairing.id, { documentId: read })) ||
-            call.summary;
-          if (name !== "") {
-            seen.add(name);
-            lastName = name;
-          }
-          const sofar = single ? (of.readOf.get(read) ?? 0) + (call.count ?? 0) : undefined;
-          if (sofar !== undefined) of.readOf.set(read, sofar);
-          const total = single ? passagesIn(read) : 0;
-          const part =
-            sofar !== undefined && total > 0 && sofar < total
-              ? Math.round((sofar / total) * 100)
-              : undefined;
-          of.steps.push({
-            kind: "call",
-            tool: call.tool,
-            summary: name,
-            documentId: read,
-            ...(part !== undefined && { part }),
-          });
-        }
-        of.named.set(call.tool, seen);
-        if (!single) {
-          of.calledSince = true;
-          of.doing = { kind: "call", tool: call.tool, summary: lastName, count: seen.size };
-        }
+      if (read) {
+        const sofar = (of.readOf.get(read) ?? 0) + (call.count ?? 0);
+        of.readOf.set(read, sofar);
+        const total = passagesIn(read);
+        const part = total > 0 && sofar < total ? Math.round((sofar / total) * 100) : undefined;
+        of.steps.push({
+          kind: "call",
+          tool: call.tool,
+          summary: call.summary,
+          documentId: read,
+          ...(part !== undefined && { part }),
+        });
       } else {
         of.steps.push({
           kind: "call",
           tool: call.tool,
           summary: call.summary,
           done: call.outcome === "done",
+          ...(call.tool === "read_passages" &&
+            call.outcome === "done" && { documentIds: uniqueIds }),
+          ...(call.readBatch && { readBatch: call.readBatch }),
           ...(other && call.outcome === "done" && { mindId: other }),
           ...(other && call.tool === "propose_changes" && call.count && { waiting: call.count }),
           ...(call.saved && call.outcome === "done" && { file: call.saved }),
@@ -2200,18 +2253,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       calling: (tool, summary = "") => {
         const of = current ?? latest;
         const queued = of.pendingSummaries.get(tool);
-        let initialSummary = summary;
-        if (initialSummary === "") {
-          initialSummary = queued?.shift() ?? "";
-        } else if (queued && queued[0] === initialSummary) {
-          queued.shift();
+        let entry: PendingCallSummary | undefined;
+        if (summary === "") {
+          entry = queued?.shift();
+        } else if (queued && queued[0]?.summary === summary) {
+          entry = queued.shift();
         }
-        const active = { tool, summary: initialSummary };
+        const active: ActiveCall = {
+          tool,
+          summary: summary !== "" ? summary : (entry?.summary ?? ""),
+          ...(entry?.readBatch && { readBatch: entry.readBatch }),
+          ...(entry?.documentIds && { documentIds: entry.documentIds }),
+        };
         calls += 1;
         of.calls += 1;
         of.activeCalls.push(active);
         heard();
-        doingCall(of, tool, initialSummary);
+        doingCall(of, tool, active.summary, active.readBatch, active.documentIds);
         tellWorking();
         return {
           own: of.own,
@@ -3145,6 +3203,16 @@ interface Held {
   stays?: boolean;
 }
 
+interface PendingCallSummary {
+  summary: string;
+  readBatch?: NoteReadBatch;
+  documentIds?: readonly string[];
+}
+
+interface ActiveCall extends PendingCallSummary {
+  tool: AgentToolName;
+}
+
 /** A request of a run as its AI works on it, the first or one sent meanwhile and taken (#3765). */
 interface Taken {
   turnId: string;
@@ -3152,6 +3220,7 @@ interface Taken {
   doing: NoteDoing | null;
   written: string;
   named: Map<string, Set<string>>;
+  readDocIds: Set<string>;
   applied: NoteChangeApplied[];
   waiting: Map<string, { mindId: string; title: string; count: number }>;
   made: { mindId: string; title: string }[];
@@ -3165,8 +3234,8 @@ interface Taken {
   calledSince: boolean;
   /** Its calls still running, and its end, once its AI took a later request, kept until they end. */
   calls: number;
-  activeCalls: { tool: AgentToolName; summary: string }[];
-  pendingSummaries: Map<AgentToolName, string[]>;
+  activeCalls: ActiveCall[];
+  pendingSummaries: Map<AgentToolName, PendingCallSummary[]>;
   closing: (() => void) | null;
   /** The changes it applied in the Note asked from, by their request ids. */
   own: Set<string>;
@@ -3178,6 +3247,7 @@ const taking = (turnId: string, startedAt: string): Taken => ({
   doing: null,
   written: "",
   named: new Map(),
+  readDocIds: new Set(),
   applied: [],
   waiting: new Map(),
   made: [],
