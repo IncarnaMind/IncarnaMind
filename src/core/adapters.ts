@@ -1276,6 +1276,12 @@ export interface CalendarServiceConfig {
 
 export interface CoreAdapters {
   paths: Paths;
+  /**
+   * This build's identity, which changes whenever its code may: what the core works out of a Note
+   * and keeps (what frames its results, for Home's row, #3986) stands only for the build that
+   * worked it out, since another may read the Note otherwise.
+   */
+  build: string;
   /** The OS's preferred languages, most preferred first, as BCP 47 tags such as "zh-Hans-CN". */
   systemLanguages(): readonly string[];
   /**

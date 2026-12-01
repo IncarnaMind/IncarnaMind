@@ -185,6 +185,7 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
     copyFileSync(migratedDatabase(), database);
   }
   const core = createCore({
+    build: "tests",
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Priya Raman",
     keychain: createMemoryKeychain(),

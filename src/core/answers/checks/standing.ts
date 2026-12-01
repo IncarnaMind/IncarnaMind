@@ -9,6 +9,7 @@ import * as Y from "yjs";
 import {
   type ClaimCheckShown,
   claimCheckShown,
+  judgedOtherwise,
   type NoteFooting,
 } from "../../../shared/claimChecks";
 import { mindCheckOf } from "../../../shared/mindCheck";
@@ -410,6 +411,9 @@ export const fingerprintOf = ({ claim, context }: { claim: string; context: stri
  */
 export const TITLE_FRAMES = false;
 
+/** What of a Note's title frames its sentences: the whole of it once `TITLE_FRAMES` says so. */
+export const framingTitle = (title: string) => (TITLE_FRAMES ? title.trim() : "");
+
 /** What one reading of a Note keeps while it works out its sentences' framings. */
 interface FramingRead {
   layouts: Map<Y.XmlElement, TableLayout>;
@@ -430,7 +434,7 @@ function framingOf(element: Y.XmlElement, read: FramingRead, title: string): str
     column = "",
   } = sentenceContext(element, read.layouts, true, "", read.sections);
   const context = JSON.stringify([
-    TITLE_FRAMES ? title.trim() : "",
+    framingTitle(title),
     frame.heading ?? "",
     frame.above ?? "",
     frame.table ?? "",
@@ -557,9 +561,31 @@ export function judgedNow(
   title: string,
   skippedOverride?: ReadonlySet<string>,
 ): Map<string, JudgedWith> {
-  const judged = new Map<string, JudgedWith>();
+  return new Map(
+    [...judgedEach(blocks, title, skippedOverride)].map(({ id, now }) => [id, now] as const),
+  );
+}
+
+/**
+ * The results in `blocks` that read otherwise now than what they were judged with, with what each
+ * would be judged with now (`judgedNow`), by id: what a reading needs of `judgedNow` to say which
+ * need a new check, kept for Home's rows when the Note is stored (#3986).
+ */
+export function reframedNow(blocks: Y.XmlFragment, title: string): Map<string, JudgedWith> {
+  const reframed = new Map<string, JudgedWith>();
+  for (const { id, recorded, now } of judgedEach(blocks, title)) {
+    if (judgedOtherwise(recorded, now)) reframed.set(id, now);
+  }
+  return reframed;
+}
+
+function* judgedEach(
+  blocks: Y.XmlFragment,
+  title: string,
+  skippedOverride?: ReadonlySet<string>,
+): Generator<{ id: string; recorded: JudgedWith; now: JudgedWith }> {
   const marks = markedSentences(blocks).filter(({ check }) => check.judgedWith !== undefined);
-  if (marks.length === 0) return judged;
+  if (marks.length === 0) return;
   const framing = framingReader(title);
   let fileOf: ((mark: (typeof marks)[number], recorded: JudgedWith) => JudgedWith) | undefined;
   const fileReader = () => {
@@ -585,18 +611,21 @@ export function judgedNow(
         : {};
     };
   };
+  const seen = new Set<string>();
   for (const mark of marks) {
     const { check } = mark;
-    if (judged.has(check.id) || !check.judgedWith) continue;
+    if (seen.has(check.id) || !check.judgedWith) continue;
     const now: JudgedWith = {};
     if (check.judgedWith.file !== undefined || check.judgedWith.rows !== undefined) {
       fileOf ??= fileReader();
       Object.assign(now, fileOf(mark, check.judgedWith));
     }
     if (check.judgedWith.framing !== undefined) now.framing = framing(mark.element);
-    if (Object.keys(now).length > 0) judged.set(check.id, now);
+    if (Object.keys(now).length > 0) {
+      seen.add(check.id);
+      yield { id: check.id, recorded: check.judgedWith, now };
+    }
   }
-  return judged;
 }
 
 /** Whoever reads a Note's results, and the Note's Documents and settings as they are now. */

@@ -482,6 +482,7 @@ import {
   REFERENCE_SERVICE_URLS,
 } from "./referenceRecords";
 import { parseReference } from "./references";
+import { createReframedResults } from "./reframedResults";
 import { BUILT_IN_RERANKING_MODEL, createRerankingModel } from "./reranking";
 import { createResearch } from "./research";
 import { createRepliesOut } from "./runs/replies";
@@ -1075,6 +1076,17 @@ export function createCore(adapters: CoreAdapters): Core {
         rebuildFigureRetention(mindId);
         retainCheckEvidence?.(mindId);
       },
+      compacted: (mindId, keys) => {
+        try {
+          reframed.compacted(mindId, keys);
+        } catch (error) {
+          // Runs inside the compaction's transaction: a Note is worked out again rather than fail it.
+          console.error(
+            `Mind ${mindId}: keeping its results' frames through compaction failed`,
+            error,
+          );
+        }
+      },
       upgrade: (blocks) => {
         const keyed = keyMarks(blocks);
         const cleaned = cleanStagedProposals(blocks);
@@ -1083,6 +1095,22 @@ export function createCore(adapters: CoreAdapters): Core {
     },
   );
   const mindSnapshots = createMindSnapshots(content);
+  const reframed = createReframedResults({
+    db,
+    now,
+    build: adapters.build,
+    content,
+    title: (mindId) => {
+      try {
+        return mindName(minds.get(mindId));
+      } catch (error) {
+        if (error instanceof NotFoundError) return null;
+        throw error;
+      }
+    },
+    known: (mindId) => events.emit("mind.reframed", { mindId }),
+    reportError: (error) => console.error(error),
+  });
   const noteConversations = createNoteConversations({
     content,
     mindIds: () => minds.list().map((mind) => mind.id),
@@ -1107,7 +1135,13 @@ export function createCore(adapters: CoreAdapters): Core {
     db,
     now,
     content,
-    readAgain: (mindId) => noteReadAgain?.(mindId),
+    readAgain: (mindId) => {
+      try {
+        noteReadAgain?.(mindId);
+      } finally {
+        reframed.keep(mindId);
+      }
+    },
     reportError: (error) => console.error(error),
   });
   // The record of AI use stays on this computer: it takes nothing from the network or the usage-data catalog.
@@ -8345,12 +8379,11 @@ export function createCore(adapters: CoreAdapters): Core {
           }
           throw error;
         }
-        found.push(
-          await mindSnapshots.read(mindId, () => ({
-            versions: versionsFor(mind.id),
-            folderId: mind.folderId,
-          })),
-        );
+        const snapshot = await mindSnapshots.read(mindId, () => ({
+          versions: versionsFor(mind.id),
+          folderId: mind.folderId,
+        }));
+        found.push({ ...snapshot, judged: reframed.of(mindId) });
       }
       return found;
     },
@@ -10793,6 +10826,7 @@ export function createCore(adapters: CoreAdapters): Core {
       checkpoints.close();
       aiUse.close();
       mindIndex.close();
+      reframed.close();
       events.clear();
       content.closeAll();
       unsaved.quit();

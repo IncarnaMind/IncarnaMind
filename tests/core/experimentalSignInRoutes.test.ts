@@ -2,10 +2,10 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { build } from "vite";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { ANTHROPIC_OAUTH } from "../../src/core/providers/claudeAccount/config";
 import { COPILOT_PROFILES } from "../../src/core/providers/copilot/config";
+import { bundle } from "../helpers/bundle";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -43,20 +43,8 @@ function routes(): { config: string; texts: string[] }[] {
   ];
 }
 
-async function bundle(config: string, on: boolean): Promise<string> {
-  const output = await build({
-    configFile: false,
-    root,
-    logLevel: "silent",
-    define: { __EXPERIMENTAL_SIGN_IN_ROUTES__: JSON.stringify(on) },
-    build: { ssr: config, write: false, minify: false },
-  });
-  const results = Array.isArray(output) ? output : "output" in output ? [output] : [];
-  return results
-    .flatMap((result) => result.output)
-    .map((chunk) => (chunk.type === "chunk" ? chunk.code : ""))
-    .join("\n");
-}
+const bundled = (config: string, on: boolean) =>
+  bundle(config, { __EXPERIMENTAL_SIGN_IN_ROUTES__: JSON.stringify(on) });
 
 async function sourceFiles(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true, recursive: true });
@@ -68,8 +56,8 @@ async function sourceFiles(dir: string): Promise<string[]> {
 describe("The experimental sign-in routes", () => {
   test("are in a bundle built with them, and not at all in one built without", async () => {
     for (const { config, texts } of routes()) {
-      const withRoutes = await bundle(config, true);
-      const without = await bundle(config, false);
+      const withRoutes = await bundled(config, true);
+      const without = await bundled(config, false);
       for (const text of texts) {
         expect(withRoutes, text).toContain(text);
         expect(without, text).not.toContain(text);
@@ -81,7 +69,7 @@ describe("The experimental sign-in routes", () => {
     const folder = await mkdtemp(join(tmpdir(), "copilot-config-"));
     onTestFinished(() => rm(folder, { recursive: true, force: true }));
     const file = join(folder, "config.mjs");
-    await writeFile(file, await bundle("src/core/providers/copilot/config.ts", false));
+    await writeFile(file, await bundled("src/core/providers/copilot/config.ts", false));
     const built: {
       COPILOT_PROFILES: Record<string, { clientId: string; experimental?: boolean }>;
     } = await import(pathToFileURL(file).href);

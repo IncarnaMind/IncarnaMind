@@ -291,6 +291,8 @@ export async function openLibrary(options: LibraryOptions): Promise<Library> {
     await symlink(options.modelCache, modelsLink, "junction");
   }
   const adapters: CoreAdapters = {
+    // Each run starts on a new data folder, so nothing it keeps is read by another build.
+    build: "eval",
     paths: {
       dataDir,
       home: join(dataDir, "home"),
