@@ -405,6 +405,7 @@ async function written(
     core,
     sources,
     reportId: report.id,
+    harbourId: harbour.id,
     mindId: mind.id,
     otherId: other.id,
     client,
@@ -421,6 +422,68 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   beforeAll(async () => {
     await buildAgentShim();
   }, 60_000);
+
+  // protects=the request handed to the run says in one line how many parts the Note's Folder's whole text comes in and their plan, never its Documents' names, and the run's own connection reads every part at once with that plan, no list_minds first, each part served from it and every Document given (#3970); fails_when=the line is missing, lists the Documents, or names a plan the run's connection doesn't know, so the AI lists the Folder first or reads it again from part 1
+  it("hands the run its Folder's parts and plan, read in one round with no listing", async () => {
+    const reads: { plan?: string; documents: { documentId: string }[] }[] = [];
+    let listed = 0;
+    const run = runner(async (agent, request) => {
+      const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const [, parts, plan] = request.prompt.match(/in (\d+) parts with plan ([a-z0-9]+)/) ?? [];
+      const answers = await Promise.all(
+        Array.from({ length: Number(parts ?? 0) }, (_, at) =>
+          agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
+        ),
+      );
+      reads.push(...answers.map((each) => structured<(typeof reads)[number]>(each)));
+      return { kind: "finished", reply: "Read every report." };
+    });
+    const {
+      core,
+      mindId,
+      reportId,
+      harbourId: folderId,
+      sources,
+      ended,
+    } = await written(run.adapter);
+    core.on("agents.activity", (each) => {
+      if (each.tool === "list_minds") listed += 1;
+    });
+    const paragraph = (at: number) =>
+      `Crossing ${at}: the harbour office counted ${100 + at} sailings, and the duty manager noted each one. `.repeat(
+        8,
+      );
+    const reports = await addAndProcess(
+      core,
+      await Promise.all(
+        Array.from({ length: 6 }, (_, report) =>
+          writeSourceFile(
+            sources,
+            `Crossings ${report + 1}.md`,
+            `# Crossings ${report + 1}\n\n${Array.from({ length: 50 }, (_, at) => paragraph(report * 100 + at)).join("\n\n")}\n`,
+          ),
+        ),
+      ),
+    );
+    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
+
+    await core.askInNote({ mindId, words: "summarise every report in the Folder" });
+    await ended();
+    const [request] = run.runs;
+    const line = request?.prompt.split("\n").find((each) => each.startsWith("Its Folder"));
+    expect(line).toMatch(
+      new RegExp(
+        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 7 Documents\\. When the request needs their whole text, it comes in \\d+ parts with plan [a-z0-9]+: ask read_passages for parts 1 to \\d+ at once with that plan, no list_minds first\\.$`,
+      ),
+    );
+    expect(request?.prompt).not.toContain("Crossings 1");
+    expect(reads.length).toBeGreaterThan(1);
+    const plan = line?.match(/with plan ([a-z0-9]+)/)?.[1];
+    expect(reads.every((each) => each.plan === plan)).toBe(true);
+    const given = new Set(reads.flatMap((each) => each.documents.map((at) => at.documentId)));
+    expect(given).toEqual(new Set([reportId, ...reports.map((each) => each.id)]));
+    expect(listed).toBe(0);
+  });
 
   // protects=a change to the selected words of the Note asked from applies at once, with Undo, through the same asked-changes path as the assistant's, and changes nothing outside them; the run gets every Tool of IncarnaMind's server, none of its own, and the request's words and selection; fails_when=the change waits, applies outside the selection, or the run is given less or more than the connection's Tools
   it("applies a change inside the selection at once, and nothing else", async () => {
