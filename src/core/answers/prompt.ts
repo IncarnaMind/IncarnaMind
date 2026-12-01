@@ -862,11 +862,21 @@ function unreadInLibrary(unread: readonly UnreadFile[]): string {
 }
 
 /**
+ * The Library's Documents read in part (workbooks with cut/unread sheets, PDFs with unread pages
+ * or form fields that still hold Passages), bounded like `partialUnreadNote` (#3995).
+ */
+function partialInLibrary(unread: readonly UnreadFile[]): string {
+  const line = partialUnreadNote(unread.filter((file) => file.documentId !== null));
+  return line ? ` In the Library, ${line.charAt(0).toLowerCase()}${line.slice(1)}` : "";
+}
+
+/**
  * The Library's own count, when it holds more Documents than this Answer can use (#1333):
  * told only its scope's one, models said the Library held one.
  */
 function libraryNote(library: LibraryDocuments, scoped: boolean): string {
-  return `Never say the Library holds fewer Documents than ${library.total}. When the Question names more Documents than ${scoped ? "the Search scope" : "this Answer"} can use, say in one sentence which you used and why, or ask which ones in one line.${unreadInLibrary(library.unread ?? [])}`;
+  const unread = library.unread ?? [];
+  return `Never say the Library holds fewer Documents than ${library.total}. When the Question names more Documents than ${scoped ? "the Search scope" : "this Answer"} can use, say in one sentence which you used and why, or ask which ones in one line.${unreadInLibrary(unread)}${partialInLibrary(unread)}`;
 }
 
 /** How many Documents the User has, the Library's whole count when it is more than `listed` (#1333). */

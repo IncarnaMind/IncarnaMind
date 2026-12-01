@@ -17,9 +17,10 @@ import {
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { buildAgentShim, connectModernAgent, startAgentsCore } from "../helpers/agents";
-import { askAndFinish, setUpWithDocuments } from "../helpers/citations";
+import { answerEnded, askAndFinish, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, NO_MODEL_FILES, startCore } from "../helpers/core";
 import { addAndProcess, waitForProcessing } from "../helpers/documents";
+import { question, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 
@@ -526,6 +527,66 @@ describe("PDF unread pages and form fields across Tools, check, and Answers (#39
     expect(partialForm).not.toContain(
       "IncarnaMind couldn't read the text of some Documents in the search",
     );
+  }, 60_000);
+
+  // protects=a scoped Answer's Library line names partly read Documents outside the scope in their own bounded read-in-part clause while keeping wholly unread Documents in unreadInLibrary (#3995); fails_when=a partly read PDF outside the Answer's scope vanishes from libraryNote or is listed under "no search finds anything in it".
+  test("scoped Answer Library line names an out-of-scope partly read PDF once in its own read-in-part clause alongside a wholly unread scan", async () => {
+    const recognizer = createFakeTextRecognizer({
+      script: {
+        pages: {
+          1: { lines: ["Partial report cover page."] },
+          2: { fail: "Scan failed on page 2." },
+        },
+      },
+    });
+    const xfa =
+      '<?xml version="1.0"?><xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><record>unread-xfa</record></xfa:data></xfa:datasets></xdp:xdp>';
+    const seenSystems: string[] = [];
+    const model = scriptedModel((call: ModelCall) => {
+      if (call.system) seenSystems.push(call.system);
+      return { text: "Checked." };
+    });
+
+    const { core, client, mind, documents } = await setUpWithDocuments(
+      model,
+      [
+        {
+          name: "Partial.pdf",
+          contents: buildPdf([{ scan: SCAN_IMAGE }, { scan: SCAN_IMAGE }]),
+        },
+        {
+          name: "Scanned form.pdf",
+          contents: buildPdf([{ image: true }], { xfa }),
+        },
+        {
+          name: "Tariff.md",
+          contents: "# Tariff\n\nBerth tariff is 50 euros per night.",
+        },
+      ],
+      { textRecognizer: recognizer, textRecognitionModelSource: NO_MODEL_FILES },
+    );
+    const tariffDoc = documents.find((d) => d.name === "Tariff");
+    if (!tariffDoc) throw new Error("Expected Tariff Document");
+    const tariffFolder = await core.createLibraryGroup({ name: "Tariffs", description: "" });
+    await core.assignDocumentGroup(tariffDoc.id, tariffFolder.id);
+
+    const asked = question("What Documents are in my Library?", undefined, {
+      folderIds: [tariffFolder.id],
+    });
+    writeMind(client, [asked]);
+    await client.settled();
+    const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
+    if (!result.asked) throw new Error(`Question wasn't asked: ${JSON.stringify(result)}`);
+    const ended = await answerEnded(core, result.answerId);
+    if (ended.event !== "finished") throw new Error(JSON.stringify(ended.payload));
+
+    const system = seenSystems.join("\n");
+    expect(system).toContain(
+      'In the Library, read in part: "Partial.pdf" (Page 2 not read: scanned page the text reader couldn\'t read).',
+    );
+    expect(system.split('"Partial.pdf"').length - 1).toBe(1);
+    expect(system).toContain('"Scanned form.pdf" (some page content couldn\'t be read)');
+    expect(system).not.toContain('"Partial.pdf" (scanned page 2 wasn\'t read)');
   }, 60_000);
 
   // protects=citing a partly read PDF by file path succeeds on its readable pages, carries notRead (with text: null) when a quote isn't found, refuses a 0-Passage unreadable PDF, and batched unreadPartial reports exact page ranges for multiple partly read PDFs (#3995); fails_when=citedFiles rejects status==='failed' PDFs with Passages, drops notRead on not-found, or drops unread pages when batching multiple PDFs.
