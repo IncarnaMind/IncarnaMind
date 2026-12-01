@@ -1029,6 +1029,8 @@ const SEARCHED_PASSAGES = 3;
 export const MAX_LISTED_DOCUMENTS = 50;
 /** How many times `check_mind` reads its record while what the agent reaches changes under it. */
 const MAX_RECORD_READS = 3;
+/** Checks asked for in chat kept at once, all AIs' together: the oldest beyond is forgotten. */
+const DIRECT_CHECKS_KEPT = 200;
 
 /** The most claims `check_mind` lists as needing a look. */
 export const MAX_CHECKED_CLAIMS = 60;
@@ -1410,9 +1412,31 @@ export interface AgentAccessDeps {
 export interface CheckRuns {
   running: Map<string, Promise<OutsideCheck>>;
   started: Map<string, number[]>;
+  /**
+   * Each AI's check of a Note it was asked for in chat, by pairing and Note, so another of its
+   * connections carries it on (#3948).
+   */
+  direct: Map<string, DirectCheck>;
 }
 
-export const createCheckRuns = (): CheckRuns => ({ running: new Map(), started: new Map() });
+/** An AI's check of a Note asked for in chat, whichever of its connections it goes on in. */
+export interface DirectCheck {
+  /** The tasks it handed out, so a call that names one is of this check. */
+  tasks: Set<string>;
+  /** Whether a report of one of them landed. */
+  reported: boolean;
+  /**
+   * In a check of every sentence again (#3941), the sentences judged in it, by `lineId`, and the
+   * sentence each number of each task named; `done` once every sentence was.
+   */
+  again?: { ids: Set<string>; byTask: Map<string, Map<number, string>>; done: boolean };
+}
+
+export const createCheckRuns = (): CheckRuns => ({
+  running: new Map(),
+  started: new Map(),
+  direct: new Map(),
+});
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -3442,15 +3466,26 @@ export function createAgentAccess(
   /** How many draws this connection made: each run's first is small, so its first marks come soon. */
   let draws = 0;
   /**
-   * Sentences already judged in an `again: true` pass on this connection, by mindId (#3941):
-   * tracked by `lineId` (blockId + occurrence + text) so identical sentences on one page stay
-   * distinct, deletions above never skip a shifted sentence, and copies inserted above are still
-   * pending.
+   * This AI's check of a Note asked for in chat, on whichever of its connections it began; with
+   * `start`, a new one. Sentences judged in an `again: true` pass are tracked by `lineId` (blockId
+   * + occurrence + text) so identical sentences on one page stay distinct, deletions above never
+   * skip a shifted sentence, and copies inserted above are still pending (#3941).
    */
-  const recheckDone = new Map<
-    string,
-    { ids: Set<string>; byTask: Map<string, Map<number, string>> }
-  >();
+  const directKey = (pairingId: string, mindId: string) => `${pairingId}\u0000${mindId}`;
+  const directCheck = (pairingId: string, mindId: string, start = false): DirectCheck => {
+    const { direct } = deps.checkRuns;
+    const key = directKey(pairingId, mindId);
+    const going = start ? undefined : direct.get(key);
+    if (going) return going;
+    const check: DirectCheck = { tasks: new Set(), reported: false };
+    direct.delete(key);
+    direct.set(key, check);
+    for (const oldest of direct.keys()) {
+      if (direct.size <= DIRECT_CHECKS_KEPT) break;
+      direct.delete(oldest);
+    }
+    return check;
+  };
   const sentenceIdOf = (each: {
     n: number;
     text: string;
@@ -3704,13 +3739,12 @@ export function createAgentAccess(
       sheetFraming,
       framed,
     } = found.value;
-    const doneInAgain = every ? recheckDone.get(mind.id) : undefined;
+    const check = directCheck(pairing.id, mind.id);
+    const doneInAgain = every ? check.again : undefined;
     const pendingSentences = doneInAgain
       ? allSentences.filter((each) => !doneInAgain.ids.has(sentenceIdOf(each)))
       : allSentences;
-    if (every && doneInAgain && pendingSentences.length === 0) {
-      recheckDone.delete(mind.id);
-    }
+    if (doneInAgain && pendingSentences.length === 0) doneInAgain.done = true;
     const title = clipLabel(mindName(mind));
     /**
      * A direct task's result with its workbook's sheets in what is left of the bound, the rest
@@ -3850,15 +3884,11 @@ export function createAgentAccess(
       };
       const recordAgainTask = (shown: typeof eligible) => {
         if (!every) return;
-        const tracker = recheckDone.get(mind.id) ?? {
-          ids: new Set<string>(),
-          byTask: new Map<string, Map<number, string>>(),
-        };
-        if (!recheckDone.has(mind.id)) {
-          for (const each of tooLongItems) tracker.ids.add(sentenceIdOf(each));
-          recheckDone.set(mind.id, tracker);
+        if (!check.again) {
+          check.again = { ids: new Set(), byTask: new Map(), done: false };
+          for (const each of tooLongItems) check.again.ids.add(sentenceIdOf(each));
         }
-        tracker.byTask.set(task, new Map(shown.map((each) => [each.n, sentenceIdOf(each)])));
+        check.again.byTask.set(task, new Map(shown.map((each) => [each.n, sentenceIdOf(each)])));
       };
       // Sentences too long to fit whole on a page of their own without the rules are never cut: mark
       // Not checked ("too-long"), the same whichever page they would have been on (#3948).
@@ -3948,6 +3978,7 @@ export function createAgentAccess(
             if (!rules.sent) {
               return { kind: "waits", ...(tooLongNotice !== undefined && { tooLongNotice }) };
             }
+            check.tasks.add(task);
             return {
               kind: "alone",
               result: around({
@@ -3980,6 +4011,7 @@ export function createAgentAccess(
           shown.map((each) => each.n),
         );
         recordAgainTask(shown);
+        check.tasks.add(task);
         lastDirectTaskByMind.set(mind.id, task);
         return {
           kind: "page",
@@ -4760,6 +4792,8 @@ export function createAgentAccess(
         return stillReading();
       case "changed":
         return new AgentRefusedError("changed", t("agents.check.taskChanged"));
+      case "unknown-task":
+        return new AgentRefusedError("changed", t("agents.check.taskUnknown"));
     }
   };
 
@@ -8640,8 +8674,15 @@ export function createAgentAccess(
             }
           }
           const every = input?.again === true;
-          if (!every) recheckDone.delete(mind.id);
+          // A check of every sentence again goes on only as one; any other call begins a new check.
+          const going = directCheck(pairing.id, mind.id);
+          const check =
+            every === (going.again !== undefined) && !going.again?.done
+              ? going
+              : directCheck(pairing.id, mind.id, true);
+          if (every) check.again ??= { ids: new Set(), byTask: new Map(), done: false };
           const runKey = checkRunOf(pairing.id, mind.id);
+          const named = typeof input?.task === "string" ? input.task.trim() : "";
           const next = directPage(
             pairing,
             mind,
@@ -8650,7 +8691,7 @@ export function createAgentAccess(
             checkNotRead,
             runKey,
             afterAlone,
-            checkRuns.get(mind.id)?.going === true,
+            check.reported && check.tasks.has(named),
             (page) => page,
           );
           if (next.kind === "page" || next.kind === "alone") {
@@ -8904,7 +8945,7 @@ export function createAgentAccess(
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
           if (!landed.ok) {
-            if (share && landed.reason === "changed") {
+            if (share && (landed.reason === "changed" || landed.reason === "unknown-task")) {
               deps.giveBack(task, share);
               if (heldTask === task) heldTask = null;
             }
@@ -8922,7 +8963,14 @@ export function createAgentAccess(
             evidenceUnkept,
             left,
           } = landed.value;
-          const trackedAgain = recheckDone.get(mind.id);
+          const check = share
+            ? undefined
+            : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
+          if (check?.tasks.has(task)) check.reported = true;
+          const trackedAgain = check?.again;
+          // Only a pass IncarnaMind keeps the progress of can say it is done (#3948).
+          const againUntracked =
+            !share && landed.value.again === true && trackedAgain === undefined;
           let moreAgainPending = false;
           if (trackedAgain) {
             const byN = trackedAgain.byTask.get(task);
@@ -8953,7 +9001,7 @@ export function createAgentAccess(
                     (each) => !trackedAgain.ids.has(sentenceIdOf(each)),
                   );
               }
-              if (!moreAgainPending) recheckDone.delete(mind.id);
+              if (!moreAgainPending) trackedAgain.done = true;
             } else {
               moreAgainPending = true;
             }
@@ -9059,6 +9107,7 @@ export function createAgentAccess(
           if (task === NOTHING_LEFT_TASK && lines.length === 0) {
             lines.push(t("agents.check.reportNothingLeft"));
           }
+          if (againUntracked && !again) lines.push(t("agents.check.againUntracked"));
           if (
             !share &&
             !again &&
@@ -9193,7 +9242,7 @@ export function createAgentAccess(
             changed.length > 0 ||
             evidenceUnkept.some((each) => !each.ended);
           let page: DirectPage<AgentReported> | null = null;
-          if (!share && !redo && morePending) {
+          if (!share && !redo && morePending && !againUntracked) {
             try {
               page = directPage(
                 pairing,
@@ -9217,13 +9266,16 @@ export function createAgentAccess(
             }
           }
           // What was left may all have been too long to give.
-          const ended = !morePending || page?.kind === "none";
+          const ended = !againUntracked && (!morePending || page?.kind === "none");
           const checkEnds = !again && changed.length === 0 && explainIn === null && ended;
           if (checkEnds) {
             const unkept = share
               ? 0
               : (deps.finalizeUnkept?.(mind.id, undefined, reportRunKey) ?? 0);
             checkRuns.delete(mind.id);
+            // A pass of every sentence again stays known as done, for a report of it heard late.
+            if (trackedAgain) trackedAgain.done = true;
+            else if (check) deps.checkRuns.direct.delete(directKey(pairing.id, mind.id));
             deps.askedChecks.end(pairing.id, mind.id, unkept > 0 ? { unkept } : undefined);
           } else if (!share) {
             checkRuns.set(mind.id, { scope: reportRunKey, going: true });
@@ -9231,10 +9283,23 @@ export function createAgentAccess(
           // The AI tells the User the check's results, and its own count of what it reported has
           // been wrong: it is given the page's. A check run answers no one, and a report on a Note
           // with nothing left was given the page's counts by check_mind_yourself already.
-          const counts =
+          const record =
             checkEnds && task !== NOTHING_LEFT_TASK && grant?.kind !== "check"
-              ? countedNote((await reachedRecord(mind.id)).record)
+              ? (await reachedRecord(mind.id)).record
               : undefined;
+          const counts = record && countedNote(record);
+          // What the User checked against Documents this AI can't read counts as not checked here,
+          // though their page shows its result (#3465): the line says so, so no count is contradicted.
+          const unseen = record ? record.sentences.filter(beyondReach).length : 0;
+          const countedLine =
+            unseen === 0
+              ? t("agents.check.counted")
+              : t(
+                  unseen === 1
+                    ? "agents.check.countedUnseen.one"
+                    : "agents.check.countedUnseen.other",
+                  { count: unseen },
+                );
           notStopped(hears);
           const drawProblem =
             drawError ?? (more !== null && !more.ok ? notJudged(more.reason, mind).message : null);
@@ -9249,7 +9314,7 @@ export function createAgentAccess(
             page?.kind === "waits" || page?.kind === "none" ? page.tooLongNotice : undefined;
           const after = marksTooLong !== undefined ? [...lines, marksTooLong] : lines;
           const result = counts
-            ? reportOf([...after, t("agents.check.counted")], counts)
+            ? reportOf([...after, countedLine], counts)
             : next && share
               ? packDrawn(mind.id, pairing.id, next, share.left, withDraw)
               : shown

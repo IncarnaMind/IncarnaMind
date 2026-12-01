@@ -8941,7 +8941,7 @@ export const en = {
   "agents.problem.waiting":
     "{paragraph} already has changes waiting in IncarnaMind. Accept or reject them there first.",
   "agents.problem.checkUnshared":
-    "This note, or a Document its check needs, isn’t shared with you in IncarnaMind, so this check stopped and nothing was written.",
+    "This note, or a Document its check needs, isn’t shared with you in IncarnaMind, so this check stopped: this call wrote nothing, and what you reported before stands.",
   "agents.problem.checkTimedOut":
     "This check reached its time limit in IncarnaMind, so it stopped. The results you already reported stand, and nothing more is taken.",
   "agents.problem.stopped": "The User stopped this request in IncarnaMind, so nothing was written.",
@@ -8985,6 +8985,10 @@ export const en = {
   // An outside agent checks a note it wrote with its own model (#3342).
   "agents.check.taskChanged":
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
+  "agents.check.taskUnknown":
+    "IncarnaMind doesn’t hold this task now: it may have restarted since check_mind_yourself gave it. Call check_mind_yourself for the sentences still to judge, with again: true if you were checking every sentence again, then report.",
+  "agents.check.againUntracked":
+    "IncarnaMind has no record of which sentences this check of every sentence again has judged, so it can’t say the check is done. Call check_mind_yourself with again: true to go on: it gives every sentence again.",
   "agents.check.framingChanged":
     "Context above sentences {sentences} changed before this report, so those results weren’t kept. Call check_mind_yourself again for them.",
   "agents.check.framingChanged.one":
@@ -9031,6 +9035,10 @@ export const en = {
     "All workbook sheet parts have been given; judge the sentences and call report_check.",
   "agents.check.counted":
     "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+  "agents.check.countedUnseen.one":
+    "This check is done: counts gives the note’s results as you may see them. The User checked 1 of its sentences against Documents you can’t read: counts has it as not checked, though the User’s page shows its result. Tell the User these numbers, and that their page shows that one’s result, not a count of your own.",
+  "agents.check.countedUnseen.other":
+    "This check is done: counts gives the note’s results as you may see them. The User checked {count} of its sentences against Documents you can’t read: counts has them as not checked, though the User’s page shows their results. Tell the User these numbers, and that their page shows those results, not a count of your own.",
   "agents.check.reportedStand":
     "The results you already reported in this check stand, for sentences it gave you earlier: these are the sentences still to judge.",
   "agents.check.reportNothingLeft":

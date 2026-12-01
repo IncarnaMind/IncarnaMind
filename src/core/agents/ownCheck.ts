@@ -80,7 +80,7 @@ const nextSentences = (given: boolean) =>
  * every sentence again, that call says so, or it would start a check of the rest.
  */
 export const rulesGivenLine = (again = false): string =>
-  `Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call \`check_mind_yourself\`${again ? " with `again: true`" : ""}, which returns them with these sentences.`;
+  `Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call \`check_mind_yourself\` with this \`task\`${again ? " and `again: true`" : ""}: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them.`;
 
 export const RULES_GIVEN = rulesGivenLine();
 

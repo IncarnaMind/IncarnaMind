@@ -8,6 +8,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { RULES_GIVEN, rulesGivenLine } from "../../src/core/agents/ownCheck";
 import { RESULT_BYTES, RESULT_TOKENS, resultSize } from "../../src/core/agents/resultBound";
+import { translate } from "../../src/shared/i18n";
 import {
   agentsAdapter,
   buildAgentShim,
@@ -17,7 +18,10 @@ import {
 import { checkingModel } from "../helpers/checks";
 import { createMemoryKeychain, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
+import { editMind } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
+import { noteCheckView } from "../helpers/noteCheckView";
 import { type Agent, called, type Given, runner, written } from "../helpers/ownRunShared";
 
 const RULES = "Judge every sentence below by these rules";
@@ -183,24 +187,173 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
     }
   }, 120_000);
 
-  // protects=a check_mind_yourself call after a report of the same check says the results already reported stand, in a check of what is left and in one of every sentence again, and the first call says nothing of them; fails_when=the mid-check call gives no such line, or the first call claims results it has none of
-  it("says the results already reported stand when check_mind_yourself is called mid-check", async () => {
+  // protects=a check_mind_yourself call that names a task of this check, once a report of it landed, says the results already reported stand, in a check of what is left and in one of every sentence again; the first call, a call naming no task of the check (another chat on the same connection) and a call that begins a check of every sentence again say nothing of them; fails_when=one of those calls is told results it reported stand, or the call that names the check's task isn't
+  it("says the results already reported stand only to a call that names a task of this check", async () => {
     const { core, agent, mindId } = await library(PIERS);
-    const stand = "The results you already reported in this check stand";
+    const stand = translate("en", "agents.check.reportedStand");
     try {
       const first = await page(agent, "check_mind_yourself", { mindId });
       expect(first.given.how).not.toContain(stand);
-      await report(agent, mindId, first.given);
-      const later = await page(agent, "check_mind_yourself", { mindId });
+      const handed = (await report(agent, mindId, first.given)).given;
+      const otherChat = await page(agent, "check_mind_yourself", { mindId });
+      expect(otherChat.given.how).not.toContain(stand);
+      const later = await page(agent, "check_mind_yourself", { mindId, task: handed.task });
       expect(later.given.how).toContain(stand);
-      for (let next = later.given; (next.sentences ?? []).length > 0; ) {
+      const begun = await page(agent, "check_mind_yourself", {
+        mindId,
+        again: true,
+        task: handed.task,
+      });
+      expect(begun.given.how).not.toContain(stand);
+      expect(begun.given.sentences?.[0]?.text).toBe(PIERS[0]);
+      const againHanded = (await report(agent, mindId, begun.given)).given;
+      const againLater = await page(agent, "check_mind_yourself", {
+        mindId,
+        again: true,
+        task: againHanded.task,
+      });
+      expect(againLater.given.how).toContain(stand);
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=a check of every sentence again carries on in a new connection of the same AI: the call its line names gives the sentences the last report held, a report of them hands on the rest, and only once every sentence has a result from this check does a report say it is done and give counts; fails_when=the new connection's report ends the check with counts while sentences of it were never given, or its call starts the check over
+  it("carries a check of every sentence again on in a new connection, and says it is done only at its end", async () => {
+    const note = PIERS.slice(0, 120);
+    const { core, agent, launch, mindId } = await library(note);
+    const resumed = await connectLegacyAgent(launch);
+    try {
+      for (
+        let next = (await page(agent, "check_mind_yourself", { mindId })).given;
+        (next.sentences ?? []).length > 0;
+      ) {
         next = (await report(agent, mindId, next)).given;
       }
-      const again = await page(agent, "check_mind_yourself", { mindId, again: true });
-      expect(again.given.how).not.toContain(stand);
-      await report(agent, mindId, again.given);
-      const againLater = await page(agent, "check_mind_yourself", { mindId, again: true });
-      expect(againLater.given.how).toContain(stand);
+      const first = (await page(agent, "check_mind_yourself", { mindId, again: true })).given;
+      const handed = (await report(agent, mindId, first)).given;
+      expect(handed.counts).toBeUndefined();
+      expect((handed.sentences ?? []).length).toBeGreaterThan(0);
+      expect(handed.more).toContain("again: true");
+      await agent.close();
+
+      const judged = [...(first.sentences ?? []), ...(handed.sentences ?? [])].map(
+        ({ text }) => text,
+      );
+      const rest = (await report(resumed, mindId, handed)).given;
+      expect(rest.counts).toBeUndefined();
+      const held = (rest.sentences ?? []).map(({ text }) => text);
+      expect(held.length).toBeGreaterThan(0);
+
+      const asked = (
+        await page(resumed, "check_mind_yourself", { mindId, again: true, task: rest.task })
+      ).given;
+      expect(asked.how).toContain(RULES);
+      expect(asked.how).toContain(translate("en", "agents.check.reportedStand"));
+      const askedTexts = (asked.sentences ?? []).map(({ text }) => text);
+      expect(askedTexts.length).toBeGreaterThan(0);
+      expect(askedTexts).toEqual(held.slice(0, askedTexts.length));
+
+      let next = asked;
+      while ((next.sentences ?? []).length > 0) {
+        judged.push(...(next.sentences ?? []).map(({ text }) => text));
+        next = (await report(resumed, mindId, next)).given;
+        if ((next.sentences ?? []).length > 0) expect(next.counts).toBeUndefined();
+      }
+      expect([...judged].sort()).toEqual([...note].sort());
+      expect(next.counts).toMatchObject({ needLook: note.length });
+      expect(next.next).toContain(translate("en", "agents.check.counted"));
+    } finally {
+      await resumed.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=a report of a page of a check of every sentence again that reaches IncarnaMind after it restarted, which no longer holds the page or the check, is refused saying so and to call check_mind_yourself with again: true, never ended with counts; following that, every sentence is given again; fails_when=the report says the Note changed, ends the check, or gives counts while sentences of the check were never judged
+  it("tells a report of a check of every sentence again after a restart to go on with again: true", async () => {
+    const note = PIERS.slice(0, 120);
+    const { core, dataDir, keychain, model, agent, launch, mindId } = await library(note);
+    for (
+      let next = (await page(agent, "check_mind_yourself", { mindId })).given;
+      (next.sentences ?? []).length > 0;
+    ) {
+      next = (await report(agent, mindId, next)).given;
+    }
+    const first = (await page(agent, "check_mind_yourself", { mindId, again: true })).given;
+    const handed = (await report(agent, mindId, first)).given;
+    expect((handed.sentences ?? []).length).toBeGreaterThan(0);
+    await agent.close();
+    await core.close();
+    const restarted = startCore(dataDir, {
+      createChatModel: scriptedModels(model).createChatModel,
+      keychain,
+      agents: await agentsAdapter(dataDir),
+    });
+    const resumed = await connectLegacyAgent(launch);
+    try {
+      const late = await called(resumed, "report_check", {
+        mindId,
+        task: handed.task,
+        results: notFound(handed),
+      });
+      expect(late.refused).toBe(true);
+      expect(late.text).toBe(translate("en", "agents.check.taskUnknown"));
+
+      const judged: string[] = [];
+      let next = (await page(resumed, "check_mind_yourself", { mindId, again: true })).given;
+      while ((next.sentences ?? []).length > 0) {
+        expect(next.counts).toBeUndefined();
+        judged.push(...(next.sentences ?? []).map(({ text }) => text));
+        next = (await report(resumed, mindId, next)).given;
+      }
+      expect([...judged].sort()).toEqual([...note].sort());
+      expect(next.counts).toMatchObject({ needLook: note.length });
+    } finally {
+      await resumed.close();
+      await restarted.close();
+    }
+  }, 120_000);
+
+  // protects=a sentence the User edits after it was judged, mid-check, is given again in the same check, and the counts at its end are the page's, the edited sentence's new result among them; fails_when=the check ends with the edited sentence's old result counted, or without giving it again
+  it("gives a judged sentence the User edits mid-check again, and counts it as the page does", async () => {
+    const note = PIERS.slice(0, 120);
+    const { core, agent, mindId } = await library(note);
+    const edited = `${note[0]?.replace("Pier 1 handled", "Pier 1 still handled")}`;
+    try {
+      const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+      expect(first.sentences?.[0]?.text).toBe(note[0]);
+      const ownViews = (given: Page) =>
+        (given.sentences ?? []).map(({ n }) => ({ n, verdict: "own view" }));
+      let next = (
+        await page(agent, "report_check", { mindId, task: first.task, results: ownViews(first) })
+      ).given;
+      const client = await connectToMind(core, mindId);
+      editMind(client, (blocks) =>
+        blocks.map((block) =>
+          block.content?.[0]?.text === note[0]
+            ? { ...block, content: [{ type: "text", text: edited }] }
+            : block,
+        ),
+      );
+      await client.settled();
+      const given: string[] = [];
+      while ((next.sentences ?? []).length > 0) {
+        given.push(...(next.sentences ?? []).map(({ text }) => text));
+        next = (
+          await page(agent, "report_check", { mindId, task: next.task, results: ownViews(next) })
+        ).given;
+      }
+      expect(given).toContain(edited);
+      expect(next.counts).toEqual({
+        supported: 0,
+        needLook: 0,
+        notChecked: 0,
+        canBeCited: 0,
+        ownViews: note.length,
+      });
+      const view = await noteCheckView(core, mindId);
+      expect(view.button).toMatchObject({ kind: "checked" });
     } finally {
       await agent.close();
       await core.close();

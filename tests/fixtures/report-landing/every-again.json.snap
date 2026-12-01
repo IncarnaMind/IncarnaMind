@@ -255,7 +255,7 @@
       "unreported": [],
       "next": null,
       "task": "<task3>",
-      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with `again: true`, which returns them with these sentences.",
+      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with this `task` and `again: true`: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them.",
       "sentences": [
         {
           "n": 3,
@@ -453,7 +453,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task3>",
-      "how": "#53fc9f8131418ba7 (16309)",
+      "how": "#6eae47dfc7a3eb67 (16180)",
       "sentences": [
         {
           "n": 3,

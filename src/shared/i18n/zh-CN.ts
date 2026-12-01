@@ -8362,7 +8362,7 @@ export const zhCN = {
   "agents.problem.read-only":
     "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
   "agents.problem.checkUnshared":
-    "这篇笔记或其核对所需的文档未共享给此智能体，这次核对已停止，没有写入任何内容。",
+    "这篇笔记或其核对所需的文档未共享给此智能体，这次核对已停止：这次调用没有写入任何内容，之前提交的结果依然有效。",
   "agents.problem.checkTimedOut":
     "这次核对已达到 IncarnaMind 的时间上限，已停止。已经提交的结果依然有效，之后不再接收任何内容。",
   "agents.problem.stopped": "用户已在 IncarnaMind 中停止这个请求，没有写入任何内容。",
@@ -8399,6 +8399,10 @@ export const zhCN = {
   "agents.check.stopped.plan-limit": "核对因达到 AI 模型套餐的限额而停止。",
   "agents.check.taskChanged":
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
+  "agents.check.taskUnknown":
+    "IncarnaMind 现在没有这个任务：check_mind_yourself 给出它之后，IncarnaMind 可能重新启动过。请调用 check_mind_yourself 获取还需判断的句子（如果你在重新核对每个句子，须把 again 设为 true），再交回结果。",
+  "agents.check.againUntracked":
+    "IncarnaMind 没有记录这次重新核对每个句子时已判断了哪些句子，因此不能说这次核对已完成。请把 again 设为 true 调用 check_mind_yourself 继续：它会重新给出每个句子。",
   "agents.check.framingChanged":
     "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留。请重新调用 check_mind_yourself 核对。",
   "agents.check.framingChanged.one":
@@ -8443,6 +8447,10 @@ export const zhCN = {
   "agents.check.sheetsDone": "工作簿的所有部分都已给出，请判断各句并调用 report_check。",
   "agents.check.counted":
     "这次核对已完成：counts 是笔记页面现在统计的结果。请把这些数字告诉用户，不要自己另行计数。",
+  "agents.check.countedUnseen.one":
+    "这次核对已完成：counts 是你能看到的笔记结果。其中 1 个句子由用户用你无法读取的文档核对过：counts 把它计为未核对，但用户的页面会显示它的结果。请把这些数字告诉用户，并说明页面上会显示这一句的结果，不要自己另行计数。",
+  "agents.check.countedUnseen.other":
+    "这次核对已完成：counts 是你能看到的笔记结果。其中 {count} 个句子由用户用你无法读取的文档核对过：counts 把它们计为未核对，但用户的页面会显示它们的结果。请把这些数字告诉用户，并说明页面上会显示这些句子的结果，不要自己另行计数。",
   "agents.check.reportedStand":
     "你在这次核对中为之前给出的句子提交的结果依然有效：这里是还需判断的句子。",
   "agents.check.reportNothingLeft":

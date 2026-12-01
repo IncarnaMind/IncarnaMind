@@ -272,7 +272,9 @@ export type NotJudgedReason =
   /** None of the Documents it is checked against has text yet: they are still being read (#3906). */
   | "reading"
   /** The words of a sentence the task gave are not in the Note any more. */
-  | "changed";
+  | "changed"
+  /** A task this app doesn't hold, as it restarted since it gave it, whose sentences aren't those open now. */
+  | "unknown-task";
 
 export type Judged<T> = { ok: true; value: T } | { ok: false; reason: NotJudgedReason };
 
@@ -390,6 +392,8 @@ export interface LandedCheck {
   explainIn: { language: Language; sentences: number[] } | null;
   /** Results whose evidence couldn't be kept, either awaiting repair or ended as not checked (#3961). */
   evidenceUnkept: EvidenceUnkeptResult[];
+  /** Whether the task was given in a check of every sentence again (#3941). */
+  again?: true;
   /**
    * What the Note has left to check once the report landed, as `task` would give it next, worked
    * out from what the report read (#3948): whether a sentence holds no result that stands, and the
@@ -1170,7 +1174,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     }
   };
 
-  /** The task's sentences as the Note holds them now; null when any sentence's words or framing changed. */
+  /**
+   * The task's sentences as the Note holds them now; "changed" when any sentence's words or framing
+   * changed, and "unknown-task" for a task not held that names no sentences open now.
+   */
   const sentencesOf = (
     task: string,
     mindId: string,
@@ -1178,12 +1185,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     openNow: () => readonly Line[],
     resolvedBasis?: ResolvedWorkbookBasis,
     contextKeyOfLine?: (sentence: Line) => string,
-  ): readonly Line[] | null => {
+  ): readonly Line[] | "changed" | "unknown-task" => {
     const kept = given.get(task);
     // A task from before the app last started: its sentences are those still without a result.
     if (kept?.mindId !== mindId) {
       const open = openNow();
-      return nameOf(open, resolvedBasis, contextKeyOfLine) === task ? open : null;
+      return nameOf(open, resolvedBasis, contextKeyOfLine) === task ? open : "unknown-task";
     }
     const byId = new Map<string, Line>();
     for (const candidate of lines) {
@@ -1193,7 +1200,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     const found: Line[] = [];
     for (const each of kept.sentences) {
       const sentence = byId.get(lineId(each));
-      if (!sentence) return null;
+      if (!sentence) return "changed";
       found.push(sentence);
     }
     return found;
@@ -1501,7 +1508,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           resolvedBasis,
           (sentence) => contextKeyOf(contextOf(sentence.element)),
         );
-        if (!sentences) return { ok: false, reason: "changed" };
+        if (typeof sentences === "string") return { ok: false, reason: sentences };
         const kept = given.get(task);
         const numbers =
           kept?.mindId === mindId ? kept.numbers : sentences.map((_, index) => index + 1);
@@ -1651,7 +1658,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           liveResolved,
           (sentence) => contextKeyOf(contextOf(sentence.element)),
         );
-        if (!sentences) return { ok: false, reason: "changed" };
+        if (typeof sentences === "string") return { ok: false, reason: sentences };
         drawn = sentences;
         // Before any mark is written: a sentence left out of the report is told back as unreported
         // only when it was open before this report.
@@ -2231,6 +2238,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 ? { language, sentences: explainAgain }
                 : null,
             evidenceUnkept,
+            ...(kept?.mindId === mindId && kept.every && { again: true }),
           },
         };
       });
