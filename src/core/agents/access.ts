@@ -4264,9 +4264,8 @@ export function createAgentAccess(
       if (signal?.aborted) throw new StoppedCall(t("agents.search.stopped"));
     };
     const characters = phrases.map(rawCharactersOf);
-    // Reading every Document, as a phrase all in kana, Hangul or Thai needs, stays bounded as it
-    // was: 37 s at 10,000 Documents (#3989).
-    const readsAll = could === null;
+    // The text read for a phrase stays bounded: a word held by 7,950 of 10,000 Documents was read
+    // whole for every page, and its pages hadn't ended after ten minutes (#3989).
     let chars = 0;
     let ranUntil = Date.now() + PHRASE_SCAN_SLICE_MS;
     const scanned: {
@@ -4290,11 +4289,11 @@ export function createAgentAccess(
         ]),
       );
       for (const [order, passage] of passages.entries()) {
+        if (!characters.some((each) => mayHoldRaw(passage.text, each))) continue;
         chars += passage.text.length;
-        if (readsAll && chars > MAX_PARTED_CHARS) {
+        if (chars > MAX_PARTED_CHARS) {
           throw new AgentRefusedError("invalid", t("agents.search.phrasesTooMuch"));
         }
-        if (!characters.some((each) => mayHoldRaw(passage.text, each))) continue;
         const words = wordSet(passage.text);
         if (!phrases.some((phrase) => mayHold(words, phrase))) continue;
         // A sentence too long for a handle still holds its phrase: it is counted, never shown.
