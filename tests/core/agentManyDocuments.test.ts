@@ -8,7 +8,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { RESULT_BYTES } from "../../src/core/agents/resultBound";
+import { partBoundFor, RESULT_BYTES } from "../../src/core/agents/resultBound";
 import { ALL_SHARED_ID, NOT_IN_A_FOLDER_ID } from "../../src/core/api";
 import {
   agentsAdapter,
@@ -17,6 +17,7 @@ import {
   startAgentsCore,
   startMeetingAgentsCore,
 } from "../helpers/agents";
+import { checkedResult, mindCitations } from "../helpers/citations";
 import { startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -26,6 +27,7 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
 import { replyingModel } from "../helpers/models";
 import { until } from "../helpers/transcription";
 
@@ -47,7 +49,8 @@ interface Part {
   documents: {
     documentId: string;
     document: string;
-    passages: Passage[];
+    passages?: Passage[];
+    text?: string;
     next?: string;
     state: string;
   }[];
@@ -166,20 +169,37 @@ const call = async <T>(
 
 const words = (text: string) => text.replace(/\s+/g, " ").trim();
 const withoutHandles = (text: string) => text.replace(/\[cite:[a-z0-9]+\.\d+\] /g, "");
+/** A part's words of one Document: its one text with handles, or its Passages. */
+const partText = (document: Part["documents"][number]) =>
+  withoutHandles(
+    document.text ?? (document.passages ?? []).map((passage) => passage.text).join(""),
+  );
+/** What a part gives of one Document: its Passages, or the handles its one text holds, one each. */
+const partHeld = (document: Part["documents"][number]) =>
+  document.text === undefined
+    ? (document.passages ?? []).map((passage) => passage.passageId)
+    : [
+        ...new Set(
+          [...document.text.matchAll(/\[cite:([a-z0-9]+)\.\d+\]/g)].map((at) => at[1] ?? ""),
+        ),
+      ];
 
 /**
  * What Claude Code keeps whole in its model's view: up to 50,000 characters, never written to a
  * file; and it counts tokens only once its own estimate, a quarter of the characters, passes half
  * its 25,000-token cap. A ceiling from the text holds too: a token for every two ASCII characters
- * and two for any other, Chinese, emoji and accented letters alike.
+ * and two for any other, Chinese, emoji and accented letters alike. A part of a Folder's whole text
+ * may fill more of that than any other result's bound.
  */
-function expectKeptWhole(text: string) {
+function expectKeptWhole(text: string, bytes = RESULT_BYTES) {
   const ascii = [...text].filter((each) => (each.codePointAt(0) ?? 0) < 128).length;
-  expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(RESULT_BYTES);
+  expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(bytes);
   expect(text.length).toBeLessThanOrEqual(50_000);
   expect(Math.round(text.length / 4)).toBeLessThanOrEqual(12_500);
   expect(ascii / 2 + (text.length - ascii) * 2).toBeLessThanOrEqual(25_000);
 }
+
+const PART_BYTES = partBoundFor("claude-code").bytes;
 
 const NOT_A_PDF = "This is not a PDF at all.";
 
@@ -328,7 +348,7 @@ async function readOnToEnd(
   read: Part["documents"][number],
   cited: boolean,
 ): Promise<string> {
-  const texts = read.passages.map((each) => withoutHandles(each.text));
+  const texts = [partText(read)];
   for (let from = read.next ?? null; from !== null; ) {
     const on: Called<Read> = await call<Read>(agent, "read_passages", {
       from,
@@ -360,14 +380,14 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     );
     const joined = new Map<string, string[]>();
     for (const [at, each] of read.entries()) {
-      expectKeptWhole(each.text);
+      expectKeptWhole(each.text, PART_BYTES);
       expect(each.out).toMatchObject({ part: at + 1, parts, plan });
       expect(each.out.unread).toBeUndefined();
       for (const document of each.out.documents) {
         expect(document.next).toBeUndefined();
         expect(document.state).not.toContain("next");
         const texts = joined.get(document.documentId) ?? [];
-        texts.push(...document.passages.map((passage) => withoutHandles(passage.text)));
+        texts.push(partText(document));
         joined.set(document.documentId, texts);
       }
     }
@@ -484,6 +504,72 @@ describe("writing from many Documents in few rounds (#3970)", () => {
   });
 
   // protects=a Folder read by the parts list_minds counted while Documents finish reading one by one, and one leaves, ends in the parts plus one read of those read since: no part is refused, none is told twice, the one that left is in none, and each part names the Documents read since by id (#3970); fails_when=a part is refused on every round in which a Document finished, so an honest run never ends during an import
+  // protects=a part read with handles gives each Document's text as one string, and a Note written from 40 sentences spread over every part and Document, each with the handle before it, attaches each Citation to those exact words in that Document, its Passage holding them and its Location checked as found (#3970); fails_when=a handle in the one string resolves to the Passage before or after its sentence, to another Document, or attaches nothing
+  it("attaches every handle in a part's one text to its own words, Passage and Location", async () => {
+    const { core, agent, folder, documents } = await reports(37);
+    const listed = await call<Listed>(agent, "list_minds", {});
+    const row = listed.out.folders.find((each) => each.id === folder.id);
+    const parts = row?.parts ?? 0;
+    expect(parts).toBeGreaterThan(1);
+    const handed: { handle: string; sentence: string; documentId: string }[] = [];
+    for (let part = 1; part <= parts; part += 1) {
+      const read = await call<Part>(agent, "read_passages", {
+        folderId: folder.id,
+        part,
+        plan: row?.plan,
+      });
+      for (const document of read.out.documents) {
+        expect(document.passages).toBeUndefined();
+        for (const found of (document.text ?? "").matchAll(
+          /(\[cite:[a-z0-9]+\.\d+\]) ([^[\n]+)/g,
+        )) {
+          const sentence = (found[2] ?? "").trim();
+          if (sentence.length > 40) {
+            handed.push({ handle: found[1] ?? "", sentence, documentId: document.documentId });
+          }
+        }
+      }
+    }
+    const cited = Array.from(
+      { length: 40 },
+      (_, at) => handed[Math.floor((at * handed.length) / 40)],
+    ).flatMap((each) => each ?? []);
+    expect(new Set(cited.map((each) => each.documentId)).size).toBeGreaterThan(20);
+    const created = await call<{ mindId: string; found: number; uncited: string[] }>(
+      agent,
+      "create_mind",
+      {
+        title: "Terminal figures",
+        markdown: cited.map((each) => `- ${each.sentence} ${each.handle}`).join("\n"),
+      },
+    );
+    expect(created.out).toMatchObject({ found: cited.length, uncited: [] });
+    const attached = mindCitations(await connectToMind(core, created.out.mindId));
+    expect(attached).toHaveLength(cited.length);
+    for (const [at, citation] of attached.entries()) {
+      const asked = cited[at];
+      expect(citation.documentId).toBe(asked?.documentId);
+      expect(citation.quote).toBe(asked?.sentence);
+      const passage = await call<Read>(agent, "read_passages", {
+        passageId: citation.passageId,
+      });
+      expect(passage.out.passages[0]?.text).toContain(asked?.sentence);
+      const rechecked = checkedResult(
+        await core.recheckCitation({
+          mindId: created.out.mindId,
+          documentId: citation.documentId ?? "",
+          quote: citation.quote ?? "",
+          pageFrom: citation.pageFrom,
+          pageTo: citation.pageTo,
+          location: citation.location,
+        }),
+      );
+      expect(rechecked.check).toBe("found");
+    }
+    expect(documents.length).toBe(37);
+    await agent.close();
+  });
+
   it("reads every counted part while Documents finish one by one, naming those read since", async () => {
     const { core, agent, folder, documents } = await reports(37);
     const source = await createSourceFolder();
@@ -515,7 +601,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       expect(last.sinceIds).toEqual(finished);
       expect(last.since).toContain(`“${written.name}”`);
       told.push(...last.documents.map((each) => each.documentId));
-      passages.push(...last.documents.flatMap((each) => each.passages.map((at) => at.passageId)));
+      passages.push(...last.documents.flatMap(partHeld));
     }
     for (let part = 1, of = 1, plan: string | undefined; part <= of; part += 1) {
       const since = await call<Part>(agent, "read_passages", {
@@ -528,9 +614,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       plan = since.out.plan;
       expect(since.out.since).toBeUndefined();
       told.push(...since.out.documents.map((each) => each.documentId));
-      passages.push(
-        ...since.out.documents.flatMap((each) => each.passages.map((at) => at.passageId)),
-      );
+      passages.push(...since.out.documents.flatMap(partHeld));
     }
     expect(calls).toBeLessThanOrEqual(parts + 2);
     const whole = documents.filter((each) => each.id !== left.id).map((each) => each.id);
@@ -548,8 +632,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       );
     const read = async (part: number, plan: string | undefined) =>
       (await call<Part>(agent, "read_passages", { folderId: folder.id, part, plan })).out;
-    const held = (part: Part) =>
-      part.documents.map((each) => [each.documentId, each.passages.map((at) => at.passageId)]);
+    const held = (part: Part) => part.documents.map((each) => [each.documentId, partHeld(each)]);
     const counted = await listing();
     const plan = counted?.plan;
     expect(counted?.parts).toBeGreaterThan(1);
@@ -590,7 +673,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
           plan,
           ...(cited && { cited }),
         });
-        expectKeptWhole(read.text);
+        expectKeptWhole(read.text, PART_BYTES);
         parts = read.out.parts;
         plan = read.out.plan;
         const document = read.out.documents.find((each) => each.documentId === log.id);
@@ -642,7 +725,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
         part,
         plan: row?.plan,
       });
-      expectKeptWhole(read.text);
+      expectKeptWhole(read.text, PART_BYTES);
       for (const document of read.out.documents) {
         const before = texts.get(document.documentId) ?? "";
         texts.set(document.documentId, before + (await readOnToEnd(agent, document, false)));
@@ -674,7 +757,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       part: parts,
       plan: first.out.plan,
     });
-    expectKeptWhole(last.text);
+    expectKeptWhole(last.text, PART_BYTES);
     const read = last.out.documents.find((each) => each.documentId === log.id);
     if (!read) throw new Error("The last part doesn't hold the log.");
     expect(read.next).toBeDefined();
@@ -731,7 +814,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       part: parts,
       plan: first.out.plan,
     });
-    expectKeptWhole(last.text);
+    expectKeptWhole(last.text, PART_BYTES);
     const read = last.out.documents.find((each) => each.documentId === transcriptId);
     if (!read) throw new Error("The last part doesn't hold the Transcript.");
     expect(read.next).toBeDefined();
@@ -787,14 +870,12 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     }
     const texts: string[] = [];
     for (const each of read) {
-      expectKeptWhole(each.text);
+      expectKeptWhole(each.text, PART_BYTES);
       expect(each.out.rereadIds).toBeUndefined();
       const [transcript] = each.out.documents;
       if (!transcript) throw new Error(`Part ${each.out.part} doesn't hold the Transcript.`);
       texts.push(
-        each === read.at(-1)
-          ? await readOnToEnd(agent, transcript, false)
-          : transcript.passages.map((passage) => withoutHandles(passage.text)).join(""),
+        each === read.at(-1) ? await readOnToEnd(agent, transcript, false) : partText(transcript),
       );
     }
     expect(
@@ -1428,10 +1509,12 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       "search",
       "search with phrases",
     ]);
-    for (const text of largest.values()) expectKeptWhole(text);
+    for (const [tool, text] of largest) {
+      expectKeptWhole(text, tool === "read_passages by Folder" ? PART_BYTES : RESULT_BYTES);
+    }
     // A part is filled toward the bound, not left half empty.
     expect(Buffer.byteLength(largest.get("read_passages by Folder") ?? "")).toBeGreaterThan(
-      RESULT_BYTES / 2,
+      PART_BYTES / 2,
     );
     await agent.close();
   });
