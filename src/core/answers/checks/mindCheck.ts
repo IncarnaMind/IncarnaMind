@@ -77,6 +77,7 @@ import { checkRunOf } from "./runCheck";
 import {
   type ChecksRun,
   claimsAtOnce,
+  earlierOf,
   earlyChecks,
   type QueuedClaim,
   type RunChecksOptions,
@@ -902,7 +903,8 @@ export function createMindCheck(options: MindCheckOptions) {
       const owners = (placement.marksByElement.get(sentence.element) ?? []).filter(
         (each) => each.from < sentence.to && each.to > sentence.from,
       );
-      const previousParts = owners.find((each) => each.check.text === sentence.text)?.check.parts;
+      const sameText = owners.find((each) => each.check.text === sentence.text)?.check;
+      const previousParts = sameText?.parts;
       const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
       const within = scopeFor(claim);
       const mark: ClaimCheckAttributes = {
@@ -966,14 +968,17 @@ export function createMindCheck(options: MindCheckOptions) {
           place: { blockId: sentence.blockId, from: sentence.from },
           scope: within.scope,
           ...(previousParts && {
-            previous: whole
-              ? previousParts.length === 1 &&
-                previousParts[0]?.kind === "fact" &&
-                previousParts[0].span.start === 0 &&
-                previousParts[0].span.end === sentence.text.length
-                ? [{ ...previousParts[0], span: { start: 0, end: said.claim.length } }]
-                : undefined
-              : previousParts,
+            previous: earlierOf(
+              sameText,
+              whole
+                ? previousParts.length === 1 &&
+                  previousParts[0]?.kind === "fact" &&
+                  previousParts[0].span.start === 0 &&
+                  previousParts[0].span.end === sentence.text.length
+                  ? [{ ...previousParts[0], span: { start: 0, end: said.claim.length } }]
+                  : undefined
+                : previousParts,
+            ),
           }),
           ...(priorParts && { priorParts }),
         },

@@ -86,7 +86,7 @@ import { claimsAmong } from "./findClaims";
 import type { NotAskedReason } from "./mindCheck";
 import { recordOpinions } from "./opinions";
 import type { CheckRuns } from "./runCheck";
-import { runChecks } from "./runChecks";
+import { earlierOf, runChecks } from "./runChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
 import {
   fileCheckLines,
@@ -650,7 +650,7 @@ export function createVerify(options: VerifyOptions) {
           (mark) =>
             mark.element === sentence.element && mark.from < sentence.to && mark.to > sentence.from,
         );
-        const previous = owners.find((mark) => mark.check.text === sentence.text)?.check.parts;
+        const previous = earlierOf(owners.find((mark) => mark.check.text === sentence.text)?.check);
         const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
         const said = saidOf(sentence, verification, liveSheets, tableCache, framingSheets);
         const marked: ClaimCheckAttributes = {
