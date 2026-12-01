@@ -1023,7 +1023,9 @@ export function createVerify(options: VerifyOptions) {
       for (const entry of fromCheck.skipped) {
         const parsed = parseWorkbookSkipKey(entry);
         const cellRef = parsed ? fromCells?.[parsed.blockId] : undefined;
-        if (!parsed || !cellRef) continue;
+        // A skip kept by the rows it was read by carries, as a figure does, by its whole-sheet key
+        // kept beside it (#3986).
+        if (!parsed?.basisHash || !cellRef) continue;
         const cellKey = `${cellRef}\u0000${parsed.sentenceIndex}`;
         let set = fromSkippedByCell.get(cellKey);
         if (!set) {
