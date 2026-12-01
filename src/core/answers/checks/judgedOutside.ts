@@ -1289,6 +1289,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           (sentence) =>
             contextKeyBySentence.get(sentence) ?? contextKeyOf(contextOf(sentence.element)),
         );
+        // A check of every sentence again names its task apart from a plain one of the same
+        // sentences, so a late report of the plain page never counts toward it (#3948).
+        if (!draw && allAgain && sentences.length > 0) task = taskName(`${task}\u0000again`);
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
           const { share } = draw;
