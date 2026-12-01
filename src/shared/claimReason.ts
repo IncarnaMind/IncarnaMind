@@ -238,9 +238,11 @@ export function partVerdictWord(part: ClaimCheckPart): PartVerdictWord {
 }
 
 /**
- * Plain-language reason stored on an Unsupported or Own view mark, shared by the card and the
- * check record. `hasStoredPassages` counts Passages on the stored mark BEFORE walls hide them, so
- * a walled own-view sentence never falsely claims the Documents hold nothing on it.
+ * Plain-language reason stored on a head Unsupported or Own view mark for exported check records
+ * (`src/core/checkRecord/read.ts`). Mirrors the single-sentence card (`ClaimCheckCard.tsx`,
+ * including legacy `covered`/`uncovered` phrases); `hasStoredPassages` counts Passages on the
+ * stored mark BEFORE walls hide them so a walled own-view sentence never falsely claims the
+ * Documents hold nothing on it.
  */
 export function unsupportedReasonText(
   t: Translate,
@@ -282,10 +284,10 @@ export function unsupportedReasonText(
 }
 
 /**
- * Why a single part row was marked, in the card's own words (`ClaimPartRows.partReason`).
- * Never borrows a reason or working from another part. When `scopeFallback` is given (on the live
- * card), an unsupported part with no stored reason falls back to the card's scope line; when
- * omitted (in exported records), only the stored reason is printed.
+ * Why a single part row was marked, in the card's exact words (`ClaimPartRows.partReason`).
+ * Never borrows a reason or working from another part. Matches the live card byte-for-byte on
+ * every stored shape when `scopeFallback` is given; when omitted (in exported records), returns
+ * only the stored reason without a live scope line.
  */
 export function partReasonText(
   t: Translate,
@@ -299,15 +301,29 @@ export function partReasonText(
     return part.reason ? reasonText(t, language, part.reason, part.detail) : null;
   if (part.verdict === "contradicted") return part.says;
   if (part.verdict !== "unsupported") return null;
-  const ownView = isOwnView(part);
-  const stored = unsupportedReasonText(
-    t,
-    language,
-    part.unsupported,
-    ownView,
-    partQuotes(part).length > 0,
-  );
-  if (stored !== null || ownView || !scopeFallback) return stored;
+  if (isOwnView(part)) {
+    return (
+      part.unsupported?.reason ||
+      (partQuotes(part).length === 0 ? t("claim.ownView.nothing") : null)
+    );
+  }
+  if (part.unsupported?.kind === "forecast-certainty") return t("claim.forecast");
+  if (part.unsupported?.kind === "unbacked-cause") return t("claim.unbackedCause");
+  if (part.unsupported?.kind === "units" && part.unsupported.units) {
+    return t(
+      part.unsupported.units === "another"
+        ? "claim.unsupported.unitsDiffer"
+        : "claim.unsupported.unitsNotGiven",
+    );
+  }
+  if (part.unsupported?.kind === "sign") return t("claim.unsupported.signDiffers");
+  if (part.unsupported?.unconfirmed) {
+    return [t("claim.unsupported.notConfirmed"), part.unsupported.reason]
+      .filter(Boolean)
+      .join(language === "zh-CN" ? "" : " ");
+  }
+  if (part.unsupported?.reason) return part.unsupported.reason;
+  if (!scopeFallback) return null;
   // Live card fallbacks when no stored reason was kept (#770, #1608).
   if (part.evidence.length > 0) return t("claim.unsupported.differs");
   if (part.unsupported?.found) return t("claim.unsupported.noReason");

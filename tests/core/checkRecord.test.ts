@@ -1695,9 +1695,21 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const saved = await core.saveCheckRecord(created.mindId);
     expect(saved.status).toBe("saved");
     const csv = readFileSync(join(out, "Check record – All verdicts.csv"), "utf8");
-    const rows = recordRows(csv).filter((row) => row.Kind === "Sentence");
+    const allCsvRows = recordRows(csv);
+    const rows = allCsvRows.filter((row) => row.Kind === "Sentence");
     const rowFor = (sentence: string) => rows.find((row) => row.Sentence === sentence);
-    const rowsFor = (sentence: string) => rows.filter((row) => row.Sentence === sentence);
+    const rowsFor = (sentence: string) =>
+      allCsvRows.filter(
+        (row) => row.Sentence === sentence && (row.Kind === "Sentence" || row.Kind === "Passage"),
+      );
+
+    // Every Kind=Sentence row matches the summary counts at the top (further Passages never double-count).
+    const summarySentenceCount = (summaryOf(csv).get("Sentences") ?? "")
+      .split("; ")
+      .reduce((total, entry) => total + Number(entry.split(" ").at(-1) ?? 0), 0);
+    expect(rows).toHaveLength(summarySentenceCount);
+    const overNum = rowFor(outOverstated)?.["Sentence number"];
+    expect(Number(overNum)).toBeGreaterThan(0);
 
     const sizeA = String(statSync(fileA).size);
     const sizeB = String(statSync(fileB).size);
@@ -1716,6 +1728,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     });
     expect(rowsFor(outOverstated)).toMatchObject([
       {
+        Kind: "Sentence",
         Result: "Overstated",
         Document: "TidesA",
         File: basename(fileA),
@@ -1725,9 +1738,13 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         "What it says":
           "TidesA gives 2.4 metres and TidesB gives 0.9 metres, neither above 3 metres.",
         Model: "Claude Code",
+        "Sentence number": overNum,
       },
       {
-        Result: "Overstated",
+        Kind: "Passage",
+        Sentence: outOverstated,
+        Result: "",
+        Text: "",
         Document: "TidesB",
         File: basename(fileB),
         "Size (bytes)": sizeB,
@@ -1735,6 +1752,9 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Quote: TIDE_B,
         "What it says": "",
         Model: "",
+        Service: "",
+        "Checked (UTC)": "",
+        "Sentence number": overNum,
       },
     ]);
     expect(rowFor(outPartly)).toMatchObject({
@@ -1762,8 +1782,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "What it says": "TidesB states 0.9 metres, not 9 metres.",
       Model: "Claude Code",
     });
+    const ownNum = rowFor(outOwnView)?.["Sentence number"];
     expect(rowsFor(outOwnView)).toMatchObject([
       {
+        Kind: "Sentence",
         Result: "Writer’s own view",
         Document: "TidesA",
         File: basename(fileA),
@@ -1771,15 +1793,22 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Quote: TIDE_A,
         "What it says": "Guidance for passengers drawing on the 2.4 m and 0.9 m tidal rises.",
         Model: "Claude Code",
+        "Sentence number": ownNum,
       },
       {
-        Result: "Writer’s own view",
+        Kind: "Passage",
+        Sentence: outOwnView,
+        Result: "",
+        Text: "",
         Document: "TidesB",
         File: basename(fileB),
         "Size (bytes)": sizeB,
         Quote: TIDE_B,
         "What it says": "",
         Model: "",
+        Service: "",
+        "Checked (UTC)": "",
+        "Sentence number": ownNum,
       },
     ]);
     expect(rowFor(outLibrary)).toMatchObject({
@@ -1869,11 +1898,24 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     await core.updateSettings({ user: { language: "zh-CN" } });
     await core.saveCheckRecord(created.mindId);
     const zhCsv = readFileSync(join(out, "核对记录 – All verdicts.csv"), "utf8");
-    const zhRows = recordRows(zhCsv).filter((row) => row.类型 === "句子");
+    const zhAll = recordRows(zhCsv);
+    const zhRows = zhAll.filter((row) => row.类型 === "句子");
     const zhFor = (sentence: string) => zhRows.find((row) => row.句子 === sentence);
     expect(zhFor(outSupported)?.核对结果).toBe("有依据");
     expect(zhFor(outSupported)?.文档所述).toBe("");
     expect(zhFor(outOverstated)?.核对结果).toBe("夸大");
+    const zhOverPassages = zhAll.filter((row) => row.类型 === "段落" && row.句子 === outOverstated);
+    expect(zhOverPassages).toMatchObject([
+      {
+        类型: "段落",
+        句子: outOverstated,
+        核对结果: "",
+        文档: "TidesB",
+        文档所述: "",
+        模型: "",
+        句子序号: zhFor(outOverstated)?.句子序号,
+      },
+    ]);
     expect(zhFor(outPartly)?.核对结果).toBe("部分有依据");
     expect(zhFor(outNotFound)?.核对结果).toBe("未找到");
     expect(zhFor(outOwnView)?.核对结果).toBe("作者的判断");
@@ -2181,6 +2223,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const csvName = `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`;
     const csv = readFileSync(join(out, csvName), "utf8");
     const rows = recordRows(csv);
+    expect(rows.filter((row) => row.Kind === "Sentence")).toHaveLength(1);
+    expect(rows.filter((row) => row.Kind === "Part")).toHaveLength(2);
     expect(rows).toMatchObject([
       {
         Kind: "Sentence",
@@ -2189,6 +2233,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Document: "",
         Quote: "",
         "What it says": "",
+        "Sentence number": "1",
       },
       {
         Kind: "Part",
@@ -2197,6 +2242,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Document: "",
         Quote: "",
         "What it says": "No Document mentions dolphins.",
+        "Sentence number": "1",
       },
       {
         Kind: "Part",
@@ -2205,9 +2251,51 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Document: "Tides",
         Quote: QUOTE,
         "What it says": "Tides says spring tides happen at new moon, not that every berth floods.",
+        "Sentence number": "1",
       },
     ]);
     expect(summaryOf(csv).get("Sentences")).toBe("Unsupported 1");
+
+    // A part resting on two Passages writes Kind="Passage" for the second Passage so Part counts stay exact.
+    const secondEvidence = {
+      ...tidesEvidence,
+      passageId: "p-2",
+      quote: "Neap tides happen at quarter moon.",
+    };
+    const twoPassagePartMark: ClaimCheckAttributes = {
+      ...mark,
+      parts: [
+        ...(mark.parts ?? []).slice(0, 1),
+        ...(mark.parts?.[1]
+          ? [{ ...mark.parts[1], evidence: [tidesEvidence, secondEvidence] }]
+          : []),
+      ],
+    };
+    writeMind(client, [
+      paragraph(randomUUID(), text(sentence, { type: "claimCheck", attrs: twoPassagePartMark })),
+    ]);
+    await client.settled();
+    const savedTwo = await core.saveCheckRecord(created.mindId);
+    if (savedTwo.status !== "saved") throw new Error(`Not saved: ${savedTwo.status}`);
+    const csvTwo = readFileSync(
+      join(out, `${savedTwo.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+      "utf8",
+    );
+    const rowsTwo = recordRows(csvTwo);
+    expect(rowsTwo.filter((row) => row.Kind === "Sentence")).toHaveLength(1);
+    expect(rowsTwo.filter((row) => row.Kind === "Part")).toHaveLength(2);
+    expect(rowsTwo.filter((row) => row.Kind === "Passage")).toMatchObject([
+      {
+        Kind: "Passage",
+        Sentence: partB,
+        Result: "",
+        Document: "Tides",
+        Quote: "Neap tides happen at quarter moon.",
+        "What it says": "",
+        Model: "",
+        "Sentence number": "1",
+      },
+    ]);
 
     const body = printed[0]?.body ?? "";
     expect(body).toContain("Unsupported</b> · Sentence");
@@ -2247,10 +2335,11 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       join(out, `${zhSaved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
       "utf8",
     );
-    expect(recordRows(zhCsv).map((row) => [row.类型, row.核对结果])).toEqual([
-      ["句子", "无依据"],
-      ["部分", "未找到"],
-      ["部分", "夸大"],
+    expect(recordRows(zhCsv).map((row) => [row.类型, row.核对结果, row.句子序号])).toEqual([
+      ["句子", "无依据", "1"],
+      ["部分", "未找到", "1"],
+      ["部分", "夸大", "1"],
+      ["段落", "", "1"],
     ]);
 
     await agent.close();
@@ -2457,6 +2546,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
 
     const csv = readFileSync((await saveRecord(setup, "csv")).path, "utf8");
     const rows = recordRows(csv);
+    expect(rows.filter((row) => row.Kind === "Sentence")).toHaveLength(1);
+    expect(summaryOf(csv).get("Sentences")).toBe("Overstated 1");
     expect(rows).toMatchObject([
       {
         Kind: "Sentence",
@@ -2468,17 +2559,22 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         Quote: gullsQuote,
         "What it says": "Neither Document links seabird nesting to spring tides.",
         Model: "local-model",
+        "Sentence number": "1",
       },
       {
-        Kind: "Sentence",
+        Kind: "Passage",
         Sentence: sentence,
-        Result: "Overstated",
+        Result: "",
+        Text: "",
         Document: "Tides",
         File: basename(setup.file),
         "Size (bytes)": String(statSync(setup.file).size),
         Quote: QUOTE,
         "What it says": "",
         Model: "",
+        Service: "",
+        "Checked (UTC)": "",
+        "Sentence number": "1",
       },
     ]);
   });
@@ -2753,6 +2849,24 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         quote: null,
       },
     });
+
+    // When a walled Folder has no name (keptInside returns ""), never print a Document or Folder id.
+    const unnamedWall = readRecord({
+      fragment: client.blocks,
+      language: "en",
+      documents: docs,
+      kept: [],
+      folderId,
+      title: "",
+      t: translatorFor("en"),
+      model: () => null,
+      readQuote: (attrs) => attrs.quote ?? null,
+      personId: null,
+      reach: null,
+      keptInside: (id) => (id === walledDoc.id ? "" : null),
+    });
+    expect(unnamedWall.sentences[1]?.evidence?.name).toBe("Kept inside its Folder");
+    expect(unnamedWall.sentences[1]?.evidence?.name).not.toContain(walledDoc.id);
     expect(JSON.stringify(userEn)).not.toContain("Secret");
     expect(JSON.stringify(userEn)).not.toContain("Private harbour revenue");
     expect(JSON.stringify(userEn)).not.toContain("hold nothing on it");

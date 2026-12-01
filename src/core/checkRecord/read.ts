@@ -352,7 +352,7 @@ function resolvePassages(
     if (!canShowPassage(candidate.citation, sources, staleForReach)) {
       if (sources.reach == null) {
         const folder = walledFolderOf(candidate.citation, sources);
-        if (folder !== null) walledFolders.add(folder);
+        if (folder !== null) walledFolders.add(folder.trim());
       }
       continue;
     }
@@ -363,7 +363,10 @@ function resolvePassages(
     if (sources.reach == null && walledFolders.size > 0) {
       const [firstFolder, ...moreFolders] = [...walledFolders];
       const withheld = (folder: string): RecordDocument => ({
-        name: sources.t("citation.reason.kept-inside", { folder }),
+        name:
+          folder.trim() !== ""
+            ? sources.t("citation.reason.kept-inside", { folder })
+            : sources.t("checkRecord.keptInsideUnnamed"),
         file: null,
         deleted: false,
         size: null,
@@ -372,7 +375,7 @@ function resolvePassages(
         quote: null,
       });
       return {
-        evidence: firstFolder ? withheld(firstFolder) : null,
+        evidence: firstFolder !== undefined ? withheld(firstFolder) : null,
         judgedOn: null,
         moreEvidence: moreFolders.map(withheld),
       };

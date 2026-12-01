@@ -75,9 +75,10 @@ export const ORIGIN_LABELS: Readonly<Record<TextOrigin, MessageKey>> = {
   other: "checkRecord.origin.other",
 };
 
-export const KIND_LABELS: Readonly<Record<RecordItem["kind"] | "part", MessageKey>> = {
+export const KIND_LABELS: Readonly<Record<RecordItem["kind"] | "part" | "passage", MessageKey>> = {
   sentence: "checkRecord.kind.sentence",
   part: "checkRecord.kind.part",
+  passage: "checkRecord.kind.passage",
   citation: "checkRecord.kind.citation",
 };
 
