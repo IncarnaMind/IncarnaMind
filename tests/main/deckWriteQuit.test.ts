@@ -209,9 +209,11 @@ describe("Quitting with an unsaved Note and a deck's change that waits", () => {
         buttons: ["Save a copy…", "Quit anyway", "Keep open"],
       },
     ]);
+    // The quit comes once both copies are saved, which a slow computer takes longer than the
+    // helper's look to do (#1741).
+    await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
     await access(join(folder, "Plan notes.docx"));
     expect(core.deckChangesWaiting()).toHaveLength(0);
-    expect(quit).toHaveBeenCalledOnce();
   });
 
   // protects=a cancelled save panel keeps the app open, the deck's change still waiting (#149 review); fails_when=it quits; no_claim=none.
