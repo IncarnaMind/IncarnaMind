@@ -9278,7 +9278,15 @@ export const en = {
     "{name} is in a table: send one table alone, which replaces it there, and other text as a change of its own after the table.",
   "agents.propose.tableWords":
     "{name} is a table of {rows}: text that is no table would take its place. To add the text before it, send it to {before}; to change the table, send it whole as a table; to take it out, send {name} with remove.",
+  "agents.propose.tableWordsWithTable":
+    "{name} is a table of {rows}: text that is no table would take its place. To add the text before it, send the text and then the table, whole, to {name}; to change the table, send it whole as a table; to take it out, send {name} with remove.",
   "agents.propose.tableTakenOut": "The table {name} is taken out, with its {rows}.",
+  "agents.propose.tableTakenOutWaits":
+    "The table {name}, with its {rows}, goes once the User applies this change.",
+  "agents.propose.alsoTakesOutWaits.one":
+    "Once the User applies this change, it also takes out {names}, which you didn’t name.",
+  "agents.propose.alsoTakesOutWaits.other":
+    "Once the User applies this change, it also takes out {count} paragraphs you didn’t name: {names}.",
   "agents.propose.alsoTookOut.one": "This also took out {names}, which you didn’t name.",
   "agents.propose.alsoTookOut.other":
     "This also took out {count} paragraphs you didn’t name: {names}.",

@@ -612,7 +612,6 @@ export function movedNames(
 /** How many of a table's rows its reading shows. */
 const rowsShown = (rows: readonly ReadRow[]) => rows.filter((row) => !row.hidden).length;
 
-/** What a call took out beyond the names it gave (#4033). */
 export interface TakenOut {
   /** Each table taken out, by its name as read, with how many rows it had. */
   tables: { name: string; rows: number }[];
@@ -623,8 +622,9 @@ export interface TakenOut {
 /**
  * What a call took out that the agent can't tell from its own changes: a table, whose rows went
  * with its name, and each other paragraph it read and didn't name that is no longer in the Note
- * (#4033). `read` is the names as the agent holds them, `before` the Note the call was placed in,
- * `named` the Blocks its changes name.
+ * (#4033). A cell whose words a table sent whole still holds, in a row it moved, is no paragraph
+ * taken out, though the row's cells are new. `read` is the names as the agent holds them,
+ * `before` the Note the call was placed in, `named` the Blocks its changes name.
  */
 export function takenOutBeyond(
   read: readonly Pick<NamedParagraph, "name" | "blockId">[],
@@ -645,6 +645,35 @@ export function takenOutBeyond(
   const names = new Map(before.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]));
   for (const paragraph of read) names.set(paragraph.blockId, paragraph.name);
   const out = (blockId: string) => was.has(blockId) && !now.has(blockId);
+  const cellsOf = (note: NamedNote, table: ReadTable, keep: (blockId: string) => boolean) => {
+    const cells: { id: string; words: string }[] = [];
+    for (const row of table.rows) {
+      for (const cell of row.cells) {
+        cell.at.forEach((at, index) => {
+          const id = note.paragraphs[at]?.blockId;
+          if (id !== undefined && keep(id)) cells.push({ id, words: cell.parts[index] ?? "" });
+        });
+      }
+    }
+    return cells;
+  };
+  const written = new Map(
+    [...after.tables].map(([blockId, table]) => [
+      blockId,
+      cellsOf(after, table, (id) => !was.has(id)).map((cell) => cell.words),
+    ]),
+  );
+  const moved = new Set<string>();
+  for (const [blockId, table] of before.tables) {
+    const anew = written.get(blockId);
+    if (!anew) continue;
+    for (const { id, words } of cellsOf(before, table, out)) {
+      const at = words.trim() === "" ? -1 : anew.indexOf(words);
+      if (at < 0) continue;
+      anew.splice(at, 1);
+      moved.add(id);
+    }
+  }
   const inTables = new Set<string>();
   const tables: TakenOut["tables"] = [];
   for (const [blockId, table] of before.tables) {
@@ -663,7 +692,10 @@ export function takenOutBeyond(
   return {
     tables,
     names: before.paragraphs.flatMap((paragraph) =>
-      out(paragraph.blockId) && !named.has(paragraph.blockId) && !inTables.has(paragraph.blockId)
+      out(paragraph.blockId) &&
+      !named.has(paragraph.blockId) &&
+      !inTables.has(paragraph.blockId) &&
+      !moved.has(paragraph.blockId)
         ? [names.get(paragraph.blockId) ?? paragraph.name]
         : [],
     ),
@@ -1093,7 +1125,10 @@ function settledIn(
           reach: cells.map((cell) => cell.reach).join(""),
         });
       } else {
-        visit(child, `${path}/${child.nodeName}:${proposalOf(child)}`, table);
+        const place = `${path}/${child.nodeName}:${proposalOf(child)}`;
+        // A row or cell with no words in it is read as one: added, it changes the version (#4033).
+        if (table) parts.push(place);
+        visit(child, place, table);
       }
     }
   };
@@ -1344,6 +1379,7 @@ export class ChangeRefused extends Error {
       | "agents.propose.tableTwice"
       | "agents.propose.tableAndText"
       | "agents.propose.tableWords"
+      | "agents.propose.tableWordsWithTable"
       | "agents.propose.tableMerged"
       | "agents.propose.tableWidth"
       | "agents.propose.tableHandle"
@@ -1768,25 +1804,34 @@ function addAfter(
     list.insert(pastAdded(list.toArray(), list.toArray().indexOf(item)), items);
     return;
   }
+  blocks.insert(wordsAfter(blocks, paragraph), proposedBlocks(nodes, options));
+}
+
+/**
+ * Where `addAfter` puts what is no item of the paragraph's list: after its top-level Block. `own`:
+ * the requests whose added Blocks are written in as the Note's own text by then.
+ */
+function wordsAfter(
+  blocks: Y.XmlFragment,
+  paragraph: Y.XmlElement,
+  own?: ReadonlySet<string>,
+): number {
   let top: Y.XmlElement = paragraph;
   while (top.parent instanceof Y.XmlElement) top = top.parent;
-  blocks.insert(
-    pastAdded(blocks.toArray(), blocks.toArray().indexOf(top)),
-    proposedBlocks(nodes, options),
-  );
+  return pastAdded(blocks.toArray(), blocks.toArray().indexOf(top), own);
 }
 
 /**
  * Where what is added after the Block at `at` goes: after the Blocks already waiting to be added
  * right after it, so a second addition after one paragraph comes after the first (#3747).
  */
-function pastAdded(siblings: readonly unknown[], at: number): number {
+function pastAdded(siblings: readonly unknown[], at: number, own?: ReadonlySet<string>): number {
   let next = at + 1;
   while (true) {
     const sibling = siblings[next];
     if (!(sibling instanceof Y.XmlElement)) return next;
-    if (readProposalAttribute(sibling.getAttribute(PROPOSAL_ATTRIBUTE))?.kind !== "insert")
-      return next;
+    const proposal = readProposalAttribute(sibling.getAttribute(PROPOSAL_ATTRIBUTE));
+    if (proposal?.kind !== "insert" || own?.has(proposal.request)) return next;
     next += 1;
   }
 }
@@ -2946,13 +2991,22 @@ function tableChangesIn(
   };
   const heading = (cells: readonly string[] | undefined, labels: readonly string[]) =>
     (cells ?? []).map((cell) => cellWords(cell, labels)).join("\u0000");
-  /** Where words go just before a table: after what comes before it, a table by its name. */
-  const addBefore = (at: number) => {
+  /**
+   * The name words added after land just before the table at `at`, a table by its name: none when
+   * they would land elsewhere, as after a list the table is inside or in the tab before its own.
+   */
+  const addBefore = (at: number): string | null => {
     const previous = note.paragraphs[at - 1];
     const element = previous && !previous.table ? elements.get(previous.blockId) : undefined;
     const id = element && enclosingTable(element)?.getAttribute(BLOCK_ID_ATTRIBUTE);
     const table = typeof id === "string" ? note.tables.get(id) : undefined;
-    return `${(table ? note.paragraphs[table.at] : previous)?.name ?? "¶0"}+`;
+    const before = table ? note.paragraphs[table.at] : previous;
+    const anchor = before && elements.get(before.blockId);
+    const itself = elements.get(note.paragraphs[at]?.blockId ?? "");
+    const lands = anchor ? wordsAfter(blocks, anchor, own) : topIndex(blocks, note, elements);
+    return itself?.parent === blocks && blocks.toArray().indexOf(itself) === lands
+      ? `${before?.name ?? "¶0"}+`
+      : null;
   };
   for (const change of changes) {
     const index = change.kind === "add" ? change.after : change.at;
@@ -3054,10 +3108,11 @@ function tableChangesIn(
         entry.asks.push({ kind: "whole", name, text: change.text });
       } else {
         // Words alone sent to a table's name would take the place of all its rows (#4033).
-        throw new ChangeRefused("agents.propose.tableWords", name, null, {
-          rows: rowsShown(read.rows),
-          before: addBefore(read.at),
-        });
+        const before = addBefore(read.at);
+        const rows = rowsShown(read.rows);
+        throw before === null
+          ? new ChangeRefused("agents.propose.tableWordsWithTable", name, null, { rows })
+          : new ChangeRefused("agents.propose.tableWords", name, null, { rows, before });
       }
     } else if (found) {
       if (`${found.before}${found.after}`.trim() !== "") {

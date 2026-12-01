@@ -1213,40 +1213,52 @@ const MOVED_LINES: Readonly<
   },
 };
 
-/** How many rows a table has, as a line says it. */
 const rowsSaid = (rows: number, t: Say) =>
   t(rows === 1 ? "agents.mind.rows.one" : "agents.mind.rows.other", { rows });
 
-/** The most stretches of names a line lists before it says how many more there are. */
 const MAX_NAME_STRETCHES = 5;
 
-/** Names as stretches of names in a row: "¶4 to ¶9, ¶12". */
+/** Names as stretches of names in a row, "¶4 to ¶9, ¶12", then how many paragraphs more. */
 function namesSaid(names: readonly string[], t: Say): string {
-  const stretches: { from: string; to: string }[] = [];
+  const stretches: { from: string; to: string; count: number }[] = [];
   for (const name of names) {
     const last = stretches.at(-1);
-    if (last && Number(name.slice(1)) === Number(last.to.slice(1)) + 1) last.to = name;
-    else stretches.push({ from: name, to: name });
+    if (last && Number(name.slice(1)) === Number(last.to.slice(1)) + 1) {
+      last.to = name;
+      last.count++;
+    } else stretches.push({ from: name, to: name, count: 1 });
   }
-  const said = stretches
-    .slice(0, MAX_NAME_STRETCHES)
-    .map(({ from, to }) => (from === to ? from : t("agents.propose.namesFromTo", { from, to })));
-  const more = stretches.length - MAX_NAME_STRETCHES;
+  const listed = stretches.slice(0, MAX_NAME_STRETCHES);
+  const said = listed.map(({ from, to }) =>
+    from === to ? from : t("agents.propose.namesFromTo", { from, to }),
+  );
+  const more = names.length - listed.reduce((sum, each) => sum + each.count, 0);
   if (more > 0) said.push(t("agents.propose.namesMore", { count: more }));
   return said.join(t("agents.propose.namesJoin"));
 }
 
-/** What a call took out beyond the names it gave, so an answer of "applied" hides none of it. */
-function takenOutLine(taken: TakenOut, t: Say): string | null {
+/**
+ * What a call took out beyond the names it gave, so an answer of "applied" hides none of it; of a
+ * call whose changes wait for the User, what it takes out once the User applies them.
+ */
+function takenOutLine(taken: TakenOut, waits: boolean, t: Say): string | null {
   const lines = taken.tables.map(({ name, rows }) =>
-    t("agents.propose.tableTakenOut", { name, rows: rowsSaid(rows, t) }),
+    t(waits ? "agents.propose.tableTakenOutWaits" : "agents.propose.tableTakenOut", {
+      name,
+      rows: rowsSaid(rows, t),
+    }),
   );
   if (taken.names.length > 0) {
+    const one = taken.names.length === 1;
     lines.push(
       t(
-        taken.names.length === 1
-          ? "agents.propose.alsoTookOut.one"
-          : "agents.propose.alsoTookOut.other",
+        waits
+          ? one
+            ? "agents.propose.alsoTakesOutWaits.one"
+            : "agents.propose.alsoTakesOutWaits.other"
+          : one
+            ? "agents.propose.alsoTookOut.one"
+            : "agents.propose.alsoTookOut.other",
         { count: taken.names.length, names: namesSaid(taken.names, t) },
       ),
     );
@@ -9627,7 +9639,7 @@ export function createAgentAccess(
         // First, where it can't be missed: a later change by a name read before this one would
         // land in another paragraph (#3970).
         const moved = movedLine(movedNames(written.readBefore, written.now.paragraphs), t);
-        const removed = takenOutLine(written.takenOut, t);
+        const removed = takenOutLine(written.takenOut, !applied, t);
         const paragraphByBlock = new Map(
           written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
         );

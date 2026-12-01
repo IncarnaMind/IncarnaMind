@@ -26,6 +26,8 @@ import {
   CLAIM_CHECK_MARK,
   FOOTNOTE_NODE,
   MIND_CONTENT_FIELD,
+  NOTE_TAB_NODE,
+  NOTE_TAB_TITLE_ATTRIBUTE,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
 } from "../../src/core/api";
@@ -481,10 +483,14 @@ describe("an outside agent's changes to a table (#3958)", () => {
     expect(
       proposed(merged, (named) => [{ kind: "rewrite", at: named("¶7"), text: "1,160" }]).accepted,
     ).toEqual(["table", "| Item | 2024 |", "|  | H1 | H2 |", "| Licence | 1,160 | 1,200 ‹c1› |"]);
-    expect(
-      proposed(merged, (named) => [{ kind: "rewrite", at: named("¶1"), text: "No figures yet." }])
-        .refused,
-    ).toMatchObject({ key: "agents.propose.tableWords", values: { rows: 3, before: "¶0+" } });
+    const words = proposed(merged, (named) => [
+      { kind: "rewrite", at: named("¶1"), text: "No figures yet." },
+    ]);
+    expect(words.refused).toMatchObject({
+      key: "agents.propose.tableWords",
+      values: { rows: 3, before: "¶0+" },
+    });
+    expect(words.blocks.toJSON()).toEqual(words.before);
     expect(proposed(merged, (named) => [{ kind: "remove", at: named("¶1") }]).accepted).toEqual([]);
     for (const changes of [
       (named: (name: string) => number): NamedChange[] => [
@@ -1292,10 +1298,65 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
       { kind: "rewrite", at: named("¶2"), text: "No figures yet." },
     ]);
     expect(words.refused).toMatchObject({
-      key: "agents.propose.tableWords",
-      values: { rows: 2, before: "¶1+" },
+      key: "agents.propose.tableWordsWithTable",
+      paragraph: "¶2",
+      values: { rows: 2 },
     });
     expect(words.blocks.toJSON()).toEqual(words.before);
+    const sent = proposed(listed, (named) => [
+      {
+        kind: "rewrite",
+        at: named("¶2"),
+        text: `No figures yet.\n\n${pipe(["A", "B"], ["1", "2"])}`,
+      },
+    ]);
+    expect(sent.refused).toBeNull();
+    const [list] = sent.blocks.toArray();
+    const item = list instanceof Y.XmlElement ? list.get(0) : null;
+    expect(
+      (item instanceof Y.XmlElement ? item.toArray() : []).map((each) =>
+        each instanceof Y.XmlElement ? `${each.nodeName}: ${cellWords(each)}` : "",
+      ),
+    ).toEqual(["paragraph: Figures:", "paragraph: No figures yet.", "table: AB12"]);
+    expect(sent.accepted.at(-1)).toBe("paragraph: After.");
+  });
+
+  // protects=words before a table that starts a tab are offered the way that lands there, in that tab, and land there sent that way (#4033); fails_when=the way out names the paragraph before, whose additions land at the end of the tab before
+  it("lands words before a table that starts a tab in that tab", () => {
+    const tabbed: JSONContent[] = [
+      paragraph("Intro."),
+      { type: NOTE_TAB_NODE, attrs: { id: "tab-2", [NOTE_TAB_TITLE_ATTRIBUTE]: "Figures" } },
+      {
+        type: "table",
+        attrs: { id: "t12" },
+        content: [row("tableHeader", ["A"], ["B"]), row("tableCell", ["1"], ["2"])],
+      },
+    ];
+    const words = proposed(tabbed, (named) => [
+      { kind: "rewrite", at: named("¶2"), text: "No figures yet." },
+    ]);
+    expect(words.refused).toMatchObject({
+      key: "agents.propose.tableWordsWithTable",
+      paragraph: "¶2",
+      values: { rows: 2 },
+    });
+    expect(words.blocks.toJSON()).toEqual(words.before);
+    const sent = proposed(tabbed, (named) => [
+      {
+        kind: "rewrite",
+        at: named("¶2"),
+        text: `No figures yet.\n\n${pipe(["A", "B"], ["1", "2"])}`,
+      },
+    ]);
+    expect(sent.refused).toBeNull();
+    expect(sent.accepted).toEqual([
+      "paragraph: Intro.",
+      `${NOTE_TAB_NODE}: `,
+      "paragraph: No figures yet.",
+      "table",
+      "| A | B |",
+      "| 1 | 2 |",
+    ]);
   });
 });
 
@@ -1440,6 +1501,14 @@ describe("calculated figures an outside agent's change reads and keeps (#3958)",
     const result = proposed(SHARES, changes);
     expect(result.refused).toMatchObject({ key: "agents.propose.figureWords", values });
     expect(result.blocks.toJSON()).toBe(result.before);
+  });
+
+  // protects=words alone sent to the name of a table that holds figures are refused as any table's name refuses them, with nothing written and every figure kept (#4033); fails_when=the words take the table's place and its figures go with its rows
+  it("refuses words alone sent to the name of a table that holds figures", () => {
+    const result = proposed(SHARES, table("Licence is 12% and payback 7%."));
+    expect(result.refused).toMatchObject({ key: "agents.propose.tableWords" });
+    expect(result.blocks.toJSON()).toBe(result.before);
+    expect(figuresIn(result.blocks)).toEqual(before);
   });
 
   // protects=a figure's handle the table or paragraph doesn't number, or sent twice, is refused with nothing written, in words that name a calculated figure; fails_when=it is written as words or the figure is doubled, or the words call it a footnote or Citation

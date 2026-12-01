@@ -8587,7 +8587,7 @@ export const zhCN = {
   "agents.mind.waiting": "(修订待处理)",
   "agents.mind.yours": "✓",
   "agents.mind.yoursRemoved": "✗",
-  "agents.mind.table": "（表格，{rows}）",
+  "agents.mind.table": "(表格，{rows})",
   "agents.mind.rows.one": "1 行",
   "agents.mind.rows.other": "{rows} 行",
   "agents.mind.busy": "(正在写入)",
@@ -8645,11 +8645,17 @@ export const zhCN = {
     "{name} 在表格中：只发送一张表格即可在原处替换它，其他文字请在表格之后另作一处修改。",
   "agents.propose.tableWords":
     "{name} 是一张 {rows}的表格，不是表格的文字会取代整张表格。要把文字加在表格前面，发送到 {before}；要修改表格，把整张表格发送给 {name}；要删除表格，对 {name} 只给出 remove。",
+  "agents.propose.tableWordsWithTable":
+    "{name} 是一张 {rows}的表格，不是表格的文字会取代整张表格。要把文字加在表格前面，把文字连同其后的整张表格一起发送给 {name}；要修改表格，把整张表格发送给 {name}；要删除表格，对 {name} 只给出 remove。",
   "agents.propose.tableTakenOut": "已删除表格 {name}，共 {rows}。",
+  "agents.propose.tableTakenOutWaits": "用户应用这次修改后，表格 {name} 会被删除，共 {rows}。",
+  "agents.propose.alsoTakesOutWaits.one": "用户应用这次修改后，还会删除你没有指明的 {names}。",
+  "agents.propose.alsoTakesOutWaits.other":
+    "用户应用这次修改后，还会删除 {count} 个你没有指明的段落：{names}。",
   "agents.propose.alsoTookOut.one": "这次修改还删除了你没有指明的 {names}。",
   "agents.propose.alsoTookOut.other": "这次修改还删除了 {count} 个你没有指明的段落：{names}。",
   "agents.propose.namesFromTo": "{from} 至 {to}",
-  "agents.propose.namesMore": "另外 {count} 处",
+  "agents.propose.namesMore": "另外 {count} 个段落",
   "agents.propose.namesJoin": "、",
   "agents.propose.tableWidth":
     "{name} 中有一行是 {sent} 个单元格，而表格有 {expected} 列：每行都发送 {expected} 个单元格，空单元格写作 | |。",
