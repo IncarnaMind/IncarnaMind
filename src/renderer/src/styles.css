@@ -4186,11 +4186,13 @@
     z-index: 30;
     /*
      * The page fades out just above it, as it does above the folded box, and shows nowhere at its
-     * rounded corners: no line is cut at its edge.
+     * rounded corners: no line is cut at its edge. Grown by a question's card to near the Note's
+     * top, the fade shrinks to end there, off the tabs (`--own-ask-fade`, OwnAsk.tsx, #3988).
      */
     box-shadow:
       var(--shadow-popover),
-      0 -8px 16px 24px var(--color-sheet);
+      0 calc(var(--own-ask-fade, 1) * -8px) calc(var(--own-ask-fade, 1) * 16px)
+      calc(var(--own-ask-fade, 1) * 24px) var(--color-sheet);
   }
   /*
    * Beside a meeting's control, 8px to its left, the fade keeps to above the box, off the control;
@@ -4321,10 +4323,48 @@
     overflow-wrap: anywhere;
     user-select: text;
   }
-  /* What the ask itself names, or the AI's purpose for a command (#3942), whole: cut short only where the card is short of room. */
+  /*
+   * On a line of its own where it fits, else broken inside (#3988): an inline block is never split
+   * across lines of the text it stands in.
+   */
+  .own-ask-whole {
+    display: inline-block;
+    max-width: 100%;
+  }
+  /* A backslash's escape kept on one line (#3988): pre, not nowrap, which would merge its spaces. */
+  .own-ask-escaped {
+    white-space: pre;
+  }
+  /* What the ask itself names, or the AI's purpose for a command (#3942), broken inside a long name rather than run past the card. */
   .own-ask-facts,
   .own-ask-purpose {
     overflow-wrap: anywhere;
+  }
+  /* The AI's purpose for a command, up to three lines: past them, its tip reads it whole (#3988). */
+  .own-ask-purpose {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+  /*
+   * Where even one line of it under the heading would put the command out of view, beside the
+   * heading; under its words still, should the heading take the whole width (#3988).
+   */
+  .own-ask-card[data-beside] .approval-head {
+    flex-flow: row wrap;
+    align-items: baseline;
+    & > * {
+      flex: 1 1 100%;
+    }
+    & > .approval-title {
+      flex: none;
+      max-width: 100%;
+    }
+    & > .own-ask-purpose {
+      flex: 1 1 0;
+      min-width: 0;
+    }
   }
   /* The thing itself, once shown: past twelve lines, or what the conversation's box leaves it, it scrolls in itself. */
   .own-ask-shown {
@@ -4407,6 +4447,18 @@
       text-decoration: underline;
       text-underline-offset: 3px;
     }
+    /* As wide open as closed, its other words taking room unseen: it stays where it was pressed. */
+    &[data-other] {
+      display: inline-flex;
+      flex-direction: column;
+      text-align: start;
+      &::after {
+        content: attr(data-other);
+        height: 0;
+        overflow: hidden;
+        visibility: hidden;
+      }
+    }
   }
   /* Nothing a card asks about scrolls in a box of its own: the card's one view covers all of it. */
   .own-ask-card .own-ask-args {
@@ -4415,7 +4467,9 @@
     gap: 2px 12px;
     max-height: none;
     overflow: visible;
+    /* The card's own words name each row, not code. */
     dt {
+      font-family: var(--font-sans);
       overflow-wrap: anywhere;
     }
     dd {
@@ -4444,10 +4498,39 @@
     gap: 8px;
     min-width: 0;
     padding: 10px 16px 12px 32px;
-    /* Out of sight and out of reach while what the card would do is out of view (#3942). */
+    /*
+     * Out of sight and out of reach while what the card would do is out of view (#3942); what a
+     * lasting answer grants, once opened, still reads, the line after what it covers (#3988).
+     */
     &[data-unseen] {
       visibility: hidden;
+      & .own-ask-granted {
+        visibility: visible;
+      }
     }
+  }
+  /*
+   * More of the card below, a scroll away: its foot fades at the edge of the box it is in, as the box
+   * of the thing itself does (#3988), held there as the card scrolls under it.
+   */
+  .own-ask-card::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    display: block;
+    height: 24px;
+    margin-top: -24px;
+    background: linear-gradient(transparent, var(--color-sheet));
+    pointer-events: none;
+    opacity: 0;
+  }
+  .own-ask-card[data-more-below]::after {
+    opacity: 1;
+  }
+  /* Taking no press yet, just shown or drawn somewhere new on the card (#3988): they look it. */
+  .own-ask-card[data-answers-wait] .own-ask-answers .approval-button {
+    opacity: 0.5;
+    cursor: default;
   }
   .own-ask-answers {
     display: flex;
@@ -4466,6 +4549,21 @@
     }
     & .approval-button--primary {
       padding-inline: 12px;
+    }
+    /* Deny and Allow once on the row, each lasting answer and what it covers under it (#3988). */
+    &[data-split] {
+      flex-wrap: wrap;
+      & > [data-lasting],
+      & > .own-ask-covers {
+        flex: 1 1 100%;
+      }
+      & > [data-lasting] {
+        height: auto;
+        min-height: 32px;
+        padding-block: 6px;
+        white-space: normal;
+        text-wrap: pretty;
+      }
     }
     /* Too wide for one row: one under another, full width, every word of each shown. */
     &[data-stacked] {
@@ -4551,7 +4649,7 @@
     margin-left: 4px;
   }
   /* A command is read exactly as it runs: no ligature turns "!=" into "≠". */
-  .own-ask-card :is(code, pre, .own-ask-value, .own-ask-args dt) {
+  .own-ask-card :is(code, pre, .own-ask-value) {
     font-variant-ligatures: none;
   }
   /* "Show conversation", at the Note's top right beside its menu. */
@@ -6987,33 +7085,6 @@
 
     .approval-dot {
       margin-top: 7px;
-    }
-  }
-  /*
-   * An ask card short of room (#3942) gives up what `Tight` in OwnAsk.tsx says, in turn. The heading,
-   * who asks and for what, stays whole: the purpose beside it takes what is left, or goes under it.
-   * After the approval card's own rules, which it changes.
-   */
-  .own-ask-card:where([data-tight]) .own-ask-purpose {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .own-ask-card:where([data-tight]:not([data-tight="1"])) {
-    .approval-head {
-      flex-direction: row;
-      flex-wrap: wrap;
-      align-items: baseline;
-      column-gap: 8px;
-    }
-    .approval-title {
-      flex: none;
-      max-width: 100%;
-    }
-    .own-ask-purpose {
-      flex: 1 1 8em;
-      min-width: 0;
-      margin-left: 0;
     }
   }
   .choice-card:not([data-open]) .choice-question {

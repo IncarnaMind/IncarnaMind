@@ -8179,6 +8179,7 @@ export const zhCN = {
     "等待期间，这个智能体能读取的内容有了变化，因此没有返回任何内容。请再调用一次。",
   "agents.problem.wallShared": "“{folder}”只在本文件夹内工作，不能和其他文件夹共用一个智能体",
   "agents.problem.not-found": "共享给此智能体的文件夹中没有这个段落、文档、笔记或引用。",
+  "agents.problem.not-read": "这些文档尚未读取、无法读取或没有文字。",
   "agents.written.left.one":
     "为免结果过长，还有 1 个需要查看的引用没有列出：请调用 check_citations，written 设为“{written}”、from 设为 {from}，或调用 read_mind（mindId 设为“{written}”）。",
   "agents.written.left.other":
@@ -8266,6 +8267,17 @@ export const zhCN = {
     "本页还有 {count} 个段落放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
   "agents.search.clipped":
     "该段落已截断以控制长度：请调用 read_passages 并把 passageId 设为“{passageId}”分段读取。",
+  "agents.search.phrasesTooMuch":
+    "要查找的内容太多，无法一次查完：请用 folderIds 缩小到更少的文件夹。",
+  "agents.search.phrasesLeft":
+    "还有 {count} 个文档未列出：请用相同的 phrases 并把 from 设为 {from} 再次调用 search。",
+  "agents.search.phrasesClipped":
+    "“{document}”中找到的句子没有全部放下：more 是其余的句数；用更长的短语可以找得更少。",
+  "agents.search.phrasesForgotten":
+    "这一页之前的各页已不再保留，例如在多次其他搜索之后：请用相同的 phrases 从 0 重新调用 search。",
+  "agents.search.phrasesNone":
+    "这些文档中没有句子含有 {phrases}：请少写几个词，只写这类句子都有的词，不写会变化的名称和数字。",
+  "agents.search.stopped": "搜索在完成前被停止了。",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.write.refusedLeft.one":
     "为免结果过长，还有 1 项未写入的内容没有列出：请在 IncarnaMind 中打开保存的文件查看每一项说明。",
@@ -8279,7 +8291,8 @@ export const zhCN = {
     "为免结果过长，还有 1 项未写入的内容没有列出：调用 read_canvas（canvasId 设为“{canvasId}”）可读取页面。",
   "agents.write.refusedLeftCanvas.other":
     "为免结果过长，还有 {count} 项未写入的内容没有列出：调用 read_canvas（canvasId 设为“{canvasId}”）可读取页面。",
-  "agents.mind.listDocsTrimmed": "部分文件夹中的文档多于这里列出的数量：可通过 search 查找。",
+  "agents.mind.listDocsTrimmed":
+    "部分文件夹中的文档多于这里列出的数量，list_minds 不会再列出其余的：用 search 加 phrases，或用 read_passages 加 folderId，可以读到全部文档。",
   "agents.mind.listFoldersLeft.one":
     "还有 1 个文件夹放不下：用 list_minds 并把 after 设为“{after}”即可列出。",
   "agents.mind.listFoldersLeft.other":
@@ -8327,6 +8340,39 @@ export const zhCN = {
     "这不是整篇文档：其 {total} 个段落中还有最后 1 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
   "agents.read.left.other":
     "这不是整篇文档：其 {total} 个段落中还有 {count} 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
+  "agents.read.partsTooMuch":
+    "这些文档内容太多，无法整篇读取：请用 phrases 搜索，或一次少读几个文档。",
+  "agents.read.noSuchPart": "没有第 {part} 部分：这些文档共分 {parts} 部分。",
+  "agents.read.since.line":
+    "这些文档在统计各部分之后才读取完成，所以不在其中：{names}。用 read_passages 并把 documentIds 设为 sinceIds，从第 1 部分起读取它们。",
+  "agents.read.since.many": "有 {count} 篇文档在统计各部分之后才读取完成，所以不在其中：{restart}",
+  "agents.read.since.relist": "请再次调用 list_minds，然后读取它统计的每一部分。",
+  "agents.read.since.again":
+    "请不带 plan 从第 1 部分起重新读取每一部分，第 1 部分会把它们都算进去。",
+  "agents.read.reread":
+    "这些文档在前面的部分读取之后、本部分之前有了改动：{names}。用 read_passages 并把 documentIds 设为 rereadIds，从第 1 部分起重新读取它们。",
+  "agents.read.planGone":
+    "这些文档的第 {part} 部分没有可用的 plan：未提供，或已不再保留。请不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+  "agents.read.partsOrOne":
+    "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
+  "agents.read.unread": "未读取：“{document}”（{why}）。",
+  "agents.unread.line": "已读取 {total} 篇文档中的 {read} 篇。未读取：{names}。",
+  "agents.unread.group": "{names}（{why}）",
+  "agents.unread.more": "另有 {count} 篇",
+  "agents.unread.why.reading": "仍在读取",
+  "agents.unread.why.failed": "无法读取",
+  "agents.unread.why.noText": "没有文字",
+  "agents.unread.relist":
+    "各部分只包含现在已读取的文档：统计之后才读取的文档，会在每一部分中列出，并说明如何读取。",
+  "agents.read.state.whole": "这是文档的全部内容。",
+  "agents.read.state.end": "已读到文档末尾。",
+  "agents.read.state.endAfter": "已读到文档末尾；前面的内容在{parts}。",
+  "agents.read.state.later":
+    "这不是整篇文档：其余内容在 plan {plan} 的{parts}，请先读取，再写关于它的内容。",
+  "agents.read.state.nextLater":
+    "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在 plan {plan} 的{parts}，请都读完，再写关于它的内容。",
+  "agents.read.parts.one": "第 {from} 部分",
+  "agents.read.parts.other": "第 {from} 至 {to} 部分",
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
   "agents.notShared":
     "用户在 IncarnaMind 中还有未共享给你的内容。如果用户问的内容不在这里，请告诉用户可以在“设置 → AI”中共享更多内容给你。",
@@ -8862,6 +8908,7 @@ export const zhCN = {
   "agents.reason.no-folders": "它没有可读取的文件夹",
   "agents.reason.outside-scope": "文件夹未共享给它",
   "agents.reason.not-found": "它的文件夹中没有相应内容",
+  "agents.reason.not-read": "文档未读取",
   "agents.reason.chat-not-ready": "没有可用的 AI 模型",
   "agents.reason.invalid": "IncarnaMind 无法读取这个请求",
   "agents.reason.failed": "出了点问题",
@@ -9142,6 +9189,9 @@ export const zhCN = {
   "noteColumn.failed.propose_deck_changes": "未能修改演示文稿",
   "noteColumn.failed.named": "未能完成“{summary}”",
   "noteColumn.failed.step": "未能完成这一步",
+  "noteColumn.done.ownTool": "用了它自己的一个工具",
+  "noteColumn.done.helper": "让一个子智能体做了其中一部分",
+  "noteColumn.done.toolSearch": "查找了要用的工具",
   "noteColumn.step.failed": "未能完成",
   "noteColumn.command.ran": "运行了命令",
   "noteColumn.command.denied": "未运行命令：你已拒绝",
@@ -9243,8 +9293,7 @@ export const zhCN = {
   "ownAsk.facts.tool": "{server}的{tool}（在 {agent} 中设置）",
   "ownAsk.showDetails": "显示详情",
   "ownAsk.hideDetails": "收起详情",
-  "ownAsk.lines.one": "共 1 行",
-  "ownAsk.lines.other": "共 {count} 行",
+  "ownAsk.lines": "共 {count} 行",
   "ownAsk.title.command": "运行命令",
   "ownAsk.title.write": "写入文件",
   "ownAsk.title.change": "修改文件",
@@ -9313,8 +9362,12 @@ export const zhCN = {
   "ownAsk.what.mode": "切换到 {mode}",
   "ownAsk.what.folders": "访问{what}",
   "ownAsk.covers": "适用于：{what}",
+  "ownAsk.covers.two": "{first}，以及{last}",
+  "ownAsk.covers.more": "{first}，以及{last}",
+  "ownAsk.covers.comma": "、",
   "ownAsk.covers.details": "详情",
   "ownAsk.covers.hide": "收起详情",
+  "ownAsk.covers.answer": "{answer}：",
   "ownAsk.answers": "回复 {agent}",
   "ownAsk.announce": "{agent} 请求：{title}。{value}。可选：{answers}。按 Shift+Tab 作答。",
   "ownAsk.doing.command": "正在运行 {value}",
@@ -9369,6 +9422,11 @@ export const zhCN = {
   "noteAsk.did.run_analysis": "计算了数字",
   "noteAsk.did.publish_canvas": "制作了页面",
   "noteAsk.did.save_as_word": "生成了 Word 文件“{summary}”",
+  "noteAsk.did.read_mind.any": "读了笔记",
+  "noteAsk.did.search.any": "搜索了你的文档",
+  "noteAsk.did.propose_changes.any": "修改了笔记",
+  "noteAsk.did.create_mind.any": "写了新笔记",
+  "noteAsk.did.save_as_word.any": "生成了 Word 文件",
   "noteAsk.did.show_citation": "显示了引用",
   "noteAsk.did.list_sorting": "查看了你的资料库",
   "noteAsk.did.propose_sorting": "整理了你的资料库",

@@ -222,6 +222,20 @@ describe("Canvases an outside agent publishes", () => {
     expect((await core.showCanvas(canvasId)).url).not.toBe(url);
   });
 
+  // protects=a Canvas's page still asking as the app quits is answered nothing, never through the database the core has closed, which threw in the main process (#1741); fails_when=a showing outlives the core's close
+  it("are drawn no more once the core has closed: a page still asking is answered nothing", async () => {
+    const { core, writer } = await twoAgents();
+    const agent = await connectLegacyAgent(writer.launch);
+    const { canvasId } = structured<Published>(
+      await publish(agent, { title: "Tides", html: PAGE }),
+    );
+    const host = new URL((await core.showCanvas(canvasId)).url).hostname;
+    expect(core.canvasShowing(host)).toBe(canvasId);
+    core.close();
+    expect(core.canvasShowing(host)).toBeNull();
+    expect(await core.serveCanvas(host, "/")).toBeNull();
+  });
+
   it("read only the paths named, and refuse a link, a folder, a device and a file too large in one line each", async () => {
     const { writer, files } = await twoAgents();
     const agent = await connectLegacyAgent(writer.launch);

@@ -523,6 +523,52 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(last?.documentsFound).toBe(1);
   });
 
+  // protects=asked at the foot of the User's own Note, the AI that adds there in several calls goes on after its own last words with ¶+, as in a Note of its own (#3970); fails_when=the second call is refused as a first add, so the AI guesses a paragraph number or stops
+  it("goes on after its own last addition at the foot of the User's Note", async () => {
+    const answers: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      const first = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: read.version,
+          changes: [{ paragraph: "¶2+", text: "Larkmoor carried 84,871 passengers." }],
+        },
+      });
+      answers.push(first);
+      const second = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: structured<{ version: string }>(first).version,
+          changes: [{ paragraph: "¶+", text: "Pellin carried 61,020." }],
+        },
+      });
+      answers.push(second);
+      return { kind: "finished", reply: "I added both counts." };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the passenger counts" });
+    await ended();
+    expect(answers.map((each) => structured<{ status: string }>(each).status)).toEqual([
+      "applied",
+      "applied",
+    ]);
+    await client.settled();
+    const texts = Array.from(
+      { length: readMind(client).childCount },
+      (_, at) => readMind(client).child(at).textContent,
+    );
+    expect(texts.slice(-2)).toEqual([
+      "Larkmoor carried 84,871 passengers.",
+      "Pellin carried 61,020.",
+    ]);
+  });
+
   // protects=with no words of the AI's own between its steps, the line moves with each step it takes, from the step itself: a call as it starts, what it names once its input is whole, thinking once it has ended, then writing the reply; and the AI isn't asked to write a line before each step, which made each request slower (#3753, #3918); fails_when=the line stands on one step while the AI takes the next, or the instructions ask for a line before each step again
   it("moves the line with each step when the AI writes nothing between them", async () => {
     const run = runner(async (agent, request) => {

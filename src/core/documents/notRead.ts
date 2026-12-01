@@ -66,7 +66,7 @@ export function notReadLineOfDocument(
   return notReadLineOfParts(document.unreadParts, document.unreadPartsUnknown);
 }
 
-const MAX_NAMED_PARTIAL = 3;
+export const MAX_NAMED_PARTIAL = 3;
 
 /**
  * One short line summarizing partially read Documents in a multi-Document surface (`search`,

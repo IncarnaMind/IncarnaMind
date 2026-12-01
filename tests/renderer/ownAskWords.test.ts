@@ -15,9 +15,11 @@ import {
   ASKS_NOTHING,
   backgroundWords,
   doingOf,
+  doneCallText,
   factsWords,
   lastingWords,
   ownDoingWords,
+  ownToolText,
   saidInReply,
   steersWords,
 } from "../../src/renderer/src/components/noteAsk/ownAskWords";
@@ -44,7 +46,7 @@ describe("the lasting answer's words", () => {
     expect(said(language, [EDITS])).toEqual({ label, covers: null, grants: null, more: false });
   });
 
-  // protects=two or three grants make a short button saying the widest place they are kept, a line under it naming what they cover, and every grant, whole and in Claude Code's order, one press away; fails_when=a grant is dropped, cut, or only in a tooltip, or the button claims a narrower place than one of its grants
+  // protects=two or three grants make a short button saying the widest place they are kept, a line under it naming what they cover, and every grant, whole and in Claude Code's order, one press away; in Chinese 以及 before the last part, which an action as 访问… can't be read as one more thing of the part before it (#3988); fails_when=a grant is dropped, cut, or only in a tooltip, the button claims a narrower place than one of its grants, or the Chinese list reads "所有修改和访问…"
   test.each([
     [
       "en",
@@ -78,11 +80,36 @@ describe("the lasting answer's words", () => {
       "zh-CN",
       [FOLDER, EDITS, COMMANDS],
       "本对话内不再询问",
-      "适用于：python3 late_crossings.py 命令、所有修改和访问这个对话的文件夹",
+      "适用于：python3 late_crossings.py 命令、所有修改，以及访问这个对话的文件夹",
       "本对话内不再询问：python3 late_crossings.py 命令；本次请求内允许所有修改；本次请求内允许访问：这个对话的文件夹",
+    ],
+    [
+      "zh-CN",
+      [EDITS, FOLDER],
+      "本次请求内不再询问",
+      "适用于：所有修改，以及访问这个对话的文件夹",
+      "本次请求内允许所有修改；本次请求内允许访问：这个对话的文件夹",
     ],
   ] as const)("several grants, %s", (language, suggested, label, covers, grants) => {
     expect(said(language, [...suggested])).toEqual({ label, covers, grants, more: true });
+  });
+
+  // protects=in Chinese a space stands between the list's own words and a part that begins or ends in a Latin letter or a number, after 以及 and around 和 alike (docs/agents/zh-CN.md, rule 2); fails_when=it reads "以及python3" or "命令和python3"
+  test("Chinese spaced from a command's words where the list joins them", () => {
+    const TWO: NoteSuggested = {
+      kind: "rules",
+      kept: "request",
+      rules: [
+        { kind: "commands", start: "python3 late_crossings.py" },
+        { kind: "commands", start: "make" },
+      ],
+    };
+    expect(said("zh-CN", [TWO])).toEqual({
+      label: "本次请求内不再询问",
+      covers: "适用于：python3 late_crossings.py 命令，以及 make 命令",
+      grants: "本次请求内不再询问：python3 late_crossings.py 命令和 make 命令",
+      more: false,
+    });
   });
   // protects=Codex's answer for this request on one file names it as a file, not as a folder whose edits it allows (#3653); fails_when=a file reads as "edits in" a folder
   test.each([
@@ -383,5 +410,24 @@ describe("words said that the reply shows", () => {
     ["", false],
   ] as const)("%j: %s", (said, shown) => {
     expect(saidInReply(said, reply)).toBe(shown);
+  });
+});
+
+describe("a done step with no name", () => {
+  // protects=a done step reads in plain words: a call whose name is empty, as an untitled Note's is, and a tool of the AI's own known only by its name (#3970); fails_when=the step list shows Read “” or Changed “”, or a finished step still says Working
+  test.each(["en", "zh-CN"] as const)("in %s", (language) => {
+    const t: Parameters<typeof doneCallText>[2] = (key, params) => translate(language, key, params);
+    for (const tool of AGENT_TOOLS) expect(doneCallText(tool, "", t), tool).not.toMatch(/“”/);
+    expect(doneCallText("read_mind", "Fleet summary", t)).toContain("Fleet summary");
+    expect(ownToolText("ToolSearch", true, false, t)).toBe(t("noteAsk.pill.working"));
+    expect(ownToolText("ToolSearch", false, false, t)).toBe(t("noteColumn.done.toolSearch"));
+    expect(ownToolText("Agent", false, false, t)).toBe(t("noteColumn.done.helper"));
+    expect(ownToolText("Task", false, false, t)).toBe(t("noteColumn.done.helper"));
+    expect(ownToolText("TodoWrite", false, false, t)).toBe(t("noteColumn.done.ownTool"));
+    expect(ownToolText("Agent", false, true, t)).toBe(t("noteColumn.failed.step"));
+    expect(ownToolText("constructor", false, false, t)).toBe(t("noteColumn.done.ownTool"));
+    for (const name of ["ToolSearch", "Agent", "TodoWrite"]) {
+      expect(ownToolText(name, false, false, t)).not.toBe(t("noteAsk.pill.working"));
+    }
   });
 });

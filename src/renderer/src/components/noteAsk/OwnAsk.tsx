@@ -1,6 +1,10 @@
 import {
+  Component,
+  type FocusEvent,
   Fragment,
   type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
   type RefObject,
   useEffect,
   useId,
@@ -10,26 +14,26 @@ import {
 } from "react";
 import type { NoteAction, NoteAnswer, NoteAnswered, NoteQuestion } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
+import { logCaught } from "../../errorLog";
 import { useLanguage, useT } from "../../i18n";
 import { answerInNote, focusNoteAsk } from "../../ownAiInNote";
 import { visible, visibleExactly } from "../../visibleText";
 import { TipPopover } from "../TipPopover";
 import { useTip } from "../useTip";
-import { noteScrollerOf } from "./noteAskBox";
+import { answersPlace, answersWait } from "./answersWait";
+import { noteLineAt, noteScrollerOf } from "./noteAskBox";
 import {
   ASKS_NOTHING,
   factsWords,
   type LastingWords,
   lastingWords,
+  SLOT,
   steersWords,
 } from "./ownAskWords";
 
 export { ASKS_NOTHING };
 
 type Translate = ReturnType<typeof useT>;
-
-/** Stands for a value inside a sentence, so the value can be drawn as code. */
-const SLOT = "\u0000";
 
 function titleText(t: Translate, action: NoteAction): string {
   if (action.kind === "web") return t("ownAsk.title.web", { host: visible(action.host ?? "") });
@@ -86,6 +90,189 @@ function shownOf(action: NoteAction): string | null {
   return visibleExactly(action.value).replace(/\n+$/, "");
 }
 
+/**
+ * A character of the thing, or a backslash with the one it escapes (#3988): a line never ends between
+ * those two. A newline is never escaped: the shell reads a backslash before one as going on to the
+ * next line, and the line ends there.
+ */
+interface Unit {
+  text: string;
+  escape: boolean;
+}
+
+function unitsOf(text: string): Unit[] {
+  const chars = [...text];
+  const units: Unit[] = [];
+  for (let at = 0; at < chars.length; at++) {
+    const char = chars[at] ?? "";
+    const next = chars[at + 1];
+    if (char === "\\" && next !== undefined && next !== "\n") {
+      units.push({ text: char + next, escape: true });
+      at++;
+    } else units.push({ text: char, escape: false });
+  }
+  return units;
+}
+
+/** An escaped space: a line ending after one would read as ending in "\" (#3988). */
+const escapedSpace = (unit: Unit) => unit.escape && /\s/.test(unit.text.slice(1));
+
+/**
+ * Text with each run of what isn't space kept whole on its line where it fits (#3988): a line never
+ * ends inside one, as after its "-", nor inside a backslash's escape. A run in `wide`, wider than
+ * the box, breaks between its pieces instead (`piecesOf`), each kept whole where it fits, and a
+ * piece wider still breaks anywhere but inside an escape. By layout alone: what is read, selected or
+ * copied is the text, character for character.
+ */
+function Whole({ text, wide }: { text: string; wide: ReadonlySet<string> }) {
+  const parts: { text: string; run: boolean }[] = [];
+  for (const unit of unitsOf(text)) {
+    const run = unit.escape || !/\s/.test(unit.text);
+    const last = parts.at(-1);
+    if (last?.run === run) last.text += unit.text;
+    else parts.push({ text: unit.text, run });
+  }
+  return parts.map((part, at) =>
+    part.run ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one text, which never move.
+      <Kept key={at} text={part.text} wide={wide} />
+    ) : (
+      part.text
+    ),
+  );
+}
+
+function Kept({ text, wide }: { text: string; wide: ReadonlySet<string> }) {
+  if (!wide.has(text)) {
+    return (
+      <span data-kept="" className="own-ask-whole">
+        {text}
+      </span>
+    );
+  }
+  const pieces = piecesOf(text);
+  return (
+    <span data-kept="">
+      {pieces.length > 1
+        ? // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one run, which never move.
+          pieces.map((piece, at) => <Kept key={at} text={piece} wide={wide} />)
+        : escapesKept(text)}
+    </span>
+  );
+}
+
+/**
+ * A run wider than the box in the pieces a line may end between, the first way that gives more than
+ * one (#3988): after each "/"; else before each backslash, but not after an escaped space.
+ */
+function piecesOf(text: string): string[] {
+  const slashes = text.split(/(?<=\/)(?!$)/);
+  if (slashes.length > 1) return slashes;
+  const pieces: string[] = [];
+  let before: Unit | undefined;
+  for (const unit of unitsOf(text)) {
+    const last = pieces.length - 1;
+    if (last >= 0 && !(unit.escape && before && !escapedSpace(before))) pieces[last] += unit.text;
+    else pieces.push(unit.text);
+    before = unit;
+  }
+  return pieces;
+}
+
+/**
+ * A piece wider than the box, which a line may end anywhere in but inside a backslash's escape, nor
+ * between an escaped space and what it is joined to (#3988).
+ */
+function escapesKept(text: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  let plain = "";
+  const units = unitsOf(text);
+  for (let at = 0; at < units.length; at++) {
+    const unit = units[at];
+    if (!unit) continue;
+    if (!unit.escape) {
+      plain += unit.text;
+      continue;
+    }
+    const next = units[at + 1];
+    const joined = escapedSpace(unit) && next !== undefined && !escapedSpace(next);
+    if (plain !== "") parts.push(plain);
+    plain = "";
+    parts.push(
+      <span key={at} className="own-ask-escaped">
+        {joined ? unit.text + next.text : unit.text}
+      </span>,
+    );
+    if (joined) at++;
+  }
+  if (plain !== "") parts.push(plain);
+  return parts;
+}
+
+/**
+ * The runs and pieces `Whole` draws in `element` that are wider than its box. Kept whole, such a run
+ * would take the whole width for its last line too, and push what follows it to a line of its own.
+ */
+function useWide(element: RefObject<HTMLElement | null>, text: string): ReadonlySet<string> {
+  const [wide, setWide] = useState<ReadonlySet<string>>(() => new Set());
+  // Where a scrollbar takes room, drawing a run in pieces can take away the scrollbar that made it
+  // too wide (#3988): while the text and the width of the box it scrolls in stay, a run once wide
+  // stays wide, so the two can't undo each other.
+  const found = useRef({ text: "", width: 0, wide: new Set<string>() });
+  useMeasured(
+    element,
+    () => {
+      const box = element.current;
+      if (!box?.clientWidth) return;
+      const edges = getComputedStyle(box);
+      const room =
+        box.clientWidth -
+        Number.parseFloat(edges.paddingLeft) -
+        Number.parseFloat(edges.paddingRight);
+      const outer = (box.parentElement ?? box).offsetWidth;
+      if (found.current.text !== text || found.current.width !== outer) {
+        found.current = { text, width: outer, wide: new Set() };
+      }
+      const range = document.createRange();
+      const next = new Set<string>(found.current.wide);
+      for (const kept of box.querySelectorAll("[data-kept]")) {
+        let width = 0;
+        // Its text alone: a piece drawn in it has a box of its own, counted again by its range.
+        const texts = document.createTreeWalker(kept, NodeFilter.SHOW_TEXT);
+        for (let each = texts.nextNode(); each; each = texts.nextNode()) {
+          range.selectNodeContents(each);
+          for (const line of range.getClientRects()) width += line.width;
+        }
+        if (width > room + 0.5) next.add(kept.textContent ?? "");
+      }
+      found.current.wide = next;
+      setWide((was) =>
+        was.size === next.size && [...next].every((each) => was.has(each)) ? was : next,
+      );
+    },
+    // Measured again once it draws a wide run's pieces.
+    `${text}\u0000${[...wide].join("\u0000")}`,
+  );
+  return wide;
+}
+
+/** `text` before its last word, and its last word with what follows it. */
+function lastWord(text: string, language: string): [string, string] {
+  const words = [...new Intl.Segmenter(language, { granularity: "word" }).segment(text)].filter(
+    (each) => each.isWordLike,
+  );
+  const last = words.at(-1);
+  const before = words.at(-2);
+  // A word of one character, as the segmenter cuts 文件夹 into 文件 and 夹, keeps the one before it.
+  const joined =
+    last !== undefined &&
+    before !== undefined &&
+    [...last.segment].length === 1 &&
+    before.index + before.segment.length === last.index;
+  const at = (joined ? before?.index : last?.index) ?? 0;
+  return [text.slice(0, at), text.slice(at)];
+}
+
 const SIZE_WORDS = {
   new: "ownAsk.newFile",
   whole: "ownAsk.wholeFile",
@@ -103,8 +290,7 @@ function sizeWords(t: Translate, size: NonNullable<NoteAction["size"]>) {
 
 /**
  * Whether the answers need more than one row, all of them (`whole`) and only those that are not
- * lasting (`short`): measured as one row, whatever they show now. Then they stand one under
- * another, as Claude Code lists them.
+ * lasting (`short`): measured as one row, whatever they show now.
  */
 function useStacked(toolbar: RefObject<HTMLDivElement | null>, key: string) {
   const [stacked, setStacked] = useState({ whole: false, short: false });
@@ -119,10 +305,11 @@ function useStacked(toolbar: RefObject<HTMLDivElement | null>, key: string) {
       const row = element.cloneNode(true);
       if (!(row instanceof HTMLElement)) return;
       delete row.dataset.stacked;
+      delete row.dataset.split;
       row.style.cssText = "position: absolute; inset: 0 0 auto; visibility: hidden";
       element.parentElement.append(row);
       const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
-      const buttons = [...row.querySelectorAll("button")];
+      const buttons = [...row.querySelectorAll<HTMLButtonElement>(":scope > button")];
       for (const each of buttons) each.hidden = false;
       const needed = (some: HTMLButtonElement[]) =>
         some.reduce((sum, each) => sum + each.getBoundingClientRect().width, 0) +
@@ -148,21 +335,391 @@ function scrollerOf(element: HTMLElement): HTMLElement | null {
 }
 
 /**
- * How long a card is in view before its answers take a press (#3942): a second press of a fast
- * double-click, or one already on its way, lands where the card before it had its answer.
+ * Brings what has the focus on a card into view, with all its answers and what they cover when it is
+ * one of them or a Details link, scrolled no further than that (#3988): a focus scrolls what it
+ * reaches to the middle of the box, which can put what the card would do out of view, and with it
+ * the answers and the focus. A part taller than the box shows its start, where it is read from.
  */
-const ANSWERS_WAIT_MS = 400;
+function inPlace(part: HTMLElement) {
+  part.closest(".own-ask-actions")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  part.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const view = scrollerOf(part)?.getBoundingClientRect();
+  if (view && part.getBoundingClientRect().top < view.top - 0.5) {
+    part.scrollIntoView({ block: "start", inline: "nearest" });
+  }
+}
+
+/** Focuses an answer, or a card's command, as `inPlace` brings it into view. */
+export function focusInPlace(part: HTMLElement | undefined | null) {
+  if (!part) return;
+  part.focus({ preventScroll: true });
+  inPlace(part);
+}
+
+/** Reached by keyboard, as `inPlace` brings it into view; a press with the pointer scrolls nothing. */
+function keyedInPlace(event: FocusEvent<HTMLElement>) {
+  if (event.currentTarget.matches(":focus-visible")) inPlace(event.currentTarget);
+}
+
+/** Part of a command's text as drawn, from the top of the text. */
+interface Drawn {
+  top: number;
+  bottom: number;
+}
 
 /**
- * What a card gives up, in turn, where the box it is in is short of room (#3942): 1 a command's
- * purpose to one line, 2 the heading and that line on one row, 3 the box of the thing itself to two
- * lines, 4 its lasting answers, with what they cover. An answer is never cut: one that grants
- * something lasting is read whole or not offered, and Deny and Allow once remain.
+ * A command's first two lines with anything to see, as drawn; none where no line has anything
+ * (#3988). Blank lines before or between them have nothing to read.
  */
-type Tight = 0 | 1 | 2 | 3 | 4;
-const COMMAND_STEPS: readonly Tight[] = [0, 1, 2, 3, 4];
-const BOX_STEPS: readonly Tight[] = [0, 3, 4];
-const NO_STEPS: readonly Tight[] = [0, 4];
+function linesToSee(text: HTMLElement): Drawn[] {
+  const at = text.getBoundingClientRect();
+  const lines: Drawn[] = [];
+  const range = document.createRange();
+  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node && lines.length < 3; node = walker.nextNode()) {
+    for (const run of (node.textContent ?? "").matchAll(/\S+/g)) {
+      range.setStart(node, run.index);
+      range.setEnd(node, run.index + run[0].length);
+      for (const rect of range.getClientRects()) {
+        const [top, bottom] = [rect.top - at.top, rect.bottom - at.top];
+        const last = lines.at(-1);
+        if (last && top < last.bottom - 1) last.bottom = Math.max(last.bottom, bottom);
+        else lines.push({ top, bottom });
+      }
+      if (lines.length > 2) break;
+    }
+  }
+  return lines.slice(0, 2);
+}
+
+/** Where `element` shows what it holds, and the most of it any scroll could show (`room`). */
+interface View extends Drawn {
+  room: number;
+}
+
+/**
+ * The part of the window `element` shows what it holds in: its own box, cut by every box around it
+ * that clips and by the window. Null where nothing is drawn there, hidden or of no height.
+ */
+function viewOf(element: HTMLElement): View | null {
+  let top = 0;
+  let bottom = window.innerHeight;
+  let room = window.innerHeight;
+  for (let at: HTMLElement | null = element; at; at = at.parentElement) {
+    const style = getComputedStyle(at);
+    if (at !== element && style.overflowX === "visible" && style.overflowY === "visible") continue;
+    const box = at.getBoundingClientRect();
+    top = Math.max(top, box.top + at.clientTop);
+    bottom = Math.min(bottom, box.top + at.clientTop + at.clientHeight);
+    room = Math.min(room, at.clientHeight);
+  }
+  return bottom - top >= 1 ? { top, bottom, room } : null;
+}
+
+/** What a card would do, where it is drawn in the window now, and the view it is drawn in. */
+interface Look {
+  /** Each part to read, in the window; read only where drawn whole. */
+  parts: Drawn[];
+  view: Drawn;
+  /** Every part must have been read, not one of them. */
+  every: boolean;
+  /**
+   * The parts are lines next to each other that the view could hold at once: read together, in one
+   * frame, never a line at a time as a scroll brings each in.
+   */
+  together: boolean;
+  /** How the parts are laid out: read again once that changes, as a narrower box wraps them. */
+  layout: string;
+}
+
+/**
+ * Whether what a card would do has been drawn for the User to read since `question` came (#3988):
+ * only in a frame the window painted, each look taken in an animation frame and counted once the
+ * next frame finds everything where it was. A layout on the way to another, which no frame
+ * painted, never counts. It looks again as anything scrolls or `card`, or the box it is in, changes
+ * size, and after each change of the card.
+ */
+function useDrawnOnce(
+  question: string,
+  card: RefObject<HTMLElement | null>,
+  look: () => Look | null,
+) {
+  const [drawn, setDrawn] = useState({ question: "", done: false });
+  const looks = useRef(look);
+  looks.current = look;
+  const was = useRef({
+    question: "",
+    layout: "",
+    read: [] as boolean[],
+    together: false,
+    where: "",
+    frame: 0,
+  });
+  const sample = useRef(() => {});
+  sample.current = () => {
+    const now = was.current;
+    now.frame = 0;
+    const seen = looks.current();
+    if (now.question !== question || (seen && seen.layout !== now.layout)) {
+      Object.assign(now, { question, layout: seen?.layout ?? "", read: [], together: false });
+    }
+    const where = seen
+      ? [seen.view, ...seen.parts]
+          .map(({ top, bottom }) => `${Math.round(top)} ${Math.round(bottom)}`)
+          .join(",")
+      : "";
+    const painted = where !== "" && where === now.where;
+    now.where = where;
+    if (!painted) {
+      if (where !== "") now.frame = requestAnimationFrame(() => sample.current());
+      return;
+    }
+    if (!seen) return;
+    const { view, parts, every, together } = seen;
+    const whole = parts.map(
+      (part) =>
+        Math.min(part.bottom, view.bottom) - Math.max(part.top, view.top) >=
+        part.bottom - part.top - 1,
+    );
+    whole.forEach((drawn, at) => {
+      now.read[at] ||= drawn;
+    });
+    now.together ||= whole.every(Boolean);
+    const read = (_: Drawn, at: number) => now.read[at] === true;
+    if (every ? (now.together || !together) && parts.every(read) : parts.some(read)) {
+      setDrawn((before) =>
+        before.question === question && before.done ? before : { question, done: true },
+      );
+    }
+  };
+  const done = drawn.question === question && drawn.done;
+  const check = useRef(() => {});
+  check.current = () => {
+    const now = was.current;
+    if (done || now.frame) return;
+    now.where = "";
+    now.frame = requestAnimationFrame(() => sample.current());
+  };
+  useLayoutEffect(() => check.current());
+  useEffect(() => {
+    const again = () => check.current();
+    document.addEventListener("scroll", again, { capture: true, passive: true });
+    window.addEventListener("resize", again);
+    const observer = new ResizeObserver(again);
+    const element = card.current;
+    const scroller = element ? scrollerOf(element) : null;
+    for (const each of [element, scroller]) if (each) observer.observe(each);
+    return () => {
+      document.removeEventListener("scroll", again, { capture: true });
+      window.removeEventListener("resize", again);
+      observer.disconnect();
+      cancelAnimationFrame(was.current.frame);
+      was.current.frame = 0;
+    };
+  }, [card]);
+  return done;
+}
+
+/**
+ * What `card` would do, as `useDrawnOnce` looks at it: a command's `text`, its first two lines with
+ * anything to see, in its `box`; else the first two lines of the thing in its box, of the line that
+ * names what it would do or of a change, any of them, in the card.
+ */
+function lookAt(
+  card: HTMLElement | null,
+  box: HTMLElement | null,
+  text: HTMLElement | null,
+  named: HTMLElement | null,
+): Look | null {
+  if (!card) return null;
+  const view = viewOf(box && text ? box : card);
+  if (!view) return null;
+  if (box && text) {
+    const at = text.getBoundingClientRect();
+    const [first, second] = linesToSee(text).map(({ top, bottom }) => ({
+      top: top + at.top,
+      bottom: bottom + at.top,
+    }));
+    const parts = [first, second].flatMap((part) => (part ? [part] : []));
+    return {
+      parts,
+      view,
+      every: true,
+      // Lines next to each other are drawn apart by little more than their leading. The view's
+      // room, not what of the box is in view now: a box half scrolled out still holds them both.
+      together:
+        first !== undefined &&
+        second !== undefined &&
+        second.top - first.bottom <= (first.bottom - first.top) / 2 &&
+        second.bottom - first.top <= view.room + 1,
+      layout: `${Math.round(at.width)} ${Math.round(at.height)}`,
+    };
+  }
+  const line = (box && Number.parseFloat(getComputedStyle(box).lineHeight)) || 18;
+  return {
+    parts: [
+      box,
+      named ?? card.querySelector(".approval-title"),
+      card.querySelector('[data-testid="own-ask-change"]'),
+    ].flatMap((part) => {
+      if (!part) return [];
+      const { top, bottom } = part.getBoundingClientRect();
+      return [{ top, bottom: Math.min(bottom, top + 2 * line + 6) }];
+    }),
+    view,
+    every: false,
+    together: false,
+    layout: "",
+  };
+}
+
+/**
+ * Whether a card's answers take no press yet (`answersWait`), watched after each change of the card
+ * and as it or the window changes size.
+ */
+function useAnswersWait(
+  question: string,
+  card: RefObject<HTMLElement | null>,
+  toolbar: RefObject<HTMLElement | null>,
+) {
+  // Just come into view, or drawn anywhere new on it, its answers take no press, nor the focus a
+  // press gives: one meant for what was there before never answers.
+  const [waiting, setWaiting] = useState(true);
+  const wait = useRef<ReturnType<typeof answersWait> | null>(null);
+  wait.current ??= answersWait(setWaiting);
+  const watch = useRef(() => {});
+  watch.current = () => {
+    const element = card.current;
+    const row = toolbar.current;
+    if (element && row) wait.current?.seen(answersPlace(question, element, row.children));
+  };
+  useLayoutEffect(() => watch.current());
+  useLayoutEffect(() => {
+    const element = card.current;
+    if (!element) return;
+    const moved = () => watch.current();
+    const observer = new ResizeObserver(moved);
+    observer.observe(element);
+    // A zoom changes no size the card measures in, only how large it is drawn.
+    window.addEventListener("resize", moved);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", moved);
+      wait.current?.dispose();
+    };
+  }, [card]);
+  return waiting;
+}
+
+/** How far, in CSS pixels, the pointer may move from where it pressed and still be on that spot. */
+const SAME_SPOT = 4;
+
+interface Pointed {
+  clientX: number;
+  clientY: number;
+}
+
+/** An answer that grants something lasting, with Details to open. */
+type Lasting = Extract<NoteAnswer, "suggested" | "request">;
+
+/**
+ * After a pointer's press opens or closes a lasting answer's Details, a press on that spot does the
+ * same again, whatever has been drawn there since, and never answers (#3988): the spot holds until
+ * the pointer moves off it, a press or a tap lands elsewhere, a key is pressed or a wheel scrolls.
+ */
+function sameSpot() {
+  let spot: { x: number; y: number; kind: Lasting } | null = null;
+  let on = false;
+  const near = (event: Pointed) =>
+    spot !== null && Math.hypot(event.clientX - spot.x, event.clientY - spot.y) <= SAME_SPOT;
+  const holds = (event: Pointed & { detail: number }) => on && event.detail > 0 && near(event);
+  return {
+    /** Details toggled: by a pointer's press at `event`, or by a key or a screen reader's action. */
+    toggled(event: Pointed & { detail: number }, kind: Lasting) {
+      spot = event.detail > 0 ? { x: event.clientX, y: event.clientY, kind } : null;
+    },
+    /** Whether a click is a press on the spot, which only toggles Details again. */
+    holds,
+    down(event: Pointed) {
+      on = near(event);
+      if (!on) spot = null;
+    },
+    mouseDown(event: { preventDefault: () => void }) {
+      if (on) event.preventDefault();
+    },
+    /** The Details a click toggles again in place of what it is on, where it is on the spot. */
+    click(event: Pointed & { detail: number }): Lasting | null {
+      const kind = holds(event) ? (spot?.kind ?? null) : null;
+      on = false;
+      return kind;
+    },
+    moved(event: Pointed) {
+      if (!near(event)) spot = null;
+    },
+    ended() {
+      spot = null;
+      on = false;
+    },
+  };
+}
+
+/**
+ * Whether a lasting answer's Details open above the card's answers: where the box the card is in
+ * grows upward to show them, or keeps a card it shows whole at its foot as the card grows, only
+ * what opens above a Details link leaves it where it was pressed. With room under the card, or a
+ * card taller than the box, they open under the answers, which stay with the command (#3988).
+ */
+function opensAbove(card: HTMLElement): boolean {
+  const scroller = scrollerOf(card);
+  if (!scroller) return true;
+  const style = getComputedStyle(scroller);
+  const grows =
+    scroller.scrollHeight <= scroller.clientHeight + 1 &&
+    Number.parseFloat(style.maxHeight) > scroller.clientHeight + 1;
+  const top =
+    scroller.getBoundingClientRect().top + scroller.clientTop + Number.parseFloat(style.paddingTop);
+  const foot =
+    scroller.getBoundingClientRect().top +
+    scroller.clientTop +
+    scroller.clientHeight -
+    Number.parseFloat(style.paddingBottom);
+  const at = card.getBoundingClientRect();
+  return grows || (at.bottom > foot - 2 && at.height <= foot - top + 1);
+}
+
+/**
+ * What a card gives up, in turn, where the box it is in is short of room (#3942): 1 the box of the
+ * thing itself to two lines, 2 its lasting answers, with what they cover. An answer is never cut:
+ * one that grants something lasting is read whole or not offered, and Deny and Allow once remain.
+ */
+type Tight = 0 | 1 | 2;
+const BOX_STEPS: readonly Tight[] = [0, 1, 2];
+const NO_STEPS: readonly Tight[] = [0, 2];
+
+/**
+ * How many times a card may change its own fit while its box stays as it is: each step it gives up
+ * or gives back, its purpose's lines and its command's box once each, and a few more for a font
+ * that comes late (#3988).
+ */
+const FIT_PASSES = 8;
+
+/**
+ * How far above its top the box grown over the Note hides it wholly, and how far its fade reaches:
+ * its shadow in styles.css, 8px up, 24px wide and 16px soft.
+ */
+const FADE_HIDES = 16;
+const FADE_REACH = 48;
+
+/**
+ * How much more than `height` the box the card is in must take over the Note for its fade to cut no
+ * line of the Note: none half hidden, its top still showing (#3988).
+ */
+function overLine(note: HTMLElement, drawn: HTMLElement, scroller: HTMLElement, height: number) {
+  const box = drawn.getBoundingClientRect();
+  const edge = box.top + scroller.getBoundingClientRect().height - height - FADE_HIDES;
+  const line = noteLineAt(note, (box.left + box.right) / 2, edge);
+  return line ? Math.ceil(edge - line.top) : 0;
+}
 
 /** Sets a style property on `element` only when it changes: it is set again on every scroll. */
 function setStyle(element: HTMLElement, name: string, value: string) {
@@ -172,23 +729,47 @@ function setStyle(element: HTMLElement, name: string, value: string) {
 /**
  * How the card fits the box it is in (#3942). The box of the thing itself takes what the card
  * leaves, from twelve lines down to three; over the Note, where three would not fit, the box the
- * card is in grows over the Note, up to its top; then the card gives up what `Tight` says, in turn;
- * past all of that the card scrolls as one piece, from its top. Its answers show, and Tab reaches
- * them, only while two lines of what it would do show with them: a command's own first two, else
- * the line that names what it would do, the thing itself once shown, or a change once shown.
+ * card is in grows over the Note, up to its top; then the card gives up what `Tight` says, in turn,
+ * all but its lasting answers once the User has opened what one grants (`keep`, #3988); past all of
+ * that the card scrolls as one piece, from its top. Open Details take no room from any of that: the
+ * box grows for them where it can, else the card scrolls (#3988). Its answers show, and Tab reaches
+ * them, only once what it would do has been `read` (`useDrawnOnce`), and only while two lines of it
+ * show with them: a command's own first two, else the line that names what it would do, the thing
+ * itself once shown, or a change once shown; where even all of that can't show them together
+ * (`short`), at any scroll. A command's purpose takes up to three lines, fewer only where its
+ * heading, the purpose and two lines of the command would not show together, and one beside the
+ * heading where even one under it would not (`said` 0, #3988). A part pressed stays where it was
+ * pressed through what the press changes (`hold`). The card changes its own fit a few times at most
+ * while its box stays as it is (`FIT_PASSES`).
  */
 function useFit(
+  read: boolean,
   command: boolean,
   open: boolean,
+  keep: boolean,
   card: RefObject<HTMLElement | null>,
+  purpose: RefObject<HTMLElement | null>,
   box: RefObject<HTMLElement | null>,
   named: RefObject<HTMLElement | null>,
   answers: RefObject<HTMLElement | null>,
   key: string,
 ) {
   const [fit, setFit] = useState<{ room: number | null; tight: Tight }>({ room: null, tight: 0 });
-  const [seen, setSeen] = useState({ shown: true, reachable: true });
+  const [seen, setSeen] = useState({ shown: true, reachable: true, short: false });
+  const [said, setSaid] = useState(3);
   const [view, setView] = useState(0);
+  // What a press opens or closes moves the rest of the card, never what was pressed, until the User
+  // scrolls, presses or types again (#3988): a scroll it didn't make, as a screen reader's, ends it.
+  const held = useRef<{ part: HTMLElement; top: number; at: number } | null>(null);
+  const keepHeld = () => {
+    const now = held.current;
+    const scroller = card.current ? scrollerOf(card.current) : null;
+    if (!now?.part.isConnected || !scroller) return false;
+    const by = now.part.getBoundingClientRect().top - now.top;
+    if (Math.abs(by) > 0.5) scroller.scrollTop += by;
+    now.at = scroller.scrollTop;
+    return true;
+  };
   // One fitting: what the card needs at each step it has been measured at, while it asks the same
   // and the box it is in keeps its width; and the room it had when it last took a step.
   const fitting = useRef<{
@@ -197,6 +778,9 @@ function useFit(
     at: Partial<Record<Tight, number>>;
     took: number | null;
   }>({ key: "", width: 0, at: {}, took: null });
+  // How many times the card has changed its own fit since its box last changed from outside: past
+  // `FIT_PASSES` it keeps the fit it has, so a fit that undoes the one before can't go on (#3988).
+  const passes = useRef({ outside: "", count: 0 });
   const measure = useRef(() => {});
   measure.current = () => {
     const element = card.current;
@@ -210,21 +794,48 @@ function useFit(
     ];
     const at = element.getBoundingClientRect();
     const line = shown ? Number.parseFloat(getComputedStyle(shown).lineHeight) || 18 : 18;
-    const least = ((fit.tight >= 3 ? 2 : 3) * line + 12) * (shown ? 1 : 0);
-    const rest = at.height - (shown ? shown.getBoundingClientRect().height : 0);
+    const least = ((fit.tight >= 1 ? 2 : 3) * line + 12) * (shown ? 1 : 0);
+    // What open Details say grows the box the card is in where it can, and is never made room for
+    // by the rest of the card: a toggle changes the size of nothing above its link (#3988).
+    const opened = [...element.querySelectorAll<HTMLElement>(".own-ask-granted")].reduce(
+      (sum, text) =>
+        sum +
+        text.getBoundingClientRect().height +
+        (Number.parseFloat(getComputedStyle(text.parentElement ?? text).rowGap) || 0),
+      0,
+    );
+    const rest = at.height - (shown ? shown.getBoundingClientRect().height : 0) - opened;
     const need = head + rest + (shown ? Math.min(least, shown.scrollHeight) : 0) + foot;
     const note = noteScrollerOf(scroller);
     const drawn = note ? scroller.closest<HTMLElement>(".note-ask-box") : null;
     let most = scroller.clientHeight;
+    // The height of the box the card is in, were no Details open.
+    let shut: number | null = null;
+    const words = purpose.current;
     if (note && drawn) {
       // It opens upward from the Note's input: its foot stays put as it grows.
       most =
         scroller.getBoundingClientRect().height +
         drawn.getBoundingClientRect().top -
         note.getBoundingClientRect().top;
-      setStyle(scroller, "--own-ask-least", `${Math.ceil(need)}px`);
+      // Grown past its own height, 40vh in styles.css.
+      const least = (height: number) =>
+        Math.ceil(height) +
+        (height > window.innerHeight * 0.4
+          ? overLine(note, drawn, scroller, Math.min(height, most))
+          : 0);
+      setStyle(scroller, "--own-ask-least", `${least(need + opened)}px`);
       setStyle(scroller, "--own-ask-limit", `${Math.floor(most)}px`);
+      shut = Math.min(Math.max(window.innerHeight * 0.4, least(need)), Math.floor(most));
+      // Its fade ends at the Note's top, never over the tabs above it.
+      const above = drawn.getBoundingClientRect().top - note.getBoundingClientRect().top;
+      setStyle(
+        drawn,
+        "--own-ask-fade",
+        `${Math.round(Math.min(Math.max(above / FADE_REACH, 0), 1) * 100) / 100}`,
+      );
     }
+    keepHeld();
     // It starts over only for a new question or a box made wider or narrower from outside: the
     // card's own width can change with its steps (a scrollbar that comes and goes, #3942), and
     // starting over on that would never end. A step given back needs more room than it had when
@@ -237,35 +848,16 @@ function useFit(
         return;
       }
     }
-    const now = fitting.current;
-    now.at[fit.tight] = need;
-    now.took ??= fit.tight === 0 ? null : most;
-    const levels = command ? COMMAND_STEPS : open ? BOX_STEPS : NO_STEPS;
-    const step = levels.indexOf(fit.tight);
-    const looser = levels[step - 1];
-    const tighter = levels[step + 1];
-    const tight =
-      need > most + 0.5 && tighter !== undefined
-        ? tighter
-        : looser !== undefined &&
-            most > (now.took ?? Number.NEGATIVE_INFINITY) + 1 &&
-            (now.at[looser] ?? Number.POSITIVE_INFINITY) <= most
-          ? looser
-          : fit.tight;
-    if (tight > fit.tight) now.took = null;
-    const cap = Number.parseFloat(getComputedStyle(scroller).maxHeight);
-    const view = Number.isFinite(cap) ? cap : scroller.clientHeight;
-    const room = shown
-      ? Math.round(
-          Math.max(
-            (tight >= 3 ? 2 : 3) * line + 12,
-            Math.min(12 * line + 12, view - head - foot - rest),
-          ),
-        )
-      : null;
-    setFit((was) => (was.room === room && was.tight === tight ? was : { room, tight }));
-    setView(Math.round(scroller.clientHeight));
-
+    let says = said;
+    if (words && shown) {
+      // Measured without the purpose's own lines; beside the heading it takes none of its own.
+      const tall = Number.parseFloat(getComputedStyle(words).lineHeight) || 20;
+      const gap = Number.parseFloat(getComputedStyle(words.parentElement ?? words).rowGap) || 0;
+      const own = said === 0 ? 0 : words.getBoundingClientRect().height + gap;
+      const above = shown.getBoundingClientRect().top - at.top - own;
+      const lines = Math.floor((most - head - above - 2 * line - 12 - gap) / tall);
+      says = Math.min(3, Math.max(0, lines));
+    }
     const frame = scroller.getBoundingClientRect();
     const top = Math.max(frame.top + scroller.clientTop, 0);
     const bottom = Math.min(
@@ -284,15 +876,79 @@ function useFit(
             element.querySelector('[data-testid="own-ask-change"]'),
           ].flatMap((part) => (part ? [part.getBoundingClientRect()] : []))),
     ];
-    /** Whether two lines of a part, or all of a shorter one, show with the box scrolled by `by`. */
+    /**
+     * Whether two lines of a part, or all of a shorter one, show with the box scrolled by `by`: in a
+     * box shorter than that, as much as it holds.
+     */
     const shows = (by: number) =>
       parts.some(
         (part) =>
           Math.min(part.bottom - by, bottom) - Math.max(part.top - by, top) >=
-          Math.min(part.bottom - part.top, 2 * line + 6) - 1,
+          Math.min(part.bottom - part.top, 2 * line + 6, bottom - top) - 1,
       );
-    const row = answers.current?.getBoundingClientRect();
-    // Reaching an answer by Tab scrolls it into view: what it would do must stay in view then too.
+    // The answers with all that is read before one is pressed: what a lasting one covers, its
+    // Details link and its Details text once open (#3988).
+    const block = answers.current;
+    const row =
+      block?.querySelector('[role="toolbar"] > button:not([hidden])') != null
+        ? block.getBoundingClientRect()
+        : undefined;
+    // At some scroll, whatever the scroll now: of the card as it is drawn now (#3988).
+    const reach =
+      row !== undefined &&
+      parts.some(
+        (part) =>
+          Math.max(row.bottom, Math.min(part.bottom, part.top + 2 * line + 6)) -
+            Math.min(row.top, part.top) <=
+          bottom - top + 1,
+      );
+
+    const now = fitting.current;
+    now.at[fit.tight] = need;
+    now.took ??= fit.tight === 0 ? null : most;
+    const levels = (open ? BOX_STEPS : NO_STEPS).filter(
+      (each) => !(keep && fit.tight < 2 && each === 2),
+    );
+    const step = levels.indexOf(fit.tight);
+    const looser = levels[step - 1];
+    const tighter = levels[step + 1];
+    const tight =
+      need > most + 0.5 && tighter !== undefined
+        ? tighter
+        : looser !== undefined &&
+            most > (now.took ?? Number.NEGATIVE_INFINITY) + 1 &&
+            (now.at[looser] ?? Number.POSITIVE_INFINITY) <= most
+          ? looser
+          : fit.tight;
+    if (tight > fit.tight) now.took = null;
+    const cap = Number.parseFloat(getComputedStyle(scroller).maxHeight);
+    const view =
+      opened > 0 && shut !== null ? shut : Number.isFinite(cap) ? cap : scroller.clientHeight;
+    const room = shown
+      ? Math.round(
+          Math.max(
+            (tight >= 1 ? 2 : 3) * line + 12,
+            Math.min(12 * line + 12, view - head - foot - rest),
+          ),
+        )
+      : null;
+    // Its box as it is drawn from outside: over the Note, `most` stays as the box grows; elsewhere
+    // the box's own height, which a scrollbar under the card can't change.
+    const outer = note && drawn ? most : frame.height;
+    const outside = [key, width, outer, window.innerWidth, window.innerHeight, opened > 0]
+      .map((each) => (typeof each === "number" ? Math.round(each) : each))
+      .join(" ");
+    const pass = passes.current;
+    if (pass.outside !== outside) Object.assign(pass, { outside, count: 0 });
+    if (room !== fit.room || tight !== fit.tight || says !== said) pass.count += 1;
+    if (pass.count <= FIT_PASSES) {
+      setFit((was) => (was.room === room && was.tight === tight ? was : { room, tight }));
+      setSaid(says);
+    }
+    setView(Math.round(scroller.clientHeight));
+
+    // Reaching an answer by Tab scrolls its block into view: what it would do must stay in view
+    // then too.
     const by = !row
       ? 0
       : row.bottom > bottom
@@ -300,11 +956,24 @@ function useFit(
         : row.top < top
           ? row.top - top
           : 0;
+    // Too short for what it would do and its answers together, with nothing left to give up, or
+    // nothing it gives up for open Details: the answers show once what it would do has been drawn
+    // in view, as it scrolls by (#3988).
+    const short = !reach && (tight === levels.at(-1) || opened > 0);
     const next = {
-      shown: shows(0),
-      reachable: shows(0) && row !== undefined && row.height <= bottom - top && shows(by),
+      shown: shows(0) || short,
+      reachable:
+        short ||
+        (shows(0) && row !== undefined && row.bottom - row.top <= bottom - top && shows(by)),
+      short,
     };
-    setSeen((was) => (was.shown === next.shown && was.reachable === next.reachable ? was : next));
+    setSeen((was) =>
+      was.shown === next.shown && was.reachable === next.reachable && was.short === next.short
+        ? was
+        : next,
+    );
+    // More of it below, a scroll away: its foot fades, as the box of the thing itself does.
+    element.toggleAttribute("data-more-below", element.getBoundingClientRect().bottom > bottom + 1);
   };
   // After each change of the card: a line shown or gone, or a step given up, moves what it needs.
   useLayoutEffect(() => measure.current());
@@ -313,17 +982,32 @@ function useFit(
     const scroller = element ? scrollerOf(element) : null;
     if (!element || !scroller) return;
     const measureNow = () => measure.current();
+    const release = () => {
+      held.current = null;
+    };
+    const scrolled = () => {
+      if (Math.abs(scroller.scrollTop - (held.current?.at ?? scroller.scrollTop)) > 1) release();
+      measureNow();
+    };
+    const ends = ["wheel", "pointerdown", "touchstart", "keydown", "resize"] as const;
+    for (const kind of ends)
+      window.addEventListener(kind, release, { capture: true, passive: true });
     const observer = new ResizeObserver(measureNow);
     observer.observe(scroller);
     observer.observe(element);
-    scroller.addEventListener("scroll", measureNow, { passive: true });
+    scroller.addEventListener("scroll", scrolled, { passive: true });
+    // The command's own box scrolls too, drawing what it holds.
+    element.addEventListener("scroll", measureNow, { capture: true, passive: true });
     window.addEventListener("resize", measureNow);
     return () => {
+      for (const kind of ends) window.removeEventListener(kind, release, { capture: true });
       observer.disconnect();
-      scroller.removeEventListener("scroll", measureNow);
+      scroller.removeEventListener("scroll", scrolled);
+      element.removeEventListener("scroll", measureNow, { capture: true });
       window.removeEventListener("resize", measureNow);
       scroller.style.removeProperty("--own-ask-least");
       scroller.style.removeProperty("--own-ask-limit");
+      scroller.closest<HTMLElement>(".note-ask-box")?.style.removeProperty("--own-ask-fade");
     };
   }, [card]);
   // Whole in view where it fits; else from its top, so what it would do is passed before its answers.
@@ -331,7 +1015,7 @@ function useFit(
   useLayoutEffect(() => {
     const element = card.current;
     const scroller = element ? scrollerOf(element) : null;
-    if (!element || !scroller) return;
+    if (!element || !scroller || keepHeld()) return;
     const edges = getComputedStyle(scroller);
     const view = scroller.getBoundingClientRect().top + scroller.clientTop;
     const top = view + Number.parseFloat(edges.paddingTop);
@@ -340,7 +1024,18 @@ function useFit(
     const by = at.height > end - top ? at.top - top : Math.max(0, at.bottom - end);
     if (Math.abs(by) > 1) scroller.scrollBy({ top: Math.round(by) });
   }, [fit, view, card]);
-  return { ...fit, ...seen };
+  const hold = (part: HTMLElement) => {
+    const scroller = card.current ? scrollerOf(card.current) : null;
+    held.current = { part, top: part.getBoundingClientRect().top, at: scroller?.scrollTop ?? 0 };
+  };
+  return {
+    ...fit,
+    ...seen,
+    shown: read && seen.shown,
+    reachable: read && seen.reachable,
+    said,
+    hold,
+  };
 }
 
 /**
@@ -360,24 +1055,149 @@ function useCut(box: RefObject<HTMLElement | null>, key: string) {
   return { ...cut, measure };
 }
 
+interface CardProps {
+  question: NoteQuestion;
+  agent: string;
+  mindId: string;
+  conversationId: string | null;
+}
+
 /**
  * The card for a question the User's own AI asks before it does something with a tool of its own
  * (#3653): what it would do, whole; where; and the answers Claude Code's own prompt offers: Deny,
  * its "don't ask again" when it suggests one, in its own words, and Allow once last, as the app's
  * approval cards put them. It never takes the focus: its answers are one Tab stop, entered on Deny
- * by Shift+Tab from the Note's input.
+ * by Shift+Tab from the Note's input. Should fitting it to its box fail, the plain card stands in
+ * its place: a question is never lost to its layout (#3988).
  */
-export function QuestionCard({
-  question,
-  agent,
-  mindId,
-  conversationId,
-}: {
-  question: NoteQuestion;
-  agent: string;
-  mindId: string;
-  conversationId: string | null;
-}) {
+export function QuestionCard(props: CardProps) {
+  return (
+    <FitBoundary key={props.question.id} plain={<PlainCard {...props} />}>
+      <FittedCard {...props} />
+    </FitBoundary>
+  );
+}
+
+class FitBoundary extends Component<
+  { plain: ReactNode; children: ReactNode },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: true } {
+    return { failed: true };
+  }
+
+  override componentDidCatch(error: unknown): void {
+    logCaught(error);
+  }
+
+  override render(): ReactNode {
+    return this.state.failed ? this.props.plain : this.props.children;
+  }
+}
+
+/**
+ * A question's card with nothing fitted to its box (#3988): its heading, what it names, the thing
+ * itself whole in a box that scrolls, and Allow once and Deny under it where the AI offers them, one
+ * under another, shown once the thing has been read as on the fitted card. A lasting answer needs
+ * what it covers read with it, which only the fitted card draws.
+ */
+function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
+  const t = useT();
+  const language = useLanguage();
+  const titleId = useId();
+  const { action } = question;
+  const shown = shownOf(action);
+  const facts = factsWords(t, language, action, agent);
+  const card = useRef<HTMLFieldSetElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLPreElement>(null);
+  const named = useRef<HTMLParagraphElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const read = useDrawnOnce(question.id, card, () =>
+    lookAt(
+      card.current,
+      box.current,
+      action.kind === "command" ? text.current : null,
+      named.current,
+    ),
+  );
+  const waiting = useAnswersWait(question.id, card, toolbar);
+  // A press that began while the answers took none never answers when it ends after.
+  const early = useRef(false);
+  return (
+    <fieldset
+      ref={card}
+      aria-labelledby={titleId}
+      data-testid="own-ask-card"
+      data-mind-id={mindId}
+      data-kind={action.kind}
+      data-plain
+      data-answers-wait={waiting || undefined}
+      className="approval-card own-ask-card"
+    >
+      <div className="approval-head">
+        <p id={titleId} className="approval-title">
+          <span aria-hidden="true" className="approval-dot" />
+          <span className="approval-title-text own-ask-headline">
+            {firstLine(t, action, agent)}
+          </span>
+        </p>
+        {facts && (
+          <p ref={named} data-testid="own-ask-facts" className="approval-explanation own-ask-facts">
+            {facts}
+          </p>
+        )}
+      </div>
+      {shown !== null && (
+        <div ref={box} className="own-ask-shown">
+          <pre ref={text} data-testid="own-ask-value" className="own-ask-value own-ask-text">
+            {shown}
+          </pre>
+        </div>
+      )}
+      <div data-unseen={!read || undefined} className="approval-actions own-ask-actions">
+        <div
+          ref={toolbar}
+          role="toolbar"
+          aria-label={t("ownAsk.answers", { agent })}
+          aria-orientation="vertical"
+          data-testid="own-ask-answers"
+          data-stacked
+          onPointerDownCapture={() => {
+            early.current = waiting;
+          }}
+          className="own-ask-answers"
+        >
+          {(["once", "deny"] as const)
+            .filter((kind) => question.answers.includes(kind))
+            .map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                data-testid={`own-ask-${kind}`}
+                tabIndex={read ? 0 : -1}
+                aria-disabled={waiting || undefined}
+                onClick={() => {
+                  if (waiting || early.current) return;
+                  focusNoteAsk(mindId, card.current);
+                  if (conversationId) void answerInNote(conversationId, question.id, kind);
+                }}
+                className={`approval-button ${
+                  kind === "once" ? "approval-button--primary" : "approval-button--ghost"
+                }`}
+              >
+                {t(`ownAsk.answer.${kind}`)}
+              </button>
+            ))}
+        </div>
+      </div>
+    </fieldset>
+  );
+}
+
+function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
   const t = useT();
   const language = useLanguage();
   const titleId = useId();
@@ -385,13 +1205,6 @@ export function QuestionCard({
   const { action } = question;
   const [change, setChange] = useState(action.steers !== undefined);
   const [opened, setOpened] = useState(false);
-  // Just come into view, its answers take no press, nor the focus a press gives: one meant for the
-  // card before it, landing where that card's answer was, never answers this one.
-  const [waiting, setWaiting] = useState(true);
-  useEffect(() => {
-    const timer = setTimeout(() => setWaiting(false), ANSWERS_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, []);
   const command = action.kind === "command";
   const shown = shownOf(action);
   // A command is always shown whole (#3942): what the User allows is what runs, which no line of
@@ -412,34 +1225,68 @@ export function QuestionCard({
       : kind === "request"
         ? { id: requestGrantsId, words: untilEnd.covers ? untilEnd : null }
         : { id: grantsId, words: null };
+  const [detailed, setDetailed] = useState({ suggested: false, request: false });
+  // Once the User has opened what a lasting answer grants, the card never takes that answer away.
+  const [keep, setKeep] = useState(false);
   const card = useRef<HTMLFieldSetElement>(null);
   const actions = useRef<HTMLDivElement>(null);
+  const purposeLine = useRef<HTMLParagraphElement>(null);
   const namedLine = useRef<HTMLParagraphElement>(null);
   const shownBox = useRef<HTMLDivElement>(null);
+  const valueText = useRef<HTMLPreElement>(null);
+  const wide = useWide(valueText, shown ?? "");
   const toolbar = useRef<HTMLDivElement>(null);
+  const waiting = useAnswersWait(question.id, card, toolbar);
   const stackedAt = useStacked(
     toolbar,
     `${question.id}\u0000${language}\u0000${lasting.label}\u0000${untilEnd.label}`,
   );
+  const read = useDrawnOnce(question.id, card, () =>
+    lookAt(
+      card.current,
+      open ? shownBox.current : null,
+      command ? valueText.current : null,
+      namedLine.current,
+    ),
+  );
   const fit = useFit(
+    read,
     command,
     open,
+    keep,
     card,
+    purposeLine,
     shownBox,
     namedLine,
     actions,
     `${question.id}\u0000${open}\u0000${change}\u0000${language}`,
   );
-  const lastingGone = fit.tight >= 4;
+  const lastingGone = fit.tight >= 2;
   const isLasting = (kind: NoteAnswer) => kind === "suggested" || kind === "request";
-  const stacked = lastingGone ? stackedAt.short : stackedAt.whole;
-  const purposeLine = useRef<HTMLParagraphElement>(null);
+  // Too wide for one row: Deny and Allow once share a row where they fit, each lasting answer under
+  // it, as wide as the card (#3988); else every answer stands one under another. Never for Details
+  // opened: Details stays where it was pressed.
+  const stacked = lastingGone ? stackedAt.short : stackedAt.whole && stackedAt.short;
+  const split = !lastingGone && !stackedAt.short && stackedAt.whole;
+  // Where a lasting answer's Details open, as `opensAbove` says for the first one opened; closed,
+  // only read aloud, they follow what they detail.
+  const [opensUp, setOpensUp] = useState(true);
+  const above = opensUp && (detailed.suggested || detailed.request);
   const purposeTip = useTip(purposeLine);
+  const [purposeCut, setPurposeCut] = useState(false);
+  useMeasured(
+    purposeLine,
+    () => {
+      const element = purposeLine.current;
+      if (element) setPurposeCut(element.scrollHeight > element.clientHeight + 1);
+    },
+    purposeText,
+  );
   // Gone while it has the focus, answered or taken back, it leaves the focus in the Note's input:
   // never on the answers of the card that comes next.
   useLayoutEffect(
     () => () => {
-      if (card.current?.contains(document.activeElement)) focusNoteAsk(mindId);
+      if (card.current?.contains(document.activeElement)) focusNoteAsk(mindId, card.current);
     },
     [mindId],
   );
@@ -447,8 +1294,16 @@ export function QuestionCard({
   const isCut = open && (cut.above || cut.below);
   const linesId = useId();
   // On one row Deny comes first and Allow once last, as the app's approval cards put them; one under
-  // another, as the AI lists them: Allow once, its "for this request", its "don't ask again", Deny.
-  const answers = stacked ? [...question.answers].reverse() : question.answers;
+  // another, as the AI lists them: Allow once, its "for this request", its "don't ask again", Deny;
+  // split, the row's two, then the lasting ones as the AI lists them.
+  const answers = stacked
+    ? [...question.answers].reverse()
+    : split
+      ? [
+          ...question.answers.filter((kind) => !isLasting(kind)),
+          ...question.answers.filter(isLasting).reverse(),
+        ]
+      : question.answers;
   const drawn = answers.filter((kind) => !(lastingGone && isLasting(kind)));
   const [chosenAt, setAt] = useState<NoteAnswer>("deny");
   const at = drawn.includes(chosenAt) ? chosenAt : "deny";
@@ -457,7 +1312,7 @@ export function QuestionCard({
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      focusNoteAsk(mindId);
+      focusNoteAsk(mindId, card.current);
       return;
     }
     const step =
@@ -470,15 +1325,127 @@ export function QuestionCard({
     event.preventDefault();
     const next = drawn[(drawn.indexOf(at) + step + drawn.length) % drawn.length] ?? at;
     setAt(next);
-    buttons.current.get(next)?.focus();
+    focusInPlace(buttons.current.get(next));
   };
   // A press, or a key held, that began while the answers took none never answers when it ends
   // after: it was on its way before the card could be read.
   const early = useRef({ pointer: false, key: false });
-  const answer = (chosen: NoteAnswer, by: "pointer" | "key") => {
-    if (waiting || early.current[by]) return;
-    focusNoteAsk(mindId);
+  const [spot] = useState(sameSpot);
+  // The first press of a double-click: its second press answers only where the first was.
+  const firstPress = useRef<EventTarget | null>(null);
+  useEffect(() => {
+    const pressed = (event: globalThis.MouseEvent) => {
+      if (event.detail <= 1) firstPress.current = event.target;
+    };
+    document.addEventListener("mousedown", pressed, true);
+    return () => document.removeEventListener("mousedown", pressed, true);
+  }, []);
+  const answer = (chosen: NoteAnswer, event: MouseEvent<HTMLButtonElement>) => {
+    // A click a key gives has no count of presses.
+    const by = event.detail === 0 ? "key" : "pointer";
+    if (waiting || early.current[by] || spot.holds(event)) return;
+    const first = firstPress.current;
+    if (event.detail > 1 && !(first instanceof Node && event.currentTarget.contains(first))) return;
+    focusNoteAsk(mindId, card.current);
     if (conversationId) void answerInNote(conversationId, question.id, chosen);
+  };
+  // A Details link pressed with the focus on it keeps the focus when it is drawn anew in another
+  // place, until the User takes the focus elsewhere; gone with its answer, it leaves it in the
+  // Note's input.
+  const detailsLinks = useRef(new Map<NoteAnswer, HTMLButtonElement>());
+  const refocus = useRef<NoteAnswer | null>(null);
+  useLayoutEffect(() => {
+    const kind = refocus.current;
+    if (!kind) return;
+    const link = detailsLinks.current.get(kind);
+    const active = document.activeElement;
+    if (active === link) return;
+    if (link && (!active || active === document.body)) {
+      link.focus({ preventScroll: true });
+      return;
+    }
+    refocus.current = null;
+    if (!link && (!active || active === document.body)) focusNoteAsk(mindId, card.current);
+  });
+  const toggleDetails = (kind: Lasting, link: HTMLElement) => {
+    if (document.activeElement === link) refocus.current = kind;
+    fit.hold(link);
+    if (!detailed.suggested && !detailed.request && card.current) {
+      setOpensUp(opensAbove(card.current));
+    }
+    setDetailed((was) => ({ ...was, [kind]: !was[kind] }));
+    setKeep(true);
+  };
+  const pressedAgain = useRef((_kind: Lasting) => {});
+  pressedAgain.current = (kind) => {
+    const link = detailsLinks.current.get(kind);
+    if (link) toggleDetails(kind, link);
+  };
+  // Before anything the press lands on, in the card or out of it as the card moves away under it.
+  useEffect(() => {
+    const down = (event: PointerEvent) => spot.down(event);
+    const mouseDown = (event: globalThis.MouseEvent) => spot.mouseDown(event);
+    const click = (event: globalThis.MouseEvent) => {
+      const kind = spot.click(event);
+      if (!kind) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      pressedAgain.current(kind);
+    };
+    const moved = (event: PointerEvent) => spot.moved(event);
+    const ended = () => spot.ended();
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("mousedown", mouseDown, true);
+    document.addEventListener("click", click, true);
+    document.addEventListener("pointermove", moved, { capture: true, passive: true });
+    document.addEventListener("keydown", ended, true);
+    document.addEventListener("wheel", ended, { capture: true, passive: true });
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("mousedown", mouseDown, true);
+      document.removeEventListener("click", click, true);
+      document.removeEventListener("pointermove", moved, true);
+      document.removeEventListener("keydown", ended, true);
+      document.removeEventListener("wheel", ended, true);
+    };
+  }, [spot]);
+  // Where two lasting answers are offered, the Details text of each starts with its words (#3988).
+  const twoLasting = drawn.filter(isLasting).length > 1;
+  const grantsText = (kind: NoteAnswer) => {
+    const { id, words } = grantsOf(kind);
+    if (!words || lastingGone || !isLasting(kind)) return null;
+    return (
+      <Grants
+        key={`${question.id}${kind}grants`}
+        id={id}
+        words={words}
+        open={detailed[kind]}
+        answer={twoLasting ? (kind === "suggested" ? lasting.label : untilEnd.label) : null}
+      />
+    );
+  };
+  const coversOf = (kind: NoteAnswer) => {
+    const { words } = grantsOf(kind);
+    if (!words || lastingGone || !isLasting(kind)) return null;
+    return (
+      <Covers
+        key={`${question.id}${kind}`}
+        words={words}
+        open={detailed[kind]}
+        link={(element) => {
+          if (element) detailsLinks.current.set(kind, element);
+          else detailsLinks.current.delete(kind);
+        }}
+        toggle={(event) => {
+          if (spot.holds(event)) return;
+          spot.toggled(event, kind);
+          toggleDetails(kind, event.currentTarget);
+        }}
+        above={above && detailed[kind]}
+      >
+        {!stacked && !split && grantsText(kind)}
+      </Covers>
+    );
   };
   const runs = [
     ...(action.background ? [t("ownAsk.runs.background")] : []),
@@ -488,6 +1455,7 @@ export function QuestionCard({
   const facts = factsWords(t, language, action, agent);
   const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
   const showable = shown !== null || content !== "";
+  // A command of one line says nothing of its length: one line it wraps past its box is not "1 line".
   const lineCount = command && shown !== null ? shown.split("\n").length : 0;
   const folder = command ? action.folder : undefined;
   const site = command ? action.host : undefined;
@@ -508,6 +1476,8 @@ export function QuestionCard({
       data-mind-id={mindId}
       data-kind={action.kind}
       data-tight={fit.tight || undefined}
+      data-short={fit.short || undefined}
+      data-beside={(command && fit.said === 0) || undefined}
       data-answers-wait={waiting || undefined}
       className="approval-card own-ask-card"
     >
@@ -520,18 +1490,19 @@ export function QuestionCard({
           <p
             ref={purposeLine}
             data-testid="own-ask-purpose"
-            // On one line, the rest of it is a focus or a resting pointer away.
-            tabIndex={fit.tight > 0 ? 0 : undefined}
-            onFocus={fit.tight > 0 ? purposeTip.show : undefined}
+            // Past three lines, the rest of it is a focus or a resting pointer away.
+            tabIndex={purposeCut ? 0 : undefined}
+            onFocus={purposeCut ? purposeTip.show : undefined}
             onBlur={purposeTip.blur}
-            onPointerMove={fit.tight > 0 ? purposeTip.point : undefined}
+            onPointerMove={purposeCut ? purposeTip.point : undefined}
             onPointerLeave={purposeTip.leave}
+            style={fit.said < 3 ? { WebkitLineClamp: Math.max(fit.said, 1) } : undefined}
             className="approval-explanation own-ask-purpose"
           >
             {purposeText}
           </p>
         )}
-        {command && fit.tight > 0 && purposeTip.shown && purposeLine.current && (
+        {command && purposeCut && purposeTip.shown && purposeLine.current && (
           <TipPopover anchor={purposeLine.current} tip={purposeTip}>
             <span data-testid="own-ask-purpose-whole">{purposeText}</span>
           </TipPopover>
@@ -540,6 +1511,8 @@ export function QuestionCard({
           <p
             ref={namedLine}
             data-testid="own-ask-facts"
+            // As a command's box: reached first where it can't show with the answers (#3988).
+            tabIndex={fit.short && !command ? 0 : undefined}
             className="approval-explanation own-ask-facts"
           >
             {facts}
@@ -638,15 +1611,21 @@ export function QuestionCard({
               <div
                 ref={shownBox}
                 id={shownId}
-                tabIndex={isCut ? 0 : undefined}
-                aria-describedby={isCut && lineCount > 0 ? linesId : undefined}
+                // Where it can't show with the answers, Shift+Tab from the Note's input reaches it
+                // first, and Tab goes on from it to them (#3988).
+                tabIndex={isCut || fit.short ? 0 : undefined}
+                aria-describedby={isCut && lineCount > 1 ? linesId : undefined}
                 onScroll={cut.measure}
                 style={fit.room === null ? undefined : { maxHeight: fit.room }}
                 className="own-ask-shown"
               >
                 {shown !== null && (
-                  <pre data-testid="own-ask-value" className="own-ask-value own-ask-text">
-                    {shown}
+                  <pre
+                    ref={valueText}
+                    data-testid="own-ask-value"
+                    className="own-ask-value own-ask-text"
+                  >
+                    <Whole text={shown} wide={wide} />
                   </pre>
                 )}
                 {content !== "" && (
@@ -660,9 +1639,9 @@ export function QuestionCard({
               </div>
             </div>
           )}
-          {isCut && lineCount > 0 && (
+          {isCut && lineCount > 1 && (
             <p id={linesId} data-testid="own-ask-lines" className="own-ask-lines">
-              {t(`ownAsk.lines.${lineCount === 1 ? "one" : "other"}`, { count: lineCount })}
+              {t("ownAsk.lines", { count: lineCount })}
             </p>
           )}
         </div>
@@ -672,19 +1651,20 @@ export function QuestionCard({
         data-unseen={!fit.shown || undefined}
         className="approval-actions own-ask-actions"
       >
+        {/* Above every answer, one under another or split: never between two of them. */}
+        {above && (stacked || split) && answers.map(grantsText)}
         {/* Above the row, so it is in view whenever the button is: a box that scrolls can hide what is under the row. */}
         {!stacked &&
-          (["suggested", "request"] as const).map((kind) => {
-            const { id, words } = grantsOf(kind);
-            return words && !lastingGone && question.answers.includes(kind) ? (
-              <Covers key={`${question.id}${kind}`} id={id} words={words} />
-            ) : null;
-          })}
+          !split &&
+          (["suggested", "request"] as const).map((kind) =>
+            question.answers.includes(kind) ? coversOf(kind) : null,
+          )}
         <div
           ref={toolbar}
           role="toolbar"
           aria-label={t("ownAsk.answers", { agent })}
           aria-orientation={stacked ? "vertical" : "horizontal"}
+          data-split={split || undefined}
           data-testid="own-ask-answers"
           data-stacked={stacked || undefined}
           onPointerDownCapture={() => {
@@ -692,6 +1672,8 @@ export function QuestionCard({
           }}
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
+            // Details sits among the answers when they are split or one under another: it never waits.
+            if (![...buttons.current.values()].some((each) => each === event.target)) return;
             early.current.key = waiting || event.repeat;
             if (early.current.key) event.preventDefault();
           }}
@@ -718,12 +1700,15 @@ export function QuestionCard({
                 aria-describedby={
                   grantsOf(kind).words && !lastingGone ? grantsOf(kind).id : undefined
                 }
-                onFocus={() => setAt(kind)}
+                onFocus={(event) => {
+                  setAt(kind);
+                  keyedInPlace(event);
+                }}
+                aria-disabled={waiting || undefined}
                 onMouseDown={(event) => {
                   if (waiting) event.preventDefault();
                 }}
-                // A click a key gives has no count of presses.
-                onClick={(event) => answer(kind, event.detail === 0 ? "key" : "pointer")}
+                onClick={(event) => answer(kind, event)}
                 className={`approval-button ${
                   kind === "once"
                     ? "approval-button--primary"
@@ -738,16 +1723,12 @@ export function QuestionCard({
                     ? untilEnd.label
                     : t(`ownAsk.answer.${kind}`)}
               </button>
-              {stacked &&
-                (() => {
-                  const { id, words } = grantsOf(kind);
-                  return words && !lastingGone ? (
-                    <Covers key={question.id} id={id} words={words} />
-                  ) : null;
-                })()}
+              {(stacked || split) && coversOf(kind)}
             </Fragment>
           ))}
         </div>
+        {/* Or under every answer, as `opensAbove` says. */}
+        {!above && (stacked || split) && answers.map(grantsText)}
       </div>
     </fieldset>
   );
@@ -755,34 +1736,83 @@ export function QuestionCard({
 
 /**
  * What a lasting answer covers, in a few words, under its button; every part of it whole, each with
- * where it is kept, one press away, and always to a screen reader, as the button's description.
+ * where it is kept, one press away (`Grants`).
  */
-function Covers({ id, words }: { id: string; words: LastingWords }) {
+function Covers({
+  words,
+  open,
+  link,
+  toggle,
+  above,
+  children,
+}: {
+  words: LastingWords;
+  open: boolean;
+  link: (element: HTMLButtonElement | null) => void;
+  toggle: (event: MouseEvent<HTMLButtonElement>) => void;
+  /** Whether `children`, its Details text, comes before the line or after it. */
+  above: boolean;
+  children: ReactNode;
+}) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const language = useLanguage();
+  // Its last word, the dot and Details wrap as one: no line ends at the dot, none holds Details alone.
+  const [head, last] = lastWord(words.covers ?? "", language);
   return (
     <div data-testid="own-ask-covers" className="own-ask-covers">
+      {above && children}
       <p className="own-ask-grants">
-        {words.covers}
+        {words.more ? head : words.covers}
         {words.more && (
-          <>
+          <span className="own-ask-whole">
+            {last}
             {" · "}
             <button
+              ref={link}
               type="button"
               data-testid="own-ask-covers-more"
               aria-expanded={open}
-              onClick={() => setOpen((was) => !was)}
+              data-other={t(open ? "ownAsk.covers.details" : "ownAsk.covers.hide")}
+              onFocus={keyedInPlace}
+              onClick={toggle}
               className="own-ask-link"
             >
               {t(open ? "ownAsk.covers.hide" : "ownAsk.covers.details")}
             </button>
-          </>
+          </span>
         )}
       </p>
-      <p id={id} data-testid="own-ask-grants" className={open ? "own-ask-grants" : "sr-only"}>
-        {words.grants}
-      </p>
+      {!above && children}
     </div>
+  );
+}
+
+/**
+ * Everything a lasting answer grants, once its Details are open, and always to a screen reader, as
+ * the button's description; led by the answer's own words where `answer` names it, which the
+ * button's description needs no second time.
+ */
+function Grants({
+  id,
+  words,
+  open,
+  answer,
+}: {
+  id: string;
+  words: LastingWords;
+  open: boolean;
+  answer: string | null;
+}) {
+  const t = useT();
+  return (
+    <p
+      id={id}
+      data-testid="own-ask-grants"
+      className={open ? "own-ask-grants own-ask-granted" : "sr-only"}
+    >
+      {answer !== null && <span aria-hidden="true">{t("ownAsk.covers.answer", { answer })}</span>}
+      {words.grants}
+    </p>
   );
 }
 

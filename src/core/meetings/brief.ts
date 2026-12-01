@@ -1,6 +1,7 @@
 import { asGenerated } from "../../shared/aiText";
 import { citationNode, type NodeJSON } from "../../shared/blockJson";
 import { cueTarget, parseCueTarget } from "../../shared/units";
+import type { Logger } from "../adapters";
 import type { Citing } from "../answers/citing";
 import type {
   CalendarAttendee,
@@ -10,6 +11,7 @@ import type {
   MeetingBriefPreparation,
 } from "../api";
 import { MAX_ATTENDEES } from "../calendars/events";
+import { errorCodeOf } from "../errors";
 import type { MemoCue } from "./memo";
 
 export const BRIEF_DISMISSED = "meetingBriefDismissed";
@@ -72,6 +74,7 @@ interface Options {
   indexed(documentId: string): Promise<(MemoCue & { target: string })[]>;
   itemSources: CoreApi["getMeetingSummaryItemSources"];
   cite: Citing["citeUnit"];
+  log: Logger;
 }
 
 async function checkedHistory(options: Options, call: EarlierCall): Promise<MeetingBriefItem[]> {
@@ -124,7 +127,20 @@ async function checkedHistory(options: Options, call: EarlierCall): Promise<Meet
 export async function readMeetingBriefHistory(options: Options): Promise<MeetingBriefItem[]> {
   const selected = options.earlier();
   if (!selected.length) return [];
-  const sources = (await Promise.all(selected.map((call) => checkedHistory(options, call)))).flat();
+  const sources = (
+    await Promise.all(
+      selected.map((call) =>
+        // One earlier Meeting that can't be read never hides the others' history (#1741).
+        checkedHistory(options, call).catch((error: unknown) => {
+          options.log.warn("meetings.brief.historyUnread", {
+            meetingId: call.id,
+            code: errorCodeOf(error),
+          });
+          return [];
+        }),
+      ),
+    )
+  ).flat();
   const current = new Map(options.earlier().map((call) => [call.id, call]));
   return sources.filter((source) => {
     const call = current.get(source.meetingId);
