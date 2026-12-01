@@ -5521,11 +5521,16 @@ export function createAgentAccess(
       return null;
     };
 
+    const documentNameInScope = (documentId: string): string | null =>
+      inScope.has(documentId) ? (deps.documentsNamed([documentId])[0]?.name ?? null) : null;
+
     const resolveSentenceRef = (handle: string, index: number, raw: string): string | null => {
       const singleKey = `sentence\u0000${handle}\u0000${index}`;
       if (byKey.has(singleKey)) return byKey.get(singleKey) ?? null;
-      const looked = passageCites.lookup(pairing.id, handle, index);
-      if (!looked) {
+      const looked = passageCites.resolve(pairing.id, handle, index, (id, place) =>
+        passageSnapshot(pairing, inScope, id, place),
+      );
+      if (looked.status === "unknown") {
         byKey.set(singleKey, null);
         failedReports.push({
           cite: clip(raw, 120),
@@ -5538,6 +5543,37 @@ export function createAgentAccess(
         });
         return null;
       }
+      if (looked.status === "changed") {
+        byKey.set(singleKey, null);
+        const docName = looked.place ? documentNameInScope(looked.place.documentId) : null;
+        if (looked.place && inScope.has(looked.place.documentId)) {
+          failedReports.push({
+            cite: clip(raw, 120),
+            check: "not-found",
+            document: docName,
+            location: null,
+            quote: null,
+            changed: true,
+            text: docName
+              ? t("agents.propose.citationHandleChangedNamed", { document: docName })
+              : t("agents.propose.citationHandleChanged"),
+          });
+        } else {
+          const extra = extraNotShared();
+          failedReports.push({
+            cite: clip(raw, 120),
+            check: "not-found",
+            document: null,
+            location: null,
+            quote: null,
+            changed: false,
+            text: [t("agents.propose.citationHandleOutOfReach"), ...(extra ? [extra] : [])].join(
+              " ",
+            ),
+          });
+        }
+        return null;
+      }
       const found = handledPassage(pairing, inScope, looked);
       const passage = found === "changed" ? null : found;
       if (passage && deps.notCited(passage.passageId)) {
@@ -5545,20 +5581,24 @@ export function createAgentAccess(
       }
       if (!passage) {
         byKey.set(singleKey, null);
+        const docName =
+          found === "changed" && looked.place ? documentNameInScope(looked.place.documentId) : null;
         const extra = found === "changed" ? null : extraNotShared();
         failedReports.push({
           cite: clip(raw, 120),
           check: "not-found",
-          document: null,
+          document: docName,
           location: null,
           quote: null,
-          changed: false,
+          changed: found === "changed",
           text: [
-            t(
-              found === "changed"
-                ? "agents.propose.citationHandleChanged"
-                : "agents.propose.citationHandleOutOfReach",
-            ),
+            found === "changed" && docName
+              ? t("agents.propose.citationHandleChangedNamed", { document: docName })
+              : t(
+                  found === "changed"
+                    ? "agents.propose.citationHandleChanged"
+                    : "agents.propose.citationHandleOutOfReach",
+                ),
             ...(extra ? [extra] : []),
           ].join(" "),
         });
@@ -5666,6 +5706,18 @@ export function createAgentAccess(
     };
   };
 
+  const passageSnapshot = (
+    pairing: AdmittedPairing,
+    inScope: ReadonlySet<string>,
+    passageId: string,
+    place?: PassagePlace,
+  ) => {
+    const byId = findPassageInScope(pairing, inScope, passageId);
+    if (byId) return byId;
+    if (!place || !inScope.has(place.documentId)) return null;
+    return deps.passagesBetween(place.documentId, place.position, place.position)[0] ?? null;
+  };
+
   /**
    * The Passage a handle's sentence is in now: its own; or, a Transcript stored again since, as one
    * being recorded is with each word said, the one at its place, while every word of the Transcript
@@ -5702,23 +5754,68 @@ export function createAgentAccess(
     handle: string,
     index: number,
   ): {
-    status: "found" | "cant-check" | "not-found" | "out-of-scope" | "unknown";
+    status: "found" | "cant-check" | "not-found" | "changed" | "out-of-scope" | "unknown";
     passage: WindowedPassage | null;
     citation: Citation | null;
     changed: boolean;
+    document: string | null;
   } => {
-    const looked = passageCites.lookup(pairing.id, handle, index);
-    if (!looked) return { status: "unknown", passage: null, citation: null, changed: false };
-    const found = handledPassage(pairing, inScope, looked);
-    const passage = found === "changed" ? null : found;
-    if (!passage || deps.notCited(passage.passageId)) {
-      return { status: "out-of-scope", passage: null, citation: null, changed: false };
+    const looked = passageCites.resolve(pairing.id, handle, index, (id, place) =>
+      passageSnapshot(pairing, inScope, id, place),
+    );
+    if (looked.status === "unknown") {
+      return { status: "unknown", passage: null, citation: null, changed: false, document: null };
     }
-    const citation = deps.citing.citeQuote(passage.passageId, looked.quote);
-    if (!citation) return { status: "out-of-scope", passage: null, citation: null, changed: false };
+    const changedResult = (place: PassagePlace | undefined) => {
+      if (place && inScope.has(place.documentId)) {
+        const document = deps.documentsNamed([place.documentId])[0]?.name ?? null;
+        return {
+          status: "changed" as const,
+          passage: null,
+          citation: null,
+          changed: true,
+          document,
+        };
+      }
+      return {
+        status: "out-of-scope" as const,
+        passage: null,
+        citation: null,
+        changed: false,
+        document: null,
+      };
+    };
+    if (looked.status === "changed") return changedResult(looked.place);
+    const found = handledPassage(pairing, inScope, looked);
+    if (found === "changed") return changedResult(looked.place);
+    if (!found || deps.notCited(found.passageId)) {
+      return {
+        status: "out-of-scope",
+        passage: null,
+        citation: null,
+        changed: false,
+        document: null,
+      };
+    }
+    const citation = deps.citing.citeQuote(found.passageId, looked.quote);
+    if (!citation) {
+      return {
+        status: "out-of-scope",
+        passage: null,
+        citation: null,
+        changed: false,
+        document: null,
+      };
+    }
     const status =
       citation.check === "found" || citation.check === "cant-check" ? citation.check : "not-found";
-    return { status, passage, citation, changed: passage.contentHash !== looked.contentHash };
+    return {
+      status,
+      passage: found,
+      citation,
+      changed: found.contentHash !== looked.contentHash,
+      document: found.documentName,
+    };
   };
 
   /** A new Note's name as `create_mind` takes it: text, short enough, none of the call's markup. */
@@ -6497,6 +6594,7 @@ export function createAgentAccess(
           sentence[1],
           Number(sentence[2]),
         );
+        if (resolved.status === "changed") return null;
         return resolved.status === "found" && resolved.citation
           ? mint(pairing, resolved.citation)
           : null;
@@ -7253,6 +7351,19 @@ export function createAgentAccess(
               citation: resolved.citation,
             };
           }
+          if (resolved.status === "changed") {
+            return {
+              report: {
+                cite: citeTag(token),
+                check: "not-found" as const,
+                document: resolved.document,
+                location: null,
+                quote: null,
+                changed: true,
+              },
+              citation: null,
+            };
+          }
           return {
             report: {
               cite: citeTag(token),
@@ -7572,6 +7683,25 @@ export function createAgentAccess(
             resolved.citation,
             resolved.citation.documentName,
             resolved.citation.quote,
+          );
+        }
+        if (resolved.status === "changed") {
+          const docName = resolved.document ?? "";
+          return keepUnconfirmed(
+            {
+              passageId: "",
+              documentId: "",
+              documentName: docName,
+              contentHash: "",
+              pageFrom: null,
+              pageTo: null,
+              location: null,
+              quote: "",
+              check: "not-found",
+              checkReason: null,
+            },
+            docName,
+            "",
           );
         }
         return notFoundTag("");
@@ -7922,6 +8052,20 @@ export function createAgentAccess(
             });
             return false;
           }
+          if (resolved.status === "changed") {
+            citations.push({
+              cite: raw,
+              check: "not-found",
+              document: resolved.document,
+              location: null,
+              quote: null,
+              changed: true,
+              text: resolved.document
+                ? t("agents.check.handleChanged", { document: resolved.document })
+                : t("agents.propose.citationHandleChanged"),
+            });
+            return false;
+          }
           if (resolved.status === "out-of-scope" || !resolved.citation || !resolved.passage) {
             citations.push({
               cite: raw,
@@ -8022,6 +8166,13 @@ export function createAgentAccess(
             sentence[1],
             Number(sentence[2]),
           );
+          if (resolved.status === "changed") {
+            throw new NotReachedError(
+              resolved.document
+                ? t("agents.problem.passageChanged", { document: resolved.document })
+                : t("agents.problem.not-found"),
+            );
+          }
           if (resolved.status !== "found" || !resolved.citation || !resolved.passage) {
             throw new NotReachedError(t("agents.problem.not-found"));
           }
@@ -10286,48 +10437,78 @@ export function createAgentAccess(
           const inScope = reach.documentIds;
           const worked = new Set<string>();
           const workings: string[] = [];
-          const confirmed = new Map<string, Citation | null>();
-          const citationOfToken = (given: string): Citation | null => {
+          type ReportCiteOutcome =
+            | { kind: "found"; citation: Citation }
+            | { kind: "changed"; document: string | null }
+            | { kind: "unknown" }
+            | { kind: "not-found" };
+          const resolvedCites = new Map<string, ReportCiteOutcome>();
+          const resolveReportCite = (given: string): ReportCiteOutcome => {
             const trimmed = given.trim();
             const sentence = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
             if (sentence?.[1] && sentence[2]) {
-              if (!confirmed.has(trimmed)) {
-                const resolved = resolveLiveSentenceHandle(
-                  pairing,
-                  inScope,
-                  sentence[1],
-                  Number(sentence[2]),
-                );
-                confirmed.set(trimmed, resolved.status === "found" ? resolved.citation : null);
-              }
-              return confirmed.get(trimmed) ?? null;
+              const cached = resolvedCites.get(trimmed);
+              if (cached) return cached;
+              const resolved = resolveLiveSentenceHandle(
+                pairing,
+                inScope,
+                sentence[1],
+                Number(sentence[2]),
+              );
+              const outcome: ReportCiteOutcome =
+                resolved.status === "found" && resolved.citation
+                  ? { kind: "found", citation: resolved.citation }
+                  : resolved.status === "changed"
+                    ? { kind: "changed", document: resolved.document }
+                    : resolved.status === "not-found" || resolved.status === "cant-check"
+                      ? { kind: "not-found" }
+                      : { kind: "unknown" };
+              resolvedCites.set(trimmed, outcome);
+              return outcome;
             }
             const token = [...given.matchAll(CITATION_TOKEN)][0]?.[1] ?? trimmed;
-            if (!confirmed.has(token)) {
-              const kept = deps.citations.find(pairing.id, token);
-              confirmed.set(
-                token,
-                kept && usable(inScope, kept.documentId) && !deps.notCited(kept.passageId)
-                  ? foundNow(kept, recheckKept(kept))
-                  : null,
-              );
+            const cached = resolvedCites.get(token);
+            if (cached) return cached;
+            const kept = deps.citations.find(pairing.id, token);
+            let outcome: ReportCiteOutcome;
+            if (!kept || !usable(inScope, kept.documentId)) {
+              outcome = { kind: "unknown" };
+            } else if (deps.notCited(kept.passageId)) {
+              outcome = { kind: "not-found" };
+            } else {
+              const found = foundNow(kept, recheckKept(kept));
+              outcome = found ? { kind: "found", citation: found } : { kind: "not-found" };
             }
-            return confirmed.get(token) ?? null;
+            resolvedCites.set(token, outcome);
+            return outcome;
+          };
+          const citationOfToken = (given: string): Citation | null => {
+            const outcome = resolveReportCite(given);
+            return outcome.kind === "found" ? outcome.citation : null;
           };
           const rowsApply: Record<string, unknown> | undefined = isRecord(input.rows)
             ? input.rows
             : undefined;
+          const changedDocsByN = new Map<number, string[]>();
           const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
               return [];
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
             if (verdict === undefined) return [];
-            const tokens = (given: unknown): Citation[] =>
-              (Array.isArray(given) ? given : []).flatMap((cite: unknown) =>
-                typeof cite === "string" ? (citationOfToken(cite) ?? []) : [],
+            const rawStrings = (given: unknown): string[] =>
+              (Array.isArray(given) ? given : []).filter(
+                (cite): cite is string => typeof cite === "string" && cite.trim() !== "",
               );
-            const otherwise = tokens(each.otherwise);
-            const named = tokens(each.cites);
+            const rawOtherwise = rawStrings(each.otherwise);
+            const rawNamed = rawStrings(each.cites);
+            const otherwiseOutcomes = rawOtherwise.map(resolveReportCite);
+            const namedOutcomes = rawNamed.map(resolveReportCite);
+            const otherwise = otherwiseOutcomes.flatMap((item) =>
+              item.kind === "found" ? [item.citation] : [],
+            );
+            const named = namedOutcomes.flatMap((item) =>
+              item.kind === "found" ? [item.citation] : [],
+            );
             const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
             const change = givenChange(each.change);
             const working = isRecord(each.working)
@@ -10348,12 +10529,38 @@ export function createAgentAccess(
                 `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
               );
             }
+            let evidenceProblem: JudgedSentence["evidenceProblem"];
+            if (
+              (verdict === "supported" || verdict === "contradicted") &&
+              cited.length === 0 &&
+              run === undefined
+            ) {
+              const outcomes = [...namedOutcomes, ...otherwiseOutcomes];
+              if (outcomes.length === 0) {
+                evidenceProblem = "no-cite";
+              } else if (!outcomes.some((item) => item.kind === "not-found")) {
+                const changedDocs = [
+                  ...new Set(
+                    outcomes.flatMap((item) =>
+                      item.kind === "changed" && item.document ? [item.document] : [],
+                    ),
+                  ),
+                ];
+                if (outcomes.some((item) => item.kind === "changed")) {
+                  evidenceProblem = "changed-cite";
+                  if (changedDocs.length > 0) changedDocsByN.set(each.n, changedDocs);
+                } else {
+                  evidenceProblem = "unknown-cite";
+                }
+              }
+            }
             return [
               {
                 n: each.n,
                 verdict,
                 evidence: cited,
                 ...(run !== undefined && { worked: run }),
+                ...(evidenceProblem !== undefined && { evidenceProblem }),
                 explanation:
                   typeof each.explanation === "string" && each.explanation.trim() !== ""
                     ? clip(each.explanation.trim(), EXPLANATION_CHARS)
@@ -10460,6 +10667,8 @@ export function createAgentAccess(
             unreported,
             unknown,
             changed,
+            unknownCites = [],
+            changedCites = [],
             changesNotKept,
             explainIn,
             evidenceUnkept,
@@ -10485,8 +10694,13 @@ export function createAgentAccess(
           let moreAgainPending = false;
           if (trackedAgain) {
             const byN = trackedAgain.byTask.get(task);
-            // A sentence refused because its framing changed is still to judge in this pass (#3973).
-            const stillToJudge = new Set([...unconfirmed, ...changed]);
+            // A sentence refused because its framing changed or its cites weren't usable is still to judge in this pass (#3973, #4040).
+            const stillToJudge = new Set([
+              ...unconfirmed,
+              ...changed,
+              ...unknownCites,
+              ...changedCites,
+            ]);
             for (const each of judged) {
               if (stillToJudge.has(each.n)) continue;
               const id = byN?.get(each.n);
@@ -10618,6 +10832,40 @@ export function createAgentAccess(
                       ? "agents.check.unknownSentence.one"
                       : "agents.check.unknownSentence",
                     { sentences: unitsOf(unknown.map(String), deps.language()) },
+                  ),
+                ]
+              : []),
+            ...(changedCites.length > 0
+              ? [
+                  (() => {
+                    const docs = [
+                      ...new Set(changedCites.flatMap((n) => changedDocsByN.get(n) ?? [])),
+                    ];
+                    const documents =
+                      docs.length > 0
+                        ? namesSaid(docs)
+                        : deps.language() === "zh-CN"
+                          ? "该文档"
+                          : "that Document";
+                    return t(
+                      changedCites.length === 1
+                        ? "agents.check.changedCites.one"
+                        : "agents.check.changedCites",
+                      {
+                        sentences: unitsOf(changedCites.map(String), deps.language()),
+                        documents,
+                      },
+                    );
+                  })(),
+                ]
+              : []),
+            ...(unknownCites.length > 0
+              ? [
+                  t(
+                    unknownCites.length === 1
+                      ? "agents.check.unknownCites.one"
+                      : "agents.check.unknownCites",
+                    { sentences: unitsOf(unknownCites.map(String), deps.language()) },
                   ),
                 ]
               : []),
@@ -10783,7 +11031,9 @@ export function createAgentAccess(
             count: Math.max(0, marked - endedUnkept),
             documentIds: [
               ...new Set([
-                ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
+                ...[...resolvedCites.values()].flatMap((each) =>
+                  each.kind === "found" ? [each.citation.documentId] : [],
+                ),
                 ...worked,
                 ...(next?.passages.map((each) => each.documentId) ?? []),
               ]),

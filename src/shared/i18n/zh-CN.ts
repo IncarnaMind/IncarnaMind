@@ -1545,6 +1545,7 @@ export const zhCN = {
   "claim.reason.empty": "模型的回复是空的。",
   "claim.reason.cut-short": "模型的回复达到长度上限，已截断。",
   "claim.reason.no-evidence": "不显示结论：模型给出的引文不在那个文档中。",
+  "claim.reason.no-quote": "不显示结论：模型没有给出引文。",
   "claim.reason.number-unquoted":
     "不显示结论：找到的引文都没有给出这个数字，当前模型也无法用文档里的数字算出它。请对照文档核实。",
   "claim.reason.number-not-worked-out":
@@ -8416,6 +8417,8 @@ export const zhCN = {
   "agents.problem.noLongerShared":
     "这篇笔记已不再共享给此智能体，这个请求已停止，没有写入任何内容。",
   "agents.problem.changed": "智能体读取后，这篇笔记有了改动。重新读取，再提出修改。",
+  "agents.problem.passageChanged":
+    "读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
   "agents.problem.waiting": "{paragraph} 已有修订待处理。先在 IncarnaMind 中接受或拒绝。",
   "agents.problem.busy": "IncarnaMind 正在写入 {paragraph}。写完后再试。",
   "agents.problem.citedOutOfReach":
@@ -8472,6 +8475,16 @@ export const zhCN = {
     "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
   "agents.check.unknownSentence.one": "第 {sentences} 句不在这次核对中。",
   "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
+  "agents.check.unknownCites.one":
+    "第 {sentences} 句未标记，因为所给引用标识无效。请带 cited: true 调用 search 或 read_passages 获取新的引用标识后再交回结果。",
+  "agents.check.unknownCites":
+    "第 {sentences} 句未标记，因为所给引用标识无效。请带 cited: true 调用 search 或 read_passages 获取新的引用标识后再交回结果。",
+  "agents.check.changedCites.one":
+    "第 {sentences} 句未标记，因为读取之后{documents}的该段落有了改动。请带 cited: true 重新读取{documents}后再交回结果。",
+  "agents.check.changedCites":
+    "第 {sentences} 句未标记，因为读取之后{documents}的相关段落有了改动。请带 cited: true 重新读取{documents}后再交回结果。",
+  "agents.check.handleChanged":
+    "读取之后“{document}”的该段落有了改动；请带 cited: true 重新读取“{document}”。",
   "agents.check.nextDrawFailed":
     "这次交回的结果已写入，但搜索文档以加载下一批句子失败；请调用 check_mind_yourself 继续。",
   "agents.check.results": "请提供 results：每个句子一条结果，最多 {max} 条。",
@@ -8688,6 +8701,8 @@ export const zhCN = {
     "未添加：该段落已不再共享或已变更，请带 cited: true 重新读取文档。",
   "agents.propose.citationHandleChanged":
     "未添加：读取之后该文档有了改动，这句话已不在原来的位置。请带 cited: true 重新读取。",
+  "agents.propose.citationHandleChangedNamed":
+    "未添加：读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
   "agents.propose.citationMalformed":
     "未添加：引用标记格式有误。请使用 cited: true 返回的句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的引用标识。",
   "agents.propose.citationTooManyFiles":

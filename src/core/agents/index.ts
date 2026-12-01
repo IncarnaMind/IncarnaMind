@@ -637,6 +637,11 @@ export function createAgents(options: AgentsOptions) {
     return reachOfPairing(pairing);
   };
 
+  const passageCites = createPassageCiteRegistry({
+    storage: { db, now: options.now, newId: randomUUID },
+    autoFlush: false,
+  });
+
   /** Keeps a call for the activity list, and lets the list's oldest go. */
   const record = (activity: Omit<AgentActivity, "id" | "at" | "request">, requestId?: string) => {
     if (!findPairing(activity.pairingId)) return;
@@ -670,6 +675,7 @@ export function createAgents(options: AgentsOptions) {
            ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
         [at, at, activity.pairingId, activity.pairingId, BigInt(ACTIVITY_KEPT)],
       );
+      passageCites.flush();
     });
     const request = requestId ? (requests.texts([requestId]).get(requestId) ?? null) : null;
     options.called({ ...activity, request, id, at });
@@ -714,7 +720,7 @@ export function createAgents(options: AgentsOptions) {
     workings: createAgentWorkings(),
     handOverTurns: createHandOverTurns(),
     versions: new Map(),
-    passageCites: createPassageCiteRegistry(),
+    passageCites,
     citations,
     requests: {
       ofPairing: requests.ofPairing,
@@ -1252,6 +1258,7 @@ export function createAgents(options: AgentsOptions) {
           [at, at, pairing.id],
         );
         requests.forget(pairing.id, at);
+        passageCites.forgetPairing(pairing.id, at);
       });
       tokens.delete(pairing.id);
       forgetTold(accessDeps.versions, (pairingId) => pairingId === pairing.id);
@@ -1565,6 +1572,7 @@ export function createAgents(options: AgentsOptions) {
       if (closed) return;
       closed = true;
       closing.abort();
+      passageCites.flush();
       askedChecks.close();
       const stopping = listener;
       listener = null;

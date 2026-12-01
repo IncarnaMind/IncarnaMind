@@ -1016,7 +1016,9 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     );
     const report = created.citations.find((each) => each.cite === handle);
     expect(report?.check).toBe("not-found");
-    expect(report?.text).toBe(translate("en", "agents.propose.citationHandleChanged"));
+    expect(report?.text).toBe(
+      translate("en", "agents.propose.citationHandleChangedNamed", { document: "Harbour" }),
+    );
     const inspected = await inspectMind(core, created.mindId);
     expect(inspected.citations).toHaveLength(0);
     expect(inspected.text).not.toMatch(/\[cite:/);
@@ -1279,7 +1281,9 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     await agent.close();
     return { motions, handles, created, inspected, read };
   };
-  const CHANGED = translate("en", "agents.propose.citationHandleChanged");
+  const CHANGED = translate("en", "agents.propose.citationHandleChangedNamed", {
+    document: "Minutes",
+  });
 
   // protects=a handle read before a line was added at the top of a Document never attaches to the sentence of the same words that the shift put in its place, the verdict of the motion before (#3970); fails_when=Motion 004's "Carried." attaches as found to Motion 003's
   it("refuses a short sentence's handle once a line added above it moves the text", async () => {
