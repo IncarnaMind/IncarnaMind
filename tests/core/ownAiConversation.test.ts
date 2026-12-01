@@ -8227,6 +8227,55 @@ describe("deleting a Note's conversation, its files cut short (#3985)", () => {
       next.close();
     }
   });
+
+  // protects=a start that finds a deleted conversation's files still there logs which conversation it is and, when removing them failed, the error's code, never its message (#3998 review); fails_when=the line names neither, so a conversation stuck that way can't be found
+  it.each([
+    ["its AI couldn't remove them", async () => false, "notPurged", {}],
+    [
+      "removing them failed",
+      async (): Promise<boolean> => {
+        throw Object.assign(new Error("The transcript is open elsewhere."), { code: "EBUSY" });
+      },
+      "purgeFailed",
+      { error: "Error", code: "EBUSY" },
+    ],
+  ])("names the conversation when %s", async (_case, failing, line, fields) => {
+    const run = runner(async () => ({ kind: "finished", reply: "Berth 4 is free." }));
+    run.adapter.purge = async (key) => {
+      run.purged.push(key);
+      return false;
+    };
+    const { core, mindId, ended, dataDir } = await written(run.adapter);
+    const conversationId = convOf(await core.askInNote({ mindId, words: "Is berth 4 free?" }));
+    await ended(1);
+    await core.deleteNoteConversation(conversationId);
+    core.close();
+
+    run.adapter.purge = (key) => {
+      run.purged.push(key);
+      return failing();
+    };
+    const warnings: { event: string; fields: unknown }[] = [];
+    const next = startCore(dataDir, {
+      ownAi: run.adapter,
+      agents: await agentsAdapter(dataDir),
+      log: {
+        info: () => undefined,
+        warn: (event, logged) => warnings.push({ event, fields: logged }),
+        error: () => undefined,
+      },
+    });
+    try {
+      await expect
+        .poll(() => warnings)
+        .toContainEqual({
+          event: `agents.ownAiConversation.${line}`,
+          fields: { conversationId, ...fields },
+        });
+    } finally {
+      next.close();
+    }
+  });
 });
 
 describe("a request after the AI's own changes in a Note's conversation (#3917)", () => {

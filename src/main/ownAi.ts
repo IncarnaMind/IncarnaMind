@@ -1082,11 +1082,19 @@ export function createOwnAi({
           }
           for (const each of named.values()) {
             const purged = await short(executable, ["purge", each, "--yes"]);
-            // No transcript for the folder is an error to `claude purge`, and nothing to delete.
+            // Claude Code not on this computer holds nothing of the conversation, and no transcript
+            // for the folder is an error to `claude purge`: there is nothing to delete either way.
             const claudeOk =
-              purged.kind === "exited" &&
-              (purged.code === 0 || (purged.code === 1 && NOTHING_TO_PURGE.test(purged.out)));
-            if (!claudeOk) ok = false;
+              purged.kind === "absent" ||
+              (purged.kind === "exited" &&
+                (purged.code === 0 || (purged.code === 1 && NOTHING_TO_PURGE.test(purged.out))));
+            if (!claudeOk) {
+              ok = false;
+              console.warn("Claude Code didn't purge a deleted conversation:", {
+                conversationId: key,
+                code: purged.kind === "exited" ? `exit ${purged.code}` : purged.kind,
+              });
+            }
           }
           handled = true;
         }

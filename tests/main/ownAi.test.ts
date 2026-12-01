@@ -1588,6 +1588,32 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
       await rm(conversations, { recursive: true, force: true });
     }
   });
+
+  // protects=a deleted conversation with nothing in Codex or OpenCode, on a computer without Claude Code, counts as purged, so its mark clears and no later start tries it again, while Claude Code there and its purge failing (a file it can't remove) still says it couldn't (#3998 review); fails_when=an AI app that isn't on the computer reads as a failed purge, tried again at every start for good
+  it("counts a conversation as purged when Claude Code isn't on the computer, and not when its purge fails", async () => {
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-purge-absent-"));
+    try {
+      await mkdir(join(conversations, KEY), { recursive: true });
+      launch.mockRejectedValue(Object.assign(new Error("spawn claude ENOENT"), { code: "ENOENT" }));
+      await expect(createOwnAi({ conversations }).purge(KEY)).resolves.toBe(true);
+      expect(launch.mock.calls.at(-1)?.[1]).toEqual(["purge", join(conversations, KEY), "--yes"]);
+      expect(existsSync(join(conversations, KEY))).toBe(false);
+
+      await mkdir(join(conversations, KEY), { recursive: true });
+      launch.mockImplementation(async () => {
+        const child = spawnNode(
+          process.execPath,
+          ["-e", `console.error("EACCES: permission denied, unlink"); process.exit(1)`],
+          { detached: process.platform !== "win32", stdio: "pipe" },
+        );
+        await new Promise<void>((resolve) => child.once("spawn", resolve));
+        return child;
+      });
+      await expect(createOwnAi({ conversations }).purge(KEY)).resolves.toBe(false);
+    } finally {
+      await rm(conversations, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("what Claude Code asks in a Note's conversation, and does with its own tools (#3653)", () => {

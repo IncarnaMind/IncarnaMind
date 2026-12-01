@@ -57,7 +57,7 @@ import {
   type NoteTurnProblem,
   type RestoreDiscardedResult,
 } from "../api";
-import { InvalidInputError, isRecord, TranslatableError } from "../errors";
+import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
 import type { Database } from "../storage";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
@@ -833,7 +833,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (!runner) return;
     try {
       if (!(await runner.purge(id))) {
-        options.log.warn("agents.ownAiConversation.notPurged", {});
+        options.log.warn("agents.ownAiConversation.notPurged", { conversationId: id });
         return;
       }
       if (options.lifetime.aborted) return;
@@ -843,7 +843,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ]);
     } catch (error) {
       options.log.warn("agents.ownAiConversation.purgeFailed", {
+        conversationId: id,
         error: error instanceof Error ? error.name : "unknown",
+        code: errorCodeOf(error),
       });
     }
   }
