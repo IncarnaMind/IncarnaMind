@@ -1060,10 +1060,20 @@ export function createDocuments(options: DocumentsOptions) {
    * transaction.
    */
   function indexName(id: string, name: string): void {
-    db.run("DELETE FROM document_names_fts WHERE document_id = ?", [id]);
+    db.run("INSERT OR IGNORE INTO document_name_rows (document_id) VALUES (?)", [id]);
+    const row = db.get<{ row: number }>(
+      "SELECT row FROM document_name_rows WHERE document_id = ?",
+      [id],
+    )?.row;
+    if (row === undefined) throw new Error(`The name index has no row for Document ${id}.`);
+    db.run("DELETE FROM document_names_fts WHERE rowid = ?", [row]);
     const keywords = keywordText(name);
     if (keywords !== "") {
-      db.run("INSERT INTO document_names_fts (document_id, text) VALUES (?, ?)", [id, keywords]);
+      db.run("INSERT INTO document_names_fts (rowid, document_id, text) VALUES (?, ?, ?)", [
+        row,
+        id,
+        keywords,
+      ]);
     }
   }
 
