@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vitest";
+import { withoutOverlap } from "../../src/core/answers/documentText";
 import {
   approximateTokens,
   buildPassages,
   PASSAGE_PARAMETERS,
 } from "../../src/core/documents/passages";
+import type { WindowedPassage } from "../../src/core/documents/search";
 
 const sentences = (count: number, from = 0) =>
   Array.from({ length: count }, (_, index) => `Sentence number ${from + index} fills the page.`);
@@ -178,6 +180,49 @@ describe("Passages", () => {
     }
   });
 
+  // protects=a Document read Passage by Passage with what each repeats of the one before left out gives every word of its text once, whatever repeats inside it: a short overlap inside a line split into words, Passages the same as the one before, lines repeated hundreds of times, Chinese paragraphs split by character, a word cut into pieces (#3970); fails_when=the overlap is found by matching text alone, so a short tail inside a split line is given twice, or a repeat in the text is taken for the overlap and dropped
+  test.each([
+    [
+      "a short overlap inside a line split into words",
+      `${"filler ".repeat(285)}The gate closed.\n${"b".repeat(1980)}`,
+    ],
+    [
+      "Passages the same as the one before",
+      Array.from({ length: 40 }, () =>
+        "The harbour office counted the sailings, and the duty manager noted each one. ".repeat(12),
+      ).join("\n"),
+    ],
+    ["a short line repeated", Array.from({ length: 2_000 }, () => "abcd").join("\n")],
+    [
+      "dialogue repeated",
+      Array.from({ length: 600 }, (_, at) =>
+        at % 3 === 0 ? "Yes." : `"Ok." "No." (Fine.)"Go."`,
+      ).join("\n"),
+    ],
+    [
+      "Chinese paragraphs longer than a Passage",
+      Array.from(
+        { length: 6 },
+        (_, at) => `第${at}段。${"注意力机制让模型能够关注输入中最重要的部分。".repeat(60)}`,
+      ).join("\n"),
+    ],
+    ["a word cut into pieces", `Before. ${"x".repeat(5_000)} After.`],
+    ["mixed lines", mixedText(7)],
+    ["more mixed lines", mixedText(11)],
+  ])("a read without the overlap gives every word once: %s", (_, text) => {
+    const passages = buildPassages([{ page: null, text }]);
+    expect(passages.length).toBeGreaterThan(1);
+    const read = withoutOverlap(
+      passages.map((passage) => windowed(passage.position, passage.text)),
+    );
+    expect(
+      read
+        .map((passage) => passage.text)
+        .join("")
+        .replace(/\s+/g, ""),
+    ).toBe(text.replace(/\s+/g, ""));
+  });
+
   test("a 'word' longer than a Passage is cut into pieces", () => {
     const blob = "x".repeat(5000);
     const passages = buildPassages([{ page: null, text: `Before. ${blob} After.` }]);
@@ -189,3 +234,41 @@ describe("Passages", () => {
     expect(passages.map((passage) => passage.text).join("")).toContain("After.");
   });
 });
+
+/** A Passage of one Document as reading gives it. */
+function windowed(position: number, text: string): WindowedPassage {
+  return {
+    passageId: `p${position}`,
+    documentId: "d",
+    documentName: "Report",
+    documentKind: "markdown",
+    contentHash: "v1",
+    pageFrom: null,
+    pageTo: null,
+    position,
+    seq: position,
+    windowFrom: position,
+    windowTo: position,
+    text,
+  };
+}
+
+/** Lines of every kind that repeat each other, in an order a seed fixes. */
+function mixedText(seed: number): string {
+  let state = seed;
+  const next = () => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return state / 2_147_483_648;
+  };
+  const kinds = [
+    () => "Yes.",
+    () => "  indented line that repeats",
+    () => `Line ${Math.floor(next() * 5)}: the harbour office counted the sailings.`,
+    () => "word ".repeat(450 + Math.floor(next() * 300)),
+    () => "注意力机制。".repeat(20 + Math.floor(next() * 120)),
+    () => "",
+  ];
+  return Array.from({ length: 400 }, () => kinds[Math.floor(next() * kinds.length)]?.() ?? "").join(
+    "\n",
+  );
+}

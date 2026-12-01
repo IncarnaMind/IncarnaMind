@@ -5,6 +5,7 @@
  * model needs no search and its Citations are checked as a search's are.
  * A summary of each Document gets a long one's skim the same way (#894).
  */
+import { repeatedStart } from "../documents/passages";
 import type { WindowedPassage } from "../documents/search";
 import type { ContextWindow } from "../providers/models";
 import { estimateTokens } from "./context";
@@ -19,31 +20,36 @@ export const SMALL_SCOPE_DOCUMENTS = 12;
 export const upFrontTokens = (window: ContextWindow | undefined) =>
   window ? Math.min(UP_FRONT_TOKEN_LIMIT, Math.floor(window.tokens / 4)) : UP_FRONT_TOKEN_LIMIT;
 
-// Long enough that a match is the overlap, not a phrase the next Passage happens to start with.
-const OVERLAP_PROBE = 40;
+/**
+ * How many characters at the start of `passage` repeat `previous`, the Passage before it in
+ * reading order, with the space after them; 0 when it begins another Document.
+ */
+export function repeatedLength(
+  previous: WindowedPassage | undefined,
+  passage: WindowedPassage,
+): number {
+  if (!previous || previous.documentId !== passage.documentId) return 0;
+  const rest = passage.text.slice(repeatedStart(previous.text, passage.text)).trimStart();
+  return passage.text.length - rest.length;
+}
 
 /**
  * The Passages in reading order with what each repeats of the one before it
  * left out: consecutive Passages of a Document overlap (a sliding window).
- * A Passage left with nothing goes.
+ * A Passage left with nothing goes. `repeated` is `repeatedLength`, or one that
+ * keeps what it found.
  */
-export function withoutOverlap(passages: readonly WindowedPassage[]): WindowedPassage[] {
+export function withoutOverlap(
+  passages: readonly WindowedPassage[],
+  repeated: typeof repeatedLength = repeatedLength,
+): WindowedPassage[] {
   const kept: WindowedPassage[] = [];
   let previous: WindowedPassage | undefined;
   for (const passage of passages) {
-    let text = passage.text;
-    if (previous && previous.documentId === passage.documentId) {
-      const before = previous.text;
-      const probe = text.slice(0, OVERLAP_PROBE);
-      for (let at = before.indexOf(probe); at >= 0; at = before.indexOf(probe, at + 1)) {
-        if (text.startsWith(before.slice(at))) {
-          text = text.slice(before.length - at).trimStart();
-          break;
-        }
-      }
-    }
+    const start = repeated(previous, passage);
     previous = passage;
-    if (text !== "") kept.push(text === passage.text ? passage : { ...passage, text });
+    if (start < passage.text.length)
+      kept.push(start === 0 ? passage : { ...passage, text: passage.text.slice(start) });
   }
   return kept;
 }
