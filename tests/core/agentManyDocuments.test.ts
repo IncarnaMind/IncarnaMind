@@ -647,7 +647,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     expect(entry?.documents).toBe(12);
     expect(entry?.unread).toContain("Read 7 of 12 Documents.");
     expect(entry?.unread).toContain("(still being read)");
-    expect(entry?.unread).toContain("each part names one read after it was counted");
+    expect(entry?.unread).toContain("a part names any read after it was counted");
     const parts = entry?.parts ?? 0;
     expect(parts).toBeGreaterThan(0);
     const before = await Promise.all(

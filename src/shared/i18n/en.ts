@@ -8930,7 +8930,7 @@ export const en = {
   "agents.unread.why.failed": "could not be read",
   "agents.unread.why.noText": "no text",
   "agents.unread.relist":
-    "Parts hold the Documents read now: each part names one read after it was counted, and how to read it.",
+    "Parts hold the Documents read now: a part names any read after it was counted, and how to read them.",
   "agents.read.partLeft.one":
     "1 Document in this part didn’t fit whole: read on with read_passages from its next before you write about it.",
   "agents.read.partLeft.other":
