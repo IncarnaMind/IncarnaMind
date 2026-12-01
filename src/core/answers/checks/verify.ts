@@ -86,7 +86,7 @@ import { claimsAmong } from "./findClaims";
 import type { NotAskedReason } from "./mindCheck";
 import { recordOpinions } from "./opinions";
 import type { CheckRuns } from "./runCheck";
-import { earlierOf, runChecks } from "./runChecks";
+import { earlierOf, runChecks, settleUnfinishedCheck } from "./runChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
 import {
   fileCheckLines,
@@ -737,6 +737,7 @@ export function createVerify(options: VerifyOptions) {
     });
     if (queued.length === 0) return { kind: "nothing" };
 
+    let runFailure: unknown = null;
     try {
       const { checked, stop } = await runChecks(options, {
         mindId,
@@ -750,15 +751,11 @@ export function createVerify(options: VerifyOptions) {
       });
       if (signal.aborted) return { kind: "cancelled" };
       return { kind: "checked", claims: queued.length, checked, stop };
+    } catch (error) {
+      runFailure = error;
+      throw error;
     } finally {
-      try {
-        options.settleStopped(mindId, requestId);
-      } catch (error) {
-        console.error(
-          `The sentences still checked in Mind ${mindId} couldn't be marked stopped:`,
-          error,
-        );
-      }
+      settleUnfinishedCheck(() => options.settleStopped(mindId, requestId), mindId, runFailure);
     }
   }
 

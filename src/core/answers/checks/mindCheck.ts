@@ -83,6 +83,7 @@ import {
   type RunChecksOptions,
   readingsFirst,
   runChecks,
+  settleUnfinishedCheck,
 } from "./runChecks";
 import {
   checkedSentences,
@@ -1038,6 +1039,7 @@ export function createMindCheck(options: MindCheckOptions) {
     let claims = again;
     const unexamined = new Set(content.readSettings(mindId, readMindCheck)?.unexamined ?? []);
     let ran: { checked: number; stop: RunStop | null; sentences: number };
+    let runFailure: unknown = null;
     try {
       // The sort takes its places first, so the checks started early don't hold it back.
       const sorting =
@@ -1085,20 +1087,16 @@ export function createMindCheck(options: MindCheckOptions) {
         { ...run, queued, slots: limit, width },
       );
       ran = { ...result, sentences: queued.length };
+    } catch (error) {
+      runFailure = error;
+      throw error;
     } finally {
       if (shownEarly.length > 0) {
         shownEarly.length = 0;
         showEarly();
       }
       early.drop();
-      try {
-        options.settleStopped(mindId, requestId);
-      } catch (error) {
-        console.error(
-          `The sentences still checked in Mind ${mindId} couldn't be marked stopped:`,
-          error,
-        );
-      }
+      settleUnfinishedCheck(() => options.settleStopped(mindId, requestId), mindId, runFailure);
     }
     if (signal.aborted) return { kind: "cancelled" };
     const sentences = content.read(mindId, (blocks) => markedSentences(blocks).length);

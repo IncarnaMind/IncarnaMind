@@ -136,7 +136,7 @@ import {
   withRecordCites,
 } from "./recordCites";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
-import { type EarlierCheck, earlierOf, notCheckedMark } from "./runChecks";
+import { type EarlierCheck, earlierOf, notCheckedMark, settleUnfinishedCheck } from "./runChecks";
 import type { BatchCall } from "./sentenceBatch";
 import {
   markedSentences as allMarks,
@@ -1360,6 +1360,7 @@ export function createChecks(options: ChecksOptions) {
 
     let checked = 0;
     const ran = checkRunOf(options, ready.prepared, signal, mindId);
+    let runFailure: unknown = null;
     try {
       const { outcomeError } = await runClaimChecks(
         queued,
@@ -1409,15 +1410,11 @@ export function createChecks(options: ChecksOptions) {
         throw outcomeError.error;
       }
       if (signal.aborted) return { kind: "cancelled" };
+    } catch (error) {
+      runFailure = error;
+      throw error;
     } finally {
-      try {
-        settleStopped(mindId, input.requestId);
-      } catch (error) {
-        console.error(
-          `The sentences still checked in Mind ${mindId} couldn't be marked stopped:`,
-          error,
-        );
-      }
+      settleUnfinishedCheck(() => settleStopped(mindId, input.requestId), mindId, runFailure);
     }
     return {
       kind: "checked",
