@@ -2543,10 +2543,13 @@ export function createAgentAccess(
   /**
    * Refused once the run a call is part of was stopped while the call read what it needed: the
    * answer goes to the AI alone, and the User, who pressed Stop, sees no line for it (ADR-0034).
+   * A conversation stopped because its Note is no longer shared tells the AI that instead.
    */
   const notStopped = (hears: CallHears | null) => {
     if (hears?.stopped() || (grant?.kind === "check" && grant.stopped?.())) {
-      throw new StoppedCall(t("agents.problem.stopped"));
+      throw new StoppedCall(
+        t(hears?.unshared?.() ? "agents.problem.noLongerShared" : "agents.problem.stopped"),
+      );
     }
   };
 
@@ -4229,7 +4232,7 @@ export function createAgentAccess(
 
   /**
    * The Note (or reply check target, #3889) a check by the agent's own model takes: one it wrote,
-   * or one the User asked it to check.
+   * the Note its conversation is in (#3967), or one the User asked it to check.
    */
   const noteToCheck = (pairing: AdmittedPairing, mindId: unknown): Mind => {
     if (grant?.kind === "check") {
@@ -4241,6 +4244,9 @@ export function createAgentAccess(
         return { ...scopeMind, id: grant.mindId };
       }
       return mindInScope(pairing, grant.mindId);
+    }
+    if (grant?.kind === "conversation" && mindId === grant.front.mindId) {
+      return mindInScope(pairing, grant.front.mindId);
     }
     return typeof mindId === "string" && deps.askedChecks.holds(pairing.id, mindId)
       ? mindInScope(pairing, text(mindId, "mindId", 200))

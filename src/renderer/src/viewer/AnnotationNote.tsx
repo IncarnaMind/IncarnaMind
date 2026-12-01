@@ -153,6 +153,9 @@ export function AnnotationNotePopover({
               }
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
+                  // After ⌘Enter the edit is over: Esc while the save lands closes the note, as
+                  // it does once it has landed, rather than taking back an edit already sent (#1741).
+                  if (saving) return;
                   event.preventDefault();
                   event.stopPropagation();
                   endEdit();
