@@ -4,12 +4,17 @@
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { CITATION_NODE, type Core, DATABASE_FILE } from "../../src/core";
-import { createPassageCiteRegistry } from "../../src/core/agents/passageCites";
+import {
+  createPassageCiteRegistry,
+  MAX_ENTRIES_PER_PAIRING,
+} from "../../src/core/agents/passageCites";
+import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
+import { sentenceKey } from "../../src/shared/mindCheck";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import {
   createMemoryKeychain,
@@ -25,6 +30,7 @@ import {
 } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
+import { noteCheckView } from "../helpers/noteCheckView";
 
 const TIDES = [
   "# Tides",
@@ -394,18 +400,17 @@ describe("persistent sentence Citation handles (#4040)", () => {
       storage: { db, now, newId },
     });
     const handles: string[] = [];
-    first.batch(() => {
-      for (let i = 1; i <= 7; i++) {
-        const pid = `p-${i}`;
-        const text = `Sentence ${i} in document ${i}.`;
-        liveText.set(pid, { contentHash: `h-${i}`, text });
-        const entry = first.indexPassage("pair-1", pid, `h-${i}`, text, {
-          documentId: `d-${i}`,
-          position: 0,
-        });
-        handles.push(entry.handle);
-      }
-    });
+    for (let i = 1; i <= 7; i++) {
+      const pid = `p-${i}`;
+      const text = `Sentence ${i} in document ${i}.`;
+      liveText.set(pid, { contentHash: `h-${i}`, text });
+      const entry = first.indexPassage("pair-1", pid, `h-${i}`, text, {
+        documentId: `d-${i}`,
+        position: 0,
+      });
+      handles.push(entry.handle);
+    }
+    first.flush();
 
     // Restart with the exact same runPrefix to force the worst-case collision path.
     const second = createPassageCiteRegistry({
@@ -424,19 +429,48 @@ describe("persistent sentence Citation handles (#4040)", () => {
     }
 
     const seen = new Set(handles);
-    second.batch(() => {
-      for (let i = 8; i <= 40; i++) {
-        const pid = `p-${i}`;
-        const text = `Fresh sentence ${i}.`;
-        liveText.set(pid, { contentHash: `h-${i}`, text });
-        const entry = second.indexPassage("pair-1", pid, `h-${i}`, text, {
-          documentId: `d-${i}`,
+    for (let i = 8; i <= 40; i++) {
+      const pid = `p-${i}`;
+      const text = `Fresh sentence ${i}.`;
+      liveText.set(pid, { contentHash: `h-${i}`, text });
+      const entry = second.indexPassage("pair-1", pid, `h-${i}`, text, {
+        documentId: `d-${i}`,
+        position: 0,
+      });
+      expect(seen.has(entry.handle)).toBe(false);
+      seen.add(entry.handle);
+    }
+    second.flush();
+
+    // Soft-deleted tombstones stay bounded per pairing across repeated eviction cycles.
+    const bounded = createPassageCiteRegistry({
+      maxPerPairing: 100,
+      runPrefix: "bb",
+      storage: { db, now, newId },
+    });
+    let seq = 0;
+    for (let cycle = 0; cycle < 5; cycle++) {
+      for (let i = 0; i < 150; i++) {
+        seq++;
+        bounded.indexPassage("pair-tomb", `tp-${seq}`, `th-${seq}`, `Cycle sentence ${seq}.`, {
+          documentId: `td-${seq}`,
           position: 0,
         });
-        expect(seen.has(entry.handle)).toBe(false);
-        seen.add(entry.handle);
       }
-    });
+      bounded.flush();
+    }
+    const counts = db.get<{ live: number; tombstones: number; total: number }>(
+      `SELECT
+         SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END) AS live,
+         SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS tombstones,
+         COUNT(*) AS total
+       FROM agent_passage_handles
+       WHERE pairing_id = ?`,
+      ["pair-tomb"],
+    );
+    expect(counts?.live).toBe(100);
+    expect(counts?.tombstones).toBeLessThanOrEqual(100);
+    expect(counts?.total).toBeLessThanOrEqual(200);
     db.close();
   });
 
@@ -572,6 +606,24 @@ describe("persistent sentence Citation handles (#4040)", () => {
       ["not-checked", "no-evidence"],
     ]);
 
+    // When the turn stops with sentence 3 left open on an unknown cite, the User sees no
+    // stuck "checking" mark: sentence 3 is unmarked, listed in unchecked, wholeCheck is false,
+    // and the Check button/card stay ready to check the remaining sentence.
+    const view = await noteCheckView(core, noteMade.mindId, "en");
+    try {
+      expect(view.marks.some((each) => each.check.state === "checking")).toBe(false);
+      expect(view.marks.some((each) => each.check.text.includes("Agent A's handle"))).toBe(false);
+      expect(view.run?.unchecked).toContain(
+        sentenceKey("Agent A's handle must never work for Agent B."),
+      );
+      expect(view.health.unchecked).toHaveLength(1);
+      expect(view.wholeCheck).toBe(false);
+      expect(view.card).not.toBe("checking");
+      expect(view.button?.kind).toBe("check");
+    } finally {
+      view.client.doc.destroy();
+    }
+
     const nextTask = structured<CheckTaskOut>(
       await agentB.callTool({
         name: "check_mind_yourself",
@@ -596,7 +648,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
         },
       }),
     );
-    expect(zhReport.next).toContain("所给引用标识无效");
+    expect(zhReport.next).toContain("所给引用不在记录中");
     expect(zhReport.next).toContain("search 或 read_passages");
     expect(zhReport.next).toContain("“Tides”");
     expect(zhReport.next).toContain("cited: true");
@@ -608,5 +660,361 @@ describe("persistent sentence Citation handles (#4040)", () => {
     await agentA.close();
     await agentB.close();
     await core.close();
+  });
+
+  // protects=when sentence splitting changes across restarts on identical Passage text, an old handle.2 returns changed instead of silently pointing at a shifted sentence (#4040); fails_when=report_check marks the sentence supported on the wrong shifted sentence
+  it("reports changed when sentence-cut spans shift across a restart on identical Passage text", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const threeLine =
+      "Alpha ships hold 10 tons. Beta ships hold 20 tons. Gamma ships hold 30 tons.";
+    const openCore = async () =>
+      startCore(dataDir, {
+        keychain,
+        agents: await agentsAdapter(dataDir),
+      });
+
+    const core1 = await openCore();
+    const coast = await core1.createLibraryGroup({ name: "Coast", description: "The sea." });
+    const [doc] = await addAndProcess(core1, [
+      await writeSourceFile(sources, "Ships.md", `# Ships\n\n${threeLine}\n`),
+    ]);
+    if (!doc) throw new Error("Ships wasn't added.");
+    await core1.assignDocumentGroup(doc.id, coast.id);
+    await core1.setAgentsEnabled(true);
+    const { launch } = await core1.connectAgent({
+      name: "Claude Code",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    const agent1 = await connectLegacyAgent(launch);
+    const found = structured<SearchOut>(
+      await agent1.callTool({ name: "search", arguments: { query: "Alpha ships", cited: true } }),
+    );
+    const handles = handlesIn(found.passages[0]?.text ?? "");
+    expect(handles).toHaveLength(4);
+    const betaHandle = handles[2] ?? "";
+    expect(betaHandle).toMatch(/^\[cite:[a-z2-9]{6}\.3\]$/);
+    const made = structured<CreatedOut>(
+      await agent1.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Beta ships",
+          folderId: coast.id,
+          markdown: "Beta ships hold 20 tons.",
+        },
+      }),
+    );
+    await agent1.close();
+    await core1.close();
+
+    const originalSegment = Intl.Segmenter.prototype.segment;
+    const spy = vi.spyOn(Intl.Segmenter.prototype, "segment").mockImplementation(function (
+      this: Intl.Segmenter,
+      input: string,
+    ) {
+      if (input === threeLine) {
+        const joined = "Alpha ships hold 10 tons. Beta ships hold 20 tons. ";
+        const tail = "Gamma ships hold 30 tons.";
+        const segments: Intl.SegmentData[] = [
+          { segment: joined, index: 0, input },
+          { segment: tail, index: joined.length, input },
+        ];
+        return {
+          containing: () => undefined,
+          [Symbol.iterator]: () => segments[Symbol.iterator](),
+        } as unknown as Intl.Segments;
+      }
+      return originalSegment.call(this, input);
+    });
+
+    const core2 = await openCore();
+    const agent2 = await connectLegacyAgent(launch);
+    try {
+      const task = structured<CheckTaskOut>(
+        await agent2.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: made.mindId },
+        }),
+      );
+      const reported = structured<ReportedOut>(
+        await agent2.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: made.mindId,
+            task: task.task,
+            results: [{ n: 1, verdict: "supported", cites: [betaHandle] }],
+          },
+        }),
+      );
+      expect(reported).toMatchObject({ marked: 0, unconfirmed: [], unreported: [1] });
+      expect(reported.next).toContain("“Ships”");
+      expect(reported.next).toContain("changed");
+      expect(await readMarks(core2, made.mindId)).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+      await agent2.close();
+      await core2.close();
+    }
+  });
+
+  // protects=a run_analysis verdict whose backing handle was evicted stays open in unknownCites instead of marking number-not-worked-out (#4040); fails_when=report_check marks the sentence Not checked with "no quote found gives this number"
+  it("leaves a run_analysis sentence open in unknownCites when its backing cite was evicted", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const runtime = createFakeAnalysisRuntime({
+      answer: () => ({
+        end: { kind: "done" },
+        output: {
+          literals: [{ value: 42, line: 1, text: "42" }],
+          results: [{ kind: "figure", name: "doubled", label: "Doubled", unit: null, value: 84 }],
+        },
+      }),
+    });
+    const core = startCore(dataDir, {
+      keychain,
+      agents: await agentsAdapter(dataDir),
+      analysisRuntime: runtime,
+    });
+    try {
+      const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+      const [doc, csv] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Quay.md", "# Quay\n\nThe quay holds 42 boats.\n"),
+        await writeSourceFile(sources, "Boats.csv", "quay,boats\nnorth,10\n"),
+      ]);
+      if (!doc || !csv) throw new Error("Documents weren't added.");
+      await core.assignDocumentGroup(doc.id, coast.id);
+      await core.assignDocumentGroup(csv.id, coast.id);
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [coast.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const made = structured<CreatedOut>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Double quay",
+              folderId: coast.id,
+              markdown: "Two quays hold 84 boats.",
+            },
+          }),
+        );
+        const task = structured<CheckTaskOut>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
+        );
+        const analysis = structured<{ id: string | null }>(
+          await agent.callTool({
+            name: "run_analysis",
+            arguments: {
+              title: "Double",
+              inputs: [{ name: "boats", documentId: csv.id }],
+              code: 'n = len(inputs["boats"])\nresult("doubled", 42 * 2)',
+            },
+          }),
+        );
+        expect(analysis.id).not.toBeNull();
+        const reported = structured<ReportedOut>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: made.mindId,
+              task: task.task,
+              results: [
+                {
+                  n: 1,
+                  verdict: "supported",
+                  run: analysis.id,
+                  cites: ["[cite:zz9999.1]"],
+                },
+              ],
+            },
+          }),
+        );
+        expect(reported).toMatchObject({ marked: 0, unconfirmed: [], unreported: [1] });
+        expect(reported.next).toContain("Sentence 1");
+        expect(reported.next).toContain("search or read_passages with cited: true");
+        expect(reported.next).not.toContain("no quote cited with this sentence gives it");
+        expect(await readMarks(core, made.mindId)).toHaveLength(0);
+
+        // Once the agent fetches a fresh handle for the quote holding 42, the same run lands Supported.
+        const fresh = structured<ReadOut>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { documentId: doc.id, cited: true },
+          }),
+        );
+        const quayText = fresh.passages.find((each) => each.text.includes("42 boats"))?.text ?? "";
+        const freshHandle = /(\[cite:[a-z2-9]{6}\.\d+\])[^\n]*42 boats/.exec(quayText)?.[1] ?? "";
+        expect(freshHandle).toMatch(/^\[cite:[a-z2-9]{6}\.\d+\]$/);
+        const recovered = structured<ReportedOut>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: made.mindId,
+              task: task.task,
+              results: [{ n: 1, verdict: "supported", run: analysis.id, cites: [freshHandle] }],
+            },
+          }),
+        );
+        const marks = await readMarks(core, made.mindId);
+        expect(marks.map((each) => [each.check.state, each.check.reason])).toEqual([
+          ["supported", null],
+        ]);
+        expect(recovered).toMatchObject({ marked: 1, unconfirmed: [], unreported: [] });
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=reading past MAX_ENTRIES_PER_PAIRING through MCP read_passages evicts the oldest handles and tells the AI which tool gives new ones (#4040); fails_when=oldest handles stay live past the bound or report_check omits the recovery call
+  it("evicts handles past the per-pairing bound through MCP read_passages and tells the AI how to fetch new ones", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const core = startCore(dataDir, {
+      keychain,
+      agents: await agentsAdapter(dataDir),
+    });
+    const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+    const [harbor, ledger, beacon] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Harbour.md", "# Harbour\n\nNorth pier holds 14 boats.\n"),
+      await writeSourceFile(sources, "Ledger.md", "# Ledger\n\nEntry 0 stands.\n"),
+      await writeSourceFile(
+        sources,
+        "Beacon.md",
+        "# Beacon\n\nSouth light flashes every 8 seconds.\n",
+      ),
+    ]);
+    if (!harbor || !ledger || !beacon) throw new Error("Documents weren't added.");
+    await core.assignDocumentGroup(harbor.id, coast.id);
+    await core.assignDocumentGroup(ledger.id, coast.id);
+    await core.assignDocumentGroup(beacon.id, coast.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    await core.close();
+
+    // Seed MAX_ENTRIES_PER_PAIRING + 5 Passages on Ledger so MCP read_passages
+    // naturally crosses the real per-pairing bound in a handful of paged reads.
+    const totalPassages = MAX_ENTRIES_PER_PAIRING + 5;
+    {
+      const rawDb = openDatabase(join(dataDir, DATABASE_FILE));
+      const now = "2026-04-15T10:00:00.000Z";
+      rawDb.transaction(() => {
+        rawDb.run("DELETE FROM passages WHERE document_id = ?", [ledger.id]);
+        for (let i = 0; i < totalPassages; i++) {
+          const text = `Row ${i} is ${i + 10}.`;
+          rawDb.run(
+            `INSERT INTO passages (
+               id, document_id, position, window_from, window_to, text, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [`ledger-p-${i}`, ledger.id, BigInt(i), BigInt(0), BigInt(text.length), text, now, now],
+          );
+        }
+      });
+      rawDb.close();
+    }
+
+    const core2 = startCore(dataDir, {
+      keychain,
+      agents: await agentsAdapter(dataDir),
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const earlyFound = structured<SearchOut>(
+        await agent.callTool({ name: "search", arguments: { query: "North pier", cited: true } }),
+      );
+      const evictedHandle =
+        handlesIn(earlyFound.passages[0]?.text ?? "").find((h) => h.endsWith(".2")) ??
+        handlesIn(earlyFound.passages[0]?.text ?? "")[0] ??
+        "";
+      expect(evictedHandle).toMatch(/^\[cite:[a-z2-9]{6}\.\d+\]$/);
+
+      let seenPassages = 0;
+      let nextFrom: string | undefined;
+      let calls = 0;
+      while (calls < 100) {
+        calls++;
+        const page = structured<{
+          passages: { passageId: string; text: string }[];
+          next?: string;
+        }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: {
+              documentId: ledger.id,
+              cited: true,
+              ...(nextFrom !== undefined && { from: nextFrom }),
+            },
+          }),
+        );
+        expect(page.passages.length).toBeGreaterThan(0);
+        seenPassages += page.passages.length;
+        if (!page.next) break;
+        nextFrom = page.next;
+      }
+      expect(seenPassages).toBe(totalPassages);
+
+      const lateFound = structured<SearchOut>(
+        await agent.callTool({ name: "search", arguments: { query: "South light", cited: true } }),
+      );
+      const liveHandle =
+        handlesIn(lateFound.passages[0]?.text ?? "").find((h) => h.endsWith(".2")) ??
+        handlesIn(lateFound.passages[0]?.text ?? "")[0] ??
+        "";
+      expect(liveHandle).toMatch(/^\[cite:[a-z2-9]{6}\.\d+\]$/);
+
+      const made = structured<CreatedOut>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Bound check",
+            folderId: coast.id,
+            markdown: ["North pier holds 14 boats.", "South light flashes every 8 seconds."].join(
+              "\n\n",
+            ),
+          },
+        }),
+      );
+      const task = structured<CheckTaskOut>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
+      );
+      const reported = structured<ReportedOut>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: made.mindId,
+            task: task.task,
+            results: [
+              { n: 1, verdict: "supported", cites: [evictedHandle] },
+              { n: 2, verdict: "supported", cites: [liveHandle] },
+            ],
+          },
+        }),
+      );
+      expect(reported).toMatchObject({ marked: 1, unconfirmed: [], unreported: [1] });
+      expect(reported.next).toContain(
+        translate("en", "agents.check.unknownCites.one", { sentences: "1" }),
+      );
+      const marks = await readMarks(core2, made.mindId);
+      expect(marks.map((each) => [each.check.text, each.check.state])).toEqual([
+        ["South light flashes every 8 seconds.", "supported"],
+      ]);
+    } finally {
+      await agent.close();
+      await core2.close();
+    }
   });
 });

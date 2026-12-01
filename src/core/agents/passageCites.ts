@@ -146,6 +146,19 @@ export function citeSpansOf(fullText: string): PassageSentenceSpan[] {
   return sentenceSpansOf(fullText, { maxChars: MAX_SENTENCE_CHARS, requireWord: true });
 }
 
+/**
+ * Hashes both the Passage text and its sentence-cut offsets so an app or ICU update that changes
+ * how a Passage is split into sentences invalidates older handles instead of shifting sentence N
+ * onto a different sentence (#4040).
+ */
+export function passageTextHash(
+  fullText: string,
+  spans: readonly Pick<PassageSentenceSpan, "start" | "end">[],
+): string {
+  const cuts = spans.map((span) => `${span.start}:${span.end}`).join(",");
+  return targetHash(`${fullText}\u0000${cuts}`);
+}
+
 /** A sentence's handle as an agent puts it after a claim. */
 export function sentenceTag(handle: string, index: number): string {
   return `[cite:${handle}.${index}]`;
@@ -269,22 +282,18 @@ const pendingKey = (pairingId: string, handle: string) => `${pairingId}\u0000${h
 /**
  * Per-pairing bounded LRU registry of sentence Citation handles (#3753, #4040). When `storage` is
  * given, handles persist in `agent_passage_handles`, hydrated lazily per pairing and written in
- * one transaction per `batch(...)` call.
+ * one transaction per `flush()` call.
  */
 export function createPassageCiteRegistry(options?: {
   maxPerPairing?: number;
   runPrefix?: string;
   storage?: PassageCiteStorage;
-  /** Flush writes automatically after each call or `batch(...)`; disable to share a caller's transaction. */
-  autoFlush?: boolean;
 }) {
   const maxPerPairing = Math.max(1, options?.maxPerPairing ?? MAX_ENTRIES_PER_PAIRING);
   const runPrefix = options?.runPrefix ?? randomCiteCode(RUN_PREFIX_LENGTH);
   const storage = options?.storage;
-  const autoFlush = options?.autoFlush ?? true;
   const perPairing = new Map<string, PairingStore>();
 
-  let batchDepth = 0;
   const pendingInserts = new Map<string, StoredEntry>();
   const pendingTouches = new Map<
     string,
@@ -293,6 +302,20 @@ export function createPassageCiteRegistry(options?: {
   const pendingDeletes = new Map<string, { pairingId: string; handle: string; at: string }>();
 
   const now = (): string => storage?.now() ?? "";
+
+  const pruneTombstones = (pairingId: string): void => {
+    if (!storage) return;
+    storage.db.run(
+      `DELETE FROM agent_passage_handles
+       WHERE id IN (
+         SELECT id FROM agent_passage_handles
+         WHERE pairing_id = ? AND deleted_at IS NOT NULL
+         ORDER BY deleted_at DESC, rowid DESC
+         LIMIT -1 OFFSET ?
+       )`,
+      [pairingId, BigInt(maxPerPairing)],
+    );
+  };
 
   const flush = (): void => {
     if (!storage) {
@@ -343,18 +366,17 @@ export function createPassageCiteRegistry(options?: {
           [touchItem.at, BigInt(touchItem.lastUsed), touchItem.pairingId, touchItem.handle],
         );
       }
+      const deletedPairings = new Set<string>();
       for (const item of deletes) {
+        deletedPairings.add(item.pairingId);
         storage.db.run(
           `UPDATE agent_passage_handles SET deleted_at = ?, updated_at = ?
            WHERE pairing_id = ? AND handle = ? AND deleted_at IS NULL`,
           [item.at, item.at, item.pairingId, item.handle],
         );
       }
+      for (const pairingId of deletedPairings) pruneTombstones(pairingId);
     });
-  };
-
-  const maybeFlush = (): void => {
-    if (autoFlush && batchDepth === 0) flush();
   };
 
   const keyOf = (passageId: string, contentHash: string, textHash: string) =>
@@ -522,13 +544,15 @@ export function createPassageCiteRegistry(options?: {
     let resolvedPassageId = entry.passageId;
     if (passageOf) {
       const live = passageOf(entry.passageId, entry.place);
+      const liveSpans = live !== null ? citeSpansOf(live.text) : null;
       const matches =
         live !== null &&
+        liveSpans !== null &&
         live.contentHash === entry.contentHash &&
-        targetHash(live.text) === entry.textHash;
+        passageTextHash(live.text, liveSpans) === entry.textHash;
       if (matches) {
         if (live.passageId) resolvedPassageId = live.passageId;
-        if (entry.spans === null) entry.spans = citeSpansOf(live.text);
+        if (entry.spans === null) entry.spans = liveSpans;
       } else if (!(entry.spans !== null && entry.place?.before !== undefined)) {
         return {
           status: "changed",
@@ -551,7 +575,6 @@ export function createPassageCiteRegistry(options?: {
     const span = entry.spans[index - 1];
     if (!span) return { status: "unknown" };
     touch(store, entry);
-    maybeFlush();
     return {
       status: "ok",
       passageId: resolvedPassageId,
@@ -566,16 +589,6 @@ export function createPassageCiteRegistry(options?: {
   return {
     runPrefix,
 
-    batch<T>(fn: () => T): T {
-      batchDepth++;
-      try {
-        return fn();
-      } finally {
-        batchDepth--;
-        if (autoFlush && batchDepth === 0) flush();
-      }
-    },
-
     flush,
 
     indexPassage(
@@ -586,15 +599,14 @@ export function createPassageCiteRegistry(options?: {
       place?: PassagePlace,
     ): PassageCiteEntry {
       const store = storeOf(pairingId);
-      const textHash = targetHash(fullText);
+      const spans = citeSpansOf(fullText);
+      const textHash = passageTextHash(fullText, spans);
       const k = keyOf(passageId, contentHash, textHash);
       const existing = store.byKey.get(k);
       if (existing) {
-        const spans = existing.spans ?? citeSpansOf(fullText);
         existing.spans = spans;
         if (!existing.place && place) existing.place = place;
         touch(store, existing);
-        maybeFlush();
         return {
           handle: existing.handle,
           pairingId: existing.pairingId,
@@ -606,7 +618,6 @@ export function createPassageCiteRegistry(options?: {
         };
       }
       const handle = nextHandleFor(pairingId, store);
-      const spans = citeSpansOf(fullText);
       const at = now();
       const lastUsed = store.nextUse++;
       const entry: StoredEntry = {
@@ -626,7 +637,6 @@ export function createPassageCiteRegistry(options?: {
         pendingInserts.set(pendingKey(pairingId, handle), entry);
       }
       evictIfFull(store);
-      maybeFlush();
       return {
         handle,
         pairingId,
@@ -640,24 +650,6 @@ export function createPassageCiteRegistry(options?: {
 
     resolve,
 
-    lookup(
-      pairingId: string,
-      handle: string,
-      index: number,
-      passageOf?: (passageId: string, place?: PassagePlace) => PassageTextSnapshot | null,
-    ): PassageCiteLookup | null {
-      const resolved = resolve(pairingId, handle, index, passageOf);
-      if (resolved.status !== "ok") return null;
-      return {
-        passageId: resolved.passageId,
-        contentHash: resolved.contentHash,
-        textHash: resolved.textHash,
-        quote: resolved.quote,
-        leading: resolved.leading,
-        ...(resolved.place && { place: resolved.place }),
-      };
-    },
-
     forgetPairing(pairingId: string, at?: string): void {
       perPairing.delete(pairingId);
       const prefix = `${pairingId}\u0000`;
@@ -666,11 +658,14 @@ export function createPassageCiteRegistry(options?: {
       for (const k of pendingDeletes.keys()) if (k.startsWith(prefix)) pendingDeletes.delete(k);
       if (!storage) return;
       const stamp = at ?? storage.now();
-      storage.db.run(
-        `UPDATE agent_passage_handles SET deleted_at = ?, updated_at = ?
-         WHERE pairing_id = ? AND deleted_at IS NULL`,
-        [stamp, stamp, pairingId],
-      );
+      storage.db.transaction(() => {
+        storage.db.run(
+          `UPDATE agent_passage_handles SET deleted_at = ?, updated_at = ?
+           WHERE pairing_id = ? AND deleted_at IS NULL`,
+          [stamp, stamp, pairingId],
+        );
+        pruneTombstones(pairingId);
+      });
     },
   };
 }

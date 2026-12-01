@@ -6594,7 +6594,6 @@ export function createAgentAccess(
           sentence[1],
           Number(sentence[2]),
         );
-        if (resolved.status === "changed") return null;
         return resolved.status === "found" && resolved.citation
           ? mint(pairing, resolved.citation)
           : null;
@@ -10471,9 +10470,9 @@ export function createAgentAccess(
             if (cached) return cached;
             const kept = deps.citations.find(pairing.id, token);
             let outcome: ReportCiteOutcome;
-            if (!kept || !usable(inScope, kept.documentId)) {
+            if (!kept) {
               outcome = { kind: "unknown" };
-            } else if (deps.notCited(kept.passageId)) {
+            } else if (!usable(inScope, kept.documentId) || deps.notCited(kept.passageId)) {
               outcome = { kind: "not-found" };
             } else {
               const found = foundNow(kept, recheckKept(kept));
@@ -10511,10 +10510,17 @@ export function createAgentAccess(
             );
             const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
             const change = givenChange(each.change);
+            const workingOutcomes =
+              isRecord(each.working) && Array.isArray(each.working.inputs)
+                ? each.working.inputs.flatMap((entry) =>
+                    isRecord(entry) && typeof entry.cite === "string" && entry.cite.trim() !== ""
+                      ? [resolveReportCite(entry.cite)]
+                      : [],
+                  )
+                : [];
             const working = isRecord(each.working)
               ? workedFrom(each.working, citationOfToken, cited)
               : undefined;
-            if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
             const run = working
               ? working.ok
                 ? working.worked
@@ -10523,34 +10529,72 @@ export function createAgentAccess(
                 ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
                 : undefined;
             if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
+            const outcomes = [...namedOutcomes, ...otherwiseOutcomes];
+            const unresolvedFrom = (list: readonly ReportCiteOutcome[]) => {
+              const changedDocs = [
+                ...new Set(
+                  list.flatMap((item) =>
+                    item.kind === "changed" && item.document ? [item.document] : [],
+                  ),
+                ),
+              ];
+              if (list.some((item) => item.kind === "changed")) {
+                return { problem: "changed-cite" as const, changedDocs };
+              }
+              if (list.some((item) => item.kind === "unknown")) {
+                return { problem: "unknown-cite" as const, changedDocs };
+              }
+              return null;
+            };
+            const runCiteProblem =
+              (verdict === "supported" || verdict === "contradicted") &&
+              run &&
+              !run.ok &&
+              run.reason === "number-not-worked-out"
+                ? unresolvedFrom(outcomes)
+                : null;
+            const workingCiteProblem =
+              (verdict === "supported" || verdict === "contradicted") && working && !working.ok
+                ? unresolvedFrom(workingOutcomes)
+                : null;
+            if (working && !working.ok && !workingCiteProblem) {
+              workings.push(`${each.n}: ${working.problem}`);
+            }
             // The run's report named it too; told here beside the sentence, the agent can cite its quote.
-            if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
+            if (
+              run &&
+              !run.ok &&
+              run.reason === "number-not-worked-out" &&
+              run.detail &&
+              !runCiteProblem
+            ) {
               workings.push(
                 `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
               );
             }
             let evidenceProblem: JudgedSentence["evidenceProblem"];
-            if (
+            if (runCiteProblem ?? workingCiteProblem) {
+              const foundProblem = runCiteProblem ?? workingCiteProblem;
+              if (foundProblem) {
+                evidenceProblem = foundProblem.problem;
+                if (foundProblem.changedDocs.length > 0) {
+                  changedDocsByN.set(each.n, foundProblem.changedDocs);
+                }
+              }
+            } else if (
               (verdict === "supported" || verdict === "contradicted") &&
               cited.length === 0 &&
               run === undefined
             ) {
-              const outcomes = [...namedOutcomes, ...otherwiseOutcomes];
               if (outcomes.length === 0) {
                 evidenceProblem = "no-cite";
               } else if (!outcomes.some((item) => item.kind === "not-found")) {
-                const changedDocs = [
-                  ...new Set(
-                    outcomes.flatMap((item) =>
-                      item.kind === "changed" && item.document ? [item.document] : [],
-                    ),
-                  ),
-                ];
-                if (outcomes.some((item) => item.kind === "changed")) {
-                  evidenceProblem = "changed-cite";
-                  if (changedDocs.length > 0) changedDocsByN.set(each.n, changedDocs);
-                } else {
-                  evidenceProblem = "unknown-cite";
+                const foundProblem = unresolvedFrom(outcomes);
+                if (foundProblem) {
+                  evidenceProblem = foundProblem.problem;
+                  if (foundProblem.changedDocs.length > 0) {
+                    changedDocsByN.set(each.n, foundProblem.changedDocs);
+                  }
                 }
               }
             }
@@ -10844,9 +10888,7 @@ export function createAgentAccess(
                     const documents =
                       docs.length > 0
                         ? namesSaid(docs)
-                        : deps.language() === "zh-CN"
-                          ? "该文档"
-                          : "that Document";
+                        : t("agents.check.changedCites.fallbackDocument");
                     return t(
                       changedCites.length === 1
                         ? "agents.check.changedCites.one"

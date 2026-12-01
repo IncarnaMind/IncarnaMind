@@ -3770,9 +3770,9 @@ export const migrations: readonly Migration[] = [
     sql: `
       -- Pairing-scoped sentence Citation handles minted by search and read_passages with
       -- cited: true (#4040). Kept across restarts while the Passage's content_hash and text_hash
-      -- still match, bounded to the newest 4,000 live rows per pairing; soft-deleted when pruned
-      -- or when the pairing is disconnected. Unique across all rows (including soft-deleted) so an
-      -- old handle never aliases a new Passage.
+      -- still match, bounded per pairing; soft-deleted when pruned or when the pairing is
+      -- disconnected. Unique across all rows (including soft-deleted) so an old handle never
+      -- aliases a new Passage.
       CREATE TABLE agent_passage_handles (
         id TEXT PRIMARY KEY NOT NULL,
         pairing_id TEXT NOT NULL,

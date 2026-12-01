@@ -9070,6 +9070,7 @@ export const en = {
     "Sentence {sentences} wasn’t marked because that passage in {documents} changed since it was read. Read {documents} again with cited: true, then report again.",
   "agents.check.changedCites":
     "Sentences {sentences} weren’t marked because those passages in {documents} changed since they were read. Read {documents} again with cited: true, then report again.",
+  "agents.check.changedCites.fallbackDocument": "that Document",
   "agents.check.handleChanged":
     "That passage in “{document}” changed since it was read; read “{document}” again with cited: true.",
   "agents.check.nextDrawFailed":

@@ -639,7 +639,6 @@ export function createAgents(options: AgentsOptions) {
 
   const passageCites = createPassageCiteRegistry({
     storage: { db, now: options.now, newId: randomUUID },
-    autoFlush: false,
   });
 
   /** Keeps a call for the activity list, and lets the list's oldest go. */

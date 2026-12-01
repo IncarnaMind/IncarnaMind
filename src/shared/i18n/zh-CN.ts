@@ -8476,13 +8476,14 @@ export const zhCN = {
   "agents.check.unknownSentence.one": "第 {sentences} 句不在这次核对中。",
   "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
   "agents.check.unknownCites.one":
-    "第 {sentences} 句未标记，因为所给引用标识无效。请带 cited: true 调用 search 或 read_passages 获取新的引用标识后再交回结果。",
+    "第 {sentences} 句未标记，因为所给引用不在记录中。请带 cited: true 调用 search 或 read_passages 获取新的引用标识后再交回结果。",
   "agents.check.unknownCites":
-    "第 {sentences} 句未标记，因为所给引用标识无效。请带 cited: true 调用 search 或 read_passages 获取新的引用标识后再交回结果。",
+    "第 {sentences} 句未标记，因为所给引用不在记录中。请带 cited: true 调用 search 或 read_passages 获取新的引用标识后再交回结果。",
   "agents.check.changedCites.one":
     "第 {sentences} 句未标记，因为读取之后{documents}的该段落有了改动。请带 cited: true 重新读取{documents}后再交回结果。",
   "agents.check.changedCites":
     "第 {sentences} 句未标记，因为读取之后{documents}的相关段落有了改动。请带 cited: true 重新读取{documents}后再交回结果。",
+  "agents.check.changedCites.fallbackDocument": "该文档",
   "agents.check.handleChanged":
     "读取之后“{document}”的该段落有了改动；请带 cited: true 重新读取“{document}”。",
   "agents.check.nextDrawFailed":
