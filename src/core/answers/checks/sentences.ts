@@ -910,12 +910,21 @@ function perBlockAndRecord<T>(
   };
 }
 
+let blockMarkReads = 0;
+
+/**
+ * How many times a top-level Block's marks have been read in this process: a test bounds what
+ * landing a report reads again by it (#3948).
+ */
+export const blockMarksRead = (): number => blockMarkReads;
+
 /**
  * Every check's mark in one of the Mind's top-level Blocks, in order. A mark an earlier check left
  * on a workbook row's label isn't one: the label is no item of a check (#3506), so nothing that
  * reads the Note's checks reads it, though it stays in the Note.
  */
 const marksOfBlock = perBlockAndRecord((block, workbook): readonly MarkedSentence[] => {
+  blockMarkReads += 1;
   const found = new Map<string, MarkedSentence>();
   for (const { element } of textBlocksOf(block, { charts: true })) {
     const marks = marksOfElement(element);

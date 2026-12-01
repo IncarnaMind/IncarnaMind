@@ -320,8 +320,8 @@ describe("left-out opinions in the Note", () => {
     expect(health.toCheck).toHaveLength(0);
   });
 
-  // protects=the opinions left out are read with the Note's workbook record, and a record written alone, the page unchanged, reads them again: a row label's old opinion is no opinion while the record names the cells (#3506) and is one while it doesn't; fails_when=the opinions kept for the page stay what the earlier record said
-  test("a workbook record written alone reads the page's opinions again", () => {
+  // protects=the opinions left out are read with the Note's workbook record, and a record written alone, the page unchanged, reads them again when its workbook changes and only then: a row label's old opinion is no opinion while the record names the cells (#3506) and is one while it doesn't; fails_when=the opinions kept for the page stay what the earlier record said, or are read again for a record whose workbook is the same
+  test("a workbook record written alone reads the page's opinions again, only when its workbook changes", () => {
     const cell = (type: string, content: JSONContent): JSONContent => ({
       type,
       content: [content],
@@ -356,13 +356,13 @@ describe("left-out opinions in the Note", () => {
       unchecked: 0,
       differs: [],
     };
-    const record = (namesCells: boolean) =>
+    const record = (namesCells: boolean, comments = false) =>
       writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
         documentId: "budget",
         documentName: "Harbour budget.xlsx",
         pages: {},
         claims: null,
-        comments: false,
+        comments,
         workbook: namesCells
           ? { ...workbook, cells: { a2: "Budget!A2", b2: "Budget!B2" } }
           : workbook,
@@ -372,7 +372,10 @@ describe("left-out opinions in the Note", () => {
     record(false);
     expect(opinionsIn(current, doc).map((each) => each.id)).toEqual(["label"]);
     record(true);
-    expect(opinionsIn(current, doc)).toEqual([]);
+    const read = opinionsIn(current, doc);
+    expect(read).toEqual([]);
+    record(true, true);
+    expect(opinionsIn(current, doc)).toBe(read);
   });
 });
 
