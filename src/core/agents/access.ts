@@ -88,9 +88,9 @@ import type { NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
-import { estimateTokens } from "../answers/context";
+import { estimateTokens, tokensOfParts } from "../answers/context";
 import { saidBetween, withCueMarks } from "../answers/cueMarks";
-import { withoutOverlap } from "../answers/documentText";
+import { repeatedLength, withoutOverlap } from "../answers/documentText";
 import {
   type AgentActivity,
   type AgentCitationShown,
@@ -121,7 +121,7 @@ import type { CheckRecord } from "../checkRecord";
 import { plainText } from "../conversations/search";
 import type { CitationSource } from "../documents";
 import { keywordTerms } from "../documents/keywords";
-import { notReadSummary } from "../documents/notRead";
+import { MAX_NAMED_PARTIAL, notReadSummary } from "../documents/notRead";
 import type { WindowedPassage } from "../documents/search";
 import type { SearchToolParameters } from "../documents/searchTool";
 import { isRecord } from "../errors";
@@ -223,8 +223,6 @@ import {
   MAX_PARTED_PASSAGES,
   type PartDocument,
   type PartSegment,
-  partBudget,
-  passageWeight,
   planParts,
 } from "./readParts";
 import {
@@ -361,8 +359,11 @@ export interface AgentReadResult {
   previous: string | null;
   /** The Passage after the last one read, to read on; null at the end. */
   next: string | null;
-  /** In a part before a Document's last: that it isn't the whole, what is left, to read on (#3586). */
-  left?: string;
+  /**
+   * Whether this gives all of the Document, its end, or where the rest is: how many more Passages
+   * `next` leads to, which later parts hold it (#3586, #3970).
+   */
+  state: string;
   /** Present when parts of this Document weren't read for search (#3962). */
   notRead?: string;
 }
@@ -378,8 +379,9 @@ export interface AgentPartResult {
     passages: AgentReadResult["passages"];
     /** Where to read on when the part didn't hold all it should of the Document. */
     next?: string;
+    /** As a read of one Document says it: all of it, its end, or where the rest is (#3970). */
+    state: string;
   }[];
-  left?: string;
   notRead?: string;
   /** The Documents asked for that aren't read, still being read, failed or with no text. */
   unread?: string;
@@ -1087,6 +1089,10 @@ export const MAX_LISTED_DOCUMENTS = 50;
 const MAX_PART_PLANS = 16;
 /** The places a follow from a part's planned segment reads on from that one connection keeps. */
 const MAX_SEGMENT_PLACES = 1_000;
+/** Passages whose size and repeated start one connection keeps: more than a listing weighs. */
+const MAX_SERVED_SIZES = 20_000;
+/** How many parts' worth of a grown end a part reads at most, whatever of it shows (#3970). */
+const MAX_TAIL_PARTS = 4;
 /**
  * The most Passage text `list_minds` weighs into parts, all Folders together (#3970): over a
  * hundred parts even in English, more than one turn asks for, so a large Library lists quickly.
@@ -1981,6 +1987,49 @@ interface PartPlan {
   /** Counted by `list_minds` after parts of an earlier count, other than this one, were read. */
   recounted: boolean;
 }
+
+/** Parts of a plan, `from` to `to`. */
+interface PartRange {
+  from: number;
+  to: number;
+}
+
+/**
+ * What a read says of a Document it gives (#3970): all of it; its end, after what came before or
+ * what `parts` gave; the rest in later `parts`; or `count` more Passages by `next`, then the rest
+ * in later `parts` or none.
+ */
+type DocumentState =
+  | { kind: "whole" }
+  | { kind: "end" }
+  | { kind: "endAfter"; parts: PartRange }
+  | { kind: "later"; parts: PartRange }
+  | { kind: "nextLater"; count: number; parts: PartRange }
+  | { kind: "next"; count: number; total: number };
+
+/** A number as long as a state's numbers get: a plan holds fewer Passages than this. */
+const WIDEST = 99_999;
+
+const ANY_STATE: readonly DocumentState[] = [
+  { kind: "whole" },
+  { kind: "end" },
+  { kind: "endAfter", parts: { from: 1, to: 2 } },
+  { kind: "later", parts: { from: 1, to: 2 } },
+  { kind: "nextLater", count: 0, parts: { from: 1, to: 2 } },
+  { kind: "next", count: 0, total: 0 },
+];
+
+const plus = (a: JsonSize, b: JsonSize): JsonSize => ({
+  wide: a.wide + b.wide,
+  other: a.other + b.other,
+  bytes: a.bytes + b.bytes,
+});
+
+const larger = (a: JsonSize, b: JsonSize): JsonSize => ({
+  wide: Math.max(a.wide, b.wide),
+  other: Math.max(a.other, b.other),
+  bytes: Math.max(a.bytes, b.bytes),
+});
 
 /** A Passage a part gives, and the window of its text it gives. */
 interface PartEntry {
@@ -3061,29 +3110,183 @@ export function createAgentAccess(
   };
 
   /**
+   * How many Passages `documentId` holds from position `from` on, found a Passage at a time by
+   * halving, so a Document grown by thousands is counted without reading them (#3970).
+   */
+  const passagesFrom = (documentId: string, from: number): number => {
+    const holds = (position: number) =>
+      deps.passagesBetween(documentId, position, position).length > 0;
+    if (!holds(from)) return 0;
+    let low = from;
+    let high = from + 1;
+    while (holds(high)) {
+      low = high;
+      high = from + (high - from) * 2;
+    }
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      if (holds(middle)) low = middle;
+      else high = middle;
+    }
+    return low - from + 1;
+  };
+
+  const servedSizes = new Map<string, JsonSize>();
+  const repeatedLengths = new Map<string, number>();
+
+  /**
+   * What a Passage repeats of the one before, kept by their ids: each listing weighs every
+   * Passage again, and the Passage builder's pieces are slow to find it with (#3970).
+   */
+  const repeatedOf = (previous: WindowedPassage | undefined, passage: WindowedPassage) => {
+    if (!previous || previous.documentId !== passage.documentId) return 0;
+    const key = `${previous.passageId}${PIECE}${passage.passageId}`;
+    const kept = repeatedLengths.get(key);
+    if (kept !== undefined) return kept;
+    const length = repeatedLength(previous, passage);
+    if (repeatedLengths.size >= MAX_SERVED_SIZES) repeatedLengths.clear();
+    repeatedLengths.set(key, length);
+    return length;
+  };
+
+  /**
+   * A Passage's size in a part, as `readEntry` writes it: the larger of its size with and without
+   * `cited`, since parts are counted before it is known how they will be read (#3970).
+   */
+  const servedSize = (
+    pairing: AdmittedPairing,
+    passage: WindowedPassage,
+    window: { start: number; end: number },
+  ): JsonSize => {
+    // A Passage's words never change under its id, so each listing weighs only what is new.
+    const key = `${passage.passageId}${PIECE}${window.start}${PIECE}${window.end}${PIECE}${deps.notCited(passage.passageId)}`;
+    const kept = servedSizes.get(key);
+    if (kept) return kept;
+    const size = larger(
+      jsonSize(readEntry(pairing, passage, window, true, true)),
+      jsonSize(readEntry(pairing, passage, window, false, true)),
+    );
+    if (servedSizes.size >= MAX_SERVED_SIZES) servedSizes.clear();
+    servedSizes.set(key, size);
+    return size;
+  };
+
+  const partsSaid = ({ from, to }: PartRange) =>
+    from === to ? t("agents.read.parts.one", { from }) : t("agents.read.parts.other", { from, to });
+
+  /** What a read says of a Document: all of it, its end, or where the rest is (#3970). */
+  const stateSaid = (state: DocumentState): string => {
+    switch (state.kind) {
+      case "whole":
+        return t("agents.read.state.whole");
+      case "end":
+        return t("agents.read.state.end");
+      case "endAfter":
+        return t("agents.read.state.endAfter", { parts: partsSaid(state.parts) });
+      case "later":
+        return t("agents.read.state.later", { parts: partsSaid(state.parts) });
+      case "nextLater":
+        return t("agents.read.state.nextLater", {
+          count: state.count,
+          parts: partsSaid(state.parts),
+        });
+      case "next":
+        return t(state.count === 1 ? "agents.read.left.one" : "agents.read.left.other", {
+          count: state.count,
+          total: state.total,
+        });
+    }
+  };
+
+  /**
+   * A line no shorter than any of `states` says with any numbers, to weigh one before it is
+   * known: the longest in every measure, else all of them; one Passage left as well as many, as a
+   * language may say one at more length.
+   */
+  const widestSaid = (...states: DocumentState[]): string => {
+    const parts = { from: WIDEST, to: WIDEST + 1 };
+    const said = states.flatMap((state) => {
+      switch (state.kind) {
+        case "endAfter":
+        case "later":
+          return [stateSaid({ kind: state.kind, parts })];
+        case "nextLater":
+          return [stateSaid({ kind: state.kind, count: WIDEST, parts })];
+        case "next":
+          return [
+            stateSaid({ kind: "next", count: 1, total: WIDEST }),
+            stateSaid({ kind: "next", count: WIDEST, total: WIDEST }),
+          ];
+        default:
+          return [stateSaid(state)];
+      }
+    });
+    const sizes = said.map((each) => jsonSize({ each }));
+    const most = sizes.reduce(larger);
+    const longest = said.find((_, at) => {
+      const size = sizes[at];
+      return size?.wide === most.wide && size.other === most.other && size.bytes === most.bytes;
+    });
+    return longest ?? said.join(" ");
+  };
+
+  /**
+   * The most a part's line on its partly read Documents adds to it, any of `partial` named in it:
+   * each measure the most of the longest it names, as a name's bytes and tokens can differ.
+   */
+  const notReadRoom = (partial: readonly { name: string; notRead: string }[]): JsonSize => {
+    if (partial.length === 0) return { wide: 0, other: 0, bytes: 0 };
+    const sizes = partial.map((each) => jsonSize({ notRead: notReadSummary([each]) ?? "" }));
+    const most = (measure: (size: JsonSize) => number) =>
+      sizes
+        .map(measure)
+        .sort((a, b) => b - a)
+        .slice(0, MAX_NAMED_PARTIAL)
+        .reduce((sum, each) => sum + each, 0);
+    const more = jsonSize({ more: `; and ${partial.length} more` });
+    return {
+      wide: most((size) => size.wide) + more.wide,
+      other: most((size) => size.other) + more.other,
+      bytes: most((size) => size.bytes) + more.bytes,
+    };
+  };
+
+  /** The most any of `states` adds to a result, weighed at its widest. */
+  const stateRoom = (states: readonly DocumentState[]): JsonSize =>
+    jsonSize({ state: widestSaid(...states) });
+
+  /**
    * Where a follow from a part's planned segment reads on, by its `next`: the Document, the place
    * and its words, so a follow reads on in a version of it that only grew since (#3970).
    */
-  const segmentPlaces = new Map<string, { documentId: string; position: number; words: string }>();
+  const segmentPlaces = new Map<
+    string,
+    { documentId: string; position: number; words: string; until: string | null }
+  >();
 
   /**
    * The `next` of a planned segment that isn't its Document's last, at character `at` of
    * `passage`: a follow from it reads to the segment's last Passage, `until`, and no further, as
-   * the later parts give the rest (#3970). Kept, unless only measured, to read on from.
+   * the later `parts` give the rest, which it names (#3970). Kept, unless only measured, to read
+   * on from.
    */
   const segmentNext = (
     passage: WindowedPassage,
     at: number,
     until: number,
+    parts: PartRange | undefined,
     measuring: boolean,
   ): string => {
-    const next = `${passage.passageId}${PIECE}${at}${PIECE}${until}`;
+    const later = parts ? `${PIECE}${parts.from}${PIECE}${parts.to}` : "";
+    const next = `${passage.passageId}${PIECE}${at}${PIECE}${until}${later}`;
     if (measuring) return next;
     segmentPlaces.delete(next);
+    const last = deps.passagesBetween(passage.documentId, until, until)[0];
     segmentPlaces.set(next, {
       documentId: passage.documentId,
       position: passage.position,
       words: wordsPrint(passage.text),
+      until: last ? wordsPrint(last.text) : null,
     });
     for (const old of segmentPlaces.keys()) {
       if (segmentPlaces.size <= MAX_SEGMENT_PLACES) break;
@@ -3096,8 +3299,9 @@ export function createAgentAccess(
    * A part of a Document, from the Passage at `position` on (from its character `from` when a part
    * before ended inside it): its Passages in reading order, each without what it repeats of the one
    * before (Passages overlap), as many as fit in the bound as the result is sent, and always some;
-   * up to the Passage at `until` when given, a planned segment's last. A Passage longer than a
-   * part, as in a Document with no paragraph breaks, is read a piece at a time (#3941).
+   * up to the Passage at `until` when given, a planned segment's last, whose later `parts` give
+   * the rest. A Passage longer than a part, as in a Document with no paragraph breaks, is read a
+   * piece at a time (#3941).
    */
   const partOf = (
     pairing: AdmittedPairing,
@@ -3106,6 +3310,7 @@ export function createAgentAccess(
     cited: boolean,
     from = 0,
     until?: number,
+    parts?: PartRange,
   ): AgentReadResult => {
     const passages: AgentReadResult["passages"] = [];
     let behind = position > 0 ? deps.passagesBetween(documentId, position - 1, position - 1) : [];
@@ -3116,12 +3321,12 @@ export function createAgentAccess(
     let size = { tokens: 0, bytes: 0 };
     const onward = (passage: WindowedPassage, at: number, measuring = false) =>
       until !== undefined
-        ? segmentNext(passage, at, until, measuring)
+        ? segmentNext(passage, at, until, parts, measuring)
         : at > 0
           ? `${passage.passageId}${PIECE}${at}`
           : passage.passageId;
-    const leftLine = (count: number, total: number) =>
-      t(count === 1 ? "agents.read.left.one" : "agents.read.left.other", { count, total });
+    const widest = widestSaid(...ANY_STATE);
+    const room = jsonSize({ state: widest });
     const entryOf = (passage: WindowedPassage, window: { start: number; end: number }) =>
       readEntry(pairing, passage, window, cited);
     const fits = (cost: { tokens: number; bytes: number }) =>
@@ -3137,18 +3342,24 @@ export function createAgentAccess(
       if (!first) break;
       if (document === null) {
         document = first.documentName;
-        size = resultSize({
+        const opening = resultSize({
           documentId,
           document,
           passages,
           previous,
           next: onward(first, first.text.length, true),
-          left: leftLine(99_999, 99_999),
           ...(notRead !== null && { notRead }),
         });
+        size = {
+          tokens: opening.tokens + tokensOfParts(room.wide, room.other),
+          bytes: opening.bytes + room.bytes,
+        };
       }
       const shown = new Map(
-        withoutOverlap([...behind, ...batch]).map((each) => [each.passageId, each.text]),
+        withoutOverlap([...behind, ...batch], repeatedOf).map((each) => [
+          each.passageId,
+          each.text,
+        ]),
       );
       for (const passage of batch) {
         const rawText = shown.get(passage.passageId);
@@ -3189,7 +3400,7 @@ export function createAgentAccess(
               passages: [entryOf(passage, { start: window.start, end })],
               previous,
               next: onward(passage, end, true),
-              left: leftLine(99_999, 99_999),
+              state: widest,
               ...(notRead !== null && { notRead }),
             };
           });
@@ -3207,28 +3418,33 @@ export function createAgentAccess(
       behind = batch.slice(-1);
     }
     if (document === null) throw new NotReachedError(t("agents.problem.not-found"));
-    if (next === null) {
-      return {
-        documentId,
-        document,
-        passages,
-        previous,
-        next,
-        ...(notRead !== null && { notRead }),
-      };
-    }
     // An agent that writes from a part it skimmed or stopped at is told, as it reads, what it hasn't.
-    const rest = deps.passagesBetween(documentId, nextAt, Number.MAX_SAFE_INTEGER).length;
+    const later =
+      until !== undefined &&
+      parts !== undefined &&
+      deps.passagesBetween(documentId, until + 1, until + 1).length > 0
+        ? parts
+        : undefined;
+    let state: DocumentState;
+    if (next === null) {
+      state = later
+        ? { kind: "later", parts: later }
+        : position === 0 && from === 0
+          ? { kind: "whole" }
+          : { kind: "end" };
+    } else if (until !== undefined && later) {
+      state = { kind: "nextLater", count: until - nextAt + 1, parts: later };
+    } else {
+      const rest = passagesFrom(documentId, nextAt);
+      state = { kind: "next", count: rest, total: nextAt + rest };
+    }
     return {
       documentId,
       document,
       passages,
       previous,
       next,
-      left: leftLine(
-        Math.min(rest, (until ?? Number.MAX_SAFE_INTEGER) - nextAt + 1),
-        nextAt + rest,
-      ),
+      state: stateSaid(state),
       ...(notRead !== null && { notRead }),
     };
   };
@@ -3272,16 +3488,33 @@ export function createAgentAccess(
     cited: boolean,
   ): AgentReadResult => {
     const next = text(given, "from", 200);
-    const [from = "", piece, end] = next.split(PIECE);
+    const [from = "", piece, end, first, last] = next.split(PIECE);
     const at = piece === undefined ? 0 : Number.parseInt(piece, 10);
-    const until = end === undefined ? undefined : Number.parseInt(end, 10);
-    const segmentEnd = until !== undefined && Number.isSafeInteger(until) ? until : undefined;
+    const numberIn = (said: string | undefined) => {
+      const value = said === undefined ? Number.NaN : Number.parseInt(said, 10);
+      return Number.isSafeInteger(value) ? value : undefined;
+    };
+    const segmentEnd = numberIn(end);
+    const laterFrom = numberIn(first);
+    const laterTo = numberIn(last);
+    const later =
+      laterFrom !== undefined && laterTo !== undefined
+        ? { from: laterFrom, to: laterTo }
+        : undefined;
     const live = deps.passage(from);
     // Every version stores each Passage again under a new id: a planned segment's follow reads on
-    // in a version that only grew, where the words at its place still stand (#3970).
+    // in a version that only grew, where the words at its place and at its segment's end still
+    // stand, so a Passage added or taken out between them can't shift what it gives (#3970).
     const kept = live || segmentEnd === undefined ? undefined : segmentPlaces.get(next);
-    const grown = kept && deps.passagesBetween(kept.documentId, kept.position, kept.position)[0];
-    const passage = live ?? (grown && wordsPrint(grown.text) === kept?.words ? grown : null);
+    const wordsAt = (position: number) => {
+      const found = kept && deps.passagesBetween(kept.documentId, position, position)[0];
+      return found ? { found, words: wordsPrint(found.text) } : null;
+    };
+    const start = kept && wordsAt(kept.position);
+    const stands =
+      start?.words === kept?.words &&
+      (segmentEnd === undefined || (wordsAt(segmentEnd)?.words ?? null) === kept?.until);
+    const passage = live ?? (start && stands ? start.found : null);
     if (passage && reach.has(passage.documentId))
       return partOf(
         pairing,
@@ -3290,6 +3523,7 @@ export function createAgentAccess(
         cited,
         Number.isFinite(at) && at > 0 && at < passage.text.length ? at : 0,
         segmentEnd,
+        later,
       );
     const earlier = live ? null : deps.citationSource(from);
     if (earlier && !earlier.documentDeleted && reach.has(earlier.documentId)) {
@@ -3311,14 +3545,44 @@ export function createAgentAccess(
   /** The plan parts not counted by `list_minds` are served from, by the Folder or Documents asked. */
   const partReads = new Map<string, PartPlan>();
 
+  /** Each Passage in reading order with the window of its text without what the one before said. */
+  const windowsOf = (passages: readonly WindowedPassage[]): PartEntry[] => {
+    const shown = new Map(
+      withoutOverlap(passages, repeatedOf).map((each) => [each.passageId, each.text]),
+    );
+    return passages.flatMap((passage) => {
+      const kept = shown.get(passage.passageId);
+      if (kept === undefined) return [];
+      return [
+        { passage, window: { start: passage.text.length - kept.length, end: passage.text.length } },
+      ];
+    });
+  };
+
   /**
    * The parts `documentIds` are read in, in this order, and the Passage text weighed; no plan past
-   * `room` or `MAX_PARTED_CHARS` of it, or past `MAX_PARTED_PASSAGES`.
+   * `room` or `MAX_PARTED_CHARS` of it, or past `MAX_PARTED_PASSAGES`. Every Passage is weighed as
+   * a part writes it, beside the lines every part of the plan carries, `unread` among them, so a
+   * part holds what was counted for it while the Documents stay as they were (#3970).
    */
   const partsOf = (
+    pairing: AdmittedPairing,
     documentIds: readonly string[],
+    unread: string | null,
     room = MAX_PARTED_CHARS,
   ): { plan: PartPlan | null; chars: number } => {
+    const settled = stateRoom([
+      { kind: "whole" },
+      { kind: "endAfter", parts: { from: 1, to: 2 } },
+      { kind: "later", parts: { from: 1, to: 2 } },
+    ]);
+    // Grown since the count, a Document's end says so, with a next to read on from.
+    const grown = stateRoom([{ kind: "next", count: 0, total: 0 }]);
+    const more = {
+      wide: Math.max(0, grown.wide - settled.wide),
+      other: Math.max(0, grown.other - settled.other),
+      bytes: Math.max(0, grown.bytes - settled.bytes),
+    };
     const weighed: PartDocument[] = [];
     const counted = new Map<string, CountedDocument>();
     const ends = new Map<string, { position: number; chars: number }>();
@@ -3339,20 +3603,29 @@ export function createAgentAccess(
       if (chars > Math.min(room, MAX_PARTED_CHARS) || count > MAX_PARTED_PASSAGES) {
         return { plan: null, chars };
       }
-      const timed = first.documentKind === "transcript";
-      const opening = resultSize({ documentId, document: first.documentName, passages: [] });
+      const opening = jsonSize({ documentId, document: first.documentName, passages: [] });
+      const longest = (measure: (passage: WindowedPassage) => number) =>
+        Math.max(...passages.map(measure));
+      const next = `${"0".repeat(longest((each) => each.passageId.length))}${PIECE}${longest((each) => each.text.length)}`;
       weighed.push({
         documentId,
-        tokens: opening.tokens,
-        bytes: opening.bytes,
-        passages: withoutOverlap(passages).map((passage) => ({
+        size: plus(opening, settled),
+        ending: plus(more, jsonSize({ next })),
+        passages: windowsOf(passages).map(({ passage, window }) => ({
           passageId: passage.passageId,
           position: passage.position,
-          ...passageWeight(passage.text, timed),
+          size: servedSize(pairing, passage, window),
         })),
       });
     }
-    const plan = planParts(weighed, partBudget(bound));
+    const frame = jsonSize({
+      part: WIDEST,
+      parts: WIDEST,
+      documents: [],
+      recounted: t("agents.read.recounted"),
+      ...(unread !== null && { unread }),
+    });
+    const plan = planParts(weighed, plus(frame, notReadRoom(partialFor(documentIds))), bound);
     const segments = new Map<string, number>();
     for (const segment of plan.flat()) {
       segments.set(segment.documentId, (segments.get(segment.documentId) ?? 0) + 1);
@@ -3385,33 +3658,37 @@ export function createAgentAccess(
 
   /**
    * The Passages a Document holds past `last` now, read in batches while what they show, without
-   * what each repeats of the one before, could still fit one part; and the first Passage past those
+   * what each repeats of the one before, could still fit one part, and while what they hold could
+   * fit a few, as Passages that repeat each other show nothing; and the first Passage past those
    * read, if the Document holds more, so the part always says where to read on (#3970).
    */
   const tailOf = (
     documentId: string,
     last: WindowedPassage | undefined,
     after: number,
-  ): { tail: WindowedPassage[]; beyond?: string } => {
+  ): { tail: WindowedPassage[]; beyond?: WindowedPassage } => {
     const tail: WindowedPassage[] = [];
     let previous = last;
     let shown = 0;
+    let held = 0;
     let from = after + 1;
-    while (shown <= bound.bytes) {
+    const room = () => shown <= bound.bytes && held <= MAX_TAIL_PARTS * bound.bytes;
+    while (room()) {
       const batch = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1);
       if (batch.length === 0) return { tail };
-      const trimmed = withoutOverlap(previous ? [previous, ...batch] : batch);
+      const trimmed = withoutOverlap(previous ? [previous, ...batch] : batch, repeatedOf);
       const lengths = new Map(trimmed.map((each) => [each.passageId, each.text.length]));
       for (const passage of batch) {
-        if (shown > bound.bytes) break;
+        if (!room()) break;
         tail.push(passage);
         shown += lengths.get(passage.passageId) ?? 0;
+        held += passage.text.length;
       }
       previous = tail.at(-1);
       from = (previous?.position ?? from) + 1;
     }
     const beyond = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1)[0];
-    return { tail, ...(beyond && { beyond: beyond.passageId }) };
+    return { tail, ...(beyond && { beyond }) };
   };
 
   /**
@@ -3515,7 +3792,7 @@ export function createAgentAccess(
       if (readIds.length === 0) {
         throw new AgentRefusedError("not-read", unreadSaid ?? t("agents.problem.not-read"));
       }
-      const made = partsOf(readIds).plan;
+      const made = partsOf(pairing, readIds, unreadSaid).plan;
       if (made === null) throw new AgentRefusedError("invalid", t("agents.read.partsTooMuch"));
       served = made;
       partReads.delete(asked);
@@ -3537,17 +3814,26 @@ export function createAgentAccess(
     // A Document's last segment reads to its end as it is now, so one written to or spoken into
     // since the plan comes whole, as far as the part has room; one no longer asked for is left
     // out, one not read now is unread.
-    const lastOf = new Map(plan.flat().map((each) => [each.documentId, each.to]));
+    // Each Document's parts in the plan, first to last: its segments are in parts in a row.
+    const spans = new Map<string, PartRange>();
+    plan.forEach((inPart, at) => {
+      for (const { documentId } of inPart) {
+        spans.set(documentId, { from: spans.get(documentId)?.from ?? at + 1, to: at + 1 });
+      }
+    });
     const asking = new Set(readIds);
     const reread: string[] = [];
     const read = segments.flatMap((segment) => {
       if (!asking.has(segment.documentId)) return [];
-      const last = lastOf.get(segment.documentId) === segment.to;
+      const span = spans.get(segment.documentId) ?? { from: part, to: part };
+      const last = span.to === part;
       const counted = deps.passagesBetween(
         segment.documentId,
         Math.max(0, segment.from - 1),
-        segment.to,
+        last ? segment.to : segment.to + 1,
       );
+      // Later parts give the rest only while the Document holds more past this segment.
+      const past = !last && counted.at(-1)?.position === segment.to + 1 ? counted.pop() : undefined;
       const { tail, beyond } = last
         ? tailOf(segment.documentId, counted.at(-1), counted.at(-1)?.position ?? segment.to)
         : { tail: [] };
@@ -3558,16 +3844,13 @@ export function createAgentAccess(
       }
       const first = passages.find((each) => each.position >= segment.from);
       if (!first) return [];
-      const shown = new Map(withoutOverlap(passages).map((each) => [each.passageId, each.text]));
       // Text past a Document's counted end, its last Passage's included, was written since the
       // count: it takes only the room the planned segments leave (#3970).
       const end = last ? using.ends.get(segment.documentId) : undefined;
       const planned: PartEntry[] = [];
       const grown: PartEntry[] = [];
-      for (const passage of passages) {
-        const kept = passage.position >= segment.from ? shown.get(passage.passageId) : undefined;
-        if (kept === undefined) continue;
-        const window = { start: passage.text.length - kept.length, end: passage.text.length };
+      for (const { passage, window } of windowsOf(passages)) {
+        if (passage.position < segment.from) continue;
         if (passage.position > segment.to) {
           grown.push({ passage, window });
         } else if (
@@ -3587,6 +3870,8 @@ export function createAgentAccess(
           document: first.documentName,
           beyond,
           until: last ? undefined : segment.to,
+          later: past ? { from: part + 1, to: span.to } : undefined,
+          earlier: span.from < part ? { from: span.from, to: part - 1 } : undefined,
           planned,
           grown,
         },
@@ -3617,7 +3902,6 @@ export function createAgentAccess(
       const grownTaken = read.map((each, at) =>
         (plannedTaken[at] ?? 0) < each.planned.length ? 0 : takes(each.grown),
       );
-      let cut = 0;
       const documents = read.map((each, at) => {
         const plannedKept = plannedTaken[at] ?? 0;
         const grownKept = grownTaken[at] ?? 0;
@@ -3627,16 +3911,41 @@ export function createAgentAccess(
         ]);
         const stopped = each.planned[plannedKept];
         const grew = each.grown[grownKept];
-        const next = stopped
-          ? each.until === undefined
-            ? stopped.passage.passageId
-            : segmentNext(stopped.passage, 0, each.until, measuring)
-          : grew
-            ? grew.rest
-              ? `${grew.passage.passageId}${PIECE}${grew.window.start}`
-              : grew.passage.passageId
-            : each.beyond;
-        if (next !== undefined) cut += 1;
+        const toEnd = (position: number): DocumentState => {
+          if (measuring) return { kind: "next", count: 0, total: 0 };
+          const rest = passagesFrom(each.documentId, position);
+          return { kind: "next", count: rest, total: position + rest };
+        };
+        let next: string | undefined;
+        let state: DocumentState;
+        if (stopped) {
+          next =
+            each.until === undefined
+              ? stopped.passage.passageId
+              : segmentNext(stopped.passage, 0, each.until, each.later, measuring);
+          state =
+            each.until !== undefined && each.later
+              ? {
+                  kind: "nextLater",
+                  count: each.until - stopped.passage.position + 1,
+                  parts: each.later,
+                }
+              : toEnd(stopped.passage.position);
+        } else if (grew) {
+          next = grew.rest
+            ? `${grew.passage.passageId}${PIECE}${grew.window.start}`
+            : grew.passage.passageId;
+          state = toEnd(grew.passage.position);
+        } else if (each.beyond) {
+          next = each.beyond.passageId;
+          state = toEnd(each.beyond.position);
+        } else {
+          state = each.later
+            ? { kind: "later", parts: each.later }
+            : each.earlier
+              ? { kind: "endAfter", parts: each.earlier }
+              : { kind: "whole" };
+        }
         return {
           documentId: each.documentId,
           document: each.document,
@@ -3644,17 +3953,13 @@ export function createAgentAccess(
             readEntry(pairing, passage, window, cited, measuring),
           ),
           ...(next !== undefined && { next }),
+          state: measuring ? widestSaid(state) : stateSaid(state),
         };
       });
       return {
         part,
         parts,
         documents,
-        ...(cut > 0 && {
-          left: t(cut === 1 ? "agents.read.partLeft.one" : "agents.read.partLeft.other", {
-            count: cut,
-          }),
-        }),
         ...(notRead !== null && { notRead }),
         ...unreadField,
       };
@@ -3719,7 +4024,10 @@ export function createAgentAccess(
       const passages = deps.passagesBetween(document.id, 0, Number.MAX_SAFE_INTEGER);
       // Each sentence by its place: what a Passage repeats of the one before is read once (#3970).
       const unrepeated = new Map(
-        withoutOverlap(passages).map((passage) => [passage.passageId, passage.text.length]),
+        withoutOverlap(passages, repeatedOf).map((passage) => [
+          passage.passageId,
+          passage.text.length,
+        ]),
       );
       for (const [order, passage] of passages.entries()) {
         chars += passage.text.length;
@@ -6385,6 +6693,13 @@ export function createAgentAccess(
           const previous = read.find((each) => each.position === from - 1)?.passageId ?? null;
           const next = read.find((each) => each.position === to + 1)?.passageId ?? null;
           const notRead = partialFor([documentId])[0]?.notRead ?? null;
+          const rest = next === null ? 0 : passagesFrom(documentId, to + 1);
+          const state: DocumentState =
+            next !== null
+              ? { kind: "next", count: rest, total: to + 1 + rest }
+              : previous === null
+                ? { kind: "whole" }
+                : { kind: "end" };
           const asked: AgentReadResult = {
             documentId,
             document: first.documentName,
@@ -6413,6 +6728,7 @@ export function createAgentAccess(
             }),
             previous,
             next,
+            state: stateSaid(state),
             ...(notRead !== null && { notRead }),
           };
           // Too long beside its neighbours: the Passage asked for, read on from it as a part is (#3941).
@@ -7500,7 +7816,7 @@ export function createAgentAccess(
           const unreadIds = new Set(unread.map((each) => each.id));
           const readIds = documentIds.filter((id) => !unreadIds.has(id));
           if (readIds.length === 0 || room <= 0) return said;
-          const { plan, chars } = partsOf(readIds, room);
+          const { plan, chars } = partsOf(pairing, readIds, line, room);
           room -= chars;
           if (plan === null || plan.plan.length === 0) return said;
           const before = [readBefore.get(folderId), partReads.get(`folder:${folderId}`)].find(

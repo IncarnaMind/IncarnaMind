@@ -1,30 +1,31 @@
 /**
  * Many Documents read in parts (#3970): their Passages, without what each repeats of the one
  * before, packed in reading order into parts that each fit a Tool result, so an agent asks for
- * every part of a Folder at once. The plan rests on each Passage's text alone, never on the
- * `[cite:…]` handles a read adds, so a listing and each part's read agree on it.
+ * every part of a Folder at once. Each Passage is weighed as the read writes it, so what a plan
+ * counts for a part is what the part holds.
  */
-import { estimateTokens } from "../answers/context";
 import { MAX_ENTRIES_PER_PAIRING } from "./passageCites";
-import type { ResultBound } from "./resultBound";
+import { type JsonSize, joinedFits, type ResultBound } from "./resultBound";
 
-/** A Passage as a part weighs it. */
+/** A Passage as a part weighs it: its entry's JSON as a read writes it. */
 export interface PartPassage {
   passageId: string;
   position: number;
-  tokens: number;
-  bytes: number;
+  size: JsonSize;
 }
 
-/** A Document as a part weighs it: what its entry adds beyond its Passages, and its Passages. */
+/**
+ * A Document as a part weighs it: its entry with no Passages and the longest line it may carry,
+ * and what the part holding its end may add besides, should it grow before the part is read.
+ */
 export interface PartDocument {
   documentId: string;
-  tokens: number;
-  bytes: number;
+  size: JsonSize;
+  ending: JsonSize;
   passages: readonly PartPassage[];
 }
 
-/** The Passages of one Document a part holds, `from` to `to` by position, and the ids at either end. */
+/** The Passages of one Document a part holds, `from` to `to` by position. */
 export interface PartSegment {
   documentId: string;
   from: number;
@@ -39,62 +40,47 @@ export const MAX_PARTED_CHARS = 16_000_000;
  */
 export const MAX_PARTED_PASSAGES = MAX_ENTRIES_PER_PAIRING - 1_000;
 
-/** What a Passage's entry adds beyond its text: its id, its Location and the keys. */
-const PASSAGE_EXTRA = 96;
-/** A `[cite:k3x9a2.12] ` handle before a sentence. */
-const CITE_EXTRA = 18;
-const SENTENCE_ENDS = /[.!?]+(?=\s|$)|[。！？]+|\n/gu;
-/** A Transcript's Passage comes with its words twice: as said, and with who said them when. */
-const TIMED = 2.5;
+/** The comma before an item of a JSON list. */
+const COMMA: JsonSize = { wide: 0, other: 1, bytes: 1 };
 
-const encoder = new TextEncoder();
-
-/** What a Passage's text weighs in a part, with a handle before each of its sentences. */
-export function passageWeight(text: string, timed: boolean): { tokens: number; bytes: number } {
-  const json = JSON.stringify(text);
-  const handles = ((text.match(SENTENCE_ENDS)?.length ?? 0) + 1) * CITE_EXTRA;
-  const scale = timed ? TIMED : 1;
-  return {
-    tokens: Math.ceil(estimateTokens(json) * scale + (PASSAGE_EXTRA + handles) / 4),
-    bytes: Math.ceil(encoder.encode(json).length * scale + PASSAGE_EXTRA + handles),
-  };
-}
-
-/** Room for a part's own lines (part, parts, left, notRead) beside its Documents. */
-export function partBudget(bound: ResultBound): ResultBound {
-  return { tokens: bound.tokens - 400, bytes: bound.bytes - 1_600 };
-}
+const plus = (a: JsonSize, b: JsonSize): JsonSize => ({
+  wide: a.wide + b.wide,
+  other: a.other + b.other,
+  bytes: a.bytes + b.bytes,
+});
 
 /**
- * The parts, in reading order: as many Passages as fit `budget` in each, a Document's Passages
- * kept together where they fit and split between parts where they don't. A Passage larger than a
- * part has a part of its own.
+ * The parts, in reading order: as many Passages as fit `bound` in each beside `frame`, a part's
+ * JSON with no Documents and the lines it may carry, a Document's Passages kept together where
+ * they fit and split between parts where they don't. Sizes add up as the result's JSON is
+ * joined, so a part holds what was counted for it, and still does when a Document in it grows
+ * since. A Passage larger than a part has a part of its own.
  */
 export function planParts(
   documents: readonly PartDocument[],
-  budget: ResultBound,
+  frame: JsonSize,
+  bound: ResultBound,
 ): PartSegment[][] {
   const parts: PartSegment[][] = [];
   let current: PartSegment[] = [];
-  let used = { tokens: 0, bytes: 0 };
+  let used = frame;
   for (const document of documents) {
     let segment: PartSegment | null = null;
+    const last = document.passages.at(-1);
     for (const passage of document.passages) {
-      const weight = (opening: boolean) => ({
-        tokens: passage.tokens + (opening ? document.tokens : 0),
-        bytes: passage.bytes + (opening ? document.bytes : 0),
-      });
+      const weight = (opening: boolean) => {
+        const entry = plus(passage.size, COMMA);
+        const ends = passage === last ? plus(entry, document.ending) : entry;
+        return opening ? plus(plus(document.size, COMMA), ends) : ends;
+      };
       let adds = weight(segment === null);
       const begun = current.length > 0 || segment !== null;
-      if (
-        begun &&
-        (used.tokens + adds.tokens > budget.tokens || used.bytes + adds.bytes > budget.bytes)
-      ) {
+      if (begun && !joinedFits([used, adds], bound)) {
         if (segment) current.push(segment);
         parts.push(current);
         current = [];
         segment = null;
-        used = { tokens: 0, bytes: 0 };
+        used = frame;
         adds = weight(true);
       }
       if (segment === null) {
@@ -106,7 +92,7 @@ export function planParts(
       } else {
         segment.to = passage.position;
       }
-      used = { tokens: used.tokens + adds.tokens, bytes: used.bytes + adds.bytes };
+      used = plus(used, adds);
     }
     if (segment) current.push(segment);
   }

@@ -550,6 +550,9 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         if (p.location) expect(p.location.length).toBeLessThanOrEqual(200);
       }
 
+      const notWhole =
+        translate(language, "agents.read.left.other", { count: 2, total: 3 }).split(/[:：]/)[0] ??
+        "";
       for (const [docId, tag] of [
         [mdIds[0] ?? "", "read_passages(50k)"],
         [unbroken.id, "read_passages(unbroken)"],
@@ -558,14 +561,14 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         let from: string | null | undefined;
         let parts = 0;
         do {
-          const part = structured<{ next: string | null; left?: string }>(
+          const part = structured<{ next: string | null; state: string }>(
             await call(
               "read_passages",
               { documentId: docId, cited: true, ...(from && { from }) },
               tag,
             ),
           );
-          if (part.next) expect(part.left).toBeTruthy();
+          expect(part.state.startsWith(notWhole), tag).toBe(part.next !== null);
           from = part.next;
           parts++;
         } while (from && parts < 60);

@@ -43,11 +43,17 @@ interface Read {
 interface Part {
   part: number;
   parts: number;
-  documents: { documentId: string; document: string; passages: Passage[]; next?: string }[];
-  left?: string;
+  documents: {
+    documentId: string;
+    document: string;
+    passages: Passage[];
+    next?: string;
+    state: string;
+  }[];
   unread?: string;
   since?: string;
   sinceIds?: string[];
+  rereadIds?: string[];
   recounted?: string;
 }
 interface Found {
@@ -352,10 +358,10 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     for (const [at, each] of read.entries()) {
       expectKeptWhole(each.text);
       expect(each.out).toMatchObject({ part: at + 1, parts });
-      expect(each.out.left).toBeUndefined();
       expect(each.out.unread).toBeUndefined();
       for (const document of each.out.documents) {
         expect(document.next).toBeUndefined();
+        expect(document.state).not.toContain("next");
         const texts = joined.get(document.documentId) ?? [];
         texts.push(...document.passages.map((passage) => withoutHandles(passage.text)));
         joined.set(document.documentId, texts);
@@ -568,7 +574,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       const read = part.out.documents.find((each) => each.documentId === log.id);
       if (!read) throw new Error("The part doesn't hold the log.");
       expect(read.next).toBeDefined();
-      expect(part.out.left).toBeDefined();
+      expect(read.state).toMatch(/^Not the whole Document: .* passages are still to read/);
       expect(logLines(await readOnToEnd(agent, read, cited))).toEqual(lines(1500));
       await agent.close();
     },
@@ -641,7 +647,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     const read = last.out.documents.find((each) => each.documentId === log.id);
     if (!read) throw new Error("The last part doesn't hold the log.");
     expect(read.next).toBeDefined();
-    expect(last.out.left).toBeDefined();
+    expect(read.state).toMatch(/^Not the whole Document: .* passages are still to read/);
     expect(logLines(await readOnToEnd(agent, read, false))).toEqual(lines(1500));
     await agent.close();
   });
@@ -694,11 +700,69 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     const read = last.out.documents.find((each) => each.documentId === transcriptId);
     if (!read) throw new Error("The last part doesn't hold the Transcript.");
     expect(read.next).toBeDefined();
-    expect(last.out.left).toBeDefined();
+    expect(read.state).toMatch(/^Not the whole Document: .* passages are still to read/);
     const text = await readOnToEnd(agent, read, false);
     expect([...text.matchAll(/Remark (\d{3})\./g)].map((each) => Number(each[1]))).toEqual(
       lines(said),
     );
+    await core.stopMeeting(meeting.id);
+    await agent.close();
+  });
+
+  // protects=a Meeting's Transcript split over parts and said on before every part, each version storing every Passage under a new id, is read part by part without being named to read again, and its parts and the rest read on give every remark once to the last one said (#3970); fails_when=a later part compares Passage ids, or the text before its start that only grew, and names the Transcript as changed, or a part repeats or drops a remark
+  it("reads a live Transcript split over parts while more is said before each", async () => {
+    const remarks = Array.from({ length: 200 }, (_, at) =>
+      Array.from(
+        { length: 6 },
+        (_, k) =>
+          `${k === 0 ? `Remark ${String(at + 1).padStart(3, "0")}.` : `In remark ${at + 1}`} the harbour master read figure ${(at + 1) * 97 + k * 13} at berth ${k + 1}.`,
+      ).join(" "),
+    );
+    const { core, hear } = await startMeetingAgentsCore({ mine: remarks, theirs: remarks });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+    const meeting = await core.createMeeting({ folderId: null });
+    await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+    let said = 0;
+    let transcriptId: string | null = null;
+    const speak = async () => {
+      hear(2000, "microphone");
+      hear(1000, null);
+      const transcript = await until(core, meeting.id, (now) => now.lines > said);
+      said = transcript.lines;
+      transcriptId = transcript.documentId;
+    };
+    while (remarks.slice(0, said).join("").length < 45_000) await speak();
+    if (transcriptId === null) throw new Error("The Transcript has no Document.");
+    const documentIds = [transcriptId];
+    const first = await call<Part>(agent, "read_passages", { documentIds, part: 1 });
+    const parts = first.out.parts;
+    expect(parts).toBeGreaterThan(1);
+    const read = [first];
+    for (let part = 2; part <= parts; part += 1) {
+      await speak();
+      read.push(await call<Part>(agent, "read_passages", { documentIds, part }));
+    }
+    const texts: string[] = [];
+    for (const each of read) {
+      expectKeptWhole(each.text);
+      expect(each.out.rereadIds).toBeUndefined();
+      const [transcript] = each.out.documents;
+      if (!transcript) throw new Error(`Part ${each.out.part} doesn't hold the Transcript.`);
+      texts.push(
+        each === read.at(-1)
+          ? await readOnToEnd(agent, transcript, false)
+          : transcript.passages.map((passage) => withoutHandles(passage.text)).join(""),
+      );
+    }
+    expect(
+      [...texts.join("").matchAll(/Remark (\d{3})\./g)].map((each) => Number(each[1])),
+    ).toEqual(lines(said));
     await core.stopMeeting(meeting.id);
     await agent.close();
   });
@@ -1279,7 +1343,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
         part,
         cited: true,
       });
-      expect(read.out.left).toBeUndefined();
+      for (const document of read.out.documents) expect(document.next).toBeUndefined();
       keep("read_passages by Folder", read.text);
     }
     for (const query of ["港务处统计了延误", "安全事故 проверка"]) {

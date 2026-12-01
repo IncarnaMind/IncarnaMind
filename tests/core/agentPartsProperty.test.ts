@@ -1,10 +1,12 @@
 /**
  * Reading a Folder's Documents by parts while they change (#3970), as seeded runs through the core
  * interface every transport uses: 2 to 12 Documents from a few lines to several parts, their parts
- * counted, random changes between calls, and an AI that does exactly what each result says. Each
- * Document there throughout and not edited comes once, word for word; only the plan itself, an
- * edit or a line beside it cuts a Document with nothing written since; every result stays within
- * the bound, every handle quotes the words it stands before, and the read ends.
+ * counted, random changes between calls, and an AI that does exactly what each result's words say.
+ * What each result says of each Document, whole, how many Passages `next` leads to, which parts
+ * hold the rest, is true when it is said; each Document there throughout and not edited comes
+ * once, word for word; on a Library unchanged since the count only a Passage longer than a part
+ * cuts a planned segment; every result stays within the bound, every handle quotes the words it
+ * stands before, and the read ends.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -18,7 +20,9 @@ import {
 } from "../../src/core/agents/passageCites";
 import { DEFAULT_RESULT_BOUND, resultSize } from "../../src/core/agents/resultBound";
 import type { CitationSource } from "../../src/core/documents/index";
+import { buildPassages } from "../../src/core/documents/passages";
 import type { WindowedPassage } from "../../src/core/documents/search";
+import { type MessageKey, translate } from "../../src/shared/i18n";
 import { accessAnswering } from "../helpers/fakeAgentAccess";
 import { random } from "../helpers/random";
 
@@ -27,74 +31,95 @@ const PARTS_RUNS = Number(process.env.PARTS_RUNS ?? 300);
 const PARTS_SEED = Number(process.env.PARTS_SEED ?? 3970);
 /** The most changes in one run: a Document growing faster than it is read is never read whole. */
 const MAX_CHANGES = 12;
+/** More plans than one connection keeps, so the one being read is pushed out. */
+const PUSHING_PLANS = 17;
+
+/** Plain lines; dialogue whose sentences end in a quote mark or a bracket; lines longer than a part. */
+type Style = "plain" | "quoted" | "long";
 
 interface Held {
   id: string;
   name: string;
   kind: "markdown" | "transcript";
+  style: Style;
   version: number;
   lines: string[];
-  /** The most lines one Passage holds. */
+  /** The most lines one Passage of a Transcript holds. */
   per: number;
-  /** Its Passages run longer than a part. */
-  long: boolean;
   inFolder: boolean;
-  /** Changed other than at its end, left the Folder, or filed after the count. */
+  /** Changed other than at its end, renamed, left the Folder, or filed after the count. */
   excluded: boolean;
+  renamed: boolean;
 }
 
-/** A Library of Documents stored as Passages of whole lines, every version under new ids. */
+/**
+ * A Library of Documents stored as the Library stores them, every version under new ids: a Markdown
+ * one in the Passages the Library builds, each repeating up to 200 of its 500 tokens of the one
+ * before, inside a line split into words too; a Transcript in lines said once each.
+ */
 function library(seed: number) {
   const rand = random(seed);
   const between = (low: number, high: number) => low + Math.floor(rand.next() * (high - low + 1));
   const held = new Map<string, Held>();
   let made = 0;
-  const lineOf = (tag: string, at: number, long: boolean) =>
-    long
+  const lineOf = (tag: string, at: number, style: Style) =>
+    style === "long"
       ? `${tag} line ${at}: ${`the harbour office counted ${at * 7} sailings at berth ${at % 9} and the duty manager noted each one `.repeat(60)}end.`
-      : `${tag} line ${at}: the harbour office counted ${at * 7 + 3} sailings at berth ${at % 9}.`;
+      : style === "quoted"
+        ? `${tag} Q-${String(at).padStart(4, "0")} "Ok." "No." "Yes." (Sure.)(Fine.)"Right.""Go." "Stop."`
+        : `${tag} line ${at}: the harbour office counted ${at * 7 + 3} sailings at berth ${at % 9}.`;
   const add = (excluded: boolean) => {
     made += 1;
     const id = `d${made}`;
     const kind = rand.next() < 0.2 ? "transcript" : "markdown";
-    const long = kind === "markdown" && rand.next() < 0.08;
+    const style: Style =
+      kind === "markdown" && rand.next() < 0.08 ? "long" : rand.next() < 0.3 ? "quoted" : "plain";
     const size = rand.next();
-    const count = long
-      ? between(2, 12)
-      : size < 0.5
-        ? between(5, 40)
-        : size < 0.85
-          ? between(40, 300)
-          : between(300, 1_200);
+    const count =
+      style === "long"
+        ? between(2, 24)
+        : size < 0.5
+          ? between(5, 40)
+          : size < 0.85
+            ? between(40, 300)
+            : between(300, 1_200);
+    const per = style === "long" ? between(8, 10) : between(2, 16);
     const document: Held = {
       id,
       name: `${String.fromCharCode(96 + made)}-report ${made}`,
       kind,
+      style,
       version: 1,
-      lines: Array.from({ length: count }, (_, at) => lineOf(id, at, long)),
-      per: long ? between(6, 9) : between(2, 12),
-      long,
+      lines: Array.from({ length: count }, (_, at) => lineOf(id, at, style)),
+      per,
       inFolder: true,
       excluded,
+      renamed: false,
     };
     held.set(id, document);
     return document;
   };
   for (let at = between(2, 12); at > 0; at -= 1) add(false);
 
-  /** A version's Passages of whole lines, a Markdown one repeating the last of the one before. */
+  /** A version's Passages, under ids of one length, as the store's are. */
   const versions = new Map<string, { version: number; passages: WindowedPassage[] }>();
+  const textsOf = (document: Held): string[] => {
+    if (document.kind === "markdown")
+      return buildPassages([{ page: null, text: document.lines.join("\n") }]).map(
+        (passage) => passage.text,
+      );
+    const texts: string[] = [];
+    for (let start = 0; start < document.lines.length; start += document.per)
+      texts.push(document.lines.slice(start, start + document.per).join("\n"));
+    return texts;
+  };
   const passagesOf = (document: Held): WindowedPassage[] => {
     const kept = versions.get(document.id);
     if (kept?.version === document.version) return kept.passages;
-    const key = `${document.id}.${document.version}`;
-    const step = document.kind === "markdown" ? document.per - 1 : document.per;
-    const passages: WindowedPassage[] = [];
-    for (let start = 0, position = 0; start < document.lines.length; position += 1) {
-      const text = document.lines.slice(start, start + document.per).join("\n");
-      const passageId = `${key}.${position}`;
-      passages.push({
-        passageId,
+    const key = `${document.id}.${String(document.version).padStart(4, "0")}`;
+    const passages = textsOf(document).map(
+      (text, position): WindowedPassage => ({
+        passageId: `${key}.${String(position).padStart(5, "0")}`,
         documentId: document.id,
         documentName: document.name,
         documentKind: document.kind,
@@ -106,10 +131,8 @@ function library(seed: number) {
         windowFrom: 0,
         windowTo: 0,
         text,
-      });
-      if (start + document.per >= document.lines.length) break;
-      start += step;
-    }
+      }),
+    );
     versions.set(document.id, { version: document.version, passages });
     return passages;
   };
@@ -122,18 +145,18 @@ function library(seed: number) {
     const present = [...held.values()].filter((each) => each.inFolder);
     const close = near === undefined ? undefined : held.get(near);
     const one = close?.inFolder && rand.next() < 0.5 ? close : rand.pick(present);
+    if (!one) return null;
     // The Document being read on grows, as a Meeting being recorded does.
     const kind = one === close ? rand.next() * 0.35 : rand.next();
-    if (!one) return null;
     const tag = one.id;
-    if (kind < 0.35 || (kind < 0.55 && one.kind === "transcript")) {
-      const more = kind < 0.15 || one.long ? between(1, 5) : between(100, 900);
+    if (kind < 0.35 || (kind < 0.45 && one.kind === "transcript")) {
+      const more = kind < 0.15 || one.style === "long" ? between(1, 5) : between(100, 900);
       const from = one.lines.length;
-      one.lines.push(...Array.from({ length: more }, (_, at) => lineOf(tag, from + at, one.long)));
+      one.lines.push(...Array.from({ length: more }, (_, at) => lineOf(tag, from + at, one.style)));
       one.version += 1;
       return `${tag} grew by ${more}`;
     }
-    if (kind < 0.7) {
+    if (kind < 0.58) {
       const at = between(0, Math.max(0, Math.floor((one.lines.length * 2) / 3)));
       if (rand.next() < 0.5) one.lines[at] = `${one.lines[at] ?? ""} Revised.`;
       else one.lines.splice(at, 0, `${tag} inserted line: a berth was added.`);
@@ -141,7 +164,34 @@ function library(seed: number) {
       one.excluded = true;
       return `${tag} edited at line ${at}`;
     }
-    if (kind < 0.85 && present.length > 1) {
+    if (kind < 0.64 && one.lines.length > 2) {
+      const keep = between(1, one.lines.length - 1);
+      one.lines.length = keep;
+      one.version += 1;
+      one.excluded = true;
+      return `${tag} cut to ${keep} lines`;
+    }
+    if (kind < 0.7 && one.lines.length > 2) {
+      const keep = between(1, Math.floor(one.lines.length / 2));
+      const added = between(1, keep);
+      one.lines = [
+        ...one.lines.slice(0, keep),
+        ...Array.from({ length: added }, (_, at) => `${tag} replaced line ${at}: a new berth.`),
+      ];
+      one.version += 1;
+      one.excluded = true;
+      return `${tag} replaced by ${keep + added} lines with the same start`;
+    }
+    if (kind < 0.78) {
+      one.name = `${one.name} (renamed)`;
+      one.renamed = true;
+      const kept = versions.get(one.id);
+      if (kept) {
+        kept.passages = kept.passages.map((each) => ({ ...each, documentName: one.name }));
+      }
+      return `${tag} renamed`;
+    }
+    if (kind < 0.88 && present.length > 1) {
       one.inFolder = false;
       one.excluded = true;
       return `${tag} left`;
@@ -201,31 +251,98 @@ function library(seed: number) {
       },
     },
   );
-  return { rand, held, access, passageCites, change };
+  return { rand, held, access, passageCites, change, passagesOf };
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A line's English wording with each of `holes` matched by its pattern and captured by name. */
+function wording(key: MessageKey, holes: Record<string, string>): RegExp {
+  const marked = translate(
+    "en",
+    key,
+    Object.fromEntries(Object.keys(holes).map((name) => [name, `⟪${name}⟫`])),
+  );
+  const pattern = marked
+    .split(/⟪(\w+)⟫/)
+    .map((piece, at) => (at % 2 === 1 ? `(?<${piece}>${holes[piece]})` : escaped(piece)))
+    .join("");
+  return new RegExp(`^${pattern}$`);
+}
+
+/** What a result says of a Document: all of it, its end, `count` more by `next`, later parts. */
+interface Said {
+  kind: "whole" | "end" | "endAfter" | "later" | "nextLater" | "next";
+  count?: number;
+  total?: number;
+  parts?: readonly [from: number, to: number];
+}
+
+const SAYINGS = [
+  ["whole", wording("agents.read.state.whole", {})],
+  ["end", wording("agents.read.state.end", {})],
+  ["endAfter", wording("agents.read.state.endAfter", { parts: ".+?" })],
+  ["later", wording("agents.read.state.later", { parts: ".+?" })],
+  ["nextLater", wording("agents.read.state.nextLater", { count: "\\d+", parts: ".+?" })],
+  ["next", wording("agents.read.left.one", { total: "\\d+" })],
+  ["next", wording("agents.read.left.other", { count: "\\d+", total: "\\d+" })],
+] as const;
+const ONE_PART = wording("agents.read.parts.one", { from: "\\d+" });
+const PARTS = wording("agents.read.parts.other", { from: "\\d+", to: "\\d+" });
+
+/** A state's words read back, or null when they aren't any of the wordings. */
+function saidOf(state: string | undefined): Said | null {
+  for (const [kind, pattern] of SAYINGS) {
+    const matched = state?.match(pattern);
+    if (!matched) continue;
+    const found = matched.groups;
+    const named = found?.parts;
+    const range = named === undefined ? undefined : (named.match(PARTS) ?? named.match(ONE_PART));
+    if (named !== undefined && !range) return null;
+    const from = Number(range?.groups?.from);
+    return {
+      kind,
+      ...(found?.count !== undefined && { count: Number(found.count) }),
+      ...(kind === "next" && found?.count === undefined && { count: 1 }),
+      ...(found?.total !== undefined && { total: Number(found.total) }),
+      ...(range && { parts: [from, Number(range.groups?.to ?? from)] as const }),
+    };
+  }
+  return null;
 }
 
 /** Text without its spaces: a Passage read in pieces may be cut between two words or inside one. */
 const words = (text: string) => text.replace(/\s+/g, "");
 const HANDLE = /\[cite:([a-z0-9]+)\.(\d+)\] /g;
 
+/** Where a chunk of a Document's text came in reading order: its part, then each read on from it. */
+type Place = readonly [part: number, step: number];
+const before = (a: Place, b: Place) => a[0] - b[0] || a[1] - b[1];
+
 /**
- * One run: list_minds, then every part, every `next`, every Document named to read again or
- * since, as each result says, with a change before a call now and then; ended within 12 + 4 ×
- * (Documents + parts) × (1 + changes) calls. The problems it found, and what it read.
+ * One run: list_minds, then every part, in order or all in one turn in any order, every `next`,
+ * every Document named to read again or since, as each result says, with changes between calls;
+ * ended within a stated number of calls. The problems it found, and what it read.
  */
 async function run(seed: number): Promise<{ problems: string[]; said: string }> {
-  const { rand, held, access, passageCites, change } = library(seed);
-  const cited = rand.next() < 0.5;
+  const { rand, held, access, passageCites, change, passagesOf } = library(seed);
+  const citedOften = rand.pick([0, 0.5, 1]);
   const often = rand.pick([0, 0.05, 0.15, 0.3]);
+  const inOneTurn = rand.next() < 0.5;
+  const byIds = rand.next() < 0.25;
+  const pushing = rand.next() < 0.15;
+  const twice = rand.pick([0, 0.1]);
   const problems: string[] = [];
   const changes: string[] = [];
-  const collected = new Map<string, string[]>();
+  const chunks = new Map<string, { at: Place; text: string }[]>();
   /** Each Document's text and version as the plan the AI reads was counted. */
   let counted = new Map<string, string>();
   let versions = new Map<string, number>();
+  let changesAtCount = 0;
   let calls = 0;
   let parts = 0;
-  const cap = () => 12 + 4 * (held.size + parts) * (1 + changes.length);
+  let extra = 0;
+  const cap = () => 12 + extra + 6 * (held.size + parts) * (1 + changes.length);
 
   const called = async <T extends object>(
     name: string,
@@ -233,8 +350,10 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     near?: string,
   ): Promise<T> => {
     if (changes.length < MAX_CHANGES && rand.next() < often) {
-      const what = change(near);
-      if (what) changes.push(what);
+      for (let gap = rand.pick([1, 1, 1, 2, 3]); gap > 0; gap -= 1) {
+        const what = change(near);
+        if (what) changes.push(what);
+      }
     }
     calls += 1;
     if (calls > cap()) throw new Error(`no end after ${calls - 1} calls`);
@@ -245,6 +364,7 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     }
     return result;
   };
+  const cited = () => rand.next() < citedOften;
 
   /** Each handle a result gives, as it comes, against the words after it. */
   const given: { handle: string; index: number; passageId: string; quote: string }[] = [];
@@ -264,19 +384,69 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     }
   };
 
-  const take = (documentId: string, passages: AgentReadResult["passages"]) => {
-    const into = collected.get(documentId) ?? [];
-    for (const passage of passages) into.push(passage.text.replace(HANDLE, ""));
-    collected.set(documentId, into);
+  /** A Passage's place in its Document, from its id or a `next` that names it. */
+  const positionOf = (passageId: string) => Number(passageId.split("~")[0]?.split(".")[2]);
+  const onward = (said: Said | null) => said?.kind === "next" || said?.kind === "nextLater";
+
+  /**
+   * What a result says of a Document, read back and held against the Document as it is now: all
+   * of it given, its end reached, as many Passages left as it counts, more past what a segment
+   * gives. Null when it says nothing a wording says. Which parts it names is held against the
+   * plan's parts once they are all read; how many Passages `next` leads to, against the follow.
+   */
+  const heard = (
+    name: string,
+    documentId: string,
+    state: string | undefined,
+    next: string | null | undefined,
+    passages: AgentReadResult["passages"],
+  ): Said | null => {
+    const said = saidOf(state);
+    const tell = (what: string) =>
+      problems.push(`${name} says “${state ?? "nothing"}” of ${documentId}: ${what}`);
+    if (!said) {
+      tell("no wording of a state");
+      return null;
+    }
+    if (onward(said) !== Boolean(next)) tell(next ? "and gives a next" : "and gives no next");
+    const document = held.get(documentId);
+    if (!document) return said;
+    const now = passagesOf(document);
+    const last = passages.at(-1)?.passageId;
+    const current = (id: string) => Number(id.split("~")[0]?.split(".")[1]) === document.version;
+    if (said.kind === "whole") {
+      const got = words(passages.map((each) => each.text.replace(HANDLE, "")).join(""));
+      if (got !== words(document.lines.join("\n"))) tell("not all of it is given");
+    } else if (said.kind === "end" || said.kind === "endAfter") {
+      if (last !== undefined && current(last) && positionOf(last) !== now.length - 1) {
+        tell(`its last Passage given is ${positionOf(last)} of ${now.length}`);
+      }
+    } else if (said.kind === "later") {
+      if (last !== undefined && current(last) && positionOf(last) >= now.length - 1) {
+        tell("nothing is past what it gives");
+      }
+    } else if (said.kind === "next" && next && current(next)) {
+      const left = now.length - positionOf(next);
+      if (said.count !== left || said.total !== now.length) {
+        tell(`${left} of its ${now.length} Passages are left from next`);
+      }
+    }
+    return said;
+  };
+
+  const take = (documentId: string, at: Place, passages: AgentReadResult["passages"]) => {
+    const into = chunks.get(documentId) ?? [];
+    into.push({ at, text: passages.map((each) => each.text.replace(HANDLE, "")).join("") });
+    chunks.set(documentId, into);
   };
 
   const readWhole = async (documentId: string): Promise<void> => {
-    collected.set(documentId, []);
+    chunks.set(documentId, []);
     let read: AgentReadResult;
     try {
       read = await called(
         "read_passages",
-        () => access.readPassages({ documentId, cited }),
+        () => access.readPassages({ documentId, cited: cited() }),
         documentId,
       );
     } catch (error) {
@@ -284,20 +454,42 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
       throw error;
     }
     quoting("read_passages", read.passages);
-    take(documentId, read.passages);
-    if (read.next) await follow(documentId, read.next);
+    take(documentId, [0, 0], read.passages);
+    const said = heard("read_passages", documentId, read.state, read.next, read.passages);
+    if (read.next && onward(said)) await follow(documentId, read.next, [0, 0], said);
   };
 
-  const follow = async (documentId: string, next: string): Promise<void> => {
+  /**
+   * Reads on from `next` while each result says there is more by it, each result placed after
+   * `at`; read whole again when the Document changed under it. `said`, what the result that gave
+   * `next` said, and each count said on the way, is held against the Passages read on to the end.
+   */
+  const follow = async (
+    documentId: string,
+    next: string,
+    at: Place,
+    said: Said | null,
+  ): Promise<void> => {
+    let step = at[1];
+    const counts: { count: number; from: number; version?: number }[] = [];
+    const reads: number[][] = [];
+    const version = () => held.get(documentId)?.version;
+    const counting = (claim: Said | null) => {
+      if (claim?.count !== undefined) {
+        counts.push({ count: claim.count, from: reads.length, version: version() });
+      }
+    };
+    counting(said);
     for (let from: string | null = next; from !== null; ) {
       let read: AgentReadResult;
+      const ask = (on: string) => () => access.readPassages({ from: on, cited: cited() });
       try {
-        const at: string = from;
-        read = await called(
-          "read_passages from",
-          () => access.readPassages({ from: at, cited }),
-          documentId,
-        );
+        read = await called("read_passages from", ask(from), documentId);
+        if (rand.next() < twice) {
+          const again = await called("read_passages from, again", ask(from), documentId);
+          quoting("read_passages from, again", again.passages);
+          heard("read_passages from, again", documentId, again.state, again.next, again.passages);
+        }
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         if (error.problem === "changed") return readWhole(documentId);
@@ -305,102 +497,262 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
         throw error;
       }
       quoting("read_passages from", read.passages);
-      take(documentId, read.passages);
-      from = read.next;
+      step += 1;
+      take(documentId, [at[0], step], read.passages);
+      reads.push(read.passages.map((each) => positionOf(each.passageId)));
+      const now = heard("read_passages from", documentId, read.state, read.next, read.passages);
+      if (said?.parts && now?.parts && now.parts.join() !== said.parts.join()) {
+        problems.push(
+          `a follow of ${documentId} names parts ${now.parts.join(" to ")}, its part ${said.parts.join(" to ")}`,
+        );
+      }
+      counting(now);
+      from = onward(now) ? read.next : null;
+    }
+    // Each count said on the way is how many Passages the reads after it gave, while none changed.
+    for (const { count, from, version: then } of counts) {
+      if (then !== version()) continue;
+      const given = new Set(reads.slice(from).flat()).size;
+      if (given !== count) {
+        problems.push(
+          `next of ${documentId} was said to lead to ${count} Passages, and gave ${given}`,
+        );
+      }
+    }
+  };
+
+  /** Many reads by part of single Documents, so the plan being read is pushed out. */
+  const pushOut = async () => {
+    const ids = [...held.values()].filter((each) => each.inFolder).map((each) => each.id);
+    extra += PUSHING_PLANS;
+    for (let at = 0; at < PUSHING_PLANS; at += 1) {
+      const one = rand.pick(ids);
+      if (!one) return;
+      const others = ids.filter((id) => id !== one && rand.next() < 0.3);
+      try {
+        await called("read_passages part, pushing", () =>
+          access.readParts({ documentIds: [one, ...others], part: 1 }),
+        );
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) throw error;
+      }
     }
   };
 
   /**
-   * Parts 1 to N of a Folder or of Documents named, from part 1 again when a result says so;
-   * "relist" when one says to count the parts again with list_minds.
+   * Parts 1 to N of a Folder or of Documents named, in order or all asked in one turn, from part 1
+   * again when a result says so; "relist" when one says to count the parts again with list_minds.
    */
   const readParts = async (
     asked: { folderId: string } | { documentIds: string[] },
     after: Set<string>,
   ): Promise<"relist" | null> => {
+    const ids = () => ("documentIds" in asked ? asked.documentIds : [...held.keys()]);
+    // A Document named that left the Folder is refused as not found: the AI lists again.
+    const gone = "documentIds" in asked ? "relist" : null;
     const again = () => {
-      for (const id of "documentIds" in asked ? asked.documentIds : held.keys()) {
-        collected.set(id, []);
-      }
+      for (const id of ids()) chunks.set(id, []);
     };
-    for (let part = 1, of = 1; part <= of; part += 1) {
-      let read: AgentPartResult;
-      try {
-        const at = part;
-        read = await called("read_passages part", () =>
-          access.readParts({ ...asked, part: at, cited }),
-        );
-      } catch (error) {
-        if (!(error instanceof AgentRefusedError)) throw error;
-        if (error.problem === "not-found" || error.problem === "outside-scope") return null;
-        if (!error.message.includes("read from part 1 again")) throw error;
-        again();
-        part = 0;
-        continue;
-      }
-      if (read.recounted) {
-        again();
-        part = 0;
-        continue;
-      }
-      of = read.parts;
-      if ("folderId" in asked) parts = Math.max(parts, of);
-      quoting(
-        "read_passages part",
-        read.documents.flatMap((each) => each.passages),
-      );
-      // What the plan counted fits its part: only the plan itself, an edit or a line beside it cuts
-      // a Document that has had nothing written since.
-      const beside = read.since ?? read.reread ?? read.unread ?? read.notRead;
-      const edited = read.documents.some((each) => held.get(each.documentId)?.excluded);
-      for (const document of read.documents) {
-        const one = held.get(document.documentId);
-        if (
-          "folderId" in asked &&
-          document.next &&
-          !beside &&
-          !edited &&
-          !one?.long &&
-          one?.version === versions.get(document.documentId)
-        ) {
-          problems.push(`part ${part} cut ${document.documentId}, which had nothing written since`);
+    let pushed = !pushing;
+    restart: for (;;) {
+      again();
+      const results = new Map<number, AgentPartResult>();
+      const saids = new Map<string, Said | null>();
+      const saidIn = (part: number, documentId: string) =>
+        saids.get(`${part} ${documentId}`) ?? null;
+      let asking = false;
+      const ask = async (part: number): Promise<"again" | "gone" | "each" | AgentPartResult> => {
+        try {
+          asking = cited();
+          return await called("read_passages part", () =>
+            access.readParts({ ...asked, part, cited: asking }),
+          );
+        } catch (error) {
+          if (!(error instanceof AgentRefusedError)) throw error;
+          if (error.problem === "not-found" || error.problem === "outside-scope") return "gone";
+          if (error.message === translate("en", "agents.read.partsTooMuch")) return "each";
+          if (!error.message.includes("read from part 1 again")) throw error;
+          return "again";
         }
-        take(document.documentId, document.passages);
-        if (document.next) await follow(document.documentId, document.next);
+      };
+      const first = await ask(1);
+      if (first === "gone") return gone;
+      if (first === "again") continue;
+      // Too much to read by parts: one Document at a time, as the refusal says.
+      if (first === "each") {
+        for (const id of ids()) if (held.get(id)?.inFolder) await readWhole(id);
+        return null;
       }
-      for (const id of read.rereadIds ?? []) {
-        collected.set(id, []);
-        after.add(id);
+      if ("documentIds" in asked) changesAtCount = changes.length;
+      results.set(1, first);
+      const of = first.parts;
+      if ("folderId" in asked) parts = Math.max(parts, of);
+      const rest = Array.from({ length: of - 1 }, (_, at) => at + 2);
+      if (inOneTurn) rest.sort(() => rand.next() - 0.5);
+      const settle = async (part: number, read: AgentPartResult): Promise<boolean> => {
+        if (read.recounted) return false;
+        quoting(
+          "read_passages part",
+          read.documents.flatMap((each) => each.passages),
+        );
+        guard(part, read, asked, asking);
+        for (const document of read.documents) {
+          take(document.documentId, [part, 0], document.passages);
+          const said = heard(
+            `part ${part}`,
+            document.documentId,
+            document.state,
+            document.next,
+            document.passages,
+          );
+          saids.set(`${part} ${document.documentId}`, said);
+          if (
+            said?.parts &&
+            said.parts[0] !== (said.kind === "endAfter" ? said.parts[0] : part + 1)
+          ) {
+            problems.push(
+              `part ${part} names parts ${said.parts.join(" to ")} for ${document.documentId}`,
+            );
+          }
+        }
+        for (const id of read.rereadIds ?? []) {
+          chunks.set(id, []);
+          after.add(id);
+        }
+        for (const id of read.sinceIds ?? []) after.add(id);
+        return true;
+      };
+      const followAll = async (part: number, read: AgentPartResult) => {
+        for (const document of read.documents) {
+          const said = saidIn(part, document.documentId);
+          if (document.next && onward(said)) {
+            await follow(document.documentId, document.next, [part, 0], said);
+          }
+        }
+      };
+      /**
+       * Which parts a Document's words name, held against the parts that gave it, for a Document
+       * neither edited nor gone since the count, whose parts all hold it.
+       */
+      const named = () => {
+        const holding = new Map<string, number[]>();
+        for (const [part, read] of [...results].sort(([a], [b]) => a - b)) {
+          for (const { documentId } of read.documents) {
+            holding.set(documentId, [...(holding.get(documentId) ?? []), part]);
+          }
+        }
+        for (const [documentId, inParts] of holding) {
+          if (held.get(documentId)?.excluded) continue;
+          const first = inParts[0] ?? 0;
+          const last = inParts.at(-1) ?? 0;
+          for (const part of inParts) {
+            const said = saidIn(part, documentId);
+            const truth: Said["parts"] =
+              said?.kind === "endAfter" ? [first, part - 1] : [part + 1, last];
+            const wrong =
+              said?.parts !== undefined
+                ? said.parts.join() !== truth.join()
+                : said?.kind === "whole"
+                  ? first !== last
+                  : said?.kind === "next" && part !== last;
+            if (wrong) {
+              problems.push(
+                `part ${part} says “${said?.kind} ${said?.parts?.join(" to ") ?? ""}” of ${documentId}, in parts ${inParts.join(",")}`,
+              );
+            }
+          }
+        }
+      };
+      if (!(await settle(1, first))) continue;
+      if (!inOneTurn) await followAll(1, first);
+      for (const part of rest) {
+        if (!pushed && rand.next() < 0.3) {
+          pushed = true;
+          await pushOut();
+        }
+        const read = await ask(part);
+        if (read === "gone") return gone;
+        if (read === "again" || read === "each") continue restart;
+        results.set(part, read);
+        if (!(await settle(part, read))) continue restart;
+        if (!inOneTurn) await followAll(part, read);
+        if (read.since && !read.sinceIds) return "relist";
       }
-      for (const id of read.sinceIds ?? []) after.add(id);
-      if (read.since && !read.sinceIds) return "relist";
+      named();
+      if (inOneTurn) {
+        if (!pushed) {
+          pushed = true;
+          await pushOut();
+        }
+        for (const [part, read] of [...results].sort(([a], [b]) => a - b)) {
+          await followAll(part, read);
+        }
+      }
+      if (first.since && !first.sinceIds) return "relist";
+      return null;
     }
-    return null;
+  };
+
+  /**
+   * What a plan counted fits its part: on a Library unchanged since the count, only a Passage
+   * longer than a part cuts a planned segment; after a change, an edit, a rename or a line beside
+   * it may, never text written since.
+   */
+  const guard = (
+    part: number,
+    read: AgentPartResult,
+    asked: { folderId: string } | { documentIds: string[] },
+    withHandles: boolean,
+  ) => {
+    const beside = read.since ?? read.reread ?? read.unread ?? read.notRead;
+    const touched = read.documents.some((each) => {
+      const one = held.get(each.documentId);
+      return one?.excluded || one?.renamed;
+    });
+    for (const document of read.documents) {
+      const one = held.get(document.documentId);
+      if (!document.next || one?.style === "long") continue;
+      if (changes.length === changesAtCount) {
+        problems.push(
+          `part ${part} cut ${document.documentId} (${one?.style}, cited ${withHandles}) on a Library unchanged since the count`,
+        );
+      } else if (
+        "folderId" in asked &&
+        !beside &&
+        !touched &&
+        one?.version === versions.get(document.documentId)
+      ) {
+        problems.push(`part ${part} cut ${document.documentId}, which had nothing written since`);
+      }
+    }
   };
 
   /** list_minds, every part it counts, then what the parts named to read: false to list again. */
-  const readFolder = async (round: number): Promise<boolean> => {
-    collected.clear();
+  const readFolder = async (): Promise<boolean> => {
+    chunks.clear();
     const listed = await called("list_minds", () => access.listMinds({}));
     counted = new Map(
       [...held.values()].map((each) => [each.id, words(each.lines.join("\n"))] as const),
     );
     versions = new Map([...held.values()].map((each) => [each.id, each.version] as const));
-    if (round === 0) parts = listed.folders.find((each) => each.id === "coast")?.parts ?? 0;
+    changesAtCount = changes.length;
+    parts = Math.max(parts, listed.folders.find((each) => each.id === "coast")?.parts ?? 0);
     const after = new Set<string>();
-    if ((await readParts({ folderId: "coast" }, after)) === "relist") return false;
+    const inFolder = [...held.values()].filter((each) => each.inFolder).map((each) => each.id);
+    const whole = byIds ? { documentIds: inFolder } : { folderId: "coast" };
+    if ((await readParts(whole, after)) === "relist") return false;
     while (after.size > 0) {
       const documentIds = [...after];
       after.clear();
-      for (const id of documentIds) collected.set(id, []);
+      for (const id of documentIds) chunks.set(id, []);
+      changesAtCount = changes.length;
       if ((await readParts({ documentIds }, after)) === "relist") return false;
     }
     return true;
   };
 
   try {
-    let round = 0;
-    while (!(await readFolder(round))) round += 1;
+    while (!(await readFolder())) {}
     // The AI cites once it has read: every handle still quotes its words then, unless what came
     // past the plan (grown ends, Documents read again) took the read past the handles one
     // connection keeps, when citing one says to read it again.
@@ -414,13 +766,18 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     }
     for (const document of held.values()) {
       if (document.excluded) continue;
-      const got = words((collected.get(document.id) ?? []).join(""));
+      const got = words(
+        [...(chunks.get(document.id) ?? [])]
+          .sort((a, b) => before(a.at, b.at))
+          .map((each) => each.text)
+          .join(""),
+      );
       const whole = words(document.lines.join("\n"));
-      const before = counted.get(document.id) ?? "";
-      if (!whole.startsWith(got) || !got.startsWith(before)) {
+      const counting = counted.get(document.id) ?? "";
+      if (!whole.startsWith(got) || !got.startsWith(counting)) {
         const first = [...got].findIndex((each, at) => whole[at] !== each);
         problems.push(
-          `${document.id} (${document.kind}, ${document.lines.length} lines) not read once: ${got.length} of ${whole.length} characters, differing at ${first}: “${got.slice(Math.max(0, first - 40), first + 60)}”`,
+          `${document.id} (${document.kind}, ${document.style}, ${document.lines.length} lines) not read once: ${got.length} of ${whole.length} characters, differing at ${first}: “${got.slice(Math.max(0, first - 40), first + 60)}”`,
         );
       }
     }
@@ -428,12 +785,13 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     problems.push(error instanceof Error ? error.message : String(error));
   }
   const made = changes.join(", ") || "none";
-  const said = `${held.size} Documents, ${parts} parts, cited ${cited}, changes: ${made}`;
+  const how = `${inOneTurn ? "one turn" : "in order"}${byIds ? ", by ids" : ""}${pushing ? ", pushed out" : ""}`;
+  const said = `${held.size} Documents, ${parts} parts, ${how}, changes: ${made}`;
   return { problems, said };
 }
 
 describe("reading a Folder's Documents by parts while they change (#3970)", () => {
-  // protects=whatever Documents a Folder holds and however they grow, are edited, leave or arrive between calls, an AI that reads every part, follows every next and reads again what a result names gets each Document there throughout and not edited exactly once, text written since the count never cuts what the plan counted, every result within the bound, every handle quoting the words after it, and the read ends; fails_when=a part or a follow repeats or drops a Passage without a word, a grown Document cuts the planned segment after it, a result passes the bound, a handle quotes other words, or reading never ends
+  // protects=whatever Documents a Folder holds and however they grow, are edited, shrink, are replaced, renamed, leave or arrive between calls, an AI that reads every part in any order, follows every next and reads again what a result names gets each Document there throughout and not edited exactly once, a planned segment is cut on an unchanged Library only by a Passage longer than a part, every result within the bound, every handle quoting the words after it, and the read ends; fails_when=a part or a follow repeats or drops a Passage without a word, the plan's weighing and the read's disagree, a result passes the bound, a handle quotes other words, or reading never ends
   const firsts = Array.from(
     { length: Math.ceil(PARTS_RUNS / 100) },
     (_, at) => PARTS_SEED + at * 100,

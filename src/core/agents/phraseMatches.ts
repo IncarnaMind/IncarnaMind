@@ -34,11 +34,19 @@ const PHRASE_ENDS = /(?<=[.!?])\s+|[。！？；;\n]+/u;
 const TRAILING = /[\s.!?。！？;；,，:：]+$/u;
 
 /**
+ * What `normaliseText` may change in text besides folding its white space: anything but printable
+ * ASCII and white space, the backtick, which becomes a quote mark, and a hyphen that ends a line.
+ */
+const RENORMALISED = /[^\t\n\v\f\r\x20-\x5f\x61-\x7e]|-[ \t]*[\n\r\v\f]/;
+
+/**
  * Text as a phrase is matched in it, by the one normaliser quotes are matched by: full-width forms,
  * quote marks and runs of white space folded, case set aside ("O’Brien" reads "o'brien", "２０２５"
  * "2025"). Only matching reads it so: what is shown stays word for word.
  */
 export function matchable(text: string): string {
+  // Normalising every Passage was most of a phrase search over a large Library (#3970).
+  if (!RENORMALISED.test(text)) return text.replace(/\s+/g, " ").trim().toLowerCase();
   return normaliseText(text).toLowerCase();
 }
 

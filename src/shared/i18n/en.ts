@@ -8937,10 +8937,15 @@ export const en = {
   "agents.unread.why.noText": "no text",
   "agents.unread.relist":
     "Parts hold the Documents read now: a part names any read after it was counted, and how to read them.",
-  "agents.read.partLeft.one":
-    "1 Document in this part didn’t fit whole: read on with read_passages from its next before you write about it.",
-  "agents.read.partLeft.other":
-    "{count} Documents in this part didn’t fit whole: read on with read_passages from each one’s next before you write about them.",
+  "agents.read.state.whole": "All of it is here.",
+  "agents.read.state.end": "This reaches its end.",
+  "agents.read.state.endAfter": "This reaches its end; {parts} gave what comes before.",
+  "agents.read.state.later":
+    "Not the whole Document: the rest of it is in {parts}, so read that before you write about it.",
+  "agents.read.state.nextLater":
+    "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts}, so read both before you write about it.",
+  "agents.read.parts.one": "part {from}",
+  "agents.read.parts.other": "parts {from} to {to}",
   "agents.problem.documentChanged":
     "“{document}” changed since you began reading it. Read it again from its start.",
   // Told with a result that can read as "nothing is there" (#3544): it names nothing outside.

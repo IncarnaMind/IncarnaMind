@@ -8365,10 +8365,14 @@ export const zhCN = {
   "agents.unread.why.noText": "没有文字",
   "agents.unread.relist":
     "各部分只包含现在已读取的文档：统计之后才读取的文档，会在每一部分中列出，并说明如何读取。",
-  "agents.read.partLeft.one":
-    "本部分有 1 个文档没能完整放下：请先用 read_passages 从它的 next 接着读，再写关于它的内容。",
-  "agents.read.partLeft.other":
-    "本部分有 {count} 个文档没能完整放下：请先用 read_passages 从每个文档的 next 接着读，再写关于它们的内容。",
+  "agents.read.state.whole": "这是文档的全部内容。",
+  "agents.read.state.end": "已读到文档末尾。",
+  "agents.read.state.endAfter": "已读到文档末尾；前面的内容在{parts}。",
+  "agents.read.state.later": "这不是整篇文档：其余内容在{parts}，请先读取，再写关于它的内容。",
+  "agents.read.state.nextLater":
+    "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在{parts}，请都读完，再写关于它的内容。",
+  "agents.read.parts.one": "第 {from} 部分",
+  "agents.read.parts.other": "第 {from} 至 {to} 部分",
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
   "agents.notShared":
     "用户在 IncarnaMind 中还有未共享给你的内容。如果用户问的内容不在这里，请告诉用户可以在“设置 → AI”中共享更多内容给你。",

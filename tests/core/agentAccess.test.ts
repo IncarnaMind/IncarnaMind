@@ -892,6 +892,8 @@ function partedLibrary(texts: Record<string, string[]>) {
       { version: 1, ids: each.map((_, at) => `${documentId}-${at}`), texts: [...each] },
     ]),
   );
+  const names = new Map(Object.keys(texts).map((id) => [id, `Report ${id}`]));
+  const nameOf = (id: string) => names.get(id) ?? `Report ${id}`;
   const indexed = new Set<string>();
   const registry = createPassageCiteRegistry();
   const passageCites: typeof registry = {
@@ -906,15 +908,35 @@ function partedLibrary(texts: Record<string, string[]>) {
     { asked: false, reason: "not-ready" },
     {
       documentsIn: () => [...held.keys()],
-      documentsNamed: (ids) => ids.map((id) => ({ id, name: `Report ${id}`, kind: "markdown" })),
+      documentsNamed: (ids) => ids.map((id) => ({ id, name: nameOf(id), kind: "markdown" })),
       passageCites,
+      // A Passage of an earlier version is still found, as the store keeps it for Citations.
+      citationSource: (passageId) => {
+        const documentId = passageId.split("-")[0] ?? "";
+        return held.has(documentId)
+          ? {
+              passageId,
+              text: "",
+              pageFrom: null,
+              pageTo: null,
+              documentId,
+              documentName: nameOf(documentId),
+              documentKind: "markdown",
+              contentHash: "",
+              documentDeleted: false,
+              notCited: false,
+              citedBy: null,
+              yourNoteAt: null,
+            }
+          : null;
+      },
       passagesBetween: (documentId, from, to) => {
         const document = held.get(documentId);
         if (!document) return [];
         const last = Math.min(to, document.texts.length - 1);
         asked += Math.max(0, last - from + 1);
         return document.texts.slice(from, last + 1).map((text, at) => ({
-          ...passageOf(documentId, `Report ${documentId}`),
+          ...passageOf(documentId, nameOf(documentId)),
           passageId: document.ids[from + at] ?? "",
           contentHash: `v${document.version}`,
           position: from + at,
@@ -936,7 +958,8 @@ function partedLibrary(texts: Record<string, string[]>) {
     change(documentId, (texts) => texts.splice(at, 0, text));
   const append = (documentId: string, texts: string[]) =>
     change(documentId, (held) => held.push(...texts));
-  return { access, indexed, insert, append, passagesRead: () => asked };
+  const rename = (documentId: string, name: string) => names.set(documentId, name);
+  return { access, indexed, insert, append, rename, passagesRead: () => asked };
 }
 
 const paragraph = (at: number) =>
@@ -971,6 +994,70 @@ describe("a read by parts while its Documents change (#3970)", () => {
     expect(grown?.passages.length).toBeGreaterThan(1);
     expect([...library.indexed].sort()).toEqual([...returned].sort());
     expect(library.passagesRead() - readBefore).toBeLessThan(100);
+  });
+
+  // protects=a Document grown since the count by Passages that repeat each other word for word is read in its part only a few parts' worth, with where to read on and how much is left, though what repeats shows nothing (#3970); fails_when=the part reads the whole grown end, as each repeat adds nothing to what it shows
+  it("reads a grown end of Passages that repeat each other only a few parts' worth", async () => {
+    const library = partedLibrary({
+      a: Array.from({ length: 30 }, (_, at) => paragraph(at)),
+      b: [paragraph(100)],
+    });
+    const first = await library.access.readParts({ documentIds: ["a", "b"], part: 1 });
+    library.append(
+      "b",
+      Array.from({ length: 2_000 }, () => paragraph(200)),
+    );
+    const readBefore = library.passagesRead();
+    const last = await library.access.readParts({ documentIds: ["a", "b"], part: first.parts });
+    const grown = last.documents.find((each) => each.documentId === "b");
+    const at = Number(grown?.next?.split("-").at(-1));
+    expect(at).toBeGreaterThan(1);
+    expect(grown?.state).toBe(
+      translate("en", "agents.read.left.other", { count: 2_001 - at, total: 2_001 }),
+    );
+    expect(library.passagesRead() - readBefore).toBeLessThan(300);
+  });
+
+  // protects=Documents grown since list_minds counted the parts say so in their part, with where to read on, in room the count kept for them, so the planned segment after them in the part comes whole (#3970); fails_when=the grown Documents' longer lines and their next take the room of the next Document's planned segment, cutting it
+  it("keeps room for grown Documents' lines out of the segment after them", async () => {
+    const library = partedLibrary({
+      a1: [paragraph(0)],
+      a2: [paragraph(1)],
+      b: Array.from({ length: 2_000 }, (_, at) => `Line ${at}.`),
+    });
+    // Ids of one length across versions, as the store's are.
+    for (const id of ["a1", "a2"]) library.append(id, []);
+    const listed = await library.access.listMinds({});
+    expect(listed.folders[0]?.parts).toBeGreaterThan(1);
+    for (const id of ["a1", "a2"]) library.append(id, [paragraph(2), paragraph(3)]);
+    const part = await library.access.readParts({ folderId: "coast", part: 1, cited: true });
+    const [one, two, after] = part.documents;
+    expect([one?.documentId, two?.documentId]).toEqual(["a1", "a2"]);
+    expect(two?.next).toBeDefined();
+    expect(after?.documentId).toBe("b");
+    expect(after?.next).toBeUndefined();
+    expect(after?.state).toBe(
+      translate("en", "agents.read.state.later", {
+        parts: translate("en", "agents.read.parts.other", { from: 2, to: part.parts }),
+      }),
+    );
+  });
+
+  // protects=a follow from a planned segment a change cut reads on in a new version only while the words at its place and at its segment's end both stand, so a Passage added inside the segment after its parts were read is refused as changed (#3970); fails_when=the follow reads to the segment's old end in the new version, one Passage short, and no later part gives that Passage
+  it("refuses a follow once a Passage is added inside its segment", async () => {
+    const library = partedLibrary({ a: Array.from({ length: 60 }, (_, at) => paragraph(at)) });
+    const first = await library.access.readParts({ documentIds: ["a"], part: 1, cited: true });
+    expect(first.parts).toBeGreaterThan(2);
+    library.rename("a", `Report a ${"with a much longer name ".repeat(150)}`);
+    const second = await library.access.readParts({ documentIds: ["a"], part: 2, cited: true });
+    const from = second.documents[0]?.next ?? "";
+    const at = Number(from.split("~")[0]?.split("-").at(-1));
+    const until = Number(from.split("~")[2]);
+    expect(until - at).toBeGreaterThan(1);
+    library.insert("a", at + 1, paragraph(999));
+    await expect(library.access.readPassages({ from })).rejects.toMatchObject({
+      problem: "changed",
+    });
   });
 
   // protects=a later part of a Document split over parts, served after the Document was edited before that part's start, is still served and names the Document once, by id, to read again from part 1, while an end added since names nothing though each version stores every Passage under a new id (#3970); fails_when=text inserted near the start makes the later part repeat or drop a Passage without a word, or an appended end, as a Meeting being recorded adds, is named as a change
@@ -1028,6 +1115,64 @@ describe("a read by parts while its Documents change (#3970)", () => {
     expect(grown).toHaveLength(1);
     expect(read.join("")).toBe([...texts, ...grown].join(""));
   });
+
+  // protects=what each part and each follow says of a split Document of short quoted sentences read with handles is true, by Documents named and by Folder: no part cuts what the count gave it but the Passage longer than a part, each part names the parts that give the rest, a follow says how many Passages its next leads to and, at its segment's end, which parts give the rest, and every Passage comes once (#3970); fails_when=handles the count didn't weigh cut a part, a line counts what is left of a segment as what is left of the Document, or a follow stops at its segment's end with no word
+  it.each([{ documentIds: ["x"] }, { folderId: "coast" }])(
+    "says of a split Document of quoted sentences only what is true, read by %o",
+    async (asked) => {
+      const line = (tag: string, at: number) =>
+        `${tag}-${String(at).padStart(4, "0")} "Ok." "No." "Yes." "Sure." "Fine." "Right." "Go." "Stop."`;
+      const lines = (tag: string, from: number, count: number) =>
+        Array.from({ length: count }, (_, at) => line(tag, from + at)).join("\n");
+      const texts = Array.from({ length: 25 }, (_, at) => `${lines("Q", at * 20, 20)}\n`);
+      texts.splice(12, 0, `${lines("L", 0, 200)}\n`);
+      const library = partedLibrary({ x: texts });
+      const named = (from: number, to: number) =>
+        from === to
+          ? translate("en", "agents.read.parts.one", { from })
+          : translate("en", "agents.read.parts.other", { from, to });
+      const read: string[] = [];
+      const first = await library.access.readParts({ ...asked, part: 1, cited: true });
+      const parts = first.parts;
+      expect(parts).toBeGreaterThan(3);
+      let follows = 0;
+      for (let part = 1; part <= parts; part += 1) {
+        const got =
+          part === 1 ? first : await library.access.readParts({ ...asked, part, cited: true });
+        expect(got.documents).toHaveLength(1);
+        const [document] = got.documents;
+        if (!document) continue;
+        read.push(...document.passages.map((each) => each.text));
+        const rest = named(part + 1, parts);
+        if (part === parts) {
+          expect(document.state).toBe(
+            translate("en", "agents.read.state.endAfter", { parts: named(1, part - 1) }),
+          );
+        } else if (!document.next) {
+          expect(document.state).toBe(translate("en", "agents.read.state.later", { parts: rest }));
+        } else {
+          expect(document.passages).toHaveLength(0);
+          for (let from: string | null = document.next, said = document.state; from !== null; ) {
+            expect(said).toBe(
+              translate("en", "agents.read.state.nextLater", { count: 1, parts: rest }),
+            );
+            const on = await library.access.readPassages({ from, cited: true });
+            follows += 1;
+            read.push(...on.passages.map((each) => each.text));
+            from = on.next;
+            said = on.state;
+            if (from === null) {
+              expect(said).toBe(translate("en", "agents.read.state.later", { parts: rest }));
+            }
+          }
+        }
+      }
+      expect(follows).toBeGreaterThan(1);
+      const words = (text: string) =>
+        text.replace(/\[cite:[a-z0-9]+\.\d+\] /g, "").replace(/\s+/g, "");
+      expect(words(read.join(""))).toBe(words(texts.join("")));
+    },
+  );
 
   // protects=a later part whose plan was pushed out by many other reads by part is refused with what is true and what to do, and the read from part 1 it names goes through to the end (#3970); fails_when=the later part is counted again in silence and joins parts read from another plan
   it("refuses a later part whose plan isn't kept, and reads on from part 1", async () => {

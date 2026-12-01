@@ -155,6 +155,7 @@ const PROTECTED_KEYS = new Set([
   "shown",
   "verdict",
   "left",
+  "state",
   "more",
 ]);
 
