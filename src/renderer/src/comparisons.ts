@@ -18,6 +18,7 @@ import { MAX_COMPARISON_DOCUMENTS } from "../../shared/comparisons";
 import { leftOutOfEvidence } from "../../shared/evidence";
 import { clientId } from "./clientId";
 import { startingChecks } from "./compareScope";
+import { cancelCellCardOpen } from "./comparisonCellState";
 import { useComparisonColumns } from "./comparisonColumnState";
 import { core } from "./core";
 import { currentMindIdOf } from "./layoutSlice";
@@ -273,8 +274,10 @@ export function stopComparisonTable(ref: ComparisonStopRequest): void {
   core.stopComparisonTable(ref).catch(report);
 }
 
-export const expandComparisonTable = (tableId: string | null) =>
+export const expandComparisonTable = (tableId: string | null) => {
+  cancelCellCardOpen();
   useComparisons.setState({ expanded: tableId });
+};
 
 const setFilling = (tableId: string, filling: boolean) =>
   useComparisons.setState((state) => {
