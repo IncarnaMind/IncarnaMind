@@ -8,7 +8,7 @@
  */
 
 import { existsSync, lstatSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getSchema } from "@tiptap/core";
@@ -8175,6 +8175,105 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
       });
     } finally {
       again.close();
+    }
+  });
+});
+
+describe("deleting a Note's conversation, its files cut short (#3985)", () => {
+  const removed = async (folder: string) => {
+    await rm(folder, { recursive: true, force: true });
+    return true;
+  };
+  // protects=a deleted conversation whose files weren't all removed (the app quit while they were, or its AI couldn't remove them) has them removed at the next start, and one whose files were removed at once isn't removed again (#3985); fails_when=the files of a deleted conversation stay on disk for good once the delete is cut short, or each start removes them again
+  it.each([
+    ["the app quits while they are removed", () => new Promise<boolean>(() => {}), false, 2],
+    ["its AI couldn't remove them", async () => false, true, 2],
+    ["they are removed at once", removed, true, 1],
+  ])("keeps nothing of it on disk when %s", async (_case, first, ends, purges) => {
+    const folders = await createTempDataFolder();
+    const run = runner(
+      async (_agent, request) => {
+        const key = request.conversation?.key ?? "";
+        await mkdir(join(folders, key), { recursive: true });
+        await writeFile(join(folders, key, "transcript.jsonl"), askedIn(request));
+        return { kind: "finished", reply: "Berth 4 is free." };
+      },
+      undefined,
+      undefined,
+      folders,
+    );
+    let purge = first;
+    run.adapter.purge = (key) => {
+      run.purged.push(key);
+      return purge(join(folders, key));
+    };
+    const { core, mindId, ended, dataDir } = await written(run.adapter);
+    const conversationId = convOf(await core.askInNote({ mindId, words: "Is berth 4 free?" }));
+    await ended(1);
+    expect(existsSync(join(folders, conversationId, "transcript.jsonl"))).toBe(true);
+    const deleting = core.deleteNoteConversation(conversationId);
+    if (ends) await deleting;
+    await expect.poll(() => run.purged).toEqual([conversationId]);
+    expect(await core.noteConversations()).toEqual([]);
+    core.close();
+
+    purge = removed;
+    const next = startCore(dataDir, { ownAi: run.adapter, agents: await agentsAdapter(dataDir) });
+    try {
+      await expect.poll(() => existsSync(join(folders, conversationId))).toBe(false);
+      expect(await next.noteConversations()).toEqual([]);
+      expect(run.purged).toEqual(Array(purges).fill(conversationId));
+    } finally {
+      next.close();
+    }
+  });
+
+  // protects=a start that finds a deleted conversation's files still there logs which conversation it is and, when removing them failed, the error's code, never its message (#3998 review); fails_when=the line names neither, so a conversation stuck that way can't be found
+  it.each([
+    ["its AI couldn't remove them", async () => false, "notPurged", {}],
+    [
+      "removing them failed",
+      async (): Promise<boolean> => {
+        throw Object.assign(new Error("The transcript is open elsewhere."), { code: "EBUSY" });
+      },
+      "purgeFailed",
+      { error: "Error", code: "EBUSY" },
+    ],
+  ])("names the conversation when %s", async (_case, failing, line, fields) => {
+    const run = runner(async () => ({ kind: "finished", reply: "Berth 4 is free." }));
+    run.adapter.purge = async (key) => {
+      run.purged.push(key);
+      return false;
+    };
+    const { core, mindId, ended, dataDir } = await written(run.adapter);
+    const conversationId = convOf(await core.askInNote({ mindId, words: "Is berth 4 free?" }));
+    await ended(1);
+    await core.deleteNoteConversation(conversationId);
+    core.close();
+
+    run.adapter.purge = (key) => {
+      run.purged.push(key);
+      return failing();
+    };
+    const warnings: { event: string; fields: unknown }[] = [];
+    const next = startCore(dataDir, {
+      ownAi: run.adapter,
+      agents: await agentsAdapter(dataDir),
+      log: {
+        info: () => undefined,
+        warn: (event, logged) => warnings.push({ event, fields: logged }),
+        error: () => undefined,
+      },
+    });
+    try {
+      await expect
+        .poll(() => warnings)
+        .toContainEqual({
+          event: `agents.ownAiConversation.${line}`,
+          fields: { conversationId, ...fields },
+        });
+    } finally {
+      next.close();
     }
   });
 });

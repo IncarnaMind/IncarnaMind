@@ -241,7 +241,7 @@ export interface LibraryOptions {
    */
   dataDir: string;
   /** Folders of IncarnaMind's own outside the data folder, skipped and never linked as it is. */
-  ownFolders: readonly string[];
+  ownFolders: () => readonly string[];
   folders: Folders;
   hooks: LibraryHooks;
   watch: WatchFolder;
@@ -329,7 +329,12 @@ export function createLibrary(options: LibraryOptions) {
   const realDataFolder = dataFolders.at(-1) ?? options.dataDir;
 
   /** The app's own folders: the data folder, and those outside it where its own AI works (#3959). */
-  const appsFolders = [...dataFolders, ...options.ownFolders];
+  let appsFolders: readonly string[] = dataFolders;
+  /** Asked again at each scan and link: the folder its own AI works in may be found after the start (#3985). */
+  const readAppsFolders = () => {
+    appsFolders = [...dataFolders, ...options.ownFolders()];
+  };
+  readAppsFolders();
   /** Whether `path` is one of the app's own folders or somewhere inside one (#3505, #3566). */
   const inAppsFolder = (path: string): boolean =>
     appsFolders.some((folder) => isInside(folder, path));
@@ -1258,6 +1263,7 @@ export function createLibrary(options: LibraryOptions) {
 
   async function runPass(request: PassRequest): Promise<void> {
     if (closed) return;
+    readAppsFolders();
     missingBefore = missingNow;
     missingNow = new Set();
     const changes: Changes = { announced: new Set(), moved: new Set(), folders: new Set() };
@@ -1506,6 +1512,7 @@ export function createLibrary(options: LibraryOptions) {
       throw new NotFoundError({ key: "error.path.noFolder" });
     }
     if (!(await isFolder(real))) throw new InvalidInputError({ key: "error.path.notFolder" });
+    readAppsFolders();
     // The data folder and the folder its own AI works in are the app's: what it keeps there it
     // rewrites and removes. The User links no folder in them (#3505, #3959); the app links its
     // own examples in the data folder.
