@@ -85,6 +85,7 @@ import {
   appendFileSync,
   existsSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -102,6 +103,12 @@ const writtenInChinese = (sentences) => {
   return han > 0 && han >= (text.match(/\p{Script=Latin}+/gu)?.length ?? 0);
 };
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
+// Atomic replace so a polling spec never reads a truncated or half-written sidecar file (#1741).
+const writeAtomic = (path, content) => {
+  const temp = `${path}.tmp.${process.pid}`;
+  writeFileSync(temp, content);
+  renameSync(temp, path);
+};
 const readOr = (path, fallback) => {
   try {
     return readFileSync(path, "utf8").trim() || fallback;
@@ -933,7 +940,7 @@ async function run(message) {
         changes: [{ paragraph: "¶0+", text: markdown }],
       });
       const after = await use("read_mind", { mindId, named: true });
-      writeFileSync(
+      writeAtomic(
         `${modeFile}.told`,
         JSON.stringify({ ...(told ?? {}), markdown: after?.markdown ?? "" }),
       );
@@ -975,7 +982,7 @@ async function run(message) {
             changes: [{ paragraph: `¶${Math.max(0, ...names)}+`, text }],
           }),
         );
-        writeFileSync(`${modeFile}.told`, JSON.stringify(told));
+        writeAtomic(`${modeFile}.told`, JSON.stringify(told));
       };
       await atEnd(
         chinese
@@ -1664,7 +1671,7 @@ async function askingModes() {
       stdio: "ignore",
       windowsHide: true,
     });
-    writeFileSync(`${modeFile}.child`, `${process.pid} ${child.pid}`);
+    writeAtomic(`${modeFile}.child`, `${process.pid} ${child.pid}`);
     child.unref();
     await ownCall(QUESTIONS.command);
     end("Ran it.");
