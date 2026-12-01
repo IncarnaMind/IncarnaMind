@@ -134,6 +134,7 @@ import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./sc
 import { unsureSpansIn } from "./scan/layout";
 import { MIN_PAGE_TEXT } from "./scan/pages";
 import {
+  bestPassagesOf,
   distinctPassages,
   fuseRankingScores,
   fuseRankings,
@@ -2850,17 +2851,19 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     /**
-     * One page of an agent's search (#3989), and what the whole search matched: each result its
-     * Document's best Passage (`byDocument`) or every matching Passage, in an order that doesn't
-     * depend on the page (see `rankedPage`). With vector search (embeddings on), hybrid search's
-     * best Passages come first, as its Tool ranks them, and keyword search's order goes on with
-     * the rest.
+     * One page of an agent's search (#3989), and what the whole search matched: a result for each
+     * Document, its best Passage with up to `perDocument` in all of those that match best, in the
+     * Document's order; or with no `perDocument`, a result for each matching Passage. The order
+     * doesn't depend on the page (see `rankedPage`). With vector search (embeddings on), hybrid
+     * search's best Passages come first, as its Tool ranks them, and keyword search's order goes
+     * on with the rest.
      */
     async searchPage(
       query: string,
       documentIds: readonly string[],
-      options: { byDocument: boolean; offset: number; count: number },
+      options: { perDocument?: number; offset: number; count: number },
     ): Promise<SearchPage> {
+      const byDocument = options.perDocument !== undefined;
       const listed = searchScope(documentIds, true) ?? [];
       // Reaching every Document search can read, it searches them all with no list: matching
       // each Passage against a list of 10,000 ids took a third of a search's time (#3989).
@@ -2897,19 +2900,17 @@ export function createDocuments(options: DocumentsOptions) {
         const shown = new Set<string>();
         first = fused.flatMap((seq) => {
           const documentId = documentOf.get(seq);
-          if (documentId === undefined || (options.byDocument && shown.has(documentId))) return [];
+          if (documentId === undefined || (byDocument && shown.has(documentId))) return [];
           shown.add(documentId);
           return [{ seq, documentId }];
         });
       }
       const fromFirst = first.slice(options.offset, options.offset + options.count);
       const rest = rankedPage(db, query, scope, {
-        byDocument: options.byDocument,
+        byDocument,
         offset: Math.max(0, options.offset - first.length),
         count: options.count - fromFirst.length,
-        skip: options.byDocument
-          ? first.map((each) => each.documentId)
-          : first.map((each) => each.seq),
+        skip: byDocument ? first.map((each) => each.documentId) : first.map((each) => each.seq),
       });
       const held = wordsHeld(
         db,
@@ -2920,12 +2921,34 @@ export function createDocuments(options: DocumentsOptions) {
         ...fromFirst.map((each) => ({ ...each, matched: held.get(each.documentId) ?? 0 })),
         ...rest.hits,
       ];
-      const matched = new Map(hits.map((hit) => [hit.seq, hit.matched]));
+      const best = bestPassagesOf(
+        db,
+        query,
+        hits.filter((hit) => hit.matched > 0).map((hit) => hit.documentId),
+        options.perDocument ?? 0,
+      );
+      const matched = new Map(hits.map((hit) => [hit.documentId, hit.matched]));
+      const passages = windowedPassagesBySeq(
+        db,
+        hits.flatMap((hit) =>
+          [hit.seq, ...(best.get(hit.documentId) ?? []).filter((seq) => seq !== hit.seq)].slice(
+            0,
+            options.perDocument ?? 1,
+          ),
+        ),
+      );
+      const at = new Map(hits.map((hit, index) => [hit.documentId, index]));
+      if (byDocument) {
+        passages.sort(
+          (a, b) =>
+            (at.get(a.documentId) ?? 0) - (at.get(b.documentId) ?? 0) || a.position - b.position,
+        );
+      }
       return {
-        passages: windowedPassagesBySeq(
-          db,
-          hits.map((hit) => hit.seq),
-        ).map((passage) => ({ ...passage, matched: matched.get(passage.seq) ?? 0 })),
+        passages: passages.map((passage) => ({
+          ...passage,
+          matched: matched.get(passage.documentId) ?? 0,
+        })),
         results: first.length + rest.results,
         matchedPassages: rest.passages,
         // A Document vector search alone found holds no word of the query, yet is a result.

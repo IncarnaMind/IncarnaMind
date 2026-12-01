@@ -8262,9 +8262,9 @@ export const zhCN = {
   "agents.deck.proposeLeft.other":
     "为免结果过长，还有 {count} 条提醒没有列出（{overflow} 处超出文本框、{unfound} 个未找到的引用）：请在 IncarnaMind 中查看待确认的幻灯片修改，或减少单次修改的页数。",
   "agents.search.left.one":
-    "本页还有 1 个段落放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
+    "本页还有 1 条结果放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
   "agents.search.left.other":
-    "本页还有 {count} 个段落放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
+    "本页还有 {count} 条结果放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
   "agents.search.clipped":
     "该段落已截断以控制长度：请调用 read_passages 并把 passageId 设为“{passageId}”分段读取。",
   "agents.search.phrasesTooMuch":

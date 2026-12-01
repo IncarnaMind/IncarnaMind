@@ -8827,9 +8827,9 @@ export const en = {
   "agents.deck.proposeLeft.other":
     "{count} more warnings weren’t listed, to keep this answer short ({overflow} overflow, {unfound} unfound Citations): review the pending deck change in IncarnaMind or propose fewer slides at once.",
   "agents.search.left.one":
-    "1 more passage on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+    "1 more result on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
   "agents.search.left.other":
-    "{count} more passages on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+    "{count} more results on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
   "agents.search.clipped":
     "This passage was clipped to fit: call read_passages with passageId “{passageId}” to read it in parts.",
   "agents.search.phrasesTooMuch":

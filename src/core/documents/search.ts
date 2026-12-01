@@ -232,6 +232,48 @@ export function rankedPage(
   };
 }
 
+/**
+ * Of each of these Documents, up to `most` of its Passages whose text holds a word of the query,
+ * best first by the rank `rankedPage` orders them by (#3989).
+ */
+export function bestPassagesOf(
+  db: Database,
+  query: string,
+  documentIds: readonly string[],
+  most: number,
+): Map<string, number[]> {
+  const match = keywordQuery(query);
+  const best = new Map<string, number[]>();
+  if (!match || documentIds.length === 0 || most < 1) return best;
+  // Each Document's Passages by their range of seqs, the ranges first: the index looked up for one
+  // Passage at a time took ten times as long at 10,000 Documents (#3989).
+  const rows = db.all<{ seq: number; documentId: string }>(
+    `WITH ranges AS MATERIALIZED (
+       SELECT document_id, min(seq) AS low, max(seq) AS high FROM passages
+       WHERE document_id IN (SELECT value FROM json_each(?2)) AND deleted_at IS NULL
+       GROUP BY document_id
+     ),
+     scored AS MATERIALIZED (
+       SELECT p.seq, p.document_id, p.position, bm25(passages_fts) AS score
+       FROM ranges r CROSS JOIN passages_fts CROSS JOIN passages p
+       WHERE passages_fts MATCH ?1 AND passages_fts.rowid BETWEEN r.low AND r.high
+         AND p.seq = passages_fts.rowid AND p.document_id = r.document_id AND p.deleted_at IS NULL
+     )
+     SELECT seq, document_id AS documentId FROM (
+       SELECT seq, document_id,
+         row_number() OVER (PARTITION BY document_id ORDER BY score, position, seq) AS nth
+       FROM scored
+     ) WHERE nth <= ?3 ORDER BY document_id, nth`,
+    [match, JSON.stringify(documentIds), most],
+  );
+  for (const row of rows) {
+    const seqs = best.get(row.documentId);
+    if (seqs) seqs.push(row.seq);
+    else best.set(row.documentId, [row.seq]);
+  }
+  return best;
+}
+
 /** What an agent's search finds (see `rankedPage`): one page, and what the whole search matched. */
 export interface SearchPage {
   /** Each with how many of its Document's Passages hold a word of the query (`RankedHit`). */

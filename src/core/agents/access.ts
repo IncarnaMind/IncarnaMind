@@ -1090,6 +1090,11 @@ export interface PersistedReplyCitations {
 
 /** Results per page of a search. */
 export const SEARCH_PAGE_SIZE = 5;
+/**
+ * The most Passages of one Document its result shows in a search by Document: a figure asked for
+ * by its label was, in every Document that held it, among its three best (#3989).
+ */
+export const SEARCH_PASSAGES_PER_RESULT = 3;
 /** The most characters of a Passage a result carries. */
 export const PASSAGE_CHARS = 1200;
 /** The most Passages read before or after one. */
@@ -1287,7 +1292,7 @@ export interface AgentAccessDeps {
   searchPage(
     query: string,
     documentIds: readonly string[],
-    options: { byDocument: boolean; offset: number; count: number },
+    options: { perDocument?: number; offset: number; count: number },
   ): Promise<SearchPage>;
   /**
    * The Documents among these that could hold one of the phrases, each given by its words; null
@@ -6861,22 +6866,38 @@ export function createAgentAccess(
         // its words don't fill the pages with one Document's Passages (#3989).
         const byDocument = documentIds.length > SEARCH_PAGE_SIZE;
         const searched = await deps.searchPage(words, documentIds, {
-          byDocument,
+          ...(byDocument && { perDocument: SEARCH_PASSAGES_PER_RESULT }),
           offset: start,
           count: SEARCH_PAGE_SIZE,
         });
         // What the agent reaches may have changed during the search: only what it reaches now is told.
         const granted = deps.admit(pairingId);
         const reach = new Set(scopeOf(granted, input?.folderIds));
-        const shown = searched.passages.filter((passage) => reach.has(passage.documentId));
         const terms = keywordTerms(words);
         const cited = input?.cited === true;
-        const passages = shown.map((passage): AgentPassage => {
-          const result = asResult(granted, passage, terms, cited);
-          return byDocument && passage.matched > 1
-            ? { ...result, more: passage.matched - 1 }
-            : result;
-        });
+        // A Document's Passages come one after another in its result (`searchPage`).
+        const results: { passages: AgentPassage[]; matched: number }[] = [];
+        for (const passage of searched.passages) {
+          if (!reach.has(passage.documentId)) continue;
+          const told = asResult(granted, passage, terms, cited);
+          const last = results.at(-1);
+          if (byDocument && last?.passages[0]?.documentId === passage.documentId) {
+            last.passages.push(told);
+          } else {
+            results.push({ passages: [told], matched: passage.matched });
+          }
+        }
+        // `more` on a result's last Passage: how many of its Document's matching ones it doesn't show.
+        const shownOf = (
+          result: { passages: AgentPassage[]; matched: number },
+          count = result.passages.length,
+        ): AgentPassage[] => {
+          const kept = result.passages.slice(0, count);
+          const last = kept.at(-1);
+          const more = result.matched - kept.length;
+          return byDocument && last && more > 0 ? [...kept.slice(0, -1), { ...last, more }] : kept;
+        };
+        const passages = results.flatMap((result) => result.passages);
         // Told with every page: only the agent can tell whether its Passages answer the User.
         const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
         const orderedIds = [...new Set([...passages.map((each) => each.documentId), ...reach])];
@@ -6893,12 +6914,13 @@ export function createAgentAccess(
             : null;
         const buildSearch = (
           kept: AgentPassage[],
+          keptResults: number,
           omitted: number,
           clippedId?: string,
         ): AgentSearchResult => {
           const nextFrom =
             omitted > 0 || (input?.from !== undefined && hasMorePages)
-              ? start + kept.length
+              ? start + keptResults
               : undefined;
           return {
             passages: kept,
@@ -6928,22 +6950,39 @@ export function createAgentAccess(
               : {}),
           };
         };
-        const fitted = fitWhile(passages.length, (count) =>
-          buildSearch(passages.slice(0, count), passages.length - count),
+        // Fewer results on a page before fewer Passages in one, and a Passage clipped last.
+        const fitted = fitWhile(results.length, (count) =>
+          buildSearch(
+            results.slice(0, count).flatMap((result) => shownOf(result)),
+            count,
+            results.length - count,
+          ),
         );
         let result = fitted.result;
-        if (fitted.count === 0 && passages[0]) {
-          const first = passages[0];
-          result = fitWhile(first.text.length, (chars) => {
-            const clipped: AgentPassage = {
-              passageId: first.passageId,
-              documentId: first.documentId,
-              document: first.document,
-              location: first.location,
-              text: `${safeSlice(first.text, chars)}…`,
-            };
-            return buildSearch([clipped], passages.length - 1, first.passageId);
-          }).result;
+        const firstResult = results[0];
+        if (fitted.count === 0 && firstResult) {
+          const some = fitWhile(firstResult.passages.length, (count) =>
+            buildSearch(shownOf(firstResult, count), 1, results.length - 1),
+          );
+          result = some.result;
+          const first = firstResult.passages[0];
+          if (some.count === 0 && first) {
+            result = fitWhile(first.text.length, (chars) => {
+              const clipped: AgentPassage = {
+                passageId: first.passageId,
+                documentId: first.documentId,
+                document: first.document,
+                location: first.location,
+                text: `${safeSlice(first.text, chars)}…`,
+              };
+              return buildSearch(
+                shownOf({ passages: [clipped], matched: firstResult.matched }),
+                1,
+                results.length - 1,
+                first.passageId,
+              );
+            }).result;
+          }
         }
         return {
           result,

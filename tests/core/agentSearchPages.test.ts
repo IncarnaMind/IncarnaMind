@@ -18,12 +18,20 @@ import { replyingModel } from "../helpers/models";
 type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
 
 interface Searched {
-  passages: { passageId: string; documentId: string; document: string; more?: number }[];
+  passages: {
+    passageId: string;
+    documentId: string;
+    document: string;
+    text: string;
+    more?: number;
+  }[];
   page: number;
   more: boolean;
+  nextFrom?: number;
   matched?: { passages: number; documents: number };
   unmatched?: string[];
   note?: string;
+  left?: string;
 }
 interface Found {
   phrases: { phrase: string; documents: number; without: number }[];
@@ -86,6 +94,35 @@ const search = async (agent: Agent, args: Record<string, unknown>) => {
   return { out: result.structuredContent as Searched, text: resultText(result) };
 };
 
+/** A search's results: each Document's Passages, one after another, as one result. */
+const resultsOf = (passages: Searched["passages"]) =>
+  passages.reduce<Searched["passages"][]>((results, passage) => {
+    const last = results.at(-1);
+    if (last?.[0]?.documentId === passage.documentId) last.push(passage);
+    else results.push([passage]);
+    return results;
+  }, []);
+
+/** The Passages of a Document in its order, read from its start. */
+async function readOrder(agent: Agent, documentId: string) {
+  const ids: string[] = [];
+  let from: string | null | undefined;
+  do {
+    const result = await agent.callTool({
+      name: "read_passages",
+      arguments: from ? { from } : { documentId },
+    });
+    expect(result.isError, resultText(result)).toBeFalsy();
+    const out = result.structuredContent as {
+      passages: { passageId: string }[];
+      next: string | null;
+    };
+    ids.push(...out.passages.map((each) => each.passageId));
+    from = out.next;
+  } while (from);
+  return ids;
+}
+
 /** Every page of a search, until one says there is no more. */
 async function everyPage(agent: Agent, args: Record<string, unknown>) {
   const pages: Searched[] = [];
@@ -97,7 +134,7 @@ async function everyPage(agent: Agent, args: Record<string, unknown>) {
 }
 
 describe("a search of a large Library (#3989)", () => {
-  // protects=a search over more Documents than a page gives a result for each Document, each saying how many more of its Passages matched, pages on past the fifth with none repeated, says on every page what it matched, and answers a page past the last in plain words; fails_when=one Document's Passages fill the pages, a matched Passage is neither shown nor counted, the pages stop at five or repeat a Document, or a page past the end is a validation error
+  // protects=a search over more Documents than a page gives a result for each Document, up to three of its Passages and how many more matched, pages on past the fifth with none repeated, says on every page what it matched, and answers a page past the last in plain words; fails_when=one Document's Passages fill the pages, a matched Passage is neither shown nor counted, the pages stop at five or repeat a Document, or a page past the end is a validation error
   it("gives each Document once, with how many more of its Passages matched", async () => {
     const files = Object.fromEntries(
       Array.from({ length: 27 }, (_, index) => [
@@ -113,8 +150,9 @@ describe("a search of a large Library (#3989)", () => {
     const { agent, folder, documents } = await harbour(files);
     const pages = await everyPage(agent, { query: "ferry", folderIds: [folder.id] });
     expect(pages).toHaveLength(6);
-    const results = pages.flatMap((page) => page.passages);
-    expect(results.map((each) => each.documentId).sort()).toEqual(
+    expect(pages.every((page) => resultsOf(page.passages).length <= 5)).toBe(true);
+    const results = pages.flatMap((page) => resultsOf(page.passages));
+    expect(results.map((each) => each[0]?.documentId).sort()).toEqual(
       documents.map((each) => each.id).sort(),
     );
     const matched = pages[0]?.matched;
@@ -122,15 +160,126 @@ describe("a search of a large Library (#3989)", () => {
       true,
     );
     expect(matched?.documents).toBe(27);
-    expect(results.reduce((sum, each) => sum + 1 + (each.more ?? 0), 0)).toBe(matched?.passages);
-    const longest = results.find((each) => each.document === "Harbour log 01");
-    expect(longest?.more).toBeGreaterThan(3);
+    const passages = results.flat();
+    expect(new Set(passages.map((each) => each.passageId)).size).toBe(passages.length);
+    expect(passages.reduce((sum, each) => sum + 1 + (each.more ?? 0), 0)).toBe(matched?.passages);
+    const longest = results.find((each) => each[0]?.document === "Harbour log 01") ?? [];
+    expect(longest).toHaveLength(3);
+    expect(longest.slice(0, -1).every((each) => each.more === undefined)).toBe(true);
+    expect(longest.at(-1)?.more).toBeGreaterThan(3);
     expect(pages.at(-1)?.more).toBe(false);
 
     const past = await search(agent, { query: "ferry", folderIds: [folder.id], page: 9 });
     expect(past.out.passages).toEqual([]);
     expect(past.out.more).toBe(false);
     expect(past.out.note).toBe("Page 9 is past the last page of results, page 6.");
+    await agent.close();
+  });
+
+  // protects=a Document's result shows the Passages that match best, as a search inside it alone ranks them, in the Document's order, and counts the rest it matched (#3989); fails_when=a result shows its Document's first matching Passages rather than its best, shows them out of the Document's order, or counts a shown one again as more
+  it("shows a Document's best Passages in its result, in the Document's order", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const source = await createSourceFolder();
+    for (let index = 1; index <= 6; index += 1) {
+      await writeSourceFile(
+        source,
+        `Pier log ${index}.md`,
+        written(`Pier log ${index}`, 6, [index - 1], "ferry"),
+      );
+    }
+    const pier = await linkWithoutFolderAndProcess(core, source);
+    const dense = "the ferry, the night ferry and the cargo ferry waited for the ferry pilot";
+    const report = [
+      "# Ferry report",
+      "",
+      ...Array.from({ length: 40 }, (_, index) =>
+        index === 1 || index === 9
+          ? `${FILLER} On day ${index + 1} the ferry ran late. ${FILLER}`
+          : index === 28 || index === 29 || index === 31
+            ? `${FILLER} On day ${index + 1} ${dense}. ${FILLER}`
+            : `${FILLER} ${FILLER} ${FILLER}`,
+      ).flatMap((paragraph) => [paragraph, ""]),
+    ].join("\n");
+    const reports = await createSourceFolder();
+    await writeSourceFile(reports, "Ferry report.md", report);
+    const [reportDocument] = await linkWithoutFolderAndProcess(core, reports);
+    if (!reportDocument) throw new Error("Ferry report missing");
+    const harbourFolder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    const reportFolder = await core.createLibraryGroup({ name: "Reports", description: "" });
+    for (const each of pier) await core.assignDocumentGroup(each.id, harbourFolder.id);
+    await core.assignDocumentGroup(reportDocument.id, reportFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [harbourFolder.id, reportFolder.id],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const inside = await everyPage(agent, { query: "ferry", folderIds: [reportFolder.id] });
+    const ranked = inside.flatMap((page) => page.passages).map((each) => each.passageId);
+    expect(ranked.length).toBeGreaterThan(4);
+    const order = await readOrder(agent, reportDocument.id);
+    const firstMatching = order.filter((id) => ranked.includes(id)).slice(0, 3);
+    const best = ranked.slice(0, 3);
+    expect(firstMatching).not.toEqual(
+      [...best].sort((a, b) => order.indexOf(a) - order.indexOf(b)),
+    );
+
+    const { out } = await search(agent, {
+      query: "ferry",
+      folderIds: [harbourFolder.id, reportFolder.id],
+    });
+    const shown = resultsOf(out.passages).find((each) => each[0]?.document === "Ferry report");
+    expect(shown?.map((each) => each.passageId)).toEqual(
+      [...best].sort((a, b) => order.indexOf(a) - order.indexOf(b)),
+    );
+    expect(shown?.slice(0, -1).every((each) => each.more === undefined)).toBe(true);
+    expect(shown?.at(-1)?.more).toBe(ranked.length - 3);
+    await agent.close();
+  });
+
+  // protects=a page too big for what the AI program keeps whole gives fewer Documents, each with all the Passages its result shows, before it cuts one Document's Passages, and says from where the rest goes on, every Document given once (#3989); fails_when=a page cuts a Document's Passages while it still gives several Documents, or a Document is left out or given twice across the pages
+  it("gives fewer Documents on a page before it cuts one Document's Passages", async () => {
+    const line = (index: number) =>
+      `石英矿第${index + 1}号采区的记录显示，这一周的产量比上一周多了一些，运输车辆按时进出，仓库里的石英样品已经分类保存，检验员逐一核对了编号和重量，没有发现差错。`;
+    const files = Object.fromEntries(
+      Array.from({ length: 7 }, (_, index) => [
+        `石英采区报告${index + 1}.md`,
+        [`# 石英采区报告${index + 1}`, "", ...Array.from({ length: 30 }, (_, at) => line(at))].join(
+          "\n\n",
+        ),
+      ]),
+    );
+    const { agent, folder } = await harbour(files);
+    const pages: Searched[] = [];
+    let from: number | undefined;
+    do {
+      const { out } = await search(agent, {
+        query: "石英",
+        folderIds: [folder.id],
+        ...(from !== undefined && { from }),
+      });
+      pages.push(out);
+      from = out.nextFrom;
+    } while (from !== undefined && pages.length < 10);
+    const first = pages[0];
+    const firstResults = resultsOf(first?.passages ?? []);
+    expect(firstResults.length).toBeGreaterThan(0);
+    expect(firstResults.length).toBeLessThan(5);
+    expect(firstResults.every((each) => each.length === 3)).toBe(true);
+    expect(first?.nextFrom).toBe(firstResults.length);
+    expect(first?.left).toContain(`from ${firstResults.length}`);
+    const results = pages.flatMap((page) => resultsOf(page.passages));
+    expect(results.map((each) => each[0]?.document).sort()).toEqual(
+      Object.keys(files)
+        .map((name) => name.replace(/\.md$/, ""))
+        .sort(),
+    );
+    const passages = results.flat();
+    expect(passages.reduce((sum, each) => sum + 1 + (each.more ?? 0), 0)).toBe(
+      first?.matched?.passages,
+    );
     await agent.close();
   });
 
@@ -155,6 +304,29 @@ describe("a search of a large Library (#3989)", () => {
     const told = new Set(results.map((each) => each.documentId));
     expect(copies.filter((id) => told.has(id))).toHaveLength(1);
     expect(results.filter((each) => each.document === "Pier log").length).toBeGreaterThan(0);
+    await agent.close();
+  });
+
+  // protects=a search inside a few Documents gives their matching Passages best first across the Documents, one Document's best before another's and its weakest after it (#3989); fails_when=the Passages come grouped by Document rather than ranked
+  it("ranks the Passages inside a few Documents across them, best first", async () => {
+    const paragraphs = (at: Record<number, string>) =>
+      Array.from({ length: 20 }, (_, index) => at[index] ?? `${FILLER} ${FILLER} ${FILLER}`)
+        .flatMap((paragraph) => [paragraph, ""])
+        .join("\n");
+    const { agent, folder } = await harbour({
+      "Ferry notes.md": `# Ferry notes\n\n${paragraphs({
+        0: `${FILLER} The ferry, the night ferry, the cargo ferry and the island ferry sailed. ${FILLER}`,
+        19: `${FILLER} A ferry was mentioned once. ${FILLER}`,
+      })}`,
+      "Quay notes.md": `# Quay notes\n\n${paragraphs({
+        10: `${FILLER} The ferry and the night ferry tied up. ${FILLER}`,
+      })}`,
+    });
+    const pages = await everyPage(agent, { query: "ferry", folderIds: [folder.id] });
+    const told = pages.flatMap((page) => page.passages).map((each) => each.document);
+    expect(told[0]).toBe("Ferry notes");
+    expect(told.at(-1)).toBe("Ferry notes");
+    expect(told.slice(1, -1)).toContain("Quay notes");
     await agent.close();
   });
 
