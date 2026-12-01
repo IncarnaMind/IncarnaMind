@@ -304,26 +304,41 @@ test("the Source location filter is 文件位置 in the Chinese interface (#1507
 });
 
 test("words nothing in the Library matches are asked about in the assistant, by Enter or the line's button, in English and Chinese (#763)", async () => {
+  test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1440, 900);
   const library = await openFullLibrary(window, sources);
   await useLocalChatModel(window);
   const search = library.getByTestId("library-search");
   const asked = window.getByTestId("assistant-question");
+  const answers = window.getByTestId("assistant-answer");
+  const queued = window.getByTestId("ask-queued");
 
   await search.click();
-  await window.keyboard.type("harbour tide tables");
+  await window.keyboard.type("harbour tide tables slowly");
   const line = library.getByTestId("library-no-match");
-  await expect(line.getByTestId("library-ask")).toHaveText("Ask about “harbour tide tables”");
+  await expect(line.getByTestId("library-ask")).toHaveText(
+    "Ask about “harbour tide tables slowly”",
+  );
   await window.keyboard.press("Enter");
-  await expect(asked.last()).toContainText("harbour tide tables");
+  await expect(asked.last()).toContainText("harbour tide tables slowly");
+  await expect(answers.first()).toHaveAttribute("data-status", "streaming");
 
+  // Pressed while the first Answer still streams, the Library ask queues in sight and runs next.
   await setLanguage(window, "zh-CN");
   await search.fill("潮汐时刻表");
   await expect(line.getByTestId("library-ask")).toHaveText("就“潮汐时刻表”提问");
   await expect(line.getByTestId("library-clear-narrowing")).toBeVisible();
   await pointAndClick(window, line.getByTestId("library-ask"));
+  await expect(queued).toContainText("这条回答结束后接着问");
+
+  await expect(answers.first()).toHaveAttribute("data-status", "done", { timeout: 60_000 });
+  await expect(queued).toHaveCount(0);
+  await expect(asked).toHaveCount(2);
+  await expect(asked.first()).toContainText("harbour tide tables slowly");
   await expect(asked.last()).toContainText("潮汐时刻表");
+  await expect(answers).toHaveCount(2);
+  await expect(answers.last()).toHaveAttribute("data-status", "done", { timeout: 30_000 });
   await app.close();
 });
 
