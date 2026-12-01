@@ -6,9 +6,11 @@
  * chat comes in the result of the report before it, with the sentences the report left to report
  * again first, and a sentence is too long, or not, the same way whether its page holds the rules.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { RULES_GIVEN } from "../../src/core/agents/ownCheck";
+import * as resultBound from "../../src/core/agents/resultBound";
 import { RESULT_BYTES, RESULT_TOKENS, resultSize } from "../../src/core/agents/resultBound";
+import { estimateTokens } from "../../src/core/answers/context";
 import { translate } from "../../src/shared/i18n";
 import {
   agentsAdapter,
@@ -940,6 +942,125 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       await core.close();
     }
   }, 120_000);
+
+  // protects=the results a check holds are counted by task, not named one by one, once naming them would take more than a page has room for beside the rules: such a page keeps the rules whole, says truly how many results each task holds, and gives sentences within the bound; fails_when=the page's rules are cut, a count is wrong, or no sentence comes beside them
+  it("counts the results a check holds by task once naming them would crowd out the rules", async () => {
+    const note = Array.from(
+      { length: 2_000 },
+      (_, at) => `Pier ${at + 1} handled ${at * 7 + 3} ships.`,
+    );
+    const { core, agent, launch, mindId } = await library(note);
+    const bound = vi.spyOn(resultBound, "resultBoundFor");
+    try {
+      const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+      const rules = first.how ?? "";
+      expect(rules.startsWith(RULES)).toBe(true);
+      const held = new Map<string, number[]>();
+      const named = () =>
+        [...held]
+          .map(([task, numbers]) =>
+            translate("en", "agents.check.holdsOfTask", { numbers: runs(numbers), task }),
+          )
+          .join("; ");
+      let next = first;
+      // Every other sentence of each page reported, so what the check holds runs in short pieces.
+      while (named().length < 6_000) {
+        const odd = (next.sentences ?? []).flatMap(({ n }) =>
+          n % 2 === 1 ? [{ n, verdict: "not found" }] : [],
+        );
+        expect(odd.length).toBeGreaterThan(0);
+        const result = (
+          await page(agent, "report_check", { mindId, task: next.task, results: odd })
+        ).given;
+        expect(result.marked).toBe(odd.length);
+        held.set(
+          next.task ?? "",
+          odd.map(({ n }) => n),
+        );
+        next =
+          (result.sentences ?? []).length > 0
+            ? result
+            : (await page(agent, "check_mind_yourself", { mindId })).given;
+      }
+      const count = [...held.values()].reduce((sum, numbers) => sum + numbers.length, 0);
+      const counted = translate("en", "agents.check.holdsCounted", {
+        count,
+        sentences: [...held]
+          .map(([task, numbers]) =>
+            translate(
+              "en",
+              numbers.length === 1
+                ? "agents.check.holdsCountOfTask.one"
+                : "agents.check.holdsCountOfTask.other",
+              { count: numbers.length, task },
+            ),
+          )
+          .join("; "),
+      });
+      // Room for the rules and some sentences beside them, but not for each result named.
+      const narrow = { tokens: estimateTokens(rules) + 1_000, bytes: RESULT_BYTES * 4 };
+      expect(estimateTokens(named())).toBeGreaterThan(1_000);
+      bound.mockReturnValue(narrow);
+      const other = await connectLegacyAgent(launch);
+      try {
+        const given = (await page(other, "check_mind_yourself", { mindId })).given;
+        expect(given.how?.endsWith(rules)).toBe(true);
+        expect(given.how).toContain(counted);
+        expect((given.sentences ?? []).length).toBeGreaterThan(0);
+        expect(resultSize(given).tokens).toBeLessThanOrEqual(narrow.tokens);
+      } finally {
+        await other.close();
+      }
+    } finally {
+      bound.mockRestore();
+      await agent.close();
+      await core.close();
+    }
+  }, 300_000);
+
+  // protects=once even counting a check's held results task by task would be too long, a page says only how many results it holds and from how many tasks, which is true; fails_when=the page names or counts them task by task past that length, or the numbers are wrong
+  it("says only how many tasks gave the results a check holds once counting them by task is too long", async () => {
+    const note = Array.from(
+      { length: 600 },
+      (_, at) => `Pier ${at + 1} handled ${at * 7 + 3} ships.`,
+    );
+    const { core, agent, mindId } = await library(note);
+    try {
+      const held = new Map<string, number>();
+      let next = (await page(agent, "check_mind_yourself", { mindId })).given;
+      const named = () =>
+        [...held.keys()]
+          .map((task) =>
+            translate("en", "agents.check.holdsOfTask", { numbers: runs([1, 3, 5, 7]), task }),
+          )
+          .join("; ");
+      const counted = () =>
+        [...held]
+          .map(([task, count]) =>
+            translate("en", "agents.check.holdsCountOfTask.other", { count, task }),
+          )
+          .join("; ");
+      // Four results a page, each task's apart, so every task is one more to name or count.
+      while (named().length <= 2_000 || counted().length <= 2_000) {
+        const results = [1, 3, 5, 7].map((n) => ({ n, verdict: "not found" }));
+        const result = (await page(agent, "report_check", { mindId, task: next.task, results }))
+          .given;
+        expect(result.marked).toBe(results.length);
+        held.set(next.task ?? "", results.length);
+        expect((result.sentences ?? []).length).toBeGreaterThan(0);
+        next = result;
+      }
+      const count = [...held.values()].reduce((sum, each) => sum + each, 0);
+      expect(next.next).toContain(
+        translate("en", "agents.check.holdsOfTasks", { count, tasks: held.size }),
+      );
+      expect(next.next).not.toContain(" of task ");
+      withinBound(next);
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 300_000);
 
   // protects=a run whose report reaches IncarnaMind after the app restarted mid-check lands, and its next page has the rules, not told they are the same as before, as the restarted app gave none; fails_when=the report doesn't land, or its next page comes without the rules or says they are the same
   it("gives the rules with the next page after the app restarts mid-check", async () => {

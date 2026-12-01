@@ -1271,6 +1271,12 @@ const READY_QUOTE_CHARS = 300;
 const EXPLANATION_CHARS = 1_000;
 /** The longest Location a result names: a heading's path, a page, a time. */
 const LOCATION_CHARS = 200;
+/**
+ * The longest naming of the results a check holds that leads its pages: past it they are counted
+ * by task, then by how many tasks gave them. The line leads the rules, and a page that cannot fit
+ * both would lose the rules' end (#3948).
+ */
+const HELD_CHARS = 2_000;
 
 const FOR_CHAT =
   "In external chat outside IncarnaMind, replace each found token with its document name and location if given. Keep the exact tokens in Notes, Note-conversation replies, and check drafts.";
@@ -5134,6 +5140,38 @@ export function createAgentAccess(
       task,
     });
   };
+  /** A Note's sentences as a check reads them now, drawing no task: all, or those still to judge. */
+  const sentencesNow = (
+    pairing: AdmittedPairing,
+    mindId: string,
+    all: boolean,
+    scopeMindId: string,
+    runKey: string,
+  ) => {
+    const sentences = deps.checkTask(
+      mindId,
+      checkReach(pairing),
+      all,
+      libraryVersionOf(pairing, scopeMindId),
+      undefined,
+      true,
+      runKey,
+    );
+    return sentences.ok ? sentences.value.sentences : null;
+  };
+  /**
+   * Whether a result a check landed stands: its sentence is in the Note as it was judged (`now`,
+   * their ids) and isn't still to judge. An edit gives the sentence another id; a result the User
+   * took off, or one whose Document changed, leaves it to judge.
+   */
+  const standsAmong = (
+    now: ReadonlySet<string>,
+    toJudge: readonly Parameters<typeof sentenceIdOf>[0][],
+    nothing: ReadonlySet<string>,
+  ): ((id: string) => boolean) => {
+    const open = new Set(toJudge.map(sentenceIdOf));
+    return (id) => (now.has(id) || nothing.has(id)) && !open.has(id);
+  };
   /** "1–34, 40": each run of following numbers as its first and last. */
   const numberRuns = (numbers: readonly number[]): string => {
     const sorted = [...new Set(numbers)].sort((a, b) => a - b);
@@ -5167,18 +5205,37 @@ export function createAgentAccess(
   ): string | undefined => {
     const language = deps.language();
     const count = held.reduce((sum, each) => sum + each.numbers.length, 0);
-    const sentences = held
-      .map(({ task, numbers }) =>
-        t("agents.check.holdsOfTask", { numbers: numberRuns(numbers), task }),
-      )
-      .join(language === "zh-CN" ? "；" : "; ");
+    const separator = language === "zh-CN" ? "；" : "; ";
+    const holds = (): string => {
+      const sentences = held
+        .map(({ task, numbers }) =>
+          t("agents.check.holdsOfTask", { numbers: numberRuns(numbers), task }),
+        )
+        .join(separator);
+      if (sentences.length <= HELD_CHARS) {
+        return t(count === 1 ? "agents.check.holds.one" : "agents.check.holds.other", {
+          count,
+          sentences,
+        });
+      }
+      const counted = held
+        .map(({ task, numbers }) =>
+          t(
+            numbers.length === 1
+              ? "agents.check.holdsCountOfTask.one"
+              : "agents.check.holdsCountOfTask.other",
+            { count: numbers.length, task },
+          ),
+        )
+        .join(separator);
+      return counted.length <= HELD_CHARS
+        ? t("agents.check.holdsCounted", { count, sentences: counted })
+        : t("agents.check.holdsOfTasks", { count, tasks: held.length });
+    };
     const lines = [
       ...(count > 0
         ? [
-            t(count === 1 ? "agents.check.holds.one" : "agents.check.holds.other", {
-              count,
-              sentences,
-            }),
+            holds(),
             t(count === 1 ? "agents.check.holdsGiven.one" : "agents.check.holdsGiven.other"),
           ]
         : []),
@@ -5544,27 +5601,12 @@ export function createAgentAccess(
         ]
       : inOrder;
     if (doneInAgain && pendingSentences.length === 0) doneInAgain.done = true;
-    // A landed result stands while its sentence is in the Note as it was judged and isn't still to
-    // judge: an edit gives the sentence another id, and a changed Document gives it again.
-    const read = (all: boolean) => {
-      const sentences = deps.checkTask(
-        mind.id,
-        checkReach(pairing),
-        all,
-        libraryVersionOf(pairing, scopeMindId),
-        undefined,
-        true,
-        runKey,
-      );
-      return sentences.ok ? sentences.value.sentences : null;
-    };
+    const read = (all: boolean) => sentencesNow(pairing, mind.id, all, scopeMindId, runKey);
     const inNote = way === "handed" || lead !== null ? (every ? allSentences : read(true)) : null;
     const now = inNote ? new Set(inNote.map(sentenceIdOf)) : null;
     const standsIn = (subject: DirectCheck): ((id: string) => boolean) | null => {
       const toJudge = (subject.again === undefined) === !every ? pendingSentences : read(false);
-      if (!now || !toJudge) return null;
-      const open = new Set(toJudge.map(sentenceIdOf));
-      return (id) => (now.has(id) || subject.nothing.has(id)) && !open.has(id);
+      return now && toJudge ? standsAmong(now, toJudge, subject.nothing) : null;
     };
     const overStands = lead && lead !== check ? standsIn(lead) : null;
     const overWords = lead && overStands ? overLine(lead, overStands) : null;
@@ -11092,16 +11134,29 @@ export function createAgentAccess(
               ? held.over
               : undefined;
           // A result of a plain page never replaces one that the check of every sentence again
-          // begun after it landed for the same sentence: the User asked for every sentence again
-          // since that page was given (#3948).
+          // begun after it landed for the same sentence, while that result stands: the User asked
+          // for every sentence again since that page was given (#3948).
           const plainTask = held && holder === held.over ? holder?.tasks.get(task) : undefined;
-          const passHolds = new Set(
+          const againLanded =
             plainTask && held
               ? judged.flatMap((each) => {
                   const id = plainTask.get(each.n);
-                  return id !== undefined && held.landed.has(id) ? [each.n] : [];
+                  return id !== undefined && held.landed.has(id) ? [{ n: each.n, id }] : [];
                 })
-              : [],
+              : [];
+          const inNote =
+            againLanded.length > 0
+              ? sentencesNow(pairing, mind.id, true, scopeMindId, reportRunKey)
+              : null;
+          const toJudge = inNote
+            ? sentencesNow(pairing, mind.id, false, scopeMindId, reportRunKey)
+            : null;
+          const againStands =
+            held && inNote && toJudge
+              ? standsAmong(new Set(inNote.map(sentenceIdOf)), toJudge, held.nothing)
+              : null;
+          const passHolds = new Set(
+            againLanded.flatMap(({ n, id }) => (againStands?.(id) ? [n] : [])),
           );
           const landed = deps.landJudged(
             mind.id,

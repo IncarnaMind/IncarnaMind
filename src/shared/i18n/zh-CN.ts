@@ -8524,6 +8524,11 @@ export const zhCN = {
   "agents.check.holds.one": "IncarnaMind 保存了这次核对的 1 个结果，对应{sentences}。",
   "agents.check.holds.other": "IncarnaMind 保存了这次核对的 {count} 个结果，对应{sentences}。",
   "agents.check.holdsOfTask": "任务 {task} 的第 {numbers} 句",
+  "agents.check.holdsCountOfTask.one": "任务 {task} 的 1 句",
+  "agents.check.holdsCountOfTask.other": "任务 {task} 的 {count} 句",
+  "agents.check.holdsCounted": "IncarnaMind 保存了这次核对的 {count} 个结果，对应{sentences}。",
+  "agents.check.holdsOfTasks":
+    "IncarnaMind 保存了这次核对的 {count} 个结果，对应它的 {tasks} 个任务中的句子。",
   "agents.check.holdsGiven.one":
     "IncarnaMind 已在这次核对之前的一个结果中完整给出这个句子，你的程序之后可能已把那个结果从视图中清除。如果它判为有依据或矛盾，其结果基于一条 IncarnaMind 在文档中找到了引文的引用，或经 IncarnaMind 确认的 run_analysis 结果或计算过程。这个结果依然有效：不要再次判断这个句子，也不要告诉用户它存疑。",
   "agents.check.holdsGiven.other":

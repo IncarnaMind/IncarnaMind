@@ -9117,6 +9117,11 @@ export const en = {
   "agents.check.holds.other":
     "IncarnaMind holds {count} results of this check, for sentences {sentences}.",
   "agents.check.holdsOfTask": "{numbers} of task {task}",
+  "agents.check.holdsCountOfTask.one": "1 sentence of task {task}",
+  "agents.check.holdsCountOfTask.other": "{count} sentences of task {task}",
+  "agents.check.holdsCounted": "IncarnaMind holds {count} results of this check, for {sentences}.",
+  "agents.check.holdsOfTasks":
+    "IncarnaMind holds {count} results of this check, for sentences of {tasks} of its tasks.",
   "agents.check.holdsGiven.one":
     "IncarnaMind gave out that sentence in full in an earlier result of this check, which your program may since have cleared from view. If its result is supported or contradicted, it rests on a Citation whose quote IncarnaMind found in its Document, or on a run_analysis result or a working IncarnaMind confirmed. That result stands: don’t judge the sentence again or tell the User it is in doubt.",
   "agents.check.holdsGiven.other":
