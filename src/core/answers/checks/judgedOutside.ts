@@ -1265,6 +1265,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       draw?: { share: CheckShare; most: number },
       peek = false,
       runKey?: string,
+      apart?: string,
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
@@ -1311,8 +1312,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             contextKeyBySentence.get(sentence) ?? contextKeyOf(contextOf(sentence.element)),
         );
         // A check of every sentence again names its task apart from a plain one of the same
-        // sentences, so a late report of the plain page never counts toward it (#3948).
-        if (!draw && allAgain && sentences.length > 0) task = taskName(`${task}\u0000again`);
+        // sentences, and from an earlier check of every sentence again, so a late report of their
+        // pages never counts toward it (#3948).
+        if (!draw && allAgain && sentences.length > 0) {
+          task = taskName(`${task}\u0000again${apart === undefined ? "" : `\u0000${apart}`}`);
+        }
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
           const { share } = draw;

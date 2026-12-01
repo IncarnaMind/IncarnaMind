@@ -1916,9 +1916,10 @@ export function createChecks(options: ChecksOptions) {
       draw?: { share: CheckShare; most: number },
       peek = false,
       runKey?: string,
+      apart?: string,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, peek, runKey),
+        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, peek, runKey, apart),
       ),
     checkSheetsOutside: (
       mindId: string,

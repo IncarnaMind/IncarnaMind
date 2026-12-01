@@ -33,7 +33,7 @@
  * Citations as tokens. Every call is recorded for the pairing's activity list.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { ownTextLength, turnWaits, waitsForUser } from "../../shared/askedChanges";
 import type { NodeJSON } from "../../shared/blockJson";
@@ -1263,6 +1263,8 @@ const MAX_PHRASE_PAGE_DOCUMENTS = 400;
 const MAX_RECORD_READS = 3;
 /** Checks asked for in chat kept at once, all AIs' together: the oldest beyond is forgotten. */
 const DIRECT_CHECKS_KEPT = 200;
+/** The checks of a Note by one AI kept before the one going on, for their reports heard late. */
+const DIRECT_CHECKS_BEFORE = 16;
 
 /** The most claims `check_mind` lists as needing a look. */
 export const MAX_CHECKED_CLAIMS = 60;
@@ -1505,7 +1507,8 @@ export interface AgentAccessDeps {
   /**
    * A Note's sentences that hold no result yet, or with `every` all it judges, results or not, when
    * its Check searches none but `documentIds`; with `runKey`, none that run ended with evidence it
-   * couldn't keep.
+   * couldn't keep. With `every`, `apart` names the task apart from another check's of the same
+   * sentences.
    */
   checkTask(
     mindId: string,
@@ -1515,6 +1518,7 @@ export interface AgentAccessDeps {
     draw?: { share: CheckShare; most: number },
     peek?: boolean,
     runKey?: string,
+    apart?: string,
   ): Judged<CheckTask>;
   /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
   checkSheets?(
@@ -1674,6 +1678,8 @@ export interface CheckRuns {
    * connections carries it on (#3948).
    */
   direct: Map<string, DirectCheck>;
+  /** How many of those checks began or gave a task, so which came first is known. */
+  order: { last: number };
 }
 
 /** An AI's check of a Note asked for in chat, whichever of its connections it goes on in. */
@@ -1691,17 +1697,34 @@ export interface DirectCheck {
   ended: boolean;
   /**
    * In a check of every sentence again (#3941), the sentences judged in it, by `lineId`, and the
-   * sentence each number of each task named; `done` once every sentence was.
+   * sentence each number of each task named; `done` once every sentence was. `apart` names its
+   * tasks apart from another such check's of the same sentences.
    */
-  again?: { ids: Set<string>; byTask: Map<string, Map<number, string>>; done: boolean };
+  again?: {
+    ids: Set<string>;
+    byTask: Map<string, Map<number, string>>;
+    done: boolean;
+    apart: string;
+  };
   /** For a check of every sentence again begun while a plain one was going on, that one. */
   over?: DirectCheck;
+  /** When it began, in `CheckRuns.order`. */
+  began: number;
+  /** When each of its tasks was last given, in `CheckRuns.order`. */
+  givenAt: Map<string, number>;
+  /**
+   * The checks of this Note by this AI that came before it, the latest first, so a report of one
+   * heard late is still known as its own (#3948); past `DIRECT_CHECKS_BEFORE`, it is told its
+   * sentences aren't in the check.
+   */
+  before: DirectCheck[];
 }
 
 export const createCheckRuns = (): CheckRuns => ({
   running: new Map(),
   started: new Map(),
   direct: new Map(),
+  order: { last: 0 },
 });
 
 // ---------------------------------------------------------------------------
@@ -5107,17 +5130,25 @@ export function createAgentAccess(
    * skip a shifted sentence, and copies inserted above are still pending (#3941).
    */
   const directKey = (pairingId: string, mindId: string) => `${pairingId}\u0000${mindId}`;
+  const nextInOrder = () => {
+    deps.checkRuns.order.last += 1;
+    return deps.checkRuns.order.last;
+  };
   const directCheck = (pairingId: string, mindId: string, start = false): DirectCheck => {
     const { direct } = deps.checkRuns;
     const key = directKey(pairingId, mindId);
-    const going = start ? undefined : direct.get(key);
-    if (going) return going;
+    const going = direct.get(key);
+    if (going && !start) return going;
     const check: DirectCheck = {
       tasks: new Map(),
       landed: new Set(),
       nothing: new Set(),
       ended: false,
+      began: nextInOrder(),
+      givenAt: new Map(),
+      before: going ? [going, ...going.before].slice(0, DIRECT_CHECKS_BEFORE) : [],
     };
+    if (going) going.before = [];
     direct.delete(key);
     direct.set(key, check);
     for (const oldest of direct.keys()) {
@@ -5129,6 +5160,14 @@ export function createAgentAccess(
   /** Carries `check` on as the AI's check of the Note again, in place of the one it was over. */
   const resumeCheck = (pairingId: string, mindId: string, check: DirectCheck) => {
     const key = directKey(pairingId, mindId);
+    const going = deps.checkRuns.direct.get(key);
+    if (going && going !== check) {
+      check.before = [going, ...going.before.filter((each) => each !== check)].slice(
+        0,
+        DIRECT_CHECKS_BEFORE,
+      );
+      going.before = [];
+    }
     deps.checkRuns.direct.delete(key);
     deps.checkRuns.direct.set(key, check);
   };
@@ -5599,6 +5638,7 @@ export function createAgentAccess(
       undefined,
       false,
       runKey,
+      deps.checkRuns.direct.get(directKey(pairing.id, mind.id))?.again?.apart,
     );
     if (!found.ok) throw notJudged(found.reason, mind);
     workOut.checks(pairing.id, mind.id);
@@ -5626,10 +5666,11 @@ export function createAgentAccess(
     const read = (all: boolean) => sentencesNow(pairing, mind.id, all, scopeMindId, runKey);
     const inNote = way === "handed" || lead !== null ? (every ? allSentences : read(true)) : null;
     const now = inNote ? new Set(inNote.map(sentenceIdOf)) : null;
-    const standsIn = (subject: DirectCheck): ((id: string) => boolean) | null => {
-      const toJudge = (subject.again === undefined) === !every ? pendingSentences : read(false);
-      return now && toJudge ? standsAmong(now, toJudge, subject.nothing) : null;
-    };
+    // A check of every sentence again leaves out of its pages what it judged, even a sentence whose
+    // result the User took off since: whether a result stands is read from the Note.
+    const toJudge = now ? (every ? read(false) : pendingSentences) : null;
+    const standsIn = (subject: DirectCheck): ((id: string) => boolean) | null =>
+      now && toJudge ? standsAmong(now, toJudge, subject.nothing) : null;
     const overStands = lead && lead !== check ? standsIn(lead) : null;
     const overWords = lead && overStands ? overLine(lead, overStands) : null;
     // The page just after the rules came alone leaves the facts out: they came with the rules, and
@@ -5823,7 +5864,7 @@ export function createAgentAccess(
       const recordAgainTask = (shown: typeof eligible) => {
         if (!every) return;
         if (!check.again) {
-          check.again = { ids: new Set(), byTask: new Map(), done: false };
+          check.again = { ids: new Set(), byTask: new Map(), done: false, apart: randomUUID() };
           for (const each of tooLongItems) check.again.ids.add(sentenceIdOf(each));
         }
         check.again.byTask.set(task, new Map(shown.map((each) => [each.n, sentenceIdOf(each)])));
@@ -5926,6 +5967,7 @@ export function createAgentAccess(
           }
           if (ownPage && rules.sent) {
             if (!check.tasks.has(task)) check.tasks.set(task, new Map());
+            check.givenAt.set(task, nextInOrder());
             return {
               kind: "alone",
               result: around({
@@ -5962,6 +6004,7 @@ export function createAgentAccess(
         for (const each of shown) named.set(each.n, sentenceIdOf(each));
         check.tasks.delete(task);
         check.tasks.set(task, named);
+        check.givenAt.set(task, nextInOrder());
         check.ended = false;
         lastDirectTaskByMind.set(mind.id, task);
         return {
@@ -5974,6 +6017,10 @@ export function createAgentAccess(
         };
       }
     }
+    // The task of a page with nothing left is handed out too, and its report answered as the core
+    // answers it.
+    if (!check.tasks.has(task)) check.tasks.set(task, new Map());
+    check.givenAt.set(task, nextInOrder());
     return {
       kind: "none",
       task,
@@ -10893,7 +10940,12 @@ export function createAgentAccess(
           // again: true to start over (#3948).
           const over = every && going.again === undefined && !going.ended ? going : undefined;
           if (every) {
-            check.again ??= { ids: new Set(), byTask: new Map(), done: false };
+            check.again ??= {
+              ids: new Set(),
+              byTask: new Map(),
+              done: false,
+              apart: randomUUID(),
+            };
             if (over) check.over = over;
           }
           const runKey = checkRunOf(pairing.id, mind.id);
@@ -11154,25 +11206,24 @@ export function createAgentAccess(
           const held = share
             ? undefined
             : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
-          // The task's check: this one, or the plain one a check of every sentence again is over. A
-          // report of the plain one lands in it but never carries it on in place of the check of
-          // every sentence again, which would end on the plain one's verdicts (#3948).
-          const holder = held?.tasks.has(task)
-            ? held
-            : held?.over?.tasks.has(task)
-              ? held.over
-              : undefined;
-          // A result of a plain page never replaces one that the check of every sentence again
-          // begun after it landed for the same sentence, while that result stands: the User asked
-          // for every sentence again since that page was given (#3948).
-          const plainTask = held && holder === held.over ? holder?.tasks.get(task) : undefined;
-          const againLanded =
-            plainTask && held
-              ? judged.flatMap((each) => {
-                  const id = plainTask.get(each.n);
-                  return id !== undefined && held.landed.has(id) ? [{ n: each.n, id }] : [];
-                })
-              : [];
+          // The task's check: this one, or one it came after. A report of an earlier one lands in
+          // it but never carries it on in place of this one, which would end on its verdicts.
+          const checks = held ? [held, ...held.before] : [];
+          const holder = checks.find((each) => each.tasks.has(task));
+          const byNumber = holder?.tasks.get(task);
+          const givenAt = holder?.givenAt.get(task);
+          // A result never replaces one that a check of every sentence again begun after this page
+          // was given landed for the same sentence, while that result stands: the User asked for
+          // every sentence again since (#3948).
+          const passesAfter =
+            givenAt === undefined
+              ? []
+              : checks.filter((each) => each.again !== undefined && each.began > givenAt);
+          const againLanded = judged.flatMap((each) => {
+            const id = byNumber?.get(each.n);
+            const pass = id === undefined ? undefined : passesAfter.find((p) => p.landed.has(id));
+            return id !== undefined && pass ? [{ n: each.n, id, pass }] : [];
+          });
           const inNote =
             againLanded.length > 0
               ? sentencesNow(pairing, mind.id, true, scopeMindId, reportRunKey)
@@ -11180,23 +11231,27 @@ export function createAgentAccess(
           const toJudge = inNote
             ? sentencesNow(pairing, mind.id, false, scopeMindId, reportRunKey)
             : null;
-          const againStands =
-            held && inNote && toJudge
-              ? standsAmong(new Set(inNote.map(sentenceIdOf)), toJudge, held.nothing)
-              : null;
+          const now = inNote ? new Set(inNote.map(sentenceIdOf)) : null;
           const passHolds = new Set(
-            againLanded.flatMap(({ n, id }) => (againStands?.(id) ? [n] : [])),
+            againLanded.flatMap(({ n, id, pass }) =>
+              now && toJudge && standsAmong(now, toJudge, pass.nothing)(id) ? [n] : [],
+            ),
           );
-          const landed = deps.landJudged(
-            mind.id,
-            inScope,
-            pairing.name,
-            task,
-            passHolds.size > 0 ? judged.filter((each) => !passHolds.has(each.n)) : judged,
-            libraryVersionOf(pairing, scopeMindId),
-            share,
-            reportRunKey,
-          );
+          // A task none of the checks of this Note by this AI kept gave is refused as unknown,
+          // even one the core still holds: a later check may hold a result for its sentences.
+          const landed: Judged<LandedCheck> =
+            held && !holder
+              ? { ok: false, reason: "unknown-task" }
+              : deps.landJudged(
+                  mind.id,
+                  inScope,
+                  pairing.name,
+                  task,
+                  passHolds.size > 0 ? judged.filter((each) => !passHolds.has(each.n)) : judged,
+                  libraryVersionOf(pairing, scopeMindId),
+                  share,
+                  reportRunKey,
+                );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
           if (!landed.ok) {
@@ -11234,7 +11289,6 @@ export function createAgentAccess(
           const rowsTold = [
             ...new Set([...rowsNotMap, ...rowsUnlisted, ...rowsUnanswered, ...rowsUnread]),
           ].slice(0, ROWS_NOT_GIVEN);
-          const byNumber = holder?.tasks.get(task);
           // Numbers no longer in the task whose sentences a report of this check already landed.
           const landedBefore = new Set(
             unknown.filter((n) => {
@@ -11256,6 +11310,11 @@ export function createAgentAccess(
             for (const each of judged) {
               const id = byNumber.get(each.n);
               if (id === undefined || notStanding.has(each.n)) continue;
+              // A sentence's result is held by the one check whose report landed it last.
+              for (const other of checks) {
+                other.landed.delete(id);
+                other.nothing.delete(id);
+              }
               holder.landed.add(id);
               if (each.verdict === "nothing-to-check") holder.nothing.add(id);
             }
@@ -11263,7 +11322,7 @@ export function createAgentAccess(
           const trackedAgain = held?.again;
           // Only a pass IncarnaMind keeps the progress of can say it is done (#3948).
           const againUntracked =
-            !share && landed.value.again === true && trackedAgain === undefined;
+            !share && landed.value.again === true && (holder ?? held)?.again === undefined;
           let moreAgainPending = false;
           if (trackedAgain) {
             const byN = trackedAgain.byTask.get(task);
@@ -11397,9 +11456,7 @@ export function createAgentAccess(
                     passHolds.size === 1
                       ? "agents.check.againStands.one"
                       : "agents.check.againStands",
-                    {
-                      sentences: unitsOf([...passHolds].map(String), deps.language()),
-                    },
+                    { sentences: numberRuns([...passHolds]) },
                   ),
                 ]
               : []),

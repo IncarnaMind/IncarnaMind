@@ -5,12 +5,10 @@
  */
 import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
-import * as Y from "yjs";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { unitsOf } from "../../src/shared/i18n/join";
-import { isCheckKey } from "../../src/shared/markKeys";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import {
@@ -20,7 +18,7 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { editMind, readMind } from "../helpers/minds";
+import { editMind, readMind, takeResultOff } from "../helpers/minds";
 import { type Agent, called } from "../helpers/ownRunShared";
 
 interface Page {
@@ -99,42 +97,27 @@ const numberOf = (given: Page, text: string) => {
   return found;
 };
 
+/** "1–34, 40": each run of following numbers as its first and last. */
+const runsOf = (numbers: readonly number[]) => {
+  const runs: number[][] = [];
+  for (const n of [...new Set(numbers)].sort((a, b) => a - b)) {
+    const last = runs.at(-1);
+    if (last && n === (last.at(-1) ?? 0) + 1) last.push(n);
+    else runs.push([n]);
+  }
+  return unitsOf(
+    runs.map((run) => (run.length === 1 ? String(run[0]) : `${run[0]}–${run.at(-1)}`)),
+    "en",
+  );
+};
+
 /** What a report says of the sentences whose result from the check of every sentence again stands. */
 const againStands = (numbers: readonly number[]) =>
   translate(
     "en",
     numbers.length === 1 ? "agents.check.againStands.one" : "agents.check.againStands",
-    {
-      sentences: unitsOf(numbers.map(String), "en"),
-    },
+    { sentences: runsOf(numbers) },
   );
-
-/** Takes the result off the sentence `text`, leaving its words, as the card's action does. */
-async function takeResultOff(
-  core: Parameters<typeof connectToMind>[0],
-  mindId: string,
-  text: string,
-) {
-  const client = await connectToMind(core, mindId);
-  const words = (node: Y.XmlText) =>
-    (node.toDelta() as { insert?: unknown }[])
-      .map(({ insert }) => (typeof insert === "string" ? insert : ""))
-      .join("");
-  const node = client.blocks
-    .toArray()
-    .flatMap((block) => (block instanceof Y.XmlElement ? block.toArray() : []))
-    .find((child): child is Y.XmlText => child instanceof Y.XmlText && words(child) === text);
-  if (!node) throw new Error(`No paragraph reads “${text}”.`);
-  const keys = (node.toDelta() as { attributes?: Record<string, unknown> }[]).flatMap(
-    ({ attributes }) => Object.keys(attributes ?? {}).filter(isCheckKey),
-  );
-  if (keys.length === 0) throw new Error(`“${text}” has no result.`);
-  client.doc.transact(
-    () => node.format(0, node.length, Object.fromEntries(keys.map((key) => [key, null]))),
-    "editor",
-  );
-  await client.settled();
-}
 
 /** A Citation of `quote`, which the harbour log holds word for word. */
 async function cited(agent: Agent, quote: string): Promise<string> {
@@ -371,7 +354,7 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
       const plain = await page(agent, "check_mind_yourself", { mindId });
       const { ends } = await judgeAll(agent, mindId, true, "own view");
       expect(ends).toBe(1);
-      await takeResultOff(core, mindId, fifth);
+      await takeResultOff(await connectToMind(core, mindId), fifth);
       expect((await states()).get(fifth)).toBeUndefined();
       const late = await page(agent, "report_check", {
         mindId,
@@ -463,7 +446,7 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
       expect(late.next ?? "").toContain(againStands(overlap));
       expect((await states()).get(left.text)).toBe("unsupported");
 
-      await takeResultOff(core, mindId, left.text);
+      await takeResultOff(await connectToMind(core, mindId), left.text);
       expect((await states()).get(left.text)).toBeUndefined();
       const again = await page(agent, "report_check", {
         mindId,
@@ -481,4 +464,111 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
       await core.close();
     }
   }, 180_000);
+
+  // protects=a report of a plain page heard after a check of every sentence again was done and another check began, a second check of every sentence again or a plain one, is still known as the plain check's: the results of the checks of every sentence again since stand, and the page handed with it says only what holds; fails_when=the report marks the sentences those checks landed, or the result says this check holds results the report replaced
+  it.each([
+    ["a second check of every sentence again", true],
+    ["a plain call", false],
+  ])(
+    "keeps every later check of every sentence again's results over a plain page's late report, after %s",
+    async (_, second) => {
+      const note = Array.from({ length: 120 }, (_, at) => longSentence(at + 1));
+      const { core, agent, mindId, states } = await library(note);
+      try {
+        const plain = await page(agent, "check_mind_yourself", { mindId });
+        const first = await judgeAll(agent, mindId, true, "own view");
+        expect(first.ends).toBe(1);
+        let handed: Page | undefined;
+        if (second) {
+          const begun = await page(agent, "check_mind_yourself", { mindId, again: true });
+          handed = await page(agent, "report_check", {
+            mindId,
+            task: begun.task,
+            results: all(begun, "own view"),
+          });
+          expect(handed.sentences ?? []).not.toEqual([]);
+        } else {
+          await page(agent, "check_mind_yourself", { mindId });
+        }
+        const late = await page(agent, "report_check", {
+          mindId,
+          task: plain.task,
+          results: all(plain, "not found"),
+        });
+        expect(late.marked).toBe(0);
+        expect(late.next ?? "").toContain(againStands(all(plain, "").map(({ n }) => n)));
+        const after = await states();
+        for (const text of note) expect(after.get(text)).toBe("own-view");
+        if (handed) {
+          expect(late.task).toBe(handed.task);
+          expect(late.sentences).toEqual(handed.sentences);
+        }
+      } finally {
+        await agent.close();
+        await core.close();
+      }
+    },
+    240_000,
+  );
+
+  // protects=two checks of every sentence again of the same sentences give their tasks apart, so a report of the first heard while the second goes on is never counted in the second; fails_when=the two give one task, or that report ends the second check
+  it("never counts a late report of an earlier check of every sentence again in the one going on", async () => {
+    const note = Array.from({ length: 6 }, (_, at) => longSentence(at + 1));
+    const { core, agent, mindId, states } = await library(note);
+    try {
+      const first = await page(agent, "check_mind_yourself", { mindId, again: true });
+      const done = await page(agent, "report_check", {
+        mindId,
+        task: first.task,
+        results: all(first, "own view"),
+      });
+      expect(done.counts).toBeDefined();
+      const second = await page(agent, "check_mind_yourself", { mindId, again: true });
+      expect(second.task).not.toBe(first.task);
+      expect((second.sentences ?? []).map(({ text }) => text)).toEqual(note);
+      const late = await page(agent, "report_check", {
+        mindId,
+        task: first.task,
+        results: all(first, "not found"),
+      });
+      expect(late.counts).toBeUndefined();
+      expect(late.task).toBe(second.task);
+      expect((late.sentences ?? []).map(({ text }) => text)).toEqual(note);
+      const ends = await page(agent, "report_check", {
+        mindId,
+        task: second.task,
+        results: all(second, "own view"),
+      });
+      expect(ends.counts).toMatchObject({ ownViews: note.length });
+      const after = await states();
+      for (const text of note) expect(after.get(text)).toBe("own-view");
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=a late plain report after more checks of every sentence again than IncarnaMind keeps before the one going on is refused as a task it doesn't hold, and replaces none of their results; fails_when=the report marks a sentence, or is answered without a refusal
+  it("refuses a late report of a check older than the ones it keeps", async () => {
+    const note = Array.from({ length: 4 }, (_, at) => longSentence(at + 1));
+    const { core, agent, mindId, states } = await library(note);
+    try {
+      const plain = await page(agent, "check_mind_yourself", { mindId });
+      // Each run to its end, so the next call with again: true begins another; 20 is past those kept.
+      for (let pass = 0; pass < 20; pass += 1) {
+        expect((await judgeAll(agent, mindId, true, "own view")).ends).toBe(1);
+      }
+      const late = await called(agent, "report_check", {
+        mindId,
+        task: plain.task,
+        results: all(plain, "not found"),
+      });
+      expect(late.refused).toBe(true);
+      expect(late.text).toBe(translate("en", "agents.check.taskUnknown"));
+      expect([...(await states()).values()]).toEqual(note.map(() => "own-view"));
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
 });
