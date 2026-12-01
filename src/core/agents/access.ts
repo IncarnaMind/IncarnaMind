@@ -222,6 +222,8 @@ import {
   proposeNamed,
   type Settled,
   settledOf,
+  type TakenOut,
+  takenOutBeyond,
 } from "./proposals";
 import {
   MAX_PARTED_CHARS,
@@ -665,6 +667,8 @@ export interface AgentProposed extends AgentToldCitations {
   version: string;
   /** What the change did to the names the agent read, when it moved any (#3970). */
   moved?: string;
+  /** What the change took out beyond the names it gave: a table with its rows, or paragraphs (#4033). */
+  removed?: string;
   /** The last paragraph's name in this version (e.g. "¶7"), or null when the Note has none (#3941). */
   lastParagraph: string | null;
   /** Sentences of the text with no Citation in them, each named by its paragraph, at most `MAX_UNCITED`. */
@@ -1208,6 +1212,59 @@ const MOVED_LINES: Readonly<
     lower: "agents.propose.moved.range.lower",
   },
 };
+
+const rowsSaid = (rows: number, t: Say) =>
+  t(rows === 1 ? "agents.mind.rows.one" : "agents.mind.rows.other", { rows });
+
+const MAX_NAME_STRETCHES = 5;
+
+/** Names as stretches of names in a row, "¶4 to ¶9, ¶12", then how many paragraphs more. */
+function namesSaid(names: readonly string[], t: Say): string {
+  const stretches: { from: string; to: string; count: number }[] = [];
+  for (const name of names) {
+    const last = stretches.at(-1);
+    if (last && Number(name.slice(1)) === Number(last.to.slice(1)) + 1) {
+      last.to = name;
+      last.count++;
+    } else stretches.push({ from: name, to: name, count: 1 });
+  }
+  const listed = stretches.slice(0, MAX_NAME_STRETCHES);
+  const said = listed.map(({ from, to }) =>
+    from === to ? from : t("agents.propose.namesFromTo", { from, to }),
+  );
+  const more = names.length - listed.reduce((sum, each) => sum + each.count, 0);
+  if (more > 0) said.push(t("agents.propose.namesMore", { count: more }));
+  return said.join(t("agents.propose.namesJoin"));
+}
+
+/**
+ * What a call took out beyond the names it gave, so an answer of "applied" hides none of it; of a
+ * call whose changes wait for the User, what it takes out once the User applies them.
+ */
+function takenOutLine(taken: TakenOut, waits: boolean, t: Say): string | null {
+  const lines = taken.tables.map(({ name, rows }) =>
+    t(waits ? "agents.propose.tableTakenOutWaits" : "agents.propose.tableTakenOut", {
+      name,
+      rows: rowsSaid(rows, t),
+    }),
+  );
+  if (taken.names.length > 0) {
+    const one = taken.names.length === 1;
+    lines.push(
+      t(
+        waits
+          ? one
+            ? "agents.propose.alsoTakesOutWaits.one"
+            : "agents.propose.alsoTakesOutWaits.other"
+          : one
+            ? "agents.propose.alsoTookOut.one"
+            : "agents.propose.alsoTookOut.other",
+        { count: taken.names.length, names: namesSaid(taken.names, t) },
+      ),
+    );
+  }
+  return lines.length === 0 ? null : lines.join(" ");
+}
 
 /** What a change did to the names the agent read, a sentence a stretch; null when it moved none. */
 function movedLine(stretches: readonly MovedNames[], t: Say): string | null {
@@ -6322,6 +6379,7 @@ export function createAgentAccess(
     busy: t("agents.mind.busy"),
     yours: t("agents.mind.yours"),
     yoursRemoved: t("agents.mind.yoursRemoved"),
+    table: (rows: number) => t("agents.mind.table", { rows: rowsSaid(rows, t) }),
     untitledTab: (number: number) => t("noteTabs.defaultTitle", { n: number }),
   });
 
@@ -9148,9 +9206,15 @@ export function createAgentAccess(
         const mapWriteError = (error: unknown): never => {
           if (error instanceof ChangeRefused) {
             const line = error.left ? visuals.line(error.left) : "";
+            const { rows } = error.values;
             throw new AgentRefusedError(
               "invalid",
-              t(error.key, { ...error.values, name: error.paragraph, line }),
+              t(error.key, {
+                ...error.values,
+                ...(typeof rows === "number" && { rows: rowsSaid(rows, t) }),
+                name: error.paragraph,
+                line,
+              }),
             );
           }
           if (!(error instanceof HeldParagraph)) throw error;
@@ -9388,6 +9452,7 @@ export function createAgentAccess(
                   blocks,
                   (each) => each.request !== request && requestOwn.has(each.request),
                 );
+          const left = leftAs(blocks);
           return {
             ...proposed,
             kinds,
@@ -9399,7 +9464,17 @@ export function createAgentAccess(
             holds,
             earlier,
             adds: addsOf(placed, note),
-            ...leftAs(blocks),
+            ...left,
+            takenOut: takenOutBeyond(
+              read,
+              note,
+              new Set(
+                placed.flatMap((change) =>
+                  change.kind === "add" ? [] : (note.paragraphs[change.at]?.blockId ?? []),
+                ),
+              ),
+              left.now,
+            ),
           };
         };
         let written: ReturnType<typeof write>;
@@ -9564,6 +9639,7 @@ export function createAgentAccess(
         // First, where it can't be missed: a later change by a name read before this one would
         // land in another paragraph (#3970).
         const moved = movedLine(movedNames(written.readBefore, written.now.paragraphs), t);
+        const removed = takenOutLine(written.takenOut, !applied, t);
         const paragraphByBlock = new Map(
           written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
         );
@@ -9589,6 +9665,7 @@ export function createAgentAccess(
             leftOut(written.refused),
             (told, refused) => ({
               ...(moved !== null && { moved }),
+              ...(removed !== null && { removed }),
               mindId: mind.id,
               status: applied ? ("applied" as const) : ("waiting" as const),
               waiting: applied ? 0 : written.waiting + written.earlier,

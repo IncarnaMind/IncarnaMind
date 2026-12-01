@@ -707,6 +707,7 @@ export function createAgentServer(
       }),
       outputSchema: z.object({
         moved: z.string().optional(),
+        removed: z.string().optional(),
         mindId: z.string(),
         status: z.enum(["applied", "waiting"]),
         waiting: z.number(),

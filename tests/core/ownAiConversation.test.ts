@@ -12,7 +12,7 @@ import { existsSync, lstatSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { getSchema } from "@tiptap/core";
+import { getSchema, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
@@ -52,6 +52,7 @@ import {
 } from "../../src/shared/claimChecks";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { versionsWithLibrary } from "../../src/shared/libraryFacts";
+import { checkKeyOf } from "../../src/shared/markKeys";
 import { mindCheckOf, sentenceKey, writeMindCheck } from "../../src/shared/mindCheck";
 import { checkRows } from "../../src/shared/noteHealth";
 import { writeOpinionSentences } from "../../src/shared/opinions";
@@ -1055,18 +1056,26 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   // protects=while a call of the run runs in IncarnaMind, however long, the line doesn't say the AI is quiet: it waits on IncarnaMind; fails_when=the User reads that their AI is silent while IncarnaMind is the one at work
   it("doesn't say the AI is quiet while a call of it runs here", async () => {
     const held = gate();
+    let told: { quiet: boolean }[] = [];
+    let whileCalled = 0;
     const run = runner(async (agent) => {
       const published = agent.callTool({ name: "publish_canvas", arguments: PAGE });
       await held.at;
       await pause(900);
+      whileCalled = told.length;
       held.open();
       await published;
+      // The same silence after the call is told, so the line was listening all along.
+      await expect
+        .poll(() => told.slice(whileCalled).some((turn) => turn.quiet), { timeout: 5_000 })
+        .toBe(true);
       return { kind: "finished", reply: "Made a page." };
     });
     const { core, mindId, turns, ended } = await written(run.adapter, { quietMs: 300, held });
+    told = turns;
     await core.askInNote({ mindId, words: "make a page of the ferry figures" });
     expect(await ended()).toMatchObject({ state: "landed" });
-    expect(turns.filter((turn) => turn.quiet)).toEqual([]);
+    expect(turns.slice(0, whileCalled).filter((turn) => turn.quiet)).toEqual([]);
   });
 
   // protects=a Note the AI writes is named with its id at the end, so the line can open it; fails_when=the line says it wrote a Note the User has no way to open
@@ -2613,6 +2622,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   // protects=after Stop the change is told as applied, and while no window has applied it the next request reads it truthfully as waiting, not as its own; fails_when=a later run reads another run's change as in the Note
   it("reads a stopped request's change as waiting in the next request", async () => {
     let first = true;
+    let changed = false;
     let read = "";
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
@@ -2629,6 +2639,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
             changes: [{ paragraph: "¶2", text: "Fares rose by a tenth." }],
           },
         });
+        changed = true;
         return untilStopped(agent, request);
       }
       read = structured<{ markdown: string }>(
@@ -2638,8 +2649,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
     const { core, mindId, ended } = await written(run.adapter);
     const convId = convOf(await core.askInNote({ mindId, words: "shorten the fares" }));
-    await expect.poll(() => run.runs.length).toBe(1);
-    await pause(300);
+    await expect.poll(() => changed).toBe(true);
     await core.stopInNote(convId);
     expect(await ended()).toMatchObject({ state: "stopped", applied: [{ mindId }] });
     await core.askInNote({ mindId, words: "what does it say now?", conversationId: convId });
@@ -9249,7 +9259,9 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
         expect(page1Text).not.toMatch(/¶\d*$/);
         // Page 2 repeats the table's own name and its heading rows before its next rows (#3958).
         const p2Lines = page2Text.split("\n");
-        expect(p2Lines[0]).toBe(page1Text.split("\n").find((line) => /^¶\d+$/.test(line)));
+        expect(p2Lines[0]).toBe(
+          page1Text.split("\n").find((line) => /^¶\d+ \(table, \d+ rows\)$/.test(line)),
+        );
         expect(p2Lines[1]).toMatch(/^\| ¶\d+ Store \| ¶\d+ Region \| ¶\d+ Notes \|$/);
         expect(p2Lines[2]).toBe("| --- | --- | --- |");
         expect(p2Lines[3]).toMatch(/^\| ¶\d+ Store-\d{3} \|/);
@@ -9316,7 +9328,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       "| --- | --- |",
       ...pipeRows(Array.from({ length: 210 }, (_, at) => [`Store ${at + 1}`, `${at + 10}`])),
     ].join("\n");
-    const tableName = (markdown: string) => markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "";
+    const tableName = (markdown: string) => markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0] ?? "";
     const lastCell = (markdown: string) =>
       [...markdown.matchAll(/\| (¶\d+)✓? [^|]*\|$/gm)].at(-1)?.[1] ?? "";
     const statuses: string[] = [];
@@ -9416,7 +9428,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       let read = await readNamed(agent, mindId);
       const nameOf = (words: string) =>
         read.markdown.match(new RegExp(`(¶\\d+) ${words} \\|`))?.[1] ?? "";
-      const table = read.markdown.match(/^¶\d+$/m)?.[0] ?? "";
+      const table = read.markdown.match(/^¶\d+(?= \(table, )/m)?.[0] ?? "";
       await change(agent, mindId, read.version, [
         { paragraph: nameOf("Mill Cross"), remove: true },
         { paragraph: nameOf("17"), remove: true },
@@ -9444,7 +9456,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
 
     const [rowAndColumn = "", whole = ""] = readings;
     expect(rowAndColumn).toMatch(
-      /^¶3\n\| ¶4 Route \| ¶5 Drops \|\n\| --- \| --- \|\n\| ¶7 Eastbrook \| ¶8 23 \|\n\| ¶13 Saltgate \| ¶14 9 \|$/m,
+      /^¶3 \(table, 3 rows\)\n\| ¶4 Route \| ¶5 Drops \|\n\| --- \| --- \|\n\| ¶7 Eastbrook \| ¶8 23 \|\n\| ¶13 Saltgate \| ¶14 9 \|$/m,
     );
     expect(rowAndColumn).not.toContain("✗");
     expect(whole).toMatch(/^¶3✗$/m);
@@ -9469,7 +9481,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       }
       const first = await readNamed(agent, mindId);
       const heading = first.markdown.match(/^(¶\d+) ## Key figures$/m)?.[1] ?? "";
-      const table = first.markdown.match(/^¶\d+$/m)?.[0] ?? "";
+      const table = first.markdown.match(/^¶\d+(?= \(table, )/m)?.[0] ?? "";
       const cells = [...first.markdown.matchAll(/(¶\d+) [^|\n]+ \|/g)].map((each) => each[1]);
       const saltgate = ["Saltgate", "9"].map(
         (words) => first.markdown.match(new RegExp(`(¶\\d+) ${words} \\|`))?.[1] ?? "",
@@ -9639,7 +9651,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       structured<Proposed>(
         await change(agent, mindId, read.version, [
           {
-            paragraph: read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "",
+            paragraph: read.markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0] ?? "",
             text: "| Route | Drops |\n| --- | --- |\n| Saltgate | 9 |\n| Eastbrook | 23 |\n| Mill Cross | 17 |\n| Westmoor | 4 |",
           },
         ]),
@@ -9675,7 +9687,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       let read = await readNamed(agent, mindId);
       const sent = async (text: string) => {
         read = await readNamed(agent, mindId);
-        const paragraph = read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "";
+        const paragraph = read.markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0] ?? "";
         structured<Proposed>(await change(agent, mindId, read.version, [{ paragraph, text }]));
       };
       const removed = async (names: string[]) =>
@@ -9877,7 +9889,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
         structured<Proposed>(
           await change(agent, mindId, read.version, [
             {
-              paragraph: read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "",
+              paragraph: read.markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0] ?? "",
               text: "| Route | Drops | Vans | Hours |\n| --- | --- | --- | --- |\n| Eastbrook | 23 | 2 | 6 |\n| Saltgate | 9 | 1 | 3 |",
             },
           ]),
@@ -9971,7 +9983,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
     "¶4 - Train two more deckhands.",
     "¶5 - Book the slipway in March.",
     "¶6 The crew meets on Fridays.",
-    "¶7",
+    "¶7 (table, 2 rows)",
     "| ¶8 Item | ¶9 Cost |",
     "| --- | --- |",
     "| ¶10 Paint | ¶11 400 |",
@@ -10073,7 +10085,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
   /** Each paragraph with words, by its name: a table's cells too. */
   const named = (lines: readonly string[]) =>
     lines.flatMap((line) =>
-      [...line.matchAll(/¶(\d+)[✓✗]? ([^|]+)/g)].map((match) => ({
+      [...line.matchAll(/¶(\d+)[✓✗]? (?!\(table, )([^|]+)/g)].map((match) => ({
         name: `¶${match[1]}`,
         words: (match[2] ?? "").trim(),
       })),
@@ -10312,7 +10324,16 @@ describe("the names a run reads after its own change, in a Note's conversation (
    * once for each script, which runs as the AI; the window applies what each request changed once
    * it ends. Returns the Note shown with what waits in it.
    */
-  async function conversations() {
+  async function conversations(
+    window: {
+      /** The window accepts each request's changes as the editor writes them, not through the core. */
+      editor?: boolean;
+      /** The User discards each request's changes instead, as the window's Discard does. */
+      discards?: boolean;
+      /** Done to the Note after each request, as a Check marking its sentences. */
+      after?: (client: MindClient) => void;
+    } = {},
+  ) {
     let script: ((ai: Ai) => Promise<void>) | null = null;
     let open: { mindId: string; client: MindClient } | null = null;
     let endApplied = true;
@@ -10352,13 +10373,20 @@ describe("the names a run reads after its own change, in a Note's conversation (
       return { kind: "finished", reply: "Done." };
     });
     const { core, harbourId, turns } = await written(run.adapter);
-    return async (texts: readonly string[], requests: readonly ((ai: Ai) => Promise<void>)[]) => {
+    return async (
+      texts: readonly (string | JSONContent)[],
+      requests: readonly ((ai: Ai) => Promise<void>)[],
+    ) => {
       const mind = await core.createMind({ title: "", folderId: harbourId });
       const client = await connectToMind(core, mind.id);
       writeMind(
         client,
         texts.map((text) =>
-          text === "" ? { type: "paragraph", attrs: { id: randomUUID() } } : note(text),
+          typeof text !== "string"
+            ? text
+            : text === ""
+              ? { type: "paragraph", attrs: { id: randomUUID() } }
+              : note(text),
         ),
       );
       await client.settled();
@@ -10377,17 +10405,534 @@ describe("the names a run reads after its own change, in a Note's conversation (
           },
           { timeout: 10_000 },
         );
-        await core.applyAskedChanges({
-          answerId: end.turnId,
-          mindId: mind.id,
-          requests: end.applied.map((change) => change.request),
-        });
+        const requests = end.applied.map((change) => change.request);
+        if (window.discards) {
+          client.doc.transact(() =>
+            decideProposals(client.blocks, (ref) => requests.includes(ref.request), "reject"),
+          );
+        } else if (window.editor) {
+          writeAccepted(
+            client.doc,
+            new Set(requests),
+            "aside",
+            "tracked",
+            getSchema(noteExtensions()),
+          );
+        } else {
+          await core.applyAskedChanges({ answerId: end.turnId, mindId: mind.id, requests });
+        }
         await client.settled();
         endApplied = pendingProposals(client.blocks).length === 0;
+        window.after?.(client);
+        await client.settled();
       }
       return shownWithChanges(client);
     };
   }
+
+  const LARKMOOR = "Larkmoor: 9,300 of 9,684 operated. Fares held at 2.40.";
+
+  /**
+   * The AI writes a paragraph, rewrites a figure in it, then rewrites it again on the version that
+   * call returned, with no read between: the window accepts each request's changes as it ends.
+   */
+  const twiceOnItsOwnVersion = async (talk: Awaited<ReturnType<typeof conversations>>) => {
+    let version = "";
+    let third: { result?: Result; refusal?: string } = {};
+    const shown = await talk(
+      [""],
+      [
+        async (ai) => {
+          const read = await ai.read();
+          await ai.propose(read.version, [{ paragraph: "¶0+", text: LARKMOOR }]);
+        },
+        async (ai) => {
+          const read = await ai.read();
+          const second = await ai.propose(read.version, [
+            { paragraph: "¶1", text: "Larkmoor: 9,412 of 9,684 operated. Fares held at 2.40." },
+          ]);
+          version = String(second.result?.version ?? "");
+        },
+        async (ai) => {
+          third = await ai.propose(version, [
+            { paragraph: "¶1", text: "Larkmoor: 9,412 of 9,684 operated. Fares rose to 2.55." },
+          ]);
+        },
+      ],
+    );
+    return { third, shown: shown.filter((line) => line !== "") };
+  };
+
+  // protects=a change built on the version the AI's own last change returned lands after the window accepted that change through the editor, which writes the paragraph's runs again, and nothing else changed (#4033); fails_when=the window's accept joins the runs the change was written in and the next change is refused as changed by the User
+  it("takes a change on its own last version after the editor accepted the one before", async () => {
+    const talk = await conversations({ editor: true });
+    const { third, shown } = await twiceOnItsOwnVersion(talk);
+    expect(third.refusal).toBeUndefined();
+    expect(shown).toEqual(["Larkmoor: 9,412 of 9,684 operated. Fares rose to 2.55."]);
+  });
+
+  // protects=a Check's mark on the sentences of a change the window accepted leaves the version the AI's change returned true, so its next change on it lands (#4033); fails_when=the mark cuts the paragraph's runs and the next change is refused as changed by the User
+  it("takes a change on its own last version after a Check marked its sentences", async () => {
+    const talk = await conversations({
+      after: (client) => {
+        const text = client.blocks.get(0);
+        const words = text instanceof Y.XmlElement ? text.get(0) : null;
+        if (!(words instanceof Y.XmlText)) throw new Error("The paragraph has no text.");
+        client.doc.transact(() =>
+          words.format(0, 34, { [checkKeyOf("sentence-1")]: { verdict: "supported" } }),
+        );
+      },
+    });
+    const { third, shown } = await twiceOnItsOwnVersion(talk);
+    expect(third.refusal).toBeUndefined();
+    expect(shown).toEqual(["Larkmoor: 9,412 of 9,684 operated. Fares rose to 2.55."]);
+  });
+
+  const SAILINGS = [
+    ["Port", "Sailings"],
+    ["Larkmoor", "9,412"],
+    ["Brindle", "7,310"],
+    ["Kestrel", "5,002"],
+  ];
+  const tableOf = (rows: readonly (readonly string[])[]) =>
+    [
+      `| ${rows[0]?.join(" | ")} |`,
+      `| ${rows[0]?.map(() => "---").join(" | ")} |`,
+      ...rows.slice(1).map((row) => `| ${row.join(" | ")} |`),
+    ].join("\n");
+  /** A table the User wrote, as the editor keeps it. */
+  const usersTable = (rows: readonly (readonly string[])[]): JSONContent => ({
+    type: "table",
+    attrs: { id: randomUUID() },
+    content: rows.map((row, at) => ({
+      type: "tableRow",
+      content: row.map((cell) => ({
+        type: at === 0 ? "tableHeader" : "tableCell",
+        content: [note(cell)],
+      })),
+    })),
+  });
+  const tableWords = (name: string, before: string) =>
+    translate("en", "agents.propose.tableWords", { name, rows: "4 rows", before });
+
+  // protects=a sentence sent to the name of a table the AI just added, read on a line of its own, is refused with the three ways out, the table stays whole, and the sentence sent the way given lands before it (#4033); fails_when=the table's name reads like an empty paragraph and the sentence takes the place of every row while the answer says applied
+  it("refuses a sentence sent to a table's name, which the read marks as a table", async () => {
+    const talk = await conversations();
+    let read = "";
+    let sent: { result?: Result; refusal?: string } = {};
+    const shown = await talk(
+      ["Ferries ran late in March."],
+      [
+        async (ai) => {
+          const first = await ai.read();
+          await ai.propose(first.version, [{ paragraph: "¶1+", text: tableOf(SAILINGS) }]);
+          const again = await ai.read();
+          read = again.markdown;
+          sent = await ai.propose(again.version, [
+            { paragraph: "¶2", text: "The table gives the sailings by port." },
+          ]);
+          await ai.propose(again.version, [
+            { paragraph: "¶1+", text: "The table gives the sailings by port." },
+          ]);
+        },
+      ],
+    );
+    expect(read).toContain("¶2✓ (table, 4 rows)\n| ¶3✓ Port | ¶4✓ Sailings |");
+    expect(sent.refusal).toBe(tableWords("¶2", "¶1+"));
+    expect(shown).toEqual([
+      "Ferries ran late in March.",
+      "The table gives the sailings by port.",
+      ...SAILINGS.flat(),
+    ]);
+  });
+
+  // protects=a table sent whole to a table's name still replaces it, and the answer says which of the rows read went with it (#4033); fails_when=the guard refuses a table, or the cells of a dropped row go without a word
+  it("replaces a table by a table and says which paragraphs went", async () => {
+    const talk = await conversations();
+    let sent: { result?: Result; refusal?: string } = {};
+    const shown = await talk(
+      ["Ferries ran late in March."],
+      [
+        async (ai) => {
+          const first = await ai.read();
+          await ai.propose(first.version, [{ paragraph: "¶1+", text: tableOf(SAILINGS) }]);
+        },
+        async (ai) => {
+          const read = await ai.read();
+          sent = await ai.propose(read.version, [
+            { paragraph: "¶2", text: tableOf(SAILINGS.slice(0, 3)) },
+          ]);
+        },
+      ],
+    );
+    expect(sent.refusal).toBeUndefined();
+    expect(sent.result?.removed).toBe(
+      translate("en", "agents.propose.alsoTookOut.other", { count: 2, names: "¶9 to ¶10" }),
+    );
+    expect(shown).toEqual(["Ferries ran late in March.", ...SAILINGS.slice(0, 3).flat()]);
+  });
+
+  const [HEADER = [], LARKMOOR_ROW = [], BRINDLE = [], KESTREL = []] = SAILINGS;
+  const REORDERED: { what: string; rows: string[][]; removed: string | undefined }[] = [
+    {
+      what: "its rows reversed",
+      rows: [HEADER, KESTREL, BRINDLE, LARKMOOR_ROW],
+      removed: undefined,
+    },
+    {
+      what: "two rows swapped",
+      rows: [HEADER, BRINDLE, LARKMOOR_ROW, KESTREL],
+      removed: undefined,
+    },
+    {
+      what: "a row moved and one taken out",
+      rows: [HEADER, KESTREL, LARKMOOR_ROW],
+      removed: translate("en", "agents.propose.alsoTookOut.other", { count: 2, names: "¶7 to ¶8" }),
+    },
+  ];
+  for (const { what, rows, removed } of REORDERED) {
+    // protects=a table sent whole with its rows in another order names as taken out only the cells whose words are no longer in it, though a moved row's cells are new (#4033); fails_when=every cell of a moved row is said to be taken out while its words still stand
+    it(`says only what went when a table comes back whole with ${what}`, async () => {
+      const talk = await conversations();
+      let sent: { result?: Result; refusal?: string } = {};
+      const shown = await talk(
+        ["Ferries ran late in March."],
+        [
+          async (ai) => {
+            const first = await ai.read();
+            await ai.propose(first.version, [{ paragraph: "¶1+", text: tableOf(SAILINGS) }]);
+          },
+          async (ai) => {
+            const read = await ai.read();
+            sent = await ai.propose(read.version, [{ paragraph: "¶2", text: tableOf(rows) }]);
+          },
+        ],
+      );
+      expect(sent.refusal).toBeUndefined();
+      expect(sent.result?.removed).toBe(removed);
+      expect(shown).toEqual(["Ferries ran late in March.", ...rows.flat()]);
+    });
+  }
+
+  // protects=an empty row the User adds to a table gives the Note a new version, so a whole-table change built on the version before is refused, not written over the row (#4033); fails_when=the stale change lands and the User's empty row goes with it
+  it("refuses a table change built before the User added an empty row", async () => {
+    let version = "";
+    let sent: { result?: Result; refusal?: string } = {};
+    let rows = () => 0;
+    const talk = await conversations({
+      after: (client) => {
+        const table = client.blocks
+          .toArray()
+          .find((each) => each instanceof Y.XmlElement && each.nodeName === "table");
+        if (!(table instanceof Y.XmlElement) || rows() > 0) return;
+        rows = () => table.length;
+        const row = new Y.XmlElement("tableRow");
+        row.insert(
+          0,
+          [0, 1].map(() => {
+            const cell = new Y.XmlElement("tableCell");
+            cell.insert(0, [new Y.XmlElement("paragraph")]);
+            return cell;
+          }),
+        );
+        client.doc.transact(() => table.insert(table.length, [row]));
+      },
+    });
+    await talk(
+      ["Ferries ran late in March."],
+      [
+        async (ai) => {
+          const first = await ai.read();
+          const made = await ai.propose(first.version, [
+            { paragraph: "¶1+", text: tableOf(SAILINGS) },
+          ]);
+          version = String(made.result?.version);
+        },
+        async (ai) => {
+          sent = await ai.propose(version, [
+            { paragraph: "¶2", text: tableOf(SAILINGS.slice(0, 3)) },
+          ]);
+        },
+      ],
+    );
+    expect(sent.refusal).toBe(translate("en", "agents.problem.changedByUser"));
+    expect(rows()).toBe(SAILINGS.length + 1);
+  });
+
+  // protects=the paragraphs a call took out beyond its names are listed five stretches at most, then how many paragraphs more, not how many stretches (#4033); fails_when=the count after the stretches says fewer paragraphs than went
+  it("counts the paragraphs past the stretches it lists", async () => {
+    const ports = [
+      ["Port", "Sailings"],
+      ...Array.from({ length: 12 }, (_, at) => [`Port ${at + 1}`, `${1_000 + at}`]),
+    ];
+    const talk = await conversations();
+    let sent: { result?: Result; refusal?: string } = {};
+    await talk(
+      ["Ferries ran late in March."],
+      [
+        async (ai) => {
+          const first = await ai.read();
+          await ai.propose(first.version, [{ paragraph: "¶1+", text: tableOf(ports) }]);
+        },
+        async (ai) => {
+          const read = await ai.read();
+          sent = await ai.propose(read.version, [
+            { paragraph: "¶2", text: tableOf(ports.filter((_, at) => at === 0 || at % 2 === 1)) },
+          ]);
+        },
+      ],
+    );
+    expect(sent.result?.removed).toBe(
+      translate("en", "agents.propose.alsoTookOut.other", {
+        count: 12,
+        names: "¶7 to ¶8, ¶11 to ¶12, ¶15 to ¶16, ¶19 to ¶20, ¶23 to ¶24, 2 more",
+      }),
+    );
+  });
+
+  // protects=taking a table out by its name says in the answer that the table and its rows went, so "applied" hides nothing (#4033); fails_when=the answer says applied and nothing of the rows that went
+  it("says a table taken out by its name went with its rows", async () => {
+    const talk = await conversations();
+    let sent: { result?: Result; refusal?: string } = {};
+    const shown = await talk(
+      ["Ferries ran late in March."],
+      [
+        async (ai) => {
+          const first = await ai.read();
+          await ai.propose(first.version, [{ paragraph: "¶1+", text: tableOf(SAILINGS) }]);
+        },
+        async (ai) => {
+          const read = await ai.read();
+          sent = await ai.propose(read.version, [{ paragraph: "¶2", remove: true }]);
+        },
+      ],
+    );
+    expect(sent.result?.removed).toBe(
+      translate("en", "agents.propose.tableTakenOut", { name: "¶2", rows: "4 rows" }),
+    );
+    expect(shown).toEqual(["Ferries ran late in March."]);
+  });
+
+  // protects=a table the User wrote is guarded as the AI's own is: a sentence to its name is refused with the three ways out, and taking it out waits for the User (#4033); fails_when=a sentence sent to the User's table replaces it, or its removal applies unasked
+  it("guards a table the User wrote the same way", async () => {
+    const talk = await conversations();
+    let read = "";
+    let sent: { result?: Result; refusal?: string } = {};
+    let removed: { result?: Result; refusal?: string } = {};
+    await talk(
+      ["Ferries ran late in March.", usersTable(SAILINGS)],
+      [
+        async (ai) => {
+          const first = await ai.read();
+          read = first.markdown;
+          sent = await ai.propose(first.version, [
+            { paragraph: "¶2", text: "The table gives the sailings by port." },
+          ]);
+          removed = await ai.propose(first.version, [{ paragraph: "¶2", remove: true }]);
+        },
+      ],
+    );
+    expect(read).toContain("¶2 (table, 4 rows)\n|");
+    expect(sent.refusal).toBe(tableWords("¶2", "¶1+"));
+    expect(removed.result?.status).toBe("waiting");
+    expect(removed.result?.removed).toBe(
+      translate("en", "agents.propose.tableTakenOutWaits", { name: "¶2", rows: "4 rows" }),
+    );
+  });
+
+  const item = (text: string, ...nested: JSONContent[]): JSONContent => ({
+    type: "listItem",
+    content: [note(text), ...nested],
+  });
+  const listOf = (type: "bulletList" | "orderedList", ...items: JSONContent[]): JSONContent => ({
+    type,
+    content: items,
+  });
+  const childrenOf = (node: ProseMirrorNode) => {
+    const all: ProseMirrorNode[] = [];
+    node.forEach((child) => {
+      all.push(child);
+    });
+    return all;
+  };
+  /** The Note as the window shows it: a line a paragraph, a list item's after its depth and marker. */
+  const outline = (client: Pick<MindClient, "blocks">) => {
+    const lines: string[] = [];
+    const walk = (nodes: readonly ProseMirrorNode[], depth: number): void => {
+      for (const node of nodes) {
+        if (node.isTextblock) lines.push(`${"  ".repeat(depth)}${node.textContent}`);
+        else if (node.type.name === "bulletList" || node.type.name === "orderedList") {
+          let number = Number(node.attrs.start ?? 1) || 1;
+          for (const each of childrenOf(node)) {
+            const [first, ...rest] = childrenOf(each);
+            const marker = node.type.name === "orderedList" ? `${number++}.` : "-";
+            lines.push(`${"  ".repeat(depth)}${marker} ${first?.textContent ?? ""}`);
+            walk(rest, depth + 1);
+          }
+        } else walk(childrenOf(node), depth);
+      }
+    };
+    walk(childrenOf(readMind(client)), 0);
+    return lines;
+  };
+
+  /**
+   * The AI takes out the paragraphs `removes` names, reads the Note again, and in its next request
+   * rewrites the item `rewrites` by its name in that read, on the version the first call returned;
+   * the window decides each request as `window` says.
+   */
+  const removedFromList = async (
+    texts: readonly (string | JSONContent)[],
+    removes: readonly string[],
+    rewrites: string,
+    window: Parameters<typeof conversations>[0] = {},
+  ) => {
+    let client: Pick<MindClient, "blocks"> | null = null;
+    const talk = await conversations({
+      ...window,
+      after: (each) => {
+        client = each;
+      },
+    });
+    let first = "";
+    let removed: { result?: Result; refusal?: string } = {};
+    let readAfter: string[] = [];
+    let next: { result?: Result; refusal?: string } = {};
+    await talk(texts, [
+      async (ai) => {
+        const read = await ai.read();
+        first = read.markdown;
+        removed = await ai.propose(
+          read.version,
+          removes.map((paragraph) => ({ paragraph, remove: true })),
+        );
+        readAfter = linesOf((await ai.read()).markdown);
+      },
+      async (ai) => {
+        const name = readAfter.find((line) => line.includes(rewrites))?.match(/^¶\d+/)?.[0];
+        next = await ai.propose(String(removed.result?.version), [
+          { paragraph: name ?? "", text: rewrites.replace(".", ", changed.") },
+        ]);
+      },
+    ]);
+    if (!client) throw new Error("No request ended.");
+    return { first, removed, readAfter, next, shown: outline(client) };
+  };
+
+  const CHILDREN = listOf("bulletList", item("Child one."), item("Child two."));
+  const NESTED = (type: "bulletList" | "orderedList" = "bulletList") => [
+    "Intro.",
+    listOf(type, item("Parent item.", CHILDREN), item("Sibling item.")),
+  ];
+
+  // protects=taking out a list item's own paragraph keeps the items nested in it, at its depth and in order, as the read right after the call shows them, and the next change on the version it returned lands (#4033); fails_when=accepting it takes the nested items with it, or the next change is refused as the User's
+  it("keeps a removed list item's nested items, as the read after the call shows them", async () => {
+    const done = await removedFromList(NESTED(), ["¶2"], "Child one.");
+    expect(linesOf(done.first).slice(1, 5)).toEqual([
+      "¶2 - Parent item.",
+      "¶3 - Child one.",
+      "¶4 - Child two.",
+      "¶5 - Sibling item.",
+    ]);
+    expect(done.removed.result?.status).toBe("applied");
+    expect(done.removed.result?.removed).toBeUndefined();
+    expect(done.readAfter.slice(1, 5)).toEqual([
+      "¶2✗",
+      "¶3 - Child one.",
+      "¶4 - Child two.",
+      "¶5 - Sibling item.",
+    ]);
+  });
+
+  const LIFTS: {
+    what: string;
+    texts: (string | JSONContent)[];
+    removes: string[];
+    rewrites: string;
+    shown: string[];
+  }[] = [
+    {
+      what: "a parent with two items",
+      texts: NESTED(),
+      removes: ["¶2"],
+      rewrites: "Child one.",
+      shown: ["Intro.", "- Child one, changed.", "- Child two.", "- Sibling item."],
+    },
+    {
+      what: "a parent whose item holds one of its own",
+      texts: [
+        "Intro.",
+        listOf(
+          "bulletList",
+          item(
+            "Parent item.",
+            listOf(
+              "bulletList",
+              item("Child one.", listOf("bulletList", item("Grandchild."))),
+              item("Child two."),
+            ),
+          ),
+          item("Sibling item."),
+        ),
+      ],
+      removes: ["¶2"],
+      rewrites: "Child one.",
+      shown: [
+        "Intro.",
+        "- Child one, changed.",
+        "  - Grandchild.",
+        "- Child two.",
+        "- Sibling item.",
+      ],
+    },
+    {
+      what: "the last item of a list",
+      texts: ["Intro.", listOf("bulletList", item("First item."), item("Parent item.", CHILDREN))],
+      removes: ["¶3"],
+      rewrites: "Child one.",
+      shown: ["Intro.", "- First item.", "- Child one, changed.", "- Child two."],
+    },
+    {
+      what: "a parent in a numbered list",
+      texts: NESTED("orderedList"),
+      removes: ["¶2"],
+      rewrites: "Child two.",
+      shown: ["Intro.", "1. Child one.", "2. Child two, changed.", "3. Sibling item."],
+    },
+    {
+      what: "a parent and one of its items in one call",
+      texts: NESTED(),
+      removes: ["¶2", "¶3"],
+      rewrites: "Child two.",
+      shown: ["Intro.", "- Child two, changed.", "- Sibling item."],
+    },
+  ];
+  for (const { what, texts, removes, rewrites, shown } of LIFTS) {
+    for (const { how, window } of [
+      { how: "the window applies it", window: {} },
+      { how: "the editor accepts it", window: { editor: true } },
+    ]) {
+      // protects=what a list item's nested items become when its own paragraph is taken out is what the read after the call said: they stay, at its depth and in order, a numbered list counting on, and the next change on the version the call returned lands (#4033); fails_when=the accept takes the nested items with it, or the next change is refused as the User's
+      it(`keeps the nested items of ${what} when ${how}`, async () => {
+        const done = await removedFromList(texts, removes, rewrites, window);
+        expect(done.removed.result?.removed).toBeUndefined();
+        expect(done.next.refusal).toBeUndefined();
+        expect(done.shown).toEqual(shown);
+      });
+    }
+  }
+
+  // protects=a list item's removal the User discards leaves the list as it was, its nested items where they were (#4033); fails_when=discarding moves or drops the nested items
+  it("moves nothing when the User discards a list item's removal", async () => {
+    const done = await removedFromList(NESTED(), ["¶2"], "Child one.", { discards: true });
+    expect(done.shown).toEqual([
+      "Intro.",
+      "- Parent item.",
+      "  - Child one.",
+      "  - Child two.",
+      "- Sibling item.",
+    ]);
+  });
 
   const FIVE = [
     "Alpha sails at noon.",
