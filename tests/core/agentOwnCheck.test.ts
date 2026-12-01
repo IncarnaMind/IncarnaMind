@@ -4854,8 +4854,6 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "# Plan\n\nRevenue is 120.\n",
       );
       const cite = await citeQuote("Revenue 120", "Revenue is 120.");
-      const CHANGED_MSG =
-        "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.";
       const book = new WorkbookBuilder();
       book
         .sheet("S")
@@ -4889,14 +4887,14 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         await askCheck(mindId);
         await task(agent, mindId);
       }
-      // Reporting the evicted stale first task MUST be refused as changed!
+      // Reporting the evicted stale first task MUST be refused, as a task no longer held!
       expect(
         refusal(
           await report(agent, mindId, firstTask.task, [
             { n: b2.n, verdict: "supported", cites: [cite] },
           ]),
         ),
-      ).toBe(CHANGED_MSG);
+      ).toBe(translate("en", "agents.check.taskUnknown"));
     });
 
     it("unified cross-sheet framing invalidates supported PL!B2 across all 5 cross-sheet unit probes and drops deleted imported Cover tables (#3920)", async () => {

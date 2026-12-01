@@ -8400,7 +8400,7 @@ export const zhCN = {
   "agents.check.taskChanged":
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
   "agents.check.taskUnknown":
-    "IncarnaMind 现在没有这个任务：check_mind_yourself 给出它之后，IncarnaMind 可能重新启动过。请调用 check_mind_yourself 获取还需判断的句子（如果你在重新核对每个句子，须把 again 设为 true），再交回结果。",
+    "IncarnaMind 现在没有这个任务：check_mind_yourself 给出它之后，笔记有了改动，或 IncarnaMind 重新启动过。请调用 check_mind_yourself 获取还需判断的句子（如果你在重新核对每个句子，须把 again 设为 true），再交回结果。",
   "agents.check.againUntracked":
     "IncarnaMind 没有记录这次重新核对每个句子时已判断了哪些句子，因此不能说这次核对已完成。请把 again 设为 true 调用 check_mind_yourself 继续：它会重新给出每个句子。",
   "agents.check.framingChanged":

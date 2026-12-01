@@ -8986,7 +8986,7 @@ export const en = {
   "agents.check.taskChanged":
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
   "agents.check.taskUnknown":
-    "IncarnaMind doesn’t hold this task now: it may have restarted since check_mind_yourself gave it. Call check_mind_yourself for the sentences still to judge, with again: true if you were checking every sentence again, then report.",
+    "IncarnaMind doesn’t hold this task now: the note changed, or IncarnaMind restarted, since check_mind_yourself gave it. Call check_mind_yourself for the sentences still to judge, with again: true if you were checking every sentence again, then report.",
   "agents.check.againUntracked":
     "IncarnaMind has no record of which sentences this check of every sentence again has judged, so it can’t say the check is done. Call check_mind_yourself with again: true to go on: it gives every sentence again.",
   "agents.check.framingChanged":
