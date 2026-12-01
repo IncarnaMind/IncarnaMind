@@ -766,12 +766,12 @@ export function Composer({
   const hasMessage = useHasMessage();
   const latestAsk = useRef(ask);
   latestAsk.current = ask;
-  // Asked once the Answer being written is done, as Enter would be.
+  // Goes through `ask` at once: asked immediately if idle, or queued in sight via `queueAsk` (#2866) while an Answer streams.
   useEffect(() => {
-    if (askWanted === null || writing !== null) return;
+    if (askWanted === null) return;
     useComposer.getState().askTaken();
     void latestAsk.current(askWanted);
-  }, [askWanted, writing]);
+  }, [askWanted]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Typing in an input method: its keys are its own.
