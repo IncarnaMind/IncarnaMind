@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge, type MeetingTranscript } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import {
+  acceptPlainTextKeys,
   closeSettings,
   createDataFolder,
   dismissChatSetup,
@@ -475,6 +476,8 @@ for (const scenario of [
       await setWindowSize(app, window, 1100, 900);
       await dismissChatSetup(window);
       if (scenario.connect !== "none") {
+        // Linux runners have no keyring: accept plain-text secret storage before pairing (#1741).
+        await acceptPlainTextKeys(window);
         await window.evaluate(
           async ({ mode, allShared }) => {
             const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
