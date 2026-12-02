@@ -8125,7 +8125,6 @@ export function createCore(adapters: CoreAdapters): Core {
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
-    ...(adapters.ownAiRunMs !== undefined && { runMs: adapters.ownAiRunMs }),
   });
   onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;

@@ -202,10 +202,10 @@ export interface CheckDraw {
   most: number;
   /** Sentence line ids placed first in the draw, such as sentences to report again (#4057). */
   prioritize?: ReadonlySet<string>;
-  /** Draw only these sentence line ids (e.g. after sizing a page from a peek, #4057). */
+  /** Draw only these sentence line ids after sizing a page from a peek (#4057). */
   onlyIds?: ReadonlySet<string>;
-  /** Number this task's sentences starting at 1 rather than advancing `share.next` (#4057). */
-  perTaskNumbers?: boolean;
+  /** Identifies the caller's check party so `again: true` stays scoped to that party (#4057). */
+  party?: string;
 }
 
 export interface CheckShare {
@@ -217,6 +217,8 @@ export interface CheckShare {
   readonly landed: Set<string>;
   /** The mark id of each standing result landed in this check (null for "nothing to check"), by its line (#4057). */
   readonly landedResults: Map<string, string | null>;
+  /** Whole-check number assigned to each sentence line so a re-handed sentence keeps its number (#4057). */
+  readonly numberOf: Map<string, number>;
   /** Each sentence whose evidence couldn't be kept in this check, by its line (#3961). */
   readonly unkept: Set<string>;
   /** Each sentence whose report hit a repeated whole-call refusal in this check, by its line (#3961). */
@@ -227,10 +229,10 @@ export interface CheckShare {
   readonly tasks: Map<string, { numbers: number[]; lines: string[]; givenBack: boolean }>;
   /** How many sentences no task holds, as the last draw counted them and give-backs since. */
   left: number;
-  /** The number the next sentence drawn takes. */
+  /** The number the next never-handed sentence takes. */
   next: number;
-  /** True once a draw in this check asked for `again: true`, so follow-up draws reach past batch 1 (#3961). */
-  every: boolean;
+  /** Parties in this check that asked for `again: true`, so follow-up draws reach past batch 1 without affecting another party (#3961, #4057). */
+  readonly everyParties: Set<string>;
 }
 
 export const newCheckShare = (): CheckShare => ({
@@ -238,13 +240,14 @@ export const newCheckShare = (): CheckShare => ({
   held: new Map(),
   landed: new Set(),
   landedResults: new Map(),
+  numberOf: new Map(),
   unkept: new Set(),
   refused: new Set(),
   rechecked: new Set(),
   tasks: new Map(),
   left: 0,
   next: 1,
-  every: false,
+  everyParties: new Set(),
 });
 
 /**
@@ -1320,8 +1323,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const perCellWorkbook = isPerCellWorkbook(verification);
         const handoutTables = note.tables();
         const resolvedBasis = resolvedIn(note, skipped);
-        if (draw && every && !peek) draw.share.every = true;
-        const allAgain = every || draw?.share.every === true;
+        const partyKey = draw?.party ?? "";
+        if (draw && every && !peek) draw.share.everyParties.add(partyKey);
+        const allAgain = every || (draw?.share.everyParties.has(partyKey) ?? false);
         const open = (
           allAgain
             ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
@@ -1370,18 +1374,26 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (draw) {
           const { share } = draw;
           if (peek) {
-            numbers = draw.perTaskNumbers
-              ? sentences.map((_, index) => index + 1)
-              : sentences.map((_, index) => share.next + index);
+            let nextNumber = share.next;
+            numbers = sentences.map((each) => {
+              const existing = share.numberOf.get(lineId(each));
+              if (existing !== undefined) return existing;
+              const assigned = nextNumber;
+              nextNumber += 1;
+              return assigned;
+            });
             if (sentences.length > 0) task = `${task}.${share.tasks.size + 1}`;
           } else {
             for (const each of open) share.all.add(lineId(each));
-            if (draw.perTaskNumbers) {
-              numbers = sentences.map((_, index) => index + 1);
-            } else {
-              numbers = sentences.map((_, index) => share.next + index);
-              share.next += sentences.length;
-            }
+            numbers = sentences.map((each) => {
+              const id = lineId(each);
+              const existing = share.numberOf.get(id);
+              if (existing !== undefined) return existing;
+              const assigned = share.next;
+              share.next += 1;
+              share.numberOf.set(id, assigned);
+              return assigned;
+            });
             if (sentences.length > 0) {
               // The same sentences drawn again, after a run gave them back, are another run's task (#3946).
               task = `${task}.${share.tasks.size + 1}`;
@@ -2654,14 +2666,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         }
         if (touched || runKey !== undefined) prevInvalidByRun.delete(key);
       }
-      let unkeptCount = share ? share.unkept.size : 0;
+      const partyUnkept = new Set<string>();
       for (const key of keys) {
         const ended = unkeptByRun.get(key);
         if (!ended || ended.mindId !== mindId) continue;
-        if (!share) unkeptCount += ended.ids.size;
+        for (const id of ended.ids) partyUnkept.add(id);
         unkeptByRun.delete(key);
       }
-      if (pendingEntries.length === 0) return unkeptCount;
+      if (pendingEntries.length === 0) return partyUnkept.size;
       const at = options.now().toISOString();
       const request = randomUUID();
       let newlyMarked = 0;
@@ -2727,6 +2739,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           share?.landed.add(id);
           share?.landedResults.set(id, full.id);
           share?.unkept.add(id);
+          partyUnkept.add(id);
           newlyMarked++;
         }
       });
@@ -2737,7 +2750,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           options.onRetainError?.(mindId, error);
         }
       }
-      return share ? share.unkept.size : unkeptCount + newlyMarked;
+      return partyUnkept.size;
     },
 
     /** Clears refusal history for an ended or abandoned run so it never counts against a later one. */

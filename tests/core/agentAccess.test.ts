@@ -2636,17 +2636,9 @@ describe("an example the User asks their AI in (#3791)", () => {
       folderId: "coast",
     };
     const share = {
+      ...newCheckShare(),
       all: new Set(["s1", "s2"]),
-      held: new Map<string, string>(),
-      landed: new Set<string>(),
-      landedResults: new Map<string, string | null>(),
-      unkept: new Set<string>(),
-      refused: new Set<string>(),
-      rechecked: new Set<string>(),
-      tasks: new Map<string, { numbers: number[]; lines: string[]; givenBack: boolean }>(),
       left: 2,
-      next: 1,
-      every: false,
     };
     let searchCalls = 0;
     let drawCalls = 0;

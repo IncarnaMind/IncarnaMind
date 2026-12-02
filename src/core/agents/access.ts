@@ -1013,11 +1013,8 @@ interface DrawnTask {
   passages?: AgentCheckPassage[];
   /** How to judge them: the rules, or that they were given (#3948). */
   how?: string;
-  /** Live check facts line for conversation checks (#4057). */
   facts?: string;
-  /** Lines naming sentences to report again first, by their new numbers (#4057). */
   redoLead?: string;
-  /** Sentences marked Not checked ("too-long") while sizing this page. */
   tooLongCount?: number;
   /** None of them fits beside the rules or a report, though each fits a page of its own (#3948). */
   waits?: boolean;
@@ -1332,6 +1329,8 @@ const callFor = (again: boolean) =>
  */
 const FIRST_DRAW = 3;
 const NEXT_DRAW = 10;
+/** Most sentences handed on one conversation check page, beside the 32,000-byte result bound (#4057). */
+export const CONVERSATION_CHECK_PAGE_SENTENCES = 90;
 /** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
 const SEARCHED_PASSAGES = 3;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
@@ -6122,8 +6121,13 @@ export function createAgentAccess(
       return { sheetsKey, buildRequiredFor, isCoveredUnderLastKey };
     };
 
-    // Conversation checks size one page to all sentences that fit beside the rules with no Passages
-    // attached (the model reads or searches Documents itself), claiming only the kept ids (#4057).
+    const party =
+      grant?.kind === "check"
+        ? (grant.runPrefix ?? "check")
+        : grant?.kind === "conversation"
+          ? (grant.checkRunPrefix ?? "conversation")
+          : undefined;
+
     if (conversation) {
       const { scopeMindId, runKey, handed, afterAlone, redo } = conversation;
       const prioritize = redo && redo.why.size > 0 ? new Set(redo.why.keys()) : undefined;
@@ -6138,7 +6142,7 @@ export function createAgentAccess(
             share,
             most: Number.MAX_SAFE_INTEGER,
             ...(prioritize && { prioritize }),
-            perTaskNumbers: true,
+            ...(party !== undefined && { party }),
           },
           true,
         );
@@ -6160,6 +6164,7 @@ export function createAgentAccess(
             : peeked;
         }
         const allPending = peeked.value.sentences;
+        const pageCap = Math.min(allPending.length, CONVERSATION_CHECK_PAGE_SENTENCES);
         const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
         const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
@@ -6204,9 +6209,8 @@ export function createAgentAccess(
           ? { sheets: [], sheetsNext: Number.MAX_SAFE_INTEGER, sheetNotes }
           : {};
         const tooLongIds: string[] = [];
-        for (const candidate of allPending) {
-          const { id: _id, ...pub } = candidate;
-          const own: AgentCheckSentence = { ...pub, n: 1 };
+        for (const candidate of allPending.slice(0, pageCap)) {
+          const { id: _id, ...own } = candidate;
           const ownFrames = framesOf([own]);
           const ok = resultFits(
             page({
@@ -6227,7 +6231,12 @@ export function createAgentAccess(
             checkReach(pairing),
             every,
             libraryVersionOf(pairing, scopeMindId),
-            { share, most: longIds.size, onlyIds: longIds, perTaskNumbers: true },
+            {
+              share,
+              most: longIds.size,
+              onlyIds: longIds,
+              ...(party !== undefined && { party }),
+            },
           );
           if (!claimedLong.ok) return claimedLong;
           if (claimedLong.value.sentences.length > 0) {
@@ -6270,15 +6279,12 @@ export function createAgentAccess(
           sheetsPart: Pick<DrawnPart, "sheets" | "sheetsNext" | "sheetNotes">,
         ) => {
           const slice = allPending.slice(0, count);
-          const sentences: AgentCheckSentence[] = slice.map((each, index) => {
-            const { id: _id, ...pub } = each;
-            return { ...pub, n: index + 1 };
-          });
+          const sentences: AgentCheckSentence[] = slice.map(({ id: _id, ...pub }) => pub);
           const sentFrames = framesOf(sentences);
           const leftNow = Math.max(0, allPending.length - count);
           const redoLead = redoLeadOf(
             redo,
-            slice.map((each, index) => ({ n: index + 1, id: sentenceIdOf(each) })),
+            slice.map((each) => ({ n: each.n, id: sentenceIdOf(each) })),
           );
           const facts = factsFor(
             provisionalTask,
@@ -6300,17 +6306,14 @@ export function createAgentAccess(
         if (sentSheets) {
           const beside = sentencesBesideSheets(pageOf(0, pagedSheets), sentSheets);
           shownCount = beside.whole
-            ? fitWhile(allPending.length, (count) =>
-                pageOf(count, { sheets: sentSheets, sheetNotes }),
-              ).count
-            : fitWhileBound(allPending.length, (count) => pageOf(count, pagedSheets), beside.within)
-                .count;
+            ? fitWhile(pageCap, (count) => pageOf(count, { sheets: sentSheets, sheetNotes })).count
+            : fitWhileBound(pageCap, (count) => pageOf(count, pagedSheets), beside.within).count;
           // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
           if (shownCount === 0) {
-            shownCount = fitWhile(allPending.length, (count) => pageOf(count, pagedSheets)).count;
+            shownCount = fitWhile(pageCap, (count) => pageOf(count, pagedSheets)).count;
           }
         } else {
-          shownCount = fitWhile(allPending.length, (count) => pageOf(count, {})).count;
+          shownCount = fitWhile(pageCap, (count) => pageOf(count, {})).count;
         }
         if (shownCount === 0) {
           const emptyFacts = factsFor(provisionalTask, [], allPending.length);
@@ -6338,7 +6341,7 @@ export function createAgentAccess(
             most: keptIds.length,
             ...(prioritize && { prioritize }),
             onlyIds: keptSet,
-            perTaskNumbers: true,
+            ...(party !== undefined && { party }),
           },
         );
         if (!claimed.ok) return claimed;
@@ -6403,6 +6406,7 @@ export function createAgentAccess(
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
         share,
         most: count,
+        ...(party !== undefined && { party }),
       });
     for (;;) {
       const drawn = take(draws === 0 ? FIRST_DRAW : NEXT_DRAW);
@@ -7063,27 +7067,17 @@ export function createAgentAccess(
    * wasn't given, or a sentence its task doesn't hold: a sentence's number names one sentence in
    * the whole check, and a result meant for another lands on none (#3946).
    */
-  const inItsTask = (
-    share: CheckShare,
-    task: string,
-    numbers: readonly number[],
-    perTask = false,
-  ) => {
+  const inItsTask = (share: CheckShare, task: string, numbers: readonly number[]) => {
     const holds = (each: string) => share.tasks.get(each);
-    const mine = tasksGiven.filter((each) => {
-      const e = holds(each);
-      if (!e || e.givenBack) return false;
-      return !perTask || e.lines.some((id) => share.held.get(id) === each && !share.landed.has(id));
-    });
+    const mine = tasksGiven.filter((each) => holds(each)?.givenBack === false);
     const words = () =>
       mine
         .map((each) => {
           const held = holds(each)?.numbers ?? [];
-          const first = held[0];
-          const last = held[held.length - 1];
-          return first === last
-            ? t("agents.check.taskHolds.one", { task: each, sentences: String(first) })
-            : t("agents.check.taskHolds", { task: each, sentences: `${first}–${last}` });
+          return t(held.length === 1 ? "agents.check.taskHolds.one" : "agents.check.taskHolds", {
+            task: each,
+            sentences: numberRuns(held),
+          });
         })
         .join(deps.language() === "zh-CN" ? "；" : "; ");
     const entry = holds(task);
@@ -7093,7 +7087,6 @@ export function createAgentAccess(
         : new AgentRefusedError("invalid", t("agents.check.notYourTask", { task, tasks: words() }));
     }
     if (entry.givenBack) throw new AgentRefusedError("changed", t("agents.check.taskChanged"));
-    if (perTask) return;
     const foreign = [...new Set(numbers.filter((n) => !entry.numbers.includes(n)))];
     if (foreign.length > 0) {
       throw new AgentRefusedError(
@@ -12442,10 +12435,18 @@ export function createAgentAccess(
           };
           const share = shareOf(hears, mind.id, true);
           if (share) {
-            // Give back every task this connection drew on this Note's share so any sentence left
-            // unreported in an earlier batch is handed out again before drawing (#4057).
             for (const prev of tasksGiven) {
-              if (share.tasks.has(prev)) deps.giveBack(prev, share);
+              const entry = share.tasks.get(prev);
+              if (
+                entry &&
+                !entry.givenBack &&
+                entry.lines.some(
+                  (id) =>
+                    share.held.get(id) === prev && !share.landed.has(id) && !share.refused.has(id),
+                )
+              ) {
+                deps.giveBack(prev, share);
+              }
             }
             heldTasks.delete(mind.id);
             const title = mindName(mind);
@@ -12868,13 +12869,13 @@ export function createAgentAccess(
               },
             ];
           });
-          if (share)
+          if (share) {
             inItsTask(
               share,
               task,
               judged.map((each) => each.n),
-              grant?.kind === "conversation",
             );
+          }
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
           // A report that can land no verdict, as on the task of a Note with nothing left, has no

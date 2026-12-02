@@ -14,7 +14,7 @@
  */
 
 import { clockTime } from "../../shared/clock";
-import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
+import { translate } from "../../shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import type {
@@ -114,8 +114,6 @@ const TELL_EVERY_MS = 200;
  * waiting for the AI: a line that doesn't change for longer reads as stuck (#3677).
  */
 const QUIET_MS = 30_000;
-/** How long one request may work across carry-on rounds, matching `RUN_MS` in main (#4057). */
-const TURN_RUN_MS = 15 * 60_000;
 /** How long a mode chosen while a request runs waits on the AI's answer before the input reads it. */
 const MODE_ANSWER_MS = 3000;
 const isAgentTool = (name: string): name is AgentToolName =>
@@ -123,54 +121,6 @@ const isAgentTool = (name: string): name is AgentToolName =>
 const MAX_QUOTE = 4000;
 const MAX_CARET = 200;
 const MAX_SELECTED_BLOCKS = 200;
-
-const continueCheckPrompt = (mindId: string, left: number): string =>
-  `${left} ${left === 1 ? "sentence is" : "sentences are"} still not checked in note ${mindId}: call check_mind_yourself to check the rest with report_check until none remain, then finish the User's request in one reply.`;
-
-const partialCheckReply = (
-  say: (key: MessageKey, params?: MessageParams) => string,
-  done: number,
-  left: number,
-): string => {
-  const donePart = done === 0 ? "none" : done === 1 ? "one" : "other";
-  const leftPart = left === 1 ? "one" : "other";
-  return say(`noteAsk.check.partial.${donePart}.${leftPart}`, { done, left });
-};
-
-/**
- * Counts working time across carry-on rounds of one request, pausing while a question waits on
- * the User (#4057), and aborts once `totalMs` of working time is spent.
- */
-function turnClock(totalMs: number, waiting: () => boolean) {
-  const controller = new AbortController();
-  let used = 0;
-  let since = performance.now();
-  const sample = () => {
-    const now = performance.now();
-    if (!waiting()) used += now - since;
-    since = now;
-    if (used >= totalMs) {
-      clearInterval(timer);
-      controller.abort();
-    }
-  };
-  const timer = setInterval(sample, Math.min(1_000, Math.max(10, Math.floor(totalMs / 4))));
-  timer.unref?.();
-  return {
-    signal: controller.signal,
-    remainingMs(): number {
-      sample();
-      return Math.max(0, Math.ceil(totalMs - used));
-    },
-    reset(): void {
-      used = 0;
-      since = performance.now();
-    },
-    end(): void {
-      clearInterval(timer);
-    },
-  };
-}
 
 const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnProblem> = {
   "signed-out": "signed-out",
@@ -301,8 +251,6 @@ export interface OwnAiConversationsOptions {
   log: Logger;
   /** How long a run may send nothing before the line says so; QUIET_MS by default. */
   quietMs?: number;
-  /** Working-time limit for one request across carry-on rounds; TURN_RUN_MS by default (#4057). */
-  runMs?: number;
 }
 
 interface ConversationRow {
@@ -1724,7 +1672,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       tellWorking();
     };
     const quietMs = options.quietMs ?? QUIET_MS;
-    let worked: ReturnType<typeof turnClock> | null = null;
     const listen = () =>
       setInterval(
         () => {
@@ -1880,7 +1827,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       endedAtAsk = false,
       newest?: string,
     ) => {
-      of.turnChecks.finish(!signal.aborted && !lost, checkRunPrefix);
+      const checkEnds = of.turnChecks.finish(!signal.aborted && !lost, checkRunPrefix);
       if (current === of) current = null;
       if (outcome.state === "failed" || outcome.problem !== null) {
         options.log.warn("agents.ownAiConversation.ended", {
@@ -1919,7 +1866,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
         const endedAt = Date.parse(options.now());
-        for (const entry of of.checks.values()) {
+        for (const [checkedId, entry] of of.checks) {
+          const settled = checkEnds.get(checkedId);
+          if (settled && settled.unkept > 0) entry.verdicts.addUnkept(settled.unkept);
           options.onCheckRun?.(
             checkRunFields({
               startedBy: "conversation",
@@ -1928,7 +1877,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 outcome.state === "stopped"
                   ? "stopped"
                   : entry.hadReport && outcome.state === "landed"
-                    ? "done"
+                    ? settled?.hasRemaining
+                      ? "stopped"
+                      : "done"
                     : "failed",
               durationMs: endedAt - entry.startedAt,
               verdicts: entry.verdicts.summary(),
@@ -1972,7 +1923,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       latest = taking(id, options.now(), options.usageEnabled?.() ?? true, newTurnChecks());
       current = latest;
-      worked?.reset();
       try {
         db.run(
           "UPDATE own_ai_turns SET outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
@@ -2624,33 +2574,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
-    const initialPrompt = promptOf(
-      options.titleOf(mindId),
-      mindId,
-      turn.request,
-      turn.quote,
-      turn.caret,
-      options.liveMeeting?.(mindId) ?? null,
-      options.language?.() ?? null,
-      options.checksWritten?.() ?? false,
-      options.noteFolderParts?.(pairing.id, mindId) ?? null,
-    );
-    const runOnce = (
-      resume: boolean,
-      sid: string,
-      prompt: string,
-      listModels: boolean,
-      clock: ReturnType<typeof turnClock>,
-    ) => {
-      const remainingMs = clock.remainingMs();
-      const runSignal = AbortSignal.any([signal, clock.signal]);
-      if (remainingMs <= 0 || runSignal.aborted) {
-        return Promise.resolve<OwnAiEnd>({
-          kind: "failed",
-          reason: clock.signal.aborted && !signal.aborted ? "timeout" : "other",
-        });
-      }
-      return options.runner
+    const runOnce = (resume: boolean, sid: string) =>
+      options.runner
         ? options.runner
             .run({
               client,
@@ -2659,136 +2584,54 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               tools: "all",
               own: { ask, meanwhile },
               instructions: INSTRUCTIONS,
-              prompt,
+              prompt: promptOf(
+                options.titleOf(mindId),
+                mindId,
+                turn.request,
+                turn.quote,
+                turn.caret,
+                options.liveMeeting?.(mindId) ?? null,
+                options.language?.() ?? null,
+                options.checksWritten?.() ?? false,
+                options.noteFolderParts?.(pairing.id, mindId) ?? null,
+              ),
               conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),
               ...(options.runner?.choosesModes(client) && {
                 modes: modesFor(chosenModes.get(conversation.id)),
               }),
-              ...(listModels && { listModels: true }),
+              listModels: true,
               progress,
-              runMs: remainingMs,
-              signal: runSignal,
+              signal,
             })
             .catch((error: unknown) => {
-              if (!runSignal.aborted) {
+              if (!signal.aborted) {
                 options.log.warn("agents.ownAiConversation.runFailed", {
                   error: error instanceof Error ? error.name : "unknown",
                 });
               }
-              return {
-                kind: "failed" as const,
-                reason:
-                  clock.signal.aborted && !signal.aborted
-                    ? ("timeout" as const)
-                    : ("other" as const),
-              };
+              return { kind: "failed" as const, reason: "other" as const };
             })
             .finally(() => {
               send = null;
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
-    };
 
     let end: OwnAiEnd;
-    let partialReply: string | null = null;
     let listening: ReturnType<typeof setInterval> | undefined;
-    const clock = turnClock(options.runMs ?? TURN_RUN_MS, () => waitingOn.size > 0);
-    worked = clock;
     try {
       listening = listen();
-      end = await runOnce(willResume, sessionId, initialPrompt, true, clock);
-      if (end.kind === "finished" && !signal.aborted && !clock.signal.aborted) begun();
-      if (
-        end.kind === "failed" &&
-        end.reason === "lost-conversation" &&
-        !signal.aborted &&
-        !clock.signal.aborted
-      ) {
+      end = await runOnce(willResume, sessionId);
+      if (end.kind === "finished" && !signal.aborted) begun();
+      if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
         fresh = true;
         renewId();
-        end = await runOnce(false, sessionId, initialPrompt, true, clock);
-        if (end.kind === "finished" && !signal.aborted && !clock.signal.aborted) begun();
-      }
-      let checkRounds = 0;
-      const landedBefore = new Map<string, Set<string>>();
-      for (;;) {
-        if (clock.signal.aborted && !signal.aborted) {
-          end = { kind: "failed", reason: "timeout" };
-          break;
-        }
-        const active = current;
-        if (
-          signal.aborted ||
-          lost ||
-          !active ||
-          end.kind !== "finished" ||
-          end.endedBy !== undefined ||
-          end.stoppedAnswering ||
-          end.backgroundStopped ||
-          end.backgroundNoReply ||
-          end.endedAtAsk === true ||
-          sent.length > 0 ||
-          (held.get(conversation.id)?.length ?? 0) > 0 ||
-          !active.turnChecks.hasChecks()
-        ) {
-          break;
-        }
-        const pendingCheck = active.turnChecks.nextPending();
-        if (!pendingCheck) break;
-        const { mindId: checkedMindId, done, total, pending: left, landed } = pendingCheck;
-        const prev = landedBefore.get(checkedMindId);
-        const added = prev ? [...landed].some((id) => !prev.has(id)) : landed.size > 0;
-        if (checkRounds > 0 && !added) {
-          active.turnChecks.finalize(checkRunPrefix);
-          const after = active.turnChecks.countsFor(checkedMindId);
-          const finalDone = after?.done ?? done;
-          const finalLeft = Math.max(1, after?.pending ?? left);
-          active.written = "";
-          while (active.steps.at(-1)?.kind === "said") active.steps.pop();
-          const lang = uiLanguage();
-          partialReply = partialCheckReply(
-            (key, params) => translate(lang, key, params),
-            finalDone,
-            finalLeft,
-          );
-          options.log.info("agents.ownAiConversation.checkStoppedNoProgress", {
-            rounds: checkRounds,
-            done: finalDone,
-            left: finalLeft,
-          });
-          break;
-        }
-        landedBefore.set(checkedMindId, new Set(landed));
-        checkRounds += 1;
-        // Drop this round's premature reply only now that we are carrying on (#4057).
-        active.written = "";
-        while (active.steps.at(-1)?.kind === "said") active.steps.pop();
-        active.doing = { kind: "checking", done, total };
-        if (pending !== null) {
-          clearTimeout(pending);
-          pending = null;
-        }
-        tell(event(active, { state: "working" }));
-        options.log.info("agents.ownAiConversation.checkContinued", {
-          rounds: checkRounds,
-          done,
-          total,
-          left,
-        });
-        end = await runOnce(
-          true,
-          sessionId,
-          continueCheckPrompt(checkedMindId, left),
-          false,
-          clock,
-        );
-        if (end.kind === "finished" && !signal.aborted && !clock.signal.aborted) begun();
+        end = await runOnce(false, sessionId);
+        if (end.kind === "finished" && !signal.aborted) begun();
       }
     } finally {
       over = true;
-      clock.end();
       callStop.abort();
       clearInterval(listening);
       offReach();
@@ -2820,16 +2663,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ? { state: "failed", problem: lost }
           : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
             ? { state: "stopped", problem: null }
-            : partialReply !== null
-              ? { state: "landed", problem: null }
-              : answeredOf(current, end),
-        partialReply ?? (end.kind === "finished" ? end.reply.trim() : ""),
-        partialReply === null &&
-          !lost &&
-          !signal.aborted &&
-          end.kind === "finished" &&
-          end.endedAtAsk === true,
-        partialReply === null && end.kind === "finished" ? end.newest : undefined,
+            : answeredOf(current, end),
+        end.kind === "finished" ? end.reply.trim() : "",
+        !lost && !signal.aborted && end.kind === "finished" && end.endedAtAsk === true,
+        end.kind === "finished" ? end.newest : undefined,
       );
     } else if (
       (neverTaken || next.length > 0 || heldCleared) &&
@@ -3641,7 +3478,6 @@ interface Taken {
   closing: (() => void) | null;
   /** The changes it applied in the Note asked from, by their request ids. */
   own: Set<string>;
-  /** Shared check leases and live sentence counter for this turn (#4057). */
   turnChecks: ReturnType<typeof createTurnChecks>;
   /** Whether usage data was enabled when this turn started and stayed enabled (#4048). */
   usageTracked: boolean;

@@ -341,6 +341,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     });
     let runs = 0;
     let live = 0;
+    let maxDone = 0;
     let firstEnd: OwnAiEnd | null = null;
     let failed: OwnAiFailure | null = null;
     const rank = (reason: OwnAiFailure) => {
@@ -388,7 +389,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       ) {
         const now = progressOf();
         if (now) {
-          options.progressed?.({ mindId: target.scopeMindId, pairingId: pairing.id, ...now });
+          const done = Math.min(now.total, Math.max(maxDone, now.done));
+          maxDone = done;
+          options.progressed?.({
+            mindId: target.scopeMindId,
+            pairingId: pairing.id,
+            done,
+            total: now.total,
+          });
           if (share.left > 0) runsFor(now.total);
         }
       }
@@ -440,96 +448,107 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       over = true;
       activeUsage.delete(dropUsage);
       offReach();
-      await Promise.all([...runGrants].map(endGrant));
-      runGrants.clear();
-      running.delete(target.targetId);
-      const unkept =
-        !signal.aborted && !lost
-          ? (options.finalizeUnkept?.(target.targetId, share, runPrefix) ?? 0)
-          : 0;
-      if (unkept > 0) {
-        landed = true;
-        verdicts.addUnkept(unkept);
-      }
-      shareLease?.end();
-      const sharedStillHeld = shareLease?.otherHeld() ?? false;
-      const now = progressOf();
-      const remaining = now ? Math.max(0, now.total - now.done) : 0;
-      const notChecked = remaining + unkept;
-      // A check that judged every sentence is done whatever limit ended its runs, its own clock
-      // too; one stopped part way keeps the marks that landed, and its line says so (#3955).
-      const marked = marks ? { marked: true as const } : {};
-      const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked"> = lost
-        ? { outcome: "failed", problem: lost }
-        : signal.aborted && !outOfTime()
-          ? { outcome: "stopped", problem: null }
-          : (landed || sharedStillHeld) && judgedAll()
-            ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
-            : outOfTime()
-              ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
-              : failed
-                ? { outcome: "failed", problem: PROBLEM_OF[failed], ...marked }
-                : landed && anyRefused
-                  ? {
-                      outcome: "failed",
-                      problem: "partly-checked",
-                      ...(notChecked > 0 && { unkept: notChecked }),
-                    }
-                  : landed || sharedStillHeld
-                    ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
-                    : anyRefused
-                      ? { outcome: "failed", problem: refusedProblem ?? "failed" }
-                      : { outcome: "failed", problem: "no-marks" };
-      if (!begun) {
-        // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
-        // is leaves the check to the link with nothing said; any other says why in the press's line.
-        if (firstEnd?.kind === "failed" && firstEnd.reason === "unsupported" && !lost) {
-          options.log.info("agents.ownCheckByLink", { client });
-          told({ kind: "link" });
-        } else {
-          options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
-          if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
-            options.onCheckRun?.(
-              checkRunFields({
-                startedBy: "button",
-                program: aiProgramOf(pairing.client),
-                outcome: "failed",
-                durationMs: clock() - startedAtMs,
-                verdicts: verdicts.summary(),
-              }),
-            );
+      try {
+        await Promise.all([...runGrants].map(endGrant));
+        runGrants.clear();
+        running.delete(target.targetId);
+        let unkept = 0;
+        if (!signal.aborted && !lost && options.finalizeUnkept) {
+          try {
+            unkept = options.finalizeUnkept(target.targetId, share, runPrefix);
+          } catch (error) {
+            options.log.warn("agents.ownCheckFinalizeUnkeptFailed", {
+              mindId: target.scopeMindId,
+              error: error instanceof Error ? error.name : "unknown",
+            });
           }
-          told({ kind: "problem", pairing, problem: outcome.problem ?? "failed" });
         }
-        return;
-      }
-      if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
-        options.onCheckRun?.(
-          checkRunFields({
-            startedBy: "button",
-            program: aiProgramOf(pairing.client),
-            outcome: outcome.outcome === "landed" ? "done" : outcome.outcome,
-            durationMs: clock() - startedAtMs,
-            verdicts: verdicts.summary(),
-          }),
-        );
-      }
-      if (outcome.outcome === "failed" || failed !== null) {
-        options.log.warn("agents.ownCheckEnded", {
-          problem: outcome.problem ?? (failed ? PROBLEM_OF[failed] : "failed"),
-          runs,
-        });
-      }
-      if (target.kind === "reply") {
-        options.replyEnded?.({
-          turnId: target.turnId,
-          conversationId: target.conversationId,
-          mindId: target.scopeMindId,
-          pairingId: pairing.id,
-          ...outcome,
-        });
-      } else {
-        options.ended({ mindId: target.scopeMindId, pairingId: pairing.id, ...outcome });
+        if (unkept > 0) {
+          landed = true;
+          verdicts.addUnkept(unkept);
+        }
+        shareLease?.end();
+        const sharedStillHeld = shareLease?.otherHeld() ?? false;
+        const now = progressOf();
+        const remaining = now ? Math.max(0, now.total - now.done) : 0;
+        const notChecked = remaining + unkept;
+        // A check that judged every sentence is done whatever limit ended its runs, its own clock
+        // too; one stopped part way keeps the marks that landed, and its line says so (#3955).
+        const marked = marks ? { marked: true as const } : {};
+        const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked"> = lost
+          ? { outcome: "failed", problem: lost }
+          : signal.aborted && !outOfTime()
+            ? { outcome: "stopped", problem: null }
+            : (landed || sharedStillHeld) && judgedAll()
+              ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
+              : outOfTime()
+                ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
+                : failed
+                  ? { outcome: "failed", problem: PROBLEM_OF[failed], ...marked }
+                  : landed && anyRefused
+                    ? {
+                        outcome: "failed",
+                        problem: "partly-checked",
+                        ...(notChecked > 0 && { unkept: notChecked }),
+                      }
+                    : landed || sharedStillHeld
+                      ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
+                      : anyRefused
+                        ? { outcome: "failed", problem: refusedProblem ?? "failed" }
+                        : { outcome: "failed", problem: "no-marks" };
+        if (!begun) {
+          // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
+          // is leaves the check to the link with nothing said; any other says why in the press's line.
+          if (firstEnd?.kind === "failed" && firstEnd.reason === "unsupported" && !lost) {
+            options.log.info("agents.ownCheckByLink", { client });
+            told({ kind: "link" });
+          } else {
+            options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
+            if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
+              options.onCheckRun?.(
+                checkRunFields({
+                  startedBy: "button",
+                  program: aiProgramOf(pairing.client),
+                  outcome: "failed",
+                  durationMs: clock() - startedAtMs,
+                  verdicts: verdicts.summary(),
+                }),
+              );
+            }
+            told({ kind: "problem", pairing, problem: outcome.problem ?? "failed" });
+          }
+          return;
+        }
+        if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
+          options.onCheckRun?.(
+            checkRunFields({
+              startedBy: "button",
+              program: aiProgramOf(pairing.client),
+              outcome: outcome.outcome === "landed" ? "done" : outcome.outcome,
+              durationMs: clock() - startedAtMs,
+              verdicts: verdicts.summary(),
+            }),
+          );
+        }
+        if (outcome.outcome === "failed" || failed !== null) {
+          options.log.warn("agents.ownCheckEnded", {
+            problem: outcome.problem ?? (failed ? PROBLEM_OF[failed] : "failed"),
+            runs,
+          });
+        }
+        if (target.kind === "reply") {
+          options.replyEnded?.({
+            turnId: target.turnId,
+            conversationId: target.conversationId,
+            mindId: target.scopeMindId,
+            pairingId: pairing.id,
+            ...outcome,
+          });
+        } else {
+          options.ended({ mindId: target.scopeMindId, pairingId: pairing.id, ...outcome });
+        }
+      } finally {
+        shareLease?.end();
       }
     }
 
@@ -624,7 +643,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           ) {
             runOne();
           } else if (live === 0) {
-            void finish();
+            finish().catch((error: unknown) => {
+              shareLease?.end();
+              options.log.warn("agents.ownCheckFinishFailed", {
+                mindId: target.scopeMindId,
+                error: error instanceof Error ? error.name : "unknown",
+              });
+            });
           }
         });
     }

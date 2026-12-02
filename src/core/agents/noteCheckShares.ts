@@ -26,17 +26,14 @@ export const CHECKING_TOOLS: ReadonlySet<AgentToolName> = new Set([
 
 export interface NoteCheckShareLease {
   readonly share: CheckShare;
-  /** Records a task drawn by this holder so only this holder's unlanded tasks are given back on release. */
   claim(task: string): void;
   /** Gives back every unlanded sentence still held by this holder's tasks; true when any remain to draw. */
   releaseOwn(): boolean;
   /** True when another holder on this Note's share still holds an unlanded, unrefused sentence. */
   otherHeld(): boolean;
-  /** Releases this holder's unlanded tasks and detaches it from the Note's shared check. */
   end(): void;
 }
 
-/** A standalone lease backed by a fresh `CheckShare`, used when no cross-check coordinator is wired. */
 export function standaloneNoteCheckShare(): NoteCheckShareLease {
   const share = newCheckShare();
   const ownTasks = new Set<string>();
@@ -60,7 +57,6 @@ export function standaloneNoteCheckShare(): NoteCheckShareLease {
   };
 }
 
-/** Coordinates one active `CheckShare` per Note across the Check button's run and conversation checks. */
 export function createNoteCheckShares() {
   const active = new Map<string, { share: CheckShare; holders: Map<symbol, Set<string>> }>();
   return {
@@ -116,14 +112,17 @@ export interface TurnCheckTrackerOptions {
   log: Logger;
 }
 
-/**
- * Per-turn shared-check leases and live progress for a Note's conversation (#4057), kept out of
- * `ownAiConversations.ts` so the conversation module holds only a small hook.
- */
+export interface SettledTurnCheck {
+  readonly unkept: number;
+  readonly hasRemaining: boolean;
+}
+
 export function createTurnChecks(options: TurnCheckTrackerOptions) {
   const leases = new Map<string, NoteCheckShareLease>();
+  const maxDoneByMind = new Map<string, number>();
+  const settled = new Map<string, SettledTurnCheck>();
   let progress: { mindId: string; done: number; total: number } | null = null;
-  let finalized = false;
+  let finished = false;
 
   const readProgress = (
     mindId: string,
@@ -134,46 +133,17 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       return options.checkProgress(mindId, share);
     } catch (error) {
       options.log.warn("agents.ownAiConversation.checkProgressFailed", {
+        mindId,
         error: error instanceof Error ? error.name : "unknown",
       });
       return null;
     }
   };
 
-  const pendingOf = (
-    now: { done: number; total: number; pending?: number } | null,
-    share: CheckShare,
-    released: boolean,
-  ): number => {
-    if (now?.pending !== undefined) return now.pending;
-    if (now) return Math.max(0, now.total - now.done - share.refused.size);
-    return released ? share.left : 0;
-  };
-
-  const finalizeOnce = (runPrefix: string): void => {
-    if (finalized || !options.finalizeUnkept) return;
-    finalized = true;
-    for (const [mindId, lease] of leases) {
-      try {
-        options.finalizeUnkept(mindId, lease.share, runPrefix);
-      } catch (error) {
-        options.log.warn("agents.ownAiConversation.finalizeUnkeptFailed", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
-      }
-    }
-  };
-
   return {
-    /** Whether this turn has opened any shared Note check. */
-    hasChecks(): boolean {
-      return leases.size > 0;
-    },
-    /** Current live checking progress (`Checking {done} of {total}`), or null when idle. */
     current(): { done: number; total: number } | null {
       return progress ? { done: progress.done, total: progress.total } : null;
     },
-    /** Looks up this turn's shared check for `mindId`, acquiring the Note's active share when `create` is true. */
     share(mindId: string, create: boolean): CheckShare | undefined {
       let lease = leases.get(mindId);
       if (!lease && create) {
@@ -182,73 +152,60 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       }
       return lease?.share;
     },
-    /** Records a task drawn on `mindId`'s share so only this turn's tasks are released on end. */
     claim(mindId: string, task: string): void {
       leases.get(mindId)?.claim(task);
     },
-    /** Records a repeated whole-call refusal on `mindId`'s share. */
     repeated(mindId: string, detail?: RepeatedRefusalDetail): void {
       const lease = leases.get(mindId);
       if (lease && detail) markRefused(lease.share, detail.tasks, detail.numbers);
     },
-    /** Updates live checking progress after a `check_mind_yourself` or `report_check` call; true when numbers moved. */
     advance(mindId: string): boolean {
       const lease = leases.get(mindId);
       if (!lease) return false;
       const now = readProgress(mindId, lease.share);
       const prev = progress;
       if (now && now.total > 0 && (now.done < now.total || (now.pending ?? lease.share.left) > 0)) {
-        progress = { mindId, done: now.done, total: now.total };
-        return (
-          !prev || prev.mindId !== mindId || prev.done !== now.done || prev.total !== now.total
-        );
+        const done = Math.min(now.total, Math.max(maxDoneByMind.get(mindId) ?? 0, now.done));
+        maxDoneByMind.set(mindId, done);
+        progress = { mindId, done, total: now.total };
+        return !prev || prev.mindId !== mindId || prev.done !== done || prev.total !== now.total;
       }
       if (prev?.mindId === mindId) progress = null;
       return false;
     },
     /**
-     * Releases this turn's unlanded sentences and returns the first Note that still has sentences
-     * not landed (counted from what landed, never from `left`), or null when none remain (#4057).
+     * Finalizes unkept evidence (when `finalize` is true), releases every held share lease, and
+     * returns each checked Note's unkept count and whether unchecked sentences remain. Idempotent.
      */
-    nextPending(): {
-      mindId: string;
-      done: number;
-      total: number;
-      pending: number;
-      landed: ReadonlySet<string>;
-    } | null {
+    finish(finalize: boolean, runPrefix: string): ReadonlyMap<string, SettledTurnCheck> {
+      if (finished) return settled;
+      finished = true;
       for (const [mindId, lease] of leases) {
-        const released = lease.releaseOwn();
-        const now = readProgress(mindId, lease.share);
-        const pending = pendingOf(now, lease.share, released);
-        if (pending <= 0) continue;
-        const done = now?.done ?? 0;
-        const total = now?.total ?? done + pending;
-        progress = { mindId, done, total };
-        return { mindId, done, total, pending, landed: new Set(lease.share.landed) };
+        let unkept = 0;
+        let hasRemaining = false;
+        try {
+          if (finalize && options.finalizeUnkept) {
+            try {
+              unkept = options.finalizeUnkept(mindId, lease.share, runPrefix);
+            } catch (error) {
+              options.log.warn("agents.ownAiConversation.finalizeUnkeptFailed", {
+                mindId,
+                error: error instanceof Error ? error.name : "unknown",
+              });
+            }
+          }
+          const released = lease.releaseOwn();
+          const now = readProgress(mindId, lease.share);
+          hasRemaining = now ? now.done < now.total : released || lease.share.left > 0;
+        } finally {
+          lease.end();
+        }
+        settled.set(mindId, { unkept, hasRemaining });
       }
-      return null;
-    },
-    /** Current landed and pending counts for `mindId`, or null when this turn holds no check for it. */
-    countsFor(mindId: string): { done: number; total: number; pending: number } | null {
-      const lease = leases.get(mindId);
-      if (!lease) return null;
-      const now = readProgress(mindId, lease.share);
-      const pending = pendingOf(now, lease.share, false);
-      const done = now?.done ?? 0;
-      const total = now?.total ?? done + pending;
-      return { done, total, pending };
-    },
-    /** Finalizes unkept evidence for this turn's checks once, keeping leases open until `finish`. */
-    finalize(runPrefix: string): void {
-      finalizeOnce(runPrefix);
-    },
-    /** Finalizes unkept evidence for this turn's checks (once) and releases every held share lease. */
-    finish(finalize: boolean, runPrefix: string): void {
-      if (finalize) finalizeOnce(runPrefix);
-      for (const lease of leases.values()) lease.end();
       leases.clear();
+      maxDoneByMind.clear();
       progress = null;
+      return settled;
     },
   };
 }
