@@ -5,11 +5,11 @@
  */
 import {
   chooseEncoding,
+  gb18030Plausible,
   isNearlyValidUtf8,
-  resolveImplausibleUtf8,
+  isStrictOnFullBytes,
   SAMPLE_BYTES,
   sampleWindow,
-  utf8Implausible,
 } from "./encodingChoice";
 
 /** A text file's text, as read. */
@@ -29,48 +29,53 @@ export interface ReadText {
 const UNREADABLE_CHAR = /[\u0001-\u0008\u000e-\u001a\u001c-\u001f\u007f-\u009f\ufffd]/;
 
 /**
- * Decodes a TXT, Markdown or CSV file following an order of trust (#4032):
+ * Decodes a TXT, Markdown or CSV file through the encoding gate (#4032):
  * 1. UTF-16 with a byte-order mark, or unmarked UTF-16 told by zero bytes on every other byte.
- * 2. Strict UTF-8 (main's first choice), checked for implausible GBK-as-UTF-8 collisions.
- * 3. Nearly-valid UTF-8 (valid multibyte characters far outnumber damaged bytes): lossy UTF-8,
- *    flagged, as main showed it.
- * 4. Otherwise `chooseEncoding`, where strict GB18030 stays unless the two-sided test passes.
+ * 2. Strict UTF-8: ALWAYS UTF-8, sure. Nothing else is scored and nothing is flagged.
+ * 3. Nearly-valid UTF-8 (valid multibyte characters far outnumber damaged bytes, when strict
+ *    GB18030 doesn't pass the gate): lossy UTF-8, flagged, as main showed it.
+ * 4. Otherwise `chooseEncoding`: main's GB18030 reading stays (sure) whenever plausible on its own
+ *    text; only when main's reading is implausible are other encodings scored.
  *
  * Zero bytes are left out, a character overstruck with a backspace is read once, and line endings
  * become "\n". Null if the bytes are binary data (`isBinary`).
  */
 export function readText(bytes: Uint8Array): ReadText | null {
   const marked = byteOrderMark(bytes) ?? utf16WithoutMark(bytes);
-  if (marked) return readDecoded(new TextDecoder(marked).decode(bytes), true, marked);
+  if (marked) return decodeAndNormalize(bytes, marked, true);
 
   const { sample, whole } = sampleWindow(bytes);
   const sampleUtf8 = strictlySample("utf-8", sample, whole);
-  const utf8 =
-    sampleUtf8 === null ? null : whole && sample === bytes ? sampleUtf8 : strictly("utf-8", bytes);
 
-  if (utf8 !== null) {
-    if (!bytes.includes(0)) {
-      if (utf8Implausible(sampleUtf8 ?? utf8)) {
-        const resolved = resolveImplausibleUtf8(bytes, utf8);
-        return readDecoded(resolved.text, resolved.sure, resolved.encoding);
-      }
-      return readDecoded(utf8, true, "utf-8");
+  if (sampleUtf8 !== null) {
+    if (whole && sample === bytes) {
+      if (!bytes.includes(0)) return readDecoded(sampleUtf8, true, "utf-8");
+      if (isBinary(bytes)) return null;
+      return readDecoded(sampleUtf8, utf16Zeros(bytes) === null, "utf-8");
     }
-    if (isBinary(bytes)) return null;
-    // "一一" in UTF-16 is "\0N\0N": too few characters to tell from two letters and their zero bytes.
-    return readDecoded(utf8, utf16Zeros(bytes) === null, "utf-8");
+    const decoded = tryDecodeStrict(bytes, "utf-8", true);
+    if (decoded !== null) {
+      if (!bytes.includes(0)) return decoded;
+      if (isBinary(bytes)) return null;
+      return { ...decoded, unsure: decoded.unsure || utf16Zeros(bytes) !== null };
+    }
   }
 
-  if (isNearlyValidUtf8(bytes)) {
+  if (isNearlyValidUtf8(bytes, gb18030Plausible)) {
     if (isBinary(bytes)) return null;
-    return readDecoded(new TextDecoder("utf-8").decode(bytes), false, "utf-8");
+    return decodeAndNormalize(bytes, "utf-8", false);
   }
 
   const choice = chooseEncoding(bytes);
-  // UTF-16's bytes hold zeros and control codes of its own: its characters tell binary data.
   const utf16 = choice.encoding.startsWith("utf-16");
-  if (utf16 ? hasBinaryCharacters(choice.text) : isBinary(bytes)) return null;
-  return readDecoded(choice.text, choice.sure, choice.encoding);
+  if (!utf16 && isBinary(bytes)) return null;
+  if (choice.text !== null) {
+    if (utf16 && hasBinaryCharacters(choice.text)) return null;
+    return readDecoded(choice.text, choice.sure, choice.encoding);
+  }
+  const result = decodeAndNormalize(bytes, choice.encoding, choice.sure);
+  if (utf16 && hasBinaryCharacters(result.text)) return null;
+  return result;
 }
 
 /** `readText`'s text alone: what an auto-detecting caller shows. */
@@ -100,12 +105,23 @@ export function decodeAsMain(bytes: Uint8Array): string | null {
   return text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
 }
 
-/** Decodes bytes using a recorded `documents.text_encoding` label, matching `readDecoded`. */
-export function decodeWithEncoding(bytes: Uint8Array, encoding: string): string | null {
+/**
+ * Decodes bytes using a recorded `documents.text_encoding` label, matching `readDecoded`.
+ * Logs with `documentId` if the stored label cannot be decoded on this platform before falling
+ * back to detection (AGENTS.md rule 6).
+ */
+export function decodeWithEncoding(
+  bytes: Uint8Array,
+  encoding: string,
+  documentId?: string,
+): string | null {
   try {
-    const raw = new TextDecoder(encoding).decode(bytes);
-    return normalizeText(raw);
-  } catch {
+    return decodeAndNormalize(bytes, encoding, true).text;
+  } catch (error) {
+    console.warn(
+      `Document ${documentId ?? "(unknown)"}: stored text encoding "${encoding}" failed; falling back to detection`,
+      error,
+    );
     return decodeText(bytes);
   }
 }
@@ -119,9 +135,10 @@ export function decodeWithEncoding(bytes: Uint8Array, encoding: string): string 
 export function decodeDocumentText(
   bytes: Uint8Array,
   textEncoding: string | null | undefined,
+  documentId?: string,
 ): string | null {
   if (textEncoding === null) return decodeAsMain(bytes);
-  if (typeof textEncoding === "string") return decodeWithEncoding(bytes, textEncoding);
+  if (typeof textEncoding === "string") return decodeWithEncoding(bytes, textEncoding, documentId);
   return decodeText(bytes);
 }
 
@@ -186,6 +203,61 @@ function normalizeText(text: string): string {
 }
 
 /**
+ * Decodes and normalises large files in 2 MB streaming chunks so ICU never allocates a 400 MB+
+ * scratch buffer on 200 MB files and CRLF normalisation never doubles the whole string (#4032).
+ * Single-pass when `fatal` is true (validates and decodes in one pass, avoiding double decodes).
+ */
+const DECODE_CHUNK_BYTES = 2 * 1024 * 1024;
+export function decodeAndNormalize(
+  bytes: Uint8Array,
+  encoding: string,
+  sure: boolean,
+  fatal = false,
+): ReadText {
+  if (bytes.length <= DECODE_CHUNK_BYTES) {
+    return readDecoded(new TextDecoder(encoding, { fatal }).decode(bytes), sure, encoding);
+  }
+  const decoder = new TextDecoder(encoding, { fatal });
+  let text = "";
+  let unreadable = false;
+  let pendingCr = false;
+  for (let offset = 0; offset < bytes.length; offset += DECODE_CHUNK_BYTES) {
+    const end = Math.min(bytes.length, offset + DECODE_CHUNK_BYTES);
+    const last = end === bytes.length;
+    let chunk = decoder.decode(bytes.subarray(offset, end), { stream: !last });
+    if (pendingCr) {
+      if (chunk.startsWith("\n")) chunk = chunk.slice(1);
+      pendingCr = false;
+    }
+    if (!last && chunk.endsWith("\r")) {
+      pendingCr = true;
+      chunk = `${chunk.slice(0, -1)}\n`;
+    }
+    if (
+      chunk.startsWith(BACKSPACE) &&
+      text.length > 0 &&
+      !text.endsWith("\n") &&
+      !text.endsWith(BACKSPACE)
+    ) {
+      text = text.slice(0, -1);
+      chunk = chunk.slice(1);
+    }
+    const kept = normalizeText(chunk);
+    if (!unreadable && UNREADABLE_CHAR.test(kept)) unreadable = true;
+    text += kept;
+  }
+  return { text, unsure: !sure || unreadable, encoding };
+}
+
+function tryDecodeStrict(bytes: Uint8Array, encoding: string, sure: boolean): ReadText | null {
+  try {
+    return decodeAndNormalize(bytes, encoding, sure, true);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Decoded text as a Document reads it. `sure`: the encoding was told with confidence. Zero bytes
  * are left out without a word: a stray one is no lost character. A character overstruck with a
  * backspace, as manual pages print bold and underlined letters, is read once. Any other control
@@ -230,7 +302,7 @@ function utf16WithoutMark(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
   const sampleLen = Math.min(bytes.length, SAMPLE_BYTES) & ~1;
   const sample = bytes.subarray(0, sampleLen);
   if (strictlySample(zeros.encoding, sample, sampleLen === bytes.length) === null) return null;
-  return sampleLen === bytes.length || strictly(zeros.encoding, bytes) !== null
+  return sampleLen === bytes.length || isStrictOnFullBytes(zeros.encoding, bytes)
     ? zeros.encoding
     : null;
 }

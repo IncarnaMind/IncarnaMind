@@ -66,6 +66,8 @@ export function findUnreadDocuments(
       ...(forms && { forms: true as const }),
       ...(partial && { partial: true as const }),
       ...(parts && (reason === "parts" || document.status === "no-text") ? { parts } : {}),
+      ...(document.linkedFolderId != null && { linked: true as const }),
+      ...(document.textEncoding === "utf-8" && { utf8: true as const }),
     });
   }
   return found;

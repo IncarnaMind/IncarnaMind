@@ -20,6 +20,13 @@ import {
   twoCharacterGbkValidUtf8,
   utf8WithOneBadByte,
 } from "../helpers/encodingCorpora";
+import {
+  gbkB1Corpora,
+  HELDOUT_SEED,
+  probeEncodingsCorpora,
+  utf8B1Corpora,
+  win1252B1Corpora,
+} from "../helpers/encodingGateCorpora";
 import { encodable, encode, utf16 } from "../helpers/encodings";
 
 interface Language {
@@ -431,12 +438,14 @@ type Outcome =
   | "right and sure"
   | "right, flagged"
   | "wrong, flagged"
+  | "as main"
   | "wrong and sure"
   | "refused";
 const OUTCOMES: Outcome[] = [
   "right and sure",
   "right, flagged",
   "wrong, flagged",
+  "as main",
   "wrong and sure",
   "refused",
 ];
@@ -446,7 +455,8 @@ function outcomeOf(bytes: Uint8Array, text: string): Outcome {
   if (read === null) return "refused";
   const right = read.text === text;
   if (read.unsure) return right ? "right, flagged" : "wrong, flagged";
-  return right ? "right and sure" : "wrong and sure";
+  if (right) return "right and sure";
+  return read.text === decodeAsMain(bytes) ? "as main" : "wrong and sure";
 }
 
 const ROWS: [label: string, language: Language, write: (text: string) => Uint8Array][] = [
@@ -504,6 +514,7 @@ const SHORT: Record<Outcome, string> = {
   "right and sure": "sure",
   "right, flagged": "flagged",
   "wrong, flagged": "wrong, flagged",
+  "as main": "as main",
   "wrong and sure": "WRONG AND SURE",
   refused: "REFUSED",
 };
@@ -542,18 +553,45 @@ describe("Text files in each encoding, by shape (#4032)", () => {
     expect(bad).toEqual([]);
   });
 
-  test("generated corpora of everyday and edge-case shapes have zero wrong-and-sure and match main where main read right", () => {
+  test("held-out corpora satisfy B1 (0 main-right text/sureness diffs) and B2 (0 DiffFromMain_WS, 0 refused)", () => {
     const before = readRightBefore(2000);
     const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
-    const isMainRight = (file: CorpusFile): boolean => {
-      // Main read the file right when main's decoded text matches the source text.
-      return decodeAsMain(file.bytes) === file.text.replace(/\r\n?/g, "\n");
-    };
-    const corpora: { name: string; files: CorpusFile[]; matchMainRight?: boolean }[] = [
-      { name: "readRightBefore (GBK)", files: before.gbk, matchMainRight: true },
-      { name: "readRightBefore (UTF-8)", files: before.utf8, matchMainRight: true },
-      { name: "Han between Latin (GBK)", files: hanBetweenLatin(1000), matchMainRight: true },
-      { name: "GBK with kana", files: gbkWithKana(1000), matchMainRight: true },
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: mirrors decode.ts unreadable check.
+    const damagedMain = /[\u0001-\u0008\u000e-\u001a\u001c-\u001f\u007f-\u009f\ufffd]/;
+    const corpora: {
+      name: string;
+      files: CorpusFile[];
+      checkB1?: boolean;
+      checkB1Sureness?: boolean;
+    }[] = [
+      ...utf8B1Corpora(HELDOUT_SEED).map((c) => ({ ...c, checkB1: true, checkB1Sureness: true })),
+      ...gbkB1Corpora(HELDOUT_SEED).map((c) => ({ ...c, checkB1: true, checkB1Sureness: true })),
+      ...win1252B1Corpora(HELDOUT_SEED).map((c) => ({
+        ...c,
+        checkB1: true,
+        checkB1Sureness: true,
+      })),
+      { name: "readRightBefore (GBK)", files: before.gbk, checkB1: true, checkB1Sureness: true },
+      { name: "readRightBefore (UTF-8)", files: before.utf8, checkB1: true, checkB1Sureness: true },
+      {
+        name: "Han between Latin (GBK)",
+        files: hanBetweenLatin(1000),
+        checkB1: true,
+        checkB1Sureness: true,
+      },
+      {
+        name: "GBK with kana",
+        files: gbkWithKana(1000),
+        checkB1: true,
+        checkB1Sureness: true,
+      },
+      {
+        name: "UTF-8 with one bad byte",
+        files: utf8WithOneBadByte(400),
+        checkB1: true,
+        checkB1Sureness: true,
+      },
+      ...probeEncodingsCorpora(HELDOUT_SEED),
       ...Object.keys(SINGLE_BYTE_WORDS).map((language) => ({
         name: `Single-byte words (${language})`,
         files: singleByteWords(language, 500),
@@ -563,29 +601,38 @@ describe("Text files in each encoding, by shape (#4032)", () => {
       { name: "Kanji-only EUC-JP (8)", files: kanjiOnly(8, 200) },
       { name: "Kanji-only EUC-JP (15)", files: kanjiOnly(15, 200) },
       { name: "Two-char GBK valid UTF-8", files: twoCharacterGbkValidUtf8() },
-      { name: "UTF-8 with one bad byte", files: utf8WithOneBadByte(400), matchMainRight: true },
       { name: "Control-delimited (^A)", files: controlDelimited() },
       { name: "One-byte files (0x80–0xFF)", files: oneByteFiles() },
     ];
 
     const lines = [
-      "| Corpus | Files | Sure | Flagged | Wrong, flagged | Wrong & sure | Refused | Diff vs main-right |",
-      "|---|---|---|---|---|---|---|---|",
+      "| Corpus | Files | Sure | Flagged | Wrong, flagged | As main (B3) | DiffFromMain WS (B2) | Refused | B1 diffs |",
+      "|---|---|---|---|---|---|---|---|---|",
     ];
     const failures: string[] = [];
 
-    for (const { name, files, matchMainRight } of corpora) {
+    for (const { name, files, checkB1, checkB1Sureness } of corpora) {
       let sure = 0;
       let flagged = 0;
       let wrongFlagged = 0;
-      let wrongSure = 0;
+      let asMain = 0;
+      let diffFromMainWS = 0;
       let refused = 0;
-      let diffMainRight = 0;
+      let b1Diffs = 0;
       for (const file of files) {
         const expected = file.text.replace(/\r\n?/g, "\n");
+        const mainText = decodeAsMain(file.bytes);
+        const mainRight = mainText === expected;
         const read = readText(file.bytes);
-        if (matchMainRight && isMainRight(file)) {
-          if (read === null || read.text !== decodeAsMain(file.bytes)) diffMainRight++;
+        if (checkB1 && mainRight) {
+          const expectedUnsure = damagedMain.test(mainText);
+          if (
+            read === null ||
+            read.text !== mainText ||
+            (checkB1Sureness && read.unsure !== expectedUnsure)
+          ) {
+            b1Diffs++;
+          }
         }
         if (read === null) {
           refused++;
@@ -597,20 +644,23 @@ describe("Text files in each encoding, by shape (#4032)", () => {
           else wrongFlagged++;
         } else if (right) {
           sure++;
+        } else if (read.text === mainText) {
+          asMain++;
         } else {
-          wrongSure++;
+          diffFromMainWS++;
         }
       }
       lines.push(
-        `| ${name} | ${files.length} | ${sure} | ${flagged} | ${wrongFlagged} | ${wrongSure} | ${refused} | ${matchMainRight ? diffMainRight : "–"} |`,
+        `| ${name} | ${files.length} | ${sure} | ${flagged} | ${wrongFlagged} | ${asMain} | ${diffFromMainWS} | ${refused} | ${checkB1 ? b1Diffs : "–"} |`,
       );
-      if (wrongSure > 0) failures.push(`${name}: ${wrongSure} wrong and sure`);
+      if (diffFromMainWS > 0) failures.push(`${name}: ${diffFromMainWS} DiffFromMain_WS`);
       if (refused > 0) failures.push(`${name}: ${refused} refused`);
-      if (diffMainRight > 0) failures.push(`${name}: ${diffMainRight} diffs vs main-right`);
+      if (b1Diffs > 0) failures.push(`${name}: ${b1Diffs} B1 diffs`);
     }
     console.log(lines.join("\n"));
     expect(failures).toEqual([]);
-    // Also verify every non-UTF-8 GBK interface string reads identically to main.
+
+    // Every non-UTF-8 GBK interface string matches main's text and stays sure.
     let nonUtf8Diffs = 0;
     for (const text of Object.values(zhCN)) {
       if (!/\p{Script=Han}/u.test(text) || !encodable("gb18030", text)) continue;
@@ -621,16 +671,24 @@ describe("Text files in each encoding, by shape (#4032)", () => {
       } catch {
         // Expected for normal GBK.
       }
-      if (readText(bytes)?.text !== decodeAsMain(bytes)) nonUtf8Diffs++;
+      const read = readText(bytes);
+      if (read?.text !== decodeAsMain(bytes) || read?.unsure !== false) nonUtf8Diffs++;
     }
     expect(nonUtf8Diffs).toBe(0);
   });
 
-  test("short GBK flag rates stay pinned to the zero-WS kanjiOnly balance by Han length", () => {
+  test("non-UTF-8 GBK interface strings stay 0% flagged at every Han length", () => {
     const han = (text: string) => [...text].filter((char) => /\p{Script=Han}/u.test(char)).length;
-    const strings = Object.values(zhCN).filter(
-      (text) => /\p{Script=Han}/u.test(text) && encodable("gb18030", text),
-    );
+    const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+    const strings = Object.values(zhCN).filter((text) => {
+      if (!/\p{Script=Han}/u.test(text) || !encodable("gb18030", text)) return false;
+      try {
+        strictUtf8.decode(encode("gb18030", text));
+        return false;
+      } catch {
+        return true;
+      }
+    });
     const byLength = new Map<number, { all: number; flagged: number }>();
     for (const text of strings) {
       const length = Math.min(han(text), 12);
@@ -646,18 +704,8 @@ describe("Text files in each encoding, by shape (#4032)", () => {
           `${length === 12 ? "12+" : length}: ${((100 * flagged) / all).toFixed(1)}% of ${all}`,
       );
     console.log(rates.join("\n"));
-    const rate = (length: number) => {
-      const entry = byLength.get(length);
-      return entry ? entry.flagged / entry.all : 0;
-    };
-    expect(rate(1)).toBeLessThanOrEqual(0.68);
-    expect(rate(2)).toBeLessThanOrEqual(0.43);
-    expect(rate(3)).toBeLessThanOrEqual(0.15);
-    expect(rate(4)).toBeLessThanOrEqual(0.08);
-    expect(rate(5)).toBeLessThanOrEqual(0.03);
-    expect(rate(6)).toBeLessThanOrEqual(0.01);
-    for (const length of [7, 8, 9, 10]) expect(rate(length)).toBeLessThanOrEqual(0.005);
-    expect(rate(11)).toBe(0);
-    expect(rate(12)).toBe(0);
+    for (const [length, { flagged }] of byLength) {
+      expect(flagged, `Han length ${length}`).toBe(0);
+    }
   });
 });

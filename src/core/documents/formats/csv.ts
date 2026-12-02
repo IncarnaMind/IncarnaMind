@@ -81,12 +81,13 @@ export function extractCsv(
   bytes: Uint8Array,
   limits = { rows: MAX_ROWS, cells: MAX_CELLS },
   textEncoding?: string | null,
+  documentId?: string,
 ): CsvResult {
   const read =
     textEncoding === undefined
       ? readText(bytes)
       : (() => {
-          const text = decodeDocumentText(bytes, textEncoding);
+          const text = decodeDocumentText(bytes, textEncoding, documentId);
           return text === null ? null : { text, unsure: false, encoding: textEncoding ?? "utf-8" };
         })();
   if (read === null) throw new ExtractionError("binary", "The file holds binary data, not text.");

@@ -191,6 +191,8 @@ describe("An odd file's fix says what it is and what to do (#4032)", () => {
     expect(zh("library.fix.binary")).toBe("这个文件是二进制数据，不是文字");
     const unsure = doc({
       kind: "text",
+      linkedFolderId: null,
+      textEncoding: "windows-1252",
       unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], characters: true },
     });
     expect(documentFix(unsure)).toEqual({
@@ -204,5 +206,33 @@ describe("An odd file's fix says what it is and what to do (#4032)", () => {
     expect(zh("library.fix.characters")).toBe(
       "有些字符未能读取：请另存为 UTF-8 编码，然后重新添加",
     );
+    const linkedUnsure = doc({
+      kind: "text",
+      linkedFolderId: "linked-folder-1",
+      textEncoding: "windows-1252",
+      unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], characters: true },
+    });
+    expect(documentFix(linkedUnsure)).toEqual({
+      reason: "library.fix.charactersLinked",
+      open: false,
+      retry: null,
+    });
+    expect(en("library.fix.charactersLinked")).toBe(
+      "Some characters couldn’t be read: save it as UTF-8",
+    );
+    expect(zh("library.fix.charactersLinked")).toBe("有些字符未能读取：请另存为 UTF-8 编码");
+    const utf8Unsure = doc({
+      kind: "text",
+      linkedFolderId: null,
+      textEncoding: "utf-8",
+      unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], characters: true },
+    });
+    expect(documentFix(utf8Unsure)).toEqual({
+      reason: "library.fix.charactersUtf8",
+      open: false,
+      retry: null,
+    });
+    expect(en("library.fix.charactersUtf8")).toBe("Some characters couldn’t be read");
+    expect(zh("library.fix.charactersUtf8")).toBe("有些字符未能读取");
   });
 });

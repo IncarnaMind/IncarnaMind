@@ -147,19 +147,24 @@ interface Block {
  * `textEncoding`: when given from a stored Document, decodes with that recorded reading (`null`
  * decodes as before #4032) so the viewer matches Passages.
  */
-export function htmlMarkdown(bytes: Uint8Array, textEncoding?: string | null): string {
-  return readHtml(bytes, textEncoding).markdown;
+export function htmlMarkdown(
+  bytes: Uint8Array,
+  textEncoding?: string | null,
+  documentId?: string,
+): string {
+  return readHtml(bytes, textEncoding, documentId).markdown;
 }
 
 /** As `htmlMarkdown`, saying whether some of its characters may not have been read right (#4032). */
 export function readHtml(
   bytes: Uint8Array,
   textEncoding?: string | null,
+  documentId?: string,
 ): { markdown: string; unsure: boolean; encoding: string } {
   if (bytes.byteLength > MAX_HTML_BYTES) {
     throw new ExtractionError("too-large", "Too large to open (limit 64 MB).");
   }
-  const source = decodeHtml(bytes, textEncoding);
+  const source = decodeHtml(bytes, textEncoding, documentId);
   if (source === null) {
     throw new ExtractionError("binary", "The file holds binary data, not text.");
   }
@@ -231,9 +236,13 @@ function declaredCharset(bytes: Uint8Array): string | null {
  * platform knows), else as a text file is read (`readText`). An unknown label
  * falls back the same way. Null when the bytes are binary.
  */
-function decodeHtml(bytes: Uint8Array, textEncoding?: string | null): ReadText | null {
+function decodeHtml(
+  bytes: Uint8Array,
+  textEncoding?: string | null,
+  documentId?: string,
+): ReadText | null {
   if (typeof textEncoding === "string") {
-    const text = decodeWithEncoding(bytes, textEncoding);
+    const text = decodeWithEncoding(bytes, textEncoding, documentId);
     return text === null ? null : { text, unsure: false, encoding: textEncoding };
   }
   const label = bomCharset(bytes) ?? declaredCharset(bytes);

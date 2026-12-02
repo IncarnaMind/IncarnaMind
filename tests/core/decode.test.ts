@@ -1,8 +1,8 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   decodeAsMain,
   decodeDocumentText,
-  decodeText,
+  decodeWithEncoding,
   readText,
 } from "../../src/core/documents/decode";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
@@ -93,7 +93,7 @@ describe("A text file in UTF-8, GBK or marked UTF-16 reads as it did (#4032)", (
     }
   });
 
-  test("every GBK sentence of the interface reads right, and a file of them is sure", () => {
+  test("every GBK sentence of the interface matches main, and non-UTF-8 GBK is sure", () => {
     expect(chinese.length).toBeGreaterThan(3000);
     const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
     for (const text of chinese) {
@@ -106,19 +106,18 @@ describe("A text file in UTF-8, GBK or marked UTF-16 reads as it did (#4032)", (
         // Normal GBK: not valid UTF-8.
       }
       if (validUtf8) {
-        const read = readText(bytes);
-        const expected = text.replace(/\r\n?/g, "\n");
-        const hanCount = (text.match(/\p{Script=Han}/gu) ?? []).length;
-        if (hanCount >= 2) {
-          // Multi-character GBK that happens to be valid UTF-8 ("图片", "停止", "转写") reads right.
-          expect(read?.text, text).toBe(expected);
-        } else {
-          // Single-character GBK colliding with one valid UTF-8 letter ("小" -> "С", "约" -> "Լ")
-          // reads either as Chinese or as main's UTF-8 reading.
-          expect([expected, decodeAsMain(bytes)], text).toContain(read?.text);
-        }
+        // Strict UTF-8 always stays UTF-8 and sure so valid UTF-8 is never rewritten.
+        expect(readText(bytes), text).toEqual({
+          text: decodeAsMain(bytes),
+          unsure: false,
+          encoding: "utf-8",
+        });
       } else {
-        expect(decodeText(bytes), text).toBe(decodeAsMain(bytes));
+        expect(readText(bytes), text).toEqual({
+          text: decodeAsMain(bytes),
+          unsure: false,
+          encoding: "gb18030",
+        });
       }
     }
     for (let at = 0; at < chinese.length; at += 10) {
@@ -127,6 +126,44 @@ describe("A text file in UTF-8, GBK or marked UTF-16 reads as it did (#4032)", (
       expect(read?.text).toBe(decodeAsMain(bytes));
       expect(read?.unsure, chinese.slice(at, at + 10).join("\n")).toBe(false);
     }
+  });
+
+  test("strict UTF-8 units, maths, scripts and everyday GBK phrases read byte-for-byte and sure", () => {
+    for (const text of [
+      "ϵ > 0 implies δ > 0\n",
+      "Cell value: 73 μg\n",
+      "Filter: 5 μm at 20.5 °C ± 0.2 °C\n",
+      "Hawaiʻi, Oʻahu, Kauaʻi\n",
+      "nǐ hǎo Běijīng Shànghǎi lǚyóu\n",
+      "Квартира: площадь 48,5 м².\n",
+      "Café ☕️ Über ❤️\n",
+      "¿Éste es el borrador final?\n",
+      "Pronunciation: [ˈhɑːbə] with ə\n",
+      "שָׁלוֹם עוֹלָם\n",
+      "1️⃣ First\n2️⃣ Second\n",
+    ]) {
+      const bytes = new TextEncoder().encode(text);
+      expect(readText(bytes), text).toEqual({
+        text: decodeAsMain(bytes),
+        unsure: false,
+        encoding: "utf-8",
+      });
+    }
+    for (const text of ["篮球：￥4717.00\n", "网络覆盖\n", "海、滇池、泸沽\n", "俄语Прив\n"]) {
+      const bytes = encode("gb18030", text);
+      expect(readText(bytes), text).toEqual({
+        text: decodeAsMain(bytes),
+        unsure: false,
+        encoding: "gb18030",
+      });
+    }
+    const big5WithAcronyms =
+      "請確認PPT寄件內容與PDF檔案版本是否一致，系統整合團隊預計下週完成API介面測試。\n";
+    expect(readText(encode("big5", big5WithAcronyms))).toEqual({
+      text: big5WithAcronyms,
+      unsure: false,
+      encoding: "big5",
+    });
   });
 
   test("nearly-valid UTF-8 with one invalid byte reads as UTF-8 with replacement, flagged, as main did", () => {
@@ -200,7 +237,7 @@ describe("A text file in another encoding reads as written, by the evidence in i
     expect(readText(encode(encoding, text))).toEqual({ text, unsure: false, encoding });
   });
 
-  test("short single-byte words never read wrong and sure", () => {
+  test("short single-byte words never differ from main as wrong and sure", () => {
     for (const [encoding, text] of [
       ["windows-1252", "Åsa\n"],
       ["windows-1252", "caffè\n"],
@@ -213,10 +250,16 @@ describe("A text file in another encoding reads as written, by the evidence in i
       ["koi8-r", "протокол дела\n"],
       ["koi8-r", "дела\n"],
     ] as const) {
-      const read = readText(encode(encoding, text));
+      const bytes = encode(encoding, text);
+      const read = readText(bytes);
       expect(read, text).not.toBeNull();
-      if (read && read.text !== text) expect(read.unsure, text).toBe(true);
+      if (read && read.text !== text && read.text !== decodeAsMain(bytes)) {
+        expect(read.unsure, text).toBe(true);
+      }
     }
+    const dobry = readText(encode("windows-1250", "Dobrý den\n"));
+    expect(dobry?.text).not.toContain("Dobrı");
+    expect(dobry?.unsure).toBe(true);
   });
 
   test("UTF-16 without its mark, told by the zero bytes on every other byte or by its characters", () => {
@@ -241,13 +284,19 @@ describe("A text file in another encoding reads as written, by the evidence in i
     }
   });
 
-  test("a text Chinese and Japanese read alike keeps GB18030's reading, and says it isn't sure", () => {
-    // Kanji alone, a name: as likely Chinese characters as Japanese ones.
+  test("kanji-only EUC-JP stays as main's GB18030 reading, while competing single-byte text is flagged", () => {
+    // Kanji alone, a name: valid GB2312 stays as main without flagging everyday Chinese names.
     const bytes = encode("euc-jp", "山田太郎");
     expect(readText(bytes)).toEqual({
       text: decodeAsMain(bytes),
-      unsure: true,
+      unsure: false,
       encoding: "gb18030",
+    });
+    const prices = "# Tarifs\n\nCafé crème : 3,50 €\nThé glacé : 4,20 €\n";
+    expect(readText(encode("windows-1252", prices))).toEqual({
+      text: prices,
+      unsure: true,
+      encoding: "windows-1252",
     });
   });
 
@@ -265,6 +314,19 @@ describe("A text file in another encoding reads as written, by the evidence in i
     expect(decodeDocumentText(big5Bytes, "big5")).toBe(TAIWAN);
     expect(decodeDocumentText(big5Bytes, null)).toBe(decodeAsMain(big5Bytes));
     expect(decodeDocumentText(big5Bytes, undefined)).toBe(TAIWAN);
+  });
+
+  test("decodeWithEncoding logs with documentId before falling back on an unknown encoding label", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const big5Bytes = encode("big5", TAIWAN);
+      expect(decodeWithEncoding(big5Bytes, "not-a-real-encoding", "doc-999")).toBe(TAIWAN);
+      expect(warn).toHaveBeenCalledOnce();
+      expect(String(warn.mock.calls[0]?.[0])).toContain("doc-999");
+      expect(String(warn.mock.calls[0]?.[0])).toContain("not-a-real-encoding");
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

@@ -1738,6 +1738,7 @@ export function createDocuments(options: DocumentsOptions) {
             contentHash,
             readHiddenSheets,
             textEncoding,
+            documentId,
           };
           tableReads.set(job, resolve);
           processor.enqueue(job);

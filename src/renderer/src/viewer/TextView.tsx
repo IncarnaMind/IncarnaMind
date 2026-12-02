@@ -84,8 +84,8 @@ export function TextView({ document, target }: { document: Document; target: Vie
             document.kind === "rtf"
               ? rtfMarkdown(bytes)
               : document.kind === "html"
-                ? htmlMarkdown(bytes, document.textEncoding)
-                : decodeDocumentText(bytes, document.textEncoding);
+                ? htmlMarkdown(bytes, document.textEncoding, document.id)
+                : decodeDocumentText(bytes, document.textEncoding, document.id);
           setLoaded(
             text === null
               ? { kind: "failed", key: "viewer.textUnreadable", message: "" }

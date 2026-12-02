@@ -373,6 +373,7 @@ export interface TableJob {
   readHiddenSheets: boolean;
   /** Recorded `documents.text_encoding` for CSV files so whole-table reads match Passages (#4032). */
   textEncoding?: string | null;
+  documentId?: string;
 }
 
 export type WorkerJob = ProcessingJob | MetadataJob | KeywordsJob | TextJob | TableJob;
@@ -592,7 +593,7 @@ async function readTable(job: TableJob): Promise<TableResult> {
     }
     const workbook =
       job.kind === "csv"
-        ? extractCsv(bytes, WHOLE_TABLE_LIMITS, job.textEncoding).workbook
+        ? extractCsv(bytes, WHOLE_TABLE_LIMITS, job.textEncoding, job.documentId).workbook
         : await readWorkbook(bytes, WHOLE_TABLE_LIMITS, undefined, job.readHiddenSheets);
     return {
       outcome: "table",

@@ -134,9 +134,23 @@ const NAMED_PARTS = 3;
  * short in, named (#740); a text's characters that may be wrong, and a PDF's attached files and a
  * Word file's embedded ones (#4032).
  */
-export function unreadPartsText(parts: UnreadParts, t: Translate): string {
+export function unreadPartsText(
+  parts: UnreadParts,
+  t: Translate,
+  options?: { linked?: boolean; utf8?: boolean },
+): string {
   const segments: string[] = [];
-  if (parts.characters) segments.push(t("unread.parts.characters"));
+  if (parts.characters) {
+    segments.push(
+      t(
+        options?.utf8
+          ? "unread.parts.charactersUtf8"
+          : options?.linked
+            ? "unread.parts.charactersLinked"
+            : "unread.parts.characters",
+      ),
+    );
+  }
   const attachments = parts.attachments ?? [];
   if (attachments.length > 0) {
     segments.push(
@@ -188,10 +202,12 @@ export function unreadPartsText(parts: UnreadParts, t: Translate): string {
  * line says it is one, then what of it else wasn't read: the files attached to it (#4032).
  */
 export function unreadFileText(
-  file: Pick<UnreadFile, "name" | "reason" | "extension" | "parts">,
+  file: Pick<UnreadFile, "name" | "reason" | "extension" | "parts" | "linked" | "utf8">,
   t: Translate,
 ): string {
-  const parts = file.parts ? unreadPartsText(file.parts, t) : "";
+  const parts = file.parts
+    ? unreadPartsText(file.parts, t, { linked: file.linked, utf8: file.utf8 })
+    : "";
   const why = t(UNREAD_REASON_KEYS[file.reason], { extension: file.extension ?? "" });
   const reason =
     file.reason === "parts" && parts
@@ -359,6 +375,8 @@ function keptFiles(value: unknown): Omit<UnreadFile, "id">[] {
           ? each.pages.filter((page): page is number => Number.isInteger(page) && page >= 1)
           : [],
         ...(parts ? { parts } : {}),
+        ...(each.linked === true && { linked: true as const }),
+        ...(each.utf8 === true && { utf8: true as const }),
       },
     ];
   });
@@ -384,7 +402,7 @@ export function recordCheckUnread(
     // Without a file's path, which is this computer's, not the Mind's.
     unread.set(
       request,
-      files.map(({ name, reason, extension, documentId, pages, parts }) => ({
+      files.map(({ name, reason, extension, documentId, pages, parts, linked, utf8 }) => ({
         name,
         reason,
         extension,
@@ -400,6 +418,8 @@ export function recordCheckUnread(
             ...(parts.embedded && { embedded: [...parts.embedded] }),
           },
         }),
+        ...(linked && { linked: true }),
+        ...(utf8 && { utf8: true }),
       })),
     );
   });

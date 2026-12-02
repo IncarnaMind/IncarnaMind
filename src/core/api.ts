@@ -6217,6 +6217,10 @@ export interface UnreadFile {
   partial?: true;
   /** For "parts": what wasn't read; absent for every other reason. */
   parts?: UnreadParts;
+  /** True when the Document belongs to a Linked folder (re-read in place when saved, #4032). */
+  linked?: true;
+  /** True when the Document's recorded encoding is UTF-8 (never tell the User to save as UTF-8, #4032). */
+  utf8?: true;
 }
 
 /**

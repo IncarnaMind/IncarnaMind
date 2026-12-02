@@ -58,9 +58,14 @@ export function documentFix(doc: Document): DocumentFix | null {
     };
   }
   if (doc.status !== "failed" && doc.status !== "queued" && doc.status !== "extracting") {
-    return doc.unreadParts?.characters
-      ? { reason: "library.fix.characters", open: false, retry: null }
-      : null;
+    if (!doc.unreadParts?.characters) return null;
+    const reason: MessageKey =
+      doc.textEncoding === "utf-8"
+        ? "library.fix.charactersUtf8"
+        : doc.linkedFolderId != null
+          ? "library.fix.charactersLinked"
+          : "library.fix.characters";
+    return { reason, open: false, retry: null };
   }
   if (doc.status !== "failed" || !doc.failure) return null;
   switch (doc.failure.reason) {

@@ -116,8 +116,8 @@ const readXlsx = async (bytes: Uint8Array, readHiddenSheets: boolean): Promise<L
   return { workbook, units: gridUnits(workbook.sheets, true) };
 };
 
-const readCsv = (bytes: Uint8Array, textEncoding: string | null): Loaded =>
-  extractCsv(bytes, undefined, textEncoding);
+const readCsv = (bytes: Uint8Array, textEncoding: string | null, documentId: string): Loaded =>
+  extractCsv(bytes, undefined, textEncoding, documentId);
 
 /**
  * An Excel workbook or a CSV file (ADR-0011): its sheets as Excel shows them,
@@ -136,7 +136,7 @@ export function SheetView({ document, target }: { document: Document; target: Vi
     // A workbook read with its hidden sheets or a CSV with another recorded encoding looks different at the same content hash (#740, #4032).
     `${document.contentHash}:${document.readHiddenSheets ? "hidden" : "visible"}:${document.textEncoding ?? ""}`,
     document.kind === "csv"
-      ? (bytes) => readCsv(bytes, document.textEncoding)
+      ? (bytes) => readCsv(bytes, document.textEncoding, document.id)
       : (bytes) => readXlsx(bytes, document.readHiddenSheets),
   );
   return (
