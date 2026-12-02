@@ -8933,6 +8933,11 @@ export const en = {
     "Not the whole Document: its last passage of {total} is still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
   "agents.read.left.other":
     "Not the whole Document: {count} of its {total} passages are still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
+  "agents.list.noParts": "They are too much to count into parts here: search them.",
+  "agents.list.notCounted":
+    "Not counted in this listing: read_passages with folderId and part 1 counts it.",
+  "agents.list.reading":
+    "With parts and plan, read_passages reads a Folder’s whole text. To look up a fact, search; for a place in it (its start or its end), read that part; for a request over all of it, ask for every part at once, or from {tokens} tokens a few at a time and say in the answer which parts were not read.",
   "agents.read.partsTooMuch":
     "There is too much in these Documents to read whole: search them with phrases, or read fewer at once.",
   "agents.read.noSuchPart": "There is no part {part}: these Documents take {parts}.",
@@ -8955,10 +8960,22 @@ export const en = {
     "Not in this part: {names}, deleted, moved or no longer shared since the parts were counted.",
   "agents.read.goneAsked":
     "Deleted or no longer shared since these parts were counted: {names}. Read part 1 again with documentIds that leave them out, and no plan.",
+  "agents.read.goneAskedAll":
+    "Deleted or no longer shared since these parts were counted: {names}. Nothing asked for is left to read.",
   "agents.read.passageUnknown":
     "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
   "agents.read.partsOrOne":
-    "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
+    "from and passageId read on in one Document from a passage, and part reads a counted part: not both in one call. Send read_passages with documentId and from or passageId, or with folderId, documentIds or documentId and part.",
+  "agents.read.folderOrIds":
+    "folderId and documentIds each say what to read: send read_passages with one of them and part.",
+  "agents.read.oneOrMany":
+    "documentId names one Document, and folderId or documentIds names others with it: send read_passages with documentId and part to read that one, or with folderId or documentIds and part, and no documentId, to read them all.",
+  "agents.read.partOfWhat":
+    "part is a part of what folderId, documentIds or documentId names: send read_passages with one of them and part.",
+  "agents.read.notInPart":
+    "Part {part} of plan {plan} holds none of “{document}”: it is in {parts}.",
+  "agents.read.alone.other":
+    "Plan {plan} reads other Documents: this is part {part} of {parts} of “{document}”, by its own plan {own}. Read on with that plan.",
   "agents.read.unread": "Not read: “{document}” ({why}).",
   "agents.unread.line": "Read {read} of {total} Documents. Not read: {names}.",
   "agents.unread.group": "{names} ({why})",
@@ -8975,6 +8992,10 @@ export const en = {
     "Not the whole Document: the rest of it is in {parts} of plan {plan}, so read that before you write about it.",
   "agents.read.state.nextLater":
     "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}, so read both before you write about it.",
+  "agents.read.state.laterBeyond":
+    "Not the whole Document: the rest of it is in {parts} of plan {plan}. If you answer without them, say in the answer which parts you didn’t read.",
+  "agents.read.state.nextLaterBeyond":
+    "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}. If you answer without them, say in the answer what you didn’t read.",
   "agents.read.parts.one": "part {from}",
   "agents.read.parts.other": "parts {from} to {to}",
   "agents.problem.documentChanged":
@@ -10291,7 +10312,7 @@ export const en = {
   "noteAsk.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
   "noteAsk.problem.too-long":
-    "{agent} stopped: too many Documents for its model. Ask about fewer, or pick a model that reads more.",
+    "{agent} stopped: too much text for its model. Narrow what you ask, or pick a model that reads more.",
   "noteAsk.kept": "{why} What it did before that is kept.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "error.agent.meetingUnavailable": "This meeting transcript is unavailable.",

@@ -8362,6 +8362,11 @@ export const zhCN = {
     "这不是整篇文档：其 {total} 个段落中还有最后 1 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
   "agents.read.left.other":
     "这不是整篇文档：其 {total} 个段落中还有 {count} 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
+  "agents.list.noParts": "内容太多，这里无法分成几部分：请用搜索。",
+  "agents.list.notCounted":
+    "本次列表未统计部分数：用 folderId 和 part 1 调用 read_passages 即可统计。",
+  "agents.list.reading":
+    "带有 parts 和 plan 时，read_passages 可读取文件夹全文。查找某个事实时请用搜索；要看开头或结尾等具体位置时，直接读对应的部分；涉及全文的请求可一次读取全部部分，达到 {tokens} 个 token 及以上时每次按顺序读几部分，并在回答中说明哪些部分没有读。",
   "agents.read.partsTooMuch":
     "这些文档内容太多，无法整篇读取：请用 phrases 搜索，或一次少读几个文档。",
   "agents.read.noSuchPart": "没有第 {part} 部分：这些文档共分 {parts} 部分。",
@@ -8382,10 +8387,21 @@ export const zhCN = {
   "agents.read.gone": "本部分不含 {names}：统计各部分之后已被删除、移走或不再共享。",
   "agents.read.goneAsked":
     "统计这些部分之后已被删除或不再共享：{names}。请用不含它们的 documentIds、不带 plan 重新读取第 1 部分。",
+  "agents.read.goneAskedAll":
+    "统计这些部分之后已被删除或不再共享：{names}。请求读取的文档已全部不可用。",
   "agents.read.passageUnknown":
     "该文档中没有段落“{passageId}”。去掉 passageId 即可从头读取该文档，或使用 search 或 read_passages 返回的 passageId。",
   "agents.read.partsOrOne":
-    "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
+    "from 和 passageId 从某个段落起读一篇文档，part 读取分好的一部分：不要在一次调用里同时使用。请用 documentId 加 from 或 passageId 调用 read_passages，或用 folderId、documentIds 或 documentId 加 part 调用。",
+  "agents.read.folderOrIds":
+    "folderId 和 documentIds 都指定了要读的内容：请只用其中一个加 part 调用 read_passages。",
+  "agents.read.oneOrMany":
+    "documentId 指定一篇文档，而 folderId 或 documentIds 还指定了其他文档：要读这一篇，用 documentId 加 part 调用 read_passages；要全部读取，用 folderId 或 documentIds 加 part 调用，不带 documentId。",
+  "agents.read.partOfWhat":
+    "part 是 folderId、documentIds 或 documentId 所指内容的一部分：请用其中一个加 part 调用 read_passages。",
+  "agents.read.notInPart": "plan {plan} 的第 {part} 部分没有“{document}”的内容：它在{parts}。",
+  "agents.read.alone.other":
+    "plan {plan} 读取的是其他文档：这是“{document}”{parts} 部分中的第 {part} 部分，按它自己的 plan {own}。请用这个 plan 继续读。",
   "agents.read.unread": "未读取：“{document}”（{why}）。",
   "agents.unread.line": "已读取 {total} 篇文档中的 {read} 篇。未读取：{names}。",
   "agents.unread.group": "{names}（{why}）",
@@ -8402,6 +8418,10 @@ export const zhCN = {
     "这不是整篇文档：其余内容在 plan {plan} 的{parts}，请先读取，再写关于它的内容。",
   "agents.read.state.nextLater":
     "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在 plan {plan} 的{parts}，请都读完，再写关于它的内容。",
+  "agents.read.state.laterBeyond":
+    "这不是整篇文档：其余内容在 plan {plan} 的{parts}。如果没有读这些部分就回答，请在回答中说明哪些部分没有读。",
+  "agents.read.state.nextLaterBeyond":
+    "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在 plan {plan} 的{parts}。如果没有读这些就回答，请在回答中说明哪些内容没有读。",
   "agents.read.parts.one": "第 {from} 部分",
   "agents.read.parts.other": "第 {from} 至 {to} 部分",
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
@@ -9601,7 +9621,7 @@ export const zhCN = {
   "noteAsk.problem.service": "{agent} 未完成就停止了。",
   "noteAsk.problem.too-much": "{agent} 写出的内容超过了 IncarnaMind 为一次请求保留的上限，已停止。",
   "noteAsk.problem.too-long":
-    "{agent} 已停止：文档超出了这个 AI 模型一次能读取的量。减少要问的文档，或换一个能读取更多内容的模型。",
+    "{agent} 已停止：内容超出了这个 AI 模型一次能读取的量。缩小要问的范围，或换一个能读取更多内容的模型。",
   "noteAsk.kept": "{why}在此之前完成的内容都已保留。",
   "noteAsk.problem.read-only": "{agent} 只能读取。允许它提出修改吗？",
   "error.agent.meetingUnavailable": "这场会议的转写稿暂时无法读取。",

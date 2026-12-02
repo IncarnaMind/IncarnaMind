@@ -141,17 +141,25 @@ export function sizesAdded(sizes: readonly JsonSize[]): JsonSize {
 }
 
 /**
- * `resultFits` of the JSON texts of `sizes` joined end to end, worked out from their sizes alone
- * (#3948). Their characters are added up before the token estimate rounds, since a sum of each
- * text's rounded estimate can be a token or more over the joined text's.
+ * The tokens of the JSON texts of `sizes` joined end to end, as `bound` counts them. Their
+ * characters are added up before the token estimate rounds, since a sum of each text's rounded
+ * estimate can be a token or more over the joined text's (#3948).
  */
+export function joinedTokens(
+  sizes: readonly JsonSize[],
+  bound: ResultBound = DEFAULT_RESULT_BOUND,
+): number {
+  const { wide, other, ascii } = sizesAdded(sizes);
+  return bound.ceiling ? ceilingOfParts(wide, other, ascii) : tokensOfParts(wide, other);
+}
+
+/** `resultFits` of the JSON texts of `sizes` joined end to end, from their sizes alone (#3948). */
 export function joinedFits(
   sizes: readonly JsonSize[],
   bound: ResultBound = DEFAULT_RESULT_BOUND,
 ): boolean {
-  const { wide, other, ascii, bytes } = sizesAdded(sizes);
-  const tokens = bound.ceiling ? ceilingOfParts(wide, other, ascii) : tokensOfParts(wide, other);
-  return tokens <= bound.tokens && bytes <= bound.bytes;
+  const joined = sizesAdded(sizes);
+  return joinedTokens([joined], bound) <= bound.tokens && joined.bytes <= bound.bytes;
 }
 
 /** A prefix of `text` of at most `chars` code units, never splitting a UTF-16 surrogate pair. */
