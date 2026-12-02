@@ -436,6 +436,7 @@ export function createAgentServer(
             }),
           )
           .optional(),
+        alone: z.string().optional(),
         handles: z.string().optional(),
         gone: z.string().optional(),
         left: z.string().optional(),
@@ -460,7 +461,10 @@ export function createAgentServer(
       }),
     },
     (input) =>
-      input.folderId !== undefined || input.documentIds !== undefined || input.plan !== undefined
+      input.folderId !== undefined ||
+      input.documentIds !== undefined ||
+      input.plan !== undefined ||
+      (input.documentId !== undefined && input.part !== undefined)
         ? answer("read_passages", () => access.readParts(input), partBound)
         : answer("read_passages", () => access.readPassages(input)),
   );
@@ -621,8 +625,10 @@ export function createAgentServer(
             parts: z
               .number()
               .optional()
-              .describe("read_passages parts of its whole text: ask for all at once, with plan."),
+              .describe("read_passages parts of its whole text, with plan."),
+            tokens: z.number().optional(),
             plan: z.string().optional(),
+            noParts: z.string().optional(),
             unread,
             documentList: z.array(
               z.object({ id: z.string(), name: z.string(), kind: z.string(), notRead }),
@@ -650,6 +656,7 @@ export function createAgentServer(
               .optional(),
           }),
         ),
+        reading: z.string().optional(),
         notShared,
         examplesNote,
         left,
