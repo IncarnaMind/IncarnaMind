@@ -107,6 +107,8 @@ interface ChecksState {
   cardOpen: Readonly<Record<string, true>>;
   /** By tab, else by Mind: the id of the sentence check whose card the User keeps open. */
   openClaim: Readonly<Record<string, string>>;
+  /** By tab, else by Mind: whether `openClaim` was opened automatically rather than by the User. */
+  openClaimAutomatic: Readonly<Record<string, true>>;
   /** By tab, else by Mind: the id of the sentence check whose card is open by pointer or focus (#3815). */
   peekingClaim: Readonly<Record<string, string>>;
   /** By tab, else by Mind: the card the keyboard opened, whose first action takes the focus (#1762). */
@@ -120,6 +122,7 @@ export const useChecks = create<ChecksState>()(() => ({
   smallModel: {},
   cardOpen: {},
   openClaim: {},
+  openClaimAutomatic: {},
   peekingClaim: {},
   focusClaim: {},
 }));
@@ -259,16 +262,22 @@ export const setCheckSmallModel = (mindId: string, small: boolean) =>
 export const setCheckCardOpen = (place: string, open: boolean) =>
   setFor("cardOpen", place, open ? true : null);
 
-export function setOpenClaim(place: string, id: string | null): void {
+export function setOpenClaim(
+  place: string,
+  id: string | null,
+  options?: { automatic?: boolean },
+): void {
   useChecks.setState((state) => {
+    const { [place]: _goneAuto, ...restAuto } = state.openClaimAutomatic;
     if (id === null) {
-      if (!(place in state.openClaim)) return state;
+      if (!(place in state.openClaim) && !(place in state.openClaimAutomatic)) return state;
       const { [place]: _gone, ...openClaim } = state.openClaim;
-      return { openClaim };
+      return { openClaim, openClaimAutomatic: restAuto };
     }
     const { [place]: _gonePeek, ...restPeeking } = state.peekingClaim;
     return {
       openClaim: { ...state.openClaim, [place]: id },
+      openClaimAutomatic: options?.automatic ? { ...restAuto, [place]: true } : restAuto,
       peekingClaim: state.peekingClaim[place] === id ? state.peekingClaim : restPeeking,
     };
   });
@@ -282,10 +291,13 @@ export function setPeekingClaim(place: string, id: string | null): void {
       return { peekingClaim };
     }
     const { [place]: _goneOpen, ...restOpen } = state.openClaim;
+    const { [place]: _goneAuto, ...restAuto } = state.openClaimAutomatic;
     const { [place]: _goneFocus, ...restFocus } = state.focusClaim;
+    const keepingOpen = state.openClaim[place] === id;
     return {
       peekingClaim: { ...state.peekingClaim, [place]: id },
-      openClaim: state.openClaim[place] === id ? state.openClaim : restOpen,
+      openClaim: keepingOpen ? state.openClaim : restOpen,
+      openClaimAutomatic: keepingOpen ? state.openClaimAutomatic : restAuto,
       focusClaim: state.focusClaim[place] === id ? state.focusClaim : restFocus,
     };
   });

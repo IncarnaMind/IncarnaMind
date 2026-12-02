@@ -144,6 +144,7 @@ import {
   sentenceOf,
   uncoveredOf,
 } from "../unsupportedFixes";
+import { recordUsage } from "../usage";
 import {
   type CitationDecision,
   citationDecision,
@@ -189,6 +190,7 @@ import {
   returnAtEnds,
 } from "./cardFocus";
 import { placeChange } from "./changePlacement";
+import { useRecordCheckMarkDwell } from "./checkMarkDwell";
 import { useCardPlace } from "./checkPlace";
 import type { NumberedCitation } from "./citationNumbers";
 import { useReadableQuote } from "./citationScan";
@@ -533,6 +535,12 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
   const state = claim.shown.state;
   const awaiting = foundElsewhere(claim);
   const running = useChecks((store) => store.running[mindId] !== undefined);
+  const automaticOpen = useChecks((store) => store.openClaimAutomatic[place] === true);
+  useRecordCheckMarkDwell({
+    markId: markKey,
+    open: true,
+    eligible: !(pinned && automaticOpen),
+  });
   const [inCard, setInCard] = useState(false);
   const onPage = useQuotedWordsOnPage(
     state === "supported" || awaiting ? quotedWordsAsks(editor.state, claim) : [],
@@ -711,35 +719,48 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             decision={decision}
             added={added}
             onAdd={() => {
-              addAsCitation(editor, currentClaim(), onPage);
+              if (addAsCitation(editor, currentClaim(), onPage)) {
+                recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+              }
               done(true);
             }}
             onWiden={() => {
               const nowDecision = citationDecision(editor.state, currentClaim(), onPage);
-              if (nowDecision.kind === "widen") widenCitation(editor, nowDecision);
+              if (nowDecision.kind === "widen" && widenCitation(editor, nowDecision)) {
+                recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+              }
               done(true);
             }}
             onReplace={() => {
               const nowDecision = citationDecision(editor.state, currentClaim(), onPage);
-              if (nowDecision.kind === "replace") replaceCitation(editor, nowDecision, onPage);
+              if (nowDecision.kind === "replace" && replaceCitation(editor, nowDecision, onPage)) {
+                recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+              }
               done(true);
             }}
             partCitations={{
               claim,
               onPage,
               onAdd: (parts) => {
-                if (addPartCitations(editor, currentClaim(), parts, onPage) === "changed")
+                const outcome = addPartCitations(editor, currentClaim(), parts, onPage);
+                if (outcome === "changed")
                   useNotices
                     .getState()
                     .showError(new Error(translateNow("error.check.partChanged")));
+                else if (outcome === "added")
+                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
                 done(true);
               },
               onWiden: (part) => {
-                widenCitation(editor, shiftedPart(part));
+                if (widenCitation(editor, shiftedPart(part))) {
+                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+                }
                 done(true);
               },
               onReplace: (part) => {
-                replaceCitation(editor, shiftedPart(part), onPage);
+                if (replaceCitation(editor, shiftedPart(part), onPage)) {
+                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+                }
                 done(true);
               },
             }}

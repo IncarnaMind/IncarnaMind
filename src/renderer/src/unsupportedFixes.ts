@@ -47,6 +47,7 @@ import { requestEdit } from "./editWithAi";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
 import { useNotices } from "./notices";
+import { recordUsage } from "./usage";
 
 /**
  * Whether a check is of a cited sentence nothing backs: not one where the
@@ -310,6 +311,9 @@ export function cutUnsupported(
   return requestEdit(editor, mindId, doc, "cut-unsupported", uncovered, {
     from: claim.sentence.from,
     to: claim.sentence.to,
+  }).then((applied) => {
+    if (applied) recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+    return applied;
   });
 }
 
@@ -380,6 +384,7 @@ export function cutSentence(editor: Editor, claim: ShownClaim): void {
   else tr.delete(from - lead, to + trail);
   asOneStep(editor, () => editor.view.dispatch(tr));
   offerEditorUndo(editor, (t) => t("claim.cutSentence.done"));
+  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
 }
 
 /** Makes the sentence the User's own view: their words, and a check that no longer counts. */
@@ -396,6 +401,7 @@ export function keepAsView(editor: Editor, claim: ShownClaim): void {
   makeMine(state, tr, claim.sentence.from, claim.sentence.to);
   asOneStep(editor, () => editor.view.dispatch(tr));
   offerEditorUndo(editor, (t) => t("claim.keptAsWritten"));
+  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
 }
 
 /**
@@ -440,6 +446,7 @@ export function applyFigure(editor: Editor, mindId: string, doc: Y.Doc, claim: S
     recheck,
   );
   recheck();
+  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
 }
 
 export function applyDocumentWording(
@@ -480,6 +487,7 @@ export function applyDocumentWording(
   tr.insert(first.from, editor.state.schema.text(quote, first.marks));
   asOneStep(editor, () => editor.view.dispatch(tr));
   offerEditorUndo(editor, (t) => t("claim.usedDocumentWording"));
+  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
 }
 
 export function documentWordingAt(editor: Editor) {

@@ -135,6 +135,7 @@ export function askToFix(
     words: fixRequestWords(sentences, mindTextLanguageOf(state)),
     quote: "",
     selection: null,
+    fixAsk: true,
   };
   const checkIds = sentences.flatMap((each) => (each.checkId ? [each.checkId] : []));
   // Each fix keeps its sentences' marks until its own request ends; those that ended go.
