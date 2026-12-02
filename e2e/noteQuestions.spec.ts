@@ -1952,6 +1952,8 @@ async function readCommandToEnd(window: Page, card: Locator) {
   const frame = card.locator(".own-ask-frame");
   const shown = card.locator(".own-ask-shown");
   const actions = card.locator(".own-ask-actions");
+  const body = card.locator(".own-ask-body");
+  const prevBodyScroll = (await body.count()) > 0 ? await body.evaluate((el) => el.scrollTop) : 0;
   if ((await frame.count()) > 0 && (await frame.getAttribute("data-more-below")) !== null) {
     await shown.evaluate((node) => node.scrollIntoView({ block: "start" }));
     await shown.focus();
@@ -1971,6 +1973,11 @@ async function readCommandToEnd(window: Page, card: Locator) {
     }
   }
   await expect(actions).not.toHaveAttribute("data-unseen");
+  if ((await body.count()) > 0) {
+    await body.evaluate((el, top) => {
+      el.scrollTop = top;
+    }, prevBodyScroll);
+  }
 }
 
 /**
