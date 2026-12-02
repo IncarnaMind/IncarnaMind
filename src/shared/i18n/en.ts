@@ -4170,6 +4170,8 @@ export const en = {
   "usageData.card.decline": "Don’t send",
   "usageData.card.what": "What’s sent",
   "usageData.card.example": "For example:",
+  "usageData.example.ownAiCheck":
+    "Claude Code checked 6–20 sentences in 15–60 seconds: 6–20 supported, 1–5 contradicted",
   "usageData.example.question": "A Question was asked with a cloud model from Anthropic",
   "usageData.example.answer": "An Answer took 6 seconds and has 3 Citations, each quote found",
   "usageData.example.documents": "2 Documents were added: a PDF and a Word file",

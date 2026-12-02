@@ -51,10 +51,12 @@ export function createUsageData(options: {
   sender: UsageDataSender | undefined;
   /** Whether local mode is on. */
   localOnly: () => boolean;
+  /** Called whenever sending stops (turned off or local mode enabled), to drop held in-flight state. */
+  onDisabled?: () => void;
   /** Defaults to the console. */
   reportError?: (error: unknown) => void;
 }) {
-  const { settings, sender, localOnly } = options;
+  const { settings, sender, localOnly, onDisabled } = options;
   const reportError = options.reportError ?? ((error: unknown) => console.error(error));
 
   /** The User's choice on this device, or null before they made one. */
@@ -72,6 +74,7 @@ export function createUsageData(options: {
     if (next === sending) return;
     sending = next;
     sender?.setEnabled(next);
+    if (!next) onDisabled?.();
   };
 
   const installId = (): string => {
@@ -125,6 +128,11 @@ export function createUsageData(options: {
       };
     },
 
+    /** Whether usage data is currently being sent (agreed, available, and not in local mode). */
+    isSending(): boolean {
+      return sending;
+    },
+
     /** The User's answer, from the first run or the Privacy page. */
     setEnabled(on: boolean): void {
       if (!sender) throw new InvalidInputError("This copy of IncarnaMind can't send usage data.");
@@ -132,9 +140,10 @@ export function createUsageData(options: {
         throw new InvalidInputError({ key: "error.privacy.usageDataLocalMode" });
       }
       if (!on) {
-        // Stop first: nothing more goes out, and what is queued is dropped.
+        // Stop first: nothing more goes out, and what is queued or held is dropped.
         sending = false;
         sender.setEnabled(false);
+        onDisabled?.();
       }
       settings.writeDeviceValue(CHOICE, on);
       settings.writeDeviceValue(ASKED, true);
@@ -146,7 +155,10 @@ export function createUsageData(options: {
       if (sender && localOnly() && choice() !== false) {
         sending = false;
         sender.setEnabled(false);
+        onDisabled?.();
         settings.writeDeviceValue(CHOICE, false);
+      } else if (localOnly()) {
+        onDisabled?.();
       }
       apply();
     },

@@ -902,6 +902,8 @@ export interface OutsideAgentRequest {
   held?: true;
   /** Temporary staging for an immediate open-editor accept; rolled back on reload if left behind by a crash (#3839). */
   staging?: true;
+  /** Proposed in response to "Ask your AI to fix" from a check result (#4048). */
+  fixAsk?: true;
 }
 
 /**
@@ -13768,6 +13770,8 @@ export interface NoteRequestInput {
    * once it ends, and every other window draws them as written meanwhile (#3901).
    */
   clientId?: string;
+  /** True when the request came from "Ask your AI to fix" on a check result (#4048). */
+  fixAsk?: boolean;
 }
 
 /**

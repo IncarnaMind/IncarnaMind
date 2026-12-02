@@ -484,6 +484,7 @@ export function createHandOver(deps: HandOverDeps) {
     version: version.number,
     mindId: version.mindId,
     unread: version.unread,
+    fresh: false,
     cardUnread: cardUnreads.get(version.id) ?? version.unread,
     undo,
     settle,
@@ -896,6 +897,7 @@ export function createHandOver(deps: HandOverDeps) {
     const documentId = done.file.documentId;
     return {
       ...done,
+      fresh: true,
       undo: () => {
         // Abort the check synchronously before queuing disk work so no further model call starts.
         if (made.checked && !builtOn(file, made)) runs.get(made.checked.mindId)?.stop.abort();

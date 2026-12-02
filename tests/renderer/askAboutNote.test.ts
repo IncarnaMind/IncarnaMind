@@ -116,6 +116,7 @@ describe("where a fix goes", () => {
       words: fixRequestWords([BOOKING], "zh-CN"),
       quote: "",
       selection: null,
+      fixAsk: true,
     });
     expect(link).not.toHaveBeenCalled();
     expect(columnOpen).not.toHaveBeenCalled();
