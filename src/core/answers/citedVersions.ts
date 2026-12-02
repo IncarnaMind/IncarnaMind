@@ -13,9 +13,12 @@ import { citedInputs } from "../../shared/calculatedFigures";
 import { readChartData, valueCitations } from "../../shared/charts";
 import { readClaimCheck, restsOn } from "../../shared/claimChecks";
 import { boundTablesIn, calculatedFiguresIn, figureRunsFor } from "../../shared/figureRuns";
-import { countingCheckOf } from "../../shared/markKeys";
+import { countingCheckOf, isCheckKey } from "../../shared/markKeys";
 import { perBlockText, perElement } from "../../shared/memo";
 import {
+  ANALYSIS_TABLE_ATTRIBUTE,
+  ANALYSIS_TABLE_NODE,
+  CALCULATED_FIGURE_NODE,
   CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
@@ -73,16 +76,35 @@ function chartCitations(chart: Y.XmlElement): CitationFields[] {
   );
 }
 
+const NO_CITATIONS: readonly CitationFields[] = [];
+
+/** Whether `text` holds any live check format with `figures`, avoiding `toDelta()` on plain text (#3943). */
+function textHasFigureCheck(text: Y.XmlText): boolean {
+  for (let item = text._start; item !== null; item = item.right) {
+    if (item.deleted || !(item.content instanceof Y.ContentFormat)) continue;
+    if (
+      isCheckKey(item.content.key) &&
+      isRecord(item.content.value) &&
+      item.content.value.figures != null
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function figureCheckCitations(
   fragment: Y.XmlFragment | Y.XmlElement | Y.XmlText,
 ): readonly CitationFields[] {
   if (fragment instanceof Y.XmlElement) return elementCheckCitations(fragment);
-  const cited: CitationFields[] = [];
   if (fragment instanceof Y.XmlText) {
+    if (!textHasFigureCheck(fragment)) return NO_CITATIONS;
+    const cited: CitationFields[] = [];
     for (const run of fragment.toDelta() as { attributes?: Record<string, unknown> }[])
       addFigureCheck(countingCheckOf(run.attributes)?.attrs, cited);
     return cited;
   }
+  const cited: CitationFields[] = [];
   for (const child of fragment.toArray()) {
     if (child instanceof Y.XmlElement || child instanceof Y.XmlText)
       cited.push(...figureCheckCitations(child));
@@ -108,11 +130,31 @@ const elementCheckCitations = perElement((element): readonly CitationFields[] =>
   return cited;
 });
 
+function mayHoldFigureOrBoundTable(element: Y.XmlElement): boolean {
+  if (element.nodeName === CALCULATED_FIGURE_NODE) return true;
+  if (
+    (element.nodeName === "table" || element.nodeName === ANALYSIS_TABLE_NODE) &&
+    element.getAttribute(ANALYSIS_TABLE_ATTRIBUTE) != null
+  )
+    return true;
+  for (const child of element.toArray()) {
+    if (child instanceof Y.XmlElement && mayHoldFigureOrBoundTable(child)) return true;
+  }
+  return false;
+}
+
+const NO_FIGURE_NODES = {
+  node: null,
+  figures: [] as ReturnType<typeof calculatedFiguresIn>,
+  tables: [] as ReturnType<typeof boundTablesIn>,
+};
+
 /**
  * A top-level Block's calculated figures and bound tables, the Block itself when it has any: none
  * reads a check's marks, so marking a long table's cells reads none of it again (#3948).
  */
 const figureNodes = perBlockText((block) => {
+  if (!mayHoldFigureOrBoundTable(block)) return NO_FIGURE_NODES;
   const node = nodeOf(block);
   const figures = calculatedFiguresIn([node]);
   // An Analysis's own table rests on its run's inputs, as a figure of it does (#2378).

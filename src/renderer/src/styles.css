@@ -797,6 +797,7 @@
   .note-column-place {
     display: flex;
     flex: none;
+    min-width: 0;
     min-height: 0;
     &:empty {
       display: none;
@@ -1397,7 +1398,7 @@
   }
   /*
    * A Note alone beside its conversation keeps its text where it stood before the conversation
-   * opened, moving it only as far as the 360px column needs (#3759): half the column less than
+   * opened, moving it only as far as the column needs (#3759, #4044): half the column less than
    * centred, never nearer it than the 56px margin.
    */
   @container mind (width >= 784px) {
@@ -1407,7 +1408,12 @@
       .mind-measure {
       margin-left: max(
         calc(56px - var(--comment-shift, 0px)),
-        calc((100% - 1144px) / 2 + 56px - var(--comment-shift, 0px))
+        calc(
+          (100% - 784px - var(--note-column-width, 360px)) /
+          2 +
+          56px -
+          var(--comment-shift, 0px)
+        )
       );
     }
   }
@@ -3572,9 +3578,9 @@
   .note-column {
     display: flex;
     flex-direction: column;
-    width: 360px;
+    width: 100%;
+    min-width: 0;
     min-height: 0;
-    border-right: 1px solid var(--color-rule);
     background: var(--color-sheet);
     font-family: var(--font-sans);
   }
@@ -3896,6 +3902,24 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .note-read-parts {
+    display: flex;
+    align-items: baseline;
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  .note-read-fixed {
+    flex: none;
+    white-space: pre;
+  }
+  .note-read-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
   .note-column-step-suffix {
     flex: none;
     margin-left: -6px;
@@ -4017,11 +4041,13 @@
   }
   .note-ask-reply-frame {
     position: relative;
+    min-width: 0;
   }
   .note-column-reply {
     display: flex;
     flex-direction: column;
     gap: 4px;
+    min-width: 0;
     .note-ask-reply-text {
       line-height: 22px;
       color: var(--color-ink-answer);
@@ -4121,7 +4147,7 @@
     line-height: 16px;
     color: var(--color-ink-meta);
   }
-  /* A file the AI saved: Open and Show at its row's end, as the card itself presses nothing. */
+  /* A file the AI saved or handed over: actions stay on the title's row at every conversation width (#3653). */
   .note-column-saved {
     flex-direction: column;
     align-items: stretch;
@@ -4132,22 +4158,75 @@
   }
   .note-column-saved-row {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 6px 8px;
+    gap: 8px;
     width: 100%;
+    min-width: 0;
   }
-  /* Keeps this much of the name: where Open and Show leave less, they wrap under it. */
   .note-column-saved-what {
     display: flex;
-    flex: 1 1 96px;
+    flex: 1 1 0;
     flex-direction: column;
     min-width: 0;
   }
   .note-column-saved-actions {
     display: flex;
     flex: none;
+    align-items: center;
     gap: 4px;
+    margin-left: auto;
+  }
+  .note-column-saved-check {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background: var(--color-ink);
+    font-size: var(--text-ui);
+    line-height: 20px;
+    white-space: nowrap;
+    color: var(--color-on-primary);
+
+    &:hover {
+      background: var(--color-ink-strong);
+      color: var(--color-on-primary);
+    }
+    &:active {
+      transform: scale(0.98);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+  .note-column-saved-show {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    color: var(--color-ink-secondary);
+
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+  .note-column-saved-why {
+    margin: 0;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-meta);
   }
   /* The end line: the reply's first words, and its one action at the line's right end. */
   .note-ask-end {
@@ -4243,8 +4322,12 @@
     .note-column-reply-foot .note-column-icon {
       margin-block: -6px;
     }
-    /* Scrolled, the lines going up fade out at the top row's edge, never cut by it. */
-    &[data-scrolled] {
+    /*
+     * Scrolled, the lines going up fade out at the top row's edge, never cut by it. Not while a
+     * question of the AI's asks in it: a command's first lines and its answers need that room at
+     * full colour in the smallest windows (#3942).
+     */
+    &[data-scrolled]:not(:has(.own-ask-card)) {
       mask-image: linear-gradient(to bottom, transparent, #000 20px);
     }
   }
@@ -4285,6 +4368,8 @@
    */
   :is(.note-ask-panel-body, .note-column-body):has(.own-ask-card) {
     scrollbar-gutter: stable;
+    /* What is brought into view, a focus or a search, stops above the card's solid fade. */
+    scroll-padding-bottom: var(--scroll-foot);
   }
   /* A question from the User's own command-line AI in a Note's conversation (#3653). */
   .own-ask-card {
@@ -4511,21 +4596,38 @@
   }
   /*
    * More of the card below, a scroll away: its foot fades at the edge of the box it is in, as the box
-   * of the thing itself does (#3988), held there as the card scrolls under it.
+   * of the thing itself does (#3988), held there as the card scrolls under it. Sticky, it would stop
+   * at the box's padding: it runs on through that foot (OwnAsk sets it) to the edge, solid there, so
+   * whatever the edge cuts within it is hidden whole and nothing shows below the fade.
    */
   .own-ask-card::after {
     content: "";
     position: sticky;
-    bottom: 0;
+    bottom: calc(-1 * var(--own-ask-foot, 0px));
     display: block;
-    height: 24px;
-    margin-top: -24px;
-    background: linear-gradient(transparent, var(--color-sheet));
+    height: calc(24px + var(--own-ask-foot, 0px));
+    margin-top: calc(-24px - var(--own-ask-foot, 0px));
+    background: linear-gradient(transparent, var(--color-sheet) 24px);
     pointer-events: none;
     opacity: 0;
   }
   .own-ask-card[data-more-below]::after {
     opacity: 1;
+  }
+  /*
+   * What the fade's solid foot hides takes no press either: an answer there can't be seen. The fade
+   * lets presses through to what still shows in it, so this, held over the solid foot alone, takes
+   * them; the wheel over it still scrolls the box.
+   */
+  .own-ask-fade-foot {
+    display: none;
+  }
+  .own-ask-card[data-more-below] > .own-ask-fade-foot {
+    position: sticky;
+    bottom: calc(-1 * var(--own-ask-foot, 0px));
+    display: block;
+    height: var(--own-ask-foot, 0px);
+    margin-top: calc(-1 * var(--own-ask-foot, 0px));
   }
   /* Taking no press yet, just shown or drawn somewhere new on the card (#3988): they look it. */
   .own-ask-card[data-answers-wait] .own-ask-answers .approval-button {
@@ -8328,9 +8430,12 @@
     width: 48px;
     height: 100%;
     pointer-events: none;
+    contain: layout style;
   }
   .margin-check {
     position: absolute;
+    top: 0;
+    left: 0;
     /* `MarginChecks` places each mark from `--check-gap`, side by side with the marks of the
        sentences that start on its line (DESIGN.md, Check marks). */
     display: flex;
@@ -8455,11 +8560,13 @@
     animation: margin-check-in 160ms ease-out backwards;
     animation-delay: var(--reveal-delay, 0ms);
   }
-  /* A mark whose whole sentence is selected is washed with it (see `.held-selection`). */
-  .mind-column:has(.held-selection) .margin-check[data-selected] {
+  /* A mark whose whole sentence is selected is washed with it (see `.held-selection`). Driven by
+     attributes on `.margin-checks` rather than `:has()` on `.mind-column`, which rescans the Note
+     on every DOM mutation (#3943). */
+  .margin-checks[data-held-selection] .margin-check[data-selected] {
     background: var(--color-selection-inactive);
   }
-  .mind-column:has(.ProseMirror:focus) .margin-check[data-selected] {
+  .margin-checks[data-editor-focus] .margin-check[data-selected] {
     background: var(--color-selection);
   }
   /* In the text, after its sentence, its wash joins the line's: back over the gap and up to the line's height. */
@@ -8473,7 +8580,7 @@
     z-index: -1;
     background: inherit;
   }
-  .mind-column:has(.ProseMirror:focus) .claim-mark--inline[data-selected]::before {
+  .margin-checks[data-editor-focus] .claim-mark--inline[data-selected]::before {
     inset-block: -4px;
   }
 
@@ -8806,6 +8913,8 @@
   /* A line of the sentence whose check card is open, outlined as a selected Citation marker is. */
   .claim-outline {
     position: absolute;
+    top: 0;
+    left: 0;
     box-sizing: border-box;
     border: 2px solid var(--color-accent);
     border-radius: 4px;
@@ -15718,7 +15827,8 @@ svg.app-icon.answer-steps-chevron {
   height: 12px;
 }
 /* A Document's row in the sidebar ends with a small, faint page, as a chat app marks a chat that holds a file. */
-svg.app-icon.row-file-mark {
+svg.app-icon.row-file-mark,
+svg.app-icon.note-column-saved-check-icon {
   width: 14px;
   height: 14px;
 }

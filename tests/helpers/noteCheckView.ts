@@ -17,7 +17,7 @@ export async function noteCheckView(core: Core, mindId: string, language: "en" |
   const folderId = mind?.folderId ?? null;
   const noteClient = await connectToMind(core, mindId);
   await noteClient.settled();
-  const marks = claimSpans(readMind(noteClient));
+  const marks = claimSpans(readMind(noteClient), null);
   const run = mindCheckOf(noteClient.doc);
   const { health, state } = readNoteState({
     doc: noteClient.doc,

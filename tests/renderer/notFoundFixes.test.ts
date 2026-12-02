@@ -865,7 +865,7 @@ const plain = (text: string): JSONContent => ({ type: "text", text });
 /** The checks of the document as the editor finds them, ready to cut by. */
 function claimsIn(editor: Editor): Record<string, ShownClaim> {
   return Object.fromEntries(
-    claimSpans(editor.state.doc).map((span) => [
+    claimSpans(editor.state.doc, null).map((span) => [
       span.check.id,
       { ...span, shown: { state: "unsupported" } } as unknown as ShownClaim,
     ]),
@@ -1078,14 +1078,14 @@ describe("Use the Document's wording for one forecast part", () => {
         ],
       },
     ]);
-    const span = claimSpans(editor.state.doc)[0];
+    const span = claimSpans(editor.state.doc, null)[0];
     if (!span) throw new Error("The forecast check was not read.");
     applyDocumentWording(
       editor,
       { ...span, shown: { state: "unsupported" }, reads: span.check },
       forecast(sentence.length),
     );
-    const retained = claimSpans(editor.state.doc)[0]?.check;
+    const retained = claimSpans(editor.state.doc, null)[0]?.check;
     expect(retained?.id).toBe("forecast");
     expect(
       retained &&

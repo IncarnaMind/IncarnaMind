@@ -147,7 +147,7 @@ async function runMatterWall(language: Language, run: number) {
     allDocuments: true,
   });
   expect(checked.kind).toBe("checked");
-  for (const span of claimSpans(readMind(client))) {
+  for (const span of claimSpans(readMind(client), null)) {
     expect(span.check.evidence?.documentId).not.toBe(other.id);
   }
 
@@ -190,7 +190,7 @@ async function runMatterWall(language: Language, run: number) {
     allDocuments: true,
   });
   expect(outsideChecked.kind).toBe("checked");
-  for (const span of claimSpans(readMind(outsideClient))) {
+  for (const span of claimSpans(readMind(outsideClient), null)) {
     expect(span.check.evidence?.documentId).not.toBe(own.id);
     expect(span.check.evidence?.documentId).not.toBe(other.id);
   }

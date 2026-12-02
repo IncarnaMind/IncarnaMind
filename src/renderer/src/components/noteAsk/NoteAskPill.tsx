@@ -29,6 +29,7 @@ import { useTabPlace } from "../tabs/tabItems";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
 import { doingOf } from "./ownAskWords";
 import { ReplyCheckButton } from "./ReplyCheckButton";
+import { ReadLabel } from "./StepRows";
 import { sendsAgain } from "./sendsAgain";
 
 /** The seconds appear once a request has run this long, as the User's AI app shows them. */
@@ -206,9 +207,22 @@ export function NoteAskPill({
           <span />
           <span />
         </span>
-        <span data-testid="note-ask-pill-text" className="note-ask-pill-text">
-          {doingOf(ask, t)}
-        </span>
+        {!ask.quiet &&
+        ask.doing?.kind === "call" &&
+        ask.doing.tool === "read_passages" &&
+        ask.doing.readBatch &&
+        ask.doing.count <= ask.doing.readBatch.total ? (
+          <ReadLabel
+            batch={ask.doing.readBatch}
+            kind="doing"
+            className="note-ask-pill-text"
+            testId="note-ask-pill-text"
+          />
+        ) : (
+          <span data-testid="note-ask-pill-text" className="note-ask-pill-text">
+            {doingOf(ask, t)}
+          </span>
+        )}
         {seconds >= SECONDS_FROM && (
           <span data-testid="note-ask-seconds" className="note-ask-pill-time">
             {t("noteAsk.seconds", { count: seconds })}

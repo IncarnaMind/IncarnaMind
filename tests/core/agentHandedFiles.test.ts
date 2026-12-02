@@ -73,7 +73,7 @@ describe("files an outside agent hands over", () => {
     if (!firstMind) throw new Error("No Note was made of the deck.");
     const firstClient = await connectToMind(core, firstMind);
     await firstClient.settled();
-    const firstSpans = claimSpans(readMind(firstClient));
+    const firstSpans = claimSpans(readMind(firstClient), null);
     expect(firstSpans.length).toBeGreaterThan(0);
     expect(firstSpans.every((span) => span.check.outside === true)).toBe(true);
 
@@ -356,10 +356,8 @@ describe("files an outside agent hands over", () => {
     const given = await ownCheck(first.mindId);
     expect(given.sentences).toMatchObject([
       { n: 1, text: "Inputs" },
-      { n: 2, text: "Rent", cell: "Inputs!A2", column: "Item" },
-      { n: 3, text: "14000", cell: "Inputs!B2", row: "Rent", column: "2026" },
-      { n: 4, text: "Moorings", cell: "Inputs!A3", column: "Item" },
-      { n: 5, text: "2500", cell: "Inputs!B3", row: "Moorings", column: "2026" },
+      { n: 2, text: "14000", cell: "Inputs!B2", row: "Rent", column: "2026" },
+      { n: 3, text: "2500", cell: "Inputs!B3", row: "Moorings", column: "2026" },
     ]);
 
     const { passages } = structured<{ passages: { passageId: string; document: string }[] }>(
@@ -383,11 +381,9 @@ describe("files an outside agent hands over", () => {
           task: given.task,
           results: [
             { n: 1, verdict: "nothing to check" },
-            { n: 2, verdict: "nothing to check" },
-            { n: 3, verdict: "supported", cites: [await cite("Rent for 2026 is 14000.")] },
-            { n: 4, verdict: "nothing to check" },
+            { n: 2, verdict: "supported", cites: [await cite("Rent for 2026 is 14000.")] },
             {
-              n: 5,
+              n: 3,
               verdict: "contradicted",
               cites: [await cite("Moorings for 2026 cost 2200.")],
               explanation: "The budget notes give moorings for 2026 as 2200.",
@@ -404,10 +400,8 @@ describe("files an outside agent hands over", () => {
     expect(second).toMatchObject({ version: 2, status: "not-checked" });
     expect((await ownCheck(second.mindId)).sentences).toMatchObject([
       { n: 1, text: "Inputs" },
-      { n: 2, text: "Rent", cell: "Inputs!A2", column: "Item" },
-      { n: 3, text: "14000", cell: "Inputs!B2", row: "Rent", column: "2026" },
-      { n: 4, text: "Moorings", cell: "Inputs!A3", column: "Item" },
-      { n: 5, text: "2200", cell: "Inputs!B3", row: "Moorings", column: "2026" },
+      { n: 2, text: "14000", cell: "Inputs!B2", row: "Rent", column: "2026" },
+      { n: 3, text: "2200", cell: "Inputs!B3", row: "Moorings", column: "2026" },
     ]);
   });
 
@@ -472,10 +466,8 @@ describe("files an outside agent hands over", () => {
     };
     const onOneQuote = await reportAndCount(given.task, [
       { n: 1, verdict: "nothing to check" },
-      { n: 2, verdict: "nothing to check" },
-      { n: 3, verdict: "supported", cites: [rent] },
-      { n: 4, verdict: "nothing to check" },
-      { n: 5, verdict: "contradicted", cites: [moorings], explanation: "2200." },
+      { n: 2, verdict: "supported", cites: [rent] },
+      { n: 3, verdict: "contradicted", cites: [moorings], explanation: "2200." },
     ]);
     expect(onOneQuote.sentences).toEqual([]);
     const again = structured<{
@@ -534,7 +526,7 @@ describe("files an outside agent hands over", () => {
     const mindId = handed.mindId ?? "";
     const client = await connectToMind(core, mindId);
     await client.settled();
-    const flagged = claimSpans(readMind(client)).find((span) => span.sentence.text === SOUTH);
+    const flagged = claimSpans(readMind(client), null).find((span) => span.sentence.text === SOUTH);
     if (!flagged) throw new Error("The flagged claim has no mark.");
 
     await core.askAgent({

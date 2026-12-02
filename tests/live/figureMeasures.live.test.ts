@@ -224,7 +224,7 @@ for (const language of LANGUAGES) {
       const result = await core.checkMind({ requestId: "measures", mindId: mind.id, mode: "all" });
       await client.settled();
       const seen = new Map<string, Seen>(
-        claimSpans(readMind(client)).map(({ sentence, check }) => [
+        claimSpans(readMind(client), null).map(({ sentence, check }) => [
           sentence.text.trim(),
           {
             sentence: sentence.text.trim(),

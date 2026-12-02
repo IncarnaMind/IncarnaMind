@@ -143,7 +143,7 @@ async function marks(setup: Awaited<ReturnType<typeof written>>) {
   const { core, client, coast } = setup;
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     text: span.sentence.text,
     state: claimCheckShown(span.check, {
       footing: "not-yet-known",
@@ -355,7 +355,7 @@ describe("a check the User asks of their own AI, on a Note they wrote (#3622)", 
         new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash])),
         await core.libraryListsVersion(mindId),
       );
-      return claimSpans(readMind(client)).map((span) => ({
+      return claimSpans(readMind(client), null).map((span) => ({
         text: span.sentence.text,
         check: span.check,
         shown: claimCheckShown(span.check, {

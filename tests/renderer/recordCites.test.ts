@@ -143,7 +143,7 @@ describe("record cites on a sentence check", () => {
     };
 
     const saved = schema.nodeFromJSON(content).toJSON();
-    const [claim] = claimSpans(schema.nodeFromJSON(saved));
+    const [claim] = claimSpans(schema.nodeFromJSON(saved), null);
 
     expect(claim?.check.state).toBe("supported");
     expect(claim?.check.recordCites).toEqual(CITES);

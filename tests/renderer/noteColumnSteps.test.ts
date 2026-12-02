@@ -893,4 +893,662 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     // Must be the VERY LAST item in the list (never between rows).
     expect(list?.lastElementChild?.querySelector('[data-testid="own-first"]')).toBe(notices[0]);
   });
+
+  // protects=hand_over_file cards deduplicate per fileId across polls and v2 upgrades, coexist beside save_as_word cards, and show plain-words why when mindId is null (#3653, #3963); fails_when=polling or v2 stacks duplicate cards or omits the unchecked reason
+  test("deduplicates handed-over file cards per fileId across polls and v2 and renders beside save_as_word", async () => {
+    const turn = makeTurn("turn-handed", {
+      outcome: "landed",
+      reply: "Saved the Word brief and handed over your workbook and deck.",
+    });
+    const why = "Not checked: more than 1,000 typed numbers.";
+    useAppStore.setState({
+      documents: [
+        { id: "d-deck", name: "Board review" },
+        { id: "d-wb", name: "Large model" },
+      ] as never,
+      minds: [
+        { id: MIND_ID, title: "Harbour notes", autoTitle: "", folderId: "folder-1" },
+        { id: "m-v2", title: "Board review", autoTitle: "", folderId: "folder-1" },
+      ] as never,
+    });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-handed": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            {
+              kind: "call",
+              tool: "save_as_word",
+              summary: "Harbour brief",
+              done: true,
+              file: {
+                path: "/Users/ada/Documents/IncarnaMind/Harbour brief.docx",
+                name: "Harbour brief.docx",
+              },
+            },
+            {
+              kind: "call",
+              tool: "hand_over_file",
+              summary: "Board review",
+              done: true,
+              handed: {
+                fileId: "f-deck",
+                documentId: "d-deck",
+                mindId: "m-v1",
+                kind: "pptx",
+                title: "Board review",
+                version: 1,
+                status: "running",
+                why: null,
+              },
+            },
+            // Poll on same fileId while running -> updates in place, no duplicate card.
+            {
+              kind: "call",
+              tool: "hand_over_file",
+              summary: "Board review",
+              done: true,
+              handed: {
+                fileId: "f-deck",
+                documentId: "d-deck",
+                mindId: "m-v2",
+                kind: "pptx",
+                title: "Board review",
+                version: 2,
+                status: "checked",
+                why: null,
+              },
+            },
+            // Second distinct file over 1,000 typed numbers -> mindId: null with why.
+            {
+              kind: "call",
+              tool: "hand_over_file",
+              summary: "Large model",
+              done: true,
+              handed: {
+                fileId: "f-wb",
+                documentId: "d-wb",
+                mindId: null,
+                kind: "xlsx",
+                title: "Large model",
+                version: 1,
+                status: "not-checked",
+                why,
+              },
+            },
+            // Failed hand_over_file -> no card, shown as failed step.
+            {
+              kind: "call",
+              tool: "hand_over_file",
+              summary: "Outside",
+              done: false,
+            },
+          ],
+          model: null,
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:05.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+    const cards = [...container.querySelectorAll('[data-testid="note-column-saved"]')];
+    expect(cards).toHaveLength(3);
+    // Card 0: save_as_word (.docx extension stripped to match handed-over cards)
+    expect(cards[0]?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour brief");
+    expect(cards[0]?.querySelector('[data-testid="note-column-saved-show"]')).not.toBeNull();
+    // Card 1: deduplicated Board review (v2, Check opens m-v2)
+    expect(cards[1]?.getAttribute("data-handed-file")).toBe("f-deck");
+    expect(cards[1]?.textContent).toContain("Board review");
+    expect(cards[1]?.querySelector('[data-testid="note-column-saved-check"]')).not.toBeNull();
+    const openMind = vi.fn();
+    useAppStore.setState({ openMind });
+    await act(async () => {
+      (
+        cards[1]?.querySelector(
+          '[data-testid="note-column-saved-check"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    expect(openMind).toHaveBeenCalledWith("m-v2");
+    // Card 2: Large model (mindId null -> Open only + why line)
+    expect(cards[2]?.getAttribute("data-handed-file")).toBe("f-wb");
+    expect(cards[2]?.querySelector('[data-testid="note-column-saved-check"]')).toBeNull();
+    expect(cards[2]?.querySelector('[data-testid="note-column-saved-why"]')?.textContent).toBe(why);
+    // Failed hand_over_file stays visible under the folded step line.
+    expect(
+      container.querySelector('[data-testid="note-column-failed-steps"]')?.textContent,
+    ).toContain("Couldn’t add “Outside” to your Library");
+  });
+
+  // protects=opened step labels for read_passages(documentIds) stay bounded to two names plus the rest at 1, 2, 3 and 40 Documents in both EN and zh-CN, without quoting the remainder (#3977); fails_when=40 names render or the count falls inside quotes
+  test.each([
+    {
+      language: "en" as const,
+      expected: [
+        "Read “Report 01”",
+        "Read “Report 01” and “Report 02”",
+        "Read “Report 01”, “Report 02” and 1 more",
+        "Read “Report 01”, “Report 02” and 38 more",
+      ],
+      grouped40: "Report 01, Report 02 and 38 more",
+      live40: "Reading “Report 01”, “Report 02” and 38 more",
+    },
+    {
+      language: "zh-CN" as const,
+      expected: [
+        "读了“Report 01”",
+        "读了“Report 01”和“Report 02”",
+        "读了“Report 01”、“Report 02”等 3 个文档",
+        "读了“Report 01”、“Report 02”等 40 个文档",
+      ],
+      grouped40: "Report 01、Report 02 等 40 个文档",
+      live40: "正在读“Report 01”、“Report 02”等 40 个文档",
+    },
+  ])(
+    "renders bounded read_passages(documentIds) step labels at 1, 2, 3 and 40 Documents in $language",
+    async ({ language, expected, grouped40, live40 }) => {
+      setLanguage(language);
+      const batch40Ids = Array.from({ length: 40 }, (_, i) => `doc-${i + 1}`);
+      const batch40: Extract<NoteStep, { kind: "call" }> = {
+        kind: "call",
+        tool: "read_passages",
+        summary: "Report 01, Report 02 and 38 more",
+        done: true,
+        documentIds: batch40Ids,
+        readBatch: { names: ["Report 01", "Report 02"], total: 40 },
+      };
+      const cases: Extract<NoteStep, { kind: "call" }>[] = [
+        { kind: "call", tool: "read_passages", summary: "Report 01", documentId: "doc-1" },
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report 01, Report 02",
+          done: true,
+          documentIds: ["doc-1", "doc-2"],
+          readBatch: { names: ["Report 01", "Report 02"], total: 2 },
+        },
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report 01, Report 02 and 1 more",
+          done: true,
+          documentIds: ["doc-1", "doc-2", "doc-3"],
+          readBatch: { names: ["Report 01", "Report 02"], total: 3 },
+        },
+        batch40,
+      ];
+
+      for (const [index, step] of cases.entries()) {
+        const turnId = `turn-batch-${language}-${index}`;
+        const turn = makeTurn(turnId, { outcome: "landed", reply: "Done." });
+        await act(async () => {
+          useNoteTrails.setState({
+            byTurn: {
+              [turnId]: {
+                conversationId: CONV_ID,
+                mindId: MIND_ID,
+                state: "landed",
+                doing: null,
+                steps: [step],
+                model: null,
+                startedAt: "2026-11-29T10:00:00.000Z",
+                endedAt: "2026-11-29T10:00:05.000Z",
+                fresh: false,
+                renewed: false,
+                documentsFound: step.readBatch?.total ?? 1,
+                mode: null,
+                askingSince: null,
+                waitedMs: 0,
+                changed: 0,
+              },
+            },
+          });
+        });
+        await renderTurns([turn]);
+        await act(async () => {
+          (
+            container.querySelector(
+              '[data-testid="note-column-steps-toggle"]',
+            ) as HTMLButtonElement | null
+          )?.click();
+        });
+        const label = container.querySelector(
+          '[data-testid="note-column-steps-list"] .note-column-step-label',
+        )?.textContent;
+        expect(label).toBe(expected[index]);
+      }
+
+      // Grouped multi-step read row also uses the bounded batch label inside its expanded list,
+      // and the live working line formats the 40-Document batch identically while running.
+      const turnGroup = makeTurn(`turn-group-${language}`, { outcome: "working" });
+      await act(async () => {
+        useNoteTrails.setState({
+          byTurn: {
+            [turnGroup.id]: {
+              conversationId: CONV_ID,
+              mindId: MIND_ID,
+              state: "working",
+              doing: {
+                kind: "call",
+                tool: "read_passages",
+                summary: "Report 01, Report 02 and 38 more",
+                count: 40,
+                documentIds: batch40Ids,
+                readBatch: { names: ["Report 01", "Report 02"], total: 40 },
+              },
+              steps: [],
+              model: null,
+              startedAt: "2026-11-29T10:00:00.000Z",
+              endedAt: null,
+              fresh: false,
+              renewed: false,
+              documentsFound: 0,
+              mode: null,
+              askingSince: null,
+              waitedMs: 0,
+              changed: 0,
+            },
+          },
+        });
+      });
+      await renderTurns([turnGroup]);
+      expect(container.querySelector(".note-column-live-text")?.textContent).toBe(live40);
+
+      const turnGroupedDone = makeTurn(`turn-grouped-done-${language}`, {
+        outcome: "landed",
+        reply: "Done.",
+      });
+      await act(async () => {
+        useNoteTrails.setState({
+          byTurn: {
+            [turnGroupedDone.id]: {
+              conversationId: CONV_ID,
+              mindId: MIND_ID,
+              state: "landed",
+              doing: null,
+              steps: [
+                batch40,
+                { kind: "call", tool: "read_passages", summary: "Appendix", documentId: "doc-41" },
+              ],
+              model: null,
+              startedAt: "2026-11-29T10:00:00.000Z",
+              endedAt: "2026-11-29T10:00:06.000Z",
+              fresh: false,
+              renewed: false,
+              documentsFound: 41,
+              mode: null,
+              askingSince: null,
+              waitedMs: 0,
+              changed: 0,
+            },
+          },
+        });
+      });
+      await renderTurns([turnGroupedDone]);
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="note-column-steps-toggle"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      const header = container.querySelector(
+        '[data-testid="note-column-reads-toggle"] .note-column-step-label',
+      )?.textContent;
+      expect(header).toBe(language === "en" ? "Read 41 Documents" : "读了 41 个文档");
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="note-column-reads-toggle"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      const items = [...container.querySelectorAll('[data-testid="note-column-read-doc"]')].map(
+        (el) => el.textContent,
+      );
+      expect(items).toEqual([grouped40, "Appendix"]);
+    },
+  );
+
+  // protects=stopped line reports unique Document count after a 40-Document batch, an 11-Document Folder read in 2 parts, and a nameless Document instead of saying it read nothing (#3977); fails_when=readOf ignores documentIds or readBatch
+  test.each([
+    {
+      language: "en" as const,
+      afterBatch: "Stopped. It had read 40 Documents.",
+      afterFolder: "Stopped. It had read 11 Documents.",
+      afterNameless: "Stopped. It had read 1 Document.",
+    },
+    {
+      language: "zh-CN" as const,
+      afterBatch: "已停止。停止前读了 40 个文档。",
+      afterFolder: "已停止。停止前读了 11 个文档。",
+      afterNameless: "已停止。停止前读了 1 个文档。",
+    },
+  ])(
+    "reports accurate stopped counts after batch, Folder and nameless reads in $language",
+    async ({ language, afterBatch, afterFolder, afterNameless }) => {
+      setLanguage(language);
+      const batch40Ids = Array.from({ length: 40 }, (_, i) => `b-${i + 1}`);
+      const folderPart1Ids = Array.from({ length: 6 }, (_, i) => `f-${i + 1}`);
+      const folderPart2Ids = Array.from({ length: 6 }, (_, i) => `f-${i + 6}`);
+      const scenarios: { id: string; steps: NoteStep[]; expected: string }[] = [
+        {
+          id: `stop-batch-${language}`,
+          steps: [
+            {
+              kind: "call",
+              tool: "read_passages",
+              summary: "Report 01, Report 02 and 38 more",
+              done: true,
+              documentIds: batch40Ids,
+              readBatch: { names: ["Report 01", "Report 02"], total: 40 },
+            },
+          ],
+          expected: afterBatch,
+        },
+        {
+          id: `stop-folder-${language}`,
+          steps: [
+            {
+              kind: "call",
+              tool: "read_passages",
+              summary: "Harbour · 6 Documents",
+              done: true,
+              documentIds: folderPart1Ids,
+              readBatch: {
+                names: ["H1", "H2"],
+                total: 6,
+                folderId: "folder-harbour",
+                folder: "Harbour",
+              },
+            },
+            {
+              kind: "call",
+              tool: "read_passages",
+              summary: "Harbour · 6 Documents",
+              done: true,
+              documentIds: folderPart2Ids,
+              readBatch: {
+                names: ["H6", "H7"],
+                total: 6,
+                folderId: "folder-harbour",
+                folder: "Harbour",
+              },
+            },
+          ],
+          expected: afterFolder,
+        },
+        {
+          id: `stop-nameless-${language}`,
+          steps: [{ kind: "call", tool: "read_passages", summary: "", documentId: "doc-blank" }],
+          expected: afterNameless,
+        },
+      ];
+
+      for (const scenario of scenarios) {
+        const turn = makeTurn(scenario.id, { outcome: "stopped", reply: "" });
+        await act(async () => {
+          useNoteTrails.setState({
+            byTurn: {
+              [scenario.id]: {
+                conversationId: CONV_ID,
+                mindId: MIND_ID,
+                state: "stopped",
+                doing: null,
+                steps: scenario.steps,
+                model: null,
+                startedAt: "2026-11-29T10:00:00.000Z",
+                endedAt: "2026-11-29T10:00:04.000Z",
+                fresh: false,
+                renewed: false,
+                documentsFound: 0,
+                mode: null,
+                askingSince: null,
+                waitedMs: 0,
+                changed: 0,
+              },
+            },
+          });
+        });
+        await renderTurns([turn]);
+        const notice = container.querySelector(
+          '[data-testid="note-column-interrupted"]',
+        )?.textContent;
+        expect(notice).toBe(scenario.expected);
+      }
+    },
+  );
+
+  // protects=a mixed run of a 2-part 11-Document Folder read, a single read, and a 40-Document batch sums to 52 unique Documents in the header, keeps Folder count on its row, keeps two same-prefix batches separate, and separates clippable names from non-shrinking counts (#3977); fails_when=header counts calls, Folder loses its count, distinct batches collapse, or long names clip the count
+  test.each(["en", "zh-CN"] as const)(
+    "renders mixed Folder+single+batch counts, distinct same-prefix batches, and clippable long names in %s",
+    async (language) => {
+      setLanguage(language);
+      const folderPart1: NoteStep = {
+        kind: "call",
+        tool: "read_passages",
+        summary: "Harbour · 6 Documents",
+        done: true,
+        documentIds: Array.from({ length: 6 }, (_, i) => `f-${i + 1}`),
+        readBatch: {
+          names: ["Harbour 01", "Harbour 02"],
+          total: 6,
+          folderId: "folder-harbour",
+          folder: "Harbour",
+        },
+      };
+      const folderPart2: NoteStep = {
+        kind: "call",
+        tool: "read_passages",
+        summary: "Harbour · 6 Documents",
+        done: true,
+        documentIds: Array.from({ length: 6 }, (_, i) => `f-${i + 6}`),
+        readBatch: {
+          names: ["Harbour 06", "Harbour 07"],
+          total: 6,
+          folderId: "folder-harbour",
+          folder: "Harbour",
+        },
+      };
+      const singleRead: NoteStep = {
+        kind: "call",
+        tool: "read_passages",
+        summary: "Appendix",
+        documentId: "doc-single",
+      };
+      const batch40: NoteStep = {
+        kind: "call",
+        tool: "read_passages",
+        summary: "Report 01, Report 02 and 38 more",
+        done: true,
+        documentIds: Array.from({ length: 40 }, (_, i) => `b-${i + 1}`),
+        readBatch: { names: ["Report 01", "Report 02"], total: 40 },
+      };
+
+      const turnMixed = makeTurn(`turn-mixed-${language}`, { outcome: "landed", reply: "Done." });
+      await act(async () => {
+        useNoteTrails.setState({
+          byTurn: {
+            [turnMixed.id]: {
+              conversationId: CONV_ID,
+              mindId: MIND_ID,
+              state: "landed",
+              doing: null,
+              steps: [folderPart1, folderPart2, singleRead, batch40],
+              model: null,
+              startedAt: "2026-11-29T10:00:00.000Z",
+              endedAt: "2026-11-29T10:00:07.000Z",
+              fresh: false,
+              renewed: false,
+              documentsFound: 52,
+              mode: null,
+              askingSince: null,
+              waitedMs: 0,
+              changed: 0,
+            },
+          },
+        });
+      });
+      await renderTurns([turnMixed]);
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="note-column-steps-toggle"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      expect(
+        container.querySelector('[data-testid="note-column-reads-toggle"] .note-column-step-label')
+          ?.textContent,
+      ).toBe(language === "en" ? "Read 52 Documents" : "读了 52 个文档");
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="note-column-reads-toggle"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      expect(
+        [...container.querySelectorAll('[data-testid="note-column-read-doc"]')].map(
+          (el) => el.textContent,
+        ),
+      ).toEqual(
+        language === "en"
+          ? ["Harbour · 11 Documents", "Appendix", "Report 01, Report 02 and 38 more"]
+          : ["Harbour · 11 个文档", "Appendix", "Report 01、Report 02 等 40 个文档"],
+      );
+
+      // Two distinct batches with the same first two names keep separate rows and count 6 Documents.
+      const samePrefixTurn = makeTurn(`turn-same-prefix-${language}`, {
+        outcome: "landed",
+        reply: "Done.",
+      });
+      await act(async () => {
+        useNoteTrails.setState({
+          byTurn: {
+            [samePrefixTurn.id]: {
+              conversationId: CONV_ID,
+              mindId: MIND_ID,
+              state: "landed",
+              doing: null,
+              steps: [
+                {
+                  kind: "call",
+                  tool: "read_passages",
+                  summary: "Meeting, Meeting and 1 more",
+                  done: true,
+                  documentIds: ["m1", "m2", "m3"],
+                  readBatch: { names: ["Meeting", "Meeting"], total: 3 },
+                },
+                {
+                  kind: "call",
+                  tool: "read_passages",
+                  summary: "Meeting, Meeting and 1 more",
+                  done: true,
+                  documentIds: ["m4", "m5", "m6"],
+                  readBatch: { names: ["Meeting", "Meeting"], total: 3 },
+                },
+              ],
+              model: null,
+              startedAt: "2026-11-29T10:00:00.000Z",
+              endedAt: "2026-11-29T10:00:04.000Z",
+              fresh: false,
+              renewed: false,
+              documentsFound: 6,
+              mode: null,
+              askingSince: null,
+              waitedMs: 0,
+              changed: 0,
+            },
+          },
+        });
+      });
+      await renderTurns([samePrefixTurn]);
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="note-column-steps-toggle"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      expect(
+        container.querySelector('[data-testid="note-column-reads-toggle"] .note-column-step-label')
+          ?.textContent,
+      ).toBe(language === "en" ? "Read 6 Documents" : "读了 6 个文档");
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="note-column-reads-toggle"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      expect(container.querySelectorAll('[data-testid="note-column-read-doc"]')).toHaveLength(2);
+
+      // Two 60-character names sit in .note-read-name spans while the trailing count sits in .note-read-fixed.
+      const longFirst = "Quarterly Harbour Traffic Operations Audit Summary Report 01";
+      const longSecond = "Quarterly Harbour Traffic Operations Audit Summary Report 02";
+      expect(longFirst.length).toBe(60);
+      expect(longSecond.length).toBe(60);
+      const longTurn = makeTurn(`turn-long-${language}`, { outcome: "landed", reply: "Done." });
+      await act(async () => {
+        useNoteTrails.setState({
+          byTurn: {
+            [longTurn.id]: {
+              conversationId: CONV_ID,
+              mindId: MIND_ID,
+              state: "landed",
+              doing: null,
+              steps: [
+                {
+                  kind: "call",
+                  tool: "read_passages",
+                  summary: `${longFirst}, ${longSecond} and 38 more`,
+                  done: true,
+                  documentIds: Array.from({ length: 40 }, (_, i) => `l-${i + 1}`),
+                  readBatch: { names: [longFirst, longSecond], total: 40 },
+                },
+              ],
+              model: null,
+              startedAt: "2026-11-29T10:00:00.000Z",
+              endedAt: "2026-11-29T10:00:05.000Z",
+              fresh: false,
+              renewed: false,
+              documentsFound: 40,
+              mode: null,
+              askingSince: null,
+              waitedMs: 0,
+              changed: 0,
+            },
+          },
+        });
+      });
+      await renderTurns([longTurn]);
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-testid="note-column-steps-toggle"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+      });
+      const clipped = [...container.querySelectorAll(".note-read-name")].map(
+        (el) => el.textContent,
+      );
+      const fixed = [...container.querySelectorAll(".note-read-fixed")]
+        .map((el) => el.textContent)
+        .join("");
+      expect(clipped).toEqual([longFirst, longSecond]);
+      expect(fixed).toContain(language === "en" ? "and 38 more" : "等 40 个文档");
+    },
+  );
 });

@@ -145,6 +145,7 @@ import {
   checkText,
   citedQuoteOf,
   everySentence,
+  hasCheckingMark,
   markedSentences,
   markSentence,
   marksASourceName,
@@ -248,10 +249,12 @@ export interface ChecksOptions
   language(): Language;
   /** What a check reads of the Library as it runs, as text that differs whenever that does. */
   libraryState(): string;
-  content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> &
+    Partial<Pick<MindContent, "cachedStateHolds">>;
   /** Note conversation replies checked through the same outside-agent checker (#3889). */
   replyTarget?: {
-    content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+    content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> &
+      Partial<Pick<MindContent, "cachedStateHolds">>;
     scopeMindId(turnId: string): string | null;
   };
   /** What contradiction watch needs besides (#112). */
@@ -2206,13 +2209,16 @@ export function createChecks(options: ChecksOptions) {
 
     /** Marks "stopped" the sentences a request that is no longer running left "checking", e.g. after a crash. */
     settleStale(mindId: string): void {
+      if (content.cachedStateHolds?.(mindId, "checking") === false) return;
       const live = new Set(
         [...running].filter(([, run]) => run.mindId === mindId).map(([id]) => id),
       );
       const stale = content.read(mindId, (blocks) =>
-        markedSentences(blocks).filter(
-          ({ check }) => check.state === "checking" && !live.has(check.request),
-        ),
+        hasCheckingMark(blocks)
+          ? markedSentences(blocks).filter(
+              ({ check }) => check.state === "checking" && !live.has(check.request),
+            )
+          : [],
       );
       if (stale.length === 0) return;
       const ids = stale.map(({ check }) => check.id);

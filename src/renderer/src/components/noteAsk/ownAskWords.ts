@@ -12,6 +12,7 @@ import type {
   NoteSuggested,
 } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
+import { noteReadText } from "../../../../shared/noteRead";
 import { isCjk } from "../../../../shared/text";
 import type { useT } from "../../i18n";
 import { visible } from "../../visibleText";
@@ -69,6 +70,7 @@ export const AGENT_STARTED: Partial<Record<AgentToolName, MessageKey>> = {
   propose_changes: "noteAsk.doing.propose_changes.any",
   create_mind: "noteAsk.doing.create_mind.any",
   save_as_word: "noteAsk.doing.save_as_word.any",
+  hand_over_file: "noteAsk.doing.hand_over_file.any",
 };
 
 /** What the conversation step list says of each IncarnaMind Tool once it is done. */
@@ -108,6 +110,7 @@ const AGENT_DID_ANY: Partial<Record<AgentToolName, MessageKey>> = {
   propose_changes: "noteAsk.did.propose_changes.any",
   create_mind: "noteAsk.did.create_mind.any",
   save_as_word: "noteAsk.did.save_as_word.any",
+  hand_over_file: "noteAsk.did.hand_over_file.any",
 };
 
 const AGENT_FAILED_NAMED: Partial<Record<AgentToolName, MessageKey>> = {
@@ -117,6 +120,7 @@ const AGENT_FAILED_NAMED: Partial<Record<AgentToolName, MessageKey>> = {
   propose_changes: "noteColumn.failed.propose_changes",
   create_mind: "noteColumn.failed.create_mind",
   save_as_word: "noteColumn.failed.save_as_word",
+  hand_over_file: "noteColumn.failed.hand_over_file",
 };
 
 const AGENT_FAILED_ANY: Partial<Record<AgentToolName, MessageKey>> = {
@@ -126,6 +130,7 @@ const AGENT_FAILED_ANY: Partial<Record<AgentToolName, MessageKey>> = {
   propose_changes: "noteColumn.failed.propose_changes.any",
   create_mind: "noteColumn.failed.create_mind.any",
   save_as_word: "noteColumn.failed.save_as_word.any",
+  hand_over_file: "noteColumn.failed.hand_over_file.any",
   calculate: "noteColumn.failed.run_analysis",
   run_analysis: "noteColumn.failed.run_analysis",
   publish_canvas: "noteColumn.failed.publish_canvas",
@@ -135,7 +140,6 @@ const AGENT_FAILED_ANY: Partial<Record<AgentToolName, MessageKey>> = {
   propose_deck_changes: "noteColumn.failed.propose_deck_changes",
 };
 
-/** Plain localized wording when an IncarnaMind Tool call failed or could not read a Document. */
 /** What the step list says of a done call: what it named, or plain words when the name is empty. */
 export function doneCallText(tool: AgentToolName, summary: string, t: Translate): string {
   const unnamed = summary.trim() === "" ? AGENT_DID_ANY[tool] : undefined;
@@ -213,8 +217,16 @@ export function doingOf(
   if (doing.kind === "said") return t("noteAsk.doing.reply");
   const key = AGENT_DOING[doing.tool];
   const started = AGENT_STARTED[doing.tool];
-  if (doing.tool === "read_passages" && doing.count > 1) {
-    return t("noteColumn.readingDocs", { count: doing.count });
+  if (doing.tool === "read_passages") {
+    if (doing.readBatch && doing.count <= doing.readBatch.total) {
+      return noteReadText(doing.readBatch, "doing", t);
+    }
+    if (doing.count > 1) {
+      return t("noteColumn.readingDocs", { count: doing.count });
+    }
+    if (doing.readBatch) {
+      return noteReadText(doing.readBatch, "doing", t);
+    }
   }
   if (doing.summary === "" && started) return t(started);
   return t(key, { summary: doing.summary, agent: ask.agent });
