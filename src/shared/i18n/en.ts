@@ -9223,6 +9223,14 @@ export const en = {
     "Below is the next of this check’s {total} sentences, numbered {numbers} under its own task {task}.",
   "agents.check.nextOfCheck.other":
     "Below are the next {count} of this check’s {total} sentences, numbered {numbers} under their own task {task}.",
+  "agents.check.nextOfCheck.more.one":
+    "Below is the next of this check’s {total} sentences, numbered {numbers} under its own task {task} ({left} left after it): judge it and report it with report_check using this task.",
+  "agents.check.nextOfCheck.more.other":
+    "Below are the next {count} of this check’s {total} sentences, numbered {numbers} under their own task {task} ({left} left after them): judge them and report them with report_check using this task.",
+  "agents.check.nextOfCheck.last.one":
+    "Below is the last of this check’s {total} sentences, numbered {numbers} under its own task {task}: judge it and report it with report_check using this task before replying, and nothing is left after it.",
+  "agents.check.nextOfCheck.last.other":
+    "Below are the last {count} of this check’s {total} sentences, numbered {numbers} under their own task {task}: judge them and report them with report_check using this task before replying, and nothing is left after them.",
   "agents.check.againOver.one":
     "The check of this note in progress gave out 1 sentence under task {task} and holds its result, which stands. again: true, as in this call, judges every sentence again: it is for when the User asks for the note to be checked again. To carry on with the check in progress instead, call check_mind_yourself without again.",
   "agents.check.againOver.other":
