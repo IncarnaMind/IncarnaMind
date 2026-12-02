@@ -139,7 +139,7 @@ import type { NoteTranscript } from "../meetings/oneItem";
 import { isKnownKind } from "../mindAccess";
 import type { Footnote } from "../mindText";
 import { insertBlocks } from "../noteAdding";
-import type { CheckReportUsage, OutsideCallInfo } from "../ownAiUsage";
+import type { CheckReportUsage, CheckVerdictEntry, OutsideCallInfo } from "../ownAiUsage";
 import { callMarkupIn } from "../tools/callMarkup";
 import type { AiRequestPlace } from "../usageEvents";
 import { type Looking, lookingParts } from "./ask";
@@ -1016,6 +1016,7 @@ interface DrawnTask {
   facts?: string;
   redoLead?: string;
   tooLongCount?: number;
+  tooLongVerdicts?: readonly CheckVerdictEntry[];
   /** None of them fits beside the rules or a report, though each fits a page of its own (#3948). */
   waits?: boolean;
   sheets?: string[];
@@ -6132,6 +6133,7 @@ export function createAgentAccess(
       const { scopeMindId, runKey, handed, afterAlone, redo } = conversation;
       const prioritize = redo && redo.why.size > 0 ? new Set(redo.why.keys()) : undefined;
       let tooLongTotal = 0;
+      const tooLongVerdicts: CheckVerdictEntry[] = [];
       for (;;) {
         const peeked = deps.checkTask(
           mindId,
@@ -6143,6 +6145,7 @@ export function createAgentAccess(
             most: Number.MAX_SAFE_INTEGER,
             ...(prioritize && { prioritize }),
             ...(party !== undefined && { party }),
+            keepNumber: true,
           },
           true,
         );
@@ -6154,6 +6157,7 @@ export function createAgentAccess(
                   task: peeked.value.task,
                   sentences: [],
                   ...(tooLongTotal > 0 && { tooLongCount: tooLongTotal }),
+                  ...(tooLongVerdicts.length > 0 && { tooLongVerdicts }),
                   ...(peeked.value.sheets && { sheets: peeked.value.sheets }),
                   ...(peeked.value.framingSheets && {
                     framingSheets: peeked.value.framingSheets,
@@ -6236,6 +6240,7 @@ export function createAgentAccess(
               most: longIds.size,
               onlyIds: longIds,
               ...(party !== undefined && { party }),
+              keepNumber: true,
             },
           );
           if (!claimedLong.ok) return claimedLong;
@@ -6254,6 +6259,9 @@ export function createAgentAccess(
               return markedLong;
             }
             tooLongTotal += markedLong.value;
+            for (const each of claimedLong.value.sentences.slice(0, markedLong.value)) {
+              tooLongVerdicts.push({ id: sentenceIdOf(each), verdict: "not_checked" });
+            }
           }
           continue;
         }
@@ -6325,6 +6333,7 @@ export function createAgentAccess(
               how,
               ...(emptyFacts !== undefined && { facts: emptyFacts }),
               ...(tooLongTotal > 0 && { tooLongCount: tooLongTotal }),
+              ...(tooLongVerdicts.length > 0 && { tooLongVerdicts }),
               waits: true,
             },
           };
@@ -6342,6 +6351,7 @@ export function createAgentAccess(
             ...(prioritize && { prioritize }),
             onlyIds: keptSet,
             ...(party !== undefined && { party }),
+            keepNumber: true,
           },
         );
         if (!claimed.ok) return claimed;
@@ -6393,6 +6403,7 @@ export function createAgentAccess(
             ...(finalFacts !== undefined && { facts: finalFacts }),
             ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
             ...(tooLongTotal > 0 && { tooLongCount: tooLongTotal }),
+            ...(tooLongVerdicts.length > 0 && { tooLongVerdicts }),
             ...(sentSheets && { sheets: sentSheets }),
             ...(sentFramingSheets && { framingSheets: sentFramingSheets }),
             ...(sentSheetFraming && { sheetFraming: sentSheetFraming }),
@@ -6408,6 +6419,7 @@ export function createAgentAccess(
         most: count,
         ...(party !== undefined && { party }),
       });
+    const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
       const drawn = take(draws === 0 ? FIRST_DRAW : NEXT_DRAW);
       if (!drawn.ok || drawn.value.sentences.length === 0) {
@@ -6418,6 +6430,9 @@ export function createAgentAccess(
                 task: drawn.value.task,
                 sentences: [],
                 passages: [],
+                ...(buttonTooLongVerdicts.length > 0 && {
+                  tooLongVerdicts: buttonTooLongVerdicts,
+                }),
                 ...(drawn.value.sheets && { sheets: drawn.value.sheets }),
                 ...(drawn.value.framingSheets && { framingSheets: drawn.value.framingSheets }),
                 ...(drawn.value.sheetFraming && { sheetFraming: drawn.value.sheetFraming }),
@@ -6532,6 +6547,15 @@ export function createAgentAccess(
           if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
           return markedLong;
         }
+        if (markedLong.value > 0) {
+          const longNumbers = new Set(fit.tooLong);
+          const markedLongSentences = drawn.value.sentences
+            .filter((each) => longNumbers.has(each.n))
+            .slice(0, markedLong.value);
+          for (const each of markedLongSentences) {
+            buttonTooLongVerdicts.push({ id: sentenceIdOf(each), verdict: "not_checked" });
+          }
+        }
       }
       if (fit.sentences.length > 0) {
         const inherited =
@@ -6557,6 +6581,9 @@ export function createAgentAccess(
             sentences: fit.sentences,
             passages: fit.passages,
             how,
+            ...(buttonTooLongVerdicts.length > 0 && {
+              tooLongVerdicts: buttonTooLongVerdicts,
+            }),
             ...(sentSheets && { sheets: sentSheets }),
             ...(sentFramingSheets && { framingSheets: sentFramingSheets }),
             ...(sentSheetFraming && { sheetFraming: sentSheetFraming }),
@@ -6569,7 +6596,19 @@ export function createAgentAccess(
         if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
         // A draw that gave none isn't counted, so a run's first draw stays small.
         draws -= 1;
-        return { ok: true, value: { task, sentences: [], passages: [], how, waits: true } };
+        return {
+          ok: true,
+          value: {
+            task,
+            sentences: [],
+            passages: [],
+            how,
+            ...(buttonTooLongVerdicts.length > 0 && {
+              tooLongVerdicts: buttonTooLongVerdicts,
+            }),
+            waits: true,
+          },
+        };
       }
       if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
     }
@@ -12527,6 +12566,7 @@ export function createAgentAccess(
             const othersHold = [...share.held.keys()].some(
               (line) => !share.landed.has(line) && !share.refused.has(line),
             );
+            const tooLongVerdicts = drawn.value.tooLongVerdicts;
             // A Note with nothing to check is answered from its marks, below, as by the link.
             if (
               sentences.length > 0 ||
@@ -12542,6 +12582,15 @@ export function createAgentAccess(
                 documentIds: [...new Set((passages ?? []).map((each) => each.documentId))],
                 effects: isConversation ? effects : [...effects, READ_DOCUMENTS],
                 rules: { mindId: mind.id, sent },
+                ...(tooLongVerdicts &&
+                  tooLongVerdicts.length > 0 && {
+                    checkReport: {
+                      mindId: mind.id,
+                      verdicts: tooLongVerdicts,
+                      finished: false,
+                      unkept: 0,
+                    },
+                  }),
               };
             }
             const longCount = drawn.value.tooLongCount ?? 0;
@@ -12556,7 +12605,7 @@ export function createAgentAccess(
                 : undefined;
             // Nothing is left to check and no run holds any sentence: never fall through to a
             // direct task while this turn holds a share (#4057).
-            return nothingLeftOf(
+            const nothingLeft = await nothingLeftOf(
               task,
               clipLabel(title),
               sheets,
@@ -12585,6 +12634,18 @@ export function createAgentAccess(
                 return build(packed.sheets, packed.sheetsNext, sheetNotes);
               },
             );
+            if (tooLongVerdicts && tooLongVerdicts.length > 0) {
+              return {
+                ...nothingLeft,
+                checkReport: {
+                  mindId: mind.id,
+                  verdicts: tooLongVerdicts,
+                  finished: grant?.kind !== "check",
+                  unkept: 0,
+                },
+              };
+            }
+            return nothingLeft;
           }
           // A check of every sentence again that is going on goes on for any call of this AI, so a
           // plain call from another chat gets what is left of it instead of dropping it, unless it
@@ -13615,7 +13676,10 @@ export function createAgentAccess(
             ],
             checkReport: {
               mindId: mind.id,
-              verdicts: landed.value.verdicts ?? [],
+              verdicts: [
+                ...(landed.value.verdicts ?? []),
+                ...(more?.ok ? (more.value.tooLongVerdicts ?? []) : []),
+              ],
               finished: grant?.kind !== "check" && checkEnds,
               unkept: finalizedUnkept,
             },

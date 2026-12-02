@@ -364,6 +364,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     // Only the check's own calls count for it: the agent's other connections, the User's own
     // session among them, may check the same Note meanwhile (#3955).
     const called = (call: RunCall) => {
+      if (call.tool === "check_mind_yourself" && call.outcome === "done" && call.checkReport) {
+        verdicts.record(call.checkReport.verdicts);
+      }
       if (
         call.tool === "report_check" &&
         call.outcome === "done" &&

@@ -2364,18 +2364,41 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (
         call.outcome === "done" &&
         call.tool === "check_mind_yourself" &&
-        (call.count ?? 0) > 0 &&
+        ((call.count ?? 0) > 0 || (call.checkReport?.verdicts.length ?? 0) > 0) &&
         of.usageTracked &&
         (options.usageEnabled?.() ?? true)
       ) {
         const target = call.effects.find(({ scope }) => scope.kind === "mind")?.scope;
-        const checkedId = target?.kind === "mind" && target.mindId !== "" ? target.mindId : null;
-        if (checkedId !== null && !of.checks.has(checkedId)) {
-          of.checks.set(checkedId, {
-            startedAt: Date.parse(options.now()),
-            verdicts: createCheckVerdictTracker(),
-            hadReport: false,
-          });
+        const checkedId =
+          call.checkReport?.mindId ??
+          (target?.kind === "mind" && target.mindId !== "" ? target.mindId : null);
+        if (checkedId !== null) {
+          let entry = of.checks.get(checkedId);
+          if (!entry) {
+            entry = {
+              startedAt: Date.parse(options.now()),
+              verdicts: createCheckVerdictTracker(),
+              hadReport: false,
+            };
+            of.checks.set(checkedId, entry);
+          }
+          if (call.checkReport) {
+            entry.verdicts.record(call.checkReport.verdicts);
+            if (call.checkReport.finished) {
+              of.checks.delete(checkedId);
+              if (!options.lifetime.aborted) {
+                options.onCheckRun?.(
+                  checkRunFields({
+                    startedBy: "conversation",
+                    program: aiProgramOf(pairing.client),
+                    outcome: "done",
+                    durationMs: Date.parse(options.now()) - entry.startedAt,
+                    verdicts: entry.verdicts.summary(),
+                  }),
+                );
+              }
+            }
+          }
         }
       }
       if (

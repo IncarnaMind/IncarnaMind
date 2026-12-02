@@ -206,6 +206,8 @@ export interface CheckDraw {
   onlyIds?: ReadonlySet<string>;
   /** Identifies the caller's check party so `again: true` stays scoped to that party (#4057). */
   party?: string;
+  /** Re-hand a sentence under its earlier number in this share (conversation checks, #4057). */
+  keepNumber?: boolean;
 }
 
 export interface CheckShare {
@@ -1372,11 +1374,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         }
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
-          const { share } = draw;
+          const { share, keepNumber } = draw;
           if (peek) {
             let nextNumber = share.next;
             numbers = sentences.map((each) => {
-              const existing = share.numberOf.get(lineId(each));
+              const existing = keepNumber ? share.numberOf.get(lineId(each)) : undefined;
               if (existing !== undefined) return existing;
               const assigned = nextNumber;
               nextNumber += 1;
@@ -1387,11 +1389,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             for (const each of open) share.all.add(lineId(each));
             numbers = sentences.map((each) => {
               const id = lineId(each);
-              const existing = share.numberOf.get(id);
+              const existing = keepNumber ? share.numberOf.get(id) : undefined;
               if (existing !== undefined) return existing;
               const assigned = share.next;
               share.next += 1;
-              share.numberOf.set(id, assigned);
+              if (!share.numberOf.has(id)) share.numberOf.set(id, assigned);
               return assigned;
             });
             if (sentences.length > 0) {
