@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task1>",
-      "how": "#890ec531204b63e7 (16693)",
+      "how": "#e1b6c9302f9db755 (16827)",
       "frames": [
         {
           "id": 1,
@@ -78,7 +78,26 @@
         4
       ],
       "unreported": [],
-      "next": "Some sentences still have no result. Call check_mind_yourself again for those left. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file."
+      "next": "#4552716e14665b68 (578)",
+      "task": "<task2>",
+      "how": "#6d5fa327b777d9d9 (17246)",
+      "frames": [
+        {
+          "id": 1,
+          "table": "Spring tides happen twice a month.",
+          "headers": "| Tide | Times a month | Rise (m) |",
+          "rowLine": "| Spring | 2 | 3 |"
+        }
+      ],
+      "sentences": [
+        {
+          "n": 1,
+          "text": "3",
+          "frame": 1,
+          "row": "Spring",
+          "column": "Rise (m)"
+        }
+      ]
     }
   },
   {
@@ -495,7 +514,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task2>",
-      "how": "#890ec531204b63e7 (16693)",
+      "how": "#51a582ea9d11646b (17406)",
       "frames": [
         {
           "id": 1,
@@ -524,7 +543,15 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.\nEvery result of this check stands, its earlier pages’ as much as its last: each was judged on sentences IncarnaMind gave, though they may no longer be in your context. Answer for the whole note.",
+      "counts": {
+        "supported": 0,
+        "needLook": 0,
+        "notChecked": 0,
+        "canBeCited": 5,
+        "ownViews": 0
+      },
+      "toLook": []
     }
   },
   {

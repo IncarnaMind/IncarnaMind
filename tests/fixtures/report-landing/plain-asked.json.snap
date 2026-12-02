@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task1>",
-      "how": "#46f0b659d5e4eb9a (16400)",
+      "how": "#a930f90b086e37a7 (16534)",
       "sentences": [
         {
           "n": 1,
@@ -48,7 +48,19 @@
         5,
         6
       ],
-      "next": "Sentence 99 is not in this check.\nSome sentences still have no result. Call check_mind_yourself again for those left. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file."
+      "next": "#d5b83024480f874f (617)",
+      "task": "<task2>",
+      "how": "#94ffee10aa80a8b6 (16673)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Penguins nest on the cliffs above the harbour."
+        },
+        {
+          "n": 2,
+          "text": "The harbour wall is 12 metres high."
+        }
+      ]
     }
   },
   {
@@ -496,8 +508,8 @@
     "given": {
       "mindId": "<id1>",
       "title": "Coast notes",
-      "task": "<task2>",
-      "how": "#46f0b659d5e4eb9a (16400)",
+      "task": "<task3>",
+      "how": "#cd4e64fc0e6dae48 (17118)",
       "sentences": [
         {
           "n": 1,
@@ -521,7 +533,15 @@
         2
       ],
       "unreported": [],
-      "next": "#92733946638a7e69 (476)"
+      "next": "#3ee901c35f2d1521 (708)",
+      "task": "<task4>",
+      "how": "#b2f8b64418e14952 (16953)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "The harbour wall is 12 metres high."
+        }
+      ]
     }
   },
   {
@@ -853,8 +873,8 @@
     "given": {
       "mindId": "<id1>",
       "title": "Coast notes",
-      "task": "<task3>",
-      "how": "#46f0b659d5e4eb9a (16400)",
+      "task": "<task4>",
+      "how": "#6888d376ef0e9ac8 (17111)",
       "sentences": [
         {
           "n": 1,
@@ -872,7 +892,26 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.\nEvery result of this check stands, its earlier pages’ as much as its last: each was judged on sentences IncarnaMind gave, though they may no longer be in your context. Answer for the whole note.",
+      "counts": {
+        "supported": 0,
+        "needLook": 2,
+        "notChecked": 1,
+        "canBeCited": 1,
+        "ownViews": 0
+      },
+      "toLook": [
+        {
+          "n": 2,
+          "words": "Neap tides have the largest range of…",
+          "result": "contradicted"
+        },
+        {
+          "n": 4,
+          "words": "The harbour wall is 12 metres high.",
+          "result": "not-found"
+        }
+      ]
     }
   },
   {
@@ -1220,8 +1259,8 @@
     "given": {
       "mindId": "<id1>",
       "title": "Coast notes",
-      "task": "<task4>",
-      "how": "#46f0b659d5e4eb9a (16400)",
+      "task": "<task5>",
+      "how": "#a930f90b086e37a7 (16534)",
       "sentences": [
         {
           "n": 1,

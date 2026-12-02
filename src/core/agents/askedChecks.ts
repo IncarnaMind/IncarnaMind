@@ -71,6 +71,12 @@ export interface CheckRun {
    * adds no activity line (#3885, #3889).
    */
   stopped?: () => boolean;
+  /**
+   * Why it stopped when the User didn't stop it: its Note, or a Document its check needs, isn't
+   * shared with this AI, or the check reached its time limit; null for the User's Stop, Local mode
+   * or a take-back.
+   */
+  stoppedFor?: () => "unshared" | "time-limit" | null;
   /** The Note's sentences this run draws from, with the runs beside it (#3946). */
   share?: CheckShare;
   /**

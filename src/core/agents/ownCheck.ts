@@ -73,20 +73,46 @@ const givenFirst = (folderId: string | null) =>
 // its report from this sentence alone left `rows` out though the line above `sheets` asked (#3986).
 const ROWS_ASKED =
   ', `rows` (for each row the line above `sheets` lists, "all" or the figures it applies to)';
-const reportOnce = (rows: boolean) =>
-  `Then call \`report_check\` once, with the task given here${rows ? ROWS_ASKED : ""} and a result for every sentence: `;
 const reportEach = (rows: boolean) =>
   `Then call \`report_check\` with the task given here${rows ? ROWS_ASKED : ""} and a result for every one of its sentences: `;
-const NEXT_SENTENCES =
-  " Its result gives the note's next sentences, with their own task and Passages, while any are left: judge them the same way and report them with their task, until it gives none.";
+const nextSentences = (given: boolean) =>
+  ` Its result gives the note's next sentences, with their own task${given ? " and Passages" : ""}, while any are left: judge them the same way and report them with their task, until it gives none.`;
+
+/**
+ * What the page of a sentence too long to come beside the rules carries in place of them, just
+ * after they came alone (#3948), so that a model without them knows it and asks for them again; in
+ * a check of every sentence again, that call says so, or it would start a check of the rest.
+ */
+export const rulesGivenLine = (again = false): string =>
+  `Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call \`check_mind_yourself\` with this \`task\`${again ? " and `again: true`" : ""}: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them, or starts the check over if IncarnaMind no longer holds it.`;
+
+export const RULES_GIVEN = rulesGivenLine();
+
+/** What a check's rules are written for, so a page can tell whether the rules given cover it. */
+export interface JudgingRules {
+  /** A check IncarnaMind started, whose sentences come with their Passages. */
+  given: boolean;
+  folderId: string | null;
+  framed: boolean;
+  sheets: boolean;
+  notRead: boolean;
+  /** The page's `sheets` list rows without figures, which a report says what they apply to. */
+  rows: boolean;
+}
+
+const SHEETS_LINE =
+  "When `sheets` are included, they hold the workbook's sheets (titles, unit lines, cover or notes sheets, section headings and notes) as context for the numbered items to judge: an item with `cell` is one cell of its sheet (with `row` and `column` when present; when a numeric cell carries `grouped`, that is the same figure with thousands commas — copy `change.replace` from `text`) — read its row and sheet in `sheets` to tell its units (applying a sheet's own unit line first, or a whole-workbook unit line on a cover or notes sheet when that sheet has none), whether the cell states a factual claim against the Documents or only labels its row or notes the file itself (`nothing to check`), whether its row sits in a Sources or assumptions section, and whether a plain numeric cell displays an approximate Document outlook (never mark a plain numeric cell overstated solely for displaying \"about 5%\" as 5.0%); judge only the numbered items.";
+
+// A run's report can name sheets outside the run in any check, so that half is always given.
+const wholeLine = (notRead: boolean) =>
+  `When ${notRead ? "`notRead` is included or " : ""}a run's report names sheets outside the run, a sentence speaking for a whole (a count of parts, a total, a largest or smallest, or that none exists) is supported only by evidence covering that whole: work it out over every part the claim speaks of with \`run_analysis\`, and never mark it supported while parts it speaks of stay ${notRead ? "unread or " : ""}outside the run.`;
 
 // Measured with these words (#3342, #3363, #3393, #2525, #2578, #3506), sent as they are here.
 export const howToJudge = (
   folderId: string | null,
   given = false,
   framed = false,
-  rows = false,
-  sheets = rows,
+  holds: { sheets?: boolean; notRead?: boolean; rows?: boolean } = {},
 ): string =>
   [
     "Judge every sentence below by these rules, one sentence at a time, each on its own.",
@@ -94,12 +120,8 @@ export const howToJudge = (
     ownJudgingRules(),
     "- library unsettled: the sentence is about the User's Library or files as a collection — even without the word \"Library\" and even if a Passage touches one topic — nothing in the Library's lists or Passages contradicts it, and the lists (names, kinds, Folders, Tags and saved notes only) do not hold enough to settle the whole sentence (such as an unstored file property, what the files cover or are about, or a name with only a close or partial match).",
     "- nothing to check: the sentence says nothing about its subject for a Document to state. It is only about the note or file itself (a source or reference list line or table row that only names a source, its link or location, and what it was used for — any figure, benchmark or fact the row itself asserts is judged like any sentence — what the note covers or leaves out, how or for whom it was written, or a remark on the date the note is being written such as today's date), a greeting, a question, or a bare title. A sentence that states what currency, unit or scale the Documents use for their figures is a factual claim about the Documents, never nothing to check.",
-    ...(sheets
-      ? [
-          "When `sheets` are included, they hold the workbook's sheets (titles, unit lines, cover or notes sheets, section headings and notes) as context for the numbered items to judge: an item with `cell` is one cell of its sheet (with `row` and `column` when present; when a numeric cell carries `grouped`, that is the same figure with thousands commas — copy `change.replace` from `text`) — read its row and sheet in `sheets` to tell its units (applying a sheet's own unit line first, or a whole-workbook unit line on a cover or notes sheet when that sheet has none), whether the cell states a factual claim against the Documents or only labels its row or notes the file itself (`nothing to check`), whether its row sits in a Sources or assumptions section, and whether a plain numeric cell displays an approximate Document outlook (never mark a plain numeric cell overstated solely for displaying \"about 5%\" as 5.0%); judge only the numbered items.",
-        ]
-      : []),
-    "When `notRead` is included or a run's report names sheets outside the run, a sentence speaking for a whole (a count of parts, a total, a largest or smallest, or that none exists) is supported only by evidence covering that whole: work it out over every part the claim speaks of with `run_analysis`, and never mark it supported while parts it speaks of stay unread or outside the run.",
+    ...(holds.sheets ? [SHEETS_LINE] : []),
+    wholeLine(holds.notRead === true),
     ...(framed
       ? [
           "When `frames` is included, an item's `frame` points to its entry in `frames` (the Note's enclosing headings, opening or lead-in lines, table caption, header row, or full row; table cells may also carry `row` and `column` — context from the Note, never a source): judge `text` in that context.",
@@ -109,7 +131,14 @@ export const howToJudge = (
     given ? givenFirst(folderId) : searchFirst(folderId),
     "A figure no Passage states rests on how it was worked out, not on a quote that doesn't state it. A total or a count over a sheet's rows, or a count of the Documents, Folders or Notes you may read, is worked out with `run_analysis`: give its id as `run`. For a sentence about the User's Library or files as a collection, count the lists with `run_analysis` before searching; never judge what the files cover from words in their names, Folders or Tags (a low or zero word count in labels leaves what they cover unsettled, unless an exact stored fact such as a count, kind, Folder or Tag contradicts the sentence), and when checking a name, count both exact matches and close or partial matches as numbers without printing names (zero exact with a close match is `library unsettled`). One worked out from numbers Passages give (a sum, a difference, a share, a product) you work out yourself and give as `working`: each input's number as a plain value with the [cite:…] whose quote holds it, the expression over their names, and the figure it gives, with its unit: for a sentence it contradicts, that right figure, not the sentence's. IncarnaMind confirms each number in its quote and that the expression gives the figure: a number the expression writes itself, other than 0, 1, 2 or 100, is in no quote, so give it as an input with its Citation, and a scale or a unit in the input's own value (the quote's digits moved by a power of ten).",
     "A sentence you wrote from a file IncarnaMind doesn't hold, citing it by its path, is judged against that file as it is now: read it again, and `cite` the quote that decides it with the file's `path`.",
-    (given ? reportEach(rows) : reportOnce(rows)) +
+    reportEach(holds.rows === true) +
       "`n`, `verdict`, `cites` (its [cite:…] Citations), the `run` or `working` it rests on, `explanation` (one plain sentence in the note's language), and, for a sentence that needs a look, `otherwise` (each of its Citations whose quote says otherwise, a contradicting one too) and `change` (the sentence's own words to `replace`, and the words to put `with` them, so it states what its quotes say of its own subject — always give `change` when contradicted and the quote states the right figure, date, name or party for that same subject, copying the full wording from the quote however long; give none where the quotes are about another period, item or subject, or do not state it)." +
-      (given ? NEXT_SENTENCES : ""),
+      nextSentences(given),
   ].join("\n");
+
+export const rulesText = (rules: JudgingRules): string =>
+  howToJudge(rules.folderId, rules.given, rules.framed, {
+    sheets: rules.sheets,
+    notRead: rules.notRead,
+    rows: rules.rows,
+  });

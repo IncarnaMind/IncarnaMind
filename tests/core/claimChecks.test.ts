@@ -2650,19 +2650,19 @@ describe("Library field in check prompts and replies (#2525)", () => {
 
   test("shares the figure-comparison principle across every check path (#4038)", () => {
     const plainHowVariants = [
-      howToJudge(null, false, false, false),
-      howToJudge("folder-1", false, false, false),
-      howToJudge(null, true, false, false),
-      howToJudge("folder-1", true, false, false),
-      howToJudge(null, false, true, false),
-      howToJudge(null, true, true, false),
+      howToJudge(null, false, false),
+      howToJudge("folder-1", false, false),
+      howToJudge(null, true, false),
+      howToJudge("folder-1", true, false),
+      howToJudge(null, false, true),
+      howToJudge(null, true, true),
     ];
     const sheetHowVariants = [
-      howToJudge(null, false, false, false, true),
-      howToJudge(null, true, false, false, true),
-      howToJudge(null, false, false, true),
-      howToJudge(null, true, false, true),
-      howToJudge("folder-1", true, true, true),
+      howToJudge(null, false, false, { sheets: true }),
+      howToJudge(null, true, false, { sheets: true }),
+      howToJudge(null, false, false, { sheets: true, rows: true }),
+      howToJudge(null, true, false, { sheets: true, rows: true }),
+      howToJudge("folder-1", true, true, { sheets: true, rows: true }),
     ];
     const shared = [
       checkInstructions("tools", "en"),

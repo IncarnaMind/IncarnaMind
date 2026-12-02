@@ -168,30 +168,35 @@ const heldCall = z.object({
 const left = z.string().optional();
 
 /** A Note's results, counted as its page counts them. */
-const checkedNote = z.object({
-  models: z.array(z.string()),
+const checkCounts = z.object({
   supported: z.number(),
   needLook: z.number(),
   notChecked: z.number(),
   canBeCited: z.number(),
   ownViews: z.number(),
+});
+
+const claimResult = z.enum([
+  "supported",
+  "citation-not-found",
+  "unsupported",
+  "overstated",
+  "partly-supported",
+  "units-may-differ",
+  "contradicted",
+  "not-found",
+  "not-checked",
+  "needs-recheck",
+  "changed",
+]);
+
+const checkedNote = checkCounts.extend({
+  models: z.array(z.string()),
   claims: z.array(
     z.object({
       sentence: z.string(),
       group: z.enum(["needLook", "notChecked", "canBeCited"]).describe("The count it is in."),
-      result: z.enum([
-        "supported",
-        "citation-not-found",
-        "unsupported",
-        "overstated",
-        "partly-supported",
-        "units-may-differ",
-        "contradicted",
-        "not-found",
-        "not-checked",
-        "needs-recheck",
-        "changed",
-      ]),
+      result: claimResult,
       reason: z
         .string()
         .nullable()
@@ -437,6 +442,7 @@ export function createAgentServer(
             }),
           )
           .optional(),
+        alone: z.string().optional(),
         handles: z.string().optional(),
         gone: z.string().optional(),
         left: z.string().optional(),
@@ -461,7 +467,10 @@ export function createAgentServer(
       }),
     },
     (input) =>
-      input.folderId !== undefined || input.documentIds !== undefined || input.plan !== undefined
+      input.folderId !== undefined ||
+      input.documentIds !== undefined ||
+      input.plan !== undefined ||
+      (input.documentId !== undefined && input.part !== undefined)
         ? answer("read_passages", () => access.readParts(input), partBound)
         : answer("read_passages", () => access.readPassages(input)),
   );
@@ -622,8 +631,10 @@ export function createAgentServer(
             parts: z
               .number()
               .optional()
-              .describe("read_passages parts of its whole text: ask for all at once, with plan."),
+              .describe("read_passages parts of its whole text, with plan."),
+            tokens: z.number().optional(),
             plan: z.string().optional(),
+            noParts: z.string().optional(),
             unread,
             documentList: z.array(
               z.object({ id: z.string(), name: z.string(), kind: z.string(), notRead }),
@@ -651,6 +662,7 @@ export function createAgentServer(
               .optional(),
           }),
         ),
+        reading: z.string().optional(),
         notShared,
         examplesNote,
         left,
@@ -824,8 +836,18 @@ export function createAgentServer(
         "Check a Note list_minds marks yours, the Note this conversation is in, or one the User asked you to check, when they ask if it's right or ask for a check, or when writing it says to: returns its sentences with no result yet and how to judge them. Hand your results to report_check.",
       inputSchema: z.object({
         mindId: z.string(),
-        again: z.boolean().optional().describe("Every sentence, results or not, to judge again."),
-        sheetsFrom: z.number().int().min(0).optional().describe("Offset from sheetsNext."),
+        again: z
+          .boolean()
+          .optional()
+          .describe(
+            "Only when the User asks to check the Note again: every sentence, results or not, is judged again. To carry on a check, leave it out.",
+          ),
+        sheetsFrom: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Only for a workbook Note's sheet parts: the sheetsNext a result gave."),
         task: z.string().optional().describe("Task id."),
       }),
       outputSchema: z.object({
@@ -869,7 +891,7 @@ export function createAgentServer(
         "Hand back results for check_mind_yourself's sentences. IncarnaMind confirms each Citation or run and marks the Note; supported or contradicted with neither, or library unsettled, is marked Not checked. For sentences needing a look, the User sees quotes that say otherwise and any change you give.",
       inputSchema: z.object({
         mindId: z.string(),
-        task: z.string().describe("The task check_mind_yourself gave."),
+        task: z.string().describe("The task the sentences came with."),
         results: z.array(
           z.object({
             n: z.number().int(),
@@ -963,6 +985,7 @@ export function createAgentServer(
           .describe("The note's next sentences to judge."),
         passages: z.array(checkPassage).optional().describe(GIVEN_PASSAGES),
         left: z.number().optional().describe(LEFT_TO_GIVE),
+        how: z.string().optional(),
         sheets: z
           .array(z.string())
           .optional()
@@ -975,6 +998,18 @@ export function createAgentServer(
           .min(0)
           .optional()
           .describe("Pass as sheetsFrom to read remaining sheet parts."),
+        notRead,
+        more: z.string().optional(),
+        counts: checkCounts
+          .optional()
+          .describe("When this report ends the check, the Note's results as its page counts them."),
+        toLook: z
+          .array(z.object({ n: z.number(), words: z.string(), result: claimResult }))
+          .optional()
+          .describe(
+            "With counts, the sentences that need a look, in Note order: n is the place among its checked sentences, words their start.",
+          ),
+        toLookMore: z.number().optional().describe("How many more need a look than toLook lists."),
       }),
       // It marks the Note's sentences and changes none of its words; nothing goes to a model.
       annotations: {
