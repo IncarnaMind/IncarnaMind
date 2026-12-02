@@ -7,7 +7,7 @@
  * this device for as long as IncarnaMind runs.
  */
 
-import type { CheckShare } from "../answers/checks/judgedOutside";
+import type { CheckNumbering, CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
   type AgentActivity,
@@ -178,6 +178,8 @@ export interface CallHears {
    * up without creating on `report_check` / `sheetsFrom`.
    */
   checkShare?(mindId: string, create: boolean): CheckShare | undefined;
+  /** Conversation-scoped per-Note sentence numbering carried across turns (#4057). */
+  checkNumbering?(mindId: string): CheckNumbering | undefined;
   /** Records a task drawn on `mindId`'s share so only this turn's tasks are released on end (#4057). */
   onShareTask?(mindId: string, task: string): void;
   /** Called when a check in this turn hits a repeated whole-call refusal (#4057). */

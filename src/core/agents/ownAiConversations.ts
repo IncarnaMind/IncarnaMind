@@ -28,7 +28,11 @@ import type {
   OwnAiRunner,
   OwnAiStatus,
 } from "../adapters";
-import type { CheckShare } from "../answers/checks/judgedOutside";
+import {
+  type CheckNumbering,
+  type CheckShare,
+  newCheckNumbering,
+} from "../answers/checks/judgedOutside";
 import {
   addCitedUnit,
   addCitedVersion,
@@ -231,7 +235,7 @@ export interface OwnAiConversationsOptions {
   /** Whether Settings › AI checks what the AI writes as it lands. */
   checksWritten?(): boolean;
   /** Acquires the Note's active shared check so the Check control and conversations never overlap (#4057). */
-  acquireShare?(mindId: string): NoteCheckShareLease;
+  acquireShare?(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result (#4057). */
   checkProgress?(
     mindId: string,
@@ -627,6 +631,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const { db } = options;
   /** Active runs, keyed by conversationId: at most one run per conversation at a time. */
   const running = new Map<string, Running>();
+  /** Per-conversation, per-Note sentence numbering kept across turns for as long as the conversation lives (#4057). */
+  const checkNumberings = new Map<string, Map<string, CheckNumbering>>();
+  const checkNumberingFor = (conversationId: string, targetMindId: string): CheckNumbering => {
+    let byMind = checkNumberings.get(conversationId);
+    if (!byMind) {
+      byMind = new Map();
+      checkNumberings.set(conversationId, byMind);
+    }
+    let numbering = byMind.get(targetMindId);
+    if (!numbering) {
+      numbering = newCheckNumbering();
+      byMind.set(targetMindId, numbering);
+    }
+    return numbering;
+  };
   let checkRunSeq = 0;
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
@@ -1045,7 +1064,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
       if (deletedTurnIds.length > 0) options.stopReplyChecks?.(deletedTurnIds);
       for (const id of deletedIds) {
-        for (const kept of [chosenModes, ownModes, modeBefore, refusedModes, ranOn])
+        for (const kept of [
+          chosenModes,
+          ownModes,
+          modeBefore,
+          refusedModes,
+          ranOn,
+          checkNumberings,
+        ])
           kept.delete(id);
         held.delete(id);
         lastEnded.delete(id);
@@ -1519,6 +1545,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const newTurnChecks = () =>
       createTurnChecks({
         acquireShare: options.acquireShare,
+        numberingFor: (targetMindId) => checkNumberingFor(conversation.id, targetMindId),
         checkProgress: options.checkProgress,
         finalizeUnkept: options.finalizeUnkept,
         log: options.log,
@@ -2515,17 +2542,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         tellWorking();
       }
     };
-    let { session_id: sessionId } = conversation;
-    const renewId = () => {
-      sessionId = options.newId();
-      db.run("UPDATE own_ai_conversations SET session_id = ?, updated_at = ? WHERE id = ?", [
-        sessionId,
-        options.now(),
-        conversation.id,
-      ]);
-    };
-    if (unbegun) renewId();
-    const willResume = !unbegun && hasEarlierTurns(conversation.id, turnId);
     // Only this run's own calls and changes: another run of the connection, or the User's own
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
@@ -2544,6 +2560,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           unshared: () => lost === "access",
           applies: () => !windowless.has(of.turnId),
           checkShare: (targetMindId, create) => of.turnChecks.share(targetMindId, create),
+          checkNumbering: (targetMindId) => of.turnChecks.numbering(targetMindId),
           onShareTask: (targetMindId, task) => of.turnChecks.claim(targetMindId, task),
           onCheckRepeated: (targetMindId, detail) => of.turnChecks.repeated(targetMindId, detail),
           called: (call) => heardCall(of, call),
@@ -2641,17 +2658,26 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
 
     let end: OwnAiEnd;
+    let { session_id: sessionId } = conversation;
+    const renewId = () => {
+      sessionId = options.newId();
+      db.run("UPDATE own_ai_conversations SET session_id = ?, updated_at = ? WHERE id = ?", [
+        sessionId,
+        options.now(),
+        conversation.id,
+      ]);
+    };
+    if (unbegun) renewId();
     let listening: ReturnType<typeof setInterval> | undefined;
     try {
       listening = listen();
-      end = await runOnce(willResume, sessionId);
+      end = await runOnce(!unbegun && hasEarlierTurns(conversation.id, turnId), sessionId);
       if (end.kind === "finished" && !signal.aborted) begun();
       if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
         fresh = true;
         renewId();
         end = await runOnce(false, sessionId);
-        if (end.kind === "finished" && !signal.aborted) begun();
       }
     } finally {
       over = true;

@@ -78,6 +78,7 @@ import type { OutsideAnswer } from "../answers";
 import type {
   ChangeNotKept,
   CheckDraw,
+  CheckNumbering,
   CheckShare,
   CheckTask,
   Judged,
@@ -6082,6 +6083,7 @@ export function createAgentAccess(
       handed: boolean;
       afterAlone: boolean;
       redo?: Redo;
+      numbering?: CheckNumbering;
     },
   ): Promise<Judged<DrawnTask>> => {
     const buildRequiredForOf = (
@@ -6130,7 +6132,7 @@ export function createAgentAccess(
           : undefined;
 
     if (conversation) {
-      const { scopeMindId, runKey, handed, afterAlone, redo } = conversation;
+      const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
       const prioritize = redo && redo.why.size > 0 ? new Set(redo.why.keys()) : undefined;
       let tooLongTotal = 0;
       const tooLongVerdicts: CheckVerdictEntry[] = [];
@@ -6145,7 +6147,7 @@ export function createAgentAccess(
             most: Number.MAX_SAFE_INTEGER,
             ...(prioritize && { prioritize }),
             ...(party !== undefined && { party }),
-            keepNumber: true,
+            ...(numbering && { numbering }),
           },
           true,
         );
@@ -6240,7 +6242,7 @@ export function createAgentAccess(
               most: longIds.size,
               onlyIds: longIds,
               ...(party !== undefined && { party }),
-              keepNumber: true,
+              ...(numbering && { numbering }),
             },
           );
           if (!claimedLong.ok) return claimedLong;
@@ -6351,7 +6353,7 @@ export function createAgentAccess(
             ...(prioritize && { prioritize }),
             onlyIds: keptSet,
             ...(party !== undefined && { party }),
-            keepNumber: true,
+            ...(numbering && { numbering }),
           },
         );
         if (!claimed.ok) return claimed;
@@ -12535,6 +12537,7 @@ export function createAgentAccess(
                     runKey: checkRunKey,
                     handed: false,
                     afterAlone,
+                    numbering: hears?.checkNumbering?.(mind.id),
                   }
                 : undefined,
             );
@@ -13502,6 +13505,7 @@ export function createAgentAccess(
                       handed: true,
                       afterAlone: false,
                       redo: shareRedo,
+                      numbering: hears?.checkNumbering?.(mind.id),
                     }
                   : undefined,
               );

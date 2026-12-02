@@ -8113,7 +8113,7 @@ export function createCore(adapters: CoreAdapters): Core {
     liveMeeting: liveMeetingOf,
     language: () => LANGUAGE_NAMES[settings.get().language],
     checksWritten: () => settings.get().user.checkAssistantWrites,
-    acquireShare: (mindId) => noteCheckShares.acquire(mindId),
+    acquireShare: (mindId, numbering) => noteCheckShares.acquire(mindId, numbering),
     checkProgress: (mindId, share) => checks.progressOutside(mindId, share),
     finalizeUnkept: (mindId, share, runPrefix) =>
       checks.finalizeUnkeptOutside(mindId, share, runPrefix),

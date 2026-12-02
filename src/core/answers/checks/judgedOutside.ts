@@ -197,6 +197,18 @@ export interface CheckTask {
  * takes the next sentences in the Note's order that no task holds, numbered on from the last
  * draw's, so a number names one sentence in the whole check.
  */
+export interface CheckNumbering {
+  /** Number first handed to each sentence line in this conversation on this Note (#4057). */
+  readonly numberOf: Map<string, number>;
+  /** Next unused sentence number for this conversation on this Note. */
+  next: number;
+}
+
+export const newCheckNumbering = (): CheckNumbering => ({
+  numberOf: new Map(),
+  next: 1,
+});
+
 export interface CheckDraw {
   share: CheckShare;
   most: number;
@@ -206,8 +218,8 @@ export interface CheckDraw {
   onlyIds?: ReadonlySet<string>;
   /** Identifies the caller's check party so `again: true` stays scoped to that party (#4057). */
   party?: string;
-  /** Re-hand a sentence under its earlier number in this share (conversation checks, #4057). */
-  keepNumber?: boolean;
+  /** Conversation's per-Note numbering carried across turns and into this share (#4057). */
+  numbering?: CheckNumbering;
 }
 
 export interface CheckShare {
@@ -219,8 +231,6 @@ export interface CheckShare {
   readonly landed: Set<string>;
   /** The mark id of each standing result landed in this check (null for "nothing to check"), by its line (#4057). */
   readonly landedResults: Map<string, string | null>;
-  /** Whole-check number assigned to each sentence line so a re-handed sentence keeps its number (#4057). */
-  readonly numberOf: Map<string, number>;
   /** Each sentence whose evidence couldn't be kept in this check, by its line (#3961). */
   readonly unkept: Set<string>;
   /** Each sentence whose report hit a repeated whole-call refusal in this check, by its line (#3961). */
@@ -231,7 +241,7 @@ export interface CheckShare {
   readonly tasks: Map<string, { numbers: number[]; lines: string[]; givenBack: boolean }>;
   /** How many sentences no task holds, as the last draw counted them and give-backs since. */
   left: number;
-  /** The number the next never-handed sentence takes. */
+  /** The next fresh sentence number a draw hands out (including a Check button re-hand). */
   next: number;
   /** Parties in this check that asked for `again: true`, so follow-up draws reach past batch 1 without affecting another party (#3961, #4057). */
   readonly everyParties: Set<string>;
@@ -242,7 +252,6 @@ export const newCheckShare = (): CheckShare => ({
   held: new Map(),
   landed: new Set(),
   landedResults: new Map(),
-  numberOf: new Map(),
   unkept: new Set(),
   refused: new Set(),
   rechecked: new Set(),
@@ -1374,11 +1383,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         }
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
-          const { share, keepNumber } = draw;
+          const { share, numbering } = draw;
           if (peek) {
-            let nextNumber = share.next;
+            let nextNumber = numbering ? Math.max(share.next, numbering.next) : share.next;
             numbers = sentences.map((each) => {
-              const existing = keepNumber ? share.numberOf.get(lineId(each)) : undefined;
+              const existing = numbering?.numberOf.get(lineId(each));
               if (existing !== undefined) return existing;
               const assigned = nextNumber;
               nextNumber += 1;
@@ -1387,13 +1396,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             if (sentences.length > 0) task = `${task}.${share.tasks.size + 1}`;
           } else {
             for (const each of open) share.all.add(lineId(each));
+            if (numbering && share.next < numbering.next) share.next = numbering.next;
             numbers = sentences.map((each) => {
               const id = lineId(each);
-              const existing = keepNumber ? share.numberOf.get(id) : undefined;
+              const existing = numbering?.numberOf.get(id);
               if (existing !== undefined) return existing;
               const assigned = share.next;
               share.next += 1;
-              if (!share.numberOf.has(id)) share.numberOf.set(id, assigned);
+              if (numbering) {
+                numbering.numberOf.set(id, assigned);
+                if (numbering.next < share.next) numbering.next = share.next;
+              }
               return assigned;
             });
             if (sentences.length > 0) {

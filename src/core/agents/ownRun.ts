@@ -28,7 +28,12 @@ import {
   type RunCall,
   replyTargetId,
 } from "./askedChecks";
-import { type NoteCheckShareLease, standaloneNoteCheckShare } from "./noteCheckShares";
+import {
+  monotonicProgress,
+  type NoteCheckShareLease,
+  type ProgressFloor,
+  standaloneNoteCheckShare,
+} from "./noteCheckShares";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
 const INSTRUCTIONS = [
@@ -341,7 +346,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     });
     let runs = 0;
     let live = 0;
-    let maxDone = 0;
+    let progressFloor: ProgressFloor | undefined;
     let firstEnd: OwnAiEnd | null = null;
     let failed: OwnAiFailure | null = null;
     const rank = (reason: OwnAiFailure) => {
@@ -392,13 +397,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       ) {
         const now = progressOf();
         if (now) {
-          const done = Math.min(now.total, Math.max(maxDone, now.done));
-          maxDone = done;
+          progressFloor = monotonicProgress(progressFloor, now);
           options.progressed?.({
             mindId: target.scopeMindId,
             pairingId: pairing.id,
-            done,
-            total: now.total,
+            done: progressFloor.done,
+            total: progressFloor.total,
           });
           if (share.left > 0) runsFor(now.total);
         }
@@ -450,8 +454,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     async function finish(): Promise<void> {
       over = true;
       activeUsage.delete(dropUsage);
-      offReach();
       try {
+        offReach();
         await Promise.all([...runGrants].map(endGrant));
         runGrants.clear();
         running.delete(target.targetId);
@@ -551,6 +555,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           options.ended({ mindId: target.scopeMindId, pairingId: pairing.id, ...outcome });
         }
       } finally {
+        running.delete(target.targetId);
         shareLease?.end();
       }
     }
@@ -647,7 +652,6 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             runOne();
           } else if (live === 0) {
             finish().catch((error: unknown) => {
-              shareLease?.end();
               options.log.warn("agents.ownCheckFinishFailed", {
                 mindId: target.scopeMindId,
                 error: error instanceof Error ? error.name : "unknown",

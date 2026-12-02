@@ -249,6 +249,11 @@ export type AiRequestOutcome = (typeof AI_REQUEST_OUTCOMES)[number];
 export const CHECK_STARTED_BY = ["button", "conversation", "outside_agent"] as const;
 export type CheckStartedBy = (typeof CHECK_STARTED_BY)[number];
 
+/**
+ * How a `check_run` ended: `"stopped"` means the check ended with sentences still unchecked,
+ * whatever the reason (whether stopped by the User or because the AI checked only part of the Note
+ * for a targeted question); it is not a failure count (#4057).
+ */
 export const CHECK_OUTCOMES = ["done", "stopped", "failed"] as const;
 export type CheckOutcome = (typeof CHECK_OUTCOMES)[number];
 
@@ -424,6 +429,7 @@ export const USAGE_EVENTS = {
     started_by: oneOf(CHECK_STARTED_BY),
     program: oneOf(CHECK_PROGRAMS),
     sentences: oneOf(SENTENCE_BANDS),
+    /** `"stopped"` means the check ended with sentences left, whatever the reason; not a failure count. */
     outcome: oneOf(CHECK_OUTCOMES),
     duration: oneOf(DURATION_BANDS),
     supported: oneOf(SENTENCE_BANDS),

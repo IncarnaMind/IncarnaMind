@@ -6,6 +6,7 @@
 
 import type { Logger } from "../adapters";
 import {
+  type CheckNumbering,
   type CheckShare,
   markRefused,
   newCheckShare,
@@ -24,6 +25,27 @@ export const CHECKING_TOOLS: ReadonlySet<AgentToolName> = new Set([
   "run_analysis",
 ]);
 
+export interface ProgressFloor {
+  readonly total: number;
+  readonly done: number;
+}
+
+/**
+ * Keeps the progress line from counting down while the Note's sentence count is unchanged; when
+ * the sentence count changes (sentences added or deleted mid-check), shows the true counts and
+ * holds from there (#4057).
+ */
+export function monotonicProgress(
+  floor: ProgressFloor | undefined,
+  now: { done: number; total: number },
+): ProgressFloor {
+  const done =
+    floor && floor.total === now.total
+      ? Math.min(now.total, Math.max(floor.done, now.done))
+      : Math.min(now.total, now.done);
+  return { total: now.total, done };
+}
+
 export interface NoteCheckShareLease {
   readonly share: CheckShare;
   claim(task: string): void;
@@ -34,8 +56,9 @@ export interface NoteCheckShareLease {
   end(): void;
 }
 
-export function standaloneNoteCheckShare(): NoteCheckShareLease {
+export function standaloneNoteCheckShare(numbering?: CheckNumbering): NoteCheckShareLease {
   const share = newCheckShare();
+  if (numbering && share.next < numbering.next) share.next = numbering.next;
   const ownTasks = new Set<string>();
   let ended = false;
   return {
@@ -60,12 +83,13 @@ export function standaloneNoteCheckShare(): NoteCheckShareLease {
 export function createNoteCheckShares() {
   const active = new Map<string, { share: CheckShare; holders: Map<symbol, Set<string>> }>();
   return {
-    acquire(mindId: string): NoteCheckShareLease {
+    acquire(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease {
       let entry = active.get(mindId);
       if (!entry) {
         entry = { share: newCheckShare(), holders: new Map() };
         active.set(mindId, entry);
       }
+      if (numbering && entry.share.next < numbering.next) entry.share.next = numbering.next;
       const holder = Symbol();
       const ownTasks = new Set<string>();
       entry.holders.set(holder, ownTasks);
@@ -103,7 +127,8 @@ export function createNoteCheckShares() {
 }
 
 export interface TurnCheckTrackerOptions {
-  acquireShare?(mindId: string): NoteCheckShareLease;
+  acquireShare?(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease;
+  numberingFor?(mindId: string): CheckNumbering;
   checkProgress?(
     mindId: string,
     share: CheckShare,
@@ -119,7 +144,7 @@ export interface SettledTurnCheck {
 
 export function createTurnChecks(options: TurnCheckTrackerOptions) {
   const leases = new Map<string, NoteCheckShareLease>();
-  const maxDoneByMind = new Map<string, number>();
+  const floorByMind = new Map<string, ProgressFloor>();
   const settled = new Map<string, SettledTurnCheck>();
   let progress: { mindId: string; done: number; total: number } | null = null;
   let finished = false;
@@ -144,10 +169,14 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
     current(): { done: number; total: number } | null {
       return progress ? { done: progress.done, total: progress.total } : null;
     },
+    numbering(mindId: string): CheckNumbering | undefined {
+      return options.numberingFor?.(mindId);
+    },
     share(mindId: string, create: boolean): CheckShare | undefined {
       let lease = leases.get(mindId);
       if (!lease && create) {
-        lease = options.acquireShare?.(mindId) ?? standaloneNoteCheckShare();
+        const numbering = options.numberingFor?.(mindId);
+        lease = options.acquireShare?.(mindId, numbering) ?? standaloneNoteCheckShare(numbering);
         leases.set(mindId, lease);
       }
       return lease?.share;
@@ -165,10 +194,12 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       const now = readProgress(mindId, lease.share);
       const prev = progress;
       if (now && now.total > 0 && (now.done < now.total || (now.pending ?? lease.share.left) > 0)) {
-        const done = Math.min(now.total, Math.max(maxDoneByMind.get(mindId) ?? 0, now.done));
-        maxDoneByMind.set(mindId, done);
-        progress = { mindId, done, total: now.total };
-        return !prev || prev.mindId !== mindId || prev.done !== done || prev.total !== now.total;
+        const next = monotonicProgress(floorByMind.get(mindId), now);
+        floorByMind.set(mindId, next);
+        progress = { mindId, done: next.done, total: next.total };
+        return (
+          !prev || prev.mindId !== mindId || prev.done !== next.done || prev.total !== next.total
+        );
       }
       if (prev?.mindId === mindId) progress = null;
       return false;
@@ -180,31 +211,35 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
     finish(finalize: boolean, runPrefix: string): ReadonlyMap<string, SettledTurnCheck> {
       if (finished) return settled;
       finished = true;
-      for (const [mindId, lease] of leases) {
-        let unkept = 0;
-        let hasRemaining = false;
-        try {
-          if (finalize && options.finalizeUnkept) {
-            try {
-              unkept = options.finalizeUnkept(mindId, lease.share, runPrefix);
-            } catch (error) {
-              options.log.warn("agents.ownAiConversation.finalizeUnkeptFailed", {
-                mindId,
-                error: error instanceof Error ? error.name : "unknown",
-              });
+      try {
+        for (const [mindId, lease] of leases) {
+          let unkept = 0;
+          let hasRemaining = false;
+          try {
+            if (finalize && options.finalizeUnkept) {
+              try {
+                unkept = options.finalizeUnkept(mindId, lease.share, runPrefix);
+              } catch (error) {
+                options.log.warn("agents.ownAiConversation.finalizeUnkeptFailed", {
+                  mindId,
+                  error: error instanceof Error ? error.name : "unknown",
+                });
+              }
             }
+            const released = lease.releaseOwn();
+            const now = readProgress(mindId, lease.share);
+            hasRemaining = now ? now.done < now.total : released || lease.share.left > 0;
+          } finally {
+            lease.end();
           }
-          const released = lease.releaseOwn();
-          const now = readProgress(mindId, lease.share);
-          hasRemaining = now ? now.done < now.total : released || lease.share.left > 0;
-        } finally {
-          lease.end();
+          settled.set(mindId, { unkept, hasRemaining });
         }
-        settled.set(mindId, { unkept, hasRemaining });
+      } finally {
+        for (const lease of leases.values()) lease.end();
+        leases.clear();
+        floorByMind.clear();
+        progress = null;
       }
-      leases.clear();
-      maxDoneByMind.clear();
-      progress = null;
       return settled;
     },
   };
