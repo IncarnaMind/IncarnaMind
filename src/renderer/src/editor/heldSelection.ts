@@ -1,9 +1,14 @@
 import { type Editor, Extension } from "@tiptap/core";
-import { AllSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { AllSelection, type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { CITATION_NODE } from "../../../core/api";
 
 const KEY = new PluginKey<boolean>("heldSelection");
+
+/** Whether the editor is currently drawing a held selection while unfocused. */
+export function isSelectionHeld(state: EditorState): boolean {
+  return !state.selection.empty && KEY.getState(state) === true;
+}
 
 /**
  * Keeps the Mind's selection drawn while the focus is elsewhere (#565).

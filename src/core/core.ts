@@ -3842,7 +3842,7 @@ export function createCore(adapters: CoreAdapters): Core {
     figures: (mindId) => readFigureSchedule(mindId).rows,
     personId: () => settings.get().user.personId,
     keptInside: (mindId, documentId) =>
-      mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? documentId),
+      mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
   });
   const verificationOfNote = (mindId: string) =>
     content.read(mindId, (blocks) => (blocks.doc ? verificationOf(blocks.doc) : null));
@@ -7381,6 +7381,9 @@ export function createCore(adapters: CoreAdapters): Core {
       // search must answer in well under 100 ms.
       search: (query, documentIds, parameters, signal) =>
         documents.searchTool(query, { documentIds, parameters, signal }),
+      searchPage: (query, documentIds, options) =>
+        documents.searchPage(query, documentIds, options),
+      phraseDocuments: (phrases, documentIds) => documents.phraseDocuments(phrases, documentIds),
       passage: (passageId) => documents.passage(passageId),
       passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
       citationSource: (passageId) => documents.citationSource(passageId),
@@ -7982,7 +7985,7 @@ export function createCore(adapters: CoreAdapters): Core {
     releaseReplyRetention: (turnIds) => {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
-    documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
+    readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
     noteFolderParts: (pairingId, mindId) => agents.noteFolderParts(pairingId, mindId),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
@@ -8357,12 +8360,18 @@ export function createCore(adapters: CoreAdapters): Core {
       if (!isKnownKind(mind.kind)) {
         return { mind, access: "update-required", state: Y.encodeStateAsUpdate(new Y.Doc()) };
       }
-      const access = accessFor(mind.kind, content.contentVersion(mind.id));
-      if (access === "read-only") return { mind, access, state: content.storedState(mind.id) };
+      const prepared = content.prepareOpen(mind.id, (version) => accessFor(mind.kind, version));
+      if (prepared.access === "read-only") {
+        return {
+          mind,
+          access: prepared.access,
+          state: prepared.state ?? content.storedState(mind.id),
+        };
+      }
       await wordImports.convertParts(mind.id);
       rebuildFigureRetention(mind.id);
       settleUnfinished(mind.id);
-      return { mind, access, state: content.state(mind.id) };
+      return { mind, access: prepared.access, state: content.state(mind.id) };
     },
     applyMindUpdate: async (mindId, update) => {
       content.apply(writableMind(mindId).id, update);

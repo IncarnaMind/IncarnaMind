@@ -80,6 +80,8 @@ beforeEach(async () => {
     Event: window.Event,
     Node: window.Node,
     MutationObserver: window.MutationObserver,
+    requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
@@ -105,6 +107,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
   shared.load.mockClear();
 });
 

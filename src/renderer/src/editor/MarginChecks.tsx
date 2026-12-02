@@ -1,22 +1,52 @@
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { AllSelection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type * as Y from "yjs";
+import type { QuotedWordsOnPage } from "../../../shared/citations";
+import { useFixingByMind } from "../askAboutNote";
 import { useReadAgentRequests } from "../askYourAi";
-import { setClaimFocus, setOpenClaim } from "../checks";
+import {
+  closeOpenClaim,
+  closePeekingClaim,
+  setClaimFocus,
+  setOpenClaim,
+  setPeekingClaim,
+  useChecks,
+} from "../checks";
 import { ClaimMarkIcon, type ClaimMarkState } from "../components/icons";
 import { useEarlyChecks } from "../earlyChecks";
-import { focusFigure, useFigureFocus } from "../figures";
+import { focusFigure, openFigureSchedule, useFigureFocus } from "../figures";
 import { useT } from "../i18n";
 import { mindFolded } from "../mindColumn";
 import { motionMode, subscribeMotion } from "../motion";
-import { ClaimMark } from "./ClaimCheckCard";
+import { citationStepOpen } from "../nudges";
+import { useAppStore } from "../store";
+import {
+  acceptKeyed,
+  MarginClaimButton,
+  type MarkInteraction,
+  markDisplayInfo,
+  OpenClaimPopover,
+  QuotedWordsWatcher,
+} from "./ClaimCheckCard";
 import { ClaimOutline } from "./ClaimOutline";
+import { cameBack, goingElsewhere, isSpaceKey } from "./cardFocus";
 import { textBlocksChanged } from "./changedBlocks";
 import { useCardPlace } from "./checkPlace";
 import {
+  claimNow,
   everyResultShown,
+  firstReadingShown,
+  foundElsewhere,
   markKeyOf,
   markOf,
   markShown,
@@ -28,6 +58,7 @@ import {
   shownClaims,
 } from "./claimChecks";
 import { figurePlace } from "./figurePlaces";
+import { isSelectionHeld } from "./heldSelection";
 import {
   EDGE_GAP,
   MARK_HEIGHT,
@@ -37,10 +68,31 @@ import {
   placeMarginMarks,
   revealOrder,
 } from "./marginMarks";
+import { InReplyContext } from "./mindContext";
 import { OpinionCard } from "./OpinionCard";
+import {
+  ensureListening,
+  keyboardTakesOver,
+  onKeyboardTakesOver,
+  pointerMayAsk,
+} from "./pointerRest";
 import { positionOf } from "./proposalReview";
+import { isQuietFocus } from "./quietFocus";
 import { scrollMindTo } from "./reviewPick";
 import { useEveryCheckResult } from "./useEveryCheckResult";
+
+/** How long a pointer rests on a mark before its card shows, and how long it may leave before it goes. */
+const SHOW_MS = 120;
+const HIDE_MS = 200;
+
+/** Finds a rendered margin mark button by its `data-mark-key` without CSS escaping. */
+function markButtonFor(layer: HTMLElement | null, key: string): HTMLButtonElement | null {
+  if (!layer) return null;
+  for (const child of layer.children) {
+    if (child instanceof HTMLButtonElement && child.dataset.markKey === key) return child;
+  }
+  return null;
+}
 
 /** When an Answer finishes, its checks appear one after another, this far apart. */
 const REVEAL_STEP_MS = 40;
@@ -167,6 +219,8 @@ interface Measured {
   inlineLeft: number | null;
   /** How long its entrance waits, if it is appearing because its check just finished. */
   delay: number | null;
+  /** The `[data-claim-check]` span used to measure this mark, so delta-shift verification uses the same box (#3943). */
+  spanEl?: HTMLElement | null;
 }
 
 interface Mark extends Measured {
@@ -209,17 +263,34 @@ function placeMargins(
   });
 }
 
-/**
- * Where the outermost table around `at` starts, or null outside one. A table's columns take the
- * width their words need, so typing in one cell can rewrap the cells beside it while its own
- * height stays: the whole table is what typing there may move.
- */
-function tableAround(doc: ProseMirrorNode, at: number): number | null {
-  const place = doc.resolve(at);
-  for (let depth = 1; depth <= place.depth; depth++)
-    if (place.node(depth).type.spec.tableRole === "table") return place.before(depth);
-  return null;
+/** Cached layout box of a text block, table cell, table row or table (#3943). */
+interface BoxCache {
+  width: number;
+  height: number;
+  checked: boolean;
 }
+
+interface TableCellTarget {
+  kind: "tableCell";
+  cellAt: number;
+  cellDom: HTMLElement;
+  rowAt: number;
+  rowDom: HTMLElement;
+  tableAt: number;
+  tableDom: HTMLElement;
+}
+
+interface BlockTarget {
+  kind: "block";
+  at: number;
+  dom: HTMLElement;
+}
+
+type TouchedTarget = TableCellTarget | BlockTarget;
+
+const samePx = (a: number, b: number) => Math.abs(a - b) < 0.5;
+const sameBoxSize = (cached: BoxCache | undefined, rect: { width: number; height: number }) =>
+  cached !== undefined && samePx(cached.width, rect.width) && samePx(cached.height, rect.height);
 
 /**
  * Whether a change to the editor's DOM may move marks: not one to a node
@@ -235,7 +306,18 @@ function mayMoveMarks(record: MutationRecord): boolean {
   );
 }
 
-const sameMarks = (a: readonly Mark[], b: readonly Mark[]) =>
+const claimVisuallySame = (a: ShownClaim | null, b: ShownClaim | null): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.kind === b.kind &&
+    a.check === b.check &&
+    a.reads === b.reads &&
+    a.shown === b.shown &&
+    a.citations === b.citations &&
+    a.holdsWithItsText === b.holdsWithItsText);
+
+const sameMarkContent = (a: readonly Mark[], b: readonly Mark[]) =>
   a.length === b.length &&
   a.every((mark, index) => {
     const other = b[index];
@@ -243,13 +325,12 @@ const sameMarks = (a: readonly Mark[], b: readonly Mark[]) =>
       other !== undefined &&
       mark.key === other.key &&
       mark.state === other.state &&
-      mark.top === other.top &&
-      mark.left === other.left &&
       mark.inline === other.inline &&
       mark.shown === other.shown &&
       mark.selected === other.selected &&
       mark.delay === other.delay &&
-      readsTheSame(mark.claim, other.claim)
+      (mark.claim !== null || (mark.top === other.top && mark.left === other.left)) &&
+      claimVisuallySame(mark.claim, other.claim)
     );
   });
 
@@ -282,9 +363,42 @@ export function MarginChecks({
   /** The Mind and its document: a card checks again there. */
   mind: { id: string; doc: Y.Doc };
 }) {
+  const t = useT();
+  const readOnly = useContext(InReplyContext);
   const place = useCardPlace(mind.id);
+  const openId = useChecks((store) => store.openClaim[place] ?? null);
+  const peekingId = useChecks((store) => store.peekingClaim[place] ?? null);
+  const focusId = useChecks((store) => store.focusClaim[place] ?? null);
+  const mistakeGuideActive = useAppStore((app) => {
+    const progress = app.settings?.device.gettingStarted;
+    return !progress?.mistakeSeen && citationStepOpen(progress);
+  });
+  const fixingByMind = useFixingByMind(mind.id);
   useReadAgentRequests(mind.id);
   const layer = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [editorFocused, setEditorFocused] = useState(() => !editor.isDestroyed && editor.isFocused);
+  const [selectionHeld, setSelectionHeld] = useState(
+    () => !editor.isDestroyed && isSelectionHeld(editor.state),
+  );
+  useEffect(() => {
+    const syncFocus = () => setEditorFocused(!editor.isDestroyed && editor.isFocused);
+    const syncHeld = () => {
+      if (editor.isDestroyed) return;
+      const held = isSelectionHeld(editor.state);
+      setSelectionHeld((prev) => (prev === held ? prev : held));
+    };
+    syncFocus();
+    syncHeld();
+    editor.on("focus", syncFocus);
+    editor.on("blur", syncFocus);
+    editor.on("transaction", syncHeld);
+    return () => {
+      editor.off("focus", syncFocus);
+      editor.off("blur", syncFocus);
+      editor.off("transaction", syncHeld);
+    };
+  }, [editor]);
   // The outline draws in the layer, which a figure shown before this note opened waits for.
   const [layerReady, setLayerReady] = useState(false);
   useEffect(() => setLayerReady(true), []);
@@ -307,6 +421,9 @@ export function MarginChecks({
     };
   }, [editor, mind.id, shownFigure]);
   const [marks, setMarks] = useState<readonly Mark[]>([]);
+  const [quotedByKey, setQuotedByKey] = useState<ReadonlyMap<string, QuotedWordsOnPage>>(
+    () => new Map(),
+  );
   /** Whether the Mind's column has folded its margins, its checks drawn in the text instead. */
   const [folded, setFolded] = useState(() => {
     const column = editor.view.dom.closest(".mind-column");
@@ -325,18 +442,25 @@ export function MarginChecks({
   const margin = useRef<{ marks: readonly Measured[]; room: MarginRoom } | null>(null);
   /** Each mark's own rendered width, by its check's id. */
   const widths = useRef(new Map<string, number>());
+  /** Last inputs measured for each mark's width, so unchanged marks skip DOM width reads (#3943). */
+  const widthSnapshots = useRef(
+    new Map<string, { claim: ShownClaim; shown: boolean; folded: boolean; mayVary: boolean }>(),
+  );
 
   useEffect(() => {
     const column = editor.view.dom.closest(".mind-column");
     if (!column) return;
+    let lastFolded = foldedNow.current;
+    if (!editor.isDestroyed) setClaimInline(editor.view, lastFolded);
     const measure = () => {
       const next = mindFolded(column.getBoundingClientRect().width);
+      if (next === lastFolded) return;
+      lastFolded = next;
       // Before the transaction below, which measures the marks: they must be placed for this fold.
       foldedNow.current = next;
       setFolded(next);
       if (!editor.isDestroyed) setClaimInline(editor.view, next);
     };
-    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(column);
     return () => observer.disconnect();
@@ -347,68 +471,155 @@ export function MarginChecks({
     if (!editor.isDestroyed) setClaimEveryResult(editor.view, everyResult);
   }, [editor, everyResult]);
 
+  /** Rendered positions of each claim mark button, updated directly in DOM to avoid React commits on position-only shifts (#3943). */
+  const positionsRef = useRef(new Map<string, { top: number; left: number }>());
+  /** Mounted button element per `mark.key`, rebuilt when `marks` changes (#3943). */
+  const buttonsRef = useRef(new Map<string, HTMLButtonElement>());
+  const applyPositions = useCallback((list: readonly Mark[]) => {
+    const positions = positionsRef.current;
+    const buttons = buttonsRef.current;
+    positions.clear();
+    for (const mark of list) {
+      if (mark.claim === null) continue;
+      positions.set(mark.key, { top: mark.top, left: mark.left });
+      const el = buttons.get(mark.key);
+      if (el) {
+        const translate = `${mark.left}px ${mark.top}px`;
+        if (el.style.translate !== translate) el.style.translate = translate;
+      }
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = layer.current;
+    const buttons = buttonsRef.current;
+    buttons.clear();
+    if (!element || marks.length === 0) return;
+    const positions = positionsRef.current;
+    for (const child of element.children) {
+      if (!(child instanceof HTMLButtonElement)) continue;
+      const markKey = child.dataset.markKey;
+      if (!markKey) continue;
+      const key = `claim:${markKey}`;
+      buttons.set(key, child);
+      const pos = positions.get(key);
+      if (pos) {
+        const translate = `${pos.left}px ${pos.top}px`;
+        if (child.style.translate !== translate) child.style.translate = translate;
+      }
+    }
+  }, [marks]);
+
   /** Places the marks again once one has rendered at a width the last measure didn't know. */
   const relayout = useCallback(() => {
     const last = margin.current;
     if (!last) return;
     const next = placeMargins(last.marks, last.room, widths.current);
+    applyPositions(next);
     setMarks((drawn) => {
       // An entrance's delay belongs to the render that played it, and to `onRevealed` when it ends.
       const delays = new Map(drawn.map((mark) => [mark.key, mark.delay]));
       const placed = next.map((mark) => ({ ...mark, delay: delays.get(mark.key) ?? null }));
-      return sameMarks(drawn, placed) ? drawn : placed;
+      return sameMarkContent(drawn, placed) ? drawn : placed;
     });
-  }, []);
+  }, [applyPositions]);
 
-  // Each mark's own rendered width: the room it keeps after its sentence when the margin folds, and
-  // where the next mark on the line stands when it doesn't. One walk of the layer for all of them,
-  // so a Note with many marks costs one query rather than one per mark.
+  // Each mark's own rendered width: only marks with "+" (`data-addable`) or a first-reading ring
+  // (`data-leaning`) differ from `PLAIN_MARK_WIDTH` (19px by CSS), so plain marks skip DOM width
+  // reads and never force layout (#3943).
   useEffect(() => {
     const element = layer.current;
     if (!element) return;
-    const shown = new Set(
-      marks.flatMap((mark) => (mark.claim && mark.shown ? [mark.claim.check.id] : [])),
-    );
-    const drawn = new Map<string, number>();
-    for (const mark of element.querySelectorAll<HTMLElement>("[data-claim]")) {
-      const id = mark.dataset.claim;
-      if (!id || !shown.has(id)) continue;
-      const width = Math.ceil(mark.getBoundingClientRect().width);
-      if (width > 0) drawn.set(id, width);
-    }
+    const shownById = new Map<string, { claim: ShownClaim; mayVary: boolean }>();
+    const measureDomIds = new Set<string>();
     let changed = false;
-    for (const [id, width] of drawn) {
-      if (widths.current.get(id) === width) continue;
-      widths.current.set(id, width);
-      changed = true;
+    for (const mark of marks) {
+      if (!mark.claim || !mark.shown) continue;
+      const id = mark.claim.check.id;
+      const markKey = mark.key.slice("claim:".length);
+      const mayVary =
+        firstReadingShown(mark.claim) !== null ||
+        markDisplayInfo(editor, mark.claim, readOnly, quotedByKey.get(markKey)).plus;
+      shownById.set(id, { claim: mark.claim, mayVary });
+      const prev = widthSnapshots.current.get(id);
+      if (
+        !prev ||
+        prev.folded !== folded ||
+        prev.shown !== mark.shown ||
+        prev.mayVary !== mayVary ||
+        !claimVisuallySame(prev.claim, mark.claim)
+      ) {
+        if (mayVary) {
+          measureDomIds.add(id);
+        } else {
+          const effective = widths.current.get(id) ?? PLAIN_MARK_WIDTH;
+          widths.current.set(id, PLAIN_MARK_WIDTH);
+          if (effective !== PLAIN_MARK_WIDTH) changed = true;
+          widthSnapshots.current.set(id, { claim: mark.claim, shown: true, folded, mayVary });
+        }
+      }
+    }
+    if (measureDomIds.size > 0) {
+      for (const child of element.children) {
+        if (!(child instanceof HTMLElement)) continue;
+        const id = child.dataset.claim;
+        if (!id || !measureDomIds.has(id)) continue;
+        const width = Math.ceil(child.getBoundingClientRect().width);
+        if (width > 0) {
+          const effective = widths.current.get(id) ?? PLAIN_MARK_WIDTH;
+          widths.current.set(id, width);
+          if (width !== effective) changed = true;
+          const entry = shownById.get(id);
+          if (entry) {
+            widthSnapshots.current.set(id, {
+              claim: entry.claim,
+              shown: true,
+              folded,
+              mayVary: entry.mayVary,
+            });
+          }
+        }
+      }
     }
     if (folded) {
-      if (!editor.isDestroyed) setClaimRooms(editor.view, drawn);
+      if (!editor.isDestroyed) {
+        const drawn = new Map<string, number>();
+        for (const id of shownById.keys()) {
+          const width = widths.current.get(id) ?? PLAIN_MARK_WIDTH;
+          if (width > 0) drawn.set(id, width);
+        }
+        setClaimRooms(editor.view, drawn);
+      }
       return;
     }
     if (changed) relayout();
-  }, [folded, marks, editor, relayout]);
+  }, [folded, marks, editor, readOnly, quotedByKey, relayout]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let frame = 0;
+    let warmBoxesTimer: number | undefined;
     /** Whether the next frame measures every mark, rather than those in the `touched` blocks. */
     let all = true;
     /** Whether the next frame reads how the marks show again: the checks or the selection changed. */
     let rereading = false;
     /**
-     * The blocks changed since the last frame, each a text block or the table it is in
-     * (`tableAround`), by where it starts: only their marks may have moved while each keeps its
-     * height.
+     * The blocks (or table cells) changed since the last frame, keyed by their primary DOM node:
+     * only their marks may have moved while each keeps its box (#3943).
      */
-    const touched = new Map<HTMLElement, number>();
-    /** Each block's height when it was last measured, and whether it held a check then. */
-    let boxes = new WeakMap<HTMLElement, { height: number; checked: boolean }>();
+    const touched = new Map<HTMLElement, TouchedTarget>();
+    /** Each block's, cell's, row's or table's dimensions when last measured. */
+    let boxes = new WeakMap<HTMLElement, BoxCache>();
     /** Whether the marks were last measured folded into the text. */
     let measuredFolded: boolean | null = null;
     /** The checks' marks as last measured, by key: where each stood. */
     let last = new Map<string, Measured>();
-    /** The block a position's marks move with: its text block, or the table that is in. */
-    const blockAt = (pos: number): { at: number; dom: HTMLElement } | null => {
+    /** Last known size of `editor.view.dom`, populated lazily so mount never forces layout (#3943). */
+    let domRect: DOMRect | null = null;
+    /** Cached `--check-gap` from `.margin-checks`, reset on mount/resize to avoid per-measure `getComputedStyle` (#3943). */
+    let cachedGap: number | null = null;
+
+    /** The text block or table cell (with its row and table) a position belongs to. */
+    const targetAt = (pos: number): TouchedTarget | null => {
       const { doc } = editor.state;
       const $pos = doc.resolve(pos);
       const text =
@@ -418,10 +629,54 @@ export function MarginChecks({
             ? pos
             : null;
       if (text === null) return null;
-      const at = tableAround(doc, text) ?? text;
-      const dom = editor.view.nodeDOM(at);
-      return dom instanceof HTMLElement ? { at, dom } : null;
+      const $text = doc.resolve(text);
+      let tableAt: number | null = null;
+      let rowAt: number | null = null;
+      let cellAt: number | null = null;
+      for (let depth = 1; depth <= $text.depth; depth++) {
+        const role = $text.node(depth).type.spec.tableRole;
+        if (role === "table" && tableAt === null) tableAt = $text.before(depth);
+        else if (role === "row") rowAt = $text.before(depth);
+        else if (role === "cell" || role === "header_cell") cellAt = $text.before(depth);
+      }
+      if (tableAt !== null) {
+        const tableDom = editor.view.nodeDOM(tableAt);
+        if (!(tableDom instanceof HTMLElement)) return null;
+        if (rowAt !== null && cellAt !== null) {
+          const rowDom = editor.view.nodeDOM(rowAt);
+          const cellDom = editor.view.nodeDOM(cellAt);
+          if (rowDom instanceof HTMLElement && cellDom instanceof HTMLElement) {
+            return { kind: "tableCell", cellAt, cellDom, rowAt, rowDom, tableAt, tableDom };
+          }
+        }
+        return { kind: "block", at: tableAt, dom: tableDom };
+      }
+      const dom = editor.view.nodeDOM(text);
+      return dom instanceof HTMLElement ? { kind: "block", at: text, dom } : null;
     };
+
+    const cacheTargetBoxes = (target: TouchedTarget) => {
+      if (target.kind === "block") {
+        if (!boxes.has(target.dom)) {
+          const rect = target.dom.getBoundingClientRect();
+          boxes.set(target.dom, { width: rect.width, height: rect.height, checked: true });
+        }
+        return;
+      }
+      if (!boxes.has(target.cellDom)) {
+        const rect = target.cellDom.getBoundingClientRect();
+        boxes.set(target.cellDom, { width: rect.width, height: rect.height, checked: true });
+      }
+      if (!boxes.has(target.rowDom)) {
+        const rect = target.rowDom.getBoundingClientRect();
+        boxes.set(target.rowDom, { width: rect.width, height: rect.height, checked: true });
+      }
+      if (!boxes.has(target.tableDom)) {
+        const rect = target.tableDom.getBoundingClientRect();
+        boxes.set(target.tableDom, { width: rect.width, height: rect.height, checked: true });
+      }
+    };
+
     const measure = () => {
       frame = 0;
       const column = layer.current;
@@ -429,42 +684,243 @@ export function MarginChecks({
       const folded = foldedNow.current;
       const reread = rereading;
       rereading = false;
-      const changed = [...touched].map(([dom, at]) => {
-        const node = editor.view.nodeDOM(at) === dom ? editor.state.doc.nodeAt(at) : null;
-        return {
-          dom,
-          from: at,
-          to: node ? at + node.nodeSize : null,
-          height: node ? dom.getBoundingClientRect().height : null,
-          checked: node ? dom.querySelector("[data-claim-check]") !== null : false,
-        };
-      });
+      domRect = editor.view.dom.getBoundingClientRect();
+
+      interface EvaluatedChange {
+        dom: HTMLElement;
+        from: number;
+        to: number | null;
+        width: number | null;
+        height: number | null;
+        checked: boolean;
+        keptHeight: boolean;
+        prevWidth: number | null;
+        prevHeight: number | null;
+        /** Extra boxes to update when keeping `boxes`. */
+        updates: { dom: HTMLElement; box: BoxCache }[];
+      }
+
+      const changed: EvaluatedChange[] = [];
+      for (const target of touched.values()) {
+        if (target.kind === "block") {
+          const node =
+            editor.view.nodeDOM(target.at) === target.dom
+              ? editor.state.doc.nodeAt(target.at)
+              : null;
+          const rect = node ? target.dom.getBoundingClientRect() : null;
+          const checked = node ? target.dom.querySelector("[data-claim-check]") !== null : false;
+          const prev = boxes.get(target.dom);
+          changed.push({
+            dom: target.dom,
+            from: target.at,
+            to: node ? target.at + node.nodeSize : null,
+            width: rect?.width ?? null,
+            height: rect?.height ?? null,
+            checked,
+            keptHeight: rect !== null && sameBoxSize(prev, rect),
+            prevWidth: prev?.width ?? null,
+            prevHeight: prev?.height ?? null,
+            updates: rect
+              ? [{ dom: target.dom, box: { width: rect.width, height: rect.height, checked } }]
+              : [],
+          });
+          continue;
+        }
+        const tableNode =
+          editor.view.nodeDOM(target.tableAt) === target.tableDom
+            ? editor.state.doc.nodeAt(target.tableAt)
+            : null;
+        const rowNode =
+          editor.view.nodeDOM(target.rowAt) === target.rowDom
+            ? editor.state.doc.nodeAt(target.rowAt)
+            : null;
+        const cellNode =
+          editor.view.nodeDOM(target.cellAt) === target.cellDom
+            ? editor.state.doc.nodeAt(target.cellAt)
+            : null;
+        if (!tableNode || !rowNode || !cellNode) {
+          changed.push({
+            dom: target.tableDom,
+            from: target.tableAt,
+            to: null,
+            width: null,
+            height: null,
+            checked: false,
+            keptHeight: false,
+            prevWidth: null,
+            prevHeight: null,
+            updates: [],
+          });
+          continue;
+        }
+        const cellRect = target.cellDom.getBoundingClientRect();
+        const rowRect = target.rowDom.getBoundingClientRect();
+        const tableRect = target.tableDom.getBoundingClientRect();
+        const prevCell = boxes.get(target.cellDom);
+        const prevRow = boxes.get(target.rowDom);
+        const prevTable = boxes.get(target.tableDom);
+        const cellChecked = target.cellDom.querySelector("[data-claim-check]") !== null;
+        const cellSame = sameBoxSize(prevCell, cellRect);
+        const rowSame = sameBoxSize(prevRow, rowRect);
+        const tableSame = sameBoxSize(prevTable, tableRect);
+        const updates: { dom: HTMLElement; box: BoxCache }[] = [
+          {
+            dom: target.cellDom,
+            box: { width: cellRect.width, height: cellRect.height, checked: cellChecked },
+          },
+          {
+            dom: target.rowDom,
+            box: {
+              width: rowRect.width,
+              height: rowRect.height,
+              checked: prevRow?.checked ?? true,
+            },
+          },
+          {
+            dom: target.tableDom,
+            box: {
+              width: tableRect.width,
+              height: tableRect.height,
+              checked: prevTable?.checked ?? true,
+            },
+          },
+        ];
+        if (cellSame && rowSame && tableSame) {
+          // Cell, row and table all kept their exact size: only marks in this cell can move (#3943).
+          changed.push({
+            dom: target.cellDom,
+            from: target.cellAt,
+            to: target.cellAt + cellNode.nodeSize,
+            width: cellRect.width,
+            height: cellRect.height,
+            checked: cellChecked,
+            keptHeight: true,
+            prevWidth: prevCell?.width ?? null,
+            prevHeight: prevCell?.height ?? null,
+            updates,
+          });
+        } else {
+          // Column width or row height changed: re-measure the table (via its spans in unfolded mode),
+          // keeping marks outside if the table's height held (#3943).
+          const tableChecked = target.tableDom.querySelector("[data-claim-check]") !== null;
+          updates[2] = {
+            dom: target.tableDom,
+            box: { width: tableRect.width, height: tableRect.height, checked: tableChecked },
+          };
+          changed.push({
+            dom: target.tableDom,
+            from: target.tableAt,
+            to: target.tableAt + tableNode.nodeSize,
+            width: tableRect.width,
+            height: tableRect.height,
+            checked: tableChecked,
+            keptHeight:
+              prevTable !== undefined &&
+              samePx(prevTable.height, tableRect.height) &&
+              (!folded || samePx(prevTable.width, tableRect.width)),
+            prevWidth: prevTable?.width ?? null,
+            prevHeight: prevTable?.height ?? null,
+            updates,
+          });
+        }
+      }
       touched.clear();
-      // A change inside blocks that each keep their height moves only the marks in them, if any:
+
+      // A change inside blocks that each keep their size moves only the marks in them, if any:
       // none when they hold no check, and held none before, which the change may have taken.
-      // Every other mark stays where it was measured, rather than every sentence of the Note
-      // being measured again at each key or each check landing (#3943).
+      // Every other mark stays where it was measured (#3943).
       const inPlace =
-        !all &&
-        folded === measuredFolded &&
-        changed.every(({ dom, height }) => height !== null && boxes.get(dom)?.height === height);
+        !all && folded === measuredFolded && changed.every((entry) => entry.keptHeight);
       if (
         inPlace &&
         !reread &&
         changed.every(({ dom, checked }) => !checked && !boxes.get(dom)?.checked)
       )
         return;
+
+      const claims = shownClaims(editor.state);
+      const rect = column.getBoundingClientRect();
+
+      // When a single block (or table) grew/shrank vertically with unchanged width, check if all
+      // marks strictly below it shifted rigidly by `deltaY` using two anchor measurements (#3943).
+      let deltaShift: { from: number; to: number; deltaY: number } | null = null;
+      const single = changed.length === 1 ? changed[0] : undefined;
+      if (
+        !inPlace &&
+        !all &&
+        !folded &&
+        folded === measuredFolded &&
+        single &&
+        single.to !== null &&
+        single.width !== null &&
+        single.height !== null &&
+        single.prevWidth !== null &&
+        single.prevHeight !== null &&
+        samePx(single.width, single.prevWidth)
+      ) {
+        const deltaY = single.height - single.prevHeight;
+        let firstAnchor: { claim: ShownClaim; before: Measured } | null = null;
+        let lastAnchor: { claim: ShownClaim; before: Measured } | null = null;
+        for (const claim of claims) {
+          if (claim.sentence.from < single.to) continue;
+          const key = `claim:${markKeyOf(editor.state, claim)}`;
+          const was = last.get(key);
+          if (!was || was.claim?.place?.blockId !== claim.place?.blockId) continue;
+          if (!firstAnchor) firstAnchor = { claim, before: was };
+          lastAnchor = { claim, before: was };
+        }
+        const verifyAnchor = (anchor: { claim: ShownClaim; before: Measured }): boolean => {
+          try {
+            let coords: SentenceBox | null = null;
+            const span = anchor.before.spanEl;
+            if (span?.isConnected) {
+              const first = span.getClientRects()[0];
+              if (first && first.width > 1 && first.height > 1) {
+                coords = { top: first.top, bottom: first.bottom, at: first.left };
+              }
+            }
+            if (!coords) {
+              coords = startOfSentence(
+                editor,
+                anchor.claim.sentence.from,
+                anchor.claim.sentence.to,
+              );
+            }
+            if (!coords) return false;
+            return (
+              samePx(coords.top - rect.top, anchor.before.lineTop + deltaY) &&
+              samePx(coords.bottom - rect.top, anchor.before.lineBottom + deltaY) &&
+              samePx(coords.at, anchor.before.startLeft)
+            );
+          } catch {
+            return false;
+          }
+        };
+        if (
+          !firstAnchor ||
+          (verifyAnchor(firstAnchor) &&
+            (!lastAnchor || lastAnchor === firstAnchor || verifyAnchor(lastAnchor)))
+        ) {
+          deltaShift = { from: single.from, to: single.to, deltaY };
+        }
+      }
+
       all = false;
       measuredFolded = folded;
-      if (!inPlace) boxes = new WeakMap();
-      for (const { dom, height, checked } of changed)
-        if (height !== null) boxes.set(dom, { height, checked });
+      const keepBoxes = inPlace || deltaShift !== null;
+      if (!keepBoxes) boxes = new WeakMap();
+      for (const entry of changed) {
+        for (const { dom, box } of entry.updates) boxes.set(dom, box);
+      }
       const movedIn = (claim: ShownClaim) =>
-        !inPlace ||
-        changed.some(
-          ({ from, to }) => to !== null && claim.sentence.from >= from && claim.sentence.from < to,
-        );
-      const rect = column.getBoundingClientRect();
+        !keepBoxes ||
+        (deltaShift !== null
+          ? claim.sentence.from >= deltaShift.from && claim.sentence.from < deltaShift.to
+          : changed.some(
+              ({ from, to }) =>
+                to !== null && claim.sentence.from >= from && claim.sentence.from < to,
+            ));
+
       const measured: Measured[] = [];
       const revealing = new Set<string>();
       const everyResult = everyResultShown(editor.state);
@@ -474,38 +930,105 @@ export function MarginChecks({
         (selection instanceof TextSelection || selection instanceof AllSelection);
       const measuredBefore = last;
       last = new Map();
-      for (const claim of shownClaims(editor.state)) {
+      // Map `[data-claim-check]` spans directly so unfolded marks read their first line box without
+      // walking ProseMirror's ViewDesc tree (`coordsAtPos`): across the whole editor on a full
+      // pass, or across only the changed blocks when marks land or a paragraph is edited (#3943).
+      let spansById: Map<string, HTMLElement> | null = null;
+      let duplicateIds: Set<string> | null = null;
+      if (!folded && ((!keepBoxes && claims.length > 8) || (keepBoxes && changed.length > 0))) {
+        spansById = new Map();
+        if (!keepBoxes) {
+          for (const span of editor.view.dom.querySelectorAll<HTMLElement>("[data-claim-check]")) {
+            const cid = span.dataset.claimCheck;
+            if (cid && !spansById.has(cid)) spansById.set(cid, span);
+          }
+        } else {
+          for (const entry of changed) {
+            if (!entry.checked) continue;
+            for (const span of entry.dom.querySelectorAll<HTMLElement>("[data-claim-check]")) {
+              const cid = span.dataset.claimCheck;
+              if (cid && !spansById.has(cid)) spansById.set(cid, span);
+            }
+          }
+        }
+        if (spansById.size > 0) {
+          const seenIds = new Set<string>();
+          for (const claim of claims) {
+            if (seenIds.has(claim.check.id)) {
+              duplicateIds ??= new Set();
+              duplicateIds.add(claim.check.id);
+            } else {
+              seenIds.add(claim.check.id);
+            }
+          }
+        } else {
+          spansById = null;
+        }
+      }
+      for (const claim of claims) {
         const state = markOf(claim);
-        const key = `claim:${markKeyOf(editor.state, claim)}`;
+        const markKey = markKeyOf(editor.state, claim);
+        const key = `claim:${markKey}`;
         const was = movedIn(claim) ? undefined : measuredBefore.get(key);
         // A key passes to the check's next sentence once its first is gone (`markKeyOf`).
         const before = was?.claim?.place?.blockId === claim.place?.blockId ? was : undefined;
         let place: Pick<
           Measured,
-          "middle" | "lineTop" | "lineBottom" | "startLeft" | "inlineLeft"
-        > | null = before ?? null;
+          "middle" | "lineTop" | "lineBottom" | "startLeft" | "inlineLeft" | "spanEl"
+        > | null = null;
+        if (before) {
+          const shiftY =
+            deltaShift !== null && claim.sentence.from >= deltaShift.to ? deltaShift.deltaY : 0;
+          place =
+            shiftY === 0
+              ? before
+              : {
+                  middle: before.middle + shiftY,
+                  lineTop: before.lineTop + shiftY,
+                  lineBottom: before.lineBottom + shiftY,
+                  startLeft: before.startLeft,
+                  inlineLeft: before.inlineLeft,
+                  spanEl: before.spanEl ?? null,
+                };
+        }
         if (!place) {
-          let coords: SentenceBox | null;
-          try {
-            coords = folded
-              ? endOfSentence(editor, claim.sentence.to)
-              : startOfSentence(editor, claim.sentence.from, claim.sentence.to);
-          } catch {
-            continue;
+          let coords: SentenceBox | null = null;
+          let measuredSpan: HTMLElement | null = null;
+          if (
+            spansById &&
+            claim.kind !== "chart" &&
+            claim.from === claim.sentence.from &&
+            markKey === claim.check.id &&
+            !duplicateIds?.has(claim.check.id)
+          ) {
+            const span = spansById.get(claim.check.id);
+            const first = span?.getClientRects()[0];
+            if (span && first && first.width > 1 && first.height > 1) {
+              coords = { top: first.top, bottom: first.bottom, at: first.left };
+              measuredSpan = span;
+            }
+          }
+          if (!coords) {
+            try {
+              coords = folded
+                ? endOfSentence(editor, claim.sentence.to)
+                : startOfSentence(editor, claim.sentence.from, claim.sentence.to);
+            } catch {
+              continue;
+            }
           }
           if (!coords) continue;
-          const block = inPlace ? null : blockAt(claim.sentence.from);
-          if (block && !boxes.has(block.dom))
-            boxes.set(block.dom, {
-              height: block.dom.getBoundingClientRect().height,
-              checked: true,
-            });
+          if (keepBoxes) {
+            const target = targetAt(claim.sentence.from);
+            if (target) cacheTargetBoxes(target);
+          }
           place = {
             middle: (coords.top + coords.bottom) / 2 - rect.top,
             lineTop: coords.top - rect.top,
             lineBottom: coords.bottom - rect.top,
             startLeft: folded ? 0 : coords.at,
             inlineLeft: folded ? Math.round(coords.at - rect.left + INLINE_GAP) : null,
+            spanEl: measuredSpan,
           };
         }
         const mark: Measured = {
@@ -521,6 +1044,7 @@ export function MarginChecks({
           startLeft: place.startLeft,
           inlineLeft: place.inlineLeft,
           delay: null,
+          spanEl: place.spanEl ?? null,
         };
         last.set(key, mark);
         if (seen.current.get(mark.key) === "checking" && state !== "checking" && mark.shown)
@@ -568,8 +1092,12 @@ export function MarginChecks({
       } else {
         const pane = column.closest(".mind-column")?.getBoundingClientRect();
         // The first mark's gap comes from the frame's `--check-gap`, so the CSS and the row agree.
+        if (cachedGap === null) {
+          cachedGap =
+            Number.parseFloat(getComputedStyle(column).getPropertyValue("--check-gap")) || 8;
+        }
         const room: MarginRoom = {
-          gap: Number.parseFloat(getComputedStyle(column).getPropertyValue("--check-gap")) || 8,
+          gap: cachedGap,
           edge: (pane?.right ?? rect.right) - rect.left - EDGE_GAP,
         };
         next = placeMargins(measured, room, widths.current);
@@ -583,7 +1111,26 @@ export function MarginChecks({
       }
       for (const mark of next)
         mark.delay = reveals.current.get(`${mark.key}:${mark.state}`) ?? null;
-      setMarks((drawn) => (sameMarks(drawn, next) ? drawn : next));
+      applyPositions(next);
+      setMarks((drawn) => (sameMarkContent(drawn, next) ? drawn : next));
+      if (!keepBoxes && claims.length > 0) {
+        clearTimeout(warmBoxesTimer);
+        warmBoxesTimer = window.setTimeout(() => {
+          warmBoxesTimer = undefined;
+          // Do not record post-edit heights while a measurement frame is pending.
+          if (editor.isDestroyed || frame !== 0 || touched.size > 0) return;
+          // Include `.tableWrapper` (what `nodeDOM(tableAt)` returns) so the first edit or check
+          // landing in a table hits `boxes` instead of triggering a full re-measure (#3943).
+          for (const el of editor.view.dom.querySelectorAll<HTMLElement>(
+            "p, h1, h2, h3, h4, h5, h6, pre, blockquote, .tableWrapper, table, tr, td, th",
+          )) {
+            if (!boxes.has(el)) {
+              const r = el.getBoundingClientRect();
+              boxes.set(el, { width: r.width, height: r.height, checked: true });
+            }
+          }
+        }, 150);
+      }
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
@@ -592,7 +1139,23 @@ export function MarginChecks({
       all = true;
       schedule();
     };
-    request();
+    const onFontsDone = () => {
+      widthSnapshots.current.clear();
+      request();
+    };
+    if (
+      shownClaims(editor.state).length > 0 &&
+      editor.view.dom.getBoundingClientRect().height > 0
+    ) {
+      measure();
+    } else {
+      request();
+    }
+
+    const recordTarget = (target: TouchedTarget) => {
+      const dom = target.kind === "tableCell" ? target.cellDom : target.dom;
+      touched.set(dom, target);
+    };
 
     let stateNow = editor.state;
     const onTransaction = ({ transaction }: { transaction: Transaction }) => {
@@ -610,46 +1173,109 @@ export function MarginChecks({
         }
         return;
       }
-      for (const [dom, at] of touched) touched.set(dom, transaction.mapping.map(at));
+      for (const [dom, target] of touched) {
+        if (target.kind === "block") {
+          touched.set(dom, { ...target, at: transaction.mapping.map(target.at) });
+        } else {
+          touched.set(dom, {
+            ...target,
+            cellAt: transaction.mapping.map(target.cellAt),
+            rowAt: transaction.mapping.map(target.rowAt),
+            tableAt: transaction.mapping.map(target.tableAt),
+          });
+        }
+      }
       const changed = textBlocksChanged(transaction.before, transaction.doc);
-      const blocks = changed?.map(blockAt) ?? [null];
-      if (blocks.some((block) => block === null)) {
+      const targets = changed?.map(targetAt) ?? [null];
+      if (targets.some((target) => target === null)) {
         request();
         return;
       }
-      for (const block of blocks) if (block) touched.set(block.dom, block.at);
+      for (const target of targets) if (target) recordTarget(target);
       schedule();
     };
     editor.on("transaction", onTransaction);
-    const resizes = new ResizeObserver(request);
+    const resizes = new ResizeObserver(() => {
+      const next = editor.view.dom.getBoundingClientRect();
+      if (!domRect) {
+        domRect = next;
+        return;
+      }
+      if (!samePx(next.width, domRect.width)) {
+        domRect = next;
+        request();
+        return;
+      }
+      if (!samePx(next.height, domRect.height)) {
+        domRect = next;
+        if (touched.size === 0) request();
+      }
+    });
     resizes.observe(editor.view.dom);
     // A Note's pane can change width with no edit at all: a group opens beside it, the assistant
     // shows, the splitter moves. The measure stays 680px, so nothing above moves; the room the
     // marks stand in does, and their places have to follow.
     const pane = editor.view.dom.closest(".mind-column");
-    let paneWidth = pane?.getBoundingClientRect().width ?? 0;
+    let paneWidth: number | null = null;
     const paneResizes = new ResizeObserver(() => {
       const width = pane?.getBoundingClientRect().width ?? 0;
+      if (paneWidth === null) {
+        paneWidth = width;
+        return;
+      }
       if (Math.abs(width - paneWidth) < 0.5) return;
       paneWidth = width;
+      cachedGap = null;
       request();
     });
     if (pane) paneResizes.observe(pane);
     // React draws node views after the transaction; Answers stream in; KaTeX renders.
-    const blockOf = (target: Node) => {
-      const block = blockAt(editor.view.posAtDOM(target, 0));
-      return block?.dom.contains(target) ? block : null;
+    const targetOf = (node: Node) => {
+      const target = targetAt(editor.view.posAtDOM(node, 0));
+      if (!target) return null;
+      const dom = target.kind === "tableCell" ? target.cellDom : target.dom;
+      return dom.contains(node) ? target : null;
+    };
+    const isTouchedDescendant = (node: Node): boolean => {
+      if (touched.size === 0) return false;
+      const root = editor.view.dom;
+      let cur: HTMLElement | null = node instanceof HTMLElement ? node : node.parentElement;
+      while (cur && cur !== root) {
+        if (touched.has(cur)) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+    const nonLayoutRootClassChange = (record: MutationRecord): boolean => {
+      if (
+        record.target !== editor.view.dom ||
+        record.type !== "attributes" ||
+        record.attributeName !== "class"
+      )
+        return false;
+      const before = new Set((record.oldValue ?? "").split(/\s+/).filter(Boolean));
+      const after = new Set(
+        (editor.view.dom.getAttribute("class") ?? "").split(/\s+/).filter(Boolean),
+      );
+      for (const cls of new Set([...before, ...after])) {
+        if (before.has(cls) === after.has(cls)) continue;
+        if (cls !== "ProseMirror-focused" && cls !== "ProseMirror-hideselection") return false;
+      }
+      return true;
     };
     const mutations = new MutationObserver((records) => {
+      const seenTargets = new Set<Node>();
       for (const record of records) {
-        if (!mayMoveMarks(record)) continue;
-        if ([...touched.keys()].some((dom) => dom.contains(record.target))) continue;
-        const block = blockOf(record.target);
-        if (!block) {
+        if (!mayMoveMarks(record) || nonLayoutRootClassChange(record)) continue;
+        if (seenTargets.has(record.target)) continue;
+        seenTargets.add(record.target);
+        if (isTouchedDescendant(record.target)) continue;
+        const target = targetOf(record.target);
+        if (!target) {
           request();
           return;
         }
-        touched.set(block.dom, block.at);
+        recordTarget(target);
         schedule();
       }
     });
@@ -661,21 +1287,22 @@ export function MarginChecks({
       attributeOldValue: true,
       attributeFilter: ["class", "style"],
     });
-    document.fonts.addEventListener("loadingdone", request);
-    void document.fonts.ready.then(request);
+    document.fonts.addEventListener("loadingdone", onFontsDone);
+    if (document.fonts.status !== "loaded") void document.fonts.ready.then(onFontsDone);
     const stopEarly = useEarlyChecks.subscribe((now, before) => {
       if (now.byMind[mind.id] !== before.byMind[mind.id]) request();
     });
     return () => {
       cancelAnimationFrame(frame);
+      clearTimeout(warmBoxesTimer);
       stopEarly();
       editor.off("transaction", onTransaction);
       resizes.disconnect();
       paneResizes.disconnect();
       mutations.disconnect();
-      document.fonts.removeEventListener("loadingdone", request);
+      document.fonts.removeEventListener("loadingdone", onFontsDone);
     };
-  }, [editor, mind.id]);
+  }, [editor, mind.id, applyPositions]);
 
   useEffect(
     () => () => {
@@ -701,41 +1328,392 @@ export function MarginChecks({
     [],
   );
 
-  const markElement = (mark: Mark) =>
-    mark.claim === null ? (
-      <EarlyMark key={mark.key} style={{ top: mark.top, left: mark.left }} />
-    ) : (
-      <ClaimMark
+  // Single shared interaction state & event delegation for all marks in this Note (#3943).
+  const interactionsRef = useRef(new Map<string, MarkInteraction>());
+  const hoveredKeyRef = useRef<string | null>(null);
+  const [byKeyboardId, setByKeyboardId] = useState<string | null>(null);
+  const marksByKeyRef = useRef(new Map<string, Mark>());
+  const nextMarksByKey = new Map<string, Mark>();
+  for (const mark of marks) {
+    if (mark.claim !== null) nextMarksByKey.set(mark.key.slice("claim:".length), mark);
+  }
+  marksByKeyRef.current = nextMarksByKey;
+
+  const ensureInteraction = useCallback((id: string): MarkInteraction => {
+    let inter = interactionsRef.current.get(id);
+    if (!inter) {
+      inter = {
+        askers: new Set<string>(),
+        timer: undefined,
+        mounted: true,
+        sourcePickerOpen: false,
+        enteredFromMark: false,
+        openedByKeyboard: false,
+        stopKeyboardTakesOver: null,
+      };
+      interactionsRef.current.set(id, inter);
+    }
+    return inter;
+  }, []);
+
+  const dropPointerFor = useCallback(
+    (id: string) => {
+      const inter = interactionsRef.current.get(id);
+      if (!inter?.mounted) return;
+      const hadPointer = inter.askers.delete("pointer");
+      const hadCard = inter.askers.delete("card");
+      if (!hadPointer && !hadCard) return;
+      inter.stopKeyboardTakesOver?.();
+      inter.stopKeyboardTakesOver = null;
+      window.clearTimeout(inter.timer);
+      const wanted = inter.askers.size > 0;
+      if (wanted) setPeekingClaim(place, id);
+      else closePeekingClaim(place, id);
+      const kbOnly =
+        wanted && [...inter.askers].every((each) => each === "focus" || each === "card-focus");
+      setByKeyboardId((prev) => (kbOnly ? id : prev === id ? null : prev));
+    },
+    [place],
+  );
+
+  const holdFor = useCallback(
+    (id: string, source: string, on: boolean, now = false) => {
+      const inter = on ? ensureInteraction(id) : interactionsRef.current.get(id);
+      if (!inter?.mounted) return;
+      if (on) inter.askers.add(source);
+      else if (!inter.askers.delete(source)) return;
+      const hasPointer = inter.askers.has("pointer") || inter.askers.has("card");
+      if (hasPointer && !inter.stopKeyboardTakesOver) {
+        inter.stopKeyboardTakesOver = onKeyboardTakesOver((taker) => {
+          if (taker !== markButtonFor(layer.current, id)) dropPointerFor(id);
+        });
+      } else if (!hasPointer && inter.stopKeyboardTakesOver) {
+        inter.stopKeyboardTakesOver();
+        inter.stopKeyboardTakesOver = null;
+      }
+      window.clearTimeout(inter.timer);
+      const wanted = inter.askers.size > 0;
+      const settle = () => {
+        if (!inter.mounted) return;
+        if (wanted) setPeekingClaim(place, id);
+        else closePeekingClaim(place, id);
+        const kbOnly =
+          wanted && [...inter.askers].every((each) => each === "focus" || each === "card-focus");
+        setByKeyboardId((prev) => (kbOnly ? id : prev === id ? null : prev));
+      };
+      if (now) settle();
+      else inter.timer = window.setTimeout(settle, wanted ? SHOW_MS : HIDE_MS);
+    },
+    [place, ensureInteraction, dropPointerFor],
+  );
+
+  const dismissFor = useCallback(
+    (id: string) => {
+      const inter = interactionsRef.current.get(id);
+      if (inter) {
+        inter.askers.clear();
+        inter.stopKeyboardTakesOver?.();
+        inter.stopKeyboardTakesOver = null;
+        window.clearTimeout(inter.timer);
+        inter.openedByKeyboard = false;
+        inter.enteredFromMark = false;
+      }
+      closeOpenClaim(place, id);
+      closePeekingClaim(place, id);
+      setClaimFocus(place, null);
+      setByKeyboardId((prev) => (prev === id ? null : prev));
+    },
+    [place],
+  );
+
+  useEffect(() => {
+    ensureListening();
+    const map = interactionsRef.current;
+    return () => {
+      for (const [id, inter] of map) {
+        inter.mounted = false;
+        inter.askers.clear();
+        inter.stopKeyboardTakesOver?.();
+        inter.stopKeyboardTakesOver = null;
+        window.clearTimeout(inter.timer);
+        closePeekingClaim(place, id);
+      }
+      map.clear();
+    };
+  }, [place]);
+
+  const activeMarkId = openId ?? peekingId;
+  const prevActiveIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = prevActiveIdRef.current;
+    if (prev && prev !== activeMarkId) {
+      const inter = interactionsRef.current.get(prev);
+      if (inter) {
+        inter.askers.clear();
+        inter.stopKeyboardTakesOver?.();
+        inter.stopKeyboardTakesOver = null;
+        window.clearTimeout(inter.timer);
+        inter.openedByKeyboard = false;
+        inter.enteredFromMark = false;
+      }
+      setByKeyboardId((cur) => (cur === prev ? null : cur));
+    }
+    prevActiveIdRef.current = activeMarkId;
+  }, [activeMarkId]);
+
+  const prevLiveKeysRef = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const liveKeys = new Set<string>();
+    for (const mark of marks) {
+      if (mark.claim !== null) liveKeys.add(mark.key.slice("claim:".length));
+    }
+    const interactions = interactionsRef.current;
+    for (const id of prevLiveKeysRef.current) {
+      if (liveKeys.has(id)) continue;
+      closePeekingClaim(place, id);
+      const inter = interactions.get(id);
+      if (inter) {
+        inter.mounted = false;
+        inter.askers.clear();
+        inter.stopKeyboardTakesOver?.();
+        inter.stopKeyboardTakesOver = null;
+        window.clearTimeout(inter.timer);
+        interactions.delete(id);
+      }
+    }
+    for (const [id, inter] of interactions) {
+      if (liveKeys.has(id)) continue;
+      inter.mounted = false;
+      inter.askers.clear();
+      inter.stopKeyboardTakesOver?.();
+      inter.stopKeyboardTakesOver = null;
+      window.clearTimeout(inter.timer);
+      closePeekingClaim(place, id);
+      interactions.delete(id);
+    }
+    prevLiveKeysRef.current = liveKeys;
+    setQuotedByKey((prev) => {
+      let pruned = false;
+      for (const id of prev.keys()) {
+        if (!liveKeys.has(id)) {
+          pruned = true;
+          break;
+        }
+      }
+      if (!pruned) return prev;
+      const next = new Map<string, QuotedWordsOnPage>();
+      for (const [id, value] of prev) {
+        if (liveKeys.has(id)) next.set(id, value);
+      }
+      return next;
+    });
+  }, [marks, place]);
+  useEffect(
+    () => () => {
+      for (const id of prevLiveKeysRef.current) closePeekingClaim(place, id);
+    },
+    [place],
+  );
+
+  const openMark = activeMarkId ? (nextMarksByKey.get(activeMarkId) ?? null) : null;
+  const openClaim = openMark?.claim && openMark.claim.kind !== "chart" ? openMark.claim : null;
+  const [, setOpenAnchorTick] = useState(0);
+  const openButton = openClaim && activeMarkId ? markButtonFor(layer.current, activeMarkId) : null;
+  useLayoutEffect(() => {
+    if (openClaim && activeMarkId && !openButton && markButtonFor(layer.current, activeMarkId)) {
+      setOpenAnchorTick((n) => n + 1);
+    }
+  }, [openClaim, activeMarkId, openButton]);
+
+  const activeHold = useCallback(
+    (source: string, on: boolean, now = false) => {
+      if (activeMarkId) holdFor(activeMarkId, source, on, now);
+    },
+    [activeMarkId, holdFor],
+  );
+  const activeDismiss = useCallback(() => {
+    if (activeMarkId) dismissFor(activeMarkId);
+  }, [activeMarkId, dismissFor]);
+  const activeSourcePickerChanged = useCallback(
+    (pickerOpen: boolean) => {
+      if (!activeMarkId) return;
+      const inter = pickerOpen
+        ? ensureInteraction(activeMarkId)
+        : interactionsRef.current.get(activeMarkId);
+      if (!inter || inter.sourcePickerOpen === pickerOpen) return;
+      inter.sourcePickerOpen = pickerOpen;
+      holdFor(activeMarkId, "source-picker", pickerOpen);
+    },
+    [activeMarkId, ensureInteraction, holdFor],
+  );
+  const returnToNote = useCallback(() => {
+    if (editor.isDestroyed || !editor.view.dom.checkVisibility()) return;
+    editor.view.focus();
+  }, [editor]);
+
+  const liveClaimFor = (mark: Mark): ShownClaim | null => {
+    if (!mark.claim) return null;
+    const id = mark.key.slice("claim:".length);
+    const now = claimNow(editor.state, id, mark.claim);
+    return readsTheSame(now, mark.claim) ? now : mark.claim;
+  };
+
+  const buttonTarget = (target: EventTarget | null): HTMLButtonElement | null =>
+    target instanceof Element ? target.closest<HTMLButtonElement>("button[data-mark-key]") : null;
+
+  const quotedWatchers = useMemo(() => {
+    if (readOnly) return [];
+    const found: {
+      id: string;
+      asks: ReturnType<typeof markDisplayInfo>["quotedAsks"];
+    }[] = [];
+    for (const mark of marks) {
+      if (!mark.claim || mark.claim.kind === "chart") continue;
+      const state = mark.claim.shown.state;
+      if (state !== "supported" && !foundElsewhere(mark.claim)) continue;
+      const id = mark.key.slice("claim:".length);
+      if (id === activeMarkId) continue;
+      const info = markDisplayInfo(editor, mark.claim, readOnly, quotedByKey.get(id));
+      if (info.quotedAsks.length > 0) found.push({ id, asks: info.quotedAsks });
+    }
+    return found;
+  }, [marks, activeMarkId, editor, readOnly, quotedByKey]);
+
+  const markElement = (mark: Mark) => {
+    if (mark.claim === null) {
+      return <EarlyMark key={mark.key} style={{ top: mark.top, left: mark.left }} />;
+    }
+    const id = mark.key.slice("claim:".length);
+    const isOpen = mark.claim.kind !== "chart" && (openId === id || peekingId === id);
+    return (
+      <MarginClaimButton
         key={mark.key}
-        markKey={mark.key.slice("claim:".length)}
+        markKey={id}
         claim={mark.claim}
         editor={editor}
-        mindId={mind.id}
-        doc={mind.doc}
+        open={isOpen}
+        guided={mark.claim.shown.state === "contradicted" && mistakeGuideActive}
+        fixingBy={readOnly ? null : (fixingByMind?.get(mark.claim.check.id) ?? null)}
+        readOnly={readOnly}
+        t={t}
         reveal={mark.delay !== null}
         style={
-          {
-            top: mark.top,
-            left: mark.left,
-            "--reveal-delay": `${mark.delay ?? 0}ms`,
-          } as CSSProperties
+          mark.delay !== null
+            ? ({ "--reveal-delay": `${mark.delay}ms` } as CSSProperties)
+            : undefined
         }
         inline={mark.inline}
         shown={mark.shown}
         selected={mark.selected}
-        onRevealed={() => {
-          reveals.current.delete(`${mark.key}:${mark.state}`);
-          setMarks((drawn) =>
-            drawn.map((each) =>
-              each.key === mark.key && each.state === mark.state ? { ...each, delay: null } : each,
-            ),
-          );
-        }}
+        quotedOnPage={quotedByKey.get(id)}
       />
     );
+  };
 
   return (
-    <div ref={layer} className="margin-checks" data-testid="margin-checks">
+    // biome-ignore lint/a11y/noStaticElementInteractions: event delegation for the margin's interactive check mark buttons (#3943).
+    <div
+      ref={layer}
+      className="margin-checks"
+      data-testid="margin-checks"
+      data-editor-focus={editorFocused || undefined}
+      data-held-selection={selectionHeld || undefined}
+      onMouseDown={(event) => {
+        if (buttonTarget(event.target)) event.preventDefault();
+      }}
+      onPointerOver={(event) => {
+        const key = buttonTarget(event.target)?.dataset.markKey ?? null;
+        if (key === hoveredKeyRef.current) return;
+        if (hoveredKeyRef.current) holdFor(hoveredKeyRef.current, "pointer", false);
+        hoveredKeyRef.current = key;
+        if (key && pointerMayAsk()) holdFor(key, "pointer", true);
+      }}
+      onPointerMove={(event) => {
+        const key = buttonTarget(event.target)?.dataset.markKey ?? null;
+        if (key && pointerMayAsk()) {
+          hoveredKeyRef.current = key;
+          holdFor(key, "pointer", true);
+        }
+      }}
+      onPointerOut={(event) => {
+        const nextKey = buttonTarget(event.relatedTarget)?.dataset.markKey ?? null;
+        if (nextKey === hoveredKeyRef.current) return;
+        if (hoveredKeyRef.current) {
+          holdFor(hoveredKeyRef.current, "pointer", false);
+          hoveredKeyRef.current = null;
+        }
+      }}
+      onFocus={(event) => {
+        const btn = buttonTarget(event.target);
+        const key = btn?.dataset.markKey;
+        if (!btn || !key) return;
+        const inter = interactionsRef.current.get(key);
+        if (inter) inter.enteredFromMark = false;
+        if (isQuietFocus(btn) || cameBack(event.nativeEvent)) return;
+        if (btn.matches(":focus-visible")) keyboardTakesOver(btn);
+        holdFor(key, "focus", true, true);
+      }}
+      onBlur={(event) => {
+        const key = buttonTarget(event.target)?.dataset.markKey;
+        if (!key) return;
+        holdFor(key, "focus", false, goingElsewhere(event.relatedTarget, cardRef.current));
+      }}
+      onKeyDown={(event) => {
+        const key = buttonTarget(event.target)?.dataset.markKey;
+        if (!key || event.nativeEvent.isComposing) return;
+        const mark = marksByKeyRef.current.get(key);
+        const claim = mark ? liveClaimFor(mark) : null;
+        if (!claim || claim.kind === "chart") return;
+        const accept = acceptKeyed(
+          event.nativeEvent,
+          key === activeMarkId ? cardRef.current : null,
+        );
+        if (accept) {
+          event.preventDefault();
+          if (!event.repeat) accept.click();
+          return;
+        }
+        if (!isSpaceKey(event) && !(event.key === "Enter" && !event.shiftKey)) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        ensureInteraction(key).enteredFromMark = true;
+        holdFor(key, "focus", true, true);
+        setClaimFocus(place, key);
+        if (claim.shown.state === "contradicted")
+          useAppStore.getState().updateGettingStarted({ mistakeSeen: true });
+      }}
+      onKeyUp={(event) => {
+        if (buttonTarget(event.target) && isSpaceKey(event)) event.preventDefault();
+      }}
+      onClick={(event) => {
+        const key = buttonTarget(event.target)?.dataset.markKey;
+        if (!key) return;
+        const mark = marksByKeyRef.current.get(key);
+        const claim = mark ? liveClaimFor(mark) : null;
+        if (!claim) return;
+        if (claim.kind === "chart") {
+          void openFigureSchedule(mind.id).catch(useAppStore.getState().reportError);
+          return;
+        }
+        if (event.detail === 0) setClaimFocus(place, key);
+        setOpenClaim(place, key);
+        if (claim.shown.state === "contradicted")
+          useAppStore.getState().updateGettingStarted({ mistakeSeen: true });
+      }}
+      onAnimationEnd={(event) => {
+        const btn = buttonTarget(event.target);
+        const key = btn?.dataset.markKey;
+        if (!btn || !key || event.target !== btn) return;
+        const mark = marksByKeyRef.current.get(key);
+        if (!mark || mark.delay === null) return;
+        reveals.current.delete(`${mark.key}:${mark.state}`);
+        setMarks((drawn) =>
+          drawn.map((each) =>
+            each.key === mark.key && each.state === mark.state ? { ...each, delay: null } : each,
+          ),
+        );
+      }}
+    >
       <OpinionCard editor={editor} mindId={mind.id} doc={mind.doc} />
       {focusedFigure && layerReady && layer.current && (
         <ClaimOutline
@@ -745,6 +1723,45 @@ export function MarginChecks({
         />
       )}
       {marks.map((mark) => markElement(mark))}
+      {quotedWatchers.map(({ id, asks }) => (
+        <QuotedWordsWatcher
+          key={id}
+          asks={asks}
+          mindId={mind.id}
+          onChange={(onPage) =>
+            setQuotedByKey((prev) => {
+              if (prev.get(id) === onPage) return prev;
+              const next = new Map(prev);
+              next.set(id, onPage);
+              return next;
+            })
+          }
+        />
+      ))}
+      {openClaim && activeMarkId && openButton && (
+        <OpenClaimPopover
+          key={activeMarkId}
+          given={openClaim}
+          markKey={activeMarkId}
+          editor={editor}
+          mindId={mind.id}
+          doc={mind.doc}
+          place={place}
+          button={openButton}
+          readOnly={readOnly}
+          pinned={openId === activeMarkId}
+          requestedFocus={focusId === activeMarkId}
+          fixingBy={readOnly ? null : (fixingByMind?.get(openClaim.check.id) ?? null)}
+          byKeyboard={byKeyboardId === activeMarkId}
+          t={t}
+          cardRef={cardRef}
+          interaction={ensureInteraction(activeMarkId)}
+          hold={activeHold}
+          dismiss={activeDismiss}
+          sourcePickerChanged={activeSourcePickerChanged}
+          returnToNote={returnToNote}
+        />
+      )}
     </div>
   );
 }

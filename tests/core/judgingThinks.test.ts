@@ -70,7 +70,7 @@ test.each([
   });
   await client.settled();
 
-  expect(claimSpans(readMind(client)).map((span) => span.check.state)).toEqual(["supported"]);
+  expect(claimSpans(readMind(client), null).map((span) => span.check.state)).toEqual(["supported"]);
   const [judged, rest] = service ? [thinking, plain] : [plain, thinking];
   expect(judged.runs.filter(isCheckRun).length).toBeGreaterThan(0);
   expect(rest.runs.filter(isCheckRun)).toEqual([]);

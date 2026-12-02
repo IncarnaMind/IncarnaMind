@@ -67,7 +67,9 @@ async function checkInNote(
     to: { blockId: `paragraph-${last}`, offset: test.note[last]?.length ?? 0 },
   });
   await client.settled();
-  const check = claimSpans(readMind(client)).find((span) => span.check.text === test.claim)?.check;
+  const check = claimSpans(readMind(client), null).find(
+    (span) => span.check.text === test.claim,
+  )?.check;
   if (!check || check.state === "checking") return null;
   return check.state === "not-checked"
     ? {

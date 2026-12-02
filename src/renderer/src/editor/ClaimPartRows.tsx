@@ -21,13 +21,9 @@ import {
   type QuotedWordsOnPage,
   shownDocumentName,
 } from "../../../shared/citations";
-import {
-  checkedScope,
-  namedReason,
-  partFoundNothing,
-  workedOutOf,
-} from "../../../shared/claimChecks";
+import { checkedScope, workedOutOf } from "../../../shared/claimChecks";
 import { coverageCount, isOwnView } from "../../../shared/claimParts";
+import { partQuotes, partReasonText, partVerdictKey } from "../../../shared/claimReason";
 import { cardRows, hasKnownDomain } from "../../../shared/claimRows";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import {
@@ -42,7 +38,6 @@ import { MetaLine } from "../components/MetaLine";
 import { dotAfter } from "../components/metaDot";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import type { PartCorrection } from "../correctionFixes";
-import { reasonText } from "../cost";
 import { useLanguage, useT } from "../i18n";
 import { openCited, quoteSaysSo } from "../openCited";
 import { useScopeName } from "../scopeDocuments";
@@ -160,11 +155,7 @@ export function cardParts({
   });
 }
 
-/** A row's quotes: an own view's are the facts the Documents hold on it, the first kept apart (#3322). */
-export const partQuotes = (part: ClaimCheckPart): readonly CitationAttributes[] =>
-  isOwnView(part) && part.unsupported?.quoted
-    ? [part.unsupported.quoted, ...part.evidence]
-    : part.evidence;
+export { partQuotes };
 
 /**
  * Whether a row shows every quote at once: what an own view or a worked-out verdict rests on
@@ -192,30 +183,7 @@ export function partTone(row: CardPart, stale: boolean): string {
 
 /** A row's verdict in words, for a screen reader, which hears every row in the sentence's order. */
 export function partVerdictText(t: Translate, row: CardPart, stale: boolean): string {
-  const { part } = row;
-  if (stale) return t("claim.why.needs-recheck");
-  if (part.verdict === null) return t(part.itself ? "claim.itself" : "claim.opinion");
-  if (row.waiting) return t("claim.state.notYetCited");
-  switch (part.verdict) {
-    case "checking":
-      return t("claim.part.checking");
-    case "supported":
-      return t("claim.state.supported");
-    case "contradicted":
-      return t("claim.why.contradicted");
-    case "not-checked":
-      return t("claim.state.not-checked");
-    default: {
-      if (isOwnView(part)) return t("claim.state.own-view");
-      const named = namedReason(part.unsupported);
-      if (named) return t(`claim.why.${named}`);
-      return partFoundNothing(part)
-        ? t("claim.why.notFound")
-        : part.unsupported?.kind === "units"
-          ? t("claim.why.unitsMayDiffer")
-          : t("claim.why.unsupported");
-    }
-  }
+  return t(partVerdictKey(row.part, { stale, waiting: row.waiting }));
 }
 
 /** Why a row needs the User, in one sentence; null for a row whose verdict says it all. */
@@ -238,46 +206,7 @@ export function partReason(
       ? t("claim.widenCitation.note")
       : t("claim.notYetCited");
   }
-  if (part.verdict === null) return t(part.itself ? "claim.itself" : "claim.opinion");
-  if (part.verdict === "checking") return t("claim.part.checking");
-  if (part.verdict === "not-checked")
-    return part.reason ? reasonText(t, language, part.reason, part.detail) : null;
-  if (part.verdict === "contradicted") return part.says;
-  if (part.verdict !== "unsupported") return null;
-  if (isOwnView(part))
-    return (
-      part.unsupported?.reason ||
-      (partQuotes(part).length === 0 ? t("claim.ownView.nothing") : null)
-    );
-  if (part.unsupported?.kind === "forecast-certainty") return t("claim.forecast");
-  if (part.unsupported?.kind === "unbacked-cause") return t("claim.unbackedCause");
-  if (part.unsupported?.kind === "units" && part.unsupported.units) {
-    return t(
-      part.unsupported.units === "another"
-        ? "claim.unsupported.unitsDiffer"
-        : "claim.unsupported.unitsNotGiven",
-    );
-  }
-  if (part.unsupported?.kind === "sign") return t("claim.unsupported.signDiffers");
-  if (part.unsupported?.unconfirmed)
-    return [t("claim.unsupported.notConfirmed"), part.unsupported.reason]
-      .filter(Boolean)
-      .join(language === "zh-CN" ? "" : " ");
-  if (part.unsupported?.reason) return part.unsupported.reason;
-  // Its quote is a Passage the check found that doesn't back it, as a one-part card's is (#770).
-  if (part.evidence.length > 0) return t("claim.unsupported.differs");
-  // A Passage judged with nothing kept to quote is Unsupported, never Not found (#1608).
-  if (part.unsupported?.found) return t("claim.unsupported.noReason");
-  if (read)
-    return t(
-      read.pages === read.of
-        ? "claim.readAll.notFound"
-        : read.of === 1
-          ? "claim.readSome.notFound.one"
-          : "claim.readSome.notFound",
-      { scope: lookedIn, pages: read.pages, of: read.of },
-    );
-  return t("claim.unsupported.notFound", { scope: lookedIn });
+  return partReasonText(t, language, part, { lookedIn, read });
 }
 
 /** The scope a parts card's check looked in, by its name. */
@@ -399,9 +328,9 @@ export function PartQuote({
     id !== null &&
     editor.isEditable &&
     noteDocOf(editor) !== null &&
-    partCitationOwner(editor.state.doc, id) !== null;
+    partCitationOwner(editor.state, id) !== null;
   const signOff = id
-    ? citationSignOff(records, editor.state.doc, id, citation, versions, personId)
+    ? citationSignOff(records, editor.state, id, citation, versions, personId)
     : null;
   const toggle = () => {
     const signer = currentSigner();

@@ -6,7 +6,7 @@
  */
 import { Extension, Mark } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -51,6 +51,9 @@ import { ySyncOf } from "../../../shared/markKeys";
 import { sameScope } from "../../../shared/searchScope";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
+import type { WorkbookCheck } from "../../../shared/verification";
+import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
+import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
 
 /** Every attribute a check's mark keeps: all of `StoredClaimCheck`, never read from pasted HTML. */
 const ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
@@ -124,7 +127,7 @@ export const ClaimCheck = Mark.create({
               ? undefined
               : null,
           parseHTML: () => null,
-          renderHTML: () => ({}),
+          rendered: false,
         },
       ]),
     ),
@@ -174,7 +177,7 @@ export function paragraphPlaces(
   return places;
 }
 
-export function claimPlaces(
+function computeClaimPlaces(
   block: ProseMirrorNode,
   pos: number,
   skip: (child: ProseMirrorNode, start: number) => boolean = () => false,
@@ -224,6 +227,26 @@ export function claimPlaces(
 }
 
 /**
+ * Per-block zero-based sentence places shared between `ClaimChecks` and `noteHealth` (#3943).
+ */
+const zeroPlacesCache = new WeakMap<ProseMirrorNode, ReturnType<typeof computeClaimPlaces>>();
+
+export function claimPlaces(
+  block: ProseMirrorNode,
+  pos: number,
+  skip?: (child: ProseMirrorNode, start: number) => boolean,
+) {
+  if (pos === 0 && skip === undefined) {
+    const cached = zeroPlacesCache.get(block);
+    if (cached) return cached;
+    const computed = computeClaimPlaces(block, 0);
+    zeroPlacesCache.set(block, computed);
+    return computed;
+  }
+  return computeClaimPlaces(block, pos, skip);
+}
+
+/**
  * Where characters `from`–`to` of a check's sentence, as its check read it, are in the document;
  * null when the sentence has moved or changed.
  */
@@ -269,16 +292,53 @@ function checkOf(value: unknown): ClaimCheckAttributes | null {
   return check;
 }
 
+interface BlockCheck {
+  span: ClaimSpan;
+  /** The Citation nodes' attributes within `span.sentence`, cached with the block (#3943). */
+  citations: readonly Record<string, unknown>[];
+}
+
 /**
  * The checks in each text block, placed as if the block began the document: a block a change
- * leaves alone is the same node, so its checks are found once, not again at every keystroke (#3943).
+ * leaves alone is the same node, so its checks and their Citations are found once, not again at
+ * every keystroke (#3943).
  */
-const blockChecks = new WeakMap<ProseMirrorNode, readonly ClaimSpan[]>();
+const blockChecks = new WeakMap<ProseMirrorNode, readonly BlockCheck[]>();
 
-function checksOfBlock(block: ProseMirrorNode): readonly ClaimSpan[] {
+function citationsInBlockRange(
+  block: ProseMirrorNode,
+  inline: readonly { node: ProseMirrorNode; at: number; pos: number }[],
+  hasContainerInline: boolean,
+  sentenceFrom: number,
+  sentenceTo: number,
+): readonly Record<string, unknown>[] {
+  if (!hasContainerInline) {
+    const found: Record<string, unknown>[] = [];
+    for (const each of inline) {
+      if (
+        each.node.type.name === CITATION_NODE &&
+        each.pos >= sentenceFrom &&
+        each.pos < sentenceTo
+      )
+        found.push(each.node.attrs);
+    }
+    return found;
+  }
+  const relFrom = sentenceFrom - 1;
+  const relTo = sentenceTo - 1;
+  const found: Record<string, unknown>[] = [];
+  block.nodesBetween(relFrom, relTo, (node, relPos) => {
+    if (node.type.name === CITATION_NODE && relPos >= relFrom && relPos < relTo)
+      found.push(node.attrs);
+    return true;
+  });
+  return found;
+}
+
+function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
   const known = blockChecks.get(block);
   if (known) return known;
-  const spans: ClaimSpan[] = [];
+  const entries: BlockCheck[] = [];
   const found = new Map<string, { check: ClaimCheckAttributes; from: number; to: number }>();
   block.forEach((child, offset) => {
     if (child.type.name === CITATION_NODE) return;
@@ -299,7 +359,8 @@ function checksOfBlock(block: ProseMirrorNode): readonly ClaimSpan[] {
   });
   if (found.size > 0) {
     const places = claimPlaces(block, 0);
-    const { text, starts, ends, sentences } = places;
+    const { text, starts, ends, sentences, inline } = places;
+    const hasContainerInline = inline.some((each) => !each.node.isLeaf);
     for (const { check, from, to } of found.values()) {
       let markedStart = starts.indexOf(from);
       let markedEnd = ends.indexOf(to) + 1;
@@ -322,27 +383,57 @@ function checksOfBlock(block: ProseMirrorNode): readonly ClaimSpan[] {
       const blockId = block.attrs[BLOCK_ID_ATTRIBUTE];
       const placeFrom = places.rawStarts[start];
       const placeTo = places.rawEnds[end - 1];
-      spans.push({
-        check,
-        from,
-        to,
-        sentence: {
-          from: range.from,
-          to: Math.max(range.to, touched.at(-1)?.to ?? 0),
-          text: text.slice(start, end),
+      const sentenceFrom = range.from;
+      const sentenceTo = Math.max(range.to, touched.at(-1)?.to ?? 0);
+      entries.push({
+        span: {
+          check,
+          from,
+          to,
+          sentence: {
+            from: sentenceFrom,
+            to: sentenceTo,
+            text: text.slice(start, end),
+          },
+          ...(typeof blockId === "string" &&
+            typeof placeFrom === "number" &&
+            typeof placeTo === "number" && { place: { blockId, from: placeFrom, to: placeTo } }),
         },
-        ...(typeof blockId === "string" &&
-          typeof placeFrom === "number" &&
-          typeof placeTo === "number" && { place: { blockId, from: placeFrom, to: placeTo } }),
+        citations: citationsInBlockRange(
+          block,
+          inline,
+          hasContainerInline,
+          sentenceFrom,
+          sentenceTo,
+        ),
       });
     }
   }
-  blockChecks.set(block, spans);
-  return spans;
+  blockChecks.set(block, entries);
+  return entries;
 }
 
-/** Every check in the document, top to bottom. */
-export function claimSpans(doc: ProseMirrorNode): ClaimSpan[] {
+/**
+ * The checks of the text block at `pos`, as `checksOfBlock` places them, but for a mark an earlier
+ * check left on a row label of `workbook`, as the core reads them (#3506): every walk over a
+ * Note's checks reads them here.
+ */
+function checksAt(
+  doc: ProseMirrorNode,
+  block: ProseMirrorNode,
+  pos: number,
+  workbook: WorkbookCheck | null,
+): readonly BlockCheck[] {
+  const checks = checksOfBlock(block);
+  const labels = checks.length > 0 ? rowLabelAt(doc, pos + 1, workbook) : null;
+  return labels ? checks.filter(({ span }) => !labels(span.sentence.text)) : checks;
+}
+
+/**
+ * Every check in the document, top to bottom: the one reading of a Note's marks. A mark an earlier
+ * check left on a row label of `workbook` isn't one, as the core reads it (#3506).
+ */
+export function claimSpans(doc: ProseMirrorNode, workbook: WorkbookCheck | null): ClaimSpan[] {
   const spans: ClaimSpan[] = [];
   doc.descendants((block, pos) => {
     if (block.type.name === CHART_NODE) {
@@ -362,7 +453,7 @@ export function claimSpans(doc: ProseMirrorNode): ClaimSpan[] {
       return false;
     }
     if (!block.isTextblock) return true;
-    for (const span of checksOfBlock(block))
+    for (const { span } of checksAt(doc, block, pos, workbook))
       spans.push({
         ...span,
         from: span.from + pos,
@@ -433,6 +524,8 @@ export interface ClaimContext {
   keptInside?: ((documentId: string) => string | null) | null;
   /** What each result that keeps what it was judged with would be judged with now, as the core says (`useJudgedNow`). */
   judgedNow?: ReadonlyMap<string, JudgedWith> | null;
+  /** A verified workbook's cells: a mark on a cell that only labels its row isn't shown (#3506). */
+  workbook?: WorkbookCheck | null;
 }
 
 /** A result as it shows now, read as the core reads it, with what its line would be judged with now. */
@@ -472,6 +565,13 @@ export interface ShownClaim extends ClaimSpan {
   holdsWithItsText?: boolean;
 }
 
+interface ClaimDecoration {
+  from: number;
+  to: number;
+  kind: "node" | "inline";
+  attrs: Record<string, string>;
+}
+
 interface ClaimState {
   context: ClaimContext;
   claims: readonly ShownClaim[];
@@ -483,6 +583,12 @@ interface ClaimState {
   rooms: ReadonlyMap<string, number>;
   /** Whether the Note shows every result (`setClaimEveryResult`, #3358). */
   everyResult: boolean;
+  /** Whether any reading read the rest of the Note (as an `Id.` or `supra` does). */
+  hasReadNote: boolean;
+  /** Stable identity token while every claim's `check` and `shown` remain identical (#3943). */
+  checksToken: object;
+  /** Cached per-claim decoration descriptors, shifted per block without rescanning unchanged blocks. */
+  claimDecorations: readonly ClaimDecoration[];
   decorations: DecorationSet;
 }
 
@@ -576,6 +682,31 @@ function figuresReadAlike(check: ClaimCheckAttributes, a: ClaimContext, b: Claim
   );
 }
 
+function sameVersionsMap(
+  a: ReadonlyMap<string, string> | null | undefined,
+  b: ReadonlyMap<string, string> | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [id, hash] of a) {
+    if (b.get(id) !== hash) return false;
+  }
+  return true;
+}
+
+function sameJudgedMap(
+  a: ReadonlyMap<string, JudgedWith> | null | undefined,
+  b: ReadonlyMap<string, JudgedWith> | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if ((a?.size ?? 0) === 0 && (b?.size ?? 0) === 0) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [id, value] of a) {
+    if (!sameJudgedWith(value, b.get(id))) return false;
+  }
+  return true;
+}
+
 /**
  * Whether a check reads the same against two contexts: everything of them it reads is the same. Of
  * what results would be judged with now it reads only its own line, and of the figures' contexts
@@ -586,6 +717,7 @@ function readsAlike(check: ClaimCheckAttributes, a: ClaimContext, b: ClaimContex
   const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof ClaimContext)[]);
   for (const key of keys) {
     if (a[key] === b[key]) continue;
+    if (key === "versions" && sameVersionsMap(a.versions, b.versions)) continue;
     if (key === "scope" && a.scope && b.scope && sameScope(a.scope, b.scope)) continue;
     if (
       key === "judgedNow" &&
@@ -654,32 +786,106 @@ function shownClaim(
   };
 }
 
+const sameClaimShown = (a: ClaimCheckShown, b: ClaimCheckShown): boolean => {
+  if (a === b) return true;
+  if (a.state !== b.state) return false;
+  if (a.state === "not-checked" && b.state === "not-checked") return a.reason === b.reason;
+  if (a.state === "needs-recheck" && b.state === "needs-recheck") return a.why === b.why;
+  return true;
+};
+
 function readingOf(
   doc: ProseMirrorNode,
   span: ClaimSpan,
   context: ClaimContext,
   note: ReturnType<typeof noteOf>,
+  preHeld?: readonly Record<string, unknown>[],
 ): Reading {
-  const held = citationNodesWithin(doc, span.sentence);
+  const held = preHeld ?? citationNodesWithin(doc, span.sentence);
   const before = readings.get(span.check);
+  const heldSame = before !== undefined && sameItems(before.held, held);
   if (
     before &&
     !before.readNote &&
     before.text === span.sentence.text &&
-    sameItems(before.held, held) &&
+    heldSame &&
     readsAlike(span.check, before.context, context)
   )
     return before;
   let readNote = false;
-  const citations = held.map(citationAttributesOf);
-  const shown = onlyNamesItsSource(span.sentence.text, citations)
+  const prevShown = before && before.shown !== "kept" ? before.shown : null;
+  const citations = (heldSame && prevShown?.citations) || held.map(citationAttributesOf);
+  let shown = onlyNamesItsSource(span.sentence.text, citations)
     ? null
     : shownClaim(doc, span, citations, context, note, () => {
         readNote = true;
       });
+  if (
+    prevShown &&
+    shown &&
+    shown !== "kept" &&
+    sameClaimShown(prevShown.shown, shown.shown) &&
+    prevShown.reads === shown.reads &&
+    prevShown.citations === shown.citations &&
+    prevShown.holdsWithItsText === shown.holdsWithItsText
+  ) {
+    shown = prevShown;
+  }
   const reading: Reading = { text: span.sentence.text, held, context, readNote, shown };
   readings.set(span.check, reading);
   return reading;
+}
+
+function readAllClaims(
+  doc: ProseMirrorNode,
+  context: ClaimContext,
+): Pick<ClaimState, "claims" | "kept" | "hasReadNote"> {
+  const claims: ShownClaim[] = [];
+  const kept: KeptMark[] = [];
+  const note = noteOf(doc);
+  let hasReadNote = false;
+  doc.descendants((block, pos) => {
+    if (block.type.name === CHART_NODE) {
+      const check = checkOf(block.attrs[CLAIM_CHECK_MARK]);
+      if (check) {
+        const span: ClaimSpan = {
+          kind: "chart",
+          check,
+          from: pos,
+          to: pos + block.nodeSize,
+          sentence: {
+            from: pos,
+            to: pos + block.nodeSize,
+            text: chartCheckText(readChart(block.attrs)),
+          },
+        };
+        const shown = shownClaim(doc, span, [], context, note, () => undefined);
+        if (shown === "kept") kept.push({ from: span.from, to: span.to, text: span.sentence.text });
+        else claims.push({ ...span, ...shown });
+      }
+      return false;
+    }
+    if (!block.isTextblock) return true;
+    for (const entry of checksAt(doc, block, pos, context.workbook ?? null)) {
+      const span: ClaimSpan = {
+        ...entry.span,
+        from: entry.span.from + pos,
+        to: entry.span.to + pos,
+        sentence: {
+          ...entry.span.sentence,
+          from: entry.span.sentence.from + pos,
+          to: entry.span.sentence.to + pos,
+        },
+      };
+      const reading = readingOf(doc, span, context, note, entry.citations);
+      if (reading.readNote) hasReadNote = true;
+      if (reading.shown === "kept")
+        kept.push({ from: span.from, to: span.to, text: span.sentence.text });
+      else if (reading.shown) claims.push({ ...span, ...reading.shown });
+    }
+    return false;
+  });
+  return { claims, kept, hasReadNote };
 }
 
 /** The checks in a document as they show now, and the sentences the User keeps as their own view. */
@@ -687,18 +893,7 @@ export function claimsOf(
   doc: ProseMirrorNode,
   context: ClaimContext,
 ): Pick<ClaimState, "claims" | "kept"> {
-  const claims: ShownClaim[] = [];
-  const kept: KeptMark[] = [];
-  const note = noteOf(doc);
-  for (const span of claimSpans(doc)) {
-    // A chart's check reads its points, which no reading keeps: it is read each time.
-    const shown =
-      span.kind === "chart"
-        ? shownClaim(doc, span, [], context, note, () => undefined)
-        : readingOf(doc, span, context, note).shown;
-    if (shown === "kept") kept.push({ from: span.from, to: span.to, text: span.sentence.text });
-    else if (shown) claims.push({ ...span, ...shown });
-  }
+  const { claims, kept } = readAllClaims(doc, context);
   return { claims, kept };
 }
 
@@ -719,6 +914,58 @@ export function claimWash(
     : null;
 }
 
+function claimDecorationsFor(
+  doc: ProseMirrorNode,
+  claims: readonly ShownClaim[],
+  inline: boolean,
+  rooms: ReadonlyMap<string, number>,
+  everyResult: boolean,
+): ClaimDecoration[] {
+  const items: ClaimDecoration[] = [];
+  for (const claim of claims) {
+    const { shown, check, from, to, kind } = claim;
+    const wash = claimWash(shown, check, everyResult);
+    if (wash) {
+      items.push({
+        from,
+        to,
+        kind: kind === "chart" ? "node" : "inline",
+        attrs: { class: `claim-wash claim-wash--${wash}` },
+      });
+    }
+    // A folded Mind draws each mark at its sentence's end, in the text, so the fold's 40px gutter
+    // stays the text's: the sentence's last word or Citation marker keeps the mark's room in its own
+    // box, its width plus 4px before it — and 4px after it too when the next sentence follows without
+    // a space (Chinese full-width punctuation, #3819), so the mark never sits against the next word.
+    if (inline && markShown(claim, everyResult)) {
+      const resolved = doc.resolve(claim.sentence.to);
+      const after =
+        resolved.parentOffset < resolved.parent.content.size
+          ? doc.textBetween(claim.sentence.to, claim.sentence.to + 1, "", "")
+          : "";
+      const trailing = after !== "" && !/\s/u.test(after) ? INLINE_GAP : 0;
+      items.push({
+        from: claim.sentence.to - 1,
+        to: claim.sentence.to,
+        kind: "inline",
+        attrs: {
+          class: INLINE_ROOM,
+          style: `padding-right: ${(rooms.get(claim.check.id) ?? 0) + INLINE_GAP + trailing}px`,
+        },
+      });
+    }
+  }
+  return items;
+}
+
+function materializeClaimDecorations(items: readonly ClaimDecoration[]): Decoration[] {
+  return items.map((item) =>
+    item.kind === "node"
+      ? Decoration.node(item.from, item.to, item.attrs)
+      : Decoration.inline(item.from, item.to, item.attrs),
+  );
+}
+
 function stateOf(
   doc: ProseMirrorNode,
   context: ClaimContext,
@@ -726,34 +973,8 @@ function stateOf(
   rooms: ReadonlyMap<string, number> = NO_ROOMS,
   everyResult = false,
 ): ClaimState {
-  const { claims, kept } = claimsOf(doc, context);
-  const washes = claims.flatMap(({ shown, check, from, to, kind }) => {
-    const wash = claimWash(shown, check, everyResult);
-    if (!wash) return [];
-    const look = { class: `claim-wash claim-wash--${wash}` };
-    return [kind === "chart" ? Decoration.node(from, to, look) : Decoration.inline(from, to, look)];
-  });
-  // A folded Mind draws each mark at its sentence's end, in the text, so the fold's 40px gutter
-  // stays the text's: the sentence's last word or Citation marker keeps the mark's room in its own
-  // box, its width plus 4px before it — and 4px after it too when the next sentence follows without
-  // a space (Chinese full-width punctuation, #3819), so the mark never sits against the next word.
-  const roomsOf = inline
-    ? claims.flatMap((claim) => {
-        if (!markShown(claim, everyResult)) return [];
-        const resolved = doc.resolve(claim.sentence.to);
-        const after =
-          resolved.parentOffset < resolved.parent.content.size
-            ? doc.textBetween(claim.sentence.to, claim.sentence.to + 1, "", "")
-            : "";
-        const trailing = after !== "" && !/\s/u.test(after) ? INLINE_GAP : 0;
-        return [
-          Decoration.inline(claim.sentence.to - 1, claim.sentence.to, {
-            class: INLINE_ROOM,
-            style: `padding-right: ${(rooms.get(claim.check.id) ?? 0) + INLINE_GAP + trailing}px`,
-          }),
-        ];
-      })
-    : [];
+  const { claims, kept, hasReadNote } = readAllClaims(doc, context);
+  const claimDecorations = claimDecorationsFor(doc, claims, inline, rooms, everyResult);
   return {
     context,
     claims,
@@ -761,7 +982,178 @@ function stateOf(
     inline,
     rooms,
     everyResult,
-    decorations: DecorationSet.create(doc, [...washes, ...roomsOf]),
+    hasReadNote,
+    checksToken: {},
+    claimDecorations,
+    decorations: DecorationSet.create(doc, materializeClaimDecorations(claimDecorations)),
+  };
+}
+
+function shiftClaim(claim: ShownClaim, by: number): ShownClaim {
+  return by === 0
+    ? claim
+    : {
+        ...claim,
+        from: claim.from + by,
+        to: claim.to + by,
+        sentence: {
+          ...claim.sentence,
+          from: claim.sentence.from + by,
+          to: claim.sentence.to + by,
+        },
+      };
+}
+
+function shiftKept(kept: KeptMark, by: number): KeptMark {
+  return by === 0 ? kept : { ...kept, from: kept.from + by, to: kept.to + by };
+}
+
+function shiftClaimDecoration(deco: ClaimDecoration, by: number): ClaimDecoration {
+  return by === 0 ? deco : { ...deco, from: deco.from + by, to: deco.to + by };
+}
+
+function applyChangedBlocks(
+  tr: Transaction,
+  prev: ClaimState,
+  changed: readonly ChangedTextBlock[],
+): ClaimState {
+  if (changed.length === 0) return prev;
+  const { context, inline, rooms, everyResult } = prev;
+  const doc = tr.doc;
+  const note = noteOf(doc);
+  const nextClaims: ShownClaim[] = [];
+  const nextKept: KeptMark[] = [];
+  const nextClaimDecorations: ClaimDecoration[] = [];
+  let hasReadNote = false;
+  let sameChecks = true;
+  let claimIndex = 0;
+  let keptIndex = 0;
+  let decoIndex = 0;
+  let shift = 0;
+  const mapDecorations = stepsStayWithinChanged(tr, changed);
+  let decorations = mapDecorations ? prev.decorations.map(tr.mapping, doc) : DecorationSet.empty;
+  const addedDecorations: ClaimDecoration[] = [];
+
+  const workbook = context.workbook ?? null;
+  for (const { beforeFrom, beforeTo, afterFrom, afterTo, block } of withRowsOfChanged(
+    doc,
+    changed,
+    workbook,
+  )) {
+    while (claimIndex < prev.claims.length) {
+      const each = prev.claims[claimIndex];
+      if (!each || each.from >= beforeFrom) break;
+      nextClaims.push(shiftClaim(each, shift));
+      claimIndex++;
+    }
+    const prevBlockClaims: ShownClaim[] = [];
+    while (claimIndex < prev.claims.length) {
+      const each = prev.claims[claimIndex];
+      if (!each || each.from >= beforeTo) break;
+      prevBlockClaims.push(each);
+      claimIndex++;
+    }
+    while (keptIndex < prev.kept.length) {
+      const each = prev.kept[keptIndex];
+      if (!each || each.from >= beforeFrom) break;
+      nextKept.push(shiftKept(each, shift));
+      keptIndex++;
+    }
+    while (keptIndex < prev.kept.length) {
+      const each = prev.kept[keptIndex];
+      if (!each || each.from >= beforeTo) break;
+      keptIndex++;
+    }
+    while (decoIndex < prev.claimDecorations.length) {
+      const each = prev.claimDecorations[decoIndex];
+      if (!each || each.from >= beforeFrom) break;
+      nextClaimDecorations.push(shiftClaimDecoration(each, shift));
+      decoIndex++;
+    }
+    while (decoIndex < prev.claimDecorations.length) {
+      const each = prev.claimDecorations[decoIndex];
+      if (!each || each.from >= beforeTo) break;
+      decoIndex++;
+    }
+    if (mapDecorations && afterFrom + 1 < afterTo - 1) {
+      const stale = decorations
+        .find(afterFrom, afterTo)
+        .filter((deco) => deco.from >= afterFrom + 1 && deco.to <= afterTo - 1);
+      if (stale.length > 0) decorations = decorations.remove(stale);
+    }
+    const blockClaims: ShownClaim[] = [];
+    for (const entry of checksAt(doc, block, afterFrom, workbook)) {
+      const span: ClaimSpan = {
+        ...entry.span,
+        from: entry.span.from + afterFrom,
+        to: entry.span.to + afterFrom,
+        sentence: {
+          ...entry.span.sentence,
+          from: entry.span.sentence.from + afterFrom,
+          to: entry.span.sentence.to + afterFrom,
+        },
+      };
+      const reading = readingOf(doc, span, context, note, entry.citations);
+      if (reading.readNote) hasReadNote = true;
+      if (reading.shown === "kept") {
+        nextKept.push({ from: span.from, to: span.to, text: span.sentence.text });
+      } else if (reading.shown) {
+        const entryClaim: ShownClaim = { ...span, ...reading.shown };
+        nextClaims.push(entryClaim);
+        blockClaims.push(entryClaim);
+      }
+    }
+    if (
+      sameChecks &&
+      (prevBlockClaims.length !== blockClaims.length ||
+        prevBlockClaims.some(
+          (was, at) => was.check !== blockClaims[at]?.check || was.shown !== blockClaims[at]?.shown,
+        ))
+    ) {
+      sameChecks = false;
+    }
+    if (blockClaims.length > 0) {
+      const blockDecos = claimDecorationsFor(doc, blockClaims, inline, rooms, everyResult);
+      nextClaimDecorations.push(...blockDecos);
+      if (mapDecorations) addedDecorations.push(...blockDecos);
+    }
+    shift = afterTo - beforeTo;
+  }
+
+  while (claimIndex < prev.claims.length) {
+    const each = prev.claims[claimIndex];
+    if (each) nextClaims.push(shiftClaim(each, shift));
+    claimIndex++;
+  }
+  while (keptIndex < prev.kept.length) {
+    const each = prev.kept[keptIndex];
+    if (each) nextKept.push(shiftKept(each, shift));
+    keptIndex++;
+  }
+  while (decoIndex < prev.claimDecorations.length) {
+    const each = prev.claimDecorations[decoIndex];
+    if (each) nextClaimDecorations.push(shiftClaimDecoration(each, shift));
+    decoIndex++;
+  }
+  if (!mapDecorations) {
+    decorations =
+      nextClaimDecorations.length > 0
+        ? DecorationSet.create(doc, materializeClaimDecorations(nextClaimDecorations))
+        : DecorationSet.empty;
+  } else if (addedDecorations.length > 0) {
+    decorations = decorations.add(doc, materializeClaimDecorations(addedDecorations));
+  }
+  return {
+    context,
+    claims: nextClaims,
+    kept: nextKept,
+    inline,
+    rooms,
+    everyResult,
+    hasReadNote,
+    checksToken: sameChecks ? prev.checksToken : {},
+    claimDecorations: nextClaimDecorations,
+    decorations,
   };
 }
 
@@ -939,6 +1331,10 @@ function rowAround(doc: ProseMirrorNode, at: number): { from: number; to: number
   return null;
 }
 
+/** `claimSpans` of an editor's Note, with the workbook its checks are read with (`setClaimContext`). */
+export const claimSpansIn = (state: EditorState): ClaimSpan[] =>
+  claimSpans(state.doc, claimsKey.getState(state)?.context.workbook ?? null);
+
 /**
  * How a figure's check shows, and whether that check worked it out again from its kept
  * inputs (a calculated figure's "Inputs found · recalculated").
@@ -953,7 +1349,7 @@ export function figureShownIn(
 ): ClaimCheckShown & { recalculated?: true } {
   const context = claimsKey.getState(state)?.context ?? NO_CONTEXT;
   const row = at === null ? null : rowAround(state.doc, at);
-  for (const span of claimSpans(state.doc)) {
+  for (const span of claimSpans(state.doc, context.workbook ?? null)) {
     // A figure pasted elsewhere with the same id never takes another sentence's check; a table
     // cell's figure is checked with its row's.
     if (
@@ -1003,6 +1399,12 @@ export function figureShownIn(
 }
 
 const NONE_KEPT: readonly KeptMark[] = [];
+const EMPTY_CHECKS_TOKEN: object = {};
+
+/** Stable identity token while every claim's `check` and `shown` remain unchanged (#3943). */
+export function claimChecksToken(state: EditorState): object {
+  return claimsKey.getState(state)?.checksToken ?? EMPTY_CHECKS_TOKEN;
+}
 
 /** The marks the User keeps as their own view, at their places: not counted. */
 export function keptSpans(state: EditorState): readonly KeptMark[] {
@@ -1019,13 +1421,15 @@ export function setClaimContext(
     now?.scope === context.scope ||
     (now?.scope && context.scope && sameScope(now.scope, context.scope));
   if (
-    now?.versions === context.versions &&
+    now &&
+    sameVersionsMap(now.versions, context.versions) &&
     now.folderId === context.folderId &&
     sameScopes &&
     now.figureContexts === context.figureContexts &&
     now.figurePlaces === context.figurePlaces &&
     now.keptInside === context.keptInside &&
-    now.judgedNow === context.judgedNow &&
+    sameJudgedMap(now.judgedNow, context.judgedNow) &&
+    now.workbook === context.workbook &&
     now.footing === context.footing
   )
     return;
@@ -1057,15 +1461,18 @@ export function everyResultShown(state: EditorState): boolean {
 }
 
 /** Keeps the checks, how they show, and the washes behind sentences found unsupported or contradicted. */
-export const ClaimChecks = Extension.create({
+export const ClaimChecks = Extension.create<{ context?: () => ClaimContext }>({
   name: "claimChecks",
 
+  addOptions: () => ({}),
+
   addProseMirrorPlugins() {
+    const initialContext = this.options.context;
     return [
       new Plugin<ClaimState>({
         key: claimsKey,
         state: {
-          init: (_config, state) => stateOf(state.doc, NO_CONTEXT),
+          init: (_config, state) => stateOf(state.doc, initialContext?.() ?? NO_CONTEXT),
           apply: (tr, claims) => {
             const context = tr.getMeta(CONTEXT) as ClaimContext | undefined;
             const inline = tr.getMeta(INLINE) as boolean | undefined;
@@ -1084,11 +1491,14 @@ export const ClaimChecks = Extension.create({
                 rooms ?? claims.rooms,
                 every ?? claims.everyResult,
               );
+            if (!tr.docChanged) return claims;
             // An edit keeps the figures' contexts until the next are read, as it keeps their
             // footing: a figure of the edited sentence reads as edited by its own words at once.
-            return tr.docChanged
-              ? stateOf(tr.doc, claims.context, claims.inline, claims.rooms, claims.everyResult)
-              : claims;
+            if (!claims.hasReadNote) {
+              const changed = changedTextBlocks(tr.before, tr.doc);
+              if (changed !== null) return applyChangedBlocks(tr, claims, changed);
+            }
+            return stateOf(tr.doc, claims.context, claims.inline, claims.rooms, claims.everyResult);
           },
         },
         props: {

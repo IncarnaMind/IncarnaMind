@@ -154,7 +154,7 @@ test("the same chart Check survives core/editor round trip, update, Undo and rem
   checkedChart(blocks, element);
   expect(checkedSentences(blocks)).toHaveLength(1);
   const pm = yXmlFragmentToProseMirrorRootNode(blocks, schema);
-  expect(claimSpans(pm)).toMatchObject([
+  expect(claimSpans(pm, null)).toMatchObject([
     { kind: "chart", from: 0, to: 1, sentence: { text: chartCheckText(chart()) } },
   ]);
   const copied = new Y.Doc();
@@ -218,8 +218,8 @@ test.each(["title", "row-label", "series-label", "shown", "coordinate"] as const
       createElement({ type: "chart", attrs: { id: "chart", ...changed, claimCheck: check } }),
     ]);
     const pm = yXmlFragmentToProseMirrorRootNode(blocks, schema);
-    expect(claimSpans(pm)[0]?.sentence.text).toBe(checkedSentences(blocks)[0]?.sentence);
-    expect(claimSpans(pm)[0]?.sentence.text).not.toBe(check.text);
+    expect(claimSpans(pm, null)[0]?.sentence.text).toBe(checkedSentences(blocks)[0]?.sentence);
+    expect(claimSpans(pm, null)[0]?.sentence.text).not.toBe(check.text);
     const current = figuresInMind(blocks);
     const projected = claimsOf(pm, {
       footing: "not-yet-known",
@@ -260,7 +260,7 @@ test("a Chart's internal Check is never serialized or imported from HTML", () =>
   chartElement.setAttribute("data-claim-check", JSON.stringify(checkedSentences(blocks)[0]?.check));
   const pasted = ProseMirrorDOMParser.fromSchema(schema).parse(container);
   expect(pasted.child(0).attrs.claimCheck).toBeNull();
-  expect(claimSpans(pasted)).toEqual([]);
+  expect(claimSpans(pasted, null)).toEqual([]);
 });
 
 test("an unchecked Chart contributes one to-check owner rather than disappearing from health", () => {
