@@ -7,7 +7,7 @@
  * this device for as long as IncarnaMind runs.
  */
 
-import type { CheckShare } from "../answers/checks/judgedOutside";
+import type { CheckNumbering, CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
   type AgentActivity,
@@ -80,6 +80,8 @@ export interface CheckRun {
   stoppedFor?: () => "unshared" | "time-limit" | null;
   /** The Note's sentences this run draws from, with the runs beside it (#3946). */
   share?: CheckShare;
+  /** Records each task this run draws on `share` so releasing unlanded work touches only its own (#4057). */
+  onShareTask?: (task: string) => void;
   /**
    * Each call of the run, as its activity row records it: the check hears its own calls and none of
    * the agent's other connections, which may check the same Note meanwhile (#3955).
@@ -145,6 +147,11 @@ export interface ConversationHears {
    * resumed with earlier reads unknown (#4050).
    */
   sessionReads?(): readonly string[] | null;
+  /**
+   * Begins the key of every check run this conversation's reports record under, so the turn's end
+   * finalizes its own unkept evidence and no other check's (#4057).
+   */
+  checkRunPrefix?: string;
 }
 
 /** What a conversation's run hears of one call it started. */
@@ -175,6 +182,17 @@ export interface CallHears {
    * that asked has closed (#3901). Absent: the one that asked applies them.
    */
   applies?(): boolean;
+  /**
+   * The Note's shared check state for this turn (#4057): created on `check_mind_yourself`, looked
+   * up without creating on `report_check` / `sheetsFrom`.
+   */
+  checkShare?(mindId: string, create: boolean): CheckShare | undefined;
+  /** Conversation-scoped per-Note sentence numbering carried across turns (#4057). */
+  checkNumbering?(mindId: string): CheckNumbering | undefined;
+  /** Records a task drawn on `mindId`'s share so only this turn's tasks are released on end (#4057). */
+  onShareTask?(mindId: string, task: string): void;
+  /** Called when a check in this turn hits a repeated whole-call refusal (#4057). */
+  onCheckRepeated?(mindId: string, detail?: RepeatedRefusalDetail): void;
 }
 
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */

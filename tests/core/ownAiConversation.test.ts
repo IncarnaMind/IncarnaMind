@@ -6804,13 +6804,22 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         });
         return { kind: "finished", reply: "Reported one sentence." };
       }
-      // Report the remaining sentence.
+      // Draw and report the remaining sentence in this turn.
+      const next = structured<{ task: string; sentences: { n: number }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
+      );
       await agent.callTool({
         name: "report_check",
         arguments: {
           mindId: createdId,
-          task: savedTask,
-          results: [{ n: 2, verdict: "not found", explanation: "Not in the report." }],
+          task: next.task,
+          results: [
+            {
+              n: next.sentences[0]?.n ?? 2,
+              verdict: "not found",
+              explanation: "Not in the report.",
+            },
+          ],
         },
       });
       return { kind: "finished", reply: "Finished checking." };
@@ -6934,6 +6943,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           },
         });
         return { kind: "finished", reply: "Reported paragraph." };
+      }
+      if (!request.prompt.includes("check table and chart")) {
+        return { kind: "finished", reply: "Leaving paragraph not checked for now." };
       }
       const task = structured<{ task: string; sentences: { n: number }[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
@@ -7441,7 +7453,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           expect(reported.unreported).toEqual([]);
           return { kind: "finished", reply: "Stopped after unconfirmed calculation." };
         }
-        // Retry with a confirmed calculation -> lands a real mark and settles!
+        // Draw the remaining sentence in this turn and retry with a confirmed calculation -> lands a real mark and settles!
+        const nextTask = structured<{ task: string; sentences: { n: number }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
+        );
+        const retryN = nextTask.sentences[0]?.n ?? savedN;
         const retried = structured<{
           marked: number;
           unconfirmed: number[];
@@ -7451,10 +7467,10 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             name: "report_check",
             arguments: {
               mindId: noteId,
-              task: savedTask,
+              task: nextTask.task,
               results: [
                 {
-                  n: savedN,
+                  n: retryN,
                   verdict: "supported",
                   cites: [citedA],
                   working: {
@@ -7680,6 +7696,10 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           return { kind: "finished", reply: "Checked B." };
         }
 
+        if (!request.prompt.includes("user-same-paragraph")) {
+          return { kind: "finished", reply: "Leaving appended sentence not checked for now." };
+        }
+
         // User-typed sentence in the SAME paragraph as AI sentence A during taskUser.
         const made = structured<{ mindId: string }>(
           await agent.callTool({
@@ -7838,6 +7858,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       let noteId = "";
       let taskT1 = "";
       let taskT2 = "";
+      let nT1A = 1;
+      let nT2A = 1;
+      let nT2B = 2;
       let citedA = "";
       const run = runner(async (agent, request) => {
         if (!citedA) {
@@ -7862,9 +7885,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           noteId = made.mindId;
           // T1 for A (no MindCheckRun yet).
-          taskT1 = structured<{ task: string }>(
+          const t1 = structured<{ task: string; sentences: { n: number }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
-          ).task;
+          );
+          taskT1 = t1.task;
+          nT1A = t1.sentences[0]?.n ?? 1;
           // Add B before the first check lands (so B has no Block marker).
           const read = structured<{ version: string }>(
             await agent.callTool({
@@ -7888,6 +7913,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           expect(t2.sentences).toHaveLength(2);
           taskT2 = t2.task;
+          nT2A = t2.sentences[0]?.n ?? 1;
+          nT2B = t2.sentences[1]?.n ?? 2;
           // Report only A on T2 -> B is stored by sentence key.
           structured(
             await agent.callTool({
@@ -7895,7 +7922,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               arguments: {
                 mindId: noteId,
                 task: taskT2,
-                results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+                results: [{ n: nT2A, verdict: "supported", cites: [citedA] }],
               },
             }),
           );
@@ -7903,32 +7930,57 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         }
 
         if (request.prompt.includes("step-2")) {
-          // Report A on T1 (which never included B) -> must NOT drop B's key!
+          // Stale T1 from turn 1 without a draw is refused, and re-reporting A alone on a fresh
+          // task still must NOT drop B's unchecked key!
+          const staleT1 = (await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: noteId,
+              task: taskT1,
+              results: [{ n: nT1A, verdict: "supported", cites: [citedA] }],
+            },
+          })) as { isError?: boolean };
+          expect(staleT1.isError).toBe(true);
+          const t3 = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: noteId, again: true },
+            }),
+          );
+          const nT3A = t3.sentences.find((s) => s.text === sentenceA)?.n ?? nT1A;
           structured(
             await agent.callTool({
               name: "report_check",
               arguments: {
                 mindId: noteId,
-                task: taskT1,
-                results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+                task: t3.task,
+                results: [{ n: nT3A, verdict: "supported", cites: [citedA] }],
               },
             }),
           );
-          return { kind: "finished", reply: "Reported A on T1." };
+          return { kind: "finished", reply: "Reported A without settling B." };
         }
 
-        // Now settle B on T2 -> B's key clears and the Note reads Checked.
+        if (!request.prompt.includes("step-3")) {
+          return { kind: "finished", reply: "Leaving B not checked for now." };
+        }
+
+        // Now draw and settle B -> B's key clears and the Note reads Checked.
+        const t4 = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
+        );
+        const nT4B = t4.sentences.find((s) => s.text === sentenceB)?.n ?? nT2B;
         structured(
           await agent.callTool({
             name: "report_check",
             arguments: {
               mindId: noteId,
-              task: taskT2,
-              results: [{ n: 2, verdict: "supported", cites: [citedA] }],
+              task: t4.task,
+              results: [{ n: nT4B, verdict: "supported", cites: [citedA] }],
             },
           }),
         );
-        return { kind: "finished", reply: "Reported B on T2." };
+        return { kind: "finished", reply: "Reported B on T4." };
       });
 
       const { core, sources, mindId, ended } = await written(run.adapter);
@@ -8066,7 +8118,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
         );
-        expect(given.sentences).toEqual([{ n: 1, text: secondSentence }]);
+        expect(given.sentences).toEqual([{ n: 2, text: secondSentence }]);
         const reported = structured<{
           marked: number;
           unconfirmed: number[];
@@ -8080,7 +8132,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               task: given.task,
               results: [
                 {
-                  n: 1,
+                  n: 2,
                   verdict: "library unsettled",
                   explanation: "The Library lists do not hold document topics.",
                 },
@@ -10898,25 +10950,6 @@ describe("the names a run reads after its own change, in a Note's conversation (
     };
   }
 
-  /** Where a name read before the call is now, as the call's `moved` says. */
-  function movedTo(name: string, moved: unknown): string {
-    const n = Number(name.slice(1));
-    for (const sentence of String(moved ?? "").split(/(?<=\.) /)) {
-      const one = /^The paragraph you read as ¶(\d+) is now ¶(\d+)\.$/.exec(sentence);
-      if (one && Number(one[1]) === n) return `¶${one[2]}`;
-      const stretch =
-        /^Names you read from ¶(\d+) (?:to ¶(\d+) )?(?:on )?are now (\d+) (higher|lower)\.$/.exec(
-          sentence,
-        );
-      if (!stretch) continue;
-      const from = Number(stretch[1]);
-      const to = stretch[2] === undefined ? Number.POSITIVE_INFINITY : Number(stretch[2]);
-      const by = Number(stretch[3]) * (stretch[4] === "higher" ? 1 : -1);
-      if (n >= from && n <= to) return `¶${n + by}`;
-    }
-    return name;
-  }
-
   /** Each paragraph with words, by its name: a table's cells too. */
   const named = (lines: readonly string[]) =>
     lines.flatMap((line) =>
@@ -10966,25 +10999,28 @@ describe("the names a run reads after its own change, in a Note's conversation (
     }
   });
 
-  // protects=a rewrite of one paragraph in several writes the first in its place and adds the rest after it, which moves the names after it, as `moved` says; fails_when=the first is added and the paragraph kept, or `moved` is missing
+  // protects=a rewrite of one paragraph in several writes the first in its place and adds the rest after it, returning wrote without moved arithmetic; fails_when=the first is added and the paragraph kept, or wrote is wrong
   it("writes the first of several paragraphs in its place and adds the rest after it", async () => {
     const { called } = await inBoat([
       [{ paragraph: "¶3", text: `${SKIPPER}\n\nHire a cook for the crossings.` }],
     ]);
     const [done] = called;
-    expect(done?.result?.moved).toBe("Names you read from ¶4 on are now 1 higher.");
+    expect(done?.result).not.toHaveProperty("moved");
+    expect(done?.result?.wrote).toBe("¶3 to ¶4");
     expect(done?.after).toContain(`¶3✓ - ${SKIPPER}`);
     expect(done?.after).toContain("¶4✓ - Hire a cook for the crossings.");
     expect(done?.after).toContain("¶5 - Train two more deckhands.");
   });
 
-  // protects=a paragraph replaced whole by other Blocks gives its name to the first of them, and `moved` says how far the names after it went; the paragraph the User sees struck through reads under no name; fails_when=the old paragraph keeps a name the agent can write into, or the names after move unsaid
+  // protects=a paragraph replaced whole by other Blocks gives its name to the first of them, returning wrote and outline; the paragraph the User sees struck through reads under no name; fails_when=the old paragraph keeps a name the agent can write into, or wrote/outline are missing
   it("gives a paragraph replaced by several Blocks' name to the first of them", async () => {
     const { called, shown } = await inBoat([
       [{ paragraph: "¶6", text: "## Crew\n\n- Meets on Fridays.\n- Brings lunch." }],
     ]);
     const [done] = called;
-    expect(done?.result?.moved).toBe("Names you read from ¶7 on are now 2 higher.");
+    expect(done?.result).not.toHaveProperty("moved");
+    expect(done?.result?.wrote).toBe("¶6 to ¶8");
+    expect(done?.result?.outline).toEqual(["¶6✓ ## Crew"]);
     expect(done?.result?.lastParagraph).toBe("¶14");
     expect(done?.after.slice(6, 9)).toEqual([
       "¶6✓ ## Crew",
@@ -11063,8 +11099,8 @@ describe("the names a run reads after its own change, in a Note's conversation (
     expect(shown).toContain("[-Paint-]{+Varnish+}");
   });
 
-  // protects=a removal, a rewrite and an add in one call move only the names after the add, and `moved` comes first in the result; fails_when=the rewrite or the removal moves names too, or `moved` is missing or not first
-  it("moves only the names after what one call adds, and says so first", async () => {
+  // protects=a removal, a rewrite and an add in one call move only the names after the add, returning wrote without moved arithmetic; fails_when=the rewrite or the removal moves names too
+  it("moves only the names after what one call adds", async () => {
     const { called } = await inBoat([
       [
         { paragraph: "¶2", remove: true },
@@ -11073,8 +11109,8 @@ describe("the names a run reads after its own change, in a Note's conversation (
       ],
     ]);
     const [done] = called;
-    expect(Object.keys(done?.result ?? {})[0]).toBe("moved");
-    expect(done?.result?.moved).toBe("Names you read from ¶6 on are now 1 higher.");
+    expect(done?.result).not.toHaveProperty("moved");
+    expect(done?.result?.wrote).toBe("¶3, ¶6");
     expect(done?.result?.lastParagraph).toBe("¶13");
     expect(done?.after.slice(2, 8)).toEqual([
       `¶2${removed}`,
@@ -11095,20 +11131,42 @@ describe("the names a run reads after its own change, in a Note's conversation (
     expect(called[1]?.refusal).toBe(translate("en", "agents.problem.changedByYou"));
   });
 
-  // protects=a run that writes again on the version a call returned, by a name read before it, lands where it meant when it reads the name as `moved` says; fails_when=`moved` is missing or wrong, so the name lands in another paragraph (a table cell)
-  it("lands a later change where it meant, by the names moved says", async () => {
-    const { called, shown } = await inBoat([
-      [{ paragraph: "¶1+", text: "The boat is blue." }],
-      (previous) => [{ paragraph: movedTo("¶12", previous.moved), text: "Fares rose by a fifth." }],
+  // protects=after an addition shifts names below it, writing to a shifted paragraph without reading first is refused rather than landing in a table cell, and succeeds after reading the new numbering; fails_when=a stale shifted name lands in another paragraph
+  it("refuses a shifted name until read, then lands where meant", async () => {
+    const talk = await conversations();
+    const refusals: string[] = [];
+    const shown = await talk(FIVE, [
+      async (ai) => {
+        const { version } = await ai.read();
+        const added = await ai.propose(version, [{ paragraph: "¶1+", text: "The boat is blue." }]);
+        expect(added.result).not.toHaveProperty("moved");
+        expect(added.result?.wrote).toBe("¶2");
+        const stale = await ai.propose(String(added.result?.version), [
+          { paragraph: "¶5", text: "Echo sails at six." },
+        ]);
+        refusals.push(stale.refusal ?? "");
+        const reread = await ai.read();
+        const ok = await ai.propose(reread.version, [
+          { paragraph: "¶6", text: "Echo sails at six." },
+        ]);
+        expect(ok.refusal).toBeUndefined();
+      },
     ]);
-    expect(called[0]?.result?.moved).toBe("Names you read from ¶2 on are now 1 higher.");
-    expect(called[1]?.after).toContain("¶13✓ Fares rose by a fifth.");
-    expect(called[1]?.after).toContain("| ¶11 Paint | ¶12 400 |");
-    expect(shown).toContain("Fares rose by a [-tenth-]{+fifth+}.");
+    expect(refusals).toEqual([
+      "Names after ¶2 moved with your change: read there first (from: ¶5, to: ¶5).",
+    ]);
+    expect(shown).toEqual([
+      FIVE[0],
+      "The boat is blue.",
+      FIVE[1],
+      FIVE[2],
+      FIVE[3],
+      "Echo sails at six.",
+    ]);
   });
 
-  // protects=`moved` is exact for every stretch of names a call moves by a different step: one name alone, a stretch to a name, and the rest; fails_when=a stretch is left out, runs past where its step ends, or says the wrong step
-  it("says each stretch of names moved, exactly", async () => {
+  // protects=multiple additions in one call place each stretch at the right positions and report wrote without moved; fails_when=additions land at wrong positions or wrote omits them
+  it("places multiple additions in one call and reports wrote", async () => {
     const { called } = await inBoat([
       [
         { paragraph: "¶1+", text: "The boat is blue." },
@@ -11117,22 +11175,21 @@ describe("the names a run reads after its own change, in a Note's conversation (
       ],
     ]);
     const [done] = called;
-    expect(done?.result?.moved).toBe(
-      "The paragraph you read as ¶2 is now ¶3. Names you read from ¶3 to ¶11 are now 2 higher. Names you read from ¶12 on are now 4 higher.",
-    );
+    expect(done?.result).not.toHaveProperty("moved");
+    expect(done?.result?.wrote).toBe("¶2, ¶4, ¶14 to ¶15");
     const now = new Map(named(done?.after ?? []).map(({ name, words }) => [words, name]));
-    for (const { name, words } of named(READ)) {
-      expect(now.get(words), words).toBe(movedTo(name, done?.result?.moved));
-    }
+    expect(now.get("The new boat arrives in April.")).toBe("¶1");
+    expect(now.get("- Order life jackets for the new boat.")).toBe("¶3");
+    expect(now.get("Fares rose by a tenth.")).toBe("¶16");
   });
 
-  // protects=taking back a paragraph the run added moves the names after it down, as `moved` says; fails_when=the names move unsaid
-  it("says names moved down when it takes back what it added", async () => {
+  // protects=taking back a paragraph the run added moves the names after it back down without moved arithmetic; fails_when=the removed paragraph stays or names fail to close up
+  it("closes up names when it takes back what it added", async () => {
     const { called } = await inBoat([
       [{ paragraph: "¶1+", text: "The boat is blue." }],
       [{ paragraph: "¶2", remove: true }],
     ]);
-    expect(called[1]?.result?.moved).toBe("Names you read from ¶3 on are now 1 lower.");
+    expect(called[1]?.result).not.toHaveProperty("moved");
     expect(called[1]?.after.slice(1, 3)).toEqual([
       "¶1 The new boat arrives in April.",
       "¶2 - Order life jackets for the new boat.",
@@ -11777,10 +11834,10 @@ describe("the names a run reads after its own change, in a Note's conversation (
     "Echo sails at four.",
   ];
 
-  // protects=moved counts from the names of the version the call was built on, as the run read them, though the window applied its earlier change meanwhile, so a later call by those names lands where they said (#3970); fails_when=moved is counted from the Note as it now stands, and the next call by it rewrites the paragraph after the one meant
-  it("says where names moved from the version a call was built on, after the window applied one", async () => {
+  // protects=when the window applied an earlier removal meanwhile, a later call built on the prior version still lands by Block id, and shifted names below require a read before editing (#3970, #4033); fails_when=a shifted name lands in the wrong paragraph
+  it("refuses shifted names after the window applied an earlier removal until read", async () => {
     const talk = await conversations();
-    const moved: unknown[] = [];
+    const refusals: string[] = [];
     const shown = await talk(FIVE, [
       async (ai) => {
         const { version } = await ai.read();
@@ -11789,16 +11846,23 @@ describe("the names a run reads after its own change, in a Note's conversation (
         const added = await ai.propose(String(first.result?.version), [
           { paragraph: "¶3+", text: "Foxtrot sails at five." },
         ]);
-        moved.push(added.result?.moved);
-        const said = added.result?.moved;
-        const last = await ai.propose(String(added.result?.version), [
-          { paragraph: movedTo("¶3", said), text: "Charlie sails at six." },
-          { paragraph: movedTo("¶4", said), text: "Delta sails at seven." },
+        expect(added.result).not.toHaveProperty("moved");
+        expect(added.result?.wrote).toBe("¶3");
+        const stale = await ai.propose(String(added.result?.version), [
+          { paragraph: "¶2", text: "Charlie sails at six." },
+        ]);
+        refusals.push(stale.refusal ?? "");
+        const reread = await ai.read();
+        const last = await ai.propose(reread.version, [
+          { paragraph: "¶2", text: "Charlie sails at six." },
+          { paragraph: "¶4", text: "Delta sails at seven." },
         ]);
         expect(last.refusal).toBeUndefined();
       },
     ]);
-    expect(moved).toEqual(["The paragraph you read as ¶3 is now ¶2."]);
+    expect(refusals).toEqual([
+      "Names after ¶1 moved with your change: read there first (from: ¶2, to: ¶2).",
+    ]);
     expect(shown).toEqual([
       FIVE[0],
       "Charlie sails at six.",
@@ -11808,11 +11872,11 @@ describe("the names a run reads after its own change, in a Note's conversation (
     ]);
   });
 
-  // protects=a run kept across the User's requests builds on the version its last call returned, though the window applied that call at the request's end: moved says how those names moved, so the next call lands where they said (#3970); fails_when=no move is said, and the next call rewrites the paragraph after the one meant
-  it("says where names moved across requests, once the window applied the first", async () => {
+  // protects=a run kept across requests builds on the version its last call returned after the window applied a removal, then refuses shifted names below until read (#3970, #4033); fails_when=a shifted name lands on the wrong paragraph
+  it("refuses shifted names across requests once the window applied the first until read", async () => {
     const talk = await conversations();
     let held = "";
-    const moved: unknown[] = [];
+    const refusals: string[] = [];
     const shown = await talk(FIVE, [
       async (ai) => {
         const { version } = await ai.read();
@@ -11824,14 +11888,22 @@ describe("the names a run reads after its own change, in a Note's conversation (
         const charlie = await ai.propose(held, [
           { paragraph: "¶3", text: "Charlie sails at six." },
         ]);
-        moved.push(charlie.result?.moved);
-        const delta = await ai.propose(String(charlie.result?.version), [
-          { paragraph: movedTo("¶4", charlie.result?.moved), text: "Delta sails at seven." },
+        expect(charlie.result).not.toHaveProperty("moved");
+        expect(charlie.result?.wrote).toBe("¶2");
+        const stale = await ai.propose(String(charlie.result?.version), [
+          { paragraph: "¶3", text: "Delta sails at seven." },
+        ]);
+        refusals.push(stale.refusal ?? "");
+        const reread = await ai.read();
+        const delta = await ai.propose(reread.version, [
+          { paragraph: "¶3", text: "Delta sails at seven." },
         ]);
         expect(delta.refusal).toBeUndefined();
       },
     ]);
-    expect(moved).toEqual(["Names you read from ¶3 on are now 1 lower."]);
+    expect(refusals).toEqual([
+      "Names after ¶2 moved with your change: read there first (from: ¶3, to: ¶3).",
+    ]);
     expect(shown).toEqual([FIVE[0], "Charlie sails at six.", "Delta sails at seven.", FIVE[4]]);
   });
 
@@ -12107,7 +12179,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
           const done = await ai.propose(version, [change]);
           const step = `${op} ¶${n} (“${entry.text}”)`;
           trace.push(
-            `${step} ${done.refusal === undefined ? `moved ${String(done.result?.moved ?? "-")}, last ${String(done.result?.lastParagraph)}` : "refused"}`,
+            `${step} ${done.refusal === undefined ? `wrote ${String(done.result?.wrote ?? "-")}, last ${String(done.result?.lastParagraph)}` : "refused"}`,
           );
           if (done.refusal !== undefined) {
             if (done.refusal.trim() === "" || /\bat \S+:\d+/.test(done.refusal)) {
@@ -12118,26 +12190,44 @@ describe("the names a run reads after its own change, in a Note's conversation (
           }
           if (entry.gone) fail(step, "landed, though its Block is gone");
           landed += 1;
+          const beforeByNum = new Map(held);
           apply();
           const result = done.result ?? {};
-          // The names the run holds move as `moved` says; one that didn't, where another moved
-          // to, ended with what was there.
-          const moved = new Map<number, Entry>();
-          const stayed = new Map<number, Entry>();
-          for (const [name, each] of held) {
-            const now = Number(movedTo(`¶${name}`, result.moved).slice(1));
-            (now === name ? stayed : moved).set(now, each);
-          }
-          held = new Map([...stayed, ...moved].filter(([, each]) => !each.gone));
           const entries = named();
-          const last = entries.at(-1);
-          const lastName = Number(String(result.lastParagraph ?? "").slice(1));
-          if (last && lastName > 0) {
-            const holding = held.get(lastName);
-            if (holding && holding !== last) {
-              fail(step, `moved put “${holding.text}” at the last name, ¶${lastName}`);
+          // Names stay held only where they did not shift; after a shift, only the untouched
+          // prefix and what `wrote` returned remain known until the run reads again (#4033).
+          const wroteNums = new Set<number>();
+          for (const match of String(result.wrote ?? "").matchAll(/¶(\d+)(?: to ¶(\d+))?/g)) {
+            const start = Number(match[1]);
+            const end = match[2] === undefined ? start : Number(match[2]);
+            for (let num = start; num <= end; num += 1) wroteNums.add(num);
+          }
+          const shifted = entries.some((each, idx) => {
+            const prev = beforeByNum.get(idx + 1);
+            return prev !== undefined && prev !== each;
+          });
+          if (!shifted) {
+            const nextHeld = new Map<number, Entry>();
+            for (const [name, each] of beforeByNum) {
+              if (!each.gone && entries[name - 1] === each) nextHeld.set(name, each);
             }
-            held.set(lastName, last);
+            for (const num of wroteNums) {
+              const each = entries[num - 1];
+              if (each) nextHeld.set(num, each);
+            }
+            held = nextHeld;
+          } else {
+            const nextHeld = new Map<number, Entry>();
+            for (let idx = 0; idx < entries.length; idx += 1) {
+              const each = entries[idx];
+              if (!each || beforeByNum.get(idx + 1) !== each) break;
+              nextHeld.set(idx + 1, each);
+            }
+            for (const num of wroteNums) {
+              const each = entries[num - 1];
+              if (each) nextHeld.set(num, each);
+            }
+            held = nextHeld;
           }
           version = String(result.version);
           const now = ai.accepted();

@@ -251,12 +251,10 @@ describe("writing into a Note of empty lines (#3759)", () => {
       en: {
         "¶1": "¶1 isn’t in the note: it has no paragraphs to name. Write into it with ¶0+.",
         "¶3": "¶3 isn’t in the note: it has no paragraphs to name. Write into it with ¶0+.",
-        "¶+": "¶+ adds after the change before it: name a paragraph first, or write at the top of the note, as into an empty one, with ¶0+.",
       },
       "zh-CN": {
         "¶1": "笔记中没有 ¶1：这篇笔记没有可命名的段落。请用 ¶0+ 写入。",
         "¶3": "笔记中没有 ¶3：这篇笔记没有可命名的段落。请用 ¶0+ 写入。",
-        "¶+": "¶+ 会添加在上一处修改之后，先写明一个段落；要写在笔记开头（空笔记也一样），请用 ¶0+。",
       },
     } as const;
     for (const language of ["en", "zh-CN"] as const) {
@@ -272,6 +270,13 @@ describe("writing into a Note of empty lines (#3759)", () => {
       }
       const written = await propose(agent, mind.id, [{ paragraph: "¶0+", text: SUMMARY }]);
       expect(written.structuredContent?.status, language).toBe("applied");
+      // ¶+ on a freshly read empty Note also writes at the top (#4033).
+      const empty = await core.createMind({});
+      const emptyClient = await connectToMind(core, empty.id);
+      writeMind(emptyClient, [heading(1, ""), note("")]);
+      await emptyClient.settled();
+      const plus = await propose(agent, empty.id, [{ paragraph: "¶+", text: SUMMARY }]);
+      expect(plus.structuredContent?.status, `${language} ¶+`).toBe("applied");
     }
   }, 120_000);
 });

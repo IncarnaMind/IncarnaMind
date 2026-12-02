@@ -36,6 +36,7 @@ import {
   type DecisionReader,
 } from "../../src/core/answers/checks/decisionFirst";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
+import { type CheckShare, newCheckShare } from "../../src/core/answers/checks/judgedOutside";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { createCheckRecord } from "../../src/core/checkRecord";
 import { renderRecordHtml } from "../../src/core/checkRecord/html";
@@ -7487,10 +7488,26 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const makeConvAccess = (overrides: Parameters<typeof accessAnswering>[1] = {}) => {
       const sessions = createConversationSessions();
       sessions.begin("conv-1", false);
+      const shares = new Map<string, CheckShare>();
       const grant: ConversationRun = {
         kind: "conversation",
         tools: CONVERSATION_TOOLS,
         front: { mindId: "mind-1", selection: null, words: "check", folder: "/conv" },
+        calling: () => ({
+          own: new Set<string>(),
+          asked: () => {},
+          called: () => {},
+          stopped: () => false,
+          ended: () => {},
+          checkShare: (targetMindId, create) => {
+            let share = shares.get(targetMindId);
+            if (!share && create) {
+              share = newCheckShare();
+              shares.set(targetMindId, share);
+            }
+            return share;
+          },
+        }),
         noteDocumentsRead: (ids) => sessions.noteRead("conv-1", ids),
         markReadsUnknown: () => sessions.markUnknown("conv-1"),
         sessionReads: () => sessions.reads("conv-1"),
@@ -8417,28 +8434,41 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
             updatedAt: NOW,
           },
         ],
-        checkTask: () => ({
-          ok: true,
-          value: {
-            task: "t-report-1",
-            sentences: [{ n: 1, id: "s-1", text: "Harbour logged 500 sailings." }],
-          },
-        }),
-        landJudged: () => ({
-          ok: true,
-          value: {
-            marked: 1,
-            unconfirmed: [],
-            unreported: [],
-            unknown: [],
-            changed: [],
-            changesNotKept: [],
-            explainIn: null,
-            evidenceUnkept: [],
-            results: new Map(),
-            verdicts: [],
-          },
-        }),
+        checkTask: (_mindId, _reach, _every, _libVersion, options, peek) => {
+          const share = options?.share;
+          if (share?.landed.has("s-1")) {
+            return { ok: true, value: { task: "t-report-done", sentences: [] } };
+          }
+          if (!peek && share) {
+            share.tasks.set("t-report-1", { lines: ["s-1"], numbers: [1], givenBack: false });
+            share.held.set("s-1", "t-report-1");
+          }
+          return {
+            ok: true,
+            value: {
+              task: "t-report-1",
+              sentences: [{ n: 1, id: "s-1", text: "Harbour logged 500 sailings." }],
+            },
+          };
+        },
+        landJudged: (_mindId, _docs, _agent, _task, _judged, _libVersion, share) => {
+          share?.landed.add("s-1");
+          return {
+            ok: true,
+            value: {
+              marked: 1,
+              unconfirmed: [],
+              unreported: [],
+              unknown: [],
+              changed: [],
+              changesNotKept: [],
+              explainIn: null,
+              evidenceUnkept: [],
+              results: new Map(),
+              verdicts: [],
+            },
+          };
+        },
       });
       const issued = await access.checkMindYourself({ mindId: "mind-1" });
       expect(reads()).toEqual([]);

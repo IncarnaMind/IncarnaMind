@@ -5,7 +5,7 @@
  * back, and no check Note is left behind without its handed file.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
@@ -706,6 +706,9 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
       propose: true,
     });
     await writeFile(mid.path, wordFile({ body: paragraph(OFFICE) }));
+    // Stamp 1 ms before the connection to pin Linux's coarse filesystem mtime (#1741).
+    const justBefore = new Date(Date.parse(secondB.pairing.createdAt) - 1);
+    await utimes(mid.path, justBefore, justBefore);
     const mendB = refuseWrites(mid.dataDir, { tables: ["minds"] });
     try {
       expect((await mid.handOver()).isError).toBe(true);

@@ -35,7 +35,6 @@ import {
   AgentRefusedError,
   MAX_AROUND,
   MAX_CHANGE_CHARS,
-  MAX_CHANGES,
   MAX_DRAFT_CHARS,
   READ_PART_TOKENS,
 } from "./access";
@@ -677,11 +676,13 @@ export function createAgentServer(
     {
       title: "Read a Note",
       description:
-        "Read a Note as Markdown; each Citation's footnote starts with a ready [cite:…]. A picture comes without data; the User sees it. With `named`, each paragraph comes after its name (¶0 a title, ¶1, ¶2…; a table's name on a line before its rows, each cell named), its Citations as [cite:…] or [kept:n], the User's footnotes as [note:n] and calculated figures as [figure:n 12%] (keep these in place), and a `version` for propose_changes. (…) after a name is a status; ✓ marks your change; ✗ one you took out, struck through for the User until they decide; a change to it puts it back. Text starting with ( comes as \\(. Long Notes come in parts: pass `nextOffset` as `offset`.",
-      inputSchema: z.object({
+        "Read a Note as Markdown (Citations carry [cite:…] inline; pictures omit data). With `named`, each paragraph follows its name (¶0 title, ¶1, ¶2…; tables named before rows, cells named), keeping [cite:…]/[kept:n]/[note:n]/[figure:n …], plus `version` for propose_changes. `(…)` = status; ✓ yours; ✗ removed (editable); leading `(` is `\\(`. Pass `from`/`to` (¶ names) or `nextFrom` with `named`, else `offset`.",
+      inputSchema: z.strictObject({
         mindId: z.string(),
         offset: z.number().optional(),
         named: z.boolean().optional().describe("Name paragraphs, to propose changes."),
+        from: z.string().optional(),
+        to: z.string().optional(),
       }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -690,6 +691,7 @@ export function createAgentServer(
         markdown: z.string(),
         offset: z.number(),
         nextOffset: z.number().nullable(),
+        nextFrom: z.string().optional(),
         left,
         version: z.string().optional(),
         next: z.string().nullable(),
@@ -725,14 +727,14 @@ export function createAgentServer(
     tool("propose_changes"),
     {
       title: "Change a Note",
-      description: `Write/change Note after read_mind (named). ¶3 rewrites/removes, ¶3+ after, ¶+ continues, ¶0+ top/empty. Send a table whole to its name; rows after a cell join its table. Up to ${MAX_CHANGES} changes/call, ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/change. Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph (use it with + to append) and moved if names shifted.`,
+      description: `Change Note with version from read_mind (named) or last propose_changes. ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after a read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send a table whole to its name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
       inputSchema: z.object({
         mindId: z.string(),
         version: z.string().describe("From read_mind (named) or propose_changes."),
         changes: z
           .array(
             z.object({
-              paragraph: z.string().describe("¶3, ¶3+, ¶+, ¶0+."),
+              paragraph: z.string().describe("¶3, ¶3+, ¶+, ¶0+, ¶end+."),
               text: z.string().optional(),
               remove: z.boolean().optional(),
             }),
@@ -740,7 +742,6 @@ export function createAgentServer(
           .min(1),
       }),
       outputSchema: z.object({
-        moved: z.string().optional(),
         removed: z.string().optional(),
         mindId: z.string(),
         status: z.enum(["applied", "waiting"]),
@@ -751,6 +752,10 @@ export function createAgentServer(
           .string()
           .nullable()
           .describe("Last paragraph name in this version, or null if empty."),
+        wrote: z.string().optional(),
+        placed: z.string().optional(),
+        outline: z.array(z.string()).optional(),
+        outlineLeft: z.string().optional(),
         ...toldCitations,
         uncited: z.array(z.string()),
         refused: leftOut,
