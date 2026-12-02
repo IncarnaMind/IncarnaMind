@@ -11101,7 +11101,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
       },
     ]);
     expect(refusals).toEqual([
-      "Names after ¶2 moved with your change: read there first (from: ¶3).",
+      "Names after ¶2 moved with your change: read there first (from: ¶5, to: ¶5).",
     ]);
     expect(shown).toEqual([
       FIVE[0],
@@ -11809,7 +11809,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
       },
     ]);
     expect(refusals).toEqual([
-      "Names after ¶1 moved with your change: read there first (from: ¶2).",
+      "Names after ¶1 moved with your change: read there first (from: ¶2, to: ¶2).",
     ]);
     expect(shown).toEqual([
       FIVE[0],
@@ -11850,7 +11850,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
       },
     ]);
     expect(refusals).toEqual([
-      "Names after ¶2 moved with your change: read there first (from: ¶3).",
+      "Names after ¶2 moved with your change: read there first (from: ¶3, to: ¶3).",
     ]);
     expect(shown).toEqual([FIVE[0], "Charlie sails at six.", "Delta sails at seven.", FIVE[4]]);
   });

@@ -8789,6 +8789,8 @@ export const en = {
     "Not the whole range: read on with named: true, from “{from}” and to “{to}”.",
   "agents.mind.leftNamedMid":
     "Not the whole note: {count} of its {total} characters remain inside {paragraph}. Read on with named: true and offset {offset} (without from or to).",
+  "agents.mind.leftNamedMidTo":
+    "Not the whole range: {count} characters remain inside {paragraph}. Read on with named: true, offset {offset} and to “{to}” (without from).",
   "agents.mind.leftNamedOffset":
     "Not the whole note: {count} of its {total} characters remain. Read on with named: true and offset {offset} (without from or to).",
   "agents.mind.offsetUsed":
@@ -9402,7 +9404,7 @@ export const en = {
   "agents.propose.bareAddAcceptedUnknown":
     "IncarnaMind can’t tell where your accepted change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.bareAddNoRecord":
-    "IncarnaMind has no record of your last call on this note, so ¶+ has no place to continue from: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+    "IncarnaMind has no record of your last call on this note, so ¶+ has no place to continue from: read it first with read_mind (named: true), or use ¶0+ at the top or ¶end+ at the end.",
   "agents.propose.bareAddUnknown":
     "IncarnaMind can’t find the paragraph where your last change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.placedAtEnd":
@@ -9420,13 +9422,13 @@ export const en = {
   "agents.propose.placedAfterAcceptedWaiting.top":
     "Placed at the top, after your accepted change, waiting for the User.",
   "agents.propose.movedUnknown":
-    "Names after {after} moved with your change: read there first (from: {from}).",
+    "Names after {after} moved with your change: read there first (from: {from}, to: {to}).",
   "agents.propose.movedUnknown.start":
-    "Names from {from} moved with your change: read there first (from: {from}).",
+    "Names from {startFrom} moved with your change: read there first (from: {from}, to: {to}).",
   "agents.propose.unreadName":
-    "You haven’t read {name} at this version yet: read there first (from: {name}).",
+    "You haven’t read {names} at this version yet: read there first (from: {from}, to: {to}).",
   "agents.propose.namesNoRecordFrom":
-    "IncarnaMind has no record of which paragraph names you read on this note: read there first with read_mind (named: true, from: {from}).",
+    "IncarnaMind has no record of which paragraph names you read on this note: read there first with read_mind (named: true, from: {from}, to: {to}).",
   "agents.propose.namesNoRecord":
     "IncarnaMind has no record of which paragraph names you read on this note: read it first with read_mind (named: true).",
   "agents.propose.wroteWaiting": "Waiting for the User ({names})",

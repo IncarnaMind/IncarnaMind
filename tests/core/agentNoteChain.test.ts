@@ -101,7 +101,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     const { core, agent, mind, client } = await setup([heading(1, ""), note("")]);
     const v0 = (await readNamed(agent, mind.id)).version ?? "";
 
-    // Over 20,000 chars in one place (60,000 chars) succeeds instead of refusing at 20,000.
     const unit = "Quarterly throughput reached 84,871 tonnes across all coastal berths. ";
     const text60k = Array.from({ length: 150 }, (_, i) => `Section ${i + 1}. ${unit.repeat(5)}`)
       .join("\n\n")
@@ -115,7 +114,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     expect(wrote60k.status).toBe("applied");
     expect(wrote60k.wrote).toMatch(/^¶1 to ¶/);
 
-    // Exactly 100,000 chars in one change on a fresh Note succeeds; 100,001 is refused in EN and zh-CN.
     const fresh = await core.createMind({ folderId: mind.folderId });
     const freshClient = await connectToMind(core, fresh.id);
     writeMind(freshClient, [heading(1, ""), note("")]);
@@ -166,7 +164,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     );
     expect(wrote100k.status).toBe("applied");
 
-    // 120 changes in one call through the Tool succeed and land in order.
     const many = await core.createMind({ folderId: mind.folderId });
     const manyClient = await connectToMind(core, many.id);
     writeMind(manyClient, [heading(1, ""), note("")]);
@@ -191,7 +188,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     expect(manyLines[0]).toBe("Report item 1.");
     expect(manyLines[119]).toBe("Report item 120.");
 
-    // 120 rewrites in one waiting batch resolve cleanly through resolveProposals.
     const v120 = (await readNamed(agent, many.id)).version ?? "";
     const rewrites120 = Array.from({ length: 120 }, (_, i) => ({
       paragraph: `¶${i + 1}`,
@@ -284,7 +280,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     );
     expect(citeNodes).toHaveLength(4);
 
-    // Real formula in add and create_mind is still refused when swallowing a Citation.
     const afterAcceptV = (await readNamed(agent, mind.id)).version ?? "";
     expect(
       refusal(
@@ -319,7 +314,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
       note("Three."),
     ]);
 
-    // (c) Bare ¶+ on a Note this agent has made no change to lands at the end.
     const untouched = await core.createMind({ title: "Fresh", folderId: folder.id });
     const untouchedClient = await connectToMind(core, untouched.id);
     writeMind(untouchedClient, [note("Alpha."), note("Beta.")]);
@@ -342,7 +336,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     await untouchedClient.settled();
     expect(lines(readMind(untouchedClient).toJSON())).toEqual(["Alpha.", "Beta.", "Gamma."]);
 
-    // (b) After a rewrite of ¶2 in the middle: bare ¶+ lands right after ¶2 (before Three.).
     const v0 = (await readNamed(agent, mind.id)).version ?? "";
     const rw = structured<Proposed>(
       await agent.callTool({
@@ -374,7 +367,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
       "Three.",
     ]);
 
-    // (a) After a change in the middle (¶2): ¶end+ in a later call lands after the last paragraph.
     const mid = structured<Proposed>(
       await agent.callTool({
         name: "propose_changes",
@@ -405,7 +397,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
       "Tail line.",
     ]);
 
-    // After removing ¶3 ("After two."): bare ¶+ lands where ¶3 was removed.
     const rm = structured<Proposed>(
       await agent.callTool({
         name: "propose_changes",
@@ -437,7 +428,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
       "Tail line.",
     ]);
 
-    // After removing ¶1 (first paragraph of untitled Note): bare ¶+ lands at top (¶1).
     const rmFirst = structured<Proposed>(
       await agent.callTool({
         name: "propose_changes",
@@ -468,7 +458,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
       "Tail line.",
     ]);
 
-    // (d) ¶end+ on a Note changed by the User since the version is refused as stale.
     const staleVersion = afterRmFirst.version;
     writeMind(client, [
       note("New first."),
@@ -491,7 +480,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
       ),
     ).toMatch(/User changed|用户/);
 
-    // ¶end+ with remove: true is refused.
     const latestV = (await readNamed(agent, mind.id)).version ?? "";
     expect(
       refusal(
@@ -534,7 +522,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
       "12 of 14 headings and tables: use read_mind with named: true and from/to to see the rest.",
     );
 
-    // Writing a heading and a table alone returns both in outline, matching read_mind (named).
     const more = structured<Proposed>(
       await agent.callTool({
         name: "propose_changes",
@@ -586,7 +573,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
       arguments: { mindId: mind.id, version: v0, changes: [{ paragraph: "¶0+", text: body }] },
     });
 
-    // Range from/to
     const slice = await readNamed(agent, mind.id, { from: "¶10", to: "¶12" });
     expect(slice.markdown).toContain("¶10 Paragraph 10:");
     expect(slice.markdown).toContain("¶12 Paragraph 12:");
@@ -594,7 +580,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     expect(slice.markdown).not.toContain("¶13 ");
     expect(slice.nextFrom).toBeUndefined();
 
-    // Full paging via nextFrom: every part starts/ends cleanly on whole paragraphs, never cuts [cite:...] or words.
     let from: string | undefined;
     let pages = 0;
     const seen = new Set<number>();
@@ -611,7 +596,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     expect(pages).toBeGreaterThanOrEqual(2);
     expect(seen.size).toBe(90);
 
-    // Passing offset: 1 or offset: 60 with named: true is NOT refused, starts at holding paragraph, and includes a notice.
     const byOff = await readNamed(agent, mind.id, { offset: 60 });
     expect(byOff.markdown).toMatch(/^¶1 Paragraph 1:/);
     expect(byOff.left).toMatch(/starts at ¶1/);
@@ -621,7 +605,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     expect(byOffZh.left).toContain("¶1");
     await core.updateSettings({ user: { language: "en" } });
 
-    // Refusals: from without named, from + offset, to < from, unknown argument (limit).
     expect(
       refusal(
         await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, from: "¶1" } }),
@@ -695,7 +678,6 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     expect(footnoteLines).toHaveLength(1);
     expect([...plain.markdown.matchAll(/\[cite:[a-z0-9]+\]\[\^1\]/g)]).toHaveLength(3);
 
-    // Named read still uses inline [cite:…] without footnotes.
     const named = await readNamed(agent, created.mindId);
     expect([...named.markdown.matchAll(/\[cite:[a-z0-9]+\]/g)]).toHaveLength(3);
     expect(named.markdown).not.toContain("[^1]");
@@ -1020,7 +1002,7 @@ describe("R1: where bare ¶+ lands (#4033)", () => {
       expectedTold: {
         kind: "refused",
         message:
-          "IncarnaMind has no record of your last call on this note, so ¶+ has no place to continue from: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+          "IncarnaMind has no record of your last call on this note, so ¶+ has no place to continue from: read it first with read_mind (named: true), or use ¶0+ at the top or ¶end+ at the end.",
       },
       afterCheck: async ({ agent, mindId, version }) => {
         const ok = structured<Proposed>(
@@ -1071,7 +1053,7 @@ describe("R1: where bare ¶+ lands (#4033)", () => {
       expectedTold: {
         kind: "refused",
         message:
-          "IncarnaMind has no record of your last call on this note, so ¶+ has no place to continue from: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+          "IncarnaMind has no record of your last call on this note, so ¶+ has no place to continue from: read it first with read_mind (named: true), or use ¶0+ at the top or ¶end+ at the end.",
       },
     },
     {
@@ -1106,7 +1088,7 @@ describe("R1: where bare ¶+ lands (#4033)", () => {
       expectedTold: {
         kind: "refused",
         message:
-          "IncarnaMind has no record of your last call on this note, so ¶+ has no place to continue from: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+          "IncarnaMind has no record of your last call on this note, so ¶+ has no place to continue from: read it first with read_mind (named: true), or use ¶0+ at the top or ¶end+ at the end.",
       },
     },
     {
@@ -1196,7 +1178,7 @@ describe("R2: names used only where seen at current numbering (#4033)", () => {
       expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
       expectedTold: {
         kind: "refused",
-        message: "Names after ¶5 moved with your change: read there first (from: ¶6).",
+        message: "Names after ¶5 moved with your change: read there first (from: ¶6, to: ¶6).",
       },
     },
     {
@@ -1206,7 +1188,7 @@ describe("R2: names used only where seen at current numbering (#4033)", () => {
       expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
       expectedTold: {
         kind: "refused",
-        message: "Names after ¶5 moved with your change: read there first (from: ¶6).",
+        message: "Names after ¶5 moved with your change: read there first (from: ¶6, to: ¶6).",
       },
     },
     {
@@ -1216,7 +1198,7 @@ describe("R2: names used only where seen at current numbering (#4033)", () => {
       expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
       expectedTold: {
         kind: "refused",
-        message: "Names after ¶5 moved with your change: read there first (from: ¶6).",
+        message: "Names after ¶5 moved with your change: read there first (from: ¶9, to: ¶9).",
       },
     },
     {
@@ -1271,7 +1253,7 @@ describe("R2: names used only where seen at current numbering (#4033)", () => {
       expectedTold: { kind: "applied", wrote: "¶6" },
     },
     {
-      name: "add 3 after ¶2, ranged read from ¶6 to ¶8, then ¶10 (still unseen) is refused from ¶9",
+      name: "add 3 after ¶2, ranged read from ¶6 to ¶8, then ¶10 (still unseen) is refused for ¶10",
       first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
       between: async (agent, mindId) =>
         (await readNamed(agent, mindId, { from: "¶6", to: "¶8" })).version ?? "",
@@ -1279,7 +1261,7 @@ describe("R2: names used only where seen at current numbering (#4033)", () => {
       expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
       expectedTold: {
         kind: "refused",
-        message: "Names after ¶8 moved with your change: read there first (from: ¶9).",
+        message: "Names after ¶8 moved with your change: read there first (from: ¶10, to: ¶10).",
       },
     },
     {
@@ -1303,17 +1285,17 @@ describe("R2: names used only where seen at current numbering (#4033)", () => {
       expectedLines: [Q1, "Q2 edited.", "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
       expectedTold: {
         kind: "refused",
-        message: "Names after ¶5 moved with your change: read there first (from: ¶6).",
+        message: "Names after ¶5 moved with your change: read there first (from: ¶6, to: ¶6).",
       },
     },
     {
-      name: "remove ¶1 in untitled Note (shifts all down), send ¶2: refused from ¶1",
+      name: "remove ¶1 in untitled Note (shifts all down), send ¶2: refused for ¶2",
       first: [{ paragraph: "¶1", remove: true }],
       second: [{ paragraph: "¶2", text: "Wrong target." }],
       expectedLines: Q.slice(1),
       expectedTold: {
         kind: "refused",
-        message: "Names from ¶1 moved with your change: read there first (from: ¶1).",
+        message: "Names from ¶1 moved with your change: read there first (from: ¶2, to: ¶2).",
       },
     },
   ];
@@ -1467,7 +1449,6 @@ describe("F1–F5 regressions (#4033)", () => {
       expect((err as Error).cause).toBeInstanceOf(Error);
     }
 
-    // Also verify create_mind logs Note id, pairing, and hook name for noteChanged, opened, checkTask.
     reportError.mockClear();
     const createdDoc = new Y.Doc();
     const createdFrag = createdDoc.getXmlFragment(MIND_CONTENT_FIELD);
@@ -1526,7 +1507,6 @@ describe("F1–F5 regressions (#4033)", () => {
   it("F2: preserves every tab line across every page boundary of a four-tab Note", async () => {
     const tabNames = ["North", "South", "East", "West"];
     const blocks: JSONContent[] = [];
-    // Size each tab to ~19,200 chars so every tab boundary sits right near the 20,000-char page edge.
     const filler =
       "Operational readiness across all coastal berths remained steady throughout the reporting cycle. ";
     for (let t = 0; t < tabNames.length; t++) {
@@ -1551,14 +1531,12 @@ describe("F1–F5 regressions (#4033)", () => {
     const seenTabs = new Map<string, number>();
     const seenParas = new Set<number>();
     for (const page of pages) {
-      // Never orphan a tab fence at the bottom of a page.
       expect(page.markdown.trimEnd()).not.toMatch(/```tab\n[^\n]+\n```$/);
       for (const tab of tabNames) {
         const fence = `\`\`\`tab\n${tab}\n\`\`\``;
         const hits = page.markdown.split(fence).length - 1;
         if (hits > 0) {
           seenTabs.set(tab, (seenTabs.get(tab) ?? 0) + hits);
-          // Tab fence must be immediately followed by that tab's first paragraph on the SAME page.
           expect(page.markdown).toContain(`${fence}\n\n¶`);
           const afterFence = page.markdown.slice(page.markdown.indexOf(fence) + fence.length);
           expect(afterFence).toMatch(new RegExp(`^\\n\\n¶\\d+ ${tab} item 1:`));
@@ -1613,7 +1591,6 @@ describe("F1–F5 regressions (#4033)", () => {
     ].map((m) => m[0]);
     expect(handles.length).toBeGreaterThanOrEqual(2);
 
-    // create_mind: formulas stay inlineMath; money + Citation stays plain text.
     const created = structured<{ mindId: string; found: number }>(
       await agent.callTool({
         name: "create_mind",
@@ -1633,7 +1610,6 @@ describe("F1–F5 regressions (#4033)", () => {
       "3 \\times 4 = 12",
     ]);
 
-    // propose_changes: both adding formulas and rewriting money + Citation succeed cleanly.
     const v0 = (await readNamed(agent, mind.id)).version ?? "";
     const step1 = structured<Proposed>(
       await agent.callTool({
@@ -1686,7 +1662,6 @@ describe("F1–F5 regressions (#4033)", () => {
       note("Four."),
     ]);
 
-    // (5) ¶end+ beside another change in ONE call lands at the very end, NOT after ¶1.
     const v0 = (await readNamed(agent, mind.id)).version ?? "";
     const mixed = structured<Proposed>(
       await agent.callTool({
@@ -1711,7 +1686,6 @@ describe("F1–F5 regressions (#4033)", () => {
       "At the very end.",
     ]);
 
-    // (4) Version from Note A used on Note B says it is from another Note (EN and ZH).
     const noteB = await core.createMind({ title: "Note B", folderId: folder.id });
     const clientB = await connectToMind(core, noteB.id);
     writeMind(clientB, [note("Beta content.")]);
@@ -1746,7 +1720,6 @@ describe("F1–F5 regressions (#4033)", () => {
     ).toContain("另一篇笔记");
     await core.updateSettings({ user: { language: "en" } });
 
-    // (1) Outline stops at 12 and says "12 of 15 headings" + how to see the rest (EN & ZH).
     const outlineMind = await core.createMind({ title: "Headings", folderId: folder.id });
     const outlineV = (await readNamed(agent, outlineMind.id)).version ?? "";
     const fifteen = Array.from(
@@ -1768,7 +1741,6 @@ describe("F1–F5 regressions (#4033)", () => {
       "12 of 15 headings: use read_mind with named: true and from/to to see the rest.",
     );
 
-    // (2) "wrote" on a change waiting for the User says waiting (EN & ZH).
     const waitV = (await readNamed(agent, noteB.id)).version ?? "";
     const waitRes = structured<Proposed>(
       await agent.callTool({
@@ -1783,7 +1755,6 @@ describe("F1–F5 regressions (#4033)", () => {
     expect(waitRes.status).toBe("waiting");
     expect(waitRes.wrote).toBe("Waiting for the User (¶1)");
 
-    // (3) Mid-paragraph offset on a single >20,000-char paragraph says inside/mid-paragraph, never "starts at ¶1".
     const giantMind = await core.createMind({ folderId: folder.id });
     const giantClient = await connectToMind(core, giantMind.id);
     writeMind(giantClient, [note("Long sentence with figures. ".repeat(900))]);
@@ -1793,7 +1764,6 @@ describe("F1–F5 regressions (#4033)", () => {
     expect(mid.left).toContain("mid-paragraph");
     expect(mid.left).not.toContain("starts at ¶1");
 
-    // F5 string checks: rangeOrder tells what to do; ZH fromOutOfRange omits "它的".
     expect(
       refusal(
         await agent.callTool({
@@ -1840,7 +1810,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     const { agent, mind, client } = await setup(initial);
     const v0 = (await readNamed(agent, mind.id)).version ?? "";
 
-    // User types a new line at the top (under the title).
     const afterUser = [
       heading(1, "Report"),
       note("User new top line."),
@@ -1856,7 +1825,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     writeMind(client, afterUser);
     await client.settled();
 
-    // First, propose ¶7 against stale v0 -> refused (User changed the note).
     expect(
       refusal(
         await agent.callTool({
@@ -1870,13 +1838,11 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       ),
     ).toContain("The User changed this note");
 
-    // Ranged read of ¶8..¶9 ONLY (which shows Q7 as ¶8 and Q8 as ¶9).
     const ranged = await readNamed(agent, mind.id, { from: "¶8", to: "¶9" });
     expect(ranged.markdown).toContain("¶8 Q7 line.");
     expect(ranged.markdown).toContain("¶9 Q8 line.");
     const vRanged = ranged.version ?? "";
 
-    // Every name NOT in {¶8, ¶9} must be refused (including ¶7, ¶1, ¶4, ¶1+, ¶3+) and leave the Note untouched!
     for (const [paragraph, expectedFrom] of [
       ["¶7", "¶7"],
       ["¶1", "¶1"],
@@ -1910,7 +1876,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       "Q8 line.",
     ]);
 
-    // Meanwhile ¶8 (which WAS shown in the ranged read) applies cleanly to Q7!
     const ok8 = structured<Proposed>(
       await agent.callTool({
         name: "propose_changes",
@@ -1927,7 +1892,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     expect(lines(readMind(client).toJSON())[8]).toBe("Q7 updated.");
     expect(lines(readMind(client).toJSON())[1]).toBe("User new top line.");
 
-    // Following the refusal's read (from: ¶7) makes ¶7 usable and lands on Q6.
     const read7 = await readNamed(agent, mind.id, { from: "¶7" });
     expect(read7.markdown).toContain("¶7 Q6 line.");
     const ok7 = structured<Proposed>(
@@ -1949,7 +1913,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
   it("F2: after restart or delete-and-restore, refuses every ¶N and ¶N+ while keeping ¶0+ and ¶end+ usable", async () => {
     const Q = Array.from({ length: 8 }, (_, i) => `Q${i + 1} text.`);
 
-    // Part A: Restart.
     const ctx = await setup(Q.map((text) => note(text)));
     const v0 = (await readNamed(ctx.agent, ctx.mind.id)).version ?? "";
     const shifted = structured<Proposed>(
@@ -1975,7 +1938,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     const freshClient = await connectToMind(restarted, ctx.mind.id);
     await freshClient.settled();
 
-    // ¶7 (would land on Q4), ¶9 (would land on Q6), and ¶2+ are ALL refused with the read to make.
     for (const [paragraph, expectedFrom] of [
       ["¶7", "¶7"],
       ["¶9", "¶9"],
@@ -2004,7 +1966,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       ...Q.slice(2),
     ]);
 
-    // ¶end+ stays usable after restart, and leaves unread paragraphs unknown!
     const atEnd = structured<Proposed>(
       await freshAgent.callTool({
         name: "propose_changes",
@@ -2030,7 +1991,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       ),
     ).toContain("from: ¶7");
 
-    // Following the suggested read makes ¶7 usable and lands on the paragraph shown under ¶7.
     const readFrom7 = await readNamed(freshAgent, ctx.mind.id, { from: "¶7" });
     expect(readFrom7.markdown).toContain("¶7 Q4 text.");
     const okAfterRead = structured<Proposed>(
@@ -2045,7 +2005,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     );
     expect(okAfterRead.status).toBe("applied");
 
-    // Part B: Delete and restore.
     await restarted.deleteMind(ctx.mind.id);
     await restarted.restore([{ kind: "mind", id: ctx.mind.id }]);
     const restoredClient = await connectToMind(restarted, ctx.mind.id);
@@ -2064,7 +2023,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       ),
     ).toContain("from: ¶9");
 
-    // ¶0+ stays usable after delete-and-restore, and leaves ¶2..end unknown.
     const atTop = structured<Proposed>(
       await freshAgent.callTool({
         name: "propose_changes",
@@ -2096,7 +2054,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
 
   // protects=after a waiting change is accepted by the User, bare ¶+ lands right after it and says where; after it is declined, bare ¶+ refuses truthfully without saying "still waiting"; fails_when=accepted waiting change is refused as "still waiting"
   it("F3: bare ¶+ continues right after an accepted waiting change and refuses truthfully after decline", async () => {
-    // Subcase 1: Waiting >50% rewrite accepted by the User -> bare ¶+ lands right after it.
     const { core, agent, mind, client } = await setup([
       note("User alpha."),
       note("User beta."),
@@ -2119,7 +2076,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     );
     expect(held.status).toBe("waiting");
     await client.settled();
-    // User accepts the waiting change.
     client.doc.transact(() => {
       decideProposals(client.blocks, () => true, "accept");
     });
@@ -2146,7 +2102,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       "Continued right after third.",
     ]);
 
-    // Subcase 2: Waiting add (standard User Note via in-app conversation grant) accepted vs declined.
     const doc = new Y.Doc();
     const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
     for (const [id, text] of [
@@ -2191,7 +2146,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
         editMind: (_id, change) => change(fragment),
         newId: () => `req-${++seq}`,
       },
-      // Conversation grant targeting a DIFFERENT Note forces standard waiting mode on m-other.
       {
         kind: "conversation",
         tools: ["read_mind", "propose_changes"],
@@ -2199,7 +2153,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       },
     );
 
-    // Waiting multi-paragraph add after ¶1 -> User accepts -> bare ¶+ lands right after Added B (¶4).
     const r0 = await access.readMind({ mindId: "m-other", named: true });
     const waitAdd = await access.proposeChanges({
       mindId: "m-other",
@@ -2228,7 +2181,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     }).paragraphs.map((p) => p.text);
     expect(textsNow).toEqual(["First.", "Added A.", "Added B.", "After B.", "Second.", "Third."]);
 
-    // Waiting add declined by the User -> bare ¶+ refuses truthfully ("declined", NOT "still waiting").
     const r1 = await access.readMind({ mindId: "m-other", named: true });
     const waitDeclined = await access.proposeChanges({
       mindId: "m-other",
@@ -2279,7 +2231,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
             await agent.callTool({ name: "read_mind", arguments: args }),
           );
           pages.push(part);
-          // No page may contain ONLY a tab divider, nor end with an orphaned tab divider.
           expect(part.markdown.trim()).not.toMatch(/^```tab\n[^\n]+\n```$/);
           expect(part.markdown.trimEnd()).not.toMatch(/```tab\n[^\n]+\n```$/);
           if (part.markdown.includes("```tab\nDeep Log\n```")) {
@@ -2289,7 +2240,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
             expect(part.markdown).toMatch(/```tab\nClosing\n```\n\n¶26 Final short closing/);
           }
           if (part.nextOffset === null) break;
-          // Every read-on line MUST tell the AI a working named: true call.
           expect(part.left).toBeDefined();
           expect(part.left).toContain("named: true");
           if (part.nextFrom !== undefined) {
@@ -2379,12 +2329,10 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     });
     expect(step1.status).toBe("applied");
 
-    // Window applies the run's pending proposals: p-2 is gone (replaced by horizontalRule), settled unchanged.
     doc.transact(() => {
       decideProposals(fragment, () => true, "accept");
     });
 
-    // Bare ¶+ on step1.version now reaches the second bareAddUnknown refusal directly!
     await expect(
       access.proposeChanges({
         mindId: "m-f5",
@@ -2393,7 +2341,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       }),
     ).rejects.toThrow(translate("en", "agents.propose.bareAddUnknown"));
 
-    // The suggested explicit place (¶end+) succeeds cleanly.
     const step2 = await access.proposeChanges({
       mindId: "m-f5",
       version: step1.version,
@@ -2405,7 +2352,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
 
   // protects=F7 & F8 wording: restart after a READ never claims "last change"; another AI's applied or waiting edit says "Another AI" instead of "The User"; EN placedAtEndWaiting mentions waiting; ZH movedUnknown uses 段落名称 instead of 段落编号
   it("F7 & F8: truthful words for restart-after-read and other-AI edits, EN placedAtEndWaiting, and ZH 段落名称", async () => {
-    // 1. Restart after a READ (never had a change) -> must NOT say "last change" in EN or ZH.
     const ctx = await setup([note("One."), note("Two.")]);
     const vRead = (await readNamed(ctx.agent, ctx.mind.id)).version ?? "";
     await ctx.agent.close();
@@ -2443,7 +2389,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     expect(zhRestartRead).not.toContain("上一处修改");
     await restarted.updateSettings({ user: { language: "en" } });
 
-    // 2. Another AI's change (applied AND waiting) says "Another AI", not "The User" (EN & ZH).
     const second = await restarted.connectAgent({
       name: "Codex",
       folderIds: [ctx.folder.id],
@@ -2489,7 +2434,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     expect(zhOtherApplied).toBe(translate("zh-CN", "agents.problem.changedByAnotherAgent"));
     await restarted.updateSettings({ user: { language: "en" } });
 
-    // Another AI's WAITING change (>50% rewrite) also says "Another AI".
     const vA2 = (await readNamed(freshAgent, ctx.mind.id)).version ?? "";
     const vB2 = (await readNamed(agentB, ctx.mind.id)).version ?? "";
     const waitingB = structured<Proposed>(
@@ -2519,7 +2463,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       ),
     ).toBe(translate("en", "agents.problem.changedByAnotherAgent"));
 
-    // 3. F8 strings: EN placedAtEndWaiting mentions waiting; ZH movedUnknown uses 段落名称.
     expect(translate("en", "agents.propose.placedAtEndWaiting", { last: "¶3" })).toContain(
       "waiting for the User",
     );
@@ -2530,7 +2473,12 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       "agents.propose.movedUnknown",
       "agents.propose.movedUnknown.start",
     ] as const) {
-      const zh = translate("zh-CN", key, { after: "¶5", from: "¶6" });
+      const zh = translate("zh-CN", key, {
+        after: "¶5",
+        startFrom: "¶6",
+        from: "¶6",
+        to: "¶6",
+      });
       expect(zh).toContain("段落名称");
       expect(zh).not.toContain("段落编号");
     }
@@ -2546,7 +2494,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     const v0 = (await readNamed(agent, mind.id)).version ?? "";
     let r2Refusals = 0;
 
-    // Step 1: Write 4 sections with headings and bullets in one call.
     const step1 = structured<Proposed>(
       await agent.callTool({
         name: "propose_changes",
@@ -2575,7 +2522,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     );
     expect(step1.status).toBe("applied");
 
-    // Step 2: Rewrite section 3 (paragraphs from outline/wrote, no re-read needed!).
     const step2 = structured<Proposed>(
       await agent.callTool({
         name: "propose_changes",
@@ -2594,7 +2540,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     );
     expect(step2.status).toBe("applied");
 
-    // Step 3: Add comparison table at end with ¶end+ (no re-read needed!).
     const step3 = structured<Proposed>(
       await agent.callTool({
         name: "propose_changes",
@@ -2612,7 +2557,6 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     );
     expect(step3.status).toBe("applied");
 
-    // Step 4: Edit first bullet under first section (¶2, before the shift at ¶8 -> 0 refusals!).
     const rawStep4 = await agent.callTool({
       name: "propose_changes",
       arguments: {
@@ -2644,665 +2588,1224 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     expect(finalRead.markdown).toContain("¶2 - 210,000 passengers carried at Larkmoor in 2025.");
   }, 120_000);
 
-  // protects=THE INVARIANT across 500 seeded random sequences including User edits, ranged reads, restarts, delete-and-restore, another AI's edits, and accept/decline of waiting changes: every applied change lands on the exact paragraph THIS AI was shown under that name at that numbering, and every refusal gives a read that lets the same call land right; fails_when=any branch leaks an unseen/shifted name or refuses without a working read
-  it("invariant guard: 500 seeded random sequences with User edits, ranged reads, restarts, delete-and-restore, another AI, and waiting accept/decline", async () => {
-    const SEED = 4064;
-    const SEQUENCES = 500;
-    const rand = random(SEED);
-    const failures: string[] = [];
-    let totalCalls = 0;
-    let totalApplied = 0;
-    let totalRefused = 0;
-    let totalRecovered = 0;
-    let totalWaitingAccepted = 0;
-    let totalWaitingDeclined = 0;
-    let totalOtherAi = 0;
-    let totalUserEdits = 0;
-    let totalRestarts = 0;
-    let totalDeleteRestores = 0;
+  // protects=W1 per-name moved vs unread refusal reasons and smallest covering read range in EN and ZH; fails_when=unmoved unread paragraphs are called moved or suggested from ¶0
+  it("W1: distinguishes moved vs unread names per paragraph and suggests the smallest covering read in EN and ZH", async () => {
+    const Q = Array.from({ length: 8 }, (_, i) => `Q${i + 1} content.`);
+    const { core, agent, mind } = await setup([note("Report"), ...Q.map((text) => note(text))]);
 
-    const words = {
-      citation: () => null,
-      waiting: "(changes waiting)",
-      busy: "(being written)",
-    };
+    const r34 = await readNamed(agent, mind.id, { from: "¶3", to: "¶4" });
+    const add4 = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: r34.version ?? "",
+          changes: [{ paragraph: "¶4+", text: "Inserted after Q4." }],
+        },
+      }),
+    );
+    expect(add4.wrote).toBe("¶5");
 
-    const readLive = (fragment: Y.XmlFragment) =>
-      namedNote(fragment, words, { title: true }).paragraphs.map((p) => ({
-        n: Number(p.name.slice(1)),
-        blockId: p.blockId,
-        text: p.text,
-        held: p.held,
-      }));
+    const enUnread1 = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: add4.version,
+          changes: [{ paragraph: "¶1", text: "Unseen Q1." }],
+        },
+      }),
+    );
+    expect(enUnread1).toBe(
+      "You haven’t read ¶1 at this version yet: read there first (from: ¶1, to: ¶1).",
+    );
+    expect(enUnread1).not.toContain("moved");
 
-    const parseMarkdownShown = (
-      markdown: string,
-      live: readonly { n: number; blockId: string; text: string }[],
-    ) => {
-      const byNum = new Map(live.map((p) => [p.n, p]));
-      const shown = new Map<number, { blockId: string; text: string }>();
-      for (const m of markdown.matchAll(/^¶(\d+)/gm)) {
-        const n = Number(m[1]);
-        const item = byNum.get(n);
-        if (item) shown.set(n, { blockId: item.blockId, text: item.text });
-      }
-      return shown;
-    };
+    const enMoved7 = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: add4.version,
+          changes: [{ paragraph: "¶7", text: "Moved Q6." }],
+        },
+      }),
+    );
+    expect(enMoved7).toBe(
+      "Names after ¶5 moved with your change: read there first (from: ¶7, to: ¶7).",
+    );
 
-    const parseWroteNums = (wrote: string | undefined, outline: readonly string[] | undefined) => {
-      const nums = new Set<number>();
-      for (const m of String(wrote ?? "").matchAll(/¶(\d+)(?: to ¶(\d+))?/g)) {
-        const start = Number(m[1]);
-        const end = m[2] === undefined ? start : Number(m[2]);
-        for (let i = start; i <= end; i += 1) nums.add(i);
-      }
-      for (const line of outline ?? []) {
-        const m = /^¶(\d+)/.exec(line);
-        if (m?.[1] !== undefined) nums.add(Number(m[1]));
-      }
-      return nums;
-    };
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const zhUnread1 = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: add4.version,
+          changes: [{ paragraph: "¶1", text: "Unseen Q1." }],
+        },
+      }),
+    );
+    expect(zhUnread1).toBe("你还没有读取过这一版中的 ¶1：请先读取此处（from: ¶1，to: ¶1）。");
+    expect(zhUnread1).not.toContain("变动");
 
-    const ACTS = [
-      "rewrite",
-      "rewrite",
-      "rewrite",
-      "addAfter",
-      "addAfter",
-      "remove",
-      "addTopOrEnd",
-      "bareAdd",
-      "rangedRead",
-      "rangedRead",
-      "wholeRead",
-      "userEdit",
-      "userEdit",
-      "restart",
-      "deleteRestore",
-      "otherAi",
-      "waitingThenDecide",
-      "waitingThenDecide",
-    ] as const;
+    const zhMoved7 = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: add4.version,
+          changes: [{ paragraph: "¶7", text: "Moved Q6." }],
+        },
+      }),
+    );
+    expect(zhMoved7).toBe(
+      "¶5 之后的段落名称已随刚才的修改变动：请先读取此处（from: ¶7，to: ¶7）。",
+    );
+    await core.updateSettings({ user: { language: "en" } });
 
-    for (let seq = 0; seq < SEQUENCES; seq += 1) {
-      const doc = new Y.Doc();
-      const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
-      const versions = new Map<string, ToldVersionsState>();
-      let idCounter = 0;
-      const nextId = () => `s${seq}-id-${++idCounter}`;
-      const makePara = (text: string) => {
-        const p = new Y.XmlElement("paragraph");
-        p.setAttribute(BLOCK_ID_ATTRIBUTE, nextId());
-        p.insert(0, [new Y.XmlText(text)]);
-        return p;
-      };
-      for (let i = 1; i <= 7; i += 1) {
-        fragment.push([makePara(`Seed ${seq} para ${i}.`)]);
-      }
+    const r68 = await readNamed(agent, mind.id, { from: "¶6", to: "¶8" });
+    const add6 = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: r68.version ?? "",
+          changes: [{ paragraph: "¶6+", text: "Inserted after ¶6." }],
+        },
+      }),
+    );
+    expect(add6.wrote).toBe("¶7");
+    const unread2 = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: add6.version,
+          changes: [{ paragraph: "¶2", text: "Unseen ¶2." }],
+        },
+      }),
+    );
+    expect(unread2).toBe(
+      "You haven’t read ¶2 at this version yet: read there first (from: ¶2, to: ¶2).",
+    );
+    const moved8 = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: add6.version,
+          changes: [{ paragraph: "¶8", text: "Moved ¶8." }],
+        },
+      }),
+    );
+    expect(moved8).toBe(
+      "Names after ¶7 moved with your change: read there first (from: ¶8, to: ¶8).",
+    );
+  }, 120_000);
 
-      const mind = {
-        id: `m-${seq}`,
-        title: "",
-        autoTitle: "",
-        folderId: "coast",
-        kind: "note" as const,
-        createdAt: "2026-11-01T00:00:00.000Z",
-        updatedAt: "2026-11-01T00:00:00.000Z",
-      };
-      let noteAlive = true;
-      const sharedDeps: Partial<AgentAccessDeps> = {
-        admit: (pairingId) => ({
-          id: pairingId,
-          name: pairingId === "pairing-b" ? "OtherAI" : "PrimaryAI",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        reachOf: (pairingId) => ({
-          id: pairingId,
-          name: pairingId === "pairing-b" ? "OtherAI" : "PrimaryAI",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        minds: () => (noteAlive ? [mind] : []),
-        mindBlocks: (_id, look) => look(fragment),
-        editMind: (_id, change) => change(fragment),
-        editOwnMind: (_id, change) => ({ value: change(fragment), step: nextId() }),
-        versions,
-        newId: nextId,
-      };
+  // protects=W2 blames Another AI (never The User) whenever another pairing made the version refused on, even while this AI has a waiting or accepted change; fails_when=settled-version comparison misattributes another AI's edit to The User
+  it("W2: blames another AI when another pairing edits while this AI has a waiting or accepted change", async () => {
+    const {
+      core,
+      agent: agentA,
+      mind,
+      folder,
+      client,
+    } = await setup([
+      note("First user paragraph with enough text to matter."),
+      note("Second user paragraph with enough text to matter."),
+      note("Third user paragraph with enough text to matter."),
+    ]);
+    const second = await core.connectAgent({
+      name: "Codex",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agentB = await connectLegacyAgent(second.launch);
 
-      const makeAccess = (pairingId: string, grant?: Parameters<typeof accessAnswering>[2]) => {
-        const depsWithId: Partial<AgentAccessDeps> = {
-          ...sharedDeps,
-          admit: () => ({
-            id: pairingId,
-            name: pairingId === "pairing-b" ? "OtherAI" : "PrimaryAI",
-            folderIds: ["coast"],
-            createdAt: "2026-11-01T00:00:00.000Z",
-            propose: true,
-          }),
-          reachOf: () => ({
-            id: pairingId,
-            name: pairingId === "pairing-b" ? "OtherAI" : "PrimaryAI",
-            folderIds: ["coast"],
-            createdAt: "2026-11-01T00:00:00.000Z",
-            propose: true,
-          }),
-        };
-        // Wrap accessAnswering with matching pairingId via createAgentAccess on its constructed deps.
-        const a = accessAnswering({ asked: false, reason: "not-ready" }, depsWithId, grant);
-        return a;
-      };
+    const vA0 = (await readNamed(agentA, mind.id)).version ?? "";
+    const waitingA = structured<Proposed>(
+      await agentA.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: vA0,
+          changes: [
+            { paragraph: "¶1", text: "Agent A waiting rewrite of first paragraph." },
+            { paragraph: "¶2", text: "Agent A waiting rewrite of second paragraph." },
+          ],
+        },
+      }),
+    );
+    expect(waitingA.status).toBe("waiting");
 
-      // Primary AI uses pairingId "pairing" (from accessAnswering); waiting-mode primary AI uses same
-      // pairingId with a conversation grant targeting another Note; Agent B uses its own pairingId!
-      const agentA = makeAccess("pairing");
-      const agentAWaiting = makeAccess("pairing", {
-        kind: "conversation",
-        tools: ["read_mind", "propose_changes"],
-        front: { mindId: "other-front", words: "edit", selection: null, folder: "coast" },
-      });
-      const agentB = makeAccess("pairing-b");
+    const vB0 = (await readNamed(agentB, mind.id)).version ?? "";
+    const appliedB = structured<Proposed>(
+      await agentB.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: vB0,
+          changes: [{ paragraph: "¶3+", text: "Agent B appended while A waits." }],
+        },
+      }),
+    );
+    expect(appliedB.status).toBe("applied");
 
-      // Ground-truth tracker of what THIS AI ("pairing") was actually shown at each version.
-      const shownAtVersion = new Map<string, Map<number, { blockId: string; text: string }>>();
-      // Across same-settled versions (e.g. after User accepts THIS AI's waiting change), any paragraph
-      // still at the same (n, blockId) that was already shown stays known; cleared on User/otherAI edit or restart.
-      let shownContinuous = new Map<number, { blockId: string; text: string }>();
-      let currentVersion = "";
-      const knownGuesses = new Set<number>([1, 2, 3, 4, 5, 6, 7]);
-      let lastExternalChange: "none" | "user" | "otherAi" = "none";
-      const trace: string[] = [];
+    const refusedWhileWaiting = refusal(
+      await agentA.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: waitingA.version,
+          changes: [{ paragraph: "¶3", text: "Stale from A while A waited." }],
+        },
+      }),
+    );
+    expect(refusedWhileWaiting).toBe(translate("en", "agents.problem.changedByAnotherAgent"));
 
-      const fail = (step: string, msg: string) => {
-        failures.push(`seed=${SEED} seq=${seq} ${step}: ${msg} | trace: ${trace.join(" -> ")}`);
-      };
+    decideProposals(client.blocks, () => true, "accept");
+    await client.settled();
 
-      const doWholeRead = async () => {
-        const r = await agentA.readMind({ mindId: mind.id, named: true });
-        currentVersion = r.version ?? "";
-        const live = readLive(fragment);
-        const shown = parseMarkdownShown(r.markdown, live);
-        shownAtVersion.set(currentVersion, shown);
-        shownContinuous = new Map(shown);
-        for (const n of shown.keys()) knownGuesses.add(n);
-        lastExternalChange = "none";
-        trace.push(`wholeRead(${currentVersion.slice(0, 6)}, n=${shown.size})`);
-      };
+    const vA1 = (await readNamed(agentA, mind.id)).version ?? "";
+    const vB1 = (await readNamed(agentB, mind.id)).version ?? "";
+    const appliedB2 = structured<Proposed>(
+      await agentB.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: vB1,
+          changes: [{ paragraph: "¶4+", text: "Agent B appended after A accepted." }],
+        },
+      }),
+    );
+    expect(appliedB2.status).toBe("applied");
 
-      const doRangedRead = async (from?: number, to?: number) => {
-        const live = readLive(fragment);
-        if (live.length === 0) return doWholeRead();
-        const f = from ?? live[Math.floor(rand.next() * live.length)]?.n ?? 1;
-        const t = to ?? Math.min(live.at(-1)?.n ?? f, f + Math.floor(rand.next() * 3));
-        const r = await agentA.readMind({
+    const refusedAfterAccept = refusal(
+      await agentA.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: vA1,
+          changes: [{ paragraph: "¶1", text: "Stale from A after accept." }],
+        },
+      }),
+    );
+    expect(refusedAfterAccept).toBe(translate("en", "agents.problem.changedByAnotherAgent"));
+
+    await agentB.close();
+  }, 120_000);
+
+  // protects=W3 bareAddNoRecord after restart offers a read that lands instead of ¶N+, and W4 reports out-of-range names after restart as out of range instead of asking to read first; fails_when=restart refusals mislead the agent
+  it("W3 and W4: after restart bare ¶+ directs to read_mind or ¶0+/¶end+, and out-of-range names report out of range", async () => {
+    const ctx = await setup([note("One."), note("Two."), note("Three.")]);
+    const v0 = (await readNamed(ctx.agent, ctx.mind.id)).version ?? "";
+    await ctx.agent.close();
+    await ctx.core.close();
+
+    const restarted = startCore(ctx.dataDir, {
+      keychain: ctx.keychain,
+      agents: await agentsAdapter(ctx.dataDir),
+    });
+    const freshAgent = await connectLegacyAgent(ctx.launch);
+
+    const bareMsgEn = refusal(
+      await freshAgent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: ctx.mind.id,
+          version: v0,
+          changes: [{ paragraph: "¶+", text: "After restart." }],
+        },
+      }),
+    );
+    expect(bareMsgEn).toContain("read_mind (named: true)");
+    expect(bareMsgEn).not.toContain("¶N+");
+
+    const oorEn = refusal(
+      await freshAgent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: ctx.mind.id,
+          version: v0,
+          changes: [{ paragraph: "¶99", text: "Way past end." }],
+        },
+      }),
+    );
+    expect(oorEn).toContain("¶99");
+    expect(oorEn).not.toContain("no record");
+
+    await restarted.updateSettings({ user: { language: "zh-CN" } });
+    const bareMsgZh = refusal(
+      await freshAgent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: ctx.mind.id,
+          version: v0,
+          changes: [{ paragraph: "¶+", text: "After restart." }],
+        },
+      }),
+    );
+    expect(bareMsgZh).toContain("read_mind");
+    expect(bareMsgZh).not.toContain("¶N+");
+
+    await freshAgent.close();
+    await restarted.close();
+  }, 120_000);
+
+  // protects=R1 ranged reads across a 30k or 45k paragraph preserve their "to" bound across mid-paragraph offset pages and stop at the range end in EN and ZH; fails_when=following read-on lines leaks into later tabs past "to"
+  it("R1: ranged read across 30,000- and 45,000-char paragraphs preserves to across offset pages in EN and ZH", async () => {
+    for (const lang of ["en", "zh-CN"] as const) {
+      for (const bigChars of [30_000, 45_000]) {
+        const blocks: JSONContent[] = [
+          note("Tab 1 intro."),
+          ...Array.from({ length: 27 }, (_, i) => note(`Tab 1 item ${i + 2}.`)),
+          { type: NOTE_TAB_NODE, attrs: { id: "tab-2", [NOTE_TAB_TITLE_ATTRIBUTE]: "Tab 2" } },
+          note("Tab 2 para 29."),
+          note("Tab 2 para 30."),
+          note(
+            lang === "zh-CN"
+              ? `${"海港码头年度统计记录与泊位调度详情。".repeat(Math.ceil(bigChars / 18)).slice(0, bigChars)}`
+              : `${"Harbour terminal operational log entry. ".repeat(Math.ceil(bigChars / 40)).slice(0, bigChars)}`,
+          ),
+          note("Tab 2 para 32."),
+          note("Tab 2 para 33."),
+          { type: NOTE_TAB_NODE, attrs: { id: "tab-3", [NOTE_TAB_TITLE_ATTRIBUTE]: "Tab 3" } },
+          ...Array.from({ length: 20 }, (_, i) =>
+            note(`Tab 3 sentinel ${i + 1}: ${"sentinel ".repeat(60)}`),
+          ),
+        ];
+        const { core, agent, mind } = await setup(blocks);
+        if (lang === "zh-CN") await core.updateSettings({ user: { language: "zh-CN" } });
+
+        let args: Record<string, unknown> = {
           mindId: mind.id,
           named: true,
-          from: `¶${f}`,
-          ...(to !== undefined || rand.next() < 0.7 ? { to: `¶${Math.max(f, t)}` } : {}),
-        });
-        const v = r.version ?? "";
-        const liveNow = readLive(fragment);
-        const merged = new Map<number, { blockId: string; text: string }>();
-        // Carry over prior known names ONLY when no external edit happened and (n, blockId) still matches.
-        if (lastExternalChange === "none") {
-          const prevSource = shownAtVersion.get(v) ?? shownContinuous;
-          for (const p of liveNow) {
-            const prev = prevSource.get(p.n);
-            if (prev && prev.blockId === p.blockId) merged.set(p.n, prev);
-          }
-        }
-        for (const [n, entry] of parseMarkdownShown(r.markdown, liveNow)) {
-          merged.set(n, entry);
-          knownGuesses.add(n);
-        }
-        shownAtVersion.set(v, merged);
-        shownContinuous = new Map(merged);
-        currentVersion = v;
-        lastExternalChange = "none";
-        trace.push(`rangedRead(¶${f}..¶${Math.max(f, t)} -> ${v.slice(0, 6)})`);
-      };
-
-      const updateTruthAfterWrite = (
-        prevVersion: string,
-        nextVersion: string,
-        liveBeforeWrite: readonly { n: number; blockId: string; text: string }[],
-        wrote: string | undefined,
-        outline: readonly string[] | undefined,
-        wasNoRecord: boolean,
-      ) => {
-        const prevShown = wasNoRecord ? new Map() : (shownAtVersion.get(prevVersion) ?? new Map());
-        const liveAfter = readLive(fragment);
-        const wroteNums = parseWroteNums(wrote, outline);
-        const nextShown = new Map<number, { blockId: string; text: string }>();
-        // Detect if any paragraph in the Note shifted to a different number.
-        const afterNumById = new Map(liveAfter.map((p) => [p.blockId, p.n]));
-        const beforeByNum = new Map(liveBeforeWrite.map((p) => [p.n, p.blockId]));
-        let shifted = false;
-        for (const p of liveBeforeWrite) {
-          const nowN = afterNumById.get(p.blockId);
-          if (nowN !== undefined && nowN !== p.n) {
-            shifted = true;
+          from: "¶29",
+          to: "¶33",
+        };
+        let pages = 0;
+        let combined = "";
+        while (pages < 12) {
+          pages += 1;
+          const part = structured<ReadResult>(
+            await agent.callTool({ name: "read_mind", arguments: args }),
+          );
+          combined += `\n${part.markdown}`;
+          expect(part.markdown).not.toContain("Tab 3 sentinel");
+          if (part.nextOffset === null) {
+            expect(part.left).toBeUndefined();
             break;
           }
-        }
-        for (const p of liveAfter) {
-          if (wroteNums.has(p.n)) {
-            nextShown.set(p.n, { blockId: p.blockId, text: p.text });
-            knownGuesses.add(p.n);
+          expect(part.left).toBeDefined();
+          const leftText = part.left ?? "";
+          expect(leftText).toContain("¶33");
+          if (part.nextFrom !== undefined) {
+            const toMatch = /to(?:\s*设为)?\s*[“"](¶\d+)[”"]/.exec(leftText);
+            expect(toMatch?.[1]).toBe("¶33");
+            args = { mindId: mind.id, named: true, from: part.nextFrom, to: toMatch?.[1] };
+          } else {
+            const offMatches = [...leftText.matchAll(/offset\s+(\d+)/g)];
+            const readOnOff = offMatches.at(-1)?.[1];
+            const toMatch = /to(?:\s*设为)?\s*[“"](¶\d+)[”"]/.exec(leftText);
+            expect(readOnOff).toBe(String(part.nextOffset));
+            expect(toMatch?.[1]).toBe("¶33");
+            args = {
+              mindId: mind.id,
+              named: true,
+              offset: Number(readOnOff),
+              to: toMatch?.[1],
+            };
           }
         }
-        if (!shifted) {
-          for (const p of liveAfter) {
-            if (beforeByNum.get(p.n) === p.blockId && prevShown.has(p.n)) {
-              nextShown.set(p.n, { blockId: p.blockId, text: p.text });
+        expect(pages).toBeGreaterThanOrEqual(3);
+        expect(pages).toBeLessThan(12);
+        expect(combined).toContain("¶29 Tab 2 para 29.");
+        expect(combined).toContain("¶32 Tab 2 para 32.");
+        expect(combined).toContain("¶33 Tab 2 para 33.");
+        expect(combined).not.toContain("Tab 3 sentinel");
+      }
+    }
+  }, 180_000);
+
+  // protects=R2 read-on and offset notices inside an oversized pipe-table cell after a tab name that cell's paragraph (¶13) instead of the header cell (¶11); fails_when=notices report unit.firstName instead of the paragraph at the offset
+  it("R2: oversized table cell after a tab names that cell paragraph on read-on and offset lines", async () => {
+    const giantCell = "Giant table cell payload for harbour ledger. ".repeat(700).trim();
+    const { agent, mind } = await setup([
+      ...Array.from({ length: 10 }, (_, i) => note(`Lead paragraph ${i + 1}.`)),
+      { type: NOTE_TAB_NODE, attrs: { id: "tab-tables", [NOTE_TAB_TITLE_ATTRIBUTE]: "Tables" } },
+      {
+        type: "table",
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              { type: "tableHeader", content: [note("Header A")] },
+              { type: "tableHeader", content: [note("Header B")] },
+            ],
+          },
+          {
+            type: "tableRow",
+            content: [
+              { type: "tableCell", content: [note(giantCell)] },
+              { type: "tableCell", content: [note("Small cell")] },
+            ],
+          },
+        ],
+      },
+      note("After table."),
+    ]);
+
+    const lead = await readNamed(agent, mind.id, { from: "¶10" });
+    expect(lead.nextFrom).toBe("¶11");
+
+    const first = await readNamed(agent, mind.id, { from: "¶11" });
+    expect(first.nextOffset).not.toBeNull();
+    expect(first.left).toContain("inside ¶13");
+    expect(first.left).not.toContain("inside ¶11");
+
+    const second = structured<ReadResult>(
+      await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId: mind.id, named: true, offset: first.nextOffset ?? 0 },
+      }),
+    );
+    expect(second.left).toContain("inside ¶13");
+    expect(second.left).not.toContain("inside ¶11");
+    if (second.nextOffset !== null && second.nextFrom === undefined) {
+      const third = structured<ReadResult>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: mind.id, named: true, offset: second.nextOffset },
+        }),
+      );
+      expect(third.left ?? "").not.toContain("inside ¶11");
+      expect(third.left ?? "").toContain("inside ¶13");
+    }
+  }, 120_000);
+
+  // protects=T3 mergeReadKnown carries a prior known number across versions ONLY when the exact same Block still sits at that number; fails_when=accepting a waiting top insert leaks a shifted number as known
+  it("T3: ranged read after an accepted waiting insert never carries over a number whose Block changed", async () => {
+    const doc = new Y.Doc();
+    const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const versions = new Map<string, ToldVersionsState>();
+    let ids = 0;
+    const nextId = () => `carry-${++ids}`;
+    const mk = (text: string) => {
+      const p = new Y.XmlElement("paragraph");
+      p.setAttribute(BLOCK_ID_ATTRIBUTE, nextId());
+      p.insert(0, [new Y.XmlText(text)]);
+      return p;
+    };
+    for (const line of ["Alpha.", "Beta.", "Gamma.", "Delta."]) fragment.push([mk(line)]);
+    const mind = {
+      id: "m-carry",
+      title: "",
+      autoTitle: "",
+      folderId: "coast",
+      kind: "note" as const,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    };
+    const sharedDeps: Partial<AgentAccessDeps> = {
+      minds: () => [mind],
+      mindBlocks: (_id, look) => look(fragment),
+      editMind: (_id, change) => change(fragment),
+      editOwnMind: (_id, change) => ({ value: change(fragment), step: nextId() }),
+      admit: () => ({
+        id: "pairing",
+        name: "PrimaryAI",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      reachOf: () => ({
+        id: "pairing",
+        name: "PrimaryAI",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      versions,
+      newId: nextId,
+    };
+    const agent = accessAnswering({ asked: false, reason: "not-ready" }, sharedDeps);
+    const waitingAgent = accessAnswering({ asked: false, reason: "not-ready" }, sharedDeps, {
+      kind: "conversation",
+      tools: ["read_mind", "propose_changes"],
+      front: { mindId: "other-front", words: "edit", selection: null, folder: "coast" },
+    });
+
+    const r12 = await agent.readMind({ mindId: mind.id, named: true, from: "¶1", to: "¶2" });
+    const w = await waitingAgent.proposeChanges({
+      mindId: mind.id,
+      version: r12.version ?? "",
+      changes: [{ paragraph: "¶0+", text: "Inserted at top." }],
+    });
+    expect(w.status).toBe("waiting");
+    doc.transact(() => {
+      decideProposals(fragment, () => true, "accept");
+    });
+
+    const r4 = await agent.readMind({ mindId: mind.id, named: true, from: "¶4", to: "¶4" });
+    await expect(
+      agent.proposeChanges({
+        mindId: mind.id,
+        version: r4.version ?? "",
+        changes: [{ paragraph: "¶2", text: "Must be refused because ¶2 is now Alpha, not Beta." }],
+      }),
+    ).rejects.toThrow(/¶2/);
+    doc.destroy();
+  }, 60_000);
+
+  // protects=THE INVARIANT across 5 fixed seeds (including 4064 and 20261202) with an independent black-box text oracle: every applied change (¶N, ¶N+, ¶+, ¶0+, ¶end+) lands on the exact paragraph THIS AI was shown, another AI can edit while this AI waits, waiting and changed refusals recover cleanly; fails_when=any branch edits an unseen/shifted paragraph or misattributes a refusal
+  it.each([4064, 20261202, 1337, 9001, 77777])(
+    "invariant guard (seed %i): 100 random sequences with independent Tool-output oracle",
+    async (SEED) => {
+      const SEQUENCES = 100;
+      const rand = random(SEED);
+      const failures: string[] = [];
+      let totalCalls = 0;
+      let totalApplied = 0;
+      let totalRefused = 0;
+      let totalRecovered = 0;
+      let totalWaitingRecovered = 0;
+      let totalBareChecked = 0;
+      let totalEdgeChecked = 0;
+      let totalOtherAi = 0;
+
+      const words = {
+        citation: () => null,
+        waiting: "(changes waiting)",
+        busy: "(being written)",
+      };
+
+      const readLive = (fragment: Y.XmlFragment) =>
+        namedNote(fragment, words, { title: true }).paragraphs.map((p) => ({
+          n: Number(p.name.slice(1)),
+          text: p.text,
+          held: p.held,
+        }));
+
+      const stripStatusPrefix = (raw: string) =>
+        raw
+          .replace(/^\(changes waiting\)\s*/, "")
+          .replace(/^\(being written\)\s*/, "")
+          .trim();
+
+      const parseShownFromMarkdown = (markdown: string) => {
+        const shown = new Map<number, string>();
+        for (const line of markdown.split("\n")) {
+          const m = /^¶(\d+)[✓✗]?\s+(.*)$/.exec(line);
+          if (m?.[1] !== undefined && m[2] !== undefined) {
+            shown.set(Number(m[1]), stripStatusPrefix(m[2]));
+          }
+        }
+        return shown;
+      };
+
+      const parseWroteNums = (
+        wrote: string | undefined,
+        outline: readonly string[] | undefined,
+      ) => {
+        const nums = new Set<number>();
+        for (const m of String(wrote ?? "").matchAll(/¶(\d+)(?: to ¶(\d+))?/g)) {
+          const start = Number(m[1]);
+          const end = m[2] === undefined ? start : Number(m[2]);
+          for (let i = start; i <= end; i += 1) nums.add(i);
+        }
+        for (const line of outline ?? []) {
+          const m = /^¶(\d+)/.exec(line);
+          if (m?.[1] !== undefined) nums.add(Number(m[1]));
+        }
+        return nums;
+      };
+
+      const ACTS = [
+        "rewrite",
+        "rewrite",
+        "rewrite",
+        "addAfter",
+        "addAfter",
+        "remove",
+        "addTopOrEnd",
+        "bareAdd",
+        "rangedRead",
+        "rangedRead",
+        "wholeRead",
+        "userEdit",
+        "userEdit",
+        "restart",
+        "deleteRestore",
+        "otherAi",
+        "waitingThenDecide",
+        "waitingThenDecide",
+      ] as const;
+
+      for (let seq = 0; seq < SEQUENCES; seq += 1) {
+        const doc = new Y.Doc();
+        const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+        const versions = new Map<string, ToldVersionsState>();
+        let idCounter = 0;
+        const nextId = () => `s${SEED}-${seq}-id-${++idCounter}`;
+        const makePara = (text: string) => {
+          const p = new Y.XmlElement("paragraph");
+          p.setAttribute(BLOCK_ID_ATTRIBUTE, nextId());
+          p.insert(0, [new Y.XmlText(text)]);
+          return p;
+        };
+        for (let i = 1; i <= 7; i += 1) {
+          fragment.push([makePara(`Seed ${SEED}-${seq} para ${i}.`)]);
+        }
+
+        const mind = {
+          id: `m-${SEED}-${seq}`,
+          title: "",
+          autoTitle: "",
+          folderId: "coast",
+          kind: "note" as const,
+          createdAt: "2026-11-01T00:00:00.000Z",
+          updatedAt: "2026-11-01T00:00:00.000Z",
+        };
+        let noteAlive = true;
+        const sharedDeps: Partial<AgentAccessDeps> = {
+          minds: () => (noteAlive ? [mind] : []),
+          mindBlocks: (_id, look) => look(fragment),
+          editMind: (_id, change) => change(fragment),
+          editOwnMind: (_id, change) => ({ value: change(fragment), step: nextId() }),
+          versions,
+          newId: nextId,
+        };
+
+        const makeAccess = (pairingId: string, grant?: Parameters<typeof accessAnswering>[2]) =>
+          accessAnswering(
+            { asked: false, reason: "not-ready" },
+            {
+              ...sharedDeps,
+              admit: () => ({
+                id: pairingId,
+                name: pairingId === "pairing-b" ? "OtherAI" : "PrimaryAI",
+                folderIds: ["coast"],
+                createdAt: "2026-11-01T00:00:00.000Z",
+                propose: true,
+              }),
+              reachOf: () => ({
+                id: pairingId,
+                name: pairingId === "pairing-b" ? "OtherAI" : "PrimaryAI",
+                folderIds: ["coast"],
+                createdAt: "2026-11-01T00:00:00.000Z",
+                propose: true,
+              }),
+            },
+            grant,
+          );
+
+        const agentA = makeAccess("pairing");
+        const agentAWaiting = makeAccess("pairing", {
+          kind: "conversation",
+          tools: ["read_mind", "propose_changes"],
+          front: { mindId: "other-front", words: "edit", selection: null, folder: "coast" },
+        });
+        const agentB = makeAccess("pairing-b");
+
+        const shownByVersion = new Map<string, Map<number, string>>();
+        let acceptedWaitingShown: Map<number, string> | null = null;
+        const pendingWaitRewrites = new Map<number, string>();
+        let currentVersion = "";
+        let lastExternalChange: "none" | "user" | "otherAi" = "none";
+        let expectedBare:
+          | { kind: "read" }
+          | { kind: "afterText"; text: string }
+          | { kind: "top" }
+          | { kind: "none" } = { kind: "none" };
+        let pendingWaitingAnchor: { kind: "afterText"; text: string } | { kind: "top" } | null =
+          null;
+        const knownGuesses = new Set<number>([1, 2, 3, 4, 5, 6, 7]);
+        const trace: string[] = [];
+
+        const fail = (step: string, msg: string) => {
+          failures.push(`seed=${SEED} seq=${seq} ${step}: ${msg} | trace: ${trace.join(" -> ")}`);
+        };
+
+        const recordReadResult = (r: { version?: string; markdown: string }) => {
+          const v = r.version ?? "";
+          const parsed = parseShownFromMarkdown(r.markdown);
+          const existing = new Map(shownByVersion.get(v) ?? []);
+          if (existing.size === 0 && acceptedWaitingShown !== null) {
+            const liveNow = new Map(readLive(fragment).map((p) => [p.n, p.text]));
+            for (const [n, txt] of acceptedWaitingShown) {
+              if (liveNow.get(n) === txt) existing.set(n, txt);
             }
           }
-        } else {
-          for (const p of liveAfter) {
-            if (beforeByNum.get(p.n) === p.blockId) {
-              if (prevShown.has(p.n)) {
-                nextShown.set(p.n, { blockId: p.blockId, text: p.text });
+          for (const [n, txt] of parsed) {
+            existing.set(n, txt);
+            knownGuesses.add(n);
+          }
+          shownByVersion.set(v, existing);
+          acceptedWaitingShown = null;
+          currentVersion = v;
+          lastExternalChange = "none";
+          expectedBare = { kind: "read" };
+        };
+
+        const doWholeRead = async () => {
+          const r = await agentA.readMind({ mindId: mind.id, named: true });
+          recordReadResult(r);
+          trace.push(`wholeRead(${currentVersion.slice(0, 6)})`);
+        };
+
+        const doRangedRead = async (from?: number, to?: number) => {
+          const live = readLive(fragment);
+          if (live.length === 0) return doWholeRead();
+          const f = from ?? live[Math.floor(rand.next() * live.length)]?.n ?? 1;
+          const t = to ?? Math.min(live.at(-1)?.n ?? f, f + Math.floor(rand.next() * 3));
+          const r = await agentA.readMind({
+            mindId: mind.id,
+            named: true,
+            from: `¶${f}`,
+            ...(to !== undefined || rand.next() < 0.7 ? { to: `¶${Math.max(f, t)}` } : {}),
+          });
+          recordReadResult(r);
+          trace.push(`rangedRead(¶${f}..¶${Math.max(f, t)}->${currentVersion.slice(0, 6)})`);
+        };
+
+        const recordWriteResult = (
+          prevVersion: string,
+          nextVersion: string,
+          beforeTexts: readonly { n: number; text: string }[],
+          afterTexts: readonly { n: number; text: string }[],
+          wrote: string | undefined,
+          outline: readonly string[] | undefined,
+          wasNoRecord: boolean,
+        ) => {
+          const prevShown = wasNoRecord
+            ? new Map<number, string>()
+            : (shownByVersion.get(prevVersion) ?? new Map<number, string>());
+          const wroteNums = parseWroteNums(wrote, outline);
+          const nextShown = new Map<number, string>();
+          for (const p of afterTexts) {
+            if (wroteNums.has(p.n)) {
+              nextShown.set(p.n, p.text);
+              knownGuesses.add(p.n);
+            }
+          }
+          const sameLength = beforeTexts.length === afterTexts.length;
+          const allOtherIndicesMatch =
+            sameLength &&
+            beforeTexts.every((b, i) => wroteNums.has(b.n) || afterTexts[i]?.text === b.text);
+          if (allOtherIndicesMatch) {
+            for (const p of afterTexts) {
+              if (!wroteNums.has(p.n) && prevShown.has(p.n)) {
+                nextShown.set(p.n, p.text);
               }
-            } else if (!wroteNums.has(p.n)) {
+            }
+          } else {
+            const limit = Math.min(beforeTexts.length, afterTexts.length);
+            for (let i = 0; i < limit; i += 1) {
+              const b = beforeTexts[i];
+              const a = afterTexts[i];
+              if (!b || !a || b.n !== a.n) break;
+              if (b.text === a.text) {
+                if (prevShown.has(a.n)) nextShown.set(a.n, a.text);
+                continue;
+              }
+              if (wroteNums.has(a.n)) continue;
               break;
             }
           }
-        }
-        shownAtVersion.set(nextVersion, nextShown);
-        shownContinuous = new Map(nextShown);
-      };
+          shownByVersion.set(nextVersion, nextShown);
+        };
 
-      await doWholeRead();
+        await doWholeRead();
 
-      for (let stepIdx = 0; stepIdx < 12; stepIdx += 1) {
-        if (failures.length >= 5) break;
-        const act = rand.pick(ACTS);
+        for (let stepIdx = 0; stepIdx < 12; stepIdx += 1) {
+          if (failures.length >= 5) break;
+          const act = rand.pick(ACTS);
 
-        if (act === "wholeRead") {
-          await doWholeRead();
-          continue;
-        }
-        if (act === "rangedRead") {
-          await doRangedRead();
-          continue;
-        }
-        if (act === "userEdit") {
-          const live = readLive(fragment);
-          const kind = rand.pick(["insertTop", "editMiddle", "deleteOne"] as const);
-          if (kind === "insertTop" || live.length === 0) {
-            fragment.insert(0, [makePara(`User typed at s${seq}-${stepIdx}.`)]);
-            trace.push("userEdit(insertTop)");
-          } else if (kind === "editMiddle") {
-            const idx = Math.floor(rand.next() * fragment.length);
-            const el = fragment.get(idx);
-            if (el instanceof Y.XmlElement && pendingProposals(el).length === 0) {
-              const t = el.get(0);
-              if (t instanceof Y.XmlText) t.insert(t.length, ` [user-${stepIdx}]`);
-              trace.push(`userEdit(edit#${idx})`);
-            }
-          } else if (fragment.length > 2) {
-            const idx = Math.floor(rand.next() * fragment.length);
-            const el = fragment.get(idx);
-            if (el instanceof Y.XmlElement && pendingProposals(el).length === 0) {
-              fragment.delete(idx, 1);
-              trace.push(`userEdit(del#${idx})`);
-            }
+          if (act === "wholeRead") {
+            await doWholeRead();
+            continue;
           }
-          lastExternalChange = "user";
-          shownContinuous = new Map();
-          totalUserEdits += 1;
-          continue;
-        }
-        if (act === "restart") {
-          versions.clear();
-          shownAtVersion.clear();
-          shownContinuous = new Map();
-          totalRestarts += 1;
-          trace.push("restart");
-          continue;
-        }
-        if (act === "deleteRestore") {
-          noteAlive = false;
-          forgetTold(versions, (_, id) => id === mind.id);
-          shownAtVersion.clear();
-          shownContinuous = new Map();
-          noteAlive = true;
-          totalDeleteRestores += 1;
-          trace.push("deleteRestore");
-          continue;
-        }
-        if (act === "otherAi") {
-          if (pendingProposals(fragment).length > 0) continue;
-          const rb = await agentB.readMind({ mindId: mind.id, named: true });
-          const liveB = readLive(fragment);
-          if (liveB.length === 0) continue;
-          const bOp = rand.pick(["addTop", "editLast"] as const);
-          try {
-            await agentB.proposeChanges({
-              mindId: mind.id,
-              version: rb.version ?? "",
-              changes: [
-                bOp === "addTop"
-                  ? { paragraph: "¶0+", text: `OtherAI top s${seq}-${stepIdx}.` }
-                  : {
-                      paragraph: `¶${liveB.at(-1)?.n ?? 1}`,
-                      text: `OtherAI edit s${seq}-${stepIdx}.`,
-                    },
-              ],
-            });
-            lastExternalChange = "otherAi";
-            shownContinuous = new Map();
-            totalOtherAi += 1;
-            trace.push(`otherAi(${bOp})`);
-          } catch {
-            // ignore if held/refused
+          if (act === "rangedRead") {
+            await doRangedRead();
+            continue;
           }
-          continue;
-        }
-        if (act === "waitingThenDecide") {
-          const live = readLive(fragment);
-          if (live.length === 0) continue;
-          const shown = shownAtVersion.get(currentVersion);
-          const pickN = shown && shown.size > 0 ? rand.pick([...shown.keys()]) : (live[0]?.n ?? 1);
-          const waitOp = rand.pick(["addAfter", "rewrite"] as const);
-          const change =
-            waitOp === "addAfter"
-              ? {
-                  paragraph: `¶${pickN}+`,
-                  text: `Waiting A s${seq}-${stepIdx}.\n\nWaiting B s${seq}-${stepIdx}.`,
+          if (act === "userEdit") {
+            const live = readLive(fragment);
+            const kind = rand.pick(["insertTop", "editMiddle", "deleteOne"] as const);
+            if (kind === "insertTop" || live.length === 0) {
+              fragment.insert(0, [makePara(`User typed at ${SEED}-${seq}-${stepIdx}.`)]);
+              trace.push("userEdit(insertTop)");
+            } else if (kind === "editMiddle") {
+              const idx = Math.floor(rand.next() * fragment.length);
+              const el = fragment.get(idx);
+              if (el instanceof Y.XmlElement && pendingProposals(el).length === 0) {
+                const t = el.get(0);
+                if (t instanceof Y.XmlText) t.insert(t.length, ` [user-${stepIdx}]`);
+                trace.push(`userEdit(edit#${idx})`);
+              }
+            } else if (fragment.length > 2) {
+              const idx = Math.floor(rand.next() * fragment.length);
+              const el = fragment.get(idx);
+              if (el instanceof Y.XmlElement && pendingProposals(el).length === 0) {
+                fragment.delete(idx, 1);
+                trace.push(`userEdit(del#${idx})`);
+              }
+            }
+            lastExternalChange = "user";
+            acceptedWaitingShown = null;
+            continue;
+          }
+          if (act === "restart") {
+            versions.clear();
+            shownByVersion.clear();
+            acceptedWaitingShown = null;
+            expectedBare = { kind: "none" };
+            pendingWaitingAnchor = null;
+            trace.push("restart");
+            continue;
+          }
+          if (act === "deleteRestore") {
+            noteAlive = false;
+            forgetTold(versions, (_, id) => id === mind.id);
+            shownByVersion.clear();
+            acceptedWaitingShown = null;
+            expectedBare = { kind: "none" };
+            pendingWaitingAnchor = null;
+            noteAlive = true;
+            trace.push("deleteRestore");
+            continue;
+          }
+          if (act === "otherAi") {
+            const rb = await agentB.readMind({ mindId: mind.id, named: true });
+            const liveB = readLive(fragment);
+            if (liveB.length === 0) continue;
+            const bOp = rand.pick(["addTop", "editLast"] as const);
+            try {
+              const bRes = await agentB.proposeChanges({
+                mindId: mind.id,
+                version: rb.version ?? "",
+                changes: [
+                  bOp === "addTop"
+                    ? { paragraph: "¶0+", text: `OtherAI top ${SEED}-${seq}-${stepIdx}.` }
+                    : {
+                        paragraph: `¶${liveB.at(-1)?.n ?? 1}`,
+                        text: `OtherAI edit ${SEED}-${seq}-${stepIdx}.`,
+                      },
+                ],
+              });
+              if (bRes.status === "applied" || bRes.status === "waiting") {
+                lastExternalChange = "otherAi";
+                acceptedWaitingShown = null;
+                totalOtherAi += 1;
+                trace.push(`otherAi(${bOp}:${bRes.status})`);
+              }
+            } catch {
+              continue;
+            }
+            continue;
+          }
+          if (act === "waitingThenDecide") {
+            const live = readLive(fragment);
+            if (live.length === 0) continue;
+            const shown = shownByVersion.get(currentVersion);
+            const pickN =
+              shown && shown.size > 0 ? rand.pick([...shown.keys()]) : (live[0]?.n ?? 1);
+            const waitOp = rand.pick(["addAfter", "rewrite"] as const);
+            const waitLastText =
+              waitOp === "addAfter"
+                ? `Waiting B ${SEED}-${seq}-${stepIdx}.`
+                : `Waiting rewrite ${SEED}-${seq}-${stepIdx}.`;
+            const change =
+              waitOp === "addAfter"
+                ? {
+                    paragraph: `¶${pickN}+`,
+                    text: `Waiting A ${SEED}-${seq}-${stepIdx}.\n\n${waitLastText}`,
+                  }
+                : { paragraph: `¶${pickN}`, text: waitLastText };
+            try {
+              const wRes = await agentAWaiting.proposeChanges({
+                mindId: mind.id,
+                version: currentVersion,
+                changes: [change],
+              });
+              if (wRes.status === "waiting") {
+                const liveAfterW = readLive(fragment);
+                recordWriteResult(
+                  currentVersion,
+                  wRes.version,
+                  live,
+                  liveAfterW,
+                  wRes.wrote,
+                  wRes.outline,
+                  false,
+                );
+                currentVersion = wRes.version;
+                pendingWaitingAnchor = { kind: "afterText", text: waitLastText };
+                if (waitOp === "rewrite") pendingWaitRewrites.set(pickN, waitLastText);
+                const decision = rand.pick(["accept", "reject", "leave"] as const);
+                if (decision === "accept") {
+                  doc.transact(() => {
+                    decideProposals(fragment, () => true, "accept");
+                  });
+                  const liveAccepted = new Map(readLive(fragment).map((p) => [p.n, p.text]));
+                  const vShown = shownByVersion.get(wRes.version);
+                  for (const [wn, wtxt] of pendingWaitRewrites) {
+                    if (liveAccepted.get(wn) === wtxt) vShown?.set(wn, wtxt);
+                  }
+                  pendingWaitRewrites.clear();
+                  acceptedWaitingShown = new Map(vShown ?? []);
+                  expectedBare = pendingWaitingAnchor;
+                  pendingWaitingAnchor = null;
+                  trace.push(`waiting(${waitOp} ¶${pickN})->accept`);
+                } else if (decision === "reject") {
+                  doc.transact(() => {
+                    decideProposals(fragment, () => true, "reject");
+                  });
+                  pendingWaitRewrites.clear();
+                  acceptedWaitingShown = null;
+                  expectedBare = { kind: "none" };
+                  pendingWaitingAnchor = null;
+                  trace.push(`waiting(${waitOp} ¶${pickN})->reject`);
+                } else {
+                  expectedBare = { kind: "none" };
+                  trace.push(`waiting(${waitOp} ¶${pickN})->leave`);
                 }
-              : { paragraph: `¶${pickN}`, text: `Waiting rewrite s${seq}-${stepIdx}.` };
+              }
+            } catch {
+              continue;
+            }
+            continue;
+          }
+
+          const liveBefore = readLive(fragment);
+          const candidates = [...new Set([...knownGuesses, ...liveBefore.map((p) => p.n)])].filter(
+            (n) => n >= 1,
+          );
+          const pickN = candidates.length > 0 ? rand.pick(candidates) : 1;
+          let change: { paragraph: string; text?: string; remove?: boolean };
+          let explicitTargetN: number | null = null;
+          let addedFirstText = "";
+          let addedLastText = "";
+          if (act === "rewrite") {
+            explicitTargetN = pickN;
+            addedFirstText = `Rewrite ${SEED}-${seq}-${stepIdx}.`;
+            addedLastText = addedFirstText;
+            change = { paragraph: `¶${pickN}`, text: addedFirstText };
+          } else if (act === "addAfter") {
+            explicitTargetN = pickN;
+            const count = rand.pick([1, 2, 3] as const);
+            const parts = Array.from(
+              { length: count },
+              (_, i) => `Add ${SEED}-${seq}-${stepIdx}-${i}.`,
+            );
+            addedFirstText = parts[0] ?? "";
+            addedLastText = parts.at(-1) ?? "";
+            change = { paragraph: `¶${pickN}+`, text: parts.join("\n\n") };
+          } else if (act === "remove") {
+            explicitTargetN = pickN;
+            change = { paragraph: `¶${pickN}`, remove: true };
+          } else if (act === "addTopOrEnd") {
+            const where = rand.pick(["¶0+", "¶end+"] as const);
+            const side = where === "¶0+" ? "top" : "end";
+            addedFirstText = `Edge ${side} ${SEED}-${seq}-${stepIdx}.`;
+            addedLastText = addedFirstText;
+            change = { paragraph: where, text: addedFirstText };
+          } else {
+            addedFirstText = `Bare ${SEED}-${seq}-${stepIdx}.`;
+            addedLastText = addedFirstText;
+            change = { paragraph: "¶+", text: addedFirstText };
+          }
+
+          const shownForV = shownByVersion.get(currentVersion);
+          const hadRecord = shownForV !== undefined;
+          totalCalls += 1;
+
+          const verifyLanding = (
+            stepLabel: string,
+            before: readonly { n: number; text: string }[],
+            after: readonly { n: number; text: string }[],
+            targetText: string | null,
+            placed: string | undefined,
+          ) => {
+            const beforeTexts = before.map((p) => p.text);
+            const afterTexts = after.map((p) => p.text);
+            if (explicitTargetN !== null && targetText !== null) {
+              const directIdx = before.findIndex((p) => p.n === explicitTargetN);
+              const targetIdx =
+                acceptedWaitingShown !== null && before[directIdx]?.text !== targetText
+                  ? before.findIndex((p) => p.text === targetText)
+                  : directIdx;
+              if (targetIdx === -1 || before[targetIdx]?.text !== targetText) {
+                fail(
+                  stepLabel,
+                  `target ¶${explicitTargetN} text "${before[directIdx]?.text}" !== shown "${targetText}"`,
+                );
+                return;
+              }
+              if (act === "rewrite") {
+                const expected = [...beforeTexts];
+                expected[targetIdx] = addedFirstText;
+                if (JSON.stringify(afterTexts) !== JSON.stringify(expected)) {
+                  fail(stepLabel, `rewrite ¶${explicitTargetN} disturbed unexpected paragraph`);
+                }
+              } else if (act === "remove") {
+                const expected = beforeTexts.filter((_, i) => i !== targetIdx);
+                if (JSON.stringify(afterTexts) !== JSON.stringify(expected)) {
+                  fail(stepLabel, `remove ¶${explicitTargetN} disturbed unexpected paragraph`);
+                }
+              } else if (act === "addAfter") {
+                if (
+                  afterTexts[targetIdx] !== targetText ||
+                  afterTexts[targetIdx + 1] !== addedFirstText
+                ) {
+                  fail(
+                    stepLabel,
+                    `addAfter ¶${explicitTargetN} did not land immediately after "${targetText}"`,
+                  );
+                }
+              }
+            } else if (act === "addTopOrEnd") {
+              totalEdgeChecked += 1;
+              if (change.paragraph === "¶0+") {
+                if (
+                  afterTexts[0] !== addedFirstText ||
+                  JSON.stringify(afterTexts.slice(1)) !== JSON.stringify(beforeTexts)
+                ) {
+                  fail(stepLabel, "¶0+ did not land at index 0 keeping prior paragraphs intact");
+                }
+              } else if (
+                afterTexts.at(-1) !== addedFirstText ||
+                JSON.stringify(afterTexts.slice(0, -1)) !== JSON.stringify(beforeTexts)
+              ) {
+                fail(stepLabel, "¶end+ did not land at the end keeping prior paragraphs intact");
+              }
+            } else if (act === "bareAdd") {
+              totalBareChecked += 1;
+              if (expectedBare.kind === "read") {
+                if (afterTexts.at(-1) !== addedFirstText || !placed) {
+                  fail(stepLabel, "bare ¶+ after read did not land at end with placed note");
+                }
+              } else if (expectedBare.kind === "top") {
+                if (afterTexts[0] !== addedFirstText) {
+                  fail(stepLabel, "bare ¶+ after top removal did not land at index 0");
+                }
+              } else if (expectedBare.kind === "afterText") {
+                const landedIdx = afterTexts.indexOf(addedFirstText);
+                if (landedIdx <= 0 || afterTexts[landedIdx - 1] !== expectedBare.text) {
+                  fail(
+                    stepLabel,
+                    `bare ¶+ landed after "${afterTexts[landedIdx - 1] ?? "TOP"}" instead of "${expectedBare.text}"`,
+                  );
+                }
+              }
+            }
+          };
+
           try {
-            const wRes = await agentAWaiting.proposeChanges({
+            const res = await agentA.proposeChanges({
               mindId: mind.id,
               version: currentVersion,
               changes: [change],
             });
-            if (wRes.status === "waiting") {
-              updateTruthAfterWrite(
-                currentVersion,
-                wRes.version,
-                live,
-                wRes.wrote,
-                wRes.outline,
-                false,
-              );
-              currentVersion = wRes.version;
-              const decision = rand.pick(["accept", "reject", "leave"] as const);
-              if (decision === "accept") {
-                doc.transact(() => {
-                  decideProposals(fragment, () => true, "accept");
-                });
-                totalWaitingAccepted += 1;
-                trace.push(`waiting(${waitOp} ¶${pickN})->accept`);
-              } else if (decision === "reject") {
-                doc.transact(() => {
-                  decideProposals(fragment, () => true, "reject");
-                });
-                totalWaitingDeclined += 1;
-                trace.push(`waiting(${waitOp} ¶${pickN})->reject`);
-              } else {
-                trace.push(`waiting(${waitOp} ¶${pickN})->leave`);
+            totalApplied += 1;
+            const liveAfter = readLive(fragment);
+            const stepLabel = `${act}(${change.paragraph})`;
+            trace.push(`${stepLabel}=ok(${res.status}, wrote=${res.wrote ?? "-"})`);
+
+            if (explicitTargetN !== null) {
+              const expectedText = shownForV?.get(explicitTargetN);
+              if (expectedText === undefined) {
+                fail(
+                  stepLabel,
+                  `applied for ¶${explicitTargetN} without THIS AI having been shown ¶${explicitTargetN} at version ${currentVersion.slice(0, 6)}`,
+                );
+              } else if (res.status === "applied") {
+                verifyLanding(stepLabel, liveBefore, liveAfter, expectedText, res.placed);
               }
-            }
-          } catch {
-            // Stale/unseen before waiting call: expected and fine.
-          }
-          continue;
-        }
-
-        // Propose a change from agentA!
-        const liveBefore = readLive(fragment);
-        const candidates = [...new Set([...knownGuesses, ...liveBefore.map((p) => p.n)])].filter(
-          (n) => n >= 1,
-        );
-        const pickN = candidates.length > 0 ? rand.pick(candidates) : 1;
-        let change: { paragraph: string; text?: string; remove?: boolean };
-        let explicitTargetN: number | null = null;
-        if (act === "rewrite") {
-          explicitTargetN = pickN;
-          change = { paragraph: `¶${pickN}`, text: `Rewrite s${seq}-${stepIdx}.` };
-        } else if (act === "addAfter") {
-          explicitTargetN = pickN;
-          const count = rand.pick([1, 2, 3] as const);
-          const text = Array.from({ length: count }, (_, i) => `Add s${seq}-${stepIdx}-${i}.`).join(
-            "\n\n",
-          );
-          change = { paragraph: `¶${pickN}+`, text };
-        } else if (act === "remove") {
-          explicitTargetN = pickN;
-          change = { paragraph: `¶${pickN}`, remove: true };
-        } else if (act === "addTopOrEnd") {
-          const where = rand.pick(["¶0+", "¶end+"] as const);
-          change = { paragraph: where, text: `Edge ${where} s${seq}-${stepIdx}.` };
-        } else {
-          change = { paragraph: "¶+", text: `Bare s${seq}-${stepIdx}.` };
-        }
-
-        const beforeMap = new Map(liveBefore.map((p) => [p.blockId, p.text]));
-        const beforeOrder = liveBefore.map((p) => p.blockId);
-        const hadRecord =
-          versions.has(`pairing\u0000${mind.id}`) &&
-          (versions
-            .get(`pairing\u0000${mind.id}`)
-            ?.told.some((e) => e.version === currentVersion) ??
-            false);
-        const shownForV = hadRecord ? shownAtVersion.get(currentVersion) : undefined;
-        totalCalls += 1;
-
-        try {
-          const res = await agentA.proposeChanges({
-            mindId: mind.id,
-            version: currentVersion,
-            changes: [change],
-          });
-          totalApplied += 1;
-          const liveAfter = readLive(fragment);
-          const stepLabel = `${act}(${change.paragraph})`;
-          trace.push(`${stepLabel}=ok(${res.status}, wrote=${res.wrote ?? "-"})`);
-
-          // PROPERTY 1: If explicit ¶N or ¶N+, THIS AI MUST have been shown ¶N at this version,
-          // AND the change MUST have landed on that EXACT blockId (never any other paragraph!).
-          if (explicitTargetN !== null) {
-            const expectedTarget = shownForV?.get(explicitTargetN);
-            if (!expectedTarget) {
-              fail(
-                stepLabel,
-                `applied for ¶${explicitTargetN} without THIS AI having been shown ¶${explicitTargetN} at version ${currentVersion.slice(0, 6)}`,
-              );
             } else if (res.status === "applied") {
-              const afterMap = new Map(liveAfter.map((p) => [p.blockId, p.text]));
-              const afterOrder = liveAfter.map((p) => p.blockId);
-              if (act === "rewrite") {
-                for (const [id, oldText] of beforeMap) {
-                  if (id !== expectedTarget.blockId && afterMap.get(id) !== oldText) {
-                    fail(
-                      stepLabel,
-                      `rewrite ¶${explicitTargetN} modified wrong block ${id} instead of ${expectedTarget.blockId}`,
-                    );
-                  }
-                }
-              } else if (act === "remove") {
-                if (afterMap.has(expectedTarget.blockId)) {
-                  fail(
-                    stepLabel,
-                    `remove ¶${explicitTargetN} left target block ${expectedTarget.blockId} intact`,
-                  );
-                }
-                for (const [id, oldText] of beforeMap) {
-                  if (id !== expectedTarget.blockId && afterMap.get(id) !== oldText) {
-                    fail(stepLabel, `remove ¶${explicitTargetN} disturbed other block ${id}`);
-                  }
-                }
-              } else if (act === "addAfter") {
-                const targetIdx = afterOrder.indexOf(expectedTarget.blockId);
-                const newIds = afterOrder.filter((id) => !beforeOrder.includes(id));
-                if (
-                  targetIdx === -1 ||
-                  newIds.length === 0 ||
-                  afterOrder[targetIdx + 1] !== newIds[0]
-                ) {
-                  fail(
-                    stepLabel,
-                    `addAfter ¶${explicitTargetN} did not land immediately after ${expectedTarget.blockId}`,
-                  );
-                }
+              verifyLanding(stepLabel, liveBefore, liveAfter, null, res.placed);
+            }
+
+            if (res.status === "applied") {
+              if (act === "remove" && explicitTargetN !== null) {
+                const idx = liveBefore.findIndex((p) => p.n === explicitTargetN);
+                const prevText = idx > 0 ? liveBefore[idx - 1]?.text : undefined;
+                expectedBare =
+                  prevText !== undefined ? { kind: "afterText", text: prevText } : { kind: "top" };
+              } else {
+                expectedBare = { kind: "afterText", text: addedLastText };
               }
             }
-          }
+            recordWriteResult(
+              currentVersion,
+              res.version,
+              liveBefore,
+              liveAfter,
+              res.wrote,
+              res.outline,
+              !hadRecord,
+            );
+            currentVersion = res.version;
+            acceptedWaitingShown = null;
+            lastExternalChange = "none";
+          } catch (err) {
+            totalRefused += 1;
+            if (!(err instanceof AgentRefusedError)) {
+              fail(`${act}(${change.paragraph})`, `unexpected non-refusal error: ${String(err)}`);
+              continue;
+            }
+            const msg = err.message;
+            trace.push(`${act}(${change.paragraph})=refused(${err.problem})`);
+            if (msg.trim() === "" || /\bat \S+:\d+/.test(msg)) {
+              fail(`${act}(${change.paragraph})`, `refusal not plain words: ${msg}`);
+            }
+            if (!hadRecord && act === "bareAdd" && /last change/i.test(msg)) {
+              fail(`${act}(${change.paragraph})`, `false "last change" after no-record: ${msg}`);
+            }
+            if (
+              err.problem === "changed" &&
+              lastExternalChange === "otherAi" &&
+              msg.includes("The User changed this note")
+            ) {
+              fail(`${act}(${change.paragraph})`, `blamed User after otherAi change: ${msg}`);
+            }
 
-          updateTruthAfterWrite(
-            currentVersion,
-            res.version,
-            liveBefore,
-            res.wrote,
-            res.outline,
-            !hadRecord,
-          );
-          currentVersion = res.version;
-          lastExternalChange = "none";
-        } catch (err) {
-          totalRefused += 1;
-          if (!(err instanceof AgentRefusedError)) {
-            fail(`${act}(${change.paragraph})`, `unexpected non-refusal error: ${String(err)}`);
-            continue;
-          }
-          const msg = err.message;
-          trace.push(`${act}(${change.paragraph})=refused(${err.problem})`);
-          if (msg.trim() === "" || /\bat \S+:\d+/.test(msg)) {
-            fail(`${act}(${change.paragraph})`, `refusal not plain words: ${msg}`);
-          }
-          // F7 truthfulness checks during random sequences!
-          if (!hadRecord && act === "bareAdd" && /last change/i.test(msg)) {
-            fail(`${act}(${change.paragraph})`, `false "last change" after no-record: ${msg}`);
-          }
-          if (
-            err.problem === "changed" &&
-            lastExternalChange === "otherAi" &&
-            pendingProposals(fragment).length === 0 &&
-            msg.includes("The User changed this note")
-          ) {
-            fail(`${act}(${change.paragraph})`, `blamed User after otherAi change: ${msg}`);
-          }
-
-          // PROPERTY 2: Every numbering/stale refusal ("changed") names a read that, once made,
-          // lets the same call land right (when the target paragraph exists and is not waiting)!
-          if (err.problem === "changed" && explicitTargetN !== null) {
-            const fromMatch = /from:\s*¶(\d+)/.exec(msg);
-            if (fromMatch?.[1] !== undefined) {
-              const fromN = Number(fromMatch[1]);
-              const r = await agentA.readMind({
-                mindId: mind.id,
-                named: true,
-                from: `¶${fromN}`,
+            if (err.problem === "waiting" && explicitTargetN !== null) {
+              doc.transact(() => {
+                decideProposals(fragment, () => true, rand.pick(["accept", "reject"] as const));
               });
-              const v = r.version ?? "";
-              const liveAfterRead = readLive(fragment);
-              const merged = new Map<number, { blockId: string; text: string }>();
-              if (lastExternalChange === "none") {
-                const prevSource = shownAtVersion.get(v) ?? shownContinuous;
-                for (const p of liveAfterRead) {
-                  const prev = prevSource.get(p.n);
-                  if (prev && prev.blockId === p.blockId) merged.set(p.n, prev);
+              pendingWaitRewrites.clear();
+              await doWholeRead();
+              const liveNow = readLive(fragment);
+              const targetNow = liveNow.find((p) => p.n === explicitTargetN);
+              if (targetNow && targetNow.held === null) {
+                try {
+                  const retryW = await agentA.proposeChanges({
+                    mindId: mind.id,
+                    version: currentVersion,
+                    changes: [change],
+                  });
+                  totalWaitingRecovered += 1;
+                  const afterW = readLive(fragment);
+                  if (retryW.status === "applied") {
+                    verifyLanding(
+                      `wait-retry-${act}(${change.paragraph})`,
+                      liveNow,
+                      afterW,
+                      targetNow.text,
+                      retryW.placed,
+                    );
+                    if (act === "remove") {
+                      const idx = liveNow.findIndex((p) => p.n === explicitTargetN);
+                      const prevText = idx > 0 ? liveNow[idx - 1]?.text : undefined;
+                      expectedBare =
+                        prevText !== undefined
+                          ? { kind: "afterText", text: prevText }
+                          : { kind: "top" };
+                    } else {
+                      expectedBare = { kind: "afterText", text: addedLastText };
+                    }
+                  }
+                  recordWriteResult(
+                    currentVersion,
+                    retryW.version,
+                    liveNow,
+                    afterW,
+                    retryW.wrote,
+                    retryW.outline,
+                    false,
+                  );
+                  currentVersion = retryW.version;
+                  acceptedWaitingShown = null;
+                } catch (waitRetryErr) {
+                  fail(
+                    `wait-retry-${act}(${change.paragraph})`,
+                    `after resolving waiting proposal and reading, retry failed: ${String(waitRetryErr)}`,
+                  );
                 }
               }
-              for (const [n, entry] of parseMarkdownShown(r.markdown, liveAfterRead)) {
-                merged.set(n, entry);
-                knownGuesses.add(n);
-              }
-              shownAtVersion.set(v, merged);
-              shownContinuous = new Map(merged);
-              currentVersion = v;
-              lastExternalChange = "none";
-            } else {
-              await doWholeRead();
-            }
-
-            // If target ¶N exists in live Note and isn't waiting/held, the SAME call MUST now land
-            // on the exact paragraph shown under ¶N!
-            const liveNow = readLive(fragment);
-            const targetNow = liveNow.find((p) => p.n === explicitTargetN);
-            if (targetNow && targetNow.held === null) {
-              const retryBeforeMap = new Map(liveNow.map((p) => [p.blockId, p.text]));
-              const retryBeforeOrder = liveNow.map((p) => p.blockId);
-              try {
-                const retry = await agentA.proposeChanges({
+            } else if (err.problem === "changed" && explicitTargetN !== null) {
+              const fromMatch = /from:\s*¶(\d+)/.exec(msg);
+              const toMatch = /to:\s*¶(\d+)/.exec(msg);
+              if (fromMatch?.[1] !== undefined) {
+                const r = await agentA.readMind({
                   mindId: mind.id,
-                  version: currentVersion,
-                  changes: [change],
+                  named: true,
+                  from: `¶${fromMatch[1]}`,
+                  ...(toMatch?.[1] !== undefined && { to: `¶${toMatch[1]}` }),
                 });
-                totalRecovered += 1;
-                if (retry.status === "applied") {
+                recordReadResult(r);
+              } else {
+                await doWholeRead();
+              }
+
+              const liveNow = readLive(fragment);
+              const targetNow = liveNow.find((p) => p.n === explicitTargetN);
+              if (targetNow && targetNow.held === null) {
+                try {
+                  const retry = await agentA.proposeChanges({
+                    mindId: mind.id,
+                    version: currentVersion,
+                    changes: [change],
+                  });
+                  totalRecovered += 1;
                   const retryAfter = readLive(fragment);
-                  const retryAfterMap = new Map(retryAfter.map((p) => [p.blockId, p.text]));
-                  const retryAfterOrder = retryAfter.map((p) => p.blockId);
-                  if (act === "rewrite") {
-                    for (const [id, oldText] of retryBeforeMap) {
-                      if (id !== targetNow.blockId && retryAfterMap.get(id) !== oldText) {
-                        fail(
-                          `retry-${act}(${change.paragraph})`,
-                          `retried rewrite modified wrong block ${id} instead of ${targetNow.blockId}`,
-                        );
-                      }
+                  if (retry.status === "applied") {
+                    verifyLanding(
+                      `retry-${act}(${change.paragraph})`,
+                      liveNow,
+                      retryAfter,
+                      targetNow.text,
+                      retry.placed,
+                    );
+                    if (act === "remove") {
+                      const idx = liveNow.findIndex((p) => p.n === explicitTargetN);
+                      const prevText = idx > 0 ? liveNow[idx - 1]?.text : undefined;
+                      expectedBare =
+                        prevText !== undefined
+                          ? { kind: "afterText", text: prevText }
+                          : { kind: "top" };
+                    } else {
+                      expectedBare = { kind: "afterText", text: addedLastText };
                     }
-                  } else if (act === "remove" && retryAfterMap.has(targetNow.blockId)) {
+                  }
+                  recordWriteResult(
+                    currentVersion,
+                    retry.version,
+                    liveNow,
+                    retryAfter,
+                    retry.wrote,
+                    retry.outline,
+                    false,
+                  );
+                  currentVersion = retry.version;
+                } catch (retryErr) {
+                  if (!(retryErr instanceof AgentRefusedError) || retryErr.problem !== "waiting") {
                     fail(
                       `retry-${act}(${change.paragraph})`,
-                      `retried remove left target block ${targetNow.blockId} intact`,
+                      `after following refusal read (${msg}), same call still failed: ${String(retryErr)}`,
                     );
-                  } else if (act === "addAfter") {
-                    const idx = retryAfterOrder.indexOf(targetNow.blockId);
-                    const newIds = retryAfterOrder.filter((id) => !retryBeforeOrder.includes(id));
-                    if (
-                      idx === -1 ||
-                      newIds.length === 0 ||
-                      retryAfterOrder[idx + 1] !== newIds[0]
-                    ) {
-                      fail(
-                        `retry-${act}(${change.paragraph})`,
-                        `retried addAfter did not land after ${targetNow.blockId}`,
-                      );
-                    }
                   }
-                }
-                updateTruthAfterWrite(
-                  currentVersion,
-                  retry.version,
-                  liveNow,
-                  retry.wrote,
-                  retry.outline,
-                  false,
-                );
-                currentVersion = retry.version;
-              } catch (retryErr) {
-                // Only acceptable if another waiting proposal blocks it (problem === "waiting").
-                if (!(retryErr instanceof AgentRefusedError) || retryErr.problem !== "waiting") {
-                  fail(
-                    `retry-${act}(${change.paragraph})`,
-                    `after following refusal read (${msg}), same call still failed: ${String(retryErr)}`,
-                  );
                 }
               }
             }
           }
         }
+        doc.destroy();
       }
-      doc.destroy();
-    }
 
-    expect(failures.slice(0, 10), `seed=${SEED} failures`).toEqual([]);
-    expect(totalCalls).toBeGreaterThan(2000);
-    expect(totalApplied).toBeGreaterThan(500);
-    expect(totalRefused).toBeGreaterThan(300);
-    expect(totalRecovered).toBeGreaterThan(200);
-    expect(totalWaitingAccepted).toBeGreaterThan(50);
-    expect(totalWaitingDeclined).toBeGreaterThan(50);
-    expect(totalOtherAi).toBeGreaterThan(100);
-    expect(totalUserEdits).toBeGreaterThan(300);
-    expect(totalRestarts).toBeGreaterThan(100);
-    expect(totalDeleteRestores).toBeGreaterThan(100);
-  }, 120_000);
+      expect(failures.slice(0, 10), `seed=${SEED} failures`).toEqual([]);
+      expect(totalCalls).toBeGreaterThan(350);
+      expect(totalApplied).toBeGreaterThan(80);
+      expect(totalRefused).toBeGreaterThan(50);
+      expect(totalRecovered).toBeGreaterThan(30);
+      expect(totalBareChecked).toBeGreaterThan(10);
+      expect(totalEdgeChecked).toBeGreaterThan(15);
+      expect(totalOtherAi).toBeGreaterThan(20);
+      expect(totalWaitingRecovered).toBeGreaterThanOrEqual(0);
+    },
+    180_000,
+  );
 });

@@ -1167,7 +1167,7 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: (status) => events.emit("aiUse.changed", status),
     reportError: (error) => console.error(error),
   });
-  const recordAiUseBatched = (inputs: readonly RecordAiUseInput[]) => {
+  const recordAllAiUse = (inputs: readonly RecordAiUseInput[]) => {
     aiUse.recordAll(inputs);
   };
   // A writing suggestion the User accepted (#282). It holds no Block ids: the words went into
@@ -2449,7 +2449,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const askedChanges = createAskedChanges(content, {
     now,
     requireMind: (mindId) => writableMind(mindId).id,
-    recordAiUse: (inputs) => recordAiUseBatched(inputs),
+    recordAiUse: (inputs) => recordAllAiUse(inputs),
     checkpoint: (mindId) => checkpoints.save(mindId, "accept"),
     reportError: (mindId, error) =>
       console.error(`AI use recording failed for Mind ${mindId}:`, error),
@@ -3633,7 +3633,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     defaultModel: () => settings.get().user.chatModel,
     modelInUse: (own) => chat.modelInUse(own),
-    recordAiUse: (inputs) => recordAiUseBatched(inputs),
+    recordAiUse: (inputs) => recordAllAiUse(inputs),
     chat,
     ...(adapters.checkPaths && { checkPaths: adapters.checkPaths }),
     consent,
@@ -3772,7 +3772,7 @@ export function createCore(adapters: CoreAdapters): Core {
       };
     },
     mindFolder: (mindId) => minds.get(mindId).folderId,
-    recordAiUse: (inputs) => recordAiUseBatched(inputs),
+    recordAiUse: (inputs) => recordAllAiUse(inputs),
     now: () => adapters.now?.() ?? new Date(),
   });
 
@@ -7503,7 +7503,7 @@ export function createCore(adapters: CoreAdapters): Core {
       checkpoint: (mindId) => {
         checkpoints.save(mindId, "accept");
       },
-      recordAiUse: (inputs) => recordAiUseBatched(inputs),
+      recordAiUse: (inputs) => recordAllAiUse(inputs),
       noteChanged: (change) => events.emit("agents.noteChanged", change),
       ...(adapters.agents?.openNoteEditor && { openNoteEditor: adapters.agents.openNoteEditor }),
       mindMarkdown: agentMarkdown,

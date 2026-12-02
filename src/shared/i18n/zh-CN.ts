@@ -8225,6 +8225,8 @@ export const zhCN = {
     "未读完所选范围：请带 named: true，把 from 设为“{from}”、to 设为“{to}”接着读。",
   "agents.mind.leftNamedMid":
     "这不是整篇笔记：{paragraph} 内还有 {count} 个字符（共 {total} 个）未读。请带 named: true 并单独传入 offset {offset}（不要传 from 或 to）接着读。",
+  "agents.mind.leftNamedMidTo":
+    "未读完所选范围：{paragraph} 内还有 {count} 个字符未读。请带 named: true，传入 offset {offset} 和 to “{to}”（不要传 from）接着读。",
   "agents.mind.leftNamedOffset":
     "这不是整篇笔记：还有 {count} 个字符（共 {total} 个）未读。请带 named: true 并单独传入 offset {offset}（不要传 from 或 to）接着读。",
   "agents.mind.offsetUsed":
@@ -8763,7 +8765,7 @@ export const zhCN = {
   "agents.propose.bareAddAcceptedUnknown":
     "IncarnaMind 无法确定已接受的上一处修改结束的位置：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddNoRecord":
-    "IncarnaMind 没有记录你在这篇笔记上的上一次调用，无法确定 ¶+ 应接在哪里：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+    "IncarnaMind 没有记录你在这篇笔记上的上一次调用，无法确定 ¶+ 应接在哪里：请先带 named: true 调用 read_mind 读取这篇笔记，或用 ¶0+ 写在开头、用 ¶end+ 写在末尾。",
   "agents.propose.bareAddUnknown":
     "IncarnaMind 找不到上一处修改结束的段落：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.placedAtEnd": "因上一次操作为读取这篇笔记，已添加在末尾（{last} 之后）。",
@@ -8778,12 +8780,13 @@ export const zhCN = {
   "agents.propose.placedAfterAcceptedWaiting.top":
     "已安排在开头（接在已接受的上一处修改之后）等待确认。",
   "agents.propose.movedUnknown":
-    "{after} 之后的段落名称已随刚才的修改变动：请先从这里读取（from: {from}）。",
+    "{after} 之后的段落名称已随刚才的修改变动：请先读取此处（from: {from}，to: {to}）。",
   "agents.propose.movedUnknown.start":
-    "从 {from} 起的段落名称已随刚才的修改变动：请先从这里读取（from: {from}）。",
-  "agents.propose.unreadName": "你还没有读取过这一版中的 {name}：请先从这里读取（from: {name}）。",
+    "从 {startFrom} 起的段落名称已随刚才的修改变动：请先读取此处（from: {from}，to: {to}）。",
+  "agents.propose.unreadName":
+    "你还没有读取过这一版中的 {names}：请先读取此处（from: {from}，to: {to}）。",
   "agents.propose.namesNoRecordFrom":
-    "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 从这里读取（from: {from}）。",
+    "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取此处（from: {from}，to: {to}）。",
   "agents.propose.namesNoRecord":
     "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取这篇笔记。",
   "agents.propose.wroteWaiting": "等待用户确认（{names}）",

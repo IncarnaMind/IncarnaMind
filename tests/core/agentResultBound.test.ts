@@ -1461,7 +1461,6 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(secondWrite.lastParagraph).toBe("¶3");
       expect(secondWrite.uncited).toEqual([]);
 
-      // Unknown / malformed paragraph refusals each say the last name (¶3)
       for (const bad of ["¶99", "¶end"]) {
         const refused = await agent.callTool({
           name: "propose_changes",
