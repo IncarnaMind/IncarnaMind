@@ -565,7 +565,7 @@ async function shown(world: World, flow: Flow): Promise<string[]> {
   const versions = new Map(
     (await world.core.listDocuments()).map((each) => [each.id, each.contentHash]),
   );
-  const spans = claimSpans(readMind(client));
+  const spans = claimSpans(readMind(client), null);
   return world.example.claims.map((claim) => {
     const span = spans.find((each) => each.sentence.text.replace(/￼/gu, "").trim() === claim);
     if (!span) return "none";
@@ -586,7 +586,7 @@ async function timedOutDetail(world: World, flow: Flow): Promise<string | null> 
     const result = world.results[1];
     return result?.verdict === "not-checked" ? result.detail : null;
   }
-  const spans = claimSpans(readMind(world.note.client));
+  const spans = claimSpans(readMind(world.note.client), null);
   const claim = world.example.claims[1];
   return (
     spans.find((each) => each.sentence.text.replace(/￼/gu, "").trim() === claim)?.check.detail ??

@@ -51,7 +51,9 @@ import { ySyncOf } from "../../../shared/markKeys";
 import { sameScope } from "../../../shared/searchScope";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
+import type { WorkbookCheck } from "../../../shared/verification";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
+import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
 
 /** Every attribute a check's mark keeps: all of `StoredClaimCheck`, never read from pasted HTML. */
 const ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
@@ -411,8 +413,27 @@ function checksOfBlock(block: ProseMirrorNode): readonly BlockCheck[] {
   return entries;
 }
 
-/** Every check in the document, top to bottom. */
-export function claimSpans(doc: ProseMirrorNode): ClaimSpan[] {
+/**
+ * The checks of the text block at `pos`, as `checksOfBlock` places them, but for a mark an earlier
+ * check left on a row label of `workbook`, as the core reads them (#3506): every walk over a
+ * Note's checks reads them here.
+ */
+function checksAt(
+  doc: ProseMirrorNode,
+  block: ProseMirrorNode,
+  pos: number,
+  workbook: WorkbookCheck | null,
+): readonly BlockCheck[] {
+  const checks = checksOfBlock(block);
+  const labels = checks.length > 0 ? rowLabelAt(doc, pos + 1, workbook) : null;
+  return labels ? checks.filter(({ span }) => !labels(span.sentence.text)) : checks;
+}
+
+/**
+ * Every check in the document, top to bottom: the one reading of a Note's marks. A mark an earlier
+ * check left on a row label of `workbook` isn't one, as the core reads it (#3506).
+ */
+export function claimSpans(doc: ProseMirrorNode, workbook: WorkbookCheck | null): ClaimSpan[] {
   const spans: ClaimSpan[] = [];
   doc.descendants((block, pos) => {
     if (block.type.name === CHART_NODE) {
@@ -432,7 +453,7 @@ export function claimSpans(doc: ProseMirrorNode): ClaimSpan[] {
       return false;
     }
     if (!block.isTextblock) return true;
-    for (const { span } of checksOfBlock(block))
+    for (const { span } of checksAt(doc, block, pos, workbook))
       spans.push({
         ...span,
         from: span.from + pos,
@@ -503,6 +524,8 @@ export interface ClaimContext {
   keptInside?: ((documentId: string) => string | null) | null;
   /** What each result that keeps what it was judged with would be judged with now, as the core says (`useJudgedNow`). */
   judgedNow?: ReadonlyMap<string, JudgedWith> | null;
+  /** A verified workbook's cells: a mark on a cell that only labels its row isn't shown (#3506). */
+  workbook?: WorkbookCheck | null;
 }
 
 /** A result as it shows now, read as the core reads it, with what its line would be judged with now. */
@@ -843,7 +866,7 @@ function readAllClaims(
       return false;
     }
     if (!block.isTextblock) return true;
-    for (const entry of checksOfBlock(block)) {
+    for (const entry of checksAt(doc, block, pos, context.workbook ?? null)) {
       const span: ClaimSpan = {
         ...entry.span,
         from: entry.span.from + pos,
@@ -1011,7 +1034,12 @@ function applyChangedBlocks(
   let decorations = mapDecorations ? prev.decorations.map(tr.mapping, doc) : DecorationSet.empty;
   const addedDecorations: ClaimDecoration[] = [];
 
-  for (const { beforeFrom, beforeTo, afterFrom, afterTo, block } of changed) {
+  const workbook = context.workbook ?? null;
+  for (const { beforeFrom, beforeTo, afterFrom, afterTo, block } of withRowsOfChanged(
+    doc,
+    changed,
+    workbook,
+  )) {
     while (claimIndex < prev.claims.length) {
       const each = prev.claims[claimIndex];
       if (!each || each.from >= beforeFrom) break;
@@ -1054,7 +1082,7 @@ function applyChangedBlocks(
       if (stale.length > 0) decorations = decorations.remove(stale);
     }
     const blockClaims: ShownClaim[] = [];
-    for (const entry of checksOfBlock(block)) {
+    for (const entry of checksAt(doc, block, afterFrom, workbook)) {
       const span: ClaimSpan = {
         ...entry.span,
         from: entry.span.from + afterFrom,
@@ -1303,6 +1331,10 @@ function rowAround(doc: ProseMirrorNode, at: number): { from: number; to: number
   return null;
 }
 
+/** `claimSpans` of an editor's Note, with the workbook its checks are read with (`setClaimContext`). */
+export const claimSpansIn = (state: EditorState): ClaimSpan[] =>
+  claimSpans(state.doc, claimsKey.getState(state)?.context.workbook ?? null);
+
 /**
  * How a figure's check shows, and whether that check worked it out again from its kept
  * inputs (a calculated figure's "Inputs found · recalculated").
@@ -1317,7 +1349,7 @@ export function figureShownIn(
 ): ClaimCheckShown & { recalculated?: true } {
   const context = claimsKey.getState(state)?.context ?? NO_CONTEXT;
   const row = at === null ? null : rowAround(state.doc, at);
-  for (const span of claimSpans(state.doc)) {
+  for (const span of claimSpans(state.doc, context.workbook ?? null)) {
     // A figure pasted elsewhere with the same id never takes another sentence's check; a table
     // cell's figure is checked with its row's.
     if (
@@ -1397,6 +1429,7 @@ export function setClaimContext(
     now.figurePlaces === context.figurePlaces &&
     now.keptInside === context.keptInside &&
     sameJudgedMap(now.judgedNow, context.judgedNow) &&
+    now.workbook === context.workbook &&
     now.footing === context.footing
   )
     return;

@@ -68,7 +68,7 @@ const OWN_RENT = "Unit 2 pays 1100 euros a month.";
 
 /** Each check's sentence, state, reason and whether it was made in every Document. */
 const marksIn = (client: MindClient) =>
-  claimSpans(readMind(client)).map(({ sentence, check }) => [
+  claimSpans(readMind(client), null).map(({ sentence, check }) => [
     sentence.text,
     check.state,
     check.reason,

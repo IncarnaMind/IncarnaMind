@@ -40,6 +40,7 @@ import { type MessageKey, translate } from "../../../shared/i18n";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
 import { mindScopeOf, setMindScope } from "../../../shared/mindScope";
 import { chosenScope } from "../../../shared/searchScope";
+import { verificationOf } from "../../../shared/verification";
 import { takeClosedAgentChange } from "../agentNotes";
 import { showClosedAgentLine, syncHeldOutsideProposals } from "../appliedEdits";
 import { askedInThisWindow } from "../askedChanges";
@@ -310,6 +311,7 @@ function initialClaimContextOf(mindId: string, doc: Y.Doc): ClaimContext {
     figurePlaces: null,
     keptInside: keptInsideFor(wallsOf(state), folderId),
     judgedNow: null,
+    workbook: verificationOf(doc)?.workbook ?? null,
   };
 }
 
@@ -389,6 +391,7 @@ function MindCheckContextSync({
     [rows],
   );
   const judgedNow = useJudgedNow(mindId, doc);
+  const workbook = useVerification(doc)?.workbook ?? null;
   const walls = useWalls();
   const keptInside = useMemo(() => keptInsideFor(walls, folderId), [walls, folderId]);
   useEffect(() => {
@@ -402,6 +405,7 @@ function MindCheckContextSync({
         figurePlaces,
         keptInside,
         judgedNow,
+        workbook,
       });
   }, [
     editor,
@@ -413,6 +417,7 @@ function MindCheckContextSync({
     figurePlaces,
     keptInside,
     judgedNow,
+    workbook,
   ]);
   return null;
 }

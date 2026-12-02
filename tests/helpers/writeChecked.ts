@@ -167,7 +167,7 @@ async function writeChecked(
 /** Each written sentence's mark on the page, by its number: its state, or Not checked's reason. */
 function marksOf(client: MindClient): Map<number, string> {
   return new Map(
-    claimSpans(readMind(client)).flatMap((span) => {
+    claimSpans(readMind(client), null).flatMap((span) => {
       const n = Number(/Spring tide (\d+) /.exec(span.sentence.text)?.[1]);
       if (Number.isNaN(n)) return [];
       const { state, reason } = span.check;

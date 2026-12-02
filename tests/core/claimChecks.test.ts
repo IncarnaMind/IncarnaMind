@@ -129,7 +129,7 @@ const whole = (block: { attrs: { id: string } }, length: number) => ({
 async function shownChecks(core: Core, client: MindClient, folderId: string | null = null) {
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     check: span.check,
     sentence: span.sentence.text,
     shown: claimCheckShown(span.check, {
@@ -2106,7 +2106,7 @@ describe("Stated units check (#3806)", () => {
     await ownClient.settled();
     await ownCore.checkMind({ requestId: "req-own", mindId: ownMind.id, mode: "all" });
     await ownClient.settled();
-    const ownCheck = claimSpans(readMind(ownClient))[0]?.check;
+    const ownCheck = claimSpans(readMind(ownClient), null)[0]?.check;
     ownCore.close();
 
     expect(ownCheck).toMatchObject({
@@ -2394,7 +2394,7 @@ describe("Stated Sign lowering and no-model behaviour (#2578)", () => {
         kind: "not-ready",
         readiness: { ready: false, reason: "no-provider" },
       });
-      expect(claimSpans(readMind(client))).toEqual([]);
+      expect(claimSpans(readMind(client), null)).toEqual([]);
 
       await expect(core.checkClaim({ claim })).rejects.toSatisfy(
         (error: unknown) =>

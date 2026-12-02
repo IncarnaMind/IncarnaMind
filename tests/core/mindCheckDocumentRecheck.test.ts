@@ -117,7 +117,7 @@ describe("Check after the scoped Document changes", () => {
       return result;
     };
     expect(await check("initial")).toMatchObject({ kind: "checked", checked: 17, stop: null });
-    const before = claimSpans(readMind(client));
+    const before = claimSpans(readMind(client), null);
     expect(before.map((span) => span.sentence.text.trim())).toEqual([
       ...claims.slice(0, 5),
       VIEWS[0],
@@ -142,7 +142,7 @@ describe("Check after the scoped Document changes", () => {
     });
     expect(await core.planMindCheck(mind.id, "changed")).toMatchObject({ kind: "ready" });
     expect(await check("document-edited")).toMatchObject({ kind: "checked", stop: null });
-    const after = claimSpans(readMind(client));
+    const after = claimSpans(readMind(client), null);
     const current = (await core.listDocuments()).find((document) => document.id === tides.id);
     expect(current?.contentHash).not.toBe(tides.contentHash);
     expect(after.map((span) => span.sentence)).toEqual(before.map((span) => span.sentence));

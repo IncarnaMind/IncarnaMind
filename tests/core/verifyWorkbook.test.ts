@@ -186,13 +186,12 @@ describe("Verify a workbook", () => {
       (await core.findClaims({ requestId: crypto.randomUUID(), mindId: result.mind.id })).kind,
     ).toBe("found");
 
-    // Formula cells on the formula-only Total row (B4, C4) are excluded; non-formula text cells emit (#3920).
+    // Formula cells on the formula-only Total row (B4, C4) are excluded; non-formula text cells emit
+    // (#3920), but for a row's label, which only labels the figures beside it (#3506).
     expect(sorted.flat()).toEqual([
       "Plan",
-      "Item: Rent",
       RENT_2026,
       RENT_2027,
-      "Item: Salaries",
       SALARIES_2026,
       SALARIES_2027,
       "Item: Total",
@@ -486,11 +485,11 @@ describe("Verify a workbook", () => {
       (await core.findClaims({ requestId: crypto.randomUUID(), mindId: result.mind.id })).kind,
     ).toBe("found");
 
-    // Row 2 (mixed row) emits every cell including formula D2; row 3 (formula-only) skips ONLY formula C3
-    // while keeping non-formula text cells A3 and E3 ("Taken from the lease") (#3412, #3920).
+    // Row 2 (mixed row) emits every cell including formula D2, its label only labelling them (#3506);
+    // row 3 (formula-only) skips ONLY formula C3 while keeping non-formula text cells A3, a label of
+    // three words, and E3 ("Taken from the lease") (#3412, #3920).
     expect(sorted.flat()).toEqual([
       "Plan",
-      "Item: Rent",
       RENT_2026,
       RENT_2027,
       "Rent — Total: 28000",
@@ -641,10 +640,8 @@ describe("Verify a workbook", () => {
     ).toBe("found");
     expect(sorted.flat()).toEqual([
       "Schedule",
-      "Term: Liability cap",
       CAP_CLAUSE,
       CAP_AMOUNT,
-      "Term: Notice period",
       NOTICE_CLAUSE,
       NOTICE_AMOUNT,
     ]);
@@ -935,12 +932,8 @@ describe("Verify a workbook", () => {
       (await core.findClaims({ requestId: crypto.randomUUID(), mindId: numberedResult.mind.id }))
         .kind,
     ).toBe("found");
-    expect(sorted.splice(0).flat()).toEqual([
-      "Sources",
-      "#: 1",
-      "Source: Lease agreement",
-      "Lease agreement — Amount: 14000",
-    ]);
+    // "Lease agreement" is the row's label, though not in its first column: it only labels 14000 (#3506).
+    expect(sorted.splice(0).flat()).toEqual(["Sources", "#: 1", "Lease agreement — Amount: 14000"]);
 
     const { client } = await tableOf(core, numberedResult.mind.id);
     const wbCells = workbookCellsOf(verificationOf(client.doc));
@@ -1108,7 +1101,6 @@ describe("Verify a workbook", () => {
     ).toBe("found");
     expect(sorted.flat()).toEqual([
       "Terms",
-      "Topic: Payment terms",
       "Payment terms — Summary: Clause 12 applies.",
       "Payment terms — Summary: Payment is due in 30 days.",
     ]);
@@ -1347,16 +1339,10 @@ describe("Verify a workbook", () => {
         if (!found) throw new Error(`Missing sentence: ${text}`);
         return found;
       };
-      const a2Skip =
-        initial.items.get(workbookItemKey(sOf("Units").blockId, 0, "Units"))?.skipKey ?? "";
       const b2Skip =
         initial.items.get(workbookItemKey(sOf("£ thousands").blockId, 0, "£ thousands"))?.skipKey ??
         "";
-      const withUnitSkipped = resolveWorkbookBasisFromBlocks(
-        blocks,
-        ver,
-        new Set([a2Skip, b2Skip]),
-      );
+      const withUnitSkipped = resolveWorkbookBasisFromBlocks(blocks, ver, new Set([b2Skip]));
       const makeMark = (id: string, text: string, file: string): ClaimCheckAttributes => ({
         id,
         request: "req-v1",
@@ -1391,7 +1377,7 @@ describe("Verify a workbook", () => {
           at: "2026-11-29T12:00:00.000Z",
           sentences: 2,
           stop: null,
-          skipped: [a2Skip, b2Skip],
+          skipped: [b2Skip],
           unexamined: [],
         });
         markSentence(rev.element, rev.from, rev.to, makeMark("m-rev", "100", revHash));
@@ -1446,10 +1432,11 @@ describe("Verify a workbook", () => {
       const v2bClient = await connectToMind(env.core, v2b.mindId);
       await v2bClient.settled();
       const v2bBlocks = v2bClient.doc.getXmlFragment("blocks");
-      // Row 2 ("Units", "£ thousands") + row labels ("Revenue", "Cost") are recorded in mindCheck.skipped.
-      expect(
-        (readMindCheck(v2bClient.doc.getMap(MIND_SETTINGS_FIELD))?.skipped ?? []).length,
-      ).toBeGreaterThanOrEqual(2);
+      // The unit ("£ thousands") is recorded in mindCheck.skipped; the row labels ("Units", "Revenue",
+      // "Cost") are no items (#3506).
+      expect(readMindCheck(v2bClient.doc.getMap(MIND_SETTINGS_FIELD))?.skipped ?? []).toHaveLength(
+        1,
+      );
       const v2bSent = sentSentences(checkCalls);
       expect(v2bSent.has("Revenue — Amount: 100")).toBe(false);
       expect(v2bSent.has("Cost — Amount: 60")).toBe(true);
@@ -1514,7 +1501,8 @@ describe("Verify a workbook", () => {
     if (!revMark) throw new Error("Revenue mark missing.");
     expect(judgedNow(blocks, "").get(revMark.check.id)).toEqual(revMark.check.judgedWith);
 
-    // Sentence-level item cap (700 rows × (1 label + 6 sentences) = 4,900 > MOST_WORKBOOK_ITEMS).
+    // Sentence-level item cap (700 rows × 6 sentences = 4,200 > MOST_WORKBOOK_ITEMS; each row's label
+    // only labels its row, #3506).
     const multiSent = new WorkbookBuilder();
     const msSheet = multiSent.sheet("Dense");
     msSheet.text("A1", "Topic").text("B1", "Summary");
@@ -1527,7 +1515,7 @@ describe("Verify a workbook", () => {
     expect(await core.verifyDocument({ path: densePath, sheet: "Dense" })).toEqual({
       ok: false,
       reason: "too-many",
-      typed: 4_900,
+      typed: 4_200,
       most: MOST_WORKBOOK_ITEMS,
       kind: "items",
     });

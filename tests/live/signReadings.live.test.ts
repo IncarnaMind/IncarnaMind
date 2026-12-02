@@ -156,7 +156,7 @@ test.skipIf(KEY === undefined)(
       await client.settled();
       await core.checkMind({ requestId: each.name, mindId: mind.id, mode: "all" });
       await client.settled();
-      const checked = claimSpans(readMind(client)).find(({ sentence }) =>
+      const checked = claimSpans(readMind(client), null).find(({ sentence }) =>
         sentence.text.includes(each.sentence.trim().slice(0, 12)),
       );
       const figure = checked?.check.figures?.[0];

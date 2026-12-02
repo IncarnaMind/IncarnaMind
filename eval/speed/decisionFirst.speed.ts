@@ -260,7 +260,7 @@ async function checkNote(
   );
   await client.settled();
   const spans = () =>
-    claimSpans(readMind({ blocks: client.doc.getXmlFragment(MIND_CONTENT_FIELD) }));
+    claimSpans(readMind({ blocks: client.doc.getXmlFragment(MIND_CONTENT_FIELD) }), null);
   const read = new Map<string, number>();
   const landed = new Map<string, number>();
   const started = performance.now();
@@ -641,6 +641,7 @@ test.skipIf(mode !== "replay" && mode !== "replay-dry" && mode !== "replay-main"
         const checkedMs = performance.now() - started;
         const spans = claimSpans(
           readMind({ blocks: client.doc.getXmlFragment(MIND_CONTENT_FIELD) }),
+          null,
         );
         const sentences = labelled.blocks.flatMap((block) => block.sentences);
         const scored = sentences

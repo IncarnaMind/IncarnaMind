@@ -7,6 +7,7 @@ import {
   MIND_SETTINGS_FIELD,
 } from "../../../core/api";
 import { omittedOpinions, readOpinionSentences } from "../../../shared/opinions";
+import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
 import { claimPlaces, claimSpans } from "./claimChecks";
 
 type BlockSentence = {
@@ -132,10 +133,13 @@ function opinionBlockIdsIn(node: ProseMirrorNode): readonly string[] {
 
 const NO_OPINIONS: ReturnType<typeof readOpinions> = [];
 
-/** The opinions left out, by the page they were read from: each edit reads the page once, whoever asks. */
+/**
+ * The opinions left out, by the page they were read from and the workbook record its marks are
+ * read with, which is written without changing the page: each edit reads the page once, whoever asks.
+ */
 const computed = new WeakMap<
   ProseMirrorNode,
-  { stored: string; opinions: ReturnType<typeof readOpinions> }
+  { stored: string; workbook: WorkbookCheck | null; opinions: ReturnType<typeof readOpinions> }
 >();
 
 export function opinionsIn(note: ProseMirrorNode, doc: Y.Doc) {
@@ -147,20 +151,26 @@ export function opinionsIn(note: ProseMirrorNode, doc: Y.Doc) {
   )
     return NO_OPINIONS;
   const stored = JSON.stringify(readOpinionSentences(doc));
+  const workbook = verificationOf(doc)?.workbook ?? null;
   const known = computed.get(note);
-  if (known?.stored === stored) return known.opinions;
-  const opinions = readOpinions(note, doc, markBlocks);
-  computed.set(note, { stored, opinions });
+  if (known?.stored === stored && known.workbook === workbook) return known.opinions;
+  const opinions = readOpinions(note, doc, markBlocks, workbook);
+  computed.set(note, { stored, workbook, opinions });
   return opinions;
 }
 
-function readOpinions(note: ProseMirrorNode, doc: Y.Doc, markBlocks: readonly string[]) {
+function readOpinions(
+  note: ProseMirrorNode,
+  doc: Y.Doc,
+  markBlocks: readonly string[],
+  workbook: WorkbookCheck | null,
+) {
   const stored = readOpinionSentences(doc);
   // Only the Blocks an opinion can be in are placed: every key would place the whole Note again.
   // A check's opinion is one of its parts it left out, with no verdict (`omittedOpinions`).
   const blockIds = new Set([...stored.map((sentence) => sentence.blockId), ...markBlocks]);
   if (blockIds.size === 0) return [];
-  const claims = claimSpans(note);
+  const claims = claimSpans(note, workbook);
   const current = opinionLocations(note, blockIds);
   const marks = claims.flatMap((claim) => {
     const sentence = current.find((each) => each.from === claim.sentence.from);
@@ -187,7 +197,9 @@ function readOpinions(note: ProseMirrorNode, doc: Y.Doc, markBlocks: readonly st
 export function opinionSentenceRanges(note: ProseMirrorNode, doc: Y.Doc) {
   const opinions = opinionsIn(note, doc);
   if (opinions.length === 0) return [];
-  const marked = new Set(claimSpans(note).map((claim) => claim.check.id));
+  const marked = new Set(
+    claimSpans(note, verificationOf(doc)?.workbook ?? null).map((claim) => claim.check.id),
+  );
   return opinions
     .filter((opinion) => !marked.has(opinion.id))
     .map((opinion) => ({

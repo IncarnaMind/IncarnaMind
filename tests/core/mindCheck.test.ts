@@ -219,7 +219,7 @@ async function shownChecks(
       return [figure.id, figure.context];
     }),
   );
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     sentence: span.sentence.text.trim(),
     shown: claimCheckShown(span.check, {
       footing: "not-yet-known",
@@ -914,7 +914,7 @@ describe("Check this note", () => {
   test("a sentence kept as the User's own view isn't checked again until its words change", async () => {
     const { core, client, mindId, folderId } = await setUp();
     await core.checkMind(request(mindId, "all"));
-    const penguins = claimSpans(readMind(client)).find((span) =>
+    const penguins = claimSpans(readMind(client), null).find((span) =>
       span.sentence.text.startsWith(PENGUINS),
     );
     client.doc.transact(() => {
@@ -1160,7 +1160,7 @@ describe("Check this note", () => {
     const run = mindCheckOf(client.doc);
     if (!run) throw new Error("The run wasn't recorded.");
     client.doc.transact(() => {
-      for (const span of claimSpans(readMind(client))) {
+      for (const span of claimSpans(readMind(client), null)) {
         updateCheck(client.blocks, span.check.id, (check) => ({ ...check, checkedAt: "" }));
       }
       writeMindCheck(client.doc.getMap(MIND_SETTINGS_FIELD), {
@@ -1315,7 +1315,7 @@ describe("A sentence gets the same verdict in Check this note as checked alone",
       expect(listed.filter((each) => each.status === "ready")).toHaveLength(2),
     );
     const loanCheck = () =>
-      claimSpans(readMind(client)).find((span) => span.sentence.text.trim() === LOAN)?.check;
+      claimSpans(readMind(client), null).find((span) => span.sentence.text.trim() === LOAN)?.check;
     return { core, client, mindId, runs, loanCheck };
   }
 
@@ -1557,7 +1557,7 @@ describe("Check this note starts each sentence's check once its claims are named
     await vi.waitFor(() => expect(runsOf(MOON)).toHaveLength(1));
     await client.settled();
     expect(shown).toEqual([[MOON]]);
-    expect(claimSpans(readMind(client))).toEqual([]);
+    expect(claimSpans(readMind(client), null)).toEqual([]);
     sort.release();
     // Once the run has marked its claims, the list is empty while its checks still run: a
     // sentence edited away meanwhile, which the run doesn't mark, shows as checking no longer.
@@ -1753,7 +1753,7 @@ describe("Check this note starts each sentence's check once its claims are named
       expect(runsOf(MOON)[0]?.options.abortSignal?.aborted).toBe(true);
       expect(runsOf(SECOND)).toHaveLength(0);
       await client.settled();
-      expect(claimSpans(readMind(client))).toEqual([]);
+      expect(claimSpans(readMind(client), null)).toEqual([]);
     },
   );
 });

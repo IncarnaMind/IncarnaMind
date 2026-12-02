@@ -606,7 +606,7 @@ async function marksOf(core: Core, client: MindClient, folderId: string) {
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
   return new Map(
-    claimSpans(readMind(client)).map((span) => {
+    claimSpans(readMind(client), null).map((span) => {
       const part = span.check.parts?.[0];
       return [
         span.sentence.text.trim(),

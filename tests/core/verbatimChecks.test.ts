@@ -141,7 +141,9 @@ async function checkWith(
     to: { blockId: "summary", offset: sentence.length },
   });
   await client.settled();
-  const span = claimSpans(readMind(client)).find((each) => each.sentence.text.trim() === sentence);
+  const span = claimSpans(readMind(client), null).find(
+    (each) => each.sentence.text.trim() === sentence,
+  );
   core.close();
   return { check: span?.check };
 }

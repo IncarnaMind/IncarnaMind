@@ -154,7 +154,7 @@ describe("tidying Chinese text in the Note", () => {
     expect(editor.state.doc.textContent).toBe("潮汐 document");
     // The shared check, and not the bold that only the first run has.
     expect(marksIn(editor)).toContainEqual({ text: " document", marks: ["claimCheck"] });
-    const spans = claimSpans(editor.state.doc);
+    const spans = claimSpans(editor.state.doc, null);
     expect(spans).toHaveLength(1);
     expect(spans[0]?.sentence.text).toBe("潮汐 document");
   });
