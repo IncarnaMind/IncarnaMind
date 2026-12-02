@@ -203,7 +203,7 @@ export function deleteOpenCodeSessions(
 }
 
 /** OpenCode's own tools that read nothing outside the conversation itself (#4050). */
-export const OPENCODE_CONVERSATION_ONLY_TOOLS: ReadonlySet<string> = new Set(["todowrite"]);
+export const OPENCODE_CONVERSATION_ONLY_TOOLS: ReadonlySet<string> = new Set();
 
 /** OpenCode's program settings for the general ACP adapter. */
 export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {

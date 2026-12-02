@@ -10153,7 +10153,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     },
   );
 
-  // protects=ownAiConversations keeps a conversation's read set known on conversationOnly own steps (TodoWrite/ToolSearch/todowrite) and flips unknown on any non-exempt own step (#4050); fails_when=exempt own steps flip unknown or non-exempt own steps stay known
+  // protects=ownAiConversations keeps a conversation's read set known on conversationOnly own steps (such as ToolSearch) and flips unknown on any non-exempt own step (#4050); fails_when=exempt own steps flip unknown or non-exempt own steps stay known
   test("keeps a conversation read set known on conversationOnly own steps and flips unknown on non-exempt own steps (#4050)", async () => {
     const db = openDatabase(":memory:");
     try {

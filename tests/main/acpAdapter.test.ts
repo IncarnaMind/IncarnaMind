@@ -344,11 +344,12 @@ describe("general ACP adapter (#4049)", () => {
     expect(inProgressSteps.some((step) => step.kind === "outside")).toBe(true);
   });
 
-  // protects=OpenCode's conversation-only exempt list marks only exact tool names conversationOnly while one-letter-off names, subagents, and child-session calls stay non-exempt (#4050); fails_when=todowrite flips unknown or a near-miss/subagent is exempted
-  it("exempts only exact OpenCode conversation-only tools and never near-misses or subagents (#4050)", async () => {
-    const programWithExempt: AcpProgram<AcpConversationRun> = {
+  // protects=OpenCode's conversation-only exempt list is empty (todowrite is not exempt), and the ACP adapter exempts only exact configured names while near-misses, subagents, and child-session calls stay non-exempt (#4050); fails_when=OpenCode exempts todowrite or the ACP adapter exempts a near-miss/subagent/child-session tool
+  it("keeps OpenCode's exempt list empty and marks only exact configured ACP tools conversationOnly (#4050)", async () => {
+    expect(OPENCODE_CONVERSATION_ONLY_TOOLS.size).toBe(0);
+    const makeProgram = (exempt: ReadonlySet<string>): AcpProgram<AcpConversationRun> => ({
       ...GENERIC_PROGRAM,
-      conversationOnlyTools: OPENCODE_CONVERSATION_ONLY_TOOLS,
+      conversationOnlyTools: exempt,
       asks: {
         ...GENERIC_PROGRAM.asks,
         toolNameOf: openCodeToolName,
@@ -364,8 +365,12 @@ describe("general ACP adapter (#4049)", () => {
         supportsChildUpdates: () => false,
         create: createOpenCodeHelpers,
       },
-    };
-    const runTool = async (name: string, extra: Record<string, unknown> = {}) => {
+    });
+    const runTool = async (
+      program: AcpProgram<AcpConversationRun>,
+      name: string,
+      extra: Record<string, unknown> = {},
+    ) => {
       const steps: OwnAiProgress[] = [];
       const updates = [
         {
@@ -373,7 +378,7 @@ describe("general ACP adapter (#4049)", () => {
           toolCallId: `tc-${name}`,
           name,
           status: "in_progress",
-          rawInput: { todos: [{ content: "check", status: "pending" }] },
+          rawInput: { query: "check" },
           ...extra,
         },
         {
@@ -384,7 +389,7 @@ describe("general ACP adapter (#4049)", () => {
           ...extra,
         },
       ];
-      const end = await runAcpConversation(programWithExempt, {
+      const end = await runAcpConversation(program, {
         path: "generic-acp",
         cwd: dir,
         server: { command: "node", args: ["server.js"], env: {} },
@@ -403,21 +408,29 @@ describe("general ACP adapter (#4049)", () => {
       return steps.filter((step) => step.kind === "own");
     };
 
-    // Exact exempt name stays conversationOnly on both going and done.
-    for (const exact of OPENCODE_CONVERSATION_ONLY_TOOLS) {
-      const ownSteps = await runTool(exact);
-      expect(ownSteps.map((s) => s.state)).toEqual(["going", "done"]);
-      expect(ownSteps.every((s) => s.conversationOnly === true)).toBe(true);
-    }
-
-    // One letter off, subagent, and child-session calls are NEVER exempt.
-    for (const nonExempt of ["todowrit", "todowrites", "subagent"]) {
-      const ownSteps = await runTool(nonExempt);
+    // Under OpenCode's real empty exempt list, todowrite and subagent are NOT exempt.
+    const opencodeProgram = makeProgram(OPENCODE_CONVERSATION_ONLY_TOOLS);
+    for (const name of ["todowrite", "subagent"]) {
+      const ownSteps = await runTool(opencodeProgram, name);
       expect(ownSteps.length).toBeGreaterThan(0);
       expect(ownSteps.some((s) => s.conversationOnly === true)).toBe(false);
     }
 
-    const childSteps = await runTool("todowrite", { _meta: { "opencode/child-session": true } });
+    // With a configured exempt set, only the exact name on the main session is exempt.
+    const configured = makeProgram(new Set(["tool_lookup"]));
+    const exactSteps = await runTool(configured, "tool_lookup");
+    expect(exactSteps.map((s) => s.state)).toEqual(["going", "done"]);
+    expect(exactSteps.every((s) => s.conversationOnly === true)).toBe(true);
+
+    for (const nonExempt of ["tool_looku", "tool_lookups", "subagent"]) {
+      const ownSteps = await runTool(configured, nonExempt);
+      expect(ownSteps.length).toBeGreaterThan(0);
+      expect(ownSteps.some((s) => s.conversationOnly === true)).toBe(false);
+    }
+
+    const childSteps = await runTool(configured, "tool_lookup", {
+      _meta: { "opencode/child-session": true },
+    });
     expect(childSteps.length).toBeGreaterThan(0);
     expect(childSteps.some((s) => s.conversationOnly === true)).toBe(false);
   });
