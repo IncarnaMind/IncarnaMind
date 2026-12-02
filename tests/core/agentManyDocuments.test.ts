@@ -10,6 +10,7 @@ import { writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { partBoundFor, RESULT_BYTES } from "../../src/core/agents/resultBound";
 import { ALL_SHARED_ID, NOT_IN_A_FOLDER_ID } from "../../src/core/api";
+import { translate } from "../../src/shared/i18n";
 import {
   agentsAdapter,
   connectLegacyAgent,
@@ -71,17 +72,21 @@ interface Found {
   more: boolean;
   nextFrom?: number;
   unread?: string;
+  left?: string;
 }
 interface Listed {
   folders: {
     id: string;
     documents: number;
     parts?: number;
+    tokens?: number;
     plan?: string;
+    noParts?: string;
     documentList: { id: string; name: string }[];
     documentsAfter?: string;
     unread?: string;
   }[];
+  reading?: string;
   left?: string;
 }
 
@@ -1330,6 +1335,97 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
+  // protects=a search given more phrases than one call takes searches the first 8 and names the rest by place on every page, each page within its bound, and another call with those finds them (#4033); fails_when=the call is refused whole after the AI waited to write it, a phrase past the eighth is searched or left unsaid, or the phrases left grow the answer past its bound
+  it("searches the first 8 of 9 or 20 phrases and names the rest by place", async () => {
+    const { agent, folder } = await reports(37);
+    const first = [
+      "passengers in 2025",
+      "left on time",
+      "harbour office counted",
+      "duty manager noted",
+      "since the spring review",
+      "percent of the planned",
+      "Key figures",
+      "terminal carried",
+    ];
+    const quotes = (pages: Awaited<ReturnType<typeof searchAll>>) =>
+      pages.found.map((each) => [
+        each.document,
+        (each.sentences ?? []).map((sentence) => sentence.quote),
+      ]);
+
+    const nine = await searchAll(agent, {
+      phrases: [...first, "safety incidents"],
+      folderIds: [folder.id],
+    });
+    expect(nine.pages.length).toBeGreaterThan(1);
+    for (const page of nine.pages) {
+      expect(page.phrases.map((each) => each.phrase)).toEqual(first);
+      expect(page.left).toContain(
+        "Phrase 9 of the 9 given was not searched: one call searches 8 phrases, 16 sentences in all. Search it in another call.",
+      );
+    }
+    expect(nine.found).toHaveLength(37);
+    expect(nine.texts.join("")).not.toContain("safety incidents");
+
+    const long = Array.from(
+      { length: 11 },
+      (_, at) => `${"the harbour office counted berth checks and fog holds ".repeat(7)}${at}`,
+    );
+    const twenty = await searchAll(agent, {
+      phrases: [...first, "safety incidents", ...long],
+      folderIds: [folder.id],
+    });
+    for (const page of twenty.pages) {
+      expect(page.phrases.map((each) => each.phrase)).toEqual(first);
+      expect(page.left).toContain(
+        "Phrases 9 to 20 of the 20 given were not searched: one call searches 8 phrases, 16 sentences in all. Search them in another call.",
+      );
+    }
+    expect(quotes(twenty)).toEqual(quotes(nine));
+    expect(twenty.texts.join("")).not.toContain("fog holds the harbour");
+
+    const left = await call<Found>(agent, "search", {
+      phrases: ["safety incidents"],
+      folderIds: [folder.id],
+    });
+    expect(left.out.phrases).toEqual([{ phrase: "safety incidents", documents: 35, without: 2 }]);
+    expect(left.out.left).toBeUndefined();
+    await agent.close();
+  });
+
+  // protects=phrases that come apart into more than 16 sentences are searched whole up to 16 sentences, and of a first phrase that alone has more, its first 16; the rest is named by place (#4033); fails_when=the call is refused whole, or a phrase is searched in part without saying so
+  it("searches phrases up to 16 sentences in all, and names what is left", async () => {
+    const gauges = Array.from({ length: 20 }, (_, at) => `Gauge ${at + 1} read steady.`);
+    const agent = await inNoFolder({ "Gauges.md": `# Gauges\n\n${gauges.join(" ")}` });
+    const sentences = (from: number, to: number) =>
+      gauges.slice(from, to).map((each) => each.slice(0, -1));
+    const shown = (found: Found) =>
+      found.documents.flatMap((each) => (each.sentences ?? []).map((sentence) => sentence.quote));
+
+    const five = await call<Found>(agent, "search", {
+      phrases: [0, 4, 8, 12, 16].map((from) => gauges.slice(from, from + 4).join(" ")),
+    });
+    expect(five.out.phrases.map((each) => each.phrase)).toEqual(sentences(0, 16));
+    expect(shown(five.out)).toEqual(gauges.slice(0, 16));
+    expect(five.out.left).toBe(
+      "Phrase 5 of the 5 given was not searched: one call searches 8 phrases, 16 sentences in all. Search it in another call.",
+    );
+
+    const long = await call<Found>(agent, "search", {
+      phrases: [gauges.slice(0, 18).join(" "), "Gauge 20 read steady"],
+    });
+    expect(long.out.phrases.map((each) => each.phrase)).toEqual(sentences(0, 16));
+    expect(shown(long.out)).toEqual(gauges.slice(0, 16));
+    expect(long.out.left).toBe(
+      [
+        "Only the first 16 sentences of phrase 1 were searched: one call searches 16 sentences in all. Search the rest of it in another call.",
+        "Phrase 2 of the 2 given was not searched: one call searches 8 phrases, 16 sentences in all. Search it in another call.",
+      ].join("\n"),
+    );
+    await agent.close();
+  });
+
   // protects=for each phrase the sentences that hold its words in a row are shown before those with words between, and Chinese is matched by characters with the same gap, a Document holding it not counted as one without (#3989); fails_when=three sentences with figures between push out the one that says the phrase as written, or a Chinese phrase finds nothing for a figure between its characters
   it("shows a phrase's own words first, and matches Chinese the same way", async () => {
     const agent = await inNoFolder({
@@ -1369,7 +1465,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
-  // protects=a listing of a Folder with more Documents than it names lists the rest by the Folder's documentsAfter, each once, with a count of what is left and a last page that says so, and refuses a Document's id as after by saying what to send (#3989); read_passages refuses a mix of the one-Document and many-Document forms by saying what to send; fails_when=a Folder's names past the first 50 can't be listed, one is listed twice or skipped, a Document's id as after lists something, or a part is read from the wrong Documents
+  // protects=a listing of a Folder with more Documents than it names lists the rest by the Folder's documentsAfter, each once, with a count of what is left and a last page that says so, and refuses a Document's id as after by saying what to send (#3989); read_passages refuses only what has no answer (a Document with its Folder of others, a Folder with ids, a part with from or passageId, a part of nothing) by saying the call to make; fails_when=a Folder's names past the first 50 can't be listed, one is listed twice or skipped, a Document's id as after lists something, or a part is read from the wrong Documents
   it("lists a Folder's other Documents by its cursor, and says what read_passages takes", async () => {
     const { agent, folder, documents } = await reports(67);
     const listed = await call<Listed>(agent, "list_minds", {});
@@ -1405,17 +1501,19 @@ describe("writing from many Documents in few rounds (#3970)", () => {
 
     const first = documents[0];
     if (!first) throw new Error("No Document.");
-    for (const args of [
-      { folderId: folder.id, documentId: first.id, part: 1 },
-      { folderId: folder.id, documentIds: [first.id], part: 1 },
-      { documentId: first.id, part: 2 },
-      { folderId: folder.id, from: "x", part: 1 },
-    ]) {
+    for (const [args, key] of [
+      [{ folderId: folder.id, documentId: first.id, part: 1 }, "agents.read.oneOrMany"],
+      [{ folderId: folder.id, documentIds: [first.id], part: 1 }, "agents.read.folderOrIds"],
+      [{ folderId: folder.id, from: "x", part: 1 }, "agents.read.partsOrOne"],
+      [{ documentId: first.id, from: "x", part: 1 }, "agents.read.partsOrOne"],
+      [{ documentId: first.id, passageId: "x", part: 1 }, "agents.read.partsOrOne"],
+      [{ from: "x", part: 1 }, "agents.read.partsOrOne"],
+      [{ passageId: "x", part: 1 }, "agents.read.partsOrOne"],
+      [{ part: 1 }, "agents.read.partOfWhat"],
+    ] as const) {
       const refused = await agent.callTool({ name: "read_passages", arguments: args });
       expect(refused.isError, JSON.stringify(args)).toBe(true);
-      expect(resultText(refused)).toContain(
-        "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId",
-      );
+      expect(resultText(refused)).toContain(translate("en", key));
     }
     const unplanned = await agent.callTool({
       name: "read_passages",
@@ -1427,6 +1525,280 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     );
     await agent.close();
   });
+
+  // protects=a call that took a Folder's only Document's id from a listing and sent it with the part and the plan the Folder's line gave reads that part, as the Folder's read does (#3970); fails_when=it is refused as mixing one Document and many, and the AI loses a round or two to find the call that works
+  it("reads one Document's part by its id with its Folder's plan", async () => {
+    const { agent, folder, log, grow } = await growingLog();
+    await grow();
+    const listed = await call<Listed>(agent, "list_minds", {});
+    const row = listed.out.folders.find((each) => each.id === folder.id);
+    const parts = row?.parts ?? 0;
+    expect(parts).toBeGreaterThan(1);
+    const byFolder = await call<Part>(agent, "read_passages", {
+      folderId: folder.id,
+      part: parts,
+      plan: row?.plan,
+    });
+    const byDocument = await call<Part & { alone?: string }>(agent, "read_passages", {
+      documentId: log.id,
+      part: parts,
+      plan: row?.plan,
+    });
+    expect(byDocument.out).toEqual(byFolder.out);
+    expect(byDocument.out.alone).toBeUndefined();
+    const first = await call<Part>(agent, "read_passages", { documentId: log.id, part: 1 });
+    expect(first.out.part).toBe(1);
+    expect(first.out.documents.map((each) => each.documentId)).toEqual([log.id]);
+    expect(
+      await call<Part>(agent, "read_passages", {
+        documentId: log.id,
+        documentIds: [log.id],
+        part: 1,
+      }).then((each) => each.out.documents.map((document) => document.documentId)),
+    ).toEqual([log.id]);
+    const unplanned = await agent.callTool({
+      name: "read_passages",
+      arguments: { documentId: log.id, part: 2 },
+    });
+    expect(unplanned.isError).toBe(true);
+    expect(resultText(unplanned)).toContain(translate("en", "agents.read.planGone", { part: 2 }));
+    await agent.close();
+  });
+
+  // protects=asking read_passages for one Document (by documentId or one-item documentIds) with a wider plan that holds it serves that plan's part narrowed to that Document, with the same plan and numbering, says which parts hold it on an empty part, refuses parts past the plan's end, and falls back to the Document's own plan only when the wider plan does not hold it (#3970); fails_when=a wider-plan read creates a new plan with shifted part boundaries, serves parts past the end, or refuses documentIds: [B] with planGone
+  it("narrows a wider plan to one Document for documentId and documentIds, and uses its own plan only when outside that plan", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const source = await createSourceFolder();
+    const docA = "# Short A\n\nOpening harbour memo with berth schedules for Monday.\n";
+    const docB = [
+      "# Long Ledger B",
+      "",
+      ...Array.from(
+        { length: 2_400 },
+        (_, at) =>
+          `Sentence ${String(at + 1).padStart(4, "0")}: Berth ${(at % 12) + 1} logged ${(at + 1) * 19} containers and tide depth ${(8 + (at % 7) * 0.4).toFixed(1)} metres during shift ${(at % 3) + 1}.`,
+      ),
+    ].join("\n\n");
+    const docC = [
+      "# Closing C",
+      "",
+      ...Array.from(
+        { length: 320 },
+        (_, at) =>
+          `Appendix item ${at + 1}: Wharf crew cleared gate ${(at % 8) + 1} with ${(at + 1) * 7} pallets inspected before dusk.`,
+      ),
+    ].join("\n\n");
+    const docOutside = "# Outside D\n\nSeparate folder summary of crane maintenance for Friday.\n";
+    const added = await addAndProcess(core, [
+      await writeSourceFile(source, "A Short.md", docA),
+      await writeSourceFile(source, "B Ledger.md", docB),
+      await writeSourceFile(source, "C Closing.md", docC),
+      await writeSourceFile(source, "D Outside.md", docOutside),
+    ]);
+    const [aDoc, bDoc, cDoc, outsideDoc] = added;
+    if (!aDoc || !bDoc || !cDoc || !outsideDoc) throw new Error("Documents weren't added.");
+    const mainFolder = await core.createLibraryGroup({ name: "Harbour", description: "Main." });
+    const otherFolder = await core.createLibraryGroup({ name: "Yard", description: "Other." });
+    for (const each of [aDoc, bDoc, cDoc]) await core.assignDocumentGroup(each.id, mainFolder.id);
+    await core.assignDocumentGroup(outsideDoc.id, otherFolder.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [mainFolder.id, otherFolder.id],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const listed = await call<Listed>(agent, "list_minds", {});
+    const row = listed.out.folders.find((each) => each.id === mainFolder.id);
+    const plan = row?.plan;
+    const totalParts = row?.parts ?? 0;
+    expect(plan).toBeDefined();
+    expect(totalParts).toBeGreaterThanOrEqual(4);
+
+    const folderParts: Part[] = [];
+    for (let part = 1; part <= totalParts; part += 1) {
+      folderParts.push(
+        (await call<Part>(agent, "read_passages", { folderId: mainFolder.id, part, plan })).out,
+      );
+    }
+    const bParts = folderParts
+      .filter((each) => each.documents.some((doc) => doc.documentId === bDoc.id))
+      .map((each) => each.part);
+    const emptyPart = folderParts.find(
+      (each) => !each.documents.some((doc) => doc.documentId === bDoc.id),
+    )?.part;
+    expect(bParts.length).toBeGreaterThanOrEqual(3);
+    expect(emptyPart).toBeDefined();
+
+    const midPart = bParts[1];
+    const bFirst = bParts[0];
+    const bLast = bParts.at(-1);
+    if (!midPart || !bFirst || !bLast || !emptyPart || !plan) {
+      throw new Error("Expected B across >=3 parts plus an empty part.");
+    }
+    const folderMidB = folderParts[midPart - 1]?.documents.find(
+      (each) => each.documentId === bDoc.id,
+    );
+    if (!folderMidB) throw new Error("Missing B in middle part.");
+
+    for (const target of [{ documentId: bDoc.id }, { documentIds: [bDoc.id] }] as const) {
+      const mid = await call<Part & { alone?: string }>(agent, "read_passages", {
+        ...target,
+        part: midPart,
+        plan,
+      });
+      expect(mid.out.plan).toBe(plan);
+      expect(mid.out.part).toBe(midPart);
+      expect(mid.out.parts).toBe(totalParts);
+      expect(mid.out.alone).toBeUndefined();
+      expect(mid.out.documents.map((each) => each.documentId)).toEqual([bDoc.id]);
+      expect(mid.out.documents[0]).toEqual(folderMidB);
+      expect(mid.out.documents[0]?.state).toContain(`plan ${plan}`);
+
+      const collected: number[] = [];
+      for (const part of bParts) {
+        const res = await call<Part & { alone?: string }>(agent, "read_passages", {
+          ...target,
+          part,
+          plan,
+        });
+        expect(res.out.plan).toBe(plan);
+        expect(res.out.parts).toBe(totalParts);
+        expect(res.out.documents.map((each) => each.documentId)).toEqual([bDoc.id]);
+        const text = partText(res.out.documents[0] ?? folderMidB);
+        collected.push(...[...text.matchAll(/Sentence (\d{4}):/g)].map((m) => Number(m[1])));
+      }
+      expect(collected).toEqual(Array.from({ length: 2_400 }, (_, i) => i + 1));
+
+      const none = await call<Part & { alone?: string }>(agent, "read_passages", {
+        ...target,
+        part: emptyPart,
+        plan,
+      });
+      expect(none.out.plan).toBe(plan);
+      expect(none.out.part).toBe(emptyPart);
+      expect(none.out.parts).toBe(totalParts);
+      expect(none.out.documents).toEqual([]);
+      expect(none.out.alone).toBe(
+        translate("en", "agents.read.notInPart", {
+          part: emptyPart,
+          plan,
+          document: bDoc.name,
+          parts: translate("en", "agents.read.parts.other", { from: bFirst, to: bLast }),
+        }),
+      );
+
+      for (const beyond of [totalParts + 1, 999]) {
+        const refused = await agent.callTool({
+          name: "read_passages",
+          arguments: { ...target, part: beyond, plan },
+        });
+        expect(refused.isError, JSON.stringify({ target, beyond })).toBe(true);
+        expect(resultText(refused)).toContain(
+          translate("en", "agents.read.noSuchPart", { part: beyond, parts: totalParts }),
+        );
+      }
+    }
+
+    for (const target of [
+      { documentId: outsideDoc.id },
+      { documentIds: [outsideDoc.id] },
+    ] as const) {
+      const own = await call<Part & { alone?: string }>(agent, "read_passages", {
+        ...target,
+        part: 1,
+        plan,
+      });
+      expect(own.out.plan).not.toBe(plan);
+      expect(own.out.documents.map((each) => each.documentId)).toEqual([outsideDoc.id]);
+      expect(own.out.alone).toBe(
+        translate("en", "agents.read.alone.other", {
+          plan,
+          part: own.out.part,
+          parts: own.out.parts,
+          document: outsideDoc.name,
+          own: own.out.plan,
+        }),
+      );
+    }
+
+    const privateFolder = await core.createLibraryGroup({
+      name: "Private",
+      description: "Closed.",
+    });
+    await core.assignDocumentGroup(bDoc.id, privateFolder.id);
+    for (const lang of ["en", "zh-CN"] as const) {
+      await core.updateSettings({ user: { language: lang } });
+      for (const target of [{ documentId: bDoc.id }, { documentIds: [bDoc.id] }] as const) {
+        const gone = await agent.callTool({
+          name: "read_passages",
+          arguments: { ...target, part: midPart, plan },
+        });
+        expect(gone.isError, JSON.stringify({ lang, target })).toBe(true);
+        expect(resultText(gone)).toContain(
+          translate(lang, "agents.read.goneAskedAll", { names: `“${bDoc.name}”` }),
+        );
+        expect(resultText(gone)).not.toContain("documentIds");
+      }
+    }
+
+    await agent.close();
+  }, 120_000);
+
+  // protects=list_minds says a Folder is too large to count only when that Folder itself exceeds the cap; a small Folder listed after it when only the listing ran out of room gets the honest not-counted line in English and Chinese and still reads whole in one part (#3970); fails_when=the small Folder gets the "too much to count into parts here: search them" line
+  it("distinguishes a Folder too large to count from a small Folder skipped when the listing ran out of room", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const source = await createSourceFolder();
+    const bigLine = `${"Harbour log entry recording tide depth, berth allocation and crane hours across the pier. ".repeat(6)}\n`;
+    const [bigDoc, smallDoc] = await addAndProcess(core, [
+      await writeSourceFile(source, "Big Ledger.md", `# Big Ledger\n\n${bigLine.repeat(8_200)}`),
+      await writeSourceFile(
+        source,
+        "Small Note.md",
+        "# Small Note\n\nBerth 4 cleared inspection on Tuesday. Crane 2 needs grease on Thursday. Fuel barges arrive at 07:00.\n",
+      ),
+    ]);
+    if (!bigDoc || !smallDoc) throw new Error("Documents weren't added.");
+    // Names sort alphabetically so Big is counted first and exhausts the listing's room before Small.
+    const bigFolder = await core.createLibraryGroup({ name: "Alpha Huge", description: "Huge." });
+    const smallFolder = await core.createLibraryGroup({ name: "Zeta Small", description: "Tiny." });
+    await core.assignDocumentGroup(bigDoc.id, bigFolder.id);
+    await core.assignDocumentGroup(smallDoc.id, smallFolder.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [bigFolder.id, smallFolder.id],
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const listedEn = await call<Listed>(agent, "list_minds", {});
+    const bigEn = listedEn.out.folders.find((each) => each.id === bigFolder.id);
+    const smallEn = listedEn.out.folders.find((each) => each.id === smallFolder.id);
+    expect(bigEn?.noParts).toBe(translate("en", "agents.list.noParts"));
+    expect(smallEn?.noParts).toBe(translate("en", "agents.list.notCounted"));
+
+    const smallPart = await call<Part>(agent, "read_passages", {
+      folderId: smallFolder.id,
+      part: 1,
+    });
+    expect(smallPart.out.parts).toBe(1);
+    expect(smallPart.out.documents.map((each) => each.documentId)).toEqual([smallDoc.id]);
+
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const listedZh = await call<Listed>(agent, "list_minds", {});
+    expect(listedZh.out.folders.find((each) => each.id === bigFolder.id)?.noParts).toBe(
+      translate("zh-CN", "agents.list.noParts"),
+    );
+    expect(listedZh.out.folders.find((each) => each.id === smallFolder.id)?.noParts).toBe(
+      translate("zh-CN", "agents.list.notCounted"),
+    );
+
+    await agent.close();
+  }, 120_000);
 
   // protects=a listing too long for one answer, cut to fit, still gives each Folder's parts and its Documents not read, and its next page keeps the count the first page gave, which a part read serves without a Document that left meanwhile (#3970); fails_when=the Folder comes without parts once its Notes don't all fit, or a part is read from a plan the agent was never given
   it("keeps a Folder's parts in a listing cut to fit", async () => {

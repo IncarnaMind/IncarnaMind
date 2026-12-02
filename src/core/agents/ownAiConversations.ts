@@ -65,7 +65,9 @@ import { LANGUAGE_NAMES } from "../language";
 import type { Database } from "../storage";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
+import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
+import { ONE_READ_TOKENS } from "./readParts";
 
 /**
  * A control character in a model's name, which reaches the agent's command line as `--model`: on
@@ -471,30 +473,63 @@ function meetingLines(meeting: OwnAiLiveMeeting | null): string[] {
 }
 
 /**
- * The Note's Folder and the parts its Documents' whole text is read in, so a request that needs
- * all of it reads every part in its first turn, with no listing before (#3970). One line whatever
- * the Folder holds: never its Documents' names.
+ * A Folder whose whole text is estimated at less than this is read whole whatever the request
+ * (#3970): two or three short reports are.
+ */
+const SMALL_FOLDER_TOKENS = 20_000;
+
+/** `tokens` to two figures, as a line says them: 117,533 is "120,000". */
+function aboutTokens(tokens: number): string {
+  const step = 10 ** Math.max(2, Math.floor(Math.log10(Math.max(tokens, 1))) - 1);
+  return (Math.max(1, Math.round(tokens / step)) * step).toLocaleString("en-US");
+}
+
+/**
+ * The Note's Folder, how large its Documents' whole text is and the parts it is read in, so the
+ * agent can choose between a search, reading a part at a named place, reading every part in its
+ * first turn, or reading a few parts at a time when the whole is more than one read holds (#3970).
+ * One line whatever the Folder holds or the request asks: never its Documents' names. Each way
+ * names folderId so read_passages runs without listing the Folder first.
  */
 function folderLines(folder: AgentNoteFolderParts | null): string[] {
   if (folder === null) return [];
   const count = `${folder.documents} Document${folder.documents === 1 ? "" : "s"}`;
   const holds =
     folder.name === ""
-      ? `It is in no Folder, as ${count} ${folder.documents === 1 ? "is" : "are"} (folderId: ${folder.folderId}).`
-      : `Its Folder “${folder.name}” (folderId: ${folder.folderId}) holds ${count}.`;
+      ? `It is in no Folder, as ${count} ${folder.documents === 1 ? "is" : "are"} (folderId: ${folder.folderId})`
+      : `Its Folder “${folder.name}” (folderId: ${folder.folderId}) holds ${count}`;
   const unread = folder.unread === undefined ? "" : ` ${folder.unread}`;
-  if (folder.parts === undefined) {
+  const { whole } = folder;
+  if (whole === undefined) {
     return folder.tooMuch
-      ? [`${holds} They are too much to count into parts here: search them.${unread}`]
+      ? [`${holds}. They are too much to count into parts here: search them.${unread}`]
       : unread === ""
         ? []
-        : [`${holds}${unread}`];
+        : [`${holds}.${unread}`];
+  }
+  const size = `${folder.documents === 1 ? "its" : "their"} whole text is about ${aboutTokens(whole.tokens)} tokens in ${whole.parts === 1 ? "one part" : `${whole.parts} parts`}`;
+  const read =
+    whole.plan === undefined
+      ? "read_passages with folderId, part 1 and cited: true, no list_minds first"
+      : `ask read_passages with folderId and plan ${whole.plan} for parts 1 to ${whole.parts} at once, no list_minds first`;
+  const place =
+    folder.documents === 1
+      ? "for a place in it (its start or its end), read that part"
+      : "for a place in one of them (its start or its end), read the part that holds it";
+  if (whole.tokens < SMALL_FOLDER_TOKENS) {
+    return [`${holds}; ${size}, small enough to read whole for any request: ${read}.${unread}`];
+  }
+  if (whole.tokens >= ONE_READ_TOKENS && whole.plan !== undefined) {
+    const all = folder.documents === 1 ? "all of it, read its" : "all of them, read their";
+    return [
+      `${holds}; ${size}, likely more than can be read in one go. To look up a fact, search; ${place}; for a request over ${all} parts in order with read_passages, folderId and plan ${whole.plan}, a few at a time, no list_minds first, and say in the answer which parts were not read.${unread}`,
+    ];
   }
   const parts =
-    folder.plan === undefined
+    whole.plan === undefined
       ? "in one part: read_passages with folderId, part 1 and cited: true"
-      : `in ${folder.parts} parts with plan ${folder.plan}: ask read_passages for parts 1 to ${folder.parts} at once with that plan, no list_minds first`;
-  return [`${holds} When the request needs their whole text, it comes ${parts}.${unread}`];
+      : `in ${whole.parts} parts with plan ${whole.plan}: ask read_passages for parts 1 to ${whole.parts} at once with that plan, no list_minds first`;
+  return [`${holds}. When the request needs their whole text, it comes ${parts}.${unread}`];
 }
 
 /**
@@ -1399,6 +1434,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // `ask` runs only a pairing it has a client for.
     const client = clientOf(pairing) ?? "claude-code";
     const signal = AbortSignal.any([options.lifetime, stop.signal]);
+    const callStop = new AbortController();
+    const callSignal = AbortSignal.any([signal, callStop.signal]);
     // The request its AI works on now: the first, then each sent meanwhile as its AI takes it; none
     // between a request's end and the taking of the next (#3765). Widened with `as`, as this and
     // `lastEnd` change in the callbacks below, which the compiler's narrowing doesn't follow.
@@ -1580,6 +1617,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const one = (summary: string | null) => (summary !== null ? { summary } : null);
       if (tool === "search") return one(typeof input.query === "string" ? input.query : null);
       if (tool === "create_mind") return one(typeof input.title === "string" ? input.title : null);
+      if (tool === "hand_over_file" && typeof input.path === "string") {
+        return one(handedTitleOf(input.path) || null);
+      }
       if (tool === "read_mind" || tool === "propose_changes") {
         return one(input.mindId === mindId ? options.titleOf(mindId) : null);
       }
@@ -2117,6 +2157,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     lost ??= options.heldBack(pairing, mindId);
     if (lost || signal.aborted) {
       over = true;
+      callStop.abort();
       running.delete(conversation.id);
       const next = carried(lost === null);
       unsent();
@@ -2208,6 +2249,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(other && call.outcome === "done" && { mindId: other }),
           ...(other && call.tool === "propose_changes" && call.count && { waiting: call.count }),
           ...(call.saved && call.outcome === "done" && { file: call.saved }),
+          ...(call.handed && call.outcome === "done" && { handed: call.handed }),
         });
       }
       tellWorking();
@@ -2225,6 +2267,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           // Applied in the Note while a request works on it: never between one's end and the next.
           asked: (change) => of.applied.push(change),
           stopped: () => signal.aborted || over,
+          signal: callSignal,
           unshared: () => lost === "access",
           applies: () => !windowless.has(of.turnId),
           called: (call) => heardCall(of, call),
@@ -2345,6 +2388,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     } finally {
       over = true;
+      callStop.abort();
       clearInterval(listening);
       offReach();
       if (pending !== null) clearTimeout(pending);

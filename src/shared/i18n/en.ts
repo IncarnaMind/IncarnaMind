@@ -8851,6 +8851,12 @@ export const en = {
     "{count} more Documents to show: call search with the same phrases and from {from}.",
   "agents.search.phrasesClipped":
     "Not every sentence found in “{document}” fit: more counts the rest; longer phrases find fewer.",
+  "agents.search.phrasesUnsearched.one":
+    "Phrase {first} of the {given} given was not searched: one call searches {phrases} phrases, {sentences} sentences in all. Search it in another call.",
+  "agents.search.phrasesUnsearched.other":
+    "Phrases {first} to {last} of the {given} given were not searched: one call searches {phrases} phrases, {sentences} sentences in all. Search them in another call.",
+  "agents.search.phraseInPart":
+    "Only the first {sentences} sentences of phrase {phrase} were searched: one call searches {sentences} sentences in all. Search the rest of it in another call.",
   "agents.search.phrasesForgotten":
     "The pages before this one aren’t kept any more, as after many other searches: call search with the same phrases from 0 again.",
   "agents.search.phrasesNone":
@@ -8935,6 +8941,11 @@ export const en = {
     "Not the whole Document: its last passage of {total} is still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
   "agents.read.left.other":
     "Not the whole Document: {count} of its {total} passages are still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
+  "agents.list.noParts": "They are too much to count into parts here: search them.",
+  "agents.list.notCounted":
+    "Not counted in this listing: read_passages with folderId and part 1 counts it.",
+  "agents.list.reading":
+    "With parts and plan, read_passages reads a Folder’s whole text. To look up a fact, search; for a place in it (its start or its end), read that part; for a request over all of it, ask for every part at once, or from {tokens} tokens a few at a time and say in the answer which parts were not read.",
   "agents.read.partsTooMuch":
     "There is too much in these Documents to read whole: search them with phrases, or read fewer at once.",
   "agents.read.noSuchPart": "There is no part {part}: these Documents take {parts}.",
@@ -8957,10 +8968,22 @@ export const en = {
     "Not in this part: {names}, deleted, moved or no longer shared since the parts were counted.",
   "agents.read.goneAsked":
     "Deleted or no longer shared since these parts were counted: {names}. Read part 1 again with documentIds that leave them out, and no plan.",
+  "agents.read.goneAskedAll":
+    "Deleted or no longer shared since these parts were counted: {names}. Nothing asked for is left to read.",
   "agents.read.passageUnknown":
     "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
   "agents.read.partsOrOne":
-    "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
+    "from and passageId read on in one Document from a passage, and part reads a counted part: not both in one call. Send read_passages with documentId and from or passageId, or with folderId, documentIds or documentId and part.",
+  "agents.read.folderOrIds":
+    "folderId and documentIds each say what to read: send read_passages with one of them and part.",
+  "agents.read.oneOrMany":
+    "documentId names one Document, and folderId or documentIds names others with it: send read_passages with documentId and part to read that one, or with folderId or documentIds and part, and no documentId, to read them all.",
+  "agents.read.partOfWhat":
+    "part is a part of what folderId, documentIds or documentId names: send read_passages with one of them and part.",
+  "agents.read.notInPart":
+    "Part {part} of plan {plan} holds none of “{document}”: it is in {parts}.",
+  "agents.read.alone.other":
+    "Plan {plan} reads other Documents: this is part {part} of {parts} of “{document}”, by its own plan {own}. Read on with that plan.",
   "agents.read.unread": "Not read: “{document}” ({why}).",
   "agents.unread.line": "Read {read} of {total} Documents. Not read: {names}.",
   "agents.unread.group": "{names} ({why})",
@@ -8977,6 +9000,10 @@ export const en = {
     "Not the whole Document: the rest of it is in {parts} of plan {plan}, so read that before you write about it.",
   "agents.read.state.nextLater":
     "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}, so read both before you write about it.",
+  "agents.read.state.laterBeyond":
+    "Not the whole Document: the rest of it is in {parts} of plan {plan}. If you answer without them, say in the answer which parts you didn’t read.",
+  "agents.read.state.nextLaterBeyond":
+    "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}. If you answer without them, say in the answer what you didn’t read.",
   "agents.read.parts.one": "part {from}",
   "agents.read.parts.other": "parts {from} to {to}",
   "agents.problem.documentChanged":
@@ -9855,7 +9882,7 @@ export const en = {
   "noteAsk.doing.report_check": "Saving check results",
   "noteAsk.doing.read_canvas": "Reading a page",
   "noteAsk.doing.read_request": "Reading your request",
-  "noteAsk.doing.hand_over_file": "Adding a file to your Library",
+  "noteAsk.doing.hand_over_file": "Adding “{summary}” to your Library",
   "noteAsk.doing.read_deck": "Reading the deck",
   "noteAsk.doing.propose_deck_changes": "Changing the deck",
   "noteAsk.doing.reply": "Writing reply",
@@ -9893,6 +9920,7 @@ export const en = {
   "noteAsk.doing.own.skill": "Using a skill",
   "noteAsk.showInNotes": "Show in notes",
   "noteAsk.doing.save_as_word.any": "Making a Word file",
+  "noteAsk.doing.hand_over_file.any": "Adding a file to your Library",
   "noteAsk.done.held.one": "1 change waits for you in this note.",
   "noteAsk.done.held.other": "{count} changes wait for you in this note.",
   "noteAsk.busy": "{agent} is still working on your last request. Stop it to ask something else.",
@@ -9933,6 +9961,8 @@ export const en = {
   "noteColumn.failed.create_mind.any": "Couldn’t create the note",
   "noteColumn.failed.save_as_word": "Couldn’t save “{summary}”",
   "noteColumn.failed.save_as_word.any": "Couldn’t save the Word file",
+  "noteColumn.failed.hand_over_file": "Couldn’t add “{summary}” to your Library",
+  "noteColumn.failed.hand_over_file.any": "Couldn’t add the file to your Library",
   "noteColumn.failed.run_analysis": "Couldn’t work out figures",
   "noteColumn.failed.publish_canvas": "Couldn’t make the page",
   "noteColumn.failed.read_canvas": "Couldn’t read the page",
@@ -9966,6 +9996,21 @@ export const en = {
   "noteColumn.what.oneDoc": "1 Document",
   "noteColumn.made.note": "Note",
   "noteColumn.made.open": "Open",
+  "noteColumn.saved.openLabel": "Open “{title}”",
+  "noteColumn.saved.checkLabel": "Check “{title}”",
+  "noteColumn.saved.showLabel.mac": "Show “{title}” in Finder",
+  "noteColumn.saved.showLabel.other": "Show “{title}” in folder",
+  "noteColumn.saved.deleted": "Deleted from your Library.",
+  "noteColumn.saved.tooMany": "Not checked: more than {most} typed numbers.",
+  "noteColumn.saved.tooManyItems": "Not checked: more than {most} items to check.",
+  "noteColumn.saved.notChecked.local-mode":
+    "Not checked: “Keep everything on this computer” is on.",
+  "noteColumn.saved.notChecked.consent-needed":
+    "Not checked: your AI model’s service isn’t allowed yet.",
+  "noteColumn.saved.notChecked.no-documents":
+    "Not checked: this Folder has no Documents to check against.",
+  "noteColumn.saved.notChecked.failed": "Couldn’t check: {message}",
+  "noteColumn.saved.notChecked.cancelled": "Not checked: stopped before it finished.",
   "noteColumn.made.waiting.one": "1 change waits",
   "noteColumn.made.waiting.other": "{count} changes wait",
   "noteColumn.close": "Hide conversation",
@@ -10212,7 +10257,8 @@ export const en = {
   "noteAsk.did.report_check": "Saved check results",
   "noteAsk.did.read_canvas": "Read a page",
   "noteAsk.did.read_request": "Read your request",
-  "noteAsk.did.hand_over_file": "Added a file to your Library",
+  "noteAsk.did.hand_over_file": "Added “{summary}” to your Library",
+  "noteAsk.did.hand_over_file.any": "Added a file to your Library",
   "noteAsk.did.read_deck": "Read the deck",
   "noteAsk.did.propose_deck_changes": "Changed the deck",
   "noteAsk.did.other": "Used IncarnaMind",
@@ -10276,7 +10322,7 @@ export const en = {
   "noteAsk.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
   "noteAsk.problem.too-long":
-    "{agent} stopped: too many Documents for its model. Ask about fewer, or pick a model that reads more.",
+    "{agent} stopped: too much text for its model. Narrow what you ask, or pick a model that reads more.",
   "noteAsk.kept": "{why} What it did before that is kept.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "error.agent.meetingUnavailable": "This meeting transcript is unavailable.",

@@ -62,23 +62,44 @@ export interface Phrase {
   words: readonly string[];
 }
 
+/** What one search takes of the phrases it is given (#4033). */
+export interface TakenPhrases {
+  /** The phrases it looks for, in order. */
+  phrases: Phrase[];
+  /** How many of the given phrases it looks for whole, from the first. */
+  whole: number;
+  /** Whether it looks for the first sentences of the next given phrase, which alone has more. */
+  inPart: boolean;
+}
+
 /**
  * The phrases a search looks for: each given phrase taken apart at its sentence ends, every part
- * once; a part with no word to find is left out.
+ * once; a part with no word to find is left out. It takes the given phrases whole and in order, at
+ * most `MAX_PHRASES` of them and `MAX_PHRASE_PARTS` parts, or the first parts of one that alone
+ * has more; the rest wait for another call. `textOf` is asked only of those it reaches.
  */
-export function phrasesFrom(given: readonly string[]): Phrase[] {
+export function phrasesFrom<T>(given: readonly T[], textOf: (each: T) => string): TakenPhrases {
   const phrases = new Map<string, Phrase>();
-  for (const each of given) {
-    for (const part of each.split(PHRASE_ENDS)) {
+  let whole = 0;
+  for (const each of given.slice(0, MAX_PHRASES)) {
+    const parts = new Map<string, Phrase>();
+    for (const part of textOf(each).split(PHRASE_ENDS)) {
       const text = part.replace(TRAILING, "").trim();
       const all = wordsOf(text);
       const words = all.filter((word) => !STOP_WORDS.has(word));
       const kept = words.length > 0 ? words : all;
-      if (kept.length === 0 || phrases.has(kept.join(" "))) continue;
-      phrases.set(kept.join(" "), { text, plain: matchable(text), words: kept });
+      const key = kept.join(" ");
+      if (kept.length === 0 || phrases.has(key) || parts.has(key)) continue;
+      parts.set(key, { text, plain: matchable(text), words: kept });
     }
+    if (phrases.size + parts.size > MAX_PHRASE_PARTS) {
+      if (phrases.size > 0) break;
+      return { phrases: [...parts.values()].slice(0, MAX_PHRASE_PARTS), whole, inPart: true };
+    }
+    for (const [key, part] of parts) phrases.set(key, part);
+    whole += 1;
   }
-  return [...phrases.values()];
+  return { phrases: [...phrases.values()], whole, inPart: false };
 }
 
 /** Whether `words` hold each of `phrase` in order, at most `MAX_GAP` others between two of them. */
