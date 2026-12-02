@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task1>",
-      "how": "#640733ed5f55b44b (17127)",
+      "how": "#904ec72d8c52c342 (17603)",
       "sentences": [
         {
           "n": 1,
@@ -15,6 +15,7 @@
         {
           "n": 2,
           "text": "45000",
+          "grouped": "45,000",
           "cell": "PL!B2",
           "row": "Revenue",
           "column": "Amount",
@@ -31,6 +32,7 @@
         {
           "n": 4,
           "text": "12000",
+          "grouped": "12,000",
           "cell": "PL!B3",
           "row": "Costs",
           "column": "Amount",
@@ -197,21 +199,14 @@
           "cell": "PL!A25",
           "column": "Line item",
           "rowText": "PL!25: Line item: Commentary row 22: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 28,
-          "text": "Commentary row 23: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A26",
-          "column": "Line item",
-          "rowText": "PL!26: Line item: Commentary row 23: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#d1b337f17b6a00e2 (6904)"
+        "#2d37e4f2fa26549d (6690)"
       ],
-      "sheetsNext": 66,
-      "more": "138 of 166 sentences remain: report these with report_check, then call check_mind_yourself again."
+      "sheetsNext": 64,
+      "more": "139 of 166 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
   {
@@ -249,10 +244,9 @@
         24,
         25,
         26,
-        27,
-        28
+        27
       ],
-      "next": "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: 66 (and follow each sheetsNext), then call report_check again."
+      "next": "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: 64 (and follow each sheetsNext), then call report_check again."
     }
   },
   {
@@ -271,7 +265,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#cd07e7e7a5f146b7 (10408)"
+        "#1524d4a6a2888a37 (10622)"
       ]
     }
   },
@@ -482,8 +476,7 @@
         "cell:<id27>:0:b0n696375a",
         "cell:<id28>:0:16kdhnychvb",
         "cell:<id29>:0:1xglab6ehw1",
-        "cell:<id30>:0:1h7v7lsghtj",
-        "cell:<id31>:0:8jwfgwv2yh"
+        "cell:<id30>:0:1h7v7lsghtj"
       ],
       "unexamined": []
     },
@@ -496,190 +489,183 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task2>",
-      "how": "#aa60e1193c9e2e00 (17127)",
+      "how": "#904ec72d8c52c342 (17603)",
       "sentences": [
         {
           "n": 1,
+          "text": "Commentary row 23: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A26",
+          "column": "Line item",
+          "rowText": "PL!26: Line item: Commentary row 23: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 2,
           "text": "Commentary row 24: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A27",
           "column": "Line item",
           "rowText": "PL!27: Line item: Commentary row 24: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 2,
+          "n": 3,
           "text": "Commentary row 25: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A28",
           "column": "Line item",
           "rowText": "PL!28: Line item: Commentary row 25: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 3,
+          "n": 4,
           "text": "Commentary row 26: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A29",
           "column": "Line item",
           "rowText": "PL!29: Line item: Commentary row 26: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 4,
+          "n": 5,
           "text": "Commentary row 27: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A30",
           "column": "Line item",
           "rowText": "PL!30: Line item: Commentary row 27: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 5,
+          "n": 6,
           "text": "Commentary row 28: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A31",
           "column": "Line item",
           "rowText": "PL!31: Line item: Commentary row 28: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 6,
+          "n": 7,
           "text": "Commentary row 29: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A32",
           "column": "Line item",
           "rowText": "PL!32: Line item: Commentary row 29: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 7,
+          "n": 8,
           "text": "Commentary row 30: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A33",
           "column": "Line item",
           "rowText": "PL!33: Line item: Commentary row 30: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 8,
+          "n": 9,
           "text": "Commentary row 31: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A34",
           "column": "Line item",
           "rowText": "PL!34: Line item: Commentary row 31: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 9,
+          "n": 10,
           "text": "Commentary row 32: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A35",
           "column": "Line item",
           "rowText": "PL!35: Line item: Commentary row 32: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 10,
+          "n": 11,
           "text": "Commentary row 33: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A36",
           "column": "Line item",
           "rowText": "PL!36: Line item: Commentary row 33: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 11,
+          "n": 12,
           "text": "Commentary row 34: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A37",
           "column": "Line item",
           "rowText": "PL!37: Line item: Commentary row 34: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 12,
+          "n": 13,
           "text": "Commentary row 35: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A38",
           "column": "Line item",
           "rowText": "PL!38: Line item: Commentary row 35: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 13,
+          "n": 14,
           "text": "Commentary row 36: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A39",
           "column": "Line item",
           "rowText": "PL!39: Line item: Commentary row 36: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 14,
+          "n": 15,
           "text": "Commentary row 37: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A40",
           "column": "Line item",
           "rowText": "PL!40: Line item: Commentary row 37: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 15,
+          "n": 16,
           "text": "Commentary row 38: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A41",
           "column": "Line item",
           "rowText": "PL!41: Line item: Commentary row 38: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 16,
+          "n": 17,
           "text": "Commentary row 39: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A42",
           "column": "Line item",
           "rowText": "PL!42: Line item: Commentary row 39: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 17,
+          "n": 18,
           "text": "Commentary row 40: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A43",
           "column": "Line item",
           "rowText": "PL!43: Line item: Commentary row 40: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 18,
+          "n": 19,
           "text": "Commentary row 41: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A44",
           "column": "Line item",
           "rowText": "PL!44: Line item: Commentary row 41: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 19,
+          "n": 20,
           "text": "Commentary row 42: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A45",
           "column": "Line item",
           "rowText": "PL!45: Line item: Commentary row 42: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 20,
+          "n": 21,
           "text": "Commentary row 43: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A46",
           "column": "Line item",
           "rowText": "PL!46: Line item: Commentary row 43: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 21,
+          "n": 22,
           "text": "Commentary row 44: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A47",
           "column": "Line item",
           "rowText": "PL!47: Line item: Commentary row 44: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 22,
+          "n": 23,
           "text": "Commentary row 45: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A48",
           "column": "Line item",
           "rowText": "PL!48: Line item: Commentary row 45: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 23,
+          "n": 24,
           "text": "Commentary row 46: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A49",
           "column": "Line item",
           "rowText": "PL!49: Line item: Commentary row 46: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 24,
-          "text": "Commentary row 47: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A50",
-          "column": "Line item",
-          "rowText": "PL!50: Line item: Commentary row 47: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 25,
-          "text": "Commentary row 48: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A51",
-          "column": "Line item",
-          "rowText": "PL!51: Line item: Commentary row 48: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#482ebc30233329ac (6797)"
+        "#2d37e4f2fa26549d (6690)"
       ],
-      "sheetsNext": 65,
-      "more": "113 of 138 sentences remain: report these with report_check, then call check_mind_yourself again."
+      "sheetsNext": 64,
+      "more": "115 of 139 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
   {
@@ -692,7 +678,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#edd4de72bf511d83 (10515)"
+        "#1524d4a6a2888a37 (10622)"
       ]
     }
   },
@@ -896,8 +882,7 @@
         "cell:<id27>:0:b0n696375a",
         "cell:<id28>:0:16kdhnychvb",
         "cell:<id29>:0:1xglab6ehw1",
-        "cell:<id30>:0:1h7v7lsghtj",
-        "cell:<id31>:0:8jwfgwv2yh"
+        "cell:<id30>:0:1h7v7lsghtj"
       ],
       "unexamined": []
     },
@@ -910,11 +895,12 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task3>",
-      "how": "#640733ed5f55b44b (17127)",
+      "how": "#904ec72d8c52c342 (17603)",
       "sentences": [
         {
           "n": 1,
           "text": "45000",
+          "grouped": "45,000",
           "cell": "PL!B2",
           "row": "Revenue",
           "column": "Amount",
@@ -931,6 +917,7 @@
         {
           "n": 3,
           "text": "12000",
+          "grouped": "12,000",
           "cell": "PL!B3",
           "row": "Costs",
           "column": "Amount",
@@ -1097,21 +1084,14 @@
           "cell": "PL!A25",
           "column": "Line item",
           "rowText": "PL!25: Line item: Commentary row 22: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 27,
-          "text": "Commentary row 23: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A26",
-          "column": "Line item",
-          "rowText": "PL!26: Line item: Commentary row 23: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#f9acd20bf2a9d6e5 (6903)"
+        "#338a45d42e919fad (6689)"
       ],
-      "sheetsNext": 66,
-      "more": "138 of 165 sentences remain: report these with report_check, then call check_mind_yourself again."
+      "sheetsNext": 64,
+      "more": "139 of 165 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
   {
@@ -1124,7 +1104,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#cd07e7e7a5f146b7 (10408)"
+        "#1524d4a6a2888a37 (10622)"
       ]
     }
   },
@@ -1164,7 +1144,7 @@
             },
             "check": "found",
             "checkReason": null,
-            "id": "<id32>",
+            "id": "<id31>",
             "passageId": "<passageId1>",
             "documentId": "<id5>",
             "documentName": "Rev",
@@ -1215,7 +1195,7 @@
                   "quote": "Revenue was £45,000,000 in FY24.",
                   "check": "found",
                   "checkReason": null,
-                  "id": "<id32>"
+                  "id": "<id31>"
                 }
               ],
               "decidingEvidence": 0,
@@ -1335,8 +1315,7 @@
         "cell:<id27>:0:26w2vay58ow",
         "cell:<id28>:0:2cve9vzay7s",
         "cell:<id29>:0:306wxpphz5",
-        "cell:<id30>:0:16vl3uauh5t",
-        "cell:<id31>:0:2fzpzs6qiak"
+        "cell:<id30>:0:16vl3uauh5t"
       ],
       "unexamined": []
     },
@@ -1349,190 +1328,183 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task4>",
-      "how": "#aa60e1193c9e2e00 (17127)",
+      "how": "#904ec72d8c52c342 (17603)",
       "sentences": [
         {
           "n": 1,
+          "text": "Commentary row 23: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A26",
+          "column": "Line item",
+          "rowText": "PL!26: Line item: Commentary row 23: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 2,
           "text": "Commentary row 24: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A27",
           "column": "Line item",
           "rowText": "PL!27: Line item: Commentary row 24: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 2,
+          "n": 3,
           "text": "Commentary row 25: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A28",
           "column": "Line item",
           "rowText": "PL!28: Line item: Commentary row 25: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 3,
+          "n": 4,
           "text": "Commentary row 26: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A29",
           "column": "Line item",
           "rowText": "PL!29: Line item: Commentary row 26: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 4,
+          "n": 5,
           "text": "Commentary row 27: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A30",
           "column": "Line item",
           "rowText": "PL!30: Line item: Commentary row 27: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 5,
+          "n": 6,
           "text": "Commentary row 28: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A31",
           "column": "Line item",
           "rowText": "PL!31: Line item: Commentary row 28: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 6,
+          "n": 7,
           "text": "Commentary row 29: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A32",
           "column": "Line item",
           "rowText": "PL!32: Line item: Commentary row 29: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 7,
+          "n": 8,
           "text": "Commentary row 30: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A33",
           "column": "Line item",
           "rowText": "PL!33: Line item: Commentary row 30: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 8,
+          "n": 9,
           "text": "Commentary row 31: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A34",
           "column": "Line item",
           "rowText": "PL!34: Line item: Commentary row 31: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 9,
+          "n": 10,
           "text": "Commentary row 32: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A35",
           "column": "Line item",
           "rowText": "PL!35: Line item: Commentary row 32: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 10,
+          "n": 11,
           "text": "Commentary row 33: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A36",
           "column": "Line item",
           "rowText": "PL!36: Line item: Commentary row 33: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 11,
+          "n": 12,
           "text": "Commentary row 34: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A37",
           "column": "Line item",
           "rowText": "PL!37: Line item: Commentary row 34: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 12,
+          "n": 13,
           "text": "Commentary row 35: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A38",
           "column": "Line item",
           "rowText": "PL!38: Line item: Commentary row 35: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 13,
+          "n": 14,
           "text": "Commentary row 36: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A39",
           "column": "Line item",
           "rowText": "PL!39: Line item: Commentary row 36: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 14,
+          "n": 15,
           "text": "Commentary row 37: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A40",
           "column": "Line item",
           "rowText": "PL!40: Line item: Commentary row 37: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 15,
+          "n": 16,
           "text": "Commentary row 38: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A41",
           "column": "Line item",
           "rowText": "PL!41: Line item: Commentary row 38: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 16,
+          "n": 17,
           "text": "Commentary row 39: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A42",
           "column": "Line item",
           "rowText": "PL!42: Line item: Commentary row 39: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 17,
+          "n": 18,
           "text": "Commentary row 40: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A43",
           "column": "Line item",
           "rowText": "PL!43: Line item: Commentary row 40: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 18,
+          "n": 19,
           "text": "Commentary row 41: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A44",
           "column": "Line item",
           "rowText": "PL!44: Line item: Commentary row 41: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 19,
+          "n": 20,
           "text": "Commentary row 42: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A45",
           "column": "Line item",
           "rowText": "PL!45: Line item: Commentary row 42: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 20,
+          "n": 21,
           "text": "Commentary row 43: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A46",
           "column": "Line item",
           "rowText": "PL!46: Line item: Commentary row 43: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 21,
+          "n": 22,
           "text": "Commentary row 44: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A47",
           "column": "Line item",
           "rowText": "PL!47: Line item: Commentary row 44: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 22,
+          "n": 23,
           "text": "Commentary row 45: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A48",
           "column": "Line item",
           "rowText": "PL!48: Line item: Commentary row 45: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 23,
+          "n": 24,
           "text": "Commentary row 46: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A49",
           "column": "Line item",
           "rowText": "PL!49: Line item: Commentary row 46: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 24,
-          "text": "Commentary row 47: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A50",
-          "column": "Line item",
-          "rowText": "PL!50: Line item: Commentary row 47: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 25,
-          "text": "Commentary row 48: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A51",
-          "column": "Line item",
-          "rowText": "PL!51: Line item: Commentary row 48: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#51804e0efac24321 (6796)"
+        "#338a45d42e919fad (6689)"
       ],
-      "sheetsNext": 65,
-      "more": "113 of 138 sentences remain: report these with report_check, then call check_mind_yourself again."
+      "sheetsNext": 64,
+      "more": "115 of 139 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
   {
@@ -1545,7 +1517,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#edd4de72bf511d83 (10515)"
+        "#1524d4a6a2888a37 (10622)"
       ]
     }
   },
@@ -1585,7 +1557,7 @@
             },
             "check": "found",
             "checkReason": null,
-            "id": "<id32>",
+            "id": "<id31>",
             "passageId": "<passageId1>",
             "documentId": "<id5>",
             "documentName": "Rev",
@@ -1636,7 +1608,7 @@
                   "quote": "Revenue was £45,000,000 in FY24.",
                   "check": "found",
                   "checkReason": null,
-                  "id": "<id32>"
+                  "id": "<id31>"
                 }
               ],
               "decidingEvidence": 0,
@@ -1757,7 +1729,7 @@
         "cell:<id28>:0:2cve9vzay7s",
         "cell:<id29>:0:306wxpphz5",
         "cell:<id30>:0:16vl3uauh5t",
-        "cell:<id31>:0:2fzpzs6qiak",
+        "cell:<id32>:0:2fzpzs6qiak",
         "cell:<id33>:0:1wawapdxgy0",
         "cell:<id34>:0:1q73k7itc72",
         "cell:<id35>:0:100wzyi881g",
@@ -1780,9 +1752,7 @@
         "cell:<id52>:0:b1k4vqcfdu",
         "cell:<id53>:0:qkdqfksznx",
         "cell:<id54>:0:1q91v50d7uk",
-        "cell:<id55>:0:1vcgayvg6fa",
-        "cell:<id56>:0:hjrdo92e2g",
-        "cell:<id57>:0:20squh97zqa"
+        "cell:<id55>:0:1vcgayvg6fa"
       ],
       "unexamined": []
     },
@@ -1795,190 +1765,183 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task5>",
-      "how": "#aa60e1193c9e2e00 (17127)",
+      "how": "#904ec72d8c52c342 (17603)",
       "sentences": [
         {
           "n": 1,
+          "text": "Commentary row 47: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A50",
+          "column": "Line item",
+          "rowText": "PL!50: Line item: Commentary row 47: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 2,
+          "text": "Commentary row 48: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A51",
+          "column": "Line item",
+          "rowText": "PL!51: Line item: Commentary row 48: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 3,
           "text": "Commentary row 49: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A52",
           "column": "Line item",
           "rowText": "PL!52: Line item: Commentary row 49: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 2,
+          "n": 4,
           "text": "Commentary row 50: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A53",
           "column": "Line item",
           "rowText": "PL!53: Line item: Commentary row 50: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 3,
+          "n": 5,
           "text": "Commentary row 51: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A54",
           "column": "Line item",
           "rowText": "PL!54: Line item: Commentary row 51: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 4,
+          "n": 6,
           "text": "Commentary row 52: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A55",
           "column": "Line item",
           "rowText": "PL!55: Line item: Commentary row 52: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 5,
+          "n": 7,
           "text": "Commentary row 53: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A56",
           "column": "Line item",
           "rowText": "PL!56: Line item: Commentary row 53: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 6,
+          "n": 8,
           "text": "Commentary row 54: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A57",
           "column": "Line item",
           "rowText": "PL!57: Line item: Commentary row 54: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 7,
+          "n": 9,
           "text": "Commentary row 55: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A58",
           "column": "Line item",
           "rowText": "PL!58: Line item: Commentary row 55: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 8,
+          "n": 10,
           "text": "Commentary row 56: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A59",
           "column": "Line item",
           "rowText": "PL!59: Line item: Commentary row 56: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 9,
+          "n": 11,
           "text": "Commentary row 57: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A60",
           "column": "Line item",
           "rowText": "PL!60: Line item: Commentary row 57: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 10,
+          "n": 12,
           "text": "Commentary row 58: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A61",
           "column": "Line item",
           "rowText": "PL!61: Line item: Commentary row 58: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 11,
+          "n": 13,
           "text": "Commentary row 59: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A62",
           "column": "Line item",
           "rowText": "PL!62: Line item: Commentary row 59: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 12,
+          "n": 14,
           "text": "Commentary row 60: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A63",
           "column": "Line item",
           "rowText": "PL!63: Line item: Commentary row 60: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 13,
+          "n": 15,
           "text": "Commentary row 61: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A64",
           "column": "Line item",
           "rowText": "PL!64: Line item: Commentary row 61: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 14,
+          "n": 16,
           "text": "Commentary row 62: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A65",
           "column": "Line item",
           "rowText": "PL!65: Line item: Commentary row 62: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 15,
+          "n": 17,
           "text": "Commentary row 63: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A66",
           "column": "Line item",
           "rowText": "PL!66: Line item: Commentary row 63: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 16,
+          "n": 18,
           "text": "Commentary row 64: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A67",
           "column": "Line item",
           "rowText": "PL!67: Line item: Commentary row 64: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 17,
+          "n": 19,
           "text": "Commentary row 65: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A68",
           "column": "Line item",
           "rowText": "PL!68: Line item: Commentary row 65: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 18,
+          "n": 20,
           "text": "Commentary row 66: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A69",
           "column": "Line item",
           "rowText": "PL!69: Line item: Commentary row 66: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 19,
+          "n": 21,
           "text": "Commentary row 67: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A70",
           "column": "Line item",
           "rowText": "PL!70: Line item: Commentary row 67: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 20,
+          "n": 22,
           "text": "Commentary row 68: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A71",
           "column": "Line item",
           "rowText": "PL!71: Line item: Commentary row 68: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 21,
+          "n": 23,
           "text": "Commentary row 69: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A72",
           "column": "Line item",
           "rowText": "PL!72: Line item: Commentary row 69: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 22,
+          "n": 24,
           "text": "Commentary row 70: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A73",
           "column": "Line item",
           "rowText": "PL!73: Line item: Commentary row 70: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 23,
-          "text": "Commentary row 71: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A74",
-          "column": "Line item",
-          "rowText": "PL!74: Line item: Commentary row 71: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 24,
-          "text": "Commentary row 72: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A75",
-          "column": "Line item",
-          "rowText": "PL!75: Line item: Commentary row 72: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 25,
-          "text": "Commentary row 73: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A76",
-          "column": "Line item",
-          "rowText": "PL!76: Line item: Commentary row 73: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#51804e0efac24321 (6796)"
+        "#338a45d42e919fad (6689)"
       ],
-      "sheetsNext": 65,
-      "more": "88 of 113 sentences remain: report these with report_check, then call check_mind_yourself again."
+      "sheetsNext": 64,
+      "more": "91 of 115 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
   {
@@ -1991,7 +1954,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#edd4de72bf511d83 (10515)"
+        "#1524d4a6a2888a37 (10622)"
       ]
     }
   },
@@ -2031,7 +1994,7 @@
             },
             "check": "found",
             "checkReason": null,
-            "id": "<id32>",
+            "id": "<id31>",
             "passageId": "<passageId1>",
             "documentId": "<id5>",
             "documentName": "Rev",
@@ -2082,7 +2045,7 @@
                   "quote": "Revenue was £45,000,000 in FY24.",
                   "check": "found",
                   "checkReason": null,
-                  "id": "<id32>"
+                  "id": "<id31>"
                 }
               ],
               "decidingEvidence": 0,
@@ -2203,7 +2166,7 @@
         "cell:<id28>:0:2cve9vzay7s",
         "cell:<id29>:0:306wxpphz5",
         "cell:<id30>:0:16vl3uauh5t",
-        "cell:<id31>:0:2fzpzs6qiak",
+        "cell:<id32>:0:2fzpzs6qiak",
         "cell:<id33>:0:1wawapdxgy0",
         "cell:<id34>:0:1q73k7itc72",
         "cell:<id35>:0:100wzyi881g",
@@ -2250,10 +2213,7 @@
         "cell:<id76>:0:qngfvlyys8",
         "cell:<id77>:0:6wgdej8fde",
         "cell:<id78>:0:yj9df1rrp7",
-        "cell:<id79>:0:1qub99x8noq",
-        "cell:<id80>:0:qyyplyu0ra",
-        "cell:<id81>:0:14dvvnm7l7l",
-        "cell:<id82>:0:1iqqhm3m8ty"
+        "cell:<id79>:0:1qub99x8noq"
       ],
       "unexamined": []
     },
@@ -2266,190 +2226,183 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task6>",
-      "how": "#aa60e1193c9e2e00 (17127)",
+      "how": "#904ec72d8c52c342 (17603)",
       "sentences": [
         {
           "n": 1,
+          "text": "Commentary row 71: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A74",
+          "column": "Line item",
+          "rowText": "PL!74: Line item: Commentary row 71: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 2,
+          "text": "Commentary row 72: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A75",
+          "column": "Line item",
+          "rowText": "PL!75: Line item: Commentary row 72: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 3,
+          "text": "Commentary row 73: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A76",
+          "column": "Line item",
+          "rowText": "PL!76: Line item: Commentary row 73: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 4,
           "text": "Commentary row 74: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A77",
           "column": "Line item",
           "rowText": "PL!77: Line item: Commentary row 74: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 2,
+          "n": 5,
           "text": "Commentary row 75: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A78",
           "column": "Line item",
           "rowText": "PL!78: Line item: Commentary row 75: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 3,
+          "n": 6,
           "text": "Commentary row 76: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A79",
           "column": "Line item",
           "rowText": "PL!79: Line item: Commentary row 76: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 4,
+          "n": 7,
           "text": "Commentary row 77: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A80",
           "column": "Line item",
           "rowText": "PL!80: Line item: Commentary row 77: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 5,
+          "n": 8,
           "text": "Commentary row 78: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A81",
           "column": "Line item",
           "rowText": "PL!81: Line item: Commentary row 78: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 6,
+          "n": 9,
           "text": "Commentary row 79: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A82",
           "column": "Line item",
           "rowText": "PL!82: Line item: Commentary row 79: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 7,
+          "n": 10,
           "text": "Commentary row 80: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A83",
           "column": "Line item",
           "rowText": "PL!83: Line item: Commentary row 80: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 8,
+          "n": 11,
           "text": "Commentary row 81: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A84",
           "column": "Line item",
           "rowText": "PL!84: Line item: Commentary row 81: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 9,
+          "n": 12,
           "text": "Commentary row 82: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A85",
           "column": "Line item",
           "rowText": "PL!85: Line item: Commentary row 82: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 10,
+          "n": 13,
           "text": "Commentary row 83: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A86",
           "column": "Line item",
           "rowText": "PL!86: Line item: Commentary row 83: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 11,
+          "n": 14,
           "text": "Commentary row 84: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A87",
           "column": "Line item",
           "rowText": "PL!87: Line item: Commentary row 84: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 12,
+          "n": 15,
           "text": "Commentary row 85: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A88",
           "column": "Line item",
           "rowText": "PL!88: Line item: Commentary row 85: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 13,
+          "n": 16,
           "text": "Commentary row 86: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A89",
           "column": "Line item",
           "rowText": "PL!89: Line item: Commentary row 86: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 14,
+          "n": 17,
           "text": "Commentary row 87: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A90",
           "column": "Line item",
           "rowText": "PL!90: Line item: Commentary row 87: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 15,
+          "n": 18,
           "text": "Commentary row 88: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A91",
           "column": "Line item",
           "rowText": "PL!91: Line item: Commentary row 88: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 16,
+          "n": 19,
           "text": "Commentary row 89: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A92",
           "column": "Line item",
           "rowText": "PL!92: Line item: Commentary row 89: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 17,
+          "n": 20,
           "text": "Commentary row 90: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A93",
           "column": "Line item",
           "rowText": "PL!93: Line item: Commentary row 90: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 18,
+          "n": 21,
           "text": "Commentary row 91: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A94",
           "column": "Line item",
           "rowText": "PL!94: Line item: Commentary row 91: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 19,
+          "n": 22,
           "text": "Commentary row 92: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A95",
           "column": "Line item",
           "rowText": "PL!95: Line item: Commentary row 92: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 20,
+          "n": 23,
           "text": "Commentary row 93: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A96",
           "column": "Line item",
           "rowText": "PL!96: Line item: Commentary row 93: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 21,
+          "n": 24,
           "text": "Commentary row 94: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A97",
           "column": "Line item",
           "rowText": "PL!97: Line item: Commentary row 94: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 22,
-          "text": "Commentary row 95: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A98",
-          "column": "Line item",
-          "rowText": "PL!98: Line item: Commentary row 95: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 23,
-          "text": "Commentary row 96: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A99",
-          "column": "Line item",
-          "rowText": "PL!99: Line item: Commentary row 96: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 24,
-          "text": "Commentary row 97: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A100",
-          "column": "Line item",
-          "rowText": "PL!100: Line item: Commentary row 97: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 25,
-          "text": "Commentary row 98: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A101",
-          "column": "Line item",
-          "rowText": "PL!101: Line item: Commentary row 98: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#51804e0efac24321 (6796)"
+        "#338a45d42e919fad (6689)"
       ],
-      "sheetsNext": 65,
-      "more": "63 of 88 sentences remain: report these with report_check, then call check_mind_yourself again."
+      "sheetsNext": 64,
+      "more": "67 of 91 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
   {
@@ -2462,7 +2415,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#edd4de72bf511d83 (10515)"
+        "#1524d4a6a2888a37 (10622)"
       ]
     }
   },
@@ -2502,7 +2455,7 @@
             },
             "check": "found",
             "checkReason": null,
-            "id": "<id32>",
+            "id": "<id31>",
             "passageId": "<passageId1>",
             "documentId": "<id5>",
             "documentName": "Rev",
@@ -2553,7 +2506,7 @@
                   "quote": "Revenue was £45,000,000 in FY24.",
                   "check": "found",
                   "checkReason": null,
-                  "id": "<id32>"
+                  "id": "<id31>"
                 }
               ],
               "decidingEvidence": 0,
@@ -2674,7 +2627,7 @@
         "cell:<id28>:0:2cve9vzay7s",
         "cell:<id29>:0:306wxpphz5",
         "cell:<id30>:0:16vl3uauh5t",
-        "cell:<id31>:0:2fzpzs6qiak",
+        "cell:<id32>:0:2fzpzs6qiak",
         "cell:<id33>:0:1wawapdxgy0",
         "cell:<id34>:0:1q73k7itc72",
         "cell:<id35>:0:100wzyi881g",
@@ -2745,11 +2698,7 @@
         "cell:<id100>:0:g06rr2f90a",
         "cell:<id101>:0:brnroy68dd",
         "cell:<id102>:0:147arzc6jnd",
-        "cell:<id103>:0:21cfau58zaf",
-        "cell:<id104>:0:qvpzlc64ka",
-        "cell:<id105>:0:17e70y4ea3g",
-        "cell:<id106>:0:afc2u4zvn1",
-        "cell:<id107>:0:20epzmf4q6w"
+        "cell:<id103>:0:21cfau58zaf"
       ],
       "unexamined": []
     },
@@ -2762,183 +2711,183 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task7>",
-      "how": "#a8203d177c1c07b4 (17127)",
+      "how": "#8d1358793da9d1ac (17603)",
       "sentences": [
         {
           "n": 1,
+          "text": "Commentary row 95: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A98",
+          "column": "Line item",
+          "rowText": "PL!98: Line item: Commentary row 95: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 2,
+          "text": "Commentary row 96: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A99",
+          "column": "Line item",
+          "rowText": "PL!99: Line item: Commentary row 96: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 3,
+          "text": "Commentary row 97: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A100",
+          "column": "Line item",
+          "rowText": "PL!100: Line item: Commentary row 97: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 4,
+          "text": "Commentary row 98: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A101",
+          "column": "Line item",
+          "rowText": "PL!101: Line item: Commentary row 98: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 5,
           "text": "Commentary row 99: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A102",
           "column": "Line item",
           "rowText": "PL!102: Line item: Commentary row 99: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 2,
+          "n": 6,
           "text": "Commentary row 100: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A103",
           "column": "Line item",
           "rowText": "PL!103: Line item: Commentary row 100: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 3,
+          "n": 7,
           "text": "Commentary row 101: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A104",
           "column": "Line item",
           "rowText": "PL!104: Line item: Commentary row 101: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 4,
+          "n": 8,
           "text": "Commentary row 102: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A105",
           "column": "Line item",
           "rowText": "PL!105: Line item: Commentary row 102: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 5,
+          "n": 9,
           "text": "Commentary row 103: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A106",
           "column": "Line item",
           "rowText": "PL!106: Line item: Commentary row 103: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 6,
+          "n": 10,
           "text": "Commentary row 104: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A107",
           "column": "Line item",
           "rowText": "PL!107: Line item: Commentary row 104: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 7,
+          "n": 11,
           "text": "Commentary row 105: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A108",
           "column": "Line item",
           "rowText": "PL!108: Line item: Commentary row 105: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 8,
+          "n": 12,
           "text": "Commentary row 106: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A109",
           "column": "Line item",
           "rowText": "PL!109: Line item: Commentary row 106: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 9,
+          "n": 13,
           "text": "Commentary row 107: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A110",
           "column": "Line item",
           "rowText": "PL!110: Line item: Commentary row 107: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 10,
+          "n": 14,
           "text": "Commentary row 108: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A111",
           "column": "Line item",
           "rowText": "PL!111: Line item: Commentary row 108: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 11,
+          "n": 15,
           "text": "Commentary row 109: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A112",
           "column": "Line item",
           "rowText": "PL!112: Line item: Commentary row 109: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 12,
+          "n": 16,
           "text": "Commentary row 110: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A113",
           "column": "Line item",
           "rowText": "PL!113: Line item: Commentary row 110: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 13,
+          "n": 17,
           "text": "Commentary row 111: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A114",
           "column": "Line item",
           "rowText": "PL!114: Line item: Commentary row 111: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 14,
+          "n": 18,
           "text": "Commentary row 112: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A115",
           "column": "Line item",
           "rowText": "PL!115: Line item: Commentary row 112: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 15,
+          "n": 19,
           "text": "Commentary row 113: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A116",
           "column": "Line item",
           "rowText": "PL!116: Line item: Commentary row 113: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 16,
+          "n": 20,
           "text": "Commentary row 114: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A117",
           "column": "Line item",
           "rowText": "PL!117: Line item: Commentary row 114: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 17,
+          "n": 21,
           "text": "Commentary row 115: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A118",
           "column": "Line item",
           "rowText": "PL!118: Line item: Commentary row 115: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 18,
+          "n": 22,
           "text": "Commentary row 116: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A119",
           "column": "Line item",
           "rowText": "PL!119: Line item: Commentary row 116: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 19,
+          "n": 23,
           "text": "Commentary row 117: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A120",
           "column": "Line item",
           "rowText": "PL!120: Line item: Commentary row 117: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 20,
+          "n": 24,
           "text": "Commentary row 118: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A121",
           "column": "Line item",
           "rowText": "PL!121: Line item: Commentary row 118: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 21,
-          "text": "Commentary row 119: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A122",
-          "column": "Line item",
-          "rowText": "PL!122: Line item: Commentary row 119: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 22,
-          "text": "Commentary row 120: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A123",
-          "column": "Line item",
-          "rowText": "PL!123: Line item: Commentary row 120: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 23,
-          "text": "Commentary row 121: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A124",
-          "column": "Line item",
-          "rowText": "PL!124: Line item: Commentary row 121: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 24,
-          "text": "Commentary row 122: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A125",
-          "column": "Line item",
-          "rowText": "PL!125: Line item: Commentary row 122: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#eb778a6928e87918 (7010)"
+        "#92a6aad4538f92fd (6582)"
       ],
-      "sheetsNext": 67,
-      "more": "39 of 63 sentences remain: report these with report_check, then call check_mind_yourself again."
+      "sheetsNext": 63,
+      "more": "43 of 67 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
   {
@@ -2951,7 +2900,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#df4ed9e69d4c12a8 (10301)"
+        "#bfd0e01bb9d1bc08 (10729)"
       ]
     }
   },
@@ -2991,7 +2940,7 @@
             },
             "check": "found",
             "checkReason": null,
-            "id": "<id32>",
+            "id": "<id31>",
             "passageId": "<passageId1>",
             "documentId": "<id5>",
             "documentName": "Rev",
@@ -3042,7 +2991,7 @@
                   "quote": "Revenue was £45,000,000 in FY24.",
                   "check": "found",
                   "checkReason": null,
-                  "id": "<id32>"
+                  "id": "<id31>"
                 }
               ],
               "decidingEvidence": 0,
@@ -3163,7 +3112,7 @@
         "cell:<id28>:0:2cve9vzay7s",
         "cell:<id29>:0:306wxpphz5",
         "cell:<id30>:0:16vl3uauh5t",
-        "cell:<id31>:0:2fzpzs6qiak",
+        "cell:<id32>:0:2fzpzs6qiak",
         "cell:<id33>:0:1wawapdxgy0",
         "cell:<id34>:0:1q73k7itc72",
         "cell:<id35>:0:100wzyi881g",
@@ -3258,11 +3207,7 @@
         "cell:<id124>:0:2227f13u4u3",
         "cell:<id125>:0:9gv3jsxxu4",
         "cell:<id126>:0:rqm68iw70d",
-        "cell:<id127>:0:qjdtndgv48",
-        "cell:<id128>:0:1u1exit2u2",
-        "cell:<id129>:0:1976vs442cv",
-        "cell:<id130>:0:1efcosr9uh0",
-        "cell:<id131>:0:1rnkb0jufpb"
+        "cell:<id127>:0:qjdtndgv48"
       ],
       "unexamined": []
     },
@@ -3275,183 +3220,183 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task8>",
-      "how": "#a8203d177c1c07b4 (17127)",
+      "how": "#8d1358793da9d1ac (17603)",
       "sentences": [
         {
           "n": 1,
+          "text": "Commentary row 119: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A122",
+          "column": "Line item",
+          "rowText": "PL!122: Line item: Commentary row 119: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 2,
+          "text": "Commentary row 120: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A123",
+          "column": "Line item",
+          "rowText": "PL!123: Line item: Commentary row 120: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 3,
+          "text": "Commentary row 121: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A124",
+          "column": "Line item",
+          "rowText": "PL!124: Line item: Commentary row 121: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 4,
+          "text": "Commentary row 122: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A125",
+          "column": "Line item",
+          "rowText": "PL!125: Line item: Commentary row 122: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 5,
           "text": "Commentary row 123: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A126",
           "column": "Line item",
           "rowText": "PL!126: Line item: Commentary row 123: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 2,
+          "n": 6,
           "text": "Commentary row 124: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A127",
           "column": "Line item",
           "rowText": "PL!127: Line item: Commentary row 124: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 3,
+          "n": 7,
           "text": "Commentary row 125: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A128",
           "column": "Line item",
           "rowText": "PL!128: Line item: Commentary row 125: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 4,
+          "n": 8,
           "text": "Commentary row 126: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A129",
           "column": "Line item",
           "rowText": "PL!129: Line item: Commentary row 126: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 5,
+          "n": 9,
           "text": "Commentary row 127: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A130",
           "column": "Line item",
           "rowText": "PL!130: Line item: Commentary row 127: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 6,
+          "n": 10,
           "text": "Commentary row 128: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A131",
           "column": "Line item",
           "rowText": "PL!131: Line item: Commentary row 128: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 7,
+          "n": 11,
           "text": "Commentary row 129: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A132",
           "column": "Line item",
           "rowText": "PL!132: Line item: Commentary row 129: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 8,
+          "n": 12,
           "text": "Commentary row 130: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A133",
           "column": "Line item",
           "rowText": "PL!133: Line item: Commentary row 130: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 9,
+          "n": 13,
           "text": "Commentary row 131: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A134",
           "column": "Line item",
           "rowText": "PL!134: Line item: Commentary row 131: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 10,
+          "n": 14,
           "text": "Commentary row 132: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A135",
           "column": "Line item",
           "rowText": "PL!135: Line item: Commentary row 132: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 11,
+          "n": 15,
           "text": "Commentary row 133: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A136",
           "column": "Line item",
           "rowText": "PL!136: Line item: Commentary row 133: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 12,
+          "n": 16,
           "text": "Commentary row 134: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A137",
           "column": "Line item",
           "rowText": "PL!137: Line item: Commentary row 134: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 13,
+          "n": 17,
           "text": "Commentary row 135: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A138",
           "column": "Line item",
           "rowText": "PL!138: Line item: Commentary row 135: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 14,
+          "n": 18,
           "text": "Commentary row 136: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A139",
           "column": "Line item",
           "rowText": "PL!139: Line item: Commentary row 136: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 15,
+          "n": 19,
           "text": "Commentary row 137: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A140",
           "column": "Line item",
           "rowText": "PL!140: Line item: Commentary row 137: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 16,
+          "n": 20,
           "text": "Commentary row 138: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A141",
           "column": "Line item",
           "rowText": "PL!141: Line item: Commentary row 138: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 17,
+          "n": 21,
           "text": "Commentary row 139: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A142",
           "column": "Line item",
           "rowText": "PL!142: Line item: Commentary row 139: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 18,
+          "n": 22,
           "text": "Commentary row 140: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A143",
           "column": "Line item",
           "rowText": "PL!143: Line item: Commentary row 140: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 19,
+          "n": 23,
           "text": "Commentary row 141: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A144",
           "column": "Line item",
           "rowText": "PL!144: Line item: Commentary row 141: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 20,
+          "n": 24,
           "text": "Commentary row 142: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A145",
           "column": "Line item",
           "rowText": "PL!145: Line item: Commentary row 142: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 21,
-          "text": "Commentary row 143: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A146",
-          "column": "Line item",
-          "rowText": "PL!146: Line item: Commentary row 143: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 22,
-          "text": "Commentary row 144: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A147",
-          "column": "Line item",
-          "rowText": "PL!147: Line item: Commentary row 144: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 23,
-          "text": "Commentary row 145: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A148",
-          "column": "Line item",
-          "rowText": "PL!148: Line item: Commentary row 145: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 24,
-          "text": "Commentary row 146: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A149",
-          "column": "Line item",
-          "rowText": "PL!149: Line item: Commentary row 146: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#eb778a6928e87918 (7010)"
+        "#92a6aad4538f92fd (6582)"
       ],
-      "sheetsNext": 67,
-      "more": "15 of 39 sentences remain: report these with report_check, then call check_mind_yourself again."
+      "sheetsNext": 63,
+      "more": "19 of 43 sentences remain: report these with report_check, then call check_mind_yourself again."
     }
   },
   {
@@ -3464,7 +3409,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#df4ed9e69d4c12a8 (10301)"
+        "#bfd0e01bb9d1bc08 (10729)"
       ]
     }
   },
@@ -3504,7 +3449,7 @@
             },
             "check": "found",
             "checkReason": null,
-            "id": "<id32>",
+            "id": "<id31>",
             "passageId": "<passageId1>",
             "documentId": "<id5>",
             "documentName": "Rev",
@@ -3555,7 +3500,7 @@
                   "quote": "Revenue was £45,000,000 in FY24.",
                   "check": "found",
                   "checkReason": null,
-                  "id": "<id32>"
+                  "id": "<id31>"
                 }
               ],
               "decidingEvidence": 0,
@@ -3676,7 +3621,7 @@
         "cell:<id28>:0:2cve9vzay7s",
         "cell:<id29>:0:306wxpphz5",
         "cell:<id30>:0:16vl3uauh5t",
-        "cell:<id31>:0:2fzpzs6qiak",
+        "cell:<id32>:0:2fzpzs6qiak",
         "cell:<id33>:0:1wawapdxgy0",
         "cell:<id34>:0:1q73k7itc72",
         "cell:<id35>:0:100wzyi881g",
@@ -3795,11 +3740,7 @@
         "cell:<id148>:0:j9jbzry6l3",
         "cell:<id149>:0:qajwrtnyus",
         "cell:<id150>:0:cvfwkgwpl0",
-        "cell:<id151>:0:20ntc3gvp5x",
-        "cell:<id152>:0:1cerh7ftndx",
-        "cell:<id153>:0:1mgy70aoz88",
-        "cell:<id154>:0:ubyu4rgw4e",
-        "cell:<id155>:0:285xfv7zvlf"
+        "cell:<id151>:0:20ntc3gvp5x"
       ],
       "unexamined": []
     },
@@ -3812,108 +3753,136 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task9>",
-      "how": "#0f5a087beed9d249 (17127)",
+      "how": "#9692570d6bc88d72 (17603)",
       "sentences": [
         {
           "n": 1,
+          "text": "Commentary row 143: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A146",
+          "column": "Line item",
+          "rowText": "PL!146: Line item: Commentary row 143: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 2,
+          "text": "Commentary row 144: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A147",
+          "column": "Line item",
+          "rowText": "PL!147: Line item: Commentary row 144: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 3,
+          "text": "Commentary row 145: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A148",
+          "column": "Line item",
+          "rowText": "PL!148: Line item: Commentary row 145: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 4,
+          "text": "Commentary row 146: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "cell": "PL!A149",
+          "column": "Line item",
+          "rowText": "PL!149: Line item: Commentary row 146: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "n": 5,
           "text": "Commentary row 147: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A150",
           "column": "Line item",
           "rowText": "PL!150: Line item: Commentary row 147: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 2,
+          "n": 6,
           "text": "Commentary row 148: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A151",
           "column": "Line item",
           "rowText": "PL!151: Line item: Commentary row 148: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 3,
+          "n": 7,
           "text": "Commentary row 149: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A152",
           "column": "Line item",
           "rowText": "PL!152: Line item: Commentary row 149: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 4,
+          "n": 8,
           "text": "Commentary row 150: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A153",
           "column": "Line item",
           "rowText": "PL!153: Line item: Commentary row 150: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 5,
+          "n": 9,
           "text": "Commentary row 151: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A154",
           "column": "Line item",
           "rowText": "PL!154: Line item: Commentary row 151: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 6,
+          "n": 10,
           "text": "Commentary row 152: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A155",
           "column": "Line item",
           "rowText": "PL!155: Line item: Commentary row 152: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 7,
+          "n": 11,
           "text": "Commentary row 153: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A156",
           "column": "Line item",
           "rowText": "PL!156: Line item: Commentary row 153: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 8,
+          "n": 12,
           "text": "Commentary row 154: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A157",
           "column": "Line item",
           "rowText": "PL!157: Line item: Commentary row 154: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 9,
+          "n": 13,
           "text": "Commentary row 155: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A158",
           "column": "Line item",
           "rowText": "PL!158: Line item: Commentary row 155: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 10,
+          "n": 14,
           "text": "Commentary row 156: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A159",
           "column": "Line item",
           "rowText": "PL!159: Line item: Commentary row 156: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 11,
+          "n": 15,
           "text": "Commentary row 157: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A160",
           "column": "Line item",
           "rowText": "PL!160: Line item: Commentary row 157: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 12,
+          "n": 16,
           "text": "Commentary row 158: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A161",
           "column": "Line item",
           "rowText": "PL!161: Line item: Commentary row 158: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 13,
+          "n": 17,
           "text": "Commentary row 159: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A162",
           "column": "Line item",
           "rowText": "PL!162: Line item: Commentary row 159: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 14,
+          "n": 18,
           "text": "Commentary row 160: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "cell": "PL!A163",
           "column": "Line item",
           "rowText": "PL!163: Line item: Commentary row 160: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         },
         {
-          "n": 15,
+          "n": 19,
           "text": "£ millions",
           "cell": "PL!B164",
           "row": "Units",
@@ -3923,9 +3892,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#2384ae89a07a9cd0 (9899)"
+        "#651417870a1b9ce0 (8187)"
       ],
-      "sheetsNext": 94
+      "sheetsNext": 78
     }
   },
   {
@@ -3938,7 +3907,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#89c655ef76c2f322 (7412)"
+        "#bc0048137d8d90a3 (9124)"
       ]
     }
   },
@@ -3978,7 +3947,7 @@
             },
             "check": "found",
             "checkReason": null,
-            "id": "<id32>",
+            "id": "<id31>",
             "passageId": "<passageId1>",
             "documentId": "<id5>",
             "documentName": "Rev",
@@ -4029,7 +3998,7 @@
                   "quote": "Revenue was £45,000,000 in FY24.",
                   "check": "found",
                   "checkReason": null,
-                  "id": "<id32>"
+                  "id": "<id31>"
                 }
               ],
               "decidingEvidence": 0,
@@ -4150,7 +4119,7 @@
         "cell:<id28>:0:2cve9vzay7s",
         "cell:<id29>:0:306wxpphz5",
         "cell:<id30>:0:16vl3uauh5t",
-        "cell:<id31>:0:2fzpzs6qiak",
+        "cell:<id32>:0:2fzpzs6qiak",
         "cell:<id33>:0:1wawapdxgy0",
         "cell:<id34>:0:1q73k7itc72",
         "cell:<id35>:0:100wzyi881g",

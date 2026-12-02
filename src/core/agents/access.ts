@@ -102,6 +102,7 @@ import { repeatedLength, withoutOverlap } from "../answers/documentText";
 import {
   type AgentActivity,
   type AgentCitationShown,
+  type AgentHandedFileInfo,
   type AgentNoteChange,
   type AgentOpened,
   type AgentSavedFile,
@@ -841,6 +842,7 @@ export interface AgentCheckFrame {
 export interface AgentCheckSentence {
   n: number;
   text: string;
+  grouped?: string;
   frame?: number;
   cell?: string;
   row?: string;
@@ -2394,6 +2396,8 @@ interface Done<T> {
   summary?: string;
   /** The file it saved in the Output location, for the step a Note's conversation shows (#3751). */
   saved?: AgentSavedFile;
+  /** The file it handed over to the Library, for the step a Note's conversation shows (#3653). */
+  handed?: AgentHandedFileInfo;
   /** Bounded Document names and total count for a multi-Document read step (#3977). */
   readBatch?: NoteReadBatch;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
@@ -3050,6 +3054,7 @@ export function createAgentAccess(
       rest: Partial<AgentActivity>,
       requestId?: string,
       saved?: AgentSavedFile,
+      handed?: AgentHandedFileInfo,
       readBatch?: NoteReadBatch,
     ) => {
       const activity = {
@@ -3072,6 +3077,7 @@ export function createAgentAccess(
       const heard = {
         ...activity,
         ...(saved && { saved }),
+        ...(handed && { handed }),
         ...(readBatch && { readBatch }),
       };
       if (hears) hears.called(heard);
@@ -3124,6 +3130,7 @@ export function createAgentAccess(
         },
         done.requestId,
         done.saved,
+        done.handed,
         done.readBatch,
       );
       return bounded;
@@ -4454,16 +4461,34 @@ export function createAgentAccess(
     return { result: build(count, false), passages: count, folder, disclosedDocumentIds };
   };
 
-  /** The phrases a search takes (#3970): each taken apart at its sentence ends, none twice. */
-  const phrasesOf = (given: unknown): Phrase[] => {
-    const refused = new AgentRefusedError(
-      "invalid",
-      `phrases must list 1 to ${MAX_PHRASES} phrases, each the words a sentence uses, in all at most ${MAX_PHRASE_PARTS} sentences.`,
+  /**
+   * The phrases a search takes (#3970): each taken apart at its sentence ends, none twice. Given
+   * more than one call takes, the first ones, and a line naming the rest by place (#4033).
+   */
+  const phrasesOf = (given: unknown): { phrases: Phrase[]; unsearched: string | undefined } => {
+    if (!Array.isArray(given) || given.length === 0) {
+      throw new AgentRefusedError("invalid", "phrases must list the words a sentence uses.");
+    }
+    const taken = phrasesFrom(given, (each) => text(each, "Each phrase", MAX_PHRASE_CHARS));
+    if (taken.phrases.length === 0) {
+      throw new AgentRefusedError("invalid", "phrases must list the words a sentence uses.");
+    }
+    const first = taken.whole + (taken.inPart ? 2 : 1);
+    const limits = { phrases: MAX_PHRASES, sentences: MAX_PHRASE_PARTS };
+    const unsearched = joinLeft(
+      taken.inPart
+        ? t("agents.search.phraseInPart", { phrase: taken.whole + 1, ...limits })
+        : undefined,
+      first > given.length
+        ? undefined
+        : t(
+            first === given.length
+              ? "agents.search.phrasesUnsearched.one"
+              : "agents.search.phrasesUnsearched.other",
+            { first, last: given.length, given: given.length, ...limits },
+          ),
     );
-    if (!Array.isArray(given) || given.length === 0 || given.length > MAX_PHRASES) throw refused;
-    const phrases = phrasesFrom(given.map((each) => text(each, "Each phrase", MAX_PHRASE_CHARS)));
-    if (phrases.length === 0 || phrases.length > MAX_PHRASE_PARTS) throw refused;
-    return phrases;
+    return { phrases: taken.phrases, unsearched };
   };
 
   /**
@@ -4476,7 +4501,7 @@ export function createAgentAccess(
     input: AgentSearchInput,
     signal?: AbortSignal,
   ): Promise<Done<AgentPhraseResult>> => {
-    const phrases = phrasesOf(input.phrases);
+    const { phrases, unsearched } = phrasesOf(input.phrases);
     const from = whole(input.from, "from", 0, Number.MAX_SAFE_INTEGER, 0);
     let documentIds = scopeOf(pairing, input.folderIds);
     const refresh = deps.refreshLiveTranscripts(documentIds);
@@ -4679,6 +4704,23 @@ export function createAgentAccess(
         );
       const nextFrom = documents.length < untold.length ? from + documents.length : undefined;
       const clipped = shownFirst !== undefined ? rest[0]?.document.name : undefined;
+      const left = joinLeft(
+        unsearched,
+        none.length > 0
+          ? t("agents.search.phrasesNone", {
+              phrases: none.map((each) => `“${each}”`).join(", "),
+            })
+          : undefined,
+        clipped !== undefined
+          ? t("agents.search.phrasesClipped", { document: clipped })
+          : undefined,
+        nextFrom !== undefined
+          ? t("agents.search.phrasesLeft", {
+              count: untold.length - documents.length,
+              from: nextFrom,
+            })
+          : undefined,
+      );
       return {
         phrases: phrases.map((phrase, index) => {
           const holding = found.filter((each) => !each.hits.missing.includes(index)).length;
@@ -4691,24 +4733,7 @@ export function createAgentAccess(
         ...(examplesLine !== null && { examplesNote: examplesLine }),
         ...(partial !== null && { notRead: partial }),
         ...(notReadLine !== null && { unread: notReadLine }),
-        ...((nextFrom !== undefined || clipped !== undefined || none.length > 0) && {
-          left: joinLeft(
-            none.length > 0
-              ? t("agents.search.phrasesNone", {
-                  phrases: none.map((each) => `“${each}”`).join(", "),
-                })
-              : undefined,
-            clipped !== undefined
-              ? t("agents.search.phrasesClipped", { document: clipped })
-              : undefined,
-            nextFrom !== undefined
-              ? t("agents.search.phrasesLeft", {
-                  count: untold.length - documents.length,
-                  from: nextFrom,
-                })
-              : undefined,
-          ),
-        }),
+        ...(left !== undefined && { left }),
       };
     };
     let fitted = fitWhile(rest.length, (count) => build(count, standIn));
@@ -5178,7 +5203,7 @@ export function createAgentAccess(
     build: (part: DrawnPart) => object,
     allowEmpty = false,
     includeUnchangedSheets = false,
-    howOf?: (framed: boolean, rows: boolean) => string,
+    howOf?: (framed: boolean, rows: boolean, sheets: boolean) => string,
   ): Promise<Judged<DrawnTask>> => {
     const take = (most: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
@@ -5236,7 +5261,11 @@ export function createAgentAccess(
           : undefined;
       const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
       const sentSheetFraming = sentSheets ? sheetFraming : undefined;
-      const how = howOf?.(drawn.value.framed === true, rowsAsked(sentSheets, sentSheetFraming));
+      const how = howOf?.(
+        drawn.value.framed === true,
+        rowsAsked(sentSheets, sentSheetFraming),
+        (sentSheets?.length ?? 0) > 0,
+      );
       heldTask = task;
       tasksGiven.push(task);
       let read: Awaited<ReturnType<typeof withPassages>>;
@@ -6762,6 +6791,7 @@ export function createAgentAccess(
     deps,
     t,
     call,
+    notStopped,
     reached: (pairing) => reachedFolders(deps, pairing),
     again: () => deps.admit(pairingId),
     documentsIn: (pairing) => new Set(scopeOf(pairing, undefined)),
@@ -7984,20 +8014,42 @@ export function createAgentAccess(
             : null;
           const targetDocumentId = replacement?.id ?? citation.documentId;
           if (usable(inScope, targetDocumentId)) {
+            const documentName =
+              replacement?.name ??
+              liveById.get(targetDocumentId)?.name ??
+              citation.documentName ??
+              saved.documentName;
+            const quote = citation.quote || saved.quote;
+            if (quote.trim() === "") {
+              const check = citation.check === "cant-check" ? "cant-check" : "not-found";
+              const liveHash = liveById.get(targetDocumentId)?.contentHash ?? null;
+              return {
+                report: {
+                  cite: citeTag(token),
+                  check,
+                  document: documentName,
+                  location: null,
+                  quote: null,
+                  changed: liveHash !== null && liveHash !== citation.contentHash,
+                },
+                citation: {
+                  ...citation,
+                  documentId: targetDocumentId,
+                  documentName,
+                  check,
+                  checkReason: citation.checkReason ?? null,
+                },
+              };
+            }
             const now = deps.recheck({
               documentId: targetDocumentId,
-              quote: citation.quote ?? saved.quote,
+              quote,
               pageFrom: citation.pageFrom,
               pageTo: citation.pageTo,
               location: citation.location,
             });
             const check =
               now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
-            const documentName =
-              replacement?.name ??
-              liveById.get(targetDocumentId)?.name ??
-              citation.documentName ??
-              saved.documentName;
             const liveCitation: Citation =
               check === "found" && now.contentHash !== null
                 ? {
@@ -8140,7 +8192,7 @@ export function createAgentAccess(
           return keepUnconfirmed(
             {
               passageId: "",
-              documentId: "",
+              documentId: resolved.documentId ?? "",
               documentName: docName,
               contentHash: "",
               pageFrom: null,
@@ -10715,7 +10767,8 @@ export function createAgentAccess(
               passages: part.passages,
               left: part.left,
               how: withSheetNotes(
-                part.how ?? howToJudge(mind.folderId, true),
+                part.how ??
+                  howToJudge(mind.folderId, true, false, false, (part.sheets?.length ?? 0) > 0),
                 part.sheetsNext,
                 part.sheetNotes,
               ),
@@ -10731,7 +10784,7 @@ export function createAgentAccess(
               buildDrawn,
               false,
               true,
-              (framed, rows) => howToJudge(mind.folderId, true, framed, rows),
+              (framed, rows, sheets) => howToJudge(mind.folderId, true, framed, rows, sheets),
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
@@ -10839,6 +10892,7 @@ export function createAgentAccess(
               false,
               framed === true,
               rowsAsked(sheets, sheetFraming),
+              (sheets?.length ?? 0) > 0,
             );
             const tooLongText = (count: number) =>
               count > 0

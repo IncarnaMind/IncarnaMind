@@ -134,6 +134,10 @@ const checkFrame = z.object({
 const checkSentence = z.object({
   n: z.number(),
   text: z.string(),
+  grouped: z
+    .string()
+    .optional()
+    .describe("Same number as text, with thousands commas; copy change.replace from text."),
   frame: z.number().optional().describe("Id of this sentence's entry in `frames`."),
   cell: z.string().optional().describe("A workbook table cell's address, e.g. Actual!B2."),
   row: z.string().optional().describe("A table cell's row label."),
