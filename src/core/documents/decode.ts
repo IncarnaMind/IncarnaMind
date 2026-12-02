@@ -5,6 +5,7 @@
  */
 import {
   chooseEncoding,
+  chooseGb18030Override,
   chooseUtf16WithoutMark,
   isDamagedGb18030,
   isStrictOnFullBytes,
@@ -51,8 +52,10 @@ export function strictTextEncoding(
 /**
  * Decodes a TXT, Markdown or CSV file (#4032):
  *
- * First tries BOM UTF-16, strict UTF-8 and strict GB18030 whenever the decoded text holds no zero
- * byte, returning that text directly and sure with no sampling or scoring.
+ * First tries BOM UTF-16 and strict UTF-8 whenever the decoded text holds no zero byte. Next tries
+ * strict GB18030 without zero bytes, keeping its text sure unless the sample matches Western
+ * single-byte Latin word shape and strong single-language word evidence (e.g. German/Hungarian
+ * Windows-1252/1250 whose accented-letter + ASCII-letter pairs happen to be valid GB18030).
  *
  * Otherwise handles bytes with zero bytes (unmarked UTF-16, stray-zero strict UTF-8, or binary
  * refusal) and non-zero bytes (damaged UTF-8, damaged GBK, rival multibyte/single-byte encodings,
@@ -67,13 +70,23 @@ export function readText(bytes: Uint8Array): ReadText | null {
     }
     return null;
   }
-  for (const candidate of ["utf-8", "gb18030"] as const) {
-    const text = strictly(candidate, bytes);
-    if (text !== null) {
-      if (!text.includes("\u0000")) {
-        return { text: normalizeLineEndings(text), unsure: false, encoding: candidate };
+  const utf8Strict = strictly("utf-8", bytes);
+  if (utf8Strict !== null) {
+    if (!utf8Strict.includes("\u0000")) {
+      return { text: normalizeLineEndings(utf8Strict), unsure: false, encoding: "utf-8" };
+    }
+  } else {
+    const gbStrict = strictly("gb18030", bytes);
+    if (gbStrict !== null && !gbStrict.includes("\u0000")) {
+      const override = chooseGb18030Override(bytes);
+      if (override !== null) {
+        const single =
+          override.text !== null
+            ? readDecoded(override.text, true, override.encoding)
+            : tryDecodeStrict(bytes, override.encoding, true);
+        if (single !== null) return single;
       }
-      break;
+      return { text: normalizeLineEndings(gbStrict), unsure: false, encoding: "gb18030" };
     }
   }
 

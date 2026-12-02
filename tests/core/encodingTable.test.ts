@@ -21,12 +21,12 @@ import {
   utf8WithOneBadByte,
 } from "../helpers/encodingCorpora";
 import {
-  everydayEdgeB1Corpora,
-  gbkB1Corpora,
+  everydayEdgeCorpora,
+  everydayGbkCorpora,
+  everydayUtf8Corpora,
+  everydayWin1252Corpora,
   HELDOUT_SEED,
   probeEncodingsCorpora,
-  utf8B1Corpora,
-  win1252B1Corpora,
 } from "../helpers/encodingGateCorpora";
 import { encodable, encode, utf16 } from "../helpers/encodings";
 
@@ -554,7 +554,7 @@ describe("Text files in each encoding, by shape (#4032)", () => {
     expect(bad).toEqual([]);
   });
 
-  test("held-out corpora satisfy B1 (0 main-right text/sureness diffs) and B2 (0 DiffFromMain_WS, 0 refused)", () => {
+  test("held-out corpora preserve previous-default text and sureness, with zero wrong-and-sure or refused files", () => {
     const before = readRightBefore(2000);
     const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
     const strictGb = new TextDecoder("gb18030", { fatal: true });
@@ -593,40 +593,58 @@ describe("Text files in each encoding, by shape (#4032)", () => {
     const corpora: {
       name: string;
       files: CorpusFile[];
-      checkB1?: boolean;
-      checkB1Sureness?: boolean;
+      checkMainRight?: boolean;
+      checkMainSureness?: boolean;
     }[] = [
-      ...utf8B1Corpora(HELDOUT_SEED).map((c) => ({ ...c, checkB1: true, checkB1Sureness: true })),
-      ...gbkB1Corpora(HELDOUT_SEED).map((c) => ({ ...c, checkB1: true, checkB1Sureness: true })),
-      ...win1252B1Corpora(HELDOUT_SEED).map((c) => ({
+      ...everydayUtf8Corpora(HELDOUT_SEED).map((c) => ({
         ...c,
-        checkB1: true,
-        checkB1Sureness: true,
+        checkMainRight: true,
+        checkMainSureness: true,
       })),
-      ...everydayEdgeB1Corpora(HELDOUT_SEED).map((c) => ({
+      ...everydayGbkCorpora(HELDOUT_SEED).map((c) => ({
         ...c,
-        checkB1: true,
-        checkB1Sureness: true,
+        checkMainRight: true,
+        checkMainSureness: true,
       })),
-      { name: "readRightBefore (GBK)", files: before.gbk, checkB1: true, checkB1Sureness: true },
-      { name: "readRightBefore (UTF-8)", files: before.utf8, checkB1: true, checkB1Sureness: true },
+      ...everydayWin1252Corpora(HELDOUT_SEED).map((c) => ({
+        ...c,
+        checkMainRight: true,
+        checkMainSureness: true,
+      })),
+      ...everydayEdgeCorpora(HELDOUT_SEED).map((c) => ({
+        ...c,
+        checkMainRight: true,
+        checkMainSureness: true,
+      })),
+      {
+        name: "readRightBefore (GBK)",
+        files: before.gbk,
+        checkMainRight: true,
+        checkMainSureness: true,
+      },
+      {
+        name: "readRightBefore (UTF-8)",
+        files: before.utf8,
+        checkMainRight: true,
+        checkMainSureness: true,
+      },
       {
         name: "Han between Latin (GBK)",
         files: hanBetweenLatin(1000),
-        checkB1: true,
-        checkB1Sureness: true,
+        checkMainRight: true,
+        checkMainSureness: true,
       },
       {
         name: "GBK with kana",
         files: gbkWithKana(1000),
-        checkB1: true,
-        checkB1Sureness: true,
+        checkMainRight: true,
+        checkMainSureness: true,
       },
       {
         name: "UTF-8 with one bad byte",
         files: utf8WithOneBadByte(400),
-        checkB1: true,
-        checkB1Sureness: true,
+        checkMainRight: true,
+        checkMainSureness: true,
       },
       ...probeEncodingsCorpora(HELDOUT_SEED),
       ...Object.keys(SINGLE_BYTE_WORDS).map((language) => ({
@@ -643,30 +661,30 @@ describe("Text files in each encoding, by shape (#4032)", () => {
     ];
 
     const lines = [
-      "| Corpus | Files | Sure | Flagged | Wrong, flagged | As main (B3) | DiffFromMain WS (B2) | Refused | B1 text diffs | B1 sure diffs |",
+      "| Corpus | Files | Sure | Flagged | Wrong, flagged | As main | Wrong, sure | Refused | Main text diffs | Main sure diffs |",
       "|---|---|---|---|---|---|---|---|---|---|",
     ];
     const failures: string[] = [];
 
-    for (const { name, files, checkB1, checkB1Sureness } of corpora) {
+    for (const { name, files, checkMainRight, checkMainSureness } of corpora) {
       let sure = 0;
       let flagged = 0;
       let wrongFlagged = 0;
       let asMain = 0;
-      let diffFromMainWS = 0;
+      let wrongSure = 0;
       let refused = 0;
-      let b1TextDiffs = 0;
-      let b1SureDiffs = 0;
+      let mainTextDiffs = 0;
+      let mainSureDiffs = 0;
       for (const file of files) {
         const expected = file.text.replace(/\r\n?/g, "\n");
         const mainText = decodeDefaultOrder(file.bytes);
         const mainRight = mainText === expected;
         const read = readText(file.bytes);
-        if (checkB1 && mainRight) {
+        if (checkMainRight && mainRight) {
           if (read === null || read.text !== mainText) {
-            b1TextDiffs++;
-          } else if (checkB1Sureness && read.unsure !== mainUnsure(file.bytes)) {
-            b1SureDiffs++;
+            mainTextDiffs++;
+          } else if (checkMainSureness && read.unsure !== mainUnsure(file.bytes)) {
+            mainSureDiffs++;
           }
         }
         if (read === null) {
@@ -682,16 +700,16 @@ describe("Text files in each encoding, by shape (#4032)", () => {
         } else if (read.text === mainText) {
           asMain++;
         } else {
-          diffFromMainWS++;
+          wrongSure++;
         }
       }
       lines.push(
-        `| ${name} | ${files.length} | ${sure} | ${flagged} | ${wrongFlagged} | ${asMain} | ${diffFromMainWS} | ${refused} | ${checkB1 ? b1TextDiffs : "–"} | ${checkB1 ? b1SureDiffs : "–"} |`,
+        `| ${name} | ${files.length} | ${sure} | ${flagged} | ${wrongFlagged} | ${asMain} | ${wrongSure} | ${refused} | ${checkMainRight ? mainTextDiffs : "–"} | ${checkMainRight ? mainSureDiffs : "–"} |`,
       );
-      if (diffFromMainWS > 0) failures.push(`${name}: ${diffFromMainWS} DiffFromMain_WS`);
+      if (wrongSure > 0) failures.push(`${name}: ${wrongSure} wrong and sure`);
       if (refused > 0) failures.push(`${name}: ${refused} refused`);
-      if (b1TextDiffs > 0) failures.push(`${name}: ${b1TextDiffs} B1 text diffs`);
-      if (b1SureDiffs > 0) failures.push(`${name}: ${b1SureDiffs} B1 sure diffs`);
+      if (mainTextDiffs > 0) failures.push(`${name}: ${mainTextDiffs} main-right text diffs`);
+      if (mainSureDiffs > 0) failures.push(`${name}: ${mainSureDiffs} main-right sureness diffs`);
     }
     console.log(lines.join("\n"));
     expect(failures).toEqual([]);

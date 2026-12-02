@@ -4,10 +4,14 @@
  * The previous default decoder is copied here verbatim (not imported from `src`) so no edit inside
  * `src/core/documents/decode.ts` can hide a divergence. Whenever that oracle takes a strict branch
  * (BOM UTF-16, strict UTF-8, or strict GB18030 with no zero byte), `readText` must match its text
- * to the bit with `unsure: false`.
+ * to the bit with `unsure: false`, with one named exception: strict GB18030 inputs whose bytes
+ * meet both the Latin-word shape rule and the single-language word-evidence rule
+ * (`chooseGb18030Override`), each of which is counted and asserted to equal the single-byte
+ * reading.
  */
 import { describe, expect, test } from "vitest";
 import { decodeDocumentText, readText } from "../../src/core/documents/decode";
+import { chooseGb18030Override } from "../../src/core/documents/encodingChoice";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
 import {
   controlDelimited,
@@ -22,17 +26,17 @@ import {
   utf8WithOneBadByte,
 } from "../helpers/encodingCorpora";
 import {
-  everydayEdgeB1Corpora,
-  gbkB1Corpora,
+  everydayEdgeCorpora,
+  everydayGbkCorpora,
+  everydayUtf8Corpora,
+  everydayWin1252Corpora,
   HELDOUT_SEED,
   probeEncodingsCorpora,
-  utf8B1Corpora,
-  win1252B1Corpora,
 } from "../helpers/encodingGateCorpora";
 import { encodable, encode, utf16 } from "../helpers/encodings";
 
-const T1_RANDOM_COUNT = 200_000;
-const T1_SEED = 40322026;
+const RANDOM_COUNT = 200_000;
+const RANDOM_SEED = 40322026;
 
 /** Verbatim copy of the pre-#4032 decoder, plus whether it took a strict branch. */
 function previousDefaultOracle(bytes: Uint8Array): {
@@ -164,18 +168,148 @@ function randomAndMixedInputs(count: number, seed: number): Uint8Array[] {
   return inputs;
 }
 
+function westernProseInputs(): { bytes: Uint8Array; expected: string }[] {
+  const bank: [encoding: string, sentences: readonly string[]][] = [
+    [
+      "windows-1252",
+      [
+        "Die Prüfung der Bücher für März ist abgeschlossen.",
+        "Übermorgen früh beginnt die jährliche Prüfung im Werk.",
+        "Bitte bringen Sie Ihren Ausweis und die Unterlagen für Köln mit.",
+        "Die Rechnung wurde gestern für Herrn Müller verschickt.",
+        "Wir erwarten Ihre Rückmeldung bis nächsten Freitag, danke für die Mühe.",
+        "Die Buchhaltung hat sämtliche Belege vollständig geprüft.",
+        "Der neue Zeitplan gilt bereits ab nächstem Montag, für alle Büros.",
+        "Die Ergebnisse zeigen eine deutliche Steigerung beim Umsatz im März.",
+        "Wir müssen den vollständigen Bericht für die Geschäftsführung erstellen.",
+        "Alle Änderungen sind in der aktuellen Fassung übersichtlich enthalten.",
+      ],
+    ],
+    [
+      "windows-1252",
+      [
+        "Le café de la gare ouvre à sept heures du matin.",
+        "La réunion est prévue à l’hôtel de ville, côté rue.",
+        "Les élèves présenteront leurs travaux de l’année.",
+        "Le rapport trimestriel a été envoyé hier soir.",
+        "Merci de prévenir l’équipe avant jeudi après-midi.",
+        "Le service financier a vérifié toutes les pièces.",
+        "Le nouvel horaire s’applique dès la semaine prochaine.",
+        "Les résultats montrent une hausse régulière des ventes.",
+        "Nous devons préparer le résumé pour la direction.",
+        "Toutes les révisions figurent dans la dernière version.",
+      ],
+    ],
+    [
+      "windows-1252",
+      [
+        "A reunião de amanhã começa às três horas da tarde.",
+        "Vamos discutir a situação das vendas e as informações.",
+        "Não se esqueça de trazer a descrição dos produtos.",
+        "A fatura foi enviada ao cliente ontem à tarde.",
+        "Aguardamos a confirmação até o final desta semana.",
+        "O departamento financeiro verificou todos os documentos.",
+        "O novo cronograma entra em vigor na próxima segunda.",
+        "Os resultados mostram um crescimento constante na região.",
+        "Precisamos preparar o relatório completo para a direção.",
+        "Todas as alterações constam na versão mais recente.",
+      ],
+    ],
+    [
+      "windows-1252",
+      [
+        "Mötet i morgon börjar klockan tre på eftermiddagen.",
+        "Vi går igenom försäljningen och årsrapporten i år.",
+        "Ta gärna med beskrivningen och de nya priserna.",
+        "Fakturan skickades till kunden redan i går kväll.",
+        "Vi väntar på bekräftelse före slutet av veckan.",
+        "Ekonomiavdelningen har granskat samtliga underlag noggrant.",
+        "Det nya schemat gäller från och med nästa måndag.",
+        "Resultaten visar en stadig ökning under hela kvartalet.",
+        "Vi behöver förbereda sammanfattningen för ledningen.",
+        "Alla ändringar finns med i den senaste versionen.",
+      ],
+    ],
+    [
+      "windows-1252",
+      [
+        "La reunión de mañana empezará a las tres en punto.",
+        "Hablaremos de la situación de ventas y del plan anual.",
+        "Por favor, traed la descripción y los precios nuevos.",
+        "La factura se envió ayer por la tarde al cliente.",
+        "Esperamos vuestra confirmación antes del próximo viernes.",
+        "El departamento revisó toda la documentación técnica.",
+        "El nuevo horario entrará en vigor el próximo lunes.",
+        "Los resultados muestran una evolución muy favorable.",
+        "Debemos preparar el informe final para la dirección.",
+        "Todas las modificaciones aparecen en la última versión.",
+      ],
+    ],
+    [
+      "windows-1250",
+      [
+        "A holnapi értekezlet három órakor kezdődik a teremben.",
+        "Megbeszéljük az őszi értékesítést és az új terveket.",
+        "Kérjük hozzák el a termékek leírását és az árakat.",
+        "A számlát tegnap délután elküldtük az ügyfélnek.",
+        "Várjuk a visszaigazolást még a hét vége előtt.",
+        "A pénzügyi osztály ellenőrizte az összes dokumentumot.",
+        "Az új ütemterv jövő hétfőtől lép hatályba.",
+        "Az eredmények folyamatos növekedést mutatnak idén.",
+        "El kell készíteni a részletes összefoglalót a vezetésnek.",
+        "Minden módosítás szerepel a legfrissebb változatban.",
+      ],
+    ],
+    [
+      "windows-1250",
+      [
+        "Jutrzejsze spotkanie zaczyna się o trzeciej po południu.",
+        "Omówimy sprzedaż w tym kwartale oraz plan roczny.",
+        "Proszę przynieść opis produktów i aktualne ceny.",
+        "Faktura została wysłana do klienta wczoraj wieczorem.",
+        "Czekamy na potwierdzenie przed końcem tego tygodnia.",
+        "Dział finansowy sprawdził wszystkie niezbędne dokumenty.",
+        "Nowy harmonogram obowiązuje od przyszłego poniedziałku.",
+        "Wyniki pokazują stały wzrost sprzedaży w całym kraju.",
+        "Musimy przygotować szczegółowy raport dla zarządu.",
+        "Wszystkie zmiany uwzględniono w najnowszej wersji.",
+      ],
+    ],
+  ];
+  const out: { bytes: Uint8Array; expected: string }[] = [];
+  for (const [encoding, sentences] of bank) {
+    for (const target of [40, 200]) {
+      for (let offset = 0; offset < sentences.length; offset++) {
+        let text = "";
+        let i = offset;
+        while (text.replace(/[^\p{L}]/gu, "").length < target) {
+          text += `${text ? " " : ""}${sentences[i % sentences.length]}`;
+          i++;
+        }
+        text += "\n";
+        out.push({ bytes: encode(encoding, text), expected: text });
+      }
+    }
+  }
+  return out;
+}
+
 describe("Strict default oracle invariant and rival sure inventory (#4032)", () => {
-  test("every strict oracle input matches to the bit with unsure: false, and viewer matches Passages everywhere", () => {
+  test("every strict oracle input matches to the bit except named GB18030 Latin-word overrides, and viewer matches Passages everywhere", () => {
     const before = readRightBefore(2000);
-    const corpusInputs: Uint8Array[] = [
-      ...utf8B1Corpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
-      ...gbkB1Corpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
-      ...win1252B1Corpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
-      ...everydayEdgeB1Corpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
+    const western = westernProseInputs();
+    const chineseInputs: Uint8Array[] = [
+      ...everydayGbkCorpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
       ...before.gbk.map((f) => f.bytes),
-      ...before.utf8.map((f) => f.bytes),
       ...hanBetweenLatin(1000).map((f) => f.bytes),
       ...gbkWithKana(1000).map((f) => f.bytes),
+      ...namedReviewBytes(),
+    ];
+    const otherCorpora: Uint8Array[] = [
+      ...everydayUtf8Corpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
+      ...everydayWin1252Corpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
+      ...everydayEdgeCorpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
+      ...before.utf8.map((f) => f.bytes),
       ...utf8WithOneBadByte(400).map((f) => f.bytes),
       ...probeEncodingsCorpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
       ...Object.keys(SINGLE_BYTE_WORDS).flatMap((lang) =>
@@ -188,16 +322,27 @@ describe("Strict default oracle invariant and rival sure inventory (#4032)", () 
       ...twoCharacterGbkValidUtf8().map((f) => f.bytes),
       ...controlDelimited().map((f) => f.bytes),
       ...oneByteFiles().map((f) => f.bytes),
-      ...namedReviewBytes(),
-      ...randomAndMixedInputs(T1_RANDOM_COUNT, T1_SEED),
+    ];
+    const randomInputs = randomAndMixedInputs(RANDOM_COUNT, RANDOM_SEED);
+    const corpusInputs: Uint8Array[] = [
+      ...chineseInputs,
+      ...otherCorpora,
+      ...western.map((w) => w.bytes),
+      ...randomInputs,
     ];
 
-    const corpusCount = corpusInputs.length - T1_RANDOM_COUNT;
+    const chineseEnd = chineseInputs.length;
+    const westernStart = chineseEnd + otherCorpora.length;
+    const corpusCount = corpusInputs.length - RANDOM_COUNT;
     let strictChecked = 0;
-    let tierADiffs = 0;
-    const t2Total = new Map<string, number>();
-    const t2Corpora = new Map<string, number>();
-    const t2Random = new Map<string, number>();
+    let strictDiffs = 0;
+    let gbOverrideExceptions = 0;
+    let gbOverrideMismatches = 0;
+    let chineseOverrides = 0;
+    let randomOverrides = 0;
+    const nonStrictSureTotal = new Map<string, number>();
+    const nonStrictSureCorpora = new Map<string, number>();
+    const nonStrictSureRandom = new Map<string, number>();
     const unexpectedSure: string[] = [];
     let viewerMismatches = 0;
 
@@ -213,17 +358,36 @@ describe("Strict default oracle invariant and rival sure inventory (#4032)", () 
       }
       if (oracle.strict) {
         strictChecked++;
-        if (
+        const override = oracle.encoding === "gb18030" ? chooseGb18030Override(bytes) : null;
+        if (override !== null) {
+          gbOverrideExceptions++;
+          if (idx < chineseEnd) chineseOverrides++;
+          if (idx >= corpusCount) randomOverrides++;
+          const singleText = decodeDocumentText(bytes, override.encoding);
+          const expectedText =
+            idx >= westernStart && idx < corpusCount
+              ? western[idx - westernStart]?.expected
+              : undefined;
+          if (
+            read === null ||
+            read.unsure !== false ||
+            read.encoding !== override.encoding ||
+            read.text !== singleText ||
+            (expectedText !== undefined && read.text !== expectedText)
+          ) {
+            gbOverrideMismatches++;
+          }
+        } else if (
           read === null ||
           read.text !== oracle.text ||
           read.unsure !== false ||
           read.encoding !== oracle.encoding
         ) {
-          tierADiffs++;
+          strictDiffs++;
         }
       } else if (read !== null && !read.unsure) {
-        t2Total.set(read.encoding, (t2Total.get(read.encoding) ?? 0) + 1);
-        const bucket = idx < corpusCount ? t2Corpora : t2Random;
+        nonStrictSureTotal.set(read.encoding, (nonStrictSureTotal.get(read.encoding) ?? 0) + 1);
+        const bucket = idx < corpusCount ? nonStrictSureCorpora : nonStrictSureRandom;
         bucket.set(read.encoding, (bucket.get(read.encoding) ?? 0) + 1);
         // Zero-byte inputs may only be sure as unmarked UTF-16 or stray-zero strict UTF-8.
         if (bytes.includes(0) && read.encoding !== "utf-8" && !read.encoding.startsWith("utf-16")) {
@@ -242,12 +406,18 @@ describe("Strict default oracle invariant and rival sure inventory (#4032)", () 
 
     const fmt = (m: Map<string, number>) => JSON.stringify(Object.fromEntries([...m].sort()));
     console.log(
-      `T1 total=${corpusInputs.length} (corpora=${corpusCount}, random=${T1_RANDOM_COUNT}, seed=${T1_SEED}), strictChecked=${strictChecked}, tierADiffs=${tierADiffs}, viewerMismatches=${viewerMismatches}`,
+      `Oracle total=${corpusInputs.length} (corpora=${corpusCount}, random=${RANDOM_COUNT}, seed=${RANDOM_SEED}), strictChecked=${strictChecked}, gbOverrideExceptions=${gbOverrideExceptions}, gbOverrideMismatches=${gbOverrideMismatches}, chineseOverrides=${chineseOverrides}, randomOverrides=${randomOverrides}, strictDiffs=${strictDiffs}, viewerMismatches=${viewerMismatches}`,
     );
-    console.log(`T2 total=${fmt(t2Total)}`);
-    console.log(`T2 corpora=${fmt(t2Corpora)} random=${fmt(t2Random)}`);
+    console.log(`Non-strict sure total=${fmt(nonStrictSureTotal)}`);
+    console.log(
+      `Non-strict sure corpora=${fmt(nonStrictSureCorpora)} random=${fmt(nonStrictSureRandom)}`,
+    );
     expect(strictChecked).toBeGreaterThan(100_000);
-    expect(tierADiffs).toBe(0);
+    expect(gbOverrideExceptions).toBeGreaterThan(0);
+    expect(gbOverrideMismatches).toBe(0);
+    expect(chineseOverrides).toBe(0);
+    expect(randomOverrides).toBe(0);
+    expect(strictDiffs).toBe(0);
     expect(viewerMismatches).toBe(0);
     expect(unexpectedSure).toEqual([]);
   });

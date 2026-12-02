@@ -14,8 +14,14 @@ export interface SingleByteReading {
   beyond: number;
   /** Non-ASCII letters alone. */
   beyondLetters: number;
-  /** Words of at least 3 letters in the encoding's script (used for non-Latin sureness). */
+  /** Words of at least 3 letters in the encoding's script. */
   longWords: number;
+  /** Words of at least 3 base letters lying wholly beyond ASCII. */
+  beyondOnlyLongWords: number;
+  /** Whether a Thai reading holds at least one Thai vowel sign (used for Thai sureness). */
+  hasThaiVowel: boolean;
+  /** Whether every non-ASCII symbol and punctuation character stands in its ordinary position. */
+  symbolsInPlace: boolean;
   /** Language-coupled trigram score across only the languages whose alphabet fit this reading. */
   score: number;
   /** Same as `score`, including English for Windows-1252/ISO-8859-15 when all fitting pages agree. */
@@ -56,11 +62,24 @@ const LATIN_LANGUAGES: Readonly<Record<string, string>> = {
   sl: "čšž",
   hr: "čćđšž",
   ro: "ăâîşţșț",
-  tr: "çğıöşüâîû",
+  tr: "çğıöşüâîûİ",
   lt: "ąčęėįšųūž",
   lv: "āčēģīķļņšūž",
   et: "äöõüšž",
   vi: "ăâđêôơư",
+};
+
+/** Standalone one-letter words beyond ASCII for each Latin language, lower case. */
+const ONE_LETTER_NON_ASCII: Readonly<Record<string, string>> = {
+  fr: "àù",
+  es: "áóú",
+  pt: "éà",
+  it: "è",
+  ca: "à",
+  sv: "öå",
+  da: "øå",
+  hu: "ő",
+  lt: "į",
 };
 
 const WRITES: Readonly<Record<string, readonly string[]>> = {
@@ -145,6 +164,7 @@ const EVERYDAY_PUNCT_SYMBOL = new Set([
 
 const OPEN_PUNCT = new Set(["“", "‘", "„", "«", "¿", "¡"]);
 const CLOSE_PUNCT = new Set(["”", "»"]);
+const CURRENCY_SYMBOLS = new Set(["€", "£", "¥", "¢", "฿", "₪"]);
 const STANDALONE_SYMBOLS = new Set([
   "•",
   "€",
@@ -154,8 +174,6 @@ const STANDALONE_SYMBOLS = new Set([
   "฿",
   "₪",
   "©",
-  "®",
-  "™",
   "§",
   "±",
   "×",
@@ -166,6 +184,8 @@ const STANDALONE_SYMBOLS = new Set([
   "¾",
   "№",
 ]);
+const MICRO_UNITS = new Set(["m", "g", "s", "l", "L", "A", "V", "W", "F", "H", "Ω"]);
+const POWER_UNITS = new Set(["m", "cm", "mm", "km", "dm", "ft", "in", "м", "см", "мм", "км"]);
 const IN_WORD = new Set(["'", "’", "·", "‐", "-"]);
 const isAsciiDigitCode = (code: number) => code >= 0x30 && code <= 0x39;
 const isWordChar = (char: string | undefined) => {
@@ -669,6 +689,576 @@ function compileThaiBigrams(): ReadonlySet<number> {
 
 const THAI_BIGRAMS = compileThaiBigrams();
 
+/** Supplemental high-frequency Italian trigrams including standalone one-letter words (`è`, `e`, `a`, `o`, `i`). */
+const IT_1252_TRIGRAMS = [
+  " è ",
+  " e ",
+  " a ",
+  " o ",
+  " i ",
+  " il",
+  " la",
+  " le",
+  " di",
+  " de",
+  " in",
+  " un",
+  " ch",
+  " pe",
+  " co",
+  " no",
+  " so",
+  " si",
+  " al",
+  " da",
+  " pr",
+  " po",
+  " pa",
+  " re",
+  " se",
+  " st",
+  " tu",
+  " ve",
+  " pi",
+  " gi",
+  " già",
+  " più",
+  "fè ",
+  "cè ",
+  "tà ",
+  "iù ",
+  "dì ",
+  "già",
+  "che",
+  "per",
+  "del",
+  "con",
+  "non",
+  "una",
+  "ell",
+  "all",
+  "ion",
+  "zio",
+  "nte",
+  "ato",
+  "ata",
+  "ati",
+  "ate",
+  "ito",
+  "ita",
+  "ent",
+  "ere",
+  "are",
+  "ire",
+  "ono",
+  "lla",
+  "lle",
+  "gli",
+  "sta",
+  "pro",
+  "pre",
+  "tra",
+  "men",
+  "com",
+  "tto",
+  "tti",
+  "tte",
+] as const;
+
+/** High-frequency Slovenian trigrams for Windows-1250. */
+const SL_1250_TRIGRAMS = [
+  " je",
+  " in",
+  " na",
+  " za",
+  " se",
+  " po",
+  " so",
+  " ki",
+  " do",
+  " pr",
+  " ko",
+  " ka",
+  " bi",
+  " bo",
+  " ne",
+  " od",
+  " iz",
+  " ob",
+  " pa",
+  " da",
+  " te",
+  " ta",
+  " to",
+  " vs",
+  " v ",
+  " s ",
+  " z ",
+  " o ",
+  "je ",
+  "ja ",
+  "jo ",
+  "ih ",
+  "im ",
+  "em ",
+  "om ",
+  "am ",
+  "no ",
+  "ni ",
+  "na ",
+  "ne ",
+  "ti ",
+  "te ",
+  "ta ",
+  "to ",
+  "st ",
+  "li ",
+  "la ",
+  "lo ",
+  "le ",
+  "ov ",
+  "ev ",
+  "ski",
+  "ska",
+  "sko",
+  "nje",
+  "ost",
+  "pri",
+  "pro",
+  "pre",
+  "raz",
+  "pod",
+  "pos",
+  "pot",
+  "ter",
+  "ker",
+  "kot",
+  "vse",
+  "bil",
+  "ali",
+  "rač",
+  "čak",
+  "nač",
+  "let",
+  "del",
+] as const;
+
+/** High-frequency Croatian trigrams for Windows-1250. */
+const HR_1250_TRIGRAMS = [
+  " je",
+  " na",
+  " za",
+  " se",
+  " po",
+  " su",
+  " da",
+  " pr",
+  " ko",
+  " ka",
+  " od",
+  " iz",
+  " do",
+  " ne",
+  " bi",
+  " ov",
+  " sv",
+  " tr",
+  " go",
+  " u ",
+  " i ",
+  " s ",
+  " o ",
+  "je ",
+  "ja ",
+  "ju ",
+  "ih ",
+  "im ",
+  "em ",
+  "om ",
+  "am ",
+  "no ",
+  "ni ",
+  "na ",
+  "ne ",
+  "ti ",
+  "te ",
+  "ta ",
+  "to ",
+  "li ",
+  "la ",
+  "lo ",
+  "le ",
+  "ov ",
+  "ev ",
+  "ski",
+  "ska",
+  "sko",
+  "nje",
+  "ost",
+  "pri",
+  "pro",
+  "pre",
+  "raz",
+  "pod",
+  "pos",
+  "pot",
+  "kao",
+  "ili",
+  "ako",
+  "sve",
+  "bio",
+  "što",
+  "ćem",
+  "rač",
+  "ček",
+  "tje",
+  "dan",
+  "god",
+] as const;
+
+/** General-prose Lithuanian trigrams for Windows-1257. */
+const LT_1257_TRIGRAMS = [
+  " ir",
+  " pa",
+  " pr",
+  " su",
+  " ne",
+  " ka",
+  " ta",
+  " ko",
+  " vi",
+  " nu",
+  " už",
+  " ap",
+  " at",
+  " iš",
+  " bu",
+  " ik",
+  " ši",
+  " jū",
+  " į ",
+  "as ",
+  "is ",
+  "us ",
+  "os ",
+  "es ",
+  "ės ",
+  "ai ",
+  "ių ",
+  "ų ",
+  "ti ",
+  "te ",
+  "to ",
+  "ta ",
+  "tu ",
+  "io ",
+  "ie ",
+  "iu ",
+  "ia ",
+  "ja ",
+  "je ",
+  "mo ",
+  "me ",
+  "ma ",
+  "no ",
+  "ni ",
+  "na ",
+  "ra ",
+  "ri ",
+  "ro ",
+  "si ",
+  "sa ",
+  "so ",
+  "va ",
+  "vi ",
+  "vo ",
+  "pri",
+  "pro",
+  "par",
+  "pas",
+  "pat",
+  "sus",
+  "kur",
+  "kad",
+  "tai",
+  "bet",
+  "dar",
+  "nuo",
+  "per",
+  "kas",
+  "vis",
+  "kai",
+  "šio",
+  "ing",
+  "ima",
+  "imo",
+  "ini",
+  "yti",
+  "oti",
+  "ati",
+  "čių",
+  "žių",
+  "šių",
+] as const;
+
+/** General-prose Latvian trigrams for Windows-1257. */
+const LV_1257_TRIGRAMS = [
+  " un",
+  " ar",
+  " pa",
+  " pr",
+  " sa",
+  " iz",
+  " no",
+  " uz",
+  " ir",
+  " ka",
+  " ko",
+  " vi",
+  " ne",
+  " ap",
+  " at",
+  " ti",
+  " ja",
+  " šī",
+  " va",
+  " ga",
+  " lī",
+  " nā",
+  " mū",
+  " jū",
+  "as ",
+  "is ",
+  "us ",
+  "es ",
+  "os ",
+  "ai ",
+  "am ",
+  "em ",
+  "im ",
+  "um ",
+  "ās ",
+  "īs ",
+  "ūs ",
+  "ti ",
+  "te ",
+  "ta ",
+  "to ",
+  "tu ",
+  "na ",
+  "ni ",
+  "no ",
+  "nu ",
+  "ra ",
+  "ri ",
+  "ro ",
+  "ru ",
+  "sa ",
+  "si ",
+  "so ",
+  "su ",
+  "va ",
+  "vi ",
+  "ja ",
+  "je ",
+  "ju ",
+  "la ",
+  "li ",
+  "lu ",
+  "da ",
+  "di ",
+  "du ",
+  "ka ",
+  "ki ",
+  "ku ",
+  "ma ",
+  "mi ",
+  "mu ",
+  "ba ",
+  "bi ",
+  "ga ",
+  "gi ",
+  "pri",
+  "pro",
+  "par",
+  "pas",
+  "pat",
+  "ap ",
+  "tik",
+  "vis",
+  "kad",
+  "kas",
+  "bet",
+  "pie",
+  "pār",
+  "šan",
+  "ana",
+  "ien",
+  "iem",
+  "ing",
+  "isk",
+  "āja",
+  "ēja",
+  "īja",
+  "oja",
+  "īšu",
+  "oša",
+  "uma",
+  "umu",
+  "ībā",
+  "ību",
+  "nie",
+  "sta",
+  "ste",
+  "sti",
+  "sto",
+  "stu",
+  "dz ",
+  "līd",
+  "īdz",
+  "nāk",
+  "jau",
+  "sav",
+  "var",
+  "dar",
+  "val",
+  "gal",
+  "maz",
+  "lai",
+  "kur",
+  "tur",
+  "mēs",
+  "tas",
+  "tās",
+  "tie",
+  "tām",
+  "šīs",
+  "šis",
+] as const;
+
+/** General-prose Estonian trigrams for Windows-1257. */
+const ET_1257_TRIGRAMS = [
+  " ja",
+  " on",
+  " se",
+  " ka",
+  " ko",
+  " ku",
+  " ke",
+  " ki",
+  " te",
+  " ta",
+  " to",
+  " tu",
+  " va",
+  " vi",
+  " pa",
+  " pe",
+  " pr",
+  " ar",
+  " aa",
+  " ju",
+  " ei",
+  " et",
+  " om",
+  " ol",
+  " uu",
+  " ül",
+  " kä",
+  " nä",
+  " pä",
+  " tõ",
+  "as ",
+  "is ",
+  "us ",
+  "es ",
+  "os ",
+  "ad ",
+  "ed ",
+  "id ",
+  "ud ",
+  "da ",
+  "de ",
+  "te ",
+  "ta ",
+  "ti ",
+  "to ",
+  "se ",
+  "sa ",
+  "si ",
+  "le ",
+  "la ",
+  "li ",
+  "ne ",
+  "na ",
+  "ni ",
+  "me ",
+  "ma ",
+  "ga ",
+  "ks ",
+  "lt ",
+  "st ",
+  "nd ",
+  "el ",
+  "al ",
+  "ol ",
+  "ul ",
+  "il ",
+  "en ",
+  "an ",
+  "in ",
+  "on ",
+  "un ",
+  "ja ",
+  "et ",
+  "ei ",
+  "ka ",
+  "mis",
+  "kas",
+  "kui",
+  "see",
+  "sel",
+  "est",
+  "ste",
+  "sti",
+  "use",
+  "dus",
+  "lik",
+  "ata",
+  "ava",
+  "aks",
+  "ele",
+  "elt",
+  "ine",
+  "ise",
+  "ist",
+  "ast",
+  "ust",
+  "ost",
+  "ell",
+  "all",
+  "oll",
+  "pär",
+  "jär",
+  "oma",
+  "oli",
+  "ole",
+  "uus",
+  "uue",
+  "näd",
+  "saa",
+  "tee",
+  "val",
+  "üle",
+  "ühe",
+  "kog",
+  "kõi",
+  "lõp",
+  "töö",
+  "päe",
+  "aeg",
+] as const;
+
 function buildModels(): ReadonlyMap<string, LanguageModel> {
   const addTable = (
     map: Map<string, ReadonlySet<number>[]>,
@@ -731,17 +1321,22 @@ function buildModels(): ReadonlyMap<string, LanguageModel> {
 
   const latin1 = fromMulti(
     new sbcs.ISO_8859_1(),
-    [["fi", compileTrigrams("windows-1252", FI_1252_TRIGRAMS)]],
+    [
+      ["fi", compileTrigrams("windows-1252", FI_1252_TRIGRAMS)],
+      ["it", compileTrigrams("windows-1252", IT_1252_TRIGRAMS)],
+    ],
     [["ca", ["es", "fr"]]],
   );
-  const latin2 = fromMulti(
-    new sbcs.ISO_8859_2(),
-    [["sk", compileTrigrams("windows-1250", SK_1250_TRIGRAMS)]],
-    [
-      ["hr", ["cs", "sk"]],
-      ["sl", ["cs", "sk"]],
-    ],
-  );
+  const latin2 = fromMulti(new sbcs.ISO_8859_2(), [
+    ["sk", compileTrigrams("windows-1250", SK_1250_TRIGRAMS)],
+    ["sl", compileTrigrams("windows-1250", SL_1250_TRIGRAMS)],
+    ["hr", compileTrigrams("windows-1250", HR_1250_TRIGRAMS)],
+  ]);
+  const baltic1257 = fromMulti(new sbcs.windows_1257(), [
+    ["lt", compileTrigrams("windows-1257", LT_1257_TRIGRAMS)],
+    ["lv", compileTrigrams("windows-1257", LV_1257_TRIGRAMS)],
+    ["et", compileTrigrams("windows-1257", ET_1257_TRIGRAMS)],
+  ]);
   const cyrillic1251 = fromSingle(
     new sbcs.windows_1251(),
     "ru",
@@ -767,7 +1362,7 @@ function buildModels(): ReadonlyMap<string, LanguageModel> {
     ["windows-1255", fromMulti(new sbcs.ISO_8859_8())],
     ["windows-874", fromSingle(new sbcs.windows_874(), "th")],
     ["windows-1256", fromSingle(new sbcs.windows_1256(), "ar")],
-    ["windows-1257", fromMulti(new sbcs.windows_1257())],
+    ["windows-1257", baltic1257],
     ["windows-1258", fromSingle(new sbcs.windows_1258(), "vi")],
   ]);
 }
@@ -845,6 +1440,18 @@ function scoreForLanguages(
   return best;
 }
 
+/** English trigram score on `sample`, used to reject English text with stray high bytes on GB18030 override. */
+export function scoreEnglishTrigrams(sample: Uint8Array): number {
+  const model = MODELS.get("windows-1252");
+  if (!model) return 0;
+  let best = 0;
+  for (const table of model.byLang.get("en") ?? []) {
+    const s = scoreTrigramTable(sample, model.byteMap, table);
+    if (s > best) best = s;
+  }
+  return best;
+}
+
 /** Evaluates all single-byte candidate encodings on `sample`, deduplicating identical decoded text. */
 export function scoreSingleByte(sample: Uint8Array, whole: boolean): SingleByteReading[] {
   // ISO-8859-15 is identical to ISO-8859-1 except for 8 positions (€, Š, š, Ž, ž, Œ, œ, Ÿ);
@@ -891,6 +1498,9 @@ export function scoreSingleByte(sample: Uint8Array, whole: boolean): SingleByteR
           known.beyond = check.beyond;
           known.beyondLetters = check.beyondLetters;
           known.longWords = check.longWords;
+          known.beyondOnlyLongWords = check.beyondOnlyLongWords;
+          known.hasThaiVowel = check.hasThaiVowel;
+          known.symbolsInPlace = check.symbolsInPlace;
           known.score = score;
           known.loneScore = loneScore;
         } else {
@@ -899,6 +1509,7 @@ export function scoreSingleByte(sample: Uint8Array, whole: boolean): SingleByteR
             if (known.encoding !== "windows-1252") known.encoding = encoding;
           }
           if (loneScore > known.loneScore) known.loneScore = loneScore;
+          known.symbolsInPlace = known.symbolsInPlace && check.symbolsInPlace;
         }
       }
       continue;
@@ -911,11 +1522,189 @@ export function scoreSingleByte(sample: Uint8Array, whole: boolean): SingleByteR
       beyond: check.beyond,
       beyondLetters: check.beyondLetters,
       longWords: check.longWords,
+      beyondOnlyLongWords: check.beyondOnlyLongWords,
+      hasThaiVowel: check.hasThaiVowel,
+      symbolsInPlace: check.symbolsInPlace,
       score,
       loneScore,
     });
   }
   return results;
+}
+
+const isDigitAt = (text: string, at: number): boolean =>
+  at >= 0 && at < text.length && isAsciiDigitCode(text.charCodeAt(at));
+const isLetterAt = (text: string, at: number): boolean =>
+  at >= 0 && at < text.length && isLetter(text[at]);
+const isNumericSepBefore = (text: string, at: number): boolean =>
+  at >= 2 && (text[at - 1] === "," || text[at - 1] === ".") && isDigitAt(text, at - 2);
+const isNumericSepAfter = (text: string, at: number): boolean =>
+  at + 2 < text.length && (text[at + 1] === "," || text[at + 1] === ".") && isDigitAt(text, at + 2);
+
+function precedesPowerUnit(text: string, at: number): boolean {
+  if (isDigitAt(text, at - 1)) return true;
+  for (const len of [2, 1]) {
+    if (at < len) continue;
+    const token = text.slice(at - len, at);
+    if (!POWER_UNITS.has(token)) continue;
+    if (at === len || !isLetterAt(text, at - len - 1)) return true;
+  }
+  return false;
+}
+
+function precedesCapitalizedWord(text: string, at: number): boolean {
+  let end = at - 1;
+  if (end >= 0 && text[end] === " ") end--;
+  if (end < 0 || !isLetterAt(text, end)) return false;
+  let start = end;
+  while (start > 0 && isLetterAt(text, start - 1)) start--;
+  if (end - start + 1 < 2) return false;
+  const first = text[start] as string;
+  const code = first.charCodeAt(0);
+  return code < 0x80 ? isAsciiUpper(code) : UPPER.test(first);
+}
+
+/**
+ * Whether a non-ASCII symbol or punctuation character at `at` stands in its ordinary position
+ * (#4032). A reading with any symbol or punctuation out of place stays unsure.
+ */
+function symbolOrPunctInPlace(
+  text: string,
+  at: number,
+  char: string,
+  encoding: string,
+  openSingleQuote: boolean,
+): boolean {
+  const prev = at > 0 ? text[at - 1] : undefined;
+  const next = at + 1 < text.length ? text[at + 1] : undefined;
+  if (CURRENCY_SYMBOLS.has(char)) {
+    const leading =
+      !isLetterAt(text, at - 1) &&
+      !isDigitAt(text, at - 1) &&
+      !isNumericSepBefore(text, at) &&
+      (isDigitAt(text, at + 1) || ((next === " " || next === "\u00a0") && isDigitAt(text, at + 2)));
+    const trailing =
+      !isLetterAt(text, at + 1) &&
+      !isDigitAt(text, at + 1) &&
+      !isNumericSepAfter(text, at) &&
+      ((char === "¢" && isDigitAt(text, at - 1)) ||
+        ((prev === " " || prev === "\u00a0") && isDigitAt(text, at - 2)));
+    return leading !== trailing;
+  }
+  if (char === "°") {
+    const afterNum =
+      isDigitAt(text, at - 1) || ((prev === " " || prev === "\u00a0") && isDigitAt(text, at - 2));
+    return (
+      afterNum &&
+      !isDigitAt(text, at + 1) &&
+      (!isLetterAt(text, at + 1) || next === "C" || next === "F")
+    );
+  }
+  if (char === "‰") {
+    const afterNum =
+      isDigitAt(text, at - 1) || ((prev === " " || prev === "\u00a0") && isDigitAt(text, at - 2));
+    return afterNum && !isLetterAt(text, at + 1) && !isDigitAt(text, at + 1);
+  }
+  if (char === "©") {
+    if (isDigitAt(text, at - 1) || isNumericSepBefore(text, at) || isLetterAt(text, at + 1)) {
+      return false;
+    }
+    const afterWord = precedesCapitalizedWord(text, at);
+    const beforeYear = /^ ?(?:19|20)\d\d(?:\D|$)/.test(text.slice(at + 1, at + 7));
+    return afterWord || beforeYear;
+  }
+  if (char === "®" || char === "™") {
+    if (isLetterAt(text, at + 1) || isDigitAt(text, at + 1)) return false;
+    return precedesCapitalizedWord(text, at);
+  }
+  if (char === "×" || char === "÷") {
+    const spaced = prev === " " && next === " ";
+    if (spaced) return isDigitAt(text, at - 2) && isDigitAt(text, at + 2);
+    return isDigitAt(text, at - 1) && isDigitAt(text, at + 1);
+  }
+  if (char === "±") {
+    if (isNumericSepBefore(text, at)) return false;
+    const beforeNextNum = isDigitAt(text, at + 1) || (next === " " && isDigitAt(text, at + 2));
+    if (!beforeNextNum) return false;
+    return !isDigitAt(text, at - 1) || isDigitAt(text, at + 1);
+  }
+  if (char === "–") {
+    return (
+      (prev === " " && next === " ") ||
+      (isDigitAt(text, at - 1) && isDigitAt(text, at + 1) && next !== "0")
+    );
+  }
+  if (char === "—") {
+    return prev === " " && next === " ";
+  }
+  if (char === "\u00a0") {
+    const thousandsGroup =
+      isDigitAt(text, at - 1) &&
+      isDigitAt(text, at + 1) &&
+      isDigitAt(text, at + 2) &&
+      isDigitAt(text, at + 3) &&
+      !isDigitAt(text, at + 4);
+    const numAndUnit =
+      isDigitAt(text, at - 1) &&
+      (isLetterAt(text, at + 1) ||
+        thousandsGroup ||
+        next === "°" ||
+        next === "‰" ||
+        next === "%" ||
+        (next !== undefined && CURRENCY_SYMBOLS.has(next)));
+    const frenchPunct =
+      prev === "«" || next === "»" || next === ":" || next === ";" || next === "?" || next === "!";
+    return numAndUnit || frenchPunct;
+  }
+  if (char === "§" || char === "№") {
+    if (isLetterAt(text, at - 1) || isDigitAt(text, at - 1) || isNumericSepBefore(text, at)) {
+      return false;
+    }
+    return isDigitAt(text, at + 1) || (next === " " && isDigitAt(text, at + 2));
+  }
+  if (char === "µ") {
+    if (isLetterAt(text, at - 1) || isNumericSepBefore(text, at)) return false;
+    const okLeft =
+      prev === undefined || prev === " " || prev === "\u00a0" || isDigitAt(text, at - 1);
+    return okLeft && next !== undefined && MICRO_UNITS.has(next);
+  }
+  if (char === "²" || char === "³") {
+    return !isLetterAt(text, at + 1) && !isDigitAt(text, at + 1) && precedesPowerUnit(text, at);
+  }
+  if (char === "½" || char === "¼" || char === "¾") {
+    return (
+      !isLetterAt(text, at - 1) &&
+      !isNumericSepBefore(text, at) &&
+      !isLetterAt(text, at + 1) &&
+      !isDigitAt(text, at + 1)
+    );
+  }
+  if (char === "•") {
+    return (prev === undefined || prev === "\n" || prev === " ") && next === " ";
+  }
+  if (char === "·") {
+    return (prev === "l" && next === "l") || (prev === " " && next === " ");
+  }
+  if (char === "…") {
+    return (
+      !isDigitAt(text, at - 1) &&
+      !isNumericSepBefore(text, at) &&
+      !isLetterAt(text, at + 1) &&
+      !isDigitAt(text, at + 1) &&
+      next !== ","
+    );
+  }
+  if (char === "’") {
+    if (isLetterAt(text, at - 1) && isLetterAt(text, at + 1)) return true;
+    if (openSingleQuote && !isLetterAt(text, at + 1)) return true;
+    return (prev === "s" || prev === "S") && !isDigitAt(text, at + 1) && !isLetterAt(text, at + 1);
+  }
+  if (char === "،" || char === "؛" || char === "؟") {
+    return encoding === "windows-1256";
+  }
+  if (char === "¿") return text.includes("?");
+  if (char === "¡") return text.includes("!");
+  return true;
 }
 
 /**
@@ -932,6 +1721,9 @@ function inspectSingleByte(
   beyond: number;
   beyondLetters: number;
   longWords: number;
+  beyondOnlyLongWords: number;
+  hasThaiVowel: boolean;
+  symbolsInPlace: boolean;
   languages: readonly string[];
 } {
   const reject = {
@@ -940,22 +1732,45 @@ function inspectSingleByte(
     beyond: 0,
     beyondLetters: 0,
     longWords: 0,
+    beyondOnlyLongWords: 0,
+    hasThaiVowel: false,
+    symbolsInPlace: false,
     languages: [] as readonly string[],
   };
   const script = NON_LATIN_SCRIPT_OF[encoding] ?? LATIN;
   const letters = new Set<string>();
+  const oneLetterBeyond = new Set<string>();
   let all = 0;
   let beyondLetters = 0;
   let beyondSymbols = 0;
   let longWords = 0;
   let currentScriptWord = 0;
+  let wordAscii = 0;
+  let wordBeyond = 0;
+  let lastBeyondChar = "";
+  let beyondOnlyLongWords = 0;
+  let symbolsInPlace = true;
+  let openSingleQuotes = 0;
   const seenPunct = new Set<string>();
+
+  const endWord = () => {
+    if (currentScriptWord >= 3) longWords++;
+    currentScriptWord = 0;
+    if (wordAscii === 0 && wordBeyond > 0) {
+      if (wordBeyond === 1) oneLetterBeyond.add(lastBeyondChar);
+      if (wordBeyond >= 3) beyondOnlyLongWords++;
+    }
+    wordAscii = 0;
+    wordBeyond = 0;
+    lastBeyondChar = "";
+  };
 
   for (let at = 0; at < text.length; at++) {
     const code = text.charCodeAt(at);
     if (code < 0x80) {
       if (isAsciiLetterCode(code)) {
         all++;
+        wordAscii++;
         if (script === LATIN) currentScriptWord++;
         else {
           if (currentScriptWord >= 3) longWords++;
@@ -963,8 +1778,7 @@ function inspectSingleByte(
         }
         continue;
       }
-      if (currentScriptWord >= 3) longWords++;
-      currentScriptWord = 0;
+      endWord();
       if (
         code === 0x00 ||
         (code >= 0x02 && code <= 0x08) ||
@@ -980,8 +1794,7 @@ function inspectSingleByte(
       return reject;
     }
     if (!LETTER.test(char)) {
-      if (currentScriptWord >= 3) longWords++;
-      currentScriptWord = 0;
+      endWord();
       if (!EVERYDAY_PUNCT_SYMBOL.has(char)) return reject;
       const prev = at > 0 ? text[at - 1] : undefined;
       const next = at + 1 < text.length ? text[at + 1] : undefined;
@@ -995,30 +1808,23 @@ function inspectSingleByte(
       if (OPEN_PUNCT.has(char) && prevWord) return reject;
       if (CLOSE_PUNCT.has(char) && nextWord) return reject;
       if (STANDALONE_SYMBOLS.has(char) && (prevLetter || nextLetter)) return reject;
-      if (char === "°" && prevLetter) return reject;
+      if ((char === "®" || char === "™") && nextLetter) return reject;
+      if (char === "°" && (prevLetter || (nextLetter && next !== "C" && next !== "F"))) {
+        return reject;
+      }
       if ((char === "—" || char === "–") && prevWord !== nextWord) return reject;
       if (char === "·" && !(prev === "l" && next === "l") && (prevWord || nextWord)) return reject;
-      if (
-        (char === "²" || char === "³") &&
-        nextWord &&
-        prev !== "m" &&
-        prev !== "м" &&
-        !isAsciiDigitCode(prev?.charCodeAt(0) ?? 0)
-      ) {
+      if ((char === "²" || char === "³") && !precedesPowerUnit(text, at)) {
         return reject;
       }
-      if (
-        (char === "²" || char === "³") &&
-        prevLetter &&
-        prev !== "m" &&
-        prev !== "м" &&
-        prev !== "t" &&
-        prev !== "n"
-      ) {
-        return reject;
-      }
-      if ((char === "²" || char === "³") && prev === "n" && text[at - 2] !== "i") return reject;
       if (char === "’" && !prevLetter && isAsciiDigitCode(next?.charCodeAt(0) ?? 0)) return reject;
+      if (char === "‘") openSingleQuotes++;
+      if (!symbolOrPunctInPlace(text, at, char, encoding, openSingleQuotes > 0)) {
+        symbolsInPlace = false;
+      }
+      if (char === "’" && openSingleQuotes > 0 && !(prevLetter && nextLetter)) {
+        openSingleQuotes--;
+      }
       seenPunct.add(char);
       beyondSymbols++;
       continue;
@@ -1030,31 +1836,45 @@ function inspectSingleByte(
     if (COMBINING.test(char) && !isLetter(prev)) return reject;
     if (!script.test(char) && !COMBINING.test(char)) return reject;
     if (script !== LATIN && (isAsciiLetter(prev) || isAsciiLetter(next))) return reject;
-    if (!COMBINING.test(char)) currentScriptWord++;
-    letters.add(char.toLowerCase());
+    // JS lowercases Turkish dotted İ (U+0130) to two code units ("i\u0307"); keep it distinct.
+    const lowered = char === "\u0130" ? "\u0130" : char.toLowerCase();
+    if (!COMBINING.test(char)) {
+      currentScriptWord++;
+      wordBeyond++;
+      lastBeyondChar = lowered;
+    }
+    letters.add(lowered);
   }
-  if (currentScriptWord >= 3) longWords++;
+  endWord();
 
   // Paired quotes and guillemets must not appear half-matched from a lone damaged byte.
   if (seenPunct.has("“") !== seenPunct.has("”")) return reject;
   if (seenPunct.has("«") !== seenPunct.has("»")) return reject;
   if (seenPunct.has("‘") && !seenPunct.has("’")) return reject;
+  if (openSingleQuotes > 0) symbolsInPlace = false;
   if (seenPunct.has("„") && !seenPunct.has("“") && !seenPunct.has("”")) return reject;
 
   const beyond = beyondLetters + beyondSymbols;
+  const spanishPunct = seenPunct.has("¿") || seenPunct.has("¡");
   if (beyond === 0) return { ...reject, letters: all };
   if (beyondLetters === 0) {
     if (script !== LATIN) return { ...reject, letters: all, beyond };
+    const langs = spanishPunct
+      ? (WRITES[encoding] ?? []).filter((lang) => lang === "es" || lang === "ca")
+      : (WRITES[encoding] ?? []);
     return {
-      fits: true,
+      fits: langs.length > 0,
       letters: all,
       beyond,
       beyondLetters: 0,
       longWords,
-      languages: WRITES[encoding] ?? [],
+      beyondOnlyLongWords,
+      hasThaiVowel: false,
+      symbolsInPlace,
+      languages: langs,
     };
   }
-  if (script === LATIN && (beyondLetters === all || (all >= 12 && beyondLetters * 4 > all * 3))) {
+  if (script === LATIN && beyondLetters === all) {
     return { ...reject, letters: all, beyond, beyondLetters, longWords };
   }
   if (!wordsHaveCase(text)) return { ...reject, letters: all, beyond, beyondLetters, longWords };
@@ -1068,8 +1888,19 @@ function inspectSingleByte(
     return { ...reject, letters: all, beyond, beyondLetters, longWords };
   }
   if (encoding === "windows-874") {
-    if (!thaiSpelled(text)) return { ...reject, letters: all, beyond, beyondLetters, longWords };
-    return { fits: true, letters: all, beyond, beyondLetters, longWords, languages: ["th"] };
+    const thai = inspectThai(text);
+    if (!thai.spelled) return { ...reject, letters: all, beyond, beyondLetters, longWords };
+    return {
+      fits: true,
+      letters: all,
+      beyond,
+      beyondLetters,
+      longWords,
+      beyondOnlyLongWords,
+      hasThaiVowel: thai.hasVowel,
+      symbolsInPlace,
+      languages: ["th"],
+    };
   }
 
   const other = OTHER_ALPHABETS[encoding];
@@ -1083,6 +1914,9 @@ function inspectSingleByte(
       beyond,
       beyondLetters,
       longWords,
+      beyondOnlyLongWords,
+      hasThaiVowel: false,
+      symbolsInPlace,
       languages: matched,
     };
   }
@@ -1090,6 +1924,11 @@ function inspectSingleByte(
   const latinLangs = WRITES[encoding] ?? [];
   const allowCombining = encoding === "windows-1258";
   const matched = latinLangs.filter((language) => {
+    if (spanishPunct && language !== "es" && language !== "ca") return false;
+    const oneLetterAllowed = ONE_LETTER_NON_ASCII[language] ?? "";
+    for (const solo of oneLetterBeyond) {
+      if (!oneLetterAllowed.includes(solo)) return false;
+    }
     const alphabet = LATIN_LANGUAGES[language] ?? "";
     if (
       ![...letters].every(
@@ -1107,6 +1946,9 @@ function inspectSingleByte(
     beyond,
     beyondLetters,
     longWords,
+    beyondOnlyLongWords,
+    hasThaiVowel: false,
+    symbolsInPlace,
     languages: matched,
   };
 }
@@ -1119,21 +1961,30 @@ const isThaiVowelMark = (char: string | undefined) =>
 const isThaiToneMark = (char: string | undefined) =>
   char !== undefined && char >= "\u0e48" && char <= "\u0e4e";
 
-function thaiSpelled(text: string): boolean {
+function inspectThai(text: string): { spelled: boolean; hasVowel: boolean } {
+  let hasVowel = false;
   for (let at = 0; at < text.length; at++) {
     const char = text[at] as string;
     const before = at > 0 ? text[at - 1] : undefined;
-    if (isThaiVowelMark(char) && !isThaiConsonant(before)) return false;
-    if (isThaiToneMark(char) && !(isThaiConsonant(before) || isThaiVowelMark(before))) return false;
-    if (
-      (char === "\u0e30" || char === "\u0e32" || char === "\u0e33" || char === "\u0e45") &&
-      !(isThaiConsonant(before) || isThaiVowelMark(before) || isThaiToneMark(before))
-    ) {
-      return false;
+    if (isThaiVowelMark(char)) {
+      if (!isThaiConsonant(before)) return { spelled: false, hasVowel };
+      hasVowel = true;
     }
-    if (char >= "\u0e40" && char <= "\u0e44" && !isThaiConsonant(text[at + 1])) return false;
+    if (isThaiToneMark(char) && !(isThaiConsonant(before) || isThaiVowelMark(before))) {
+      return { spelled: false, hasVowel };
+    }
+    if (char === "\u0e30" || char === "\u0e32" || char === "\u0e33" || char === "\u0e45") {
+      if (!(isThaiConsonant(before) || isThaiVowelMark(before) || isThaiToneMark(before))) {
+        return { spelled: false, hasVowel };
+      }
+      hasVowel = true;
+    }
+    if (char >= "\u0e40" && char <= "\u0e44") {
+      if (!isThaiConsonant(text[at + 1])) return { spelled: false, hasVowel };
+      hasVowel = true;
+    }
   }
-  return true;
+  return { spelled: true, hasVowel };
 }
 
 function wordsHaveCase(text: string): boolean {

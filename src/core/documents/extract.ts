@@ -124,13 +124,6 @@ export interface ExtractedText {
 }
 
 /**
- * `password`: what opens a locked PDF, from ./pdfPasswords (#763).
- * `readPicture`: a saved web page's picture, by its path in the snapshot,
- * whose text is read when `reading` is given.
- * `readHiddenSheets`: a workbook's hidden and very hidden sheets are read too,
- * when the User asked for them (#740).
- */
-/**
  * Whether `bytes` has no non-ASCII bytes outside the ISO 32000 4-byte binary header comment
  * (`%PDF-d.d\n%<4+ high bytes>`), which can coincide with two valid GB18030 byte pairs.
  */
@@ -187,6 +180,13 @@ function textReadingIssue(
   return encoding ? { encoding } : { characters: true };
 }
 
+/**
+ * `password`: what opens a locked PDF, from ./pdfPasswords (#763).
+ * `readPicture`: a saved web page's picture, by its path in the snapshot,
+ * whose text is read when `reading` is given.
+ * `readHiddenSheets`: a workbook's hidden and very hidden sheets are read too,
+ * when the User asked for them (#740).
+ */
 export async function extractText(
   kind: DocumentKind,
   bytes: Uint8Array,

@@ -9,6 +9,7 @@ import { htmlMarkdown } from "../../src/core/documents/formats/html";
 import { contentKindOf } from "../../src/core/documents/formats/sniff";
 import { lineUnits, markdownUnits } from "../../src/core/documents/formats/text";
 import { notReadLineOfDocument, notReadLineOfParts } from "../../src/core/documents/notRead";
+import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { openDatabase } from "../../src/core/storage";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { quoteInUnits } from "../../src/shared/locations";
@@ -292,7 +293,7 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     outcome: { read: "Notes on PDF structure:" },
   },
   {
-    // F2: strict UTF-8 notes starting with PDF/RTF syntax read as text, never refused as misnamed.
+    // Strict UTF-8 notes starting with PDF/RTF syntax read as text, never refused as misnamed.
     name: "PDF trailer note.txt",
     bytes: () =>
       "%PDF-1.7\nNotes on the PDF format.\n1 0 obj << /Type /Page >> is how a page starts.\ntrailer << /Size 10 /Root 1 0 R >> ends the file.\n",
@@ -829,6 +830,201 @@ describe("A library an older version read is put right at the next start (#4032)
       const editors = initial.find((each) => each.name === "Editors");
       expect(editors).toBeDefined();
       expect(await searchedFor(second, "编辑器", editors?.id ?? "")).toHaveLength(1);
+    } finally {
+      second.close();
+    }
+  });
+
+  test("upgrade replaces a ready Document's wrong GB18030 reading with its sure Western reading while leaving a Chinese GB18030 Document untouched", async () => {
+    const germanText =
+      "Die Prüfung der Bücher für März ist abgeschlossen.\nÜbermorgen früh beginnt die jährliche Prüfung im Werk.\n";
+    const germanBytes = encode("windows-1252", germanText);
+    const chineseBytes = encode("gb18030", CHINESE);
+    const wrongGbReading = decodeDefaultOrder(germanBytes);
+    const chineseReading = decodeDefaultOrder(chineseBytes);
+    if (!wrongGbReading || !chineseReading) throw new Error("expected strict GB18030 readings");
+    expect(wrongGbReading).toContain("Pr黤ung");
+    expect(chineseReading).toBe(CHINESE);
+
+    const folder = await createSourceFolder();
+    const germanPath = await writeSourceFile(folder, "Pruefung.txt", wrongGbReading);
+    const chinesePath = await writeSourceFile(folder, "Chinese.txt", chineseReading);
+    const dataDir = await createTempDataFolder();
+    const first = startCore(dataDir);
+    const initial = await linkAndProcess(first, folder);
+    const germanDoc = initial.find((each) => each.path === germanPath);
+    const chineseDoc = initial.find((each) => each.path === chinesePath);
+    if (!germanDoc || !chineseDoc) throw new Error("missing initial Documents");
+    expect(await textOf(first, germanDoc.id)).toContain("Pr黤ung");
+    expect(await searchedFor(first, "Prüfung", germanDoc.id)).toEqual([]);
+    expect(await textOf(first, chineseDoc.id)).toBe(CHINESE.trimEnd());
+    first.close();
+
+    // Write the original bytes back and rewind both Documents to version 33 (`text_encoding = NULL`).
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    let chinesePassagesBefore: { id: string; text: string }[] = [];
+    let germanPassagesBefore: { id: string; text: string }[] = [];
+    try {
+      for (const [doc, filePath, bytes] of [
+        [germanDoc, germanPath, germanBytes],
+        [chineseDoc, chinesePath, chineseBytes],
+      ] as const) {
+        await writeFile(filePath, bytes);
+        const { mtimeMs } = await stat(filePath);
+        const hash = sha256(bytes);
+        const rows = db.all<{ id: string; text: string }>(
+          "SELECT id, text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+          [doc.id],
+        );
+        if (doc.id === chineseDoc.id) chinesePassagesBefore = rows;
+        else germanPassagesBefore = rows;
+        db.run("UPDATE passages SET content_hash = ? WHERE document_id = ?", [hash, doc.id]);
+        db.run("UPDATE document_pages SET content_hash = ? WHERE document_id = ?", [hash, doc.id]);
+        db.run(
+          `UPDATE documents SET processing_version = 33, text_encoding = NULL,
+             content_hash = ?, size = ?, file_mtime_ms = ?
+           WHERE id = ?`,
+          [hash, BigInt(bytes.length), mtimeMs, doc.id],
+        );
+      }
+    } finally {
+      db.close();
+    }
+    expect(germanPassagesBefore).toHaveLength(1);
+    expect(chinesePassagesBefore).toHaveLength(1);
+
+    const second = startCore(dataDir);
+    try {
+      const [germanAfter, chineseAfter] = await waitForProcessing(second, [
+        germanDoc.id,
+        chineseDoc.id,
+      ]);
+      expect(germanAfter?.status).toBe("ready");
+      expect(germanAfter?.unreadParts).toBeNull();
+      expect(germanAfter?.textEncoding).toBe("windows-1252");
+      expect(await textOf(second, germanDoc.id)).toBe(germanText.trimEnd());
+      expect(await searchedFor(second, "Prüfung", germanDoc.id)).toHaveLength(1);
+      expect(decodeDocumentText(germanBytes, germanAfter?.textEncoding)).toBe(germanText);
+
+      expect(chineseAfter?.status).toBe("ready");
+      expect(chineseAfter?.unreadParts).toBeNull();
+      expect(chineseAfter?.textEncoding).toBe("gb18030");
+      expect(await textOf(second, chineseDoc.id)).toBe(CHINESE.trimEnd());
+
+      const dbAfter = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        const germanPassagesAfter = dbAfter.all<{ id: string; text: string }>(
+          "SELECT id, text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+          [germanDoc.id],
+        );
+        const chinesePassagesAfter = dbAfter.all<{ id: string; text: string }>(
+          "SELECT id, text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+          [chineseDoc.id],
+        );
+        expect(germanPassagesAfter).toHaveLength(1);
+        expect(germanPassagesAfter[0]?.id).not.toBe(germanPassagesBefore[0]?.id);
+        expect(germanPassagesAfter[0]?.text).toContain("Prüfung");
+        // Real Chinese GB18030 Document beside it is untouched: 0 Passages changed.
+        expect(chinesePassagesAfter).toEqual(chinesePassagesBefore);
+      } finally {
+        dbAfter.close();
+      }
+    } finally {
+      second.close();
+    }
+  });
+
+  test("same-bytes upgrade refusal is kept silent only for text binary/misnamed; a failing PDF or Word re-read records its failure", async () => {
+    const folder = await createSourceFolder();
+    const pdfPath = await writeSourceFile(
+      folder,
+      "Harbour.pdf",
+      textPdf("Harbour dues rose in the second quarter."),
+    );
+    const docxPath = await writeSourceFile(
+      folder,
+      "Budget.docx",
+      docxOf([{ text: "Annual berth maintenance budget approved." }]),
+    );
+    const textPath = await writeSourceFile(
+      folder,
+      "LegacyNote.txt",
+      "Harbour tide schedule before upgrade.\n",
+    );
+    const dataDir = await createTempDataFolder();
+    const first = startCore(dataDir);
+    const initial = await linkAndProcess(first, folder);
+    const pdfDoc = initial.find((each) => each.path === pdfPath);
+    const docxDoc = initial.find((each) => each.path === docxPath);
+    const textDoc = initial.find((each) => each.path === textPath);
+    if (!pdfDoc || !docxDoc || !textDoc) throw new Error("missing initial Documents");
+    expect(await searchedFor(first, "Harbour dues", pdfDoc.id)).toHaveLength(1);
+    expect(await searchedFor(first, "maintenance budget", docxDoc.id)).toHaveLength(1);
+    expect(await searchedFor(first, "tide schedule", textDoc.id)).toHaveLength(1);
+    first.close();
+
+    // Simulate a same-bytes upgrade re-read where PDF and Word fail extraction, while the text
+    // file's bytes are now refused as misnamed (a real PDF sitting under a .txt extension).
+    const brokenPdf = new TextEncoder().encode("%PDF-1.4\nnot a readable pdf body\n");
+    const brokenDocx = new TextEncoder().encode("not a readable zip or docx archive\n");
+    const misnamedTxt = textPdf("Misnamed PDF bytes under .txt extension.");
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      for (const [doc, filePath, bytes] of [
+        [pdfDoc, pdfPath, brokenPdf],
+        [docxDoc, docxPath, brokenDocx],
+        [textDoc, textPath, misnamedTxt],
+      ] as const) {
+        await writeFile(filePath, bytes);
+        const { mtimeMs } = await stat(filePath);
+        const hash = sha256(bytes);
+        db.run("UPDATE passages SET content_hash = ? WHERE document_id = ?", [hash, doc.id]);
+        db.run("UPDATE document_pages SET content_hash = ? WHERE document_id = ?", [hash, doc.id]);
+        db.run(
+          `UPDATE documents SET processing_version = 1, content_hash = ?, size = ?, file_mtime_ms = ?
+           WHERE id = ?`,
+          [hash, BigInt(bytes.length), mtimeMs, doc.id],
+        );
+      }
+    } finally {
+      db.close();
+    }
+
+    const second = startCore(dataDir);
+    try {
+      const [pdfAfter, docxAfter, textAfter] = await waitForProcessing(second, [
+        pdfDoc.id,
+        docxDoc.id,
+        textDoc.id,
+      ]);
+      // PDF and Word keep their last good Passages searchable, AND surface the failure (never silenced).
+      expect(pdfAfter?.status).toBe("failed");
+      expect(pdfAfter?.failure).not.toBeNull();
+      expect(await searchedFor(second, "Harbour dues", pdfDoc.id)).toHaveLength(1);
+      expect(docxAfter?.status).toBe("failed");
+      expect(docxAfter?.failure).not.toBeNull();
+      expect(await searchedFor(second, "maintenance budget", docxDoc.id)).toHaveLength(1);
+
+      // Text file's same-bytes misnamed refusal keeps its Passages without failing or repeating.
+      expect(textAfter?.status).toBe("ready");
+      expect(textAfter?.failure).toBeNull();
+      expect(await searchedFor(second, "tide schedule", textDoc.id)).toHaveLength(1);
+
+      const dbAfter = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        const versions = Object.fromEntries(
+          dbAfter
+            .all<{ id: string; processing_version: number }>(
+              "SELECT id, processing_version FROM documents",
+            )
+            .map((row) => [row.id, row.processing_version]),
+        );
+        expect(versions[pdfDoc.id]).toBe(1);
+        expect(versions[docxDoc.id]).toBe(1);
+        expect(versions[textDoc.id]).toBe(PROCESSING_VERSION);
+      } finally {
+        dbAfter.close();
+      }
     } finally {
       second.close();
     }

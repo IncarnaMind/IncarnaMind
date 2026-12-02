@@ -138,9 +138,8 @@ export function utf8HighByteShare(sample: Uint8Array, whole: boolean): number {
     }
     const runLen = end - pos;
     totalHighBytes += runLen;
-    validBytes += runValid34;
     if (runInvalid === 0 || (runValid2 + runValid34) * 4 >= runLen * 3) {
-      validBytes += runValid2;
+      validBytes += runValid2 + runValid34;
     }
     pos = end;
   }

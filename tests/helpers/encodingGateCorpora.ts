@@ -32,11 +32,11 @@ export interface SeededCorpus {
   name: string;
   files: CorpusFile[];
   /** Every file in this corpus that main reads right must match main's text AND sureness. */
-  b1?: boolean;
+  checkPreviousDefault?: boolean;
 }
 
 // ---------------------------------------------------------------------------
-// B1: Everyday UTF-8 corpora
+// Everyday UTF-8 corpora
 
 const ASCII_SENTENCES = [
   "The harbour berth schedule takes effect on Monday morning after inspection.",
@@ -49,7 +49,7 @@ const ASCII_SENTENCES = [
   "Reviewers noted two formatting inconsistencies in the appendix tables.",
 ];
 
-export function utf8B1Corpora(seed: number): SeededCorpus[] {
+export function everydayUtf8Corpora(seed: number): SeededCorpus[] {
   const rng = seeded(seed + 11);
   const pick = pickWith(rng);
 
@@ -174,18 +174,26 @@ export function utf8B1Corpora(seed: number): SeededCorpus[] {
   });
 
   return [
-    { name: "B1 UTF-8 units (μ, °, ±, ²)", files: units, b1: true },
-    { name: "B1 UTF-8 Greek in maths (ϵ, δ)", files: maths, b1: true },
-    { name: "B1 UTF-8 pinyin with tones", files: pinyin, b1: true },
-    { name: "B1 UTF-8 Russian with м²", files: russianM2, b1: true },
-    { name: "B1 UTF-8 emoji+VS16 beside Latin-1", files: emojiVs16, b1: true },
-    { name: "B1 UTF-8 ¿É / IPA / ə / Hebrew / keycaps / ʻ", files: specialUtf8, b1: true },
-    { name: "B1 UTF-8 one 2-byte char in long ASCII", files: longAsciiOneTwoByte, b1: true },
+    { name: "UTF-8 units (μ, °, ±, ²)", files: units, checkPreviousDefault: true },
+    { name: "UTF-8 Greek in maths (ϵ, δ)", files: maths, checkPreviousDefault: true },
+    { name: "UTF-8 pinyin with tones", files: pinyin, checkPreviousDefault: true },
+    { name: "UTF-8 Russian with м²", files: russianM2, checkPreviousDefault: true },
+    { name: "UTF-8 emoji+VS16 beside Latin-1", files: emojiVs16, checkPreviousDefault: true },
+    {
+      name: "UTF-8 ¿É / IPA / ə / Hebrew / keycaps / ʻ",
+      files: specialUtf8,
+      checkPreviousDefault: true,
+    },
+    {
+      name: "UTF-8 one 2-byte char in long ASCII",
+      files: longAsciiOneTwoByte,
+      checkPreviousDefault: true,
+    },
   ];
 }
 
 // ---------------------------------------------------------------------------
-// B1: Everyday GBK corpora (5,800 files, not interface strings)
+// Everyday GBK corpora (5,800 files, not interface strings)
 
 const GBK_WORDS = [
   "网络覆盖",
@@ -383,7 +391,7 @@ const GBK_KANA_BRANDS = [
   "游戏（ゲーム）",
 ];
 
-export function gbkB1Corpora(seed: number): SeededCorpus[] {
+export function everydayGbkCorpora(seed: number): SeededCorpus[] {
   const rng = seeded(seed + 23);
   const pick = pickWith(rng);
 
@@ -472,22 +480,22 @@ export function gbkB1Corpora(seed: number): SeededCorpus[] {
   });
 
   return [
-    { name: "B1 GBK single words", files: singleWords, b1: true },
-    { name: "B1 GBK two words", files: twoWords, b1: true },
-    { name: "B1 GBK six-Han titles", files: sixHanTitles, b1: true },
-    { name: "B1 GBK 7–13 Han with digits/Latin/%/、", files: lines7to13, b1: true },
-    { name: "B1 GBK word：￥price", files: priceLines, b1: true },
-    { name: "B1 GBK GB2312 Cyrillic & Greek", files: cyrillicGreek, b1: true },
-    { name: "B1 GBK rare surnames & place names", files: rareNamesPlaces, b1: true },
-    { name: "B1 GBK lists", files: lists, b1: true },
-    { name: "B1 GBK with kana", files: withKana, b1: true },
+    { name: "GBK single words", files: singleWords, checkPreviousDefault: true },
+    { name: "GBK two words", files: twoWords, checkPreviousDefault: true },
+    { name: "GBK six-Han titles", files: sixHanTitles, checkPreviousDefault: true },
+    { name: "GBK 7–13 Han with digits/Latin/%/、", files: lines7to13, checkPreviousDefault: true },
+    { name: "GBK word：￥price", files: priceLines, checkPreviousDefault: true },
+    { name: "GBK GB2312 Cyrillic & Greek", files: cyrillicGreek, checkPreviousDefault: true },
+    { name: "GBK rare surnames & place names", files: rareNamesPlaces, checkPreviousDefault: true },
+    { name: "GBK lists", files: lists, checkPreviousDefault: true },
+    { name: "GBK with kana", files: withKana, checkPreviousDefault: true },
   ];
 }
 
 // ---------------------------------------------------------------------------
-// B1: Windows-1252 CSV with one € and long ASCII with one accented name
+// Windows-1252 CSV with one € and long ASCII with one accented name
 
-export function win1252B1Corpora(seed: number): SeededCorpus[] {
+export function everydayWin1252Corpora(seed: number): SeededCorpus[] {
   const rng = seeded(seed + 37);
   const pick = pickWith(rng);
   const items = ["Berth", "Water", "Power", "Crane", "Mooring", "Fuel", "Pass", "Storage"];
@@ -525,13 +533,17 @@ export function win1252B1Corpora(seed: number): SeededCorpus[] {
   });
 
   return [
-    { name: "B1 1252 CSV with one €", files: csvEuro, b1: true },
-    { name: "B1 1252 long ASCII with one accented name", files: longAsciiOneName, b1: true },
+    { name: "1252 CSV with one €", files: csvEuro, checkPreviousDefault: true },
+    {
+      name: "1252 long ASCII with one accented name",
+      files: longAsciiOneName,
+      checkPreviousDefault: true,
+    },
   ];
 }
 
 // ---------------------------------------------------------------------------
-// B2 & B3: Non-main encodings & probe corpora
+// Non-default encodings & probe corpora
 
 const BIG5_CLAUSES = [
   "本公司董事會於三月十日通過第一季財務報告",
@@ -700,7 +712,7 @@ export function probeEncodingsCorpora(seed: number): SeededCorpus[] {
 }
 
 // ---------------------------------------------------------------------------
-// B1: Additional everyday GBK, GB18030 and strict UTF-8 families (#4032)
+// Additional everyday GBK, GB18030 and strict UTF-8 families (#4032)
 
 const SURNAMES = [
   "杜",
@@ -860,7 +872,7 @@ function gbkLetterTrailHan(): string[] {
   return out;
 }
 
-export function everydayEdgeB1Corpora(seed: number): SeededCorpus[] {
+export function everydayEdgeCorpora(seed: number): SeededCorpus[] {
   const rng = seeded(seed + 71);
   const pick = pickWith(rng);
   const name = () => `${pick(SURNAMES)}${pick(GIVEN_NAMES)}`;
@@ -964,14 +976,34 @@ export function everydayEdgeB1Corpora(seed: number): SeededCorpus[] {
   });
 
   return [
-    { name: "B1 GBK wedding gift lists", files: weddingLists, b1: true },
-    { name: "B1 GBK name/price CSVs", files: namePriceCsvs, b1: true },
-    { name: "B1 GBK attendee lines", files: attendeeLines, b1: true },
-    { name: "B1 GBK rare-char prose (19 & 20 Han)", files: rareProse19and20, b1: true },
-    { name: "B1 GBK/GB18030 extra symbols & 4-byte", files: nonGb2312AndFourByte, b1: true },
-    { name: "B1 GBK traditional titles", files: tradGbkTitles, b1: true },
-    { name: "B1 GBK L2 Han between ASCII letters", files: l2BetweenAscii, b1: true },
-    { name: "B1 GBK letter-trail Han beside ASCII", files: letterTrailBesideAscii, b1: true },
-    { name: "B1 strict UTF-8 (U+FFFD/^A/^Z/BEL/NEL)", files: strictUtf8Specials, b1: true },
+    { name: "GBK wedding gift lists", files: weddingLists, checkPreviousDefault: true },
+    { name: "GBK name/price CSVs", files: namePriceCsvs, checkPreviousDefault: true },
+    { name: "GBK attendee lines", files: attendeeLines, checkPreviousDefault: true },
+    {
+      name: "GBK rare-char prose (19 & 20 Han)",
+      files: rareProse19and20,
+      checkPreviousDefault: true,
+    },
+    {
+      name: "GBK/GB18030 extra symbols & 4-byte",
+      files: nonGb2312AndFourByte,
+      checkPreviousDefault: true,
+    },
+    { name: "GBK traditional titles", files: tradGbkTitles, checkPreviousDefault: true },
+    {
+      name: "GBK L2 Han between ASCII letters",
+      files: l2BetweenAscii,
+      checkPreviousDefault: true,
+    },
+    {
+      name: "GBK letter-trail Han beside ASCII",
+      files: letterTrailBesideAscii,
+      checkPreviousDefault: true,
+    },
+    {
+      name: "Strict UTF-8 (U+FFFD/^A/^Z/BEL/NEL)",
+      files: strictUtf8Specials,
+      checkPreviousDefault: true,
+    },
   ];
 }

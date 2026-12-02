@@ -1460,17 +1460,23 @@ export function createDocuments(options: DocumentsOptions) {
         );
         return { status, replaced: false };
       }
-      if (
-        result.outcome === "crashed" ||
-        result.outcome === "failed" ||
-        result.outcome === "no-text"
-      ) {
+      if (result.outcome === "crashed" || result.outcome === "failed") {
         const kept = indexedStatus(row);
         if (kept !== null) {
-          // On an upgrade of the exact same bytes, a ready Document never becomes failed or
-          // drops its Passages; advance its version so the upgrade does not repeat.
-          const sameBytes = result.outcome !== "crashed" && result.contentHash === row.content_hash;
-          if (sameBytes) {
+          const textKind =
+            row.kind === "text" ||
+            row.kind === "markdown" ||
+            row.kind === "csv" ||
+            row.kind === "html";
+          // On an upgrade of the exact same bytes, a ready text Document never fails or drops its
+          // Passages due to a binary or misnamed refusal (#4032); advance its version so the
+          // upgrade does not repeat.
+          const sameBytesTextRefusal =
+            textKind &&
+            result.outcome === "failed" &&
+            (result.reason === "binary" || result.reason === "misnamed") &&
+            result.contentHash === row.content_hash;
+          if (sameBytesTextRefusal) {
             db.run(
               `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
                  processing_version = ?, updated_at = ?
@@ -1479,21 +1485,19 @@ export function createDocuments(options: DocumentsOptions) {
             );
             return { status: kept, replaced: false };
           }
-          if (result.outcome !== "no-text") {
-            // Its content hash, Passages, pages and vectors are the last good version's still.
-            db.run(
-              `UPDATE documents SET status = ?, failure_reason = ?, failure_message = ?, updated_at = ?
-               WHERE id = ?`,
-              [
-                kept,
-                result.outcome === "failed" ? storedFailureReason(result) : "processing-error",
-                result.message,
-                at,
-                row.id,
-              ],
-            );
-            return { status: kept, replaced: false };
-          }
+          // Its content hash, Passages, pages and vectors are the last good version's still.
+          db.run(
+            `UPDATE documents SET status = ?, failure_reason = ?, failure_message = ?, updated_at = ?
+             WHERE id = ?`,
+            [
+              kept,
+              result.outcome === "failed" ? storedFailureReason(result) : "processing-error",
+              result.message,
+              at,
+              row.id,
+            ],
+          );
+          return { status: kept, replaced: false };
         }
       }
       // The same version processed again into the same Passages (a PDF whose short pages

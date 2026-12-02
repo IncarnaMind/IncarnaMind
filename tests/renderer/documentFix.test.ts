@@ -245,7 +245,7 @@ describe("An odd file's fix says what it is and what to do (#4032)", () => {
       retry: null,
     });
     expect(en("library.fix.encoding", { encoding: "Windows-1252" })).toBe(
-      "Read as Windows-1252 — if the letters look wrong, save it as UTF-8 and add it again",
+      "Read as Windows-1252. If the letters look wrong, save it as UTF-8 and add it again.",
     );
     expect(zh("library.fix.encoding", { encoding: "Windows-1252" })).toBe(
       "已按 Windows-1252 读取，如果文字显示有误，请另存为 UTF-8 编码，然后重新添加",
@@ -263,7 +263,7 @@ describe("An odd file's fix says what it is and what to do (#4032)", () => {
       retry: null,
     });
     expect(en("library.fix.encodingLinked", { encoding: "Windows-1251" })).toBe(
-      "Read as Windows-1251 — if the letters look wrong, save it as UTF-8",
+      "Read as Windows-1251. If the letters look wrong, save it as UTF-8.",
     );
     expect(zh("library.fix.encodingLinked", { encoding: "Windows-1251" })).toBe(
       "已按 Windows-1251 读取，如果文字显示有误，请另存为 UTF-8 编码",

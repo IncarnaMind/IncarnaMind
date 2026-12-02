@@ -12,8 +12,13 @@ import {
   scoreMultibyte,
   scoreUtf16,
 } from "./encodingMultibyte";
-import { NON_LATIN_SCRIPT_OF, type SingleByteReading, scoreSingleByte } from "./encodingSingleByte";
-import { sampleWindow } from "./encodingUtf8";
+import {
+  NON_LATIN_SCRIPT_OF,
+  type SingleByteReading,
+  scoreEnglishTrigrams,
+  scoreSingleByte,
+} from "./encodingSingleByte";
+import { sampleWindow, UTF8_SINGLE_SURE_MAX_SHARE, utf8HighByteShare } from "./encodingUtf8";
 
 export {
   DAMAGED_GB_MIN_BITS,
@@ -48,6 +53,100 @@ export const SINGLE_COMPETING_MARGIN = 25;
 export const SINGLE_COMPETING_MIN_LETTERS = 24;
 export const SINGLE_COMPETING_LATIN_MIN_BEYOND = 4;
 export const SINGLE_NON_LATIN_MIN_WORDS = 3;
+export const SINGLE_THAI_MIN_LETTERS = 12;
+
+export const GB_COLLISION_MIN_RUNS = 2;
+export const GB_COLLISION_MIN_WORDS = 4;
+export const GB_COLLISION_MIN_LEAD_OVER_EN = 15;
+
+const isAsciiLetterByte = (byte: number) =>
+  (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a);
+
+/**
+ * Full-width CJK punctuation byte pairs in GB18030 (`0xA1 0xA1..0xFE` CJK symbols/brackets/quotes
+ * and `0xA3` full-width punctuation such as `（`, `）`, `，`, `：`, `；`, `！`, `？`, excluding
+ * full-width ASCII letters so Polish `Łó` (`0xA3 0xF3`) is never treated as CJK punctuation).
+ */
+function isGbCjkPunctPair(b0: number, b1: number): boolean {
+  if (b0 === 0xa1 && b1 >= 0xa1 && b1 <= 0xfe) return true;
+  if (b0 !== 0xa3 || b1 < 0xa1 || b1 > 0xfe) return false;
+  return b1 <= 0xaf || (b1 >= 0xba && b1 <= 0xc0) || (b1 >= 0xdb && b1 <= 0xe0) || b1 >= 0xfb;
+}
+
+/**
+ * Counts contiguous non-ASCII byte runs in `sample` when every run is 1–2 bytes touching an ASCII
+ * letter and not a GB18030 full-width CJK punctuation mark (the byte shape of Western single-byte
+ * accented letters inside Latin words that happen to decode as strict GB18030). Returns 0 on the
+ * first run longer than 2 bytes, full-width CJK punctuation, or a run not touching an ASCII letter,
+ * so real Chinese text exits in one pass on its first multi-character word or symbol.
+ */
+export function hasLatinWordGbShape(sample: Uint8Array, whole: boolean): number {
+  let runs = 0;
+  let i = 0;
+  while (i < sample.length) {
+    if ((sample[i] as number) < 0x80) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < sample.length && (sample[j] as number) >= 0x80) j++;
+    const len = j - i;
+    if (len > 2) return 0;
+    if (len === 2 && isGbCjkPunctPair(sample[i] as number, sample[i + 1] as number)) return 0;
+    const atCutEnd = !whole && j === sample.length;
+    if (!atCutEnd) {
+      const leftLetter = i > 0 && isAsciiLetterByte(sample[i - 1] as number);
+      const rightLetter = j < sample.length && isAsciiLetterByte(sample[j] as number);
+      if (!leftLetter && !rightLetter) return 0;
+      runs++;
+    }
+    i = j;
+  }
+  return runs;
+}
+
+/**
+ * Single-byte override for strict GB18030 bytes that actually hold Western Latin prose (#4032).
+ * Applies only when both hold:
+ * 1. Shape: every non-ASCII run in the sample is 1–2 bytes touching an ASCII letter (at least two
+ *    runs, never full-width CJK punctuation, one letter, or real Chinese character runs).
+ * 2. Evidence: a Latin single-byte reading clears strong language word evidence (multiple real
+ *    words, multiple accented letters, strong non-English trigram score beating both rival pages
+ *    and English itself — never the `lone` shortcut).
+ */
+export function chooseGb18030Override(bytes: Uint8Array): EncodingChoice | null {
+  const { sample, whole } = sampleWindow(bytes);
+  if (hasLatinWordGbShape(sample, whole) < GB_COLLISION_MIN_RUNS) return null;
+  if (utf8HighByteShare(sample, whole) >= UTF8_SINGLE_SURE_MAX_SHARE) return null;
+
+  const latin = scoreSingleByte(sample, whole)
+    .filter((reading) => reading.fits && !(reading.encoding in NON_LATIN_SCRIPT_OF))
+    .sort((a, b) => b.score - a.score);
+  const best = latin[0];
+  if (!best) return null;
+  const second = latin[1];
+  const margin = second ? best.score - second.score : best.score;
+  if (
+    !best.symbolsInPlace ||
+    best.beyondOnlyLongWords > 0 ||
+    best.beyondLetters < GB_COLLISION_MIN_RUNS ||
+    best.longWords < GB_COLLISION_MIN_WORDS ||
+    best.letters < SINGLE_COMPETING_MIN_LETTERS ||
+    best.score < SINGLE_COMPETING_SURE_SCORE ||
+    margin < SINGLE_COMPETING_MARGIN
+  ) {
+    return null;
+  }
+  if (best.score - scoreEnglishTrigrams(sample) < GB_COLLISION_MIN_LEAD_OVER_EN) return null;
+
+  const full = whole && sample === bytes;
+  return {
+    encoding: best.encoding,
+    text: full ? best.sample : null,
+    sure: true,
+    ...(full ? {} : { strict: true }),
+  };
+}
 
 /**
  * Whether decoded UTF-16 text contains an ASCII space, tab, line end, digit or printable letter
@@ -161,13 +260,40 @@ export function chooseEncoding(
     const lone = fitting.length === 1;
     const margin = secondSingle ? bestSingle.score - secondSingle.score : bestSingle.score;
     const isNonLatin = bestSingle.encoding in NON_LATIN_SCRIPT_OF;
-    const enoughNonLatinWords = !isNonLatin || bestSingle.longWords >= SINGLE_NON_LATIN_MIN_WORDS;
-    const singleLeads = lone
-      ? enoughNonLatinWords && bestSingle.loneScore >= SINGLE_LONE_SURE_SCORE
-      : enoughNonLatinWords &&
-        bestSingle.score >= SINGLE_COMPETING_SURE_SCORE &&
-        enoughCompetingSingle(bestSingle) &&
-        margin >= SINGLE_COMPETING_MARGIN;
+    // Thai writes no spaces between words, so judge it by Thai letter count/share, vowel marks in
+    // order (`hasThaiVowel` + `inspectThai`), and Thai bigram score. On every other page (Latin
+    // included), any reading holding a multi-letter word wholly beyond ASCII needs three such
+    // words of at least three letters to be sure (#4032).
+    const enoughBeyondWords =
+      bestSingle.encoding === "windows-874"
+        ? bestSingle.beyondLetters >= SINGLE_THAI_MIN_LETTERS &&
+          bestSingle.beyondLetters * 2 >= bestSingle.letters &&
+          bestSingle.hasThaiVowel &&
+          bestSingle.score >= SINGLE_COMPETING_SURE_SCORE
+        : !(isNonLatin || bestSingle.beyondOnlyLongWords > 0) ||
+          bestSingle.beyondOnlyLongWords >= SINGLE_NON_LATIN_MIN_WORDS;
+    // A symbol is never evidence: symbol-only text must carry real word evidence and every symbol
+    // or punctuation mark must stand in its ordinary position.
+    const symbolOk =
+      bestSingle.symbolsInPlace &&
+      (bestSingle.beyondLetters > 0 || bestSingle.longWords >= SINGLE_NON_LATIN_MIN_WORDS);
+    // A non-Western Latin page (1250/1254/1257/1258) does not write English, so English text with
+    // one damaged byte (e.g. "Fridaž") must not become sure as 1250 when English trigrams beat it.
+    const englishBeatsNonWesternLatin =
+      !isNonLatin &&
+      bestSingle.encoding !== "windows-1252" &&
+      bestSingle.encoding !== "iso-8859-15" &&
+      bestSingle.beyondLetters > 0 &&
+      scoreEnglishTrigrams(sample) >= bestSingle.score;
+    const singleLeads =
+      symbolOk &&
+      enoughBeyondWords &&
+      !englishBeatsNonWesternLatin &&
+      (lone
+        ? bestSingle.loneScore >= SINGLE_LONE_SURE_SCORE
+        : bestSingle.score >= SINGLE_COMPETING_SURE_SCORE &&
+          enoughCompetingSingle(bestSingle) &&
+          margin >= SINGLE_COMPETING_MARGIN);
     const mbRivalStrong = eligibleMultibyte.some(
       (reading) => reading.hasFullWidth && reading.bits >= REPLACE_MARGIN_BITS,
     );

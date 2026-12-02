@@ -5,6 +5,7 @@ import {
   decodeWithEncoding,
   readText,
 } from "../../src/core/documents/decode";
+import { hasLatinWordGbShape } from "../../src/core/documents/encodingChoice";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
 import { encodable, encode, utf16 } from "../helpers/encodings";
 
@@ -366,10 +367,10 @@ describe("Non-UTF-8 files broken under the previous default read right (#4032)",
   });
 });
 
-describe("T4: every remaining threshold constant is pinned by a boundary test (#4032)", () => {
+describe("Every encoding threshold constant is pinned by a boundary test (#4032)", () => {
   test("UTF8_DAMAGED_TEXT_SHARE (0.5): 50% valid UTF-8 high bytes keeps lossy UTF-8; 33% lets 1252 decode flagged", () => {
     const at50 = new Uint8Array([
-      ...new TextEncoder().encode("à "),
+      ...new TextEncoder().encode("Nà "),
       ...encode("windows-1252", "café thé "),
     ]);
     expect(readText(at50)).toEqual({
@@ -378,7 +379,7 @@ describe("T4: every remaining threshold constant is pinned by a boundary test (#
       encoding: "utf-8",
     });
     const below50 = new Uint8Array([
-      ...new TextEncoder().encode("à "),
+      ...new TextEncoder().encode("Nà "),
       ...encode("windows-1252", "café thé été "),
     ]);
     expect(readText(below50)).toMatchObject({ encoding: "windows-1252", unsure: true });
@@ -485,7 +486,7 @@ describe("T4: every remaining threshold constant is pinned by a boundary test (#
   });
 
   test("SINGLE_COMPETING_SURE_SCORE (50): competing single-byte reading below 50 is flagged", () => {
-    const read = readText(encode("windows-1252", "caffè caffè città città project\n"));
+    const read = readText(encode("windows-1252", "caffè città item data note text\n"));
     expect(read?.unsure).toBe(true);
   });
 
@@ -509,10 +510,308 @@ describe("T4: every remaining threshold constant is pinned by a boundary test (#
       encoding: "windows-1252",
     });
   });
+
+  test("SINGLE_THAI_MIN_LETTERS (12): short Thai stays flagged; 12+ Thai letters without spaces read sure as windows-874", () => {
+    expect(readText(encode("windows-874", "การประชุม\n"))).toEqual({
+      text: "การประชุม\n",
+      unsure: true,
+      encoding: "windows-874",
+    });
+    const noSpaceThai = "การประชุมพรุ่งนี้เริ่มเวลาบ่ายสามโมงตรงที่ห้องใหญ่มาก\n";
+    expect(readText(encode("windows-874", noSpaceThai))).toEqual({
+      text: noSpaceThai,
+      unsure: false,
+      encoding: "windows-874",
+    });
+  });
+
+  test("GB_COLLISION_MIN_RUNS (2): strict GB18030 with 1 accented letter stays gb18030; 2+ runs in prose override sure", () => {
+    const oneAccent = encode(
+      "windows-1252",
+      "Die Ergebnisse zeigen eine deutliche Steigerung beim Umsatz im März.\n",
+    );
+    expect(readText(oneAccent)).toEqual({
+      text: decodeDefaultOrder(oneAccent),
+      unsure: false,
+      encoding: "gb18030",
+    });
+    const twoAccents = "Alle Änderungen sind in der aktuellen Fassung übersichtlich enthalten.\n";
+    expect(readText(encode("windows-1252", twoAccents))).toEqual({
+      text: twoAccents,
+      unsure: false,
+      encoding: "windows-1252",
+    });
+  });
+
+  test("GB_COLLISION_MIN_WORDS (4): strict GB18030 with fewer than 4 words stays gb18030; 4+ words override sure", () => {
+    const shortGerman = encode("windows-1252", "Übermorgen Prüfungsberichte durchführen\n");
+    expect(readText(shortGerman)).toEqual({
+      text: decodeDefaultOrder(shortGerman),
+      unsure: false,
+      encoding: "gb18030",
+    });
+    const germanSentence = "Die Prüfung der Bücher für März ist abgeschlossen.\n";
+    expect(readText(encode("windows-1252", germanSentence))).toEqual({
+      text: germanSentence,
+      unsure: false,
+      encoding: "windows-1252",
+    });
+  });
+
+  test("GB_COLLISION_MIN_LEAD_OVER_EN (15): English text with glued GBK Han chars stays gb18030", () => {
+    const englishWithHan = encode(
+      "gb18030",
+      "Total and 控after Deploy Build under Node with Final 控before Report.\n",
+    );
+    expect(readText(englishWithHan)).toEqual({
+      text: decodeDefaultOrder(englishWithHan),
+      unsure: false,
+      encoding: "gb18030",
+    });
+  });
 });
 
-describe("Review regression literals: F1, F3, F4, F5c (#4032)", () => {
-  test("F1: non-zero-byte files with multiple control codes are never refused as binary", () => {
+describe("Strict GB18030 Chinese zero-diff bar and Western Latin collision override (#4032)", () => {
+  test("named GB18030/GBK Chinese byte literals match the previous default reading to the byte", () => {
+    const literals: [string, readonly number[]][] = [
+      [
+        "使用Station数据",
+        [0xca, 0xb9, 0xd3, 0xc3, 0x53, 0x74, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0xca, 0xfd, 0xbe, 0xdd],
+      ],
+      [
+        "使用 Station 数据",
+        [
+          0xca, 0xb9, 0xd3, 0xc3, 0x20, 0x53, 0x74, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x20, 0xca, 0xfd,
+          0xbe, 0xdd,
+        ],
+      ],
+      ["男,女,男", [0xc4, 0xd0, 0x2c, 0xc5, 0xae, 0x2c, 0xc4, 0xd0]],
+      ["甲A乙B丙C", [0xbc, 0xd7, 0x41, 0xd2, 0xd2, 0x42, 0xb1, 0xfb, 0x43]],
+      ["第A章", [0xb5, 0xda, 0x41, 0xd5, 0xc2]],
+      ["你A我B", [0xc4, 0xe3, 0x41, 0xce, 0xd2, 0x42]],
+      ["朱镕基", [0xd6, 0xec, 0xe9, 0x46, 0xbb, 0xf9]],
+      ["镕", [0xe9, 0x46]],
+      [
+        "王喆 李玥 张祎",
+        [0xcd, 0xf5, 0x86, 0xb4, 0x20, 0xc0, 0xee, 0xab, 0x68, 0x20, 0xd5, 0xc5, 0xb5, 0x74],
+      ],
+      [
+        "龍門石窟與雲岡",
+        [0xfd, 0x88, 0xe9, 0x54, 0xca, 0xaf, 0xbf, 0xdf, 0xc5, 0x63, 0xeb, 0x85, 0x8c, 0xf9],
+      ],
+    ];
+    for (const [text, expectedBytes] of literals) {
+      const bytes = new Uint8Array(expectedBytes);
+      expect([...encode("gb18030", text)], text).toEqual(expectedBytes);
+      expect(readText(bytes), text).toEqual({
+        text: decodeDefaultOrder(bytes),
+        unsure: false,
+        encoding: "gb18030",
+      });
+      expect(readText(bytes)?.text, text).toBe(text);
+    }
+    const mixedLatinAndHan = [
+      "T恤",
+      "U盘",
+      "X光",
+      "A股",
+      "Q版",
+      "B站UP主",
+      "e人i人",
+      "AA制",
+      "N次",
+      "IT部",
+      "OK吧",
+      "PK赛",
+      "QQ号",
+      "Apple暨Google",
+      "Tom和Jerry",
+      "A或B",
+      "答B",
+      "iOS版",
+      "Mac版",
+      "K歌",
+      "A轮",
+      "D盘",
+      "app里",
+      "PPT里",
+      "GitHub上",
+      "Zoom会",
+      "word版",
+      "pdf版",
+      "Yes是",
+      "No否",
+      "Plus或Pro",
+      "按DOI",
+      "玥hello",
+      "王Sir",
+      "李Lily",
+      "张Tom",
+      "Jack马",
+      "product,qty\nT恤,2\nU盘,1\n",
+      "Meeting w/ Lily李 and Tom张\n",
+      "Word（.docx）",
+      "Markdown（.md）",
+    ];
+    for (const text of mixedLatinAndHan) {
+      const bytes = encode("gb18030", text);
+      expect(readText(bytes), text).toEqual({
+        text: decodeDefaultOrder(bytes),
+        unsure: false,
+        encoding: "gb18030",
+      });
+      expect(readText(bytes)?.text, text).toBe(text);
+    }
+    // Full-width CJK punctuation fails the Latin-word shape check immediately.
+    for (const text of ["Word（.docx）", "Markdown（.md）"]) {
+      const bytes = encode("gb18030", text);
+      expect(hasLatinWordGbShape(bytes, true), text).toBe(0);
+    }
+  });
+
+  test("10,000 generated Chinese GB18030/GBK files across Simplified, Traditional, mixed English, 1-char cells and rare names have 0 diffs from main", () => {
+    let state = 40372026;
+    const rng = () => {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state / 0x100000000;
+    };
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(rng() * items.length)] as T;
+    const simp = [
+      ..."的一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分对成会可主发年动同工也能下过子说产种面而方后多定行学法所民得经十三之进着等部度家电力里如水化高自二理起小物现实加量都两体制机当使点从业本去把性好应开它合还因由其些然前外天政四日那社义事平形相全表间样与关各重新线内数正心反你明看原又么利比或但质气第向道命此变条只没结解问意建月公无系军很情者最立代想已通并提直题党程展五果料象员革位入常文总次品式活设及管特件长求老头基资边流路级少图山统接知较将组见计别她手角期根论运农指",
+    ];
+    const trad = [
+      ..."龍門石窟與雲岡臺灣經濟發展報告會議紀錄員工手冊專案計畫書銷售金額日期陳志明林美玲黃建國張淑芬李家豪業務部會計部技術部營業收入較去年同期增加海外市場加強通路控制營運成本",
+    ];
+    const rare = [..."镕喆玥祎堃昇昊婕璐歆琪睿涵熙煜宸梓轩茗瑜瑾晟曜"];
+    const asciiWords = [
+      "Station",
+      "Report",
+      "Data",
+      "Model",
+      "API",
+      "SQL",
+      "CSV",
+      "React",
+      "Node",
+      "Server",
+      "Client",
+      "Status",
+      "Total",
+      "Price",
+      "Date",
+      "Name",
+      "Value",
+      "Team",
+      "Review",
+      "Draft",
+      "Final",
+      "the",
+      "and",
+      "for",
+      "with",
+      "from",
+      "under",
+      "after",
+      "before",
+    ];
+    const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+    let checked = 0;
+    let diffs = 0;
+    for (let i = 0; i < 10_000; i++) {
+      const mode = i % 8;
+      let text = "";
+      if (mode === 0) {
+        const len = 1 + Math.floor(rng() * 80);
+        text = Array.from({ length: len }, () => pick(simp)).join("");
+      } else if (mode === 1) {
+        const len = 1 + Math.floor(rng() * 80);
+        text = Array.from({ length: len }, () => pick(trad)).join("");
+      } else if (mode === 2) {
+        const len = 2 + Math.floor(rng() * 20);
+        text = Array.from({ length: len }, () =>
+          rng() < 0.5 ? pick(simp) + pick(simp) : pick(asciiWords),
+        ).join(rng() < 0.5 ? " " : "");
+      } else if (mode === 3) {
+        const len = 2 + Math.floor(rng() * 16);
+        const sep = pick([",", ";", "\t", " "]);
+        text = Array.from({ length: len }, () =>
+          rng() < 0.7 ? pick(simp) : String.fromCharCode(65 + Math.floor(rng() * 26)),
+        ).join(sep);
+      } else if (mode === 4) {
+        const len = 1 + Math.floor(rng() * 8);
+        text = Array.from({ length: len }, () => pick(simp) + pick(rare)).join(" ");
+      } else if (mode === 5) {
+        const len = 6 + Math.floor(rng() * 14);
+        const words = Array.from({ length: len }, () => pick(asciiWords));
+        const count = 1 + Math.floor(rng() * 4);
+        for (let k = 0; k < count; k++) {
+          const idx = Math.floor(rng() * words.length);
+          const han = rng() < 0.3 ? pick(rare) : rng() < 0.6 ? pick(trad) : pick(simp);
+          words[idx] = rng() < 0.5 ? `${han}${words[idx]}` : `${words[idx]}${han}`;
+        }
+        text = words.join(" ");
+      } else if (mode === 6) {
+        // 1..3 characters alone (including rare and Traditional).
+        const len = 1 + Math.floor(rng() * 3);
+        text = Array.from({ length: len }, () =>
+          rng() < 0.4 ? pick(rare) : rng() < 0.7 ? pick(trad) : pick(simp),
+        ).join("");
+      } else {
+        // Long Simplified + Traditional + English mixed paragraph (300..1000 chars).
+        const len = 120 + Math.floor(rng() * 250);
+        text = Array.from({ length: len }, () =>
+          rng() < 0.15 ? ` ${pick(asciiWords)} ` : rng() < 0.5 ? pick(simp) : pick(trad),
+        ).join("");
+      }
+      const bytes = encode("gb18030", `${text}\n`);
+      let validUtf8 = false;
+      try {
+        strictUtf8.decode(bytes);
+        validUtf8 = true;
+      } catch {
+        // Expected for GB18030 Chinese.
+      }
+      checked++;
+      const read = readText(bytes);
+      const expected = decodeDefaultOrder(bytes);
+      if (
+        read === null ||
+        read.text !== expected ||
+        read.unsure !== false ||
+        read.encoding !== (validUtf8 ? "utf-8" : "gb18030")
+      ) {
+        diffs++;
+      }
+    }
+    expect(checked).toBe(10_000);
+    expect(diffs).toBe(0);
+  });
+
+  test("Western single-byte sentences colliding with GB18030 read sure in their true encoding", () => {
+    const cases: [string, string][] = [
+      ["windows-1252", "Die Prüfung der Bücher für März ist abgeschlossen.\n"],
+      ["windows-1252", "Les élèves présenteront leurs travaux de l’année.\n"],
+      ["windows-1252", "Vamos discutir a situação das vendas e as informações.\n"],
+      ["windows-1252", "Vi går igenom försäljningen och årsrapporten i år.\n"],
+      [
+        "windows-1250",
+        "A holnapi értekezlet három órakor kezdődik a teremben. Megbeszéljük az őszi értékesítést és az új terveket.\n",
+      ],
+      ["windows-1250", "Nowy harmonogram obowiązuje od przyszłego poniedziałku.\n"],
+      ["windows-1250", "Vom discuta vânzările din acest trimestru şi planul.\n"],
+    ];
+    for (const [encoding, text] of cases) {
+      const bytes = encode(encoding, text);
+      // Confirm each case actually collides with strict GB18030 before testing override.
+      expect(() => new TextDecoder("gb18030", { fatal: true }).decode(bytes)).not.toThrow();
+      expect(readText(bytes), text).toEqual({ text, unsure: false, encoding });
+      expect(decodeDocumentText(bytes, encoding)).toBe(text);
+    }
+  });
+});
+
+describe("Control-delimited files, mixed-script boundaries, damaged ASCII and language families (#4032)", () => {
+  test("non-zero-byte files with multiple control codes are never refused as binary", () => {
     const hiveRow = new Uint8Array([
       0x31, 0x01, 0x4a, 0x6f, 0x73, 0xe9, 0x02, 0x41, 0x6e, 0x61, 0x01, 0x4d, 0x61, 0x64, 0x72,
       0x69, 0x64, 0x0a, 0x32, 0x01, 0x4c, 0x75, 0x69, 0x73, 0x02, 0x45, 0x76, 0x61, 0x01, 0x53,
@@ -534,13 +833,55 @@ describe("Review regression literals: F1, F3, F4, F5c (#4032)", () => {
     }
   });
 
-  test("F3(iii): named damaged-ASCII, short high-byte and non-zero UTF-16 junk inputs are never sure", () => {
+  test("single non-Latin word in an English line is never misread as sure Latin prose", () => {
+    // Exact Windows-1255 bytes for "Please send the invoice to ראיץי.\n" — must never decode sure as Czech "řáéňé".
+    const hebrewInEnglish = new Uint8Array([
+      0x50, 0x6c, 0x65, 0x61, 0x73, 0x65, 0x20, 0x73, 0x65, 0x6e, 0x64, 0x20, 0x74, 0x68, 0x65,
+      0x20, 0x69, 0x6e, 0x76, 0x6f, 0x69, 0x63, 0x65, 0x20, 0x74, 0x6f, 0x20, 0xf8, 0xe1, 0xe9,
+      0xf2, 0xe9, 0x2e, 0x0a,
+    ]);
+    const hebrewRead = readText(hebrewInEnglish);
+    expect(hebrewRead).not.toBeNull();
+    expect(hebrewRead?.unsure).toBe(true);
+    expect(hebrewRead?.text === "Please send the invoice to řáéňé.\n" && !hebrewRead.unsure).toBe(
+      false,
+    );
+
+    const singleForeignWords: [string, Uint8Array][] = [
+      ["Greek in English", encode("windows-1253", "Please send the invoice to Αθήνα.\n")],
+      ["Cyrillic 1251 in English", encode("windows-1251", "Please send the invoice to встреча.\n")],
+      ["Cyrillic KOI8-R in English", encode("koi8-r", "Please send the invoice to встреча.\n")],
+      ["Arabic in English", encode("windows-1256", "Please send the invoice to تقرير.\n")],
+      ["Thai in English", encode("windows-874", "Please send the invoice to กรุงเทพ.\n")],
+    ];
+    for (const [label, bytes] of singleForeignWords) {
+      const read = readText(bytes);
+      expect(read, label).not.toBeNull();
+      expect(read?.unsure, label).toBe(true);
+    }
+  });
+
+  test("damaged-ASCII symbols, stray high bytes, short high-byte junk and non-zero UTF-16 stay unsure", () => {
+    const ascii = (s: string) => new TextEncoder().encode(s);
     const mustNotBeSure: [string, Uint8Array][] = [
-      ["Fridaž (1252)", encode("windows-1252", "Meeting on Fridaž afternoon.\n")],
-      ["Fridaž bare (1252)", encode("windows-1252", "Fridaž")],
-      ["duÿ (1252)", encode("windows-1252", "Payment duÿ on Monday.\n")],
-      ["duÿ bare (1252)", encode("windows-1252", "duÿ")],
-      ["Tßtal … ¸ (1252)", encode("windows-1252", "Tßtal … ¸\n")],
+      [
+        "1,‰50.00",
+        new Uint8Array([
+          0x54, 0x6f, 0x74, 0x61, 0x6c, 0x20, 0x61, 0x6d, 0x6f, 0x75, 0x6e, 0x74, 0x20, 0x64, 0x75,
+          0x65, 0x3a, 0x20, 0x31, 0x2c, 0x89, 0x35, 0x30, 0x2e, 0x30, 0x30, 0x0a,
+        ]),
+      ],
+      ["1,2™0.00", new Uint8Array([...ascii("Total amount due: 1,2"), 0x99, ...ascii("0.00\n")])],
+      [
+        "updat².",
+        new Uint8Array([...ascii("The service restarted after the updat"), 0xb2, 0x2e, 0x0a]),
+      ],
+      ["Fridaž.", new Uint8Array([...ascii("Please send the invoice by Frida"), 0x9e, 0x2e, 0x0a])],
+      ["Fridaž bare", encode("windows-1252", "Fridaž")],
+      ["duÿ", new Uint8Array([...ascii("Payment du"), 0xff, ...ascii(" on Friday.\n")])],
+      ["duÿ bare", encode("windows-1252", "duÿ")],
+      ["Tßtal … ¸", new Uint8Array([0x54, 0xdf, 0x74, 0x61, 0x6c, 0x20, 0x85, 0x20, 0xb8, 0x0a])],
+      ["envoyeœ", new Uint8Array([...ascii("Message envoye"), 0x9c, ...ascii(" today.\n")])],
       ["c8 ff 92 eb ec", new Uint8Array([0xc8, 0xff, 0x92, 0xeb, 0xec])],
       ["e0 ec c3 e6 d6", new Uint8Array([0xe0, 0xec, 0xc3, 0xe6, 0xd6])],
       ["ec e5 e0 cd ef", new Uint8Array([0xec, 0xe5, 0xe0, 0xcd, 0xef])],
@@ -559,9 +900,116 @@ describe("Review regression literals: F1, F3, F4, F5c (#4032)", () => {
       expect(read, label).not.toBeNull();
       expect(read?.unsure, label).toBe(true);
     }
+
+    // Legitimate everyday symbols in place still read sure in English Windows-1252 prose.
+    for (const text of [
+      "The warehouse floor area is 18 m² after the extension.\n",
+      "Store the samples at 20 °C ± 0.5 °C until the audit finishes.\n",
+      "Total invoice due before Friday: €1,250.00 — €250.00 deposit — “paid in full.”\n",
+    ]) {
+      expect(readText(encode("windows-1252", text)), text).toEqual({
+        text,
+        unsure: false,
+        encoding: "windows-1252",
+      });
+    }
   });
 
-  test("F4: stray zero byte inside a UTF-8 character gives identical text in readText and viewer", () => {
+  test("threshold witnesses pin non-Latin word minimum, UTF-8 run purity and all-beyond-ASCII Latin reject", () => {
+    // SINGLE_NON_LATIN_MIN_WORDS (3): 1 and 2 Greek words stay unsure; 3 Greek words become sure.
+    expect(readText(encode("windows-1253", "See: συνάντηση.\n"))?.unsure).toBe(true);
+    expect(readText(encode("windows-1253", "See: συνάντηση αρχίζει.\n"))?.unsure).toBe(true);
+    expect(readText(encode("windows-1253", "See: συνάντηση αρχίζει τρεις.\n"))).toEqual({
+      text: "See: συνάντηση αρχίζει τρεις.\n",
+      unsure: false,
+      encoding: "windows-1253",
+    });
+
+    // utf8HighByteShare run-purity rule keeps single-byte Thai (accidental 3-byte triples) and
+    // KOI8-R (accidental 2-byte pairs) sure rather than misclassifying them as damaged UTF-8.
+    const thaiWithAccidentalTriples =
+      "ตารางงานใหม่จะเริ่มใช้ตั้งแต่วันจันทร์หน้าเป็นต้นไป ผลประกอบการแสดงการเติบโตอย่างต่อเนื่องในไตรมาสนี้ เราต้องจัดทำบทสรุปฉบับสมบูรณ์เสนอต่อผู้บริหาร การเปลี่ยนแปลงทั้งหมดอยู่ในเอกสารฉบับล่าสุดแล้ว การประชุมพรุ่งนี้เริ่มเวลาบ่ายสามโมงตรง\n";
+    expect(readText(encode("windows-874", thaiWithAccidentalTriples))).toEqual({
+      text: thaiWithAccidentalTriples,
+      unsure: false,
+      encoding: "windows-874",
+    });
+    const koi8WithAccidentalPairs = "Нужно подготовить отчёт для руководства.\n";
+    expect(readText(encode("koi8-r", koi8WithAccidentalPairs))).toEqual({
+      text: koi8WithAccidentalPairs,
+      unsure: false,
+      encoding: "koi8-r",
+    });
+
+    // Latin all-beyond-ASCII reject: 3-letter Hebrew word "שלם\n" must not decode as Windows-1252 "ùìí\n".
+    const hebrewWord = new Uint8Array([0xf9, 0xec, 0xed, 0x0a]);
+    const hebrewRead = readText(hebrewWord);
+    expect(hebrewRead).not.toBeNull();
+    expect(hebrewRead?.encoding).not.toBe("windows-1252");
+    expect(hebrewRead?.text).not.toBe("ùìí\n");
+  });
+
+  test("Baltic (1257), South Slavic (1250) and short Italian (1252) read cleanly", () => {
+    const families: [string, string, string][] = [
+      [
+        "Lithuanian (windows-1257)",
+        "windows-1257",
+        "Rytojaus susitikimas prasidės trečią valandą po pietų. Aptarsime šio ketvirčio pardavimus ir metinį planą. Prašome atsinešti produktų aprašymą ir naujas kainas. Sąskaita klientui buvo išsiųsta vakar vakare. Laukiame jūsų patvirtinimo iki šios savaitės pabaigos.\n",
+      ],
+      [
+        "Latvian (windows-1257)",
+        "windows-1257",
+        "Rītdienas sanāksme sāksies pulksten trijos pēcpusdienā. Pārrunāsim šī ceturkšņa pārdošanu un gada plānu. Lūdzu, paņemiet līdzi produktu aprakstu un jaunās cenas. Rēķins klientam tika nosūtīts vakar vakarā. Gaidām jūsu apstiprinājumu līdz šīs nedēļas beigām.\n",
+      ],
+      [
+        "Estonian (windows-1257)",
+        "windows-1257",
+        "Homne koosolek algab kell kolm pärastlõunal saalis. Arutame selle kvartali müüki ja järgmise aasta plaani. Palun võtke kaasa toodete kirjeldus ja uued hinnad. Arve saadeti kliendile eile õhtul tähtajaks. Ootame teie kinnitust enne selle nädala lõppu.\n",
+      ],
+      [
+        "Slovenian (windows-1250)",
+        "windows-1250",
+        "Jutrišnji sestanek se začne ob treh popoldne v dvorani. Obravnavali bomo prodajo v tem četrtletju in letni načrt. Prosimo, prinesite opis izdelkov in nove cene. Račun je bil stranki poslan včeraj zvečer. Čakamo na vašo potrditev pred koncem tega tedna.\n",
+      ],
+      [
+        "Croatian (windows-1250)",
+        "windows-1250",
+        "Sutrašnji sastanak počinje u tri sata poslijepodne. Raspravit ćemo o prodaji u ovom tromjesečju i planu. Molimo donesite opis proizvoda i ažurirane cijene. Račun je poslan klijentu jučer poslijepodne. Čekamo vašu potvrdu prije kraja ovoga tjedna.\n",
+      ],
+    ];
+    for (const [label, encoding, text] of families) {
+      expect(readText(encode(encoding, text)), label).toEqual({
+        text,
+        unsure: false,
+        encoding,
+      });
+    }
+
+    // Short Italian must never be misread as Windows-1250/1257 ("caffč č").
+    const shortItalian = [
+      "Il caffè è pronto.\n",
+      "La riunione di domani inizia alle tre del pomeriggio.\n",
+      "Discuteremo le vendite e la qualità dei nuovi servizi.\n",
+      "Per favore portate la descrizione e le novità sui prezzi.\n",
+      "La fattura è stata inviata ieri sera al cliente.\n",
+      "Attendiamo la vostra conferma entro venerdì prossimo.\n",
+      "Il reparto finanziario ha verificato tutti i documenti.\n",
+      "Il nuovo orario entrerà in vigore lunedì mattina.\n",
+      "I risultati mostrano una crescita costante nell'attività.\n",
+      "Dobbiamo preparare la relazione per la direzione già oggi.\n",
+      "Tutte le modifiche sono incluse nell'ultima novità.\n",
+    ];
+    for (const text of shortItalian) {
+      const bytes = encode("windows-1252", text);
+      const read = readText(bytes);
+      expect(read, text).not.toBeNull();
+      expect(read?.text, text).toBe(text);
+      const hasNonAscii = bytes.some((b) => b >= 0x80);
+      expect(read?.encoding, text).toBe(hasNonAscii ? "windows-1252" : "utf-8");
+    }
+  });
+
+  test("stray zero byte inside a UTF-8 character gives identical text in readText and viewer", () => {
     const bytes = new Uint8Array([
       0x63, 0x61, 0x66, 0xc3, 0x00, 0xa9, 0x20, 0x61, 0x75, 0x20, 0x6c, 0x61, 0x69, 0x74, 0x0a,
     ]);
@@ -575,7 +1023,7 @@ describe("Review regression literals: F1, F3, F4, F5c (#4032)", () => {
     expect(decodeWithEncoding(bytes, "utf-8")).toBe("café au lait\n");
   });
 
-  test("F5(c): tied single-byte readings pick windows-1252 first (unsure), never lossy UTF-8", () => {
+  test("tied single-byte readings pick windows-1252 first (unsure), never lossy UTF-8", () => {
     const tied = encode("windows-1252", "koñ\n");
     const read = readText(tied);
     expect(read).toEqual({

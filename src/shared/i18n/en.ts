@@ -282,8 +282,8 @@ export const en = {
   "library.fix.characters": "Some characters couldn’t be read: save it as UTF-8 and add it again",
   "library.fix.charactersLinked": "Some characters couldn’t be read: save it as UTF-8",
   "library.fix.encoding":
-    "Read as {encoding} — if the letters look wrong, save it as UTF-8 and add it again",
-  "library.fix.encodingLinked": "Read as {encoding} — if the letters look wrong, save it as UTF-8",
+    "Read as {encoding}. If the letters look wrong, save it as UTF-8 and add it again.",
+  "library.fix.encodingLinked": "Read as {encoding}. If the letters look wrong, save it as UTF-8.",
   "library.fix.binary": "This file holds binary data, not text",
   "library.fix.misnamed": "It’s a {kind} file: rename it to end in {extension}, then add it",
   "library.fix.open": "Open in default app",
