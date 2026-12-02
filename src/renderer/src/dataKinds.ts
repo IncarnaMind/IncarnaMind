@@ -18,6 +18,14 @@ const CLIENT_WORDS: Readonly<Record<string, Partial<Record<DataKind, MessageKey>
     "note-requests": "consent.data.note-requests.opencode",
     "own-ai-context": "consent.data.own-ai-context.opencode",
   },
+  "gemini-cli": {
+    "note-requests": "consent.data.note-requests.gemini-cli",
+    "own-ai-context": "consent.data.own-ai-context.gemini-cli",
+  },
+  "qwen-code": {
+    "note-requests": "consent.data.note-requests.qwen-code",
+    "own-ai-context": "consent.data.own-ai-context.qwen-code",
+  },
 };
 
 /**

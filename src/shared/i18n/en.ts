@@ -3935,6 +3935,14 @@ export const en = {
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. OpenCode keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
   "consent.data.own-ai-context.opencode":
     "In a note’s conversation, what OpenCode adds by its own settings: your global OpenCode configuration, instructions and skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. Project config in the conversation’s folder is off here",
+  "consent.data.note-requests.gemini-cli":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Gemini CLI keeps each conversation’s session files on this computer in its own folder (~/.gemini/tmp) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
+  "consent.data.own-ai-context.gemini-cli":
+    "In a note’s conversation, what Gemini CLI adds by its own settings: your GEMINI.md files, extensions, skills, memory, and what your own tool servers, commands, files and web pages give it, as its settings allow",
+  "consent.data.note-requests.qwen-code":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Qwen Code keeps each conversation’s session files on this computer in its own folder (~/.qwen/projects) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
+  "consent.data.own-ai-context.qwen-code":
+    "In a note’s conversation, what Qwen Code adds by its own settings: your QWEN.md files, skills, memory, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context":
     "In a note’s conversation, what Claude Code adds by its own settings: your CLAUDE.md files, its memory, your skills, and what your own servers, connectors, commands, files and web pages give it, as its settings allow",
   "consent.data.source-quotes":
@@ -9622,6 +9630,10 @@ export const en = {
     "In these runs Codex also reads your own instructions file, AGENTS.md in your Codex folder (or AGENTS.override.md, if you have one).",
   "agents.connect.opencodeServers":
     "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
+  "agents.connect.background.gemini":
+    "Checks and note requests run Gemini CLI in the background on your Gemini CLI sign-in or API key.",
+  "agents.connect.background.qwen":
+    "Note requests run Qwen Code in the background; background checks run only on verified versions (0.29.1).",
   "agents.connect.details": "Details",
   "agents.connect.fileChange": "IncarnaMind adds these lines to {path}:",
   "agents.connect.backup":
@@ -9784,6 +9796,10 @@ export const en = {
   // A check that kept more than a run may, or one that stopped after some of its marks landed (#3955).
   "agents.ownCheck.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one check, so the check stopped. Try again.",
+  "agents.ownCheck.problem.tools-unavailable":
+    "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was checked. Try again.",
+  "agents.ownCheck.problem.check-unsupported":
+    "This version of {agent} doesn’t run background checks yet. You can still ask it in a note, or open the check in {agent}.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",

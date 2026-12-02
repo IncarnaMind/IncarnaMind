@@ -3716,6 +3716,14 @@ export const zhCN = {
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。OpenCode 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）",
   "consent.data.own-ai-context.opencode":
     "在笔记的对话里，OpenCode 按它自己的设置加入的内容：你的全局 OpenCode 配置、说明和技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用对话文件夹里的项目配置",
+  "consent.data.note-requests.gemini-cli":
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Gemini CLI 会在它自己的文件夹（~/.gemini/tmp）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
+  "consent.data.own-ai-context.gemini-cli":
+    "在笔记的对话里，Gemini CLI 按它自己的设置加入的内容：你的 GEMINI.md 文件、扩展、技能、记忆，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
+  "consent.data.note-requests.qwen-code":
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Qwen Code 会在它自己的文件夹（~/.qwen/projects）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
+  "consent.data.own-ai-context.qwen-code":
+    "在笔记的对话里，Qwen Code 按它自己的设置加入的内容：你的 QWEN.md 文件、技能、记忆，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.own-ai-context":
     "在笔记的对话里，Claude Code 按它自己的设置加入的内容：你的 CLAUDE.md 文件、它的记忆、你的技能，以及你自己的服务器、连接器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.source-quotes":
@@ -8993,6 +9001,10 @@ export const zhCN = {
     "这样运行时，Codex 也会读取你自己的说明文件，即 Codex 文件夹里的 AGENTS.md（如有 AGENTS.override.md，则改读它）。",
   "agents.connect.opencodeServers":
     "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
+  "agents.connect.background.gemini":
+    "核对和笔记请求在后台运行 Gemini CLI，用你的 Gemini CLI 账号或 API 密钥。",
+  "agents.connect.background.qwen":
+    "笔记请求在后台运行 Qwen Code；后台核对仅支持已验证的版本（0.29.1）。",
   "agents.connect.details": "详情",
   "agents.connect.fileChange": "IncarnaMind 会在 {path} 中添加以下内容：",
   "agents.connect.backup": "它会把该文件现在的样子保留一份在 {path}，直到你断开连接。",
@@ -9132,6 +9144,10 @@ export const zhCN = {
   "agents.ownCheck.problem.service": "{agent} 未完成就停止了。在 {agent} 中检查登录状态和用量。",
   "agents.ownCheck.problem.too-much":
     "{agent} 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。",
+  "agents.ownCheck.problem.tools-unavailable":
+    "{agent} 无法连接 IncarnaMind 的工具，没有开始核对。再试一次。",
+  "agents.ownCheck.problem.check-unsupported":
+    "这个版本的 {agent} 暂不支持后台核对。你仍可以在笔记底部向它提问，或在 {agent} 里打开核对。",
   "agents.ownCheck.marksStay": "{why}已核对的句子保留标记。",
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).

@@ -1799,6 +1799,11 @@ export type OwnAiFailure =
    * its Tools as it is (Codex's tool list wasn't the expected one): the job goes by its link.
    */
   | "unsupported"
+  /**
+   * This version of the agent runs Note conversations here, but does not run a sealed background
+   * Check (e.g. an unverified Qwen Code version outside the verified built-in tool list; #4049).
+   */
+  | "check-unsupported"
   /** The agent's stream showed something other than its words, its reasoning and the allowed Tools. */
   | "outside"
   /** A line of the agent's stream couldn't be read. */

@@ -70,13 +70,14 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   stalled: "stalled",
   compaction: "compaction",
   unsupported: "failed",
+  "check-unsupported": "check-unsupported",
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
   // A check's sealed run registers no hook and excludes OpenCode.
   update: "failed",
   "bad-config": "failed",
-  "tools-unavailable": "failed",
+  "tools-unavailable": "tools-unavailable",
   "unusable-path": "failed",
   // A check works in a folder of the run's own, never a conversation's.
   folder: "failed",
@@ -241,9 +242,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     if (!runner) return { kind: "link" };
     if (target.kind === "reply" && !options.replyCheckGrant) return { kind: "link" };
     const tried = new Set<string>();
+    let checkUnsupported: OwnAiCheckStart | null = null;
     for (;;) {
       const picked = await pick(runner, target.scopeMindId, pairingId, tried);
-      if ("kind" in picked) return picked;
+      if ("kind" in picked)
+        return picked.kind === "link" && checkUnsupported ? checkUnsupported : picked;
       const { pairing, client } = picked;
       // A reply's Check doesn't wait for its Note's Documents as the Note's Check does (#3906):
       // it says they are being read, and starts nothing.
@@ -268,6 +271,15 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       if (options.lifetime.aborted || options.heldBack(pairing, target.scopeMindId))
         return { kind: "link" };
       const start = await launch(runner, target, pairing, client);
+      if (
+        start.kind === "problem" &&
+        start.problem === "check-unsupported" &&
+        pairingId === undefined
+      ) {
+        checkUnsupported ??= start;
+        tried.add(pairing.id);
+        continue;
+      }
       if (start.kind !== "link") return start;
       // An agent that can't be held to IncarnaMind's Tools here gives way to the next.
       tried.add(pairing.id);
@@ -523,11 +535,15 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         await endGrant(runGrant);
       };
       const runSignal = AbortSignal.any([signal, runStop.signal]);
+      // Only ACP check clients whose MCP pool connects asynchronously need `waitForToolsListed`;
+      // Claude Code and Codex never wait on it (#4049).
+      const waitForToolsListed =
+        client === "gemini-cli" || client === "qwen-code" ? runGrant.waitForToolsListed : undefined;
       void runner
         .run({
           client,
           server: runGrant.launch,
-          ...(runGrant.waitForToolsListed && { waitForToolsListed: runGrant.waitForToolsListed }),
+          ...(waitForToolsListed && { waitForToolsListed }),
           tools: CHECK_RUN_TOOLS,
           instructions: share ? NOTE_INSTRUCTIONS : INSTRUCTIONS,
           prompt,

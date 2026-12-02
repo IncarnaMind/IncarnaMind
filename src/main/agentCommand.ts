@@ -230,33 +230,36 @@ const rowsOf = (out: string): ProcessRow[] =>
     return [{ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), started }];
   });
 
-/** Each process as `ps` lists it; none where it can't be read. */
-const listProcesses = (): Promise<ProcessRow[]> =>
+/** Each process as `ps` lists it; null when `/bin/ps` failed so callers fall to the safe side. */
+const listProcesses = (): Promise<ProcessRow[] | null> =>
   new Promise((resolve) => {
     try {
       execFile("/bin/ps", PS_ARGS, PS_OPTIONS, (error, out) => {
         if (error) {
-          console.warn("Could not list the processes a run started:", error.message);
-          resolve([]);
+          console.warn(
+            "agentCommand.listProcesses: could not list processes via /bin/ps:",
+            error.message,
+          );
+          resolve(null);
           return;
         }
         resolve(rowsOf(out));
       });
     } catch (error) {
-      console.warn("Could not list the processes a run started:", error);
-      resolve([]);
+      console.warn("agentCommand.listProcesses: could not spawn /bin/ps:", error);
+      resolve(null);
     }
   });
 
 /** The same, at once: for the moment a run is asked to end, when nothing may be awaited. */
-function listProcessesNow(): ProcessRow[] {
+function listProcessesNow(): ProcessRow[] | null {
   try {
     return rowsOf(
       execFileSync("/bin/ps", PS_ARGS, { ...PS_OPTIONS, encoding: "utf8", timeout: 2_000 }),
     );
   } catch (error) {
-    console.warn("Could not list the processes a run started:", error);
-    return [];
+    console.warn("agentCommand.listProcessesNow: could not run /bin/ps:", error);
+    return null;
   }
 }
 
@@ -310,7 +313,10 @@ const killNow = (target: number) => {
  * Ends what runs of the processes noted in `folder`, each file one run's, that a crash or a forced
  * quit left behind, and forgets them (#3653). Only one that still runs as it was noted.
  */
-export async function endLeftRuns(folder: string): Promise<void> {
+export async function endLeftRuns(
+  folder: string,
+  list: () => Promise<ProcessRow[] | null> = listProcesses,
+): Promise<void> {
   if (process.platform === "win32") return;
   let names: string[];
   try {
@@ -319,7 +325,14 @@ export async function endLeftRuns(folder: string): Promise<void> {
     return;
   }
   if (names.length === 0) return;
-  const rows = await listProcesses();
+  const rows = await list();
+  if (rows === null) {
+    // Never treat "cannot tell" as "nothing is running": keep the records for the next start.
+    console.warn(
+      "agentCommand.endLeftRuns: keeping leftover process records because /bin/ps failed.",
+    );
+    return;
+  }
   for (const name of names) {
     const file = join(folder, name);
     try {
@@ -378,7 +391,9 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
     if (seen.size !== before) note();
   };
   const look = async () => {
-    if (posix) seeIn(await listProcesses());
+    if (!posix) return;
+    const rows = await listProcesses();
+    if (rows !== null) seeIn(rows);
   };
   void look();
   const watch = setInterval(() => void look(), TREE_EVERY_MS);
@@ -396,7 +411,8 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
       if (running()) {
         // What runs under it now, before it is asked to end: a command started since the last
         // look would otherwise leave with its parent unseen.
-        seeIn(listProcessesNow());
+        const nowRows = listProcessesNow();
+        if (nowRows !== null) seeIn(nowRows);
         try {
           process.kill(-pid, "SIGTERM");
         } catch {
@@ -414,6 +430,19 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
         ]);
         clearTimeout(timer);
         const rows = await listProcesses();
+        if (rows === null) {
+          // Cannot verify descendants via /bin/ps: still terminate the run's own group on the safe
+          // side and keep any already-written tracking file so the next start can retry.
+          if (pid > 1 && pid !== ownGroup) killNow(-pid);
+          if (running()) killNow(pid);
+          await noting;
+          if (noted && seen.size === 0) {
+            await rm(noted, { force: true }).catch((error: unknown) =>
+              console.warn("Could not forget what a run started:", error),
+            );
+          }
+          return;
+        }
         const { pids, groups } = stillOurs([...seen.values()], rows, { pid, running: running() });
         // Never IncarnaMind's own group, which a process that didn't start a group of its own shares.
         for (const group of groups) if (group > 1 && group !== ownGroup) killNow(-group);

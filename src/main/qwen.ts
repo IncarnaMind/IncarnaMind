@@ -100,6 +100,17 @@ export const QWEN_BUILTIN_TOOLS: readonly string[] = [
   "display_image",
 ];
 
+/** Extracts every string value from `var ToolNames={...}` in a Qwen Code bundle chunk. */
+export function extractQwenToolNames(source: string): string[] {
+  const match = /\bvar\s+ToolNames\s*=\s*\{([^}]*)\}/.exec(source);
+  if (!match?.[1]) return [];
+  const names: string[] = [];
+  for (const entry of match[1].matchAll(/:\s*"([^"]+)"/g)) {
+    if (entry[1]) names.push(entry[1]);
+  }
+  return names;
+}
+
 /** Default machine-level Qwen Code system settings file by platform. */
 export function defaultQwenSystemSettingsPath(
   platform: NodeJS.Platform = process.platform,

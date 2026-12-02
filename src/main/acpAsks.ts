@@ -132,11 +132,16 @@ function ourToolFromName(name: string, server: string): string | null {
   return null;
 }
 
+const CALL_ID_DOUBLE_UNDERSCORE =
+  /^([a-z][a-z0-9_]*)__(?:call_[A-Za-z0-9_]+|synth_[^\s]+|mcp_[A-Za-z0-9_.-]+_\d+_\d+)$/;
+const CALL_ID_DASHED = /^([a-z][a-z0-9_]*)-\d+-\d+$/;
+
 /**
  * Extracts our IncarnaMind Tool name when `toolCall` directly invokes `server`. Checks structured
- * Gemini `_meta["gemini-cli"].mcp`, explicit tool names, and (when a program omits both on an
- * auto-approved update, as Gemini CLI does) the `<qualifiedName>-<timestamp>-<counter>` `toolCallId`
- * prefix and `(<server> MCP Server)` title.
+ * Gemini `_meta["gemini-cli"].mcp` and explicit tool names first (never falling back to
+ * `toolCallId` or `title` when an explicit name is present). When a program omits both on an
+ * auto-approved update (as Gemini CLI does), matches `toolCallId` and `title` anchored at both
+ * ends against our exact server name and known IncarnaMind Tool names.
  */
 export function directOurAcpTool(toolCall: Record<string, unknown>, server: string): string | null {
   const geminiMcp = object(object(object(toolCall._meta)["gemini-cli"]).mcp);
@@ -144,22 +149,24 @@ export function directOurAcpTool(toolCall: Record<string, unknown>, server: stri
     const tool = text(geminiMcp.tool_name);
     return text(geminiMcp.server_name) === server && KNOWN_AGENT_TOOLS.has(tool) ? tool : null;
   }
-  const fromName = ourToolFromName(toolNameOf(toolCall), server);
-  if (fromName !== null) return fromName;
+  const explicitName = toolNameOf(toolCall);
+  if (explicitName !== "") return ourToolFromName(explicitName, server);
 
-  // Gemini CLI auto-approved updates carry no `name` or `_meta`, only `toolCallId`
-  // (`mcp_<server>_<tool>__call_<id>` or `mcp_<server>_<tool>-<ms>-<n>`) and `title`.
   const callId = text(toolCall.toolCallId);
   for (const prefix of [`mcp_${server}_`, `mcp__${server}__`]) {
-    if (callId.startsWith(prefix)) {
-      const rest = callId.slice(prefix.length);
-      const tool = rest.replace(/(?:__call_.*|-\d+.*)$/, "");
-      if (KNOWN_AGENT_TOOLS.has(tool)) return tool;
+    if (!callId.startsWith(prefix)) continue;
+    const rest = callId.slice(prefix.length);
+    const match = rest.includes("__")
+      ? CALL_ID_DOUBLE_UNDERSCORE.exec(rest)
+      : CALL_ID_DASHED.exec(rest);
+    const tool = match?.[1] ?? "";
+    if (tool !== "" && !rest.includes("__", tool.length + 2) && KNOWN_AGENT_TOOLS.has(tool)) {
+      return tool;
     }
   }
   const title = text(toolCall.title);
   if (title !== "") {
-    const match = /^([a-z][a-z0-9_]*)\s*\(([^)]+?)\s+MCP Server\)/i.exec(title);
+    const match = /^([a-z][a-z0-9_]*)\s*\(([^)]+?)\s+MCP Server\)$/i.exec(title);
     if (match?.[1] && match[2]?.trim() === server && KNOWN_AGENT_TOOLS.has(match[1])) {
       return match[1];
     }

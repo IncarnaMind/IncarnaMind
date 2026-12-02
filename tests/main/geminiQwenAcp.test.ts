@@ -1,7 +1,18 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { AgentLaunch, NoteAnswer } from "../../src/core/api";
 import { acpConfigOf } from "../../src/main/acpAdapter";
@@ -11,6 +22,7 @@ import {
   isDirectOurAcpServer,
   questionOfAcp,
 } from "../../src/main/acpAsks";
+import { endLeftRuns } from "../../src/main/agentCommand";
 import { inspectManagedSystemSettings } from "../../src/main/gemini";
 import {
   GEMINI_CHECK_SERVER,
@@ -20,10 +32,21 @@ import {
   runGeminiSealedCheck,
 } from "../../src/main/geminiAcp";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
-import { QWEN_BUILTIN_TOOLS, QWEN_SEALED_CHECK_VERSIONS } from "../../src/main/qwen";
-import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck } from "../../src/main/qwenAcp";
+import {
+  extractQwenToolNames,
+  QWEN_BUILTIN_TOOLS,
+  QWEN_SEALED_CHECK_VERSIONS,
+} from "../../src/main/qwen";
+import {
+  QWEN_SERVER,
+  runQwenConversation,
+  runQwenSealedCheck,
+  sweepQwenRuns,
+} from "../../src/main/qwenAcp";
 import { ASKS_NOTHING } from "../../src/renderer/src/components/noteAsk/ownAskWords";
+import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
+import { translate } from "../../src/shared/i18n";
 
 const tempDirs: string[] = [];
 
@@ -233,12 +256,23 @@ describe("managed system settings respect (pretend system file in temp home)", (
     });
   });
 
-  it("builds User-tier policy TOML (below system Admin tier) allowing only our server", () => {
-    const toml = geminiSealedPolicyToml(GEMINI_CHECK_SERVER);
-    expect(toml).toContain(`toolName = "mcp_${GEMINI_CHECK_SERVER}_*"`);
+  it("builds User-tier policy TOML (below system Admin tier) allowing only exact Check tools", () => {
+    const toml = geminiSealedPolicyToml(
+      ["check_mind_yourself", "report_check"],
+      GEMINI_CHECK_SERVER,
+    );
+    expect(toml).toContain(
+      `toolName = ["mcp_${GEMINI_CHECK_SERVER}_check_mind_yourself", "mcp_${GEMINI_CHECK_SERVER}_report_check"]`,
+    );
+    expect(toml).not.toContain(`mcp_${GEMINI_CHECK_SERVER}_*`);
     expect(toml).toContain('decision = "allow"');
     expect(toml).toContain('toolName = "*"');
     expect(toml).toContain('decision = "deny"');
+
+    const empty = geminiSealedPolicyToml([], GEMINI_CHECK_SERVER);
+    expect(empty).not.toContain('decision = "allow"');
+    expect(empty).toContain('toolName = "*"');
+    expect(empty).toContain('decision = "deny"');
   });
 });
 
@@ -447,7 +481,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       maxReplyChars: 4000,
       stallMs: 10_000,
     });
-    expect(checkEnd).toEqual({ kind: "failed", reason: "unsupported" });
+    expect(checkEnd).toEqual({ kind: "failed", reason: "check-unsupported" });
 
     const convEnd = await runQwenConversation({
       path: cli,
@@ -474,7 +508,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
     ]);
   });
 
-  it("runs sealed Check on verified Qwen 0.29.1 with --safe-mode, --allowed-mcp-server-names, and every built-in tool excluded", async () => {
+  it("runs sealed Check on verified Qwen 0.29.1 with 0700 scratch, 0600 token-free mcp.json, child-env token, and every built-in tool excluded", async () => {
     expect(QWEN_SEALED_CHECK_VERSIONS.has("0.29.1")).toBe(true);
     const dir = await makeTempDir("incarnamind-qwen-check-");
     const recordFile = join(dir, "qwen-check-record.json");
@@ -482,10 +516,22 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       dir,
       "fake-qwen.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      import { readFileSync, statSync, writeFileSync } from "node:fs";
+      import { dirname } from "node:path";
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
-      writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify(process.argv.slice(2)));
+      const mcpIdx = process.argv.indexOf("--mcp-config");
+      const mcpPath = mcpIdx >= 0 ? process.argv[mcpIdx + 1] : "";
+      const mcpText = mcpPath ? readFileSync(mcpPath, "utf8") : "";
+      const mcpMode = mcpPath ? statSync(mcpPath).mode & 0o777 : 0;
+      const scratchMode = mcpPath ? statSync(dirname(mcpPath)).mode & 0o777 : 0;
+      writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify({
+        argv: process.argv.slice(2),
+        mcpText,
+        mcpMode,
+        scratchMode,
+        childToken: process.env.INCARNAMIND_AGENT_TOKEN ?? "",
+      }));
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
       const rl = createInterface({ input: process.stdin });
       rl.on("line", (line) => {
@@ -516,7 +562,14 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       stallMs: 10_000,
     });
     expect(end).toEqual({ kind: "finished", reply: "Checked." });
-    const argv: string[] = JSON.parse(await readFile(recordFile, "utf8"));
+    const recorded: {
+      argv: string[];
+      mcpText: string;
+      mcpMode: number;
+      scratchMode: number;
+      childToken: string;
+    } = JSON.parse(await readFile(recordFile, "utf8"));
+    const { argv, mcpText, mcpMode, scratchMode, childToken } = recorded;
     expect(argv).toContain("--safe-mode");
     expect(argv).toContain("--no-chat-recording");
     expect(argv).toContain("--no-telemetry");
@@ -524,17 +577,320 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
     expect(argv).toContain(QWEN_SERVER);
     expect(argv).toContain("--mcp-config");
     expect(argv).toContain("--system-prompt");
+    // Scratch folder is 0700, mcp.json is 0600, grant token is NEVER written to mcp.json, and
+    // the child process receives the grant token strictly via env.
+    expect(scratchMode).toBe(0o700);
+    expect(mcpMode).toBe(0o600);
+    expect(mcpText).not.toContain("test-token");
+    expect(JSON.parse(mcpText)).toEqual({
+      mcpServers: {
+        [QWEN_SERVER]: {
+          command: DUMMY_SERVER.command,
+          args: [...DUMMY_SERVER.args],
+          alwaysLoadTools: true,
+        },
+      },
+    });
+    expect(childToken).toBe("test-token");
     const mcpIdx = argv.indexOf("--mcp-config");
     const mcpPath = argv[mcpIdx + 1];
     expect(mcpPath).toBeTruthy();
-    // Per-run scratch MCP config (holding the grant token) is removed once the run finishes.
+    // Per-run scratch MCP config is removed once the run finishes.
     await expect(readFile(mcpPath ?? "", "utf8")).rejects.toThrow();
     for (const tool of QWEN_BUILTIN_TOOLS) {
       expect(argv).toContain(tool);
     }
   });
 
-  it("recognizes Gemini autoEdit / Qwen auto modes and narrows hosted consent copy for Gemini & Qwen", () => {
+  it("sweeps leftover Qwen sealed-check scratch folders at next start after a crash and leaves zero grant token on disk", async () => {
+    const dir = await makeTempDir("incarnamind-qwen-crash-");
+    // Simulate a crashed process (dead PID 999999) that left its marked scratch dir behind.
+    const orphan = join(dir, "incarnamind-qwen-check-999999-leftover");
+    await mkdir(orphan, { recursive: true, mode: 0o700 });
+    await writeFile(join(orphan, ".incarnamind-qwen-check"), "", { mode: 0o600 });
+    await writeFile(
+      join(orphan, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          [QWEN_SERVER]: { command: DUMMY_SERVER.command, args: [], alwaysLoadTools: true },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    expect(existsSync(orphan)).toBe(true);
+    await sweepQwenRuns(dir);
+    expect(existsSync(orphan)).toBe(false);
+  });
+
+  it("extracts Qwen ToolNames cleanly and matches QWEN_BUILTIN_TOOLS when the Qwen package is provided", async () => {
+    expect(extractQwenToolNames('var ToolNames={A:"alpha",B:"beta"};')).toEqual(["alpha", "beta"]);
+    expect(new Set(QWEN_BUILTIN_TOOLS).size).toBe(QWEN_BUILTIN_TOOLS.length);
+    const pkgRoot = process.env.INCARNAMIND_QWEN_PACKAGE;
+    const chunksDir = pkgRoot ? join(pkgRoot, "chunks") : null;
+    if (!chunksDir || !existsSync(chunksDir)) return;
+    let found: string[] = [];
+    for (const file of await readdir(chunksDir)) {
+      if (!file.endsWith(".js")) continue;
+      const src = await readFile(join(chunksDir, file), "utf8");
+      if (!src.includes("var ToolNames={")) continue;
+      found = extractQwenToolNames(src);
+      if (found.length > 0) break;
+    }
+    expect(found.length).toBeGreaterThan(0);
+    expect([...new Set(found)].sort()).toEqual([...new Set(QWEN_BUILTIN_TOOLS)].sort());
+  });
+
+  it("rejects look-alike servers (incarnamind-notes) and look-alike tools (propose_changes__call_1) in directOurAcpTool and Note permission cards", async () => {
+    // Look-alike server `incarnamind-notes` is never taken as ours (`incarnamind` or `incarnamind-note`).
+    expect(
+      directOurAcpTool(
+        {
+          toolCallId: "mcp_incarnamind-notes_search__call_1",
+        },
+        "incarnamind-note",
+      ),
+    ).toBeNull();
+    expect(
+      directOurAcpTool(
+        {
+          toolCallId: "t1",
+          _meta: {
+            "gemini-cli": { mcp: { server_name: "incarnamind-notes", tool_name: "search" } },
+          },
+        },
+        "incarnamind-note",
+      ),
+    ).toBeNull();
+    expect(
+      directOurAcpTool(
+        { toolCallId: "t2", title: "search (incarnamind-notes MCP Server)" },
+        "incarnamind-note",
+      ),
+    ).toBeNull();
+
+    // Look-alike tool `propose_changes__call_1` on another server or forged callIds are rejected.
+    expect(
+      directOurAcpTool(
+        {
+          toolCallId: "mcp_other_propose_changes__call_1__call_99",
+          name: "mcp_other_propose_changes__call_1",
+        },
+        "incarnamind",
+      ),
+    ).toBeNull();
+    expect(
+      directOurAcpTool(
+        {
+          toolCallId: "mcp_incarnamind_propose_changes__call_1",
+          name: "mcp_other_propose_changes__call_1",
+        },
+        "incarnamind",
+      ),
+    ).toBeNull();
+    expect(
+      directOurAcpTool(
+        { toolCallId: "mcp_incarnamind_propose_changes__call_1-1700000-0" },
+        "incarnamind",
+      ),
+    ).toBeNull();
+    expect(
+      directOurAcpTool(
+        { toolCallId: "mcp_incarnamind_propose_changes__call_1__call_99" },
+        "incarnamind",
+      ),
+    ).toBeNull();
+    expect(
+      directOurAcpTool(
+        { toolCallId: "t3", title: "search (incarnamind MCP Server) trailing" },
+        "incarnamind",
+      ),
+    ).toBeNull();
+
+    // Inside a real Note conversation, permission requests for BOTH look-alikes prompt the User
+    // (never auto-allowed).
+    const dir = await makeTempDir("incarnamind-lookalike-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const cli = await writeFakeCli(
+      dir,
+      "fake-gemini-lookalike.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      let promptId = null;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "la1" } });
+        else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          send({
+            id: "perm-1",
+            method: "session/request_permission",
+            params: {
+              sessionId: "la1",
+              toolCall: {
+                toolCallId: "mcp_incarnamind-notes_search__call_1",
+                title: "search (incarnamind-notes MCP Server)",
+                _meta: { "gemini-cli": { mcp: { server_name: "incarnamind-notes", tool_name: "search" } } },
+              },
+              options: [
+                { optionId: "allow", name: "Allow once", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+          });
+        } else if (msg.id === "perm-1") {
+          send({
+            id: "perm-2",
+            method: "session/request_permission",
+            params: {
+              sessionId: "la1",
+              toolCall: {
+                toolCallId: "mcp_other_propose_changes__call_1__call_99",
+                name: "mcp_other_propose_changes__call_1",
+                title: "propose_changes__call_1 (other MCP Server)",
+              },
+              options: [
+                { optionId: "allow", name: "Allow once", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+          });
+        } else if (msg.id === "perm-2") {
+          send({ method: "session/update", params: { sessionId: "la1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Both asked." } } } });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+    const asks: OwnAiAsk[] = [];
+    const end = await runGeminiConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Note instructions.",
+      prompt: "Try look-alikes.",
+      session: null,
+      kept: async () => {},
+      own: {
+        ask: async (asked) => {
+          asks.push(asked);
+          return "deny";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Both asked." });
+    expect(asks).toHaveLength(2);
+    expect(asks[0]?.action).toMatchObject({
+      kind: "tool",
+      server: "incarnamind-notes",
+      value: "search",
+    });
+    expect(asks[1]?.action).toMatchObject({
+      kind: "tool",
+      server: "other",
+      value: "propose_changes__call_1",
+    });
+  });
+
+  it("keeps leftover process records when /bin/ps fails in endLeftRuns instead of treating cannot-tell as nothing running", async () => {
+    const dir = await makeTempDir("incarnamind-ps-fail-");
+    const rec = join(dir, "12345.json");
+    await writeFile(rec, JSON.stringify([{ pid: 12345, pgid: 12345, started: "Mon Jan 1" }]));
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await endLeftRuns(dir, async () => null);
+      expect(existsSync(rec)).toBe(true);
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("keeps Gemini system settings untouched, never passes --admin-policy by default, and puts GEMINI_SYSTEM_MD and workspace settings strictly in our scratch folder", async () => {
+    const dir = await makeTempDir("incarnamind-gemini-admin-");
+    const sysFile = join(dir, "system-settings.json");
+    const sysContent = JSON.stringify({ mcp: { enabled: true } });
+    await writeFile(sysFile, sysContent, "utf8");
+    const sysStatBefore = await stat(sysFile);
+    const recordFile = join(dir, "gemini-record.json");
+    const cli = await writeFakeCli(
+      dir,
+      "fake-gemini-admin.mjs",
+      `
+      import { readFileSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("0.71.1"); process.exit(0); }
+      const policyIdx = process.argv.indexOf("--policy");
+      const adminIdx = process.argv.indexOf("--admin-policy");
+      writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify({
+        argv: process.argv.slice(2),
+        cwd: process.cwd(),
+        systemMd: process.env.GEMINI_SYSTEM_MD ?? "",
+        policyFile: policyIdx >= 0 ? process.argv[policyIdx + 1] : "",
+        hasAdminFlag: adminIdx >= 0,
+        wsSettings: JSON.parse(readFileSync(join(process.cwd(), ".gemini", "settings.json"), "utf8")),
+      }));
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "g1" } });
+        else if (msg.method === "session/prompt") {
+          send({ method: "session/update", params: { sessionId: "g1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } } } });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const end = await runGeminiSealedCheck({
+      path: cli,
+      server: DUMMY_SERVER,
+      tools: ["check_mind_yourself"],
+      instructions: "Sealed check instructions.",
+      prompt: "Check note.",
+      systemSettingsPath: sysFile,
+      scratchRoot: dir,
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    const rec = JSON.parse(await readFile(recordFile, "utf8")) as {
+      cwd: string;
+      systemMd: string;
+      policyFile: string;
+      hasAdminFlag: boolean;
+      wsSettings: Record<string, unknown>;
+    };
+    expect(rec.hasAdminFlag).toBe(false);
+    const realDir = await realpath(dir);
+    expect(resolve(rec.cwd).startsWith(realDir)).toBe(true);
+    expect(resolve(rec.systemMd).startsWith(resolve(dir))).toBe(true);
+    expect(resolve(rec.policyFile).startsWith(resolve(dir))).toBe(true);
+    expect(rec.wsSettings).toMatchObject({
+      tools: { core: [] },
+      skills: { enabled: false },
+      hooksConfig: { enabled: false },
+      experimental: { autoMemory: false },
+      general: { enableAutoUpdate: false },
+      telemetry: { enabled: false },
+    });
+    expect(await readFile(sysFile, "utf8")).toBe(sysContent);
+    expect((await stat(sysFile)).mtimeMs).toBe(sysStatBefore.mtimeMs);
+  });
+
+  it("recognizes Gemini autoEdit / Qwen auto modes and keeps hosted consent and privacy copy accurate for Gemini & Qwen", () => {
     expect(ASKS_NOTHING.has("autoEdit")).toBe(true);
     expect(ASKS_NOTHING.has("auto")).toBe(true);
     expect(ASKS_NOTHING.has("yolo")).toBe(true);
@@ -552,5 +908,19 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
         sends: [],
       }),
     ).toBe("consent.flow.hosted-agents.purpose.noteAndCheck");
+
+    for (const client of ["gemini-cli", "qwen-code"] as const) {
+      for (const kind of ["note-requests", "own-ai-context"] as const) {
+        const key = dataKindKey("hosted-agents", kind, client);
+        expect(key).toBe(`consent.data.${kind}.${client}`);
+        for (const lang of ["en", "zh-CN"] as const) {
+          const text = translate(lang, key);
+          expect(text).not.toContain("Claude Code");
+          expect(text).not.toContain("CLAUDE.md");
+          expect(text).not.toContain("call help");
+          expect(text).not.toContain("通话助手");
+        }
+      }
+    }
   });
 });

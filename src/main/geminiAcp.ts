@@ -10,10 +10,10 @@
  * - Sealed background Checks run in a fresh IncarnaMind-owned scratch folder with workspace
  *   `tools.core = []` (allowlist), `skills.enabled = false`, `hooksConfig.enabled = false`,
  *   `experimental.autoMemory = false`, `general.enableAutoUpdate = false`, `telemetry.enabled = false`,
- *   `-e none`, `GEMINI_SYSTEM_MD`, and a User-tier `--policy` TOML allowing only
- *   `mcp_incarnamind-note_*` (`priority = 500`, `4.500`) and denying `*` (`priority = 450`, `4.450`)
- *   so any machine-level System Settings or Admin Policy (Tier 5, `5.xxx`) stays untouched and
- *   always outranks our policy.
+ *   `-e none`, `GEMINI_SYSTEM_MD`, and a User-tier `--policy` TOML allowing only the run's exact
+ *   `mcp_incarnamind-note_<tool>` names (`priority = 500`, `4.500`) and denying `*`
+ *   (`priority = 450`, `4.450`) so any machine-level System Settings or Admin Policy (Tier 5,
+ *   `5.xxx`) stays untouched and always outranks our policy.
  */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -63,21 +63,29 @@ function classifyGeminiError(error: unknown): OwnAiFailure {
  * Policy TOML for a sealed Gemini CLI Check, passed through `--policy` (User tier 4) so any
  * system Admin policy (Tier 5) automatically outranks our allow rule while user policies in
  * `~/.gemini/policies` are replaced and `tools.core = []` (`4.24` deny-all) is cleanly outranked
- * only for IncarnaMind's own server.
+ * only for this run's exact Check tools.
+ *
+ * Lists exact `mcp_<server>_<tool>` names rather than a `mcp_<server>_*` wildcard: tighter on our
+ * own server, and avoids Gemini CLI 0.71.1's wildcard `_serverName` prefix mismatch where
+ * `DiscoveredMCPToolInvocation` passes `mcp_<server>` while `matchesWildcard` expects `<server>`.
  */
-export function geminiSealedPolicyToml(serverName = GEMINI_CHECK_SERVER): string {
-  return [
-    "[[rule]]",
-    `toolName = "mcp_${serverName}_*"`,
-    'decision = "allow"',
-    "priority = 500",
-    "",
-    "[[rule]]",
-    'toolName = "*"',
-    'decision = "deny"',
-    "priority = 450",
-    "",
-  ].join("\n");
+export function geminiSealedPolicyToml(
+  tools: readonly string[],
+  serverName = GEMINI_CHECK_SERVER,
+): string {
+  const qualified = tools.map((tool) => `mcp_${serverName}_${tool}`);
+  const lines: string[] = [];
+  if (qualified.length > 0) {
+    lines.push(
+      "[[rule]]",
+      `toolName = [${qualified.map((name) => JSON.stringify(name)).join(", ")}]`,
+      'decision = "allow"',
+      "priority = 500",
+      "",
+    );
+  }
+  lines.push("[[rule]]", 'toolName = "*"', 'decision = "deny"', "priority = 450", "");
+  return lines.join("\n");
 }
 
 function formatGeminiFirstPrompt(instructions: string, prompt: string): string {
@@ -177,7 +185,9 @@ async function prepareGeminiSealedCheck(
       mode: 0o600,
     });
     const policyFile = join(scratch, "sealed.toml");
-    await writeFile(policyFile, geminiSealedPolicyToml(GEMINI_CHECK_SERVER), { mode: 0o600 });
+    await writeFile(policyFile, geminiSealedPolicyToml(run.tools, GEMINI_CHECK_SERVER), {
+      mode: 0o600,
+    });
     const systemPromptFile = join(scratch, "system.md");
     await writeFile(systemPromptFile, run.instructions, { mode: 0o600 });
 

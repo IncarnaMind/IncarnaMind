@@ -10,7 +10,7 @@
  *   `--no-telemetry`, `--allowed-mcp-server-names incarnamind-note`, `--system-prompt …`, and
  *   `--exclude-tools` for every built-in tool, while respecting any machine-level system settings.
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
@@ -81,11 +81,12 @@ async function prepareQwenSealedCheck(
   environment: Readonly<Record<string, string | undefined>>,
 ): Promise<AcpPreparedSealedCheck> {
   const checked = await qwenVersion(run.path, run.signal);
-  if (checked.kind !== "ok" || !QWEN_SEALED_CHECK_VERSIONS.has(checked.version)) {
+  if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
+  if (!QWEN_SEALED_CHECK_VERSIONS.has(checked.version)) {
     console.info(
-      `Qwen Code ${checked.kind === "ok" ? checked.version : "(unverified)"} runs no sealed check here; falling back to conversation.`,
+      `Qwen Code ${checked.version} runs no sealed check here; falling back to conversation.`,
     );
-    return { kind: "failed", reason: "unsupported" };
+    return { kind: "failed", reason: "check-unsupported" };
   }
 
   const systemPath = run.systemSettingsPath ?? qwenSystemSettingsPath(environment);
@@ -104,11 +105,13 @@ async function prepareQwenSealedCheck(
     });
 
   try {
+    await chmod(scratch, 0o700);
     await writeFile(join(scratch, CHECK_MARK), "", { mode: 0o600 });
     const mcpFile = join(scratch, "mcp.json");
     // `--safe-mode` forces `toolSearchThreshold = 0`, deferring MCP tools behind `tool_search`
-    // unless `alwaysLoadTools: true` is set; `--mcp-config` passes that flag without leaving any
-    // built-in tool (not even `tool_search`/`tool_call`) registered.
+    // unless `alwaysLoadTools: true` is set. Qwen's stdio MCP transport inherits sanitized child
+    // `process.env`, so the grant token stays strictly in the child env and is never written to
+    // `mcp.json`.
     await writeFile(
       mcpFile,
       `${JSON.stringify({
@@ -116,7 +119,6 @@ async function prepareQwenSealedCheck(
           [QWEN_SERVER]: {
             command: run.server.command,
             args: [...run.server.args],
-            env: { ...run.server.env },
             alwaysLoadTools: true,
           },
         },
@@ -142,7 +144,7 @@ async function prepareQwenSealedCheck(
     return {
       kind: "ready",
       args,
-      env: {},
+      env: { ...run.server.env },
       cwd: scratch,
       mcpServers: [],
       cleanup,

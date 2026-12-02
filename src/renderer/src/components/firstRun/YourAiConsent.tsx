@@ -52,6 +52,8 @@ export function YourAiConsent({
   const claudeCode = connects.find((client) => client.id === "claude-code");
   const codex = connects.some((client) => client.id === "codex");
   const opencode = connects.some((client) => client.id === "opencode");
+  const geminiCli = connects.some((client) => client.id === "gemini-cli");
+  const qwenCode = connects.some((client) => client.id === "qwen-code");
   const said = one
     ? t(propose ? "setupPage.ai.consent.one.write" : "setupPage.ai.consent.one", { agent })
     : t(propose ? "setupPage.ai.consent.many.write" : "setupPage.ai.consent.many", { agents });
@@ -102,6 +104,16 @@ export function YourAiConsent({
       {opencode && (
         <p data-testid="setup-consent-opencode-servers" className={dialogTextClass}>
           {t("agents.connect.opencodeServers")}
+        </p>
+      )}
+      {geminiCli && (
+        <p data-testid="setup-consent-background-gemini" className={dialogTextClass}>
+          {t("agents.connect.background.gemini")}
+        </p>
+      )}
+      {qwenCode && (
+        <p data-testid="setup-consent-background-qwen" className={dialogTextClass}>
+          {t("agents.connect.background.qwen")}
         </p>
       )}
       {installs && <InstallDisclosure testId="setup-consent-install" />}

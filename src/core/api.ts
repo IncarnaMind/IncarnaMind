@@ -13625,6 +13625,10 @@ export type OwnAiCheckProblem =
   | "changed"
   /** It printed more of one request than IncarnaMind keeps, and was stopped (#3955). */
   | "too-much"
+  /** The agent never finished connecting to IncarnaMind's Tools before the check started (#4049). */
+  | "tools-unavailable"
+  /** This version of the agent doesn't run sealed background checks here (Note conversations still work; #4049). */
+  | "check-unsupported"
   | "failed";
 
 /**
@@ -13771,7 +13775,10 @@ export interface NoteRequestInput {
  * the connection may only read and the request would change something.
  */
 export type NoteTurnProblem =
-  | Exclude<OwnAiCheckProblem, "reading" | "partly-checked" | "changed" | "evidence-unkept">
+  | Exclude<
+      OwnAiCheckProblem,
+      "reading" | "partly-checked" | "changed" | "evidence-unkept" | "check-unsupported"
+    >
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"

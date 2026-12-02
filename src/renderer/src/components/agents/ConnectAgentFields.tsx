@@ -148,6 +148,16 @@ export function ConnectAgentFields({
           {t("agents.connect.opencodeServers")}
         </p>
       )}
+      {client.id === "gemini-cli" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.gemini")}
+        </p>
+      )}
+      {client.id === "qwen-code" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.qwen")}
+        </p>
+      )}
       {client.id === "other" && (
         <label className="flex flex-col gap-1">
           <span className={fieldLabelClass}>{t("agents.connect.name")}</span>
