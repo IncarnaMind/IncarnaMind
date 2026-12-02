@@ -365,3 +365,40 @@ export function normaliseText(text: string): string {
   }
   return out;
 }
+
+/**
+ * The blocks whose characters `normaliseText` reads as other Chinese characters: radicals, Kangxi
+ * radicals, ideographic description and Hangzhou numerals, enclosed and squared ideographs, and the
+ * compatibility ideographs.
+ */
+const HAN_LOOK_ALIKES: readonly (readonly [number, number])[] = [
+  [0x2e80, 0x33ff],
+  [0xf900, 0xfaff],
+  [0x1f200, 0x1f2ff],
+  [0x2f800, 0x2fa1f],
+];
+const HAN = /\p{Script=Han}/u;
+let lookAlikes: Map<string, string[]> | null = null;
+
+/**
+ * The characters a text may hold where `normaliseText` reads the Chinese character `char`: itself,
+ * and those it folds into it, such as the Kangxi radical "⼤" for "大" or "㍻" for "平" and "成".
+ * Text that holds none of them doesn't hold `char` once normalised (#3989).
+ */
+export function rawForms(char: string): readonly string[] {
+  if (lookAlikes === null) {
+    lookAlikes = new Map();
+    for (const [from, to] of HAN_LOOK_ALIKES) {
+      for (let code = from; code <= to; code++) {
+        const raw = String.fromCodePoint(code);
+        for (const read of new Set(normaliseText(raw))) {
+          if (read === raw || !HAN.test(read)) continue;
+          const forms = lookAlikes.get(read);
+          if (forms) forms.push(raw);
+          else lookAlikes.set(read, [raw]);
+        }
+      }
+    }
+  }
+  return [char, ...(lookAlikes.get(char) ?? [])];
+}

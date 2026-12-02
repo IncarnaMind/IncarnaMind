@@ -607,7 +607,7 @@ function paragraphText(client: MindClient, index: number): string {
 async function marksIn(core: Core, client: MindClient) {
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     sentence: span.sentence.text.replaceAll(INLINE_NODE, "").trim(),
     check: span.check,
     shown: claimCheckShown(span.check, {
@@ -622,7 +622,7 @@ async function marksIn(core: Core, client: MindClient) {
 
 /** The states of the marks the client sees now. */
 const statesIn = (client: MindClient) =>
-  claimSpans(readMind(client)).map((span) => span.check.state);
+  claimSpans(readMind(client), null).map((span) => span.check.state);
 
 describe("What the assistant writes is checked once it lands, the reply not waiting", {
   timeout: 30_000,
@@ -746,7 +746,7 @@ describe("What the assistant writes is checked once it lands, the reply not wait
       "+ Tides",
       "+ Neap tides are twice as strong ⟨found⟩.",
     ]);
-    const [mark] = claimSpans(readMind(client));
+    const [mark] = claimSpans(readMind(client), null);
     expect(mark?.check).toMatchObject({
       state: "unsupported",
       action: "check-against-documents",
@@ -756,7 +756,7 @@ describe("What the assistant writes is checked once it lands, the reply not wait
     expect(lastResult(model)).toContain(CHECKED_AFTER);
     expect(lastResult(model)).not.toContain("not supported");
     await resolveChanges(client, "accept");
-    expect(claimSpans(readMind(client))).toHaveLength(1);
+    expect(claimSpans(readMind(client), null)).toHaveLength(1);
     expect(await core.planMindCheck(change?.mindId ?? "", "changed")).toMatchObject({
       kind: "unchanged",
     });
@@ -768,7 +768,7 @@ describe("What the assistant writes is checked once it lands, the reply not wait
       content: `## Tides\n\n${OWN_VIEW} [^1].`,
     });
 
-    const [span] = claimSpans(readMind(client));
+    const [span] = claimSpans(readMind(client), null);
     expect(span?.check.unsupported).toMatchObject({
       word: "own-view",
       reason: "The Documents hold nothing on the quay wall's height.",
@@ -1188,7 +1188,7 @@ describe("What the assistant writes is checked once it lands, the reply not wait
     let page: MindClient | null = null;
     const moonMarked = () =>
       page !== null &&
-      claimSpans(readMind(page)).some(
+      claimSpans(readMind(page), null).some(
         (span) => span.sentence.text.startsWith("Spring tides") && span.check.state === "supported",
       );
     let markedWhileWaiting = false;
@@ -1279,7 +1279,7 @@ describe("What the assistant writes is checked once it lands, the reply not wait
       ({ core: started, client: connected }) => {
         started.on("writtenCheck.progress", (event) => progress.push(event));
         connected.doc.on("update", () => {
-          seen.push(claimSpans(readMind(connected)).map((span) => span.check.state));
+          seen.push(claimSpans(readMind(connected), null).map((span) => span.check.state));
         });
       },
     );
@@ -2798,7 +2798,7 @@ describe("What the assistant writes is checked once it lands, the reply not wait
       content: `${OVERSTATED} [^1]. ${UNBACKED} [^1]. ${UNBACKED} [^1].`,
     });
 
-    const spans = claimSpans(readMind(client)).filter((span) =>
+    const spans = claimSpans(readMind(client), null).filter((span) =>
       span.sentence.text.startsWith(UNBACKED),
     );
     expect(spans.map((span) => span.check.state)).toEqual(["unsupported", "unsupported"]);

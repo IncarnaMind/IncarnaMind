@@ -307,7 +307,7 @@ async function roundsOf(pair: Pair) {
       mode: "all",
     });
     await client.settled();
-    const [span] = claimSpans(readMind(client));
+    const [span] = claimSpans(readMind(client), null);
     rounds.push({
       state: span?.check.state ?? "missing",
       ran: ran.kind,

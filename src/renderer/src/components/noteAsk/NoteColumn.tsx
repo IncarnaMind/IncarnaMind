@@ -4,6 +4,7 @@ import type { NoteQuestion, NoteStep, NoteTurn } from "../../../../core/api";
 import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
+import { countUniqueReads } from "../../../../shared/noteRead";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
@@ -35,18 +36,16 @@ import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
+import { madeKind, madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, keptLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
-import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
+import { FailedStepsList, GroupedStepsList, ReadLabel, StepLine } from "./StepRows";
 
 type Translate = ReturnType<typeof useT>;
-
-/** The Tools whose steps make or change a Note the User may open. */
-const MAKES = new Set(["create_mind", "propose_changes", "save_as_word"]);
 
 /** "claude-sonnet-5-5" as people say it: "Sonnet 5.5". */
 export const shortModel = (id: string): string => {
@@ -86,25 +85,29 @@ function stoppedOf(steps: readonly NoteStep[], t: Translate): string {
 
 /** What a run read, in words: the Note and the Documents; null when it read none. */
 function readOf(steps: readonly NoteStep[], t: Translate): string | null {
-  const mind = steps.find((step) => step.kind === "call" && step.tool === "read_mind");
-  const documents = [
-    ...new Set(
-      steps.flatMap((step) => (step.kind === "call" && step.documentId ? [step.summary] : [])),
-    ),
-  ];
-  const [only] = documents;
-  const named = mind?.kind === "call" ? mind.summary : null;
-  return named && documents.length > 1
-    ? t("noteColumn.what.mindAnd", { mind: named, count: documents.length })
-    : named && only
-      ? t("noteColumn.what.mindAndOne", { mind: named, document: only })
-      : named
-        ? t("noteColumn.what.mind", { mind: named })
-        : documents.length > 1
-          ? t("noteColumn.what.docs", { count: documents.length })
-          : only
-            ? t("noteColumn.what.doc", { document: only })
-            : null;
+  const mind = steps.find(
+    (step) => step.kind === "call" && step.tool === "read_mind" && step.done !== false,
+  );
+  const reads = steps.filter(
+    (step): step is Extract<NoteStep, { kind: "call" }> =>
+      step.kind === "call" && step.tool === "read_passages" && step.done !== false,
+  );
+  const count = countUniqueReads(reads);
+  const only =
+    count === 1
+      ? (reads
+          .map((step) => (step.readBatch ? (step.readBatch.names[0] ?? "") : step.summary.trim()))
+          .find((name) => name !== "") ?? null)
+      : null;
+  const named = mind?.kind === "call" && mind.summary.trim() !== "" ? mind.summary : null;
+  if (named && count > 1) return t("noteColumn.what.mindAnd", { mind: named, count });
+  if (named && only) return t("noteColumn.what.mindAndOne", { mind: named, document: only });
+  if (named && count === 1) return t("noteColumn.what.mindAndOneDoc", { mind: named });
+  if (named) return t("noteColumn.what.mind", { mind: named });
+  if (count > 1) return t("noteColumn.what.docs", { count });
+  if (only) return t("noteColumn.what.doc", { document: only });
+  if (count === 1) return t("noteColumn.what.oneDoc");
+  return null;
 }
 
 /**
@@ -451,7 +454,7 @@ function Turn({
   const groupedFinished = groupNoteSteps(steps);
   const failedSteps = failedStepsOf(finishedSteps);
   const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
-  const made = finishedSteps.filter((step) => madeKind(step) !== null);
+  const made = madeStepsOf(finishedSteps);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle = (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle;
@@ -934,14 +937,6 @@ function NotSent({
   );
 }
 
-const madeKind = (step: NoteStep): "note" | "changed" | "file" | null => {
-  if (step.kind !== "call" || !MAKES.has(step.tool) || step.done === false) return null;
-  if (step.tool === "create_mind") return "note";
-  if (step.tool === "propose_changes" && step.mindId && step.waiting) return "changed";
-  if (step.tool === "save_as_word" && step.file) return "file";
-  return null;
-};
-
 /** What a reply made or changed, other than the Note in front, a card each. */
 function MadeCards({ steps }: { steps: readonly NoteStep[] }) {
   if (steps.length === 0) return null;
@@ -962,6 +957,7 @@ function MadeCard({ step }: { step: NoteStep }) {
   const minds = useAppStore((state) => state.minds);
   if (step.kind !== "call" || !kind) return null;
   if (kind === "file") return step.file ? <SavedFileCard file={step.file} /> : null;
+  if (kind === "handed") return step.handed ? <SavedFileCard handed={step.handed} /> : null;
   const mindId =
     step.mindId ?? minds.find((each) => kind === "note" && each.title === step.summary)?.id;
   const live = mindId ? minds.find((each) => each.id === mindId) : undefined;
@@ -1035,6 +1031,11 @@ function LiveSteps({
 
   const liveStepLabel = (): ReactNode => {
     if (liveRead !== null) {
+      if (liveRead.readBatch && liveRead.count <= liveRead.readBatch.total) {
+        return (
+          <ReadLabel batch={liveRead.readBatch} kind="doing" className="note-column-live-text" />
+        );
+      }
       return (
         <span className="note-column-live-text">
           {liveRead.count > 1

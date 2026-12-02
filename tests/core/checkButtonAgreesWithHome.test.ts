@@ -267,7 +267,7 @@ async function notes() {
     });
     if (!open.state) throw new Error("The open Note has no state.");
     const at = { running, asked: null, waiting: false, justChecked: false };
-    const marked = claimSpans(readMind(client)).length;
+    const marked = claimSpans(readMind(client), null).length;
     const view = workbook
       ? verifyButtonOf(
           {

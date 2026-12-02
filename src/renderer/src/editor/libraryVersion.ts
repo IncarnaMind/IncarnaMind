@@ -8,11 +8,11 @@ import { useEffect, useState } from "react";
 import { LIBRARY_FACTS } from "../../../shared/libraryFacts";
 import { core } from "../core";
 import { useAppStore } from "../store";
-import { claimSpans } from "./claimChecks";
+import { claimSpansIn } from "./claimChecks";
 
 const countsLibrary = (editor: Editor): boolean =>
   !editor.isDestroyed &&
-  claimSpans(editor.state.doc).some(({ check }) =>
+  claimSpansIn(editor.state).some(({ check }) =>
     check.versions?.some((version) => version.documentId === LIBRARY_FACTS),
   );
 

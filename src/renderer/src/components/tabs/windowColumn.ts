@@ -22,8 +22,18 @@ export const WindowColumnContext = createContext<WindowColumn>({
   drawn: false,
 });
 
-/** The column's width, as `styles.css` › `.note-column` draws it. */
-const COLUMN_WIDTH = 360;
+/** The column's default width (#3759, #4044). */
+export const COLUMN_DEFAULT = 360;
+
+/**
+ * The least the column can narrow to (#4044): wide enough that the input's box keeps its 300px
+ * inner floor (`@container note-ask-input`) and the Note chip, model, mode and Send stay on one row
+ * in English and Chinese.
+ */
+export const COLUMN_MIN = 328;
+
+/** The 1px ResizeRod standing between the column and the tab groups (#4044). */
+const COLUMN_DIVIDER = 1;
 
 /**
  * The least a Note keeps beside its column: about 490px of text, as the page views of the User's AI
@@ -36,14 +46,45 @@ const NOTE_PANE = 570;
 const OTHER_PANE = 400;
 
 /**
- * Whether the column fits beside `groups` groups in a card `card` px wide: the Note it follows keeps
- * `NOTE_PANE` and its scrollbar's room, and every other group `OTHER_PANE`; when it doesn't, the
- * conversation opens upward from the input at the Note's foot.
+ * The widest the column may grow in a card `card` px wide beside `groups` groups while keeping
+ * `NOTE_PANE` (+ `scrollbar`) for the Note and `OTHER_PANE` for every other group (#4044).
  */
-export const columnFits = (card: number | null, groups: number, scrollbar = 0): boolean =>
-  card !== null &&
-  card - COLUMN_WIDTH - Math.max(0, groups - 1) >=
-    NOTE_PANE + scrollbar + Math.max(0, groups - 1) * OTHER_PANE;
+export const columnMax = (card: number | null, groups: number, scrollbar = 0): number => {
+  if (card === null) return 0;
+  const otherGroups = Math.max(0, groups - 1);
+  return Math.floor(
+    card - COLUMN_DIVIDER - otherGroups - (NOTE_PANE + scrollbar + otherGroups * OTHER_PANE),
+  );
+};
+
+/**
+ * The width the column draws at in a card `card` px wide beside `groups` groups, given the User's
+ * remembered width: clamped down to `COLUMN_MIN` as the window narrows, and `null` once even
+ * `COLUMN_MIN` no longer leaves every group its least (#4044).
+ */
+export const columnWidthInUse = (
+  remembered: number,
+  card: number | null,
+  groups: number,
+  scrollbar = 0,
+): number | null => {
+  const max = columnMax(card, groups, scrollbar);
+  if (card === null || max < COLUMN_MIN) return null;
+  return Math.round(Math.min(Math.max(remembered, COLUMN_MIN), max));
+};
+
+/**
+ * Whether a column `width` px wide (defaulting to `COLUMN_MIN`) fits beside `groups` groups in a
+ * card `card` px wide: the Note it follows keeps `NOTE_PANE` and its scrollbar's room, and every
+ * other group `OTHER_PANE`; when it doesn't, the conversation opens upward from the input at the
+ * Note's foot.
+ */
+export const columnFits = (
+  card: number | null,
+  groups: number,
+  scrollbar = 0,
+  width = COLUMN_MIN,
+): boolean => card !== null && columnMax(card, groups, scrollbar) >= width;
 
 /**
  * The groups' shares of `room` px as they are drawn with the column beside them: the group at

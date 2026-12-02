@@ -1545,6 +1545,7 @@ export const zhCN = {
   "claim.reason.empty": "模型的回复是空的。",
   "claim.reason.cut-short": "模型的回复达到长度上限，已截断。",
   "claim.reason.no-evidence": "不显示结论：模型给出的引文不在那个文档中。",
+  "claim.reason.no-quote": "不显示结论：模型没有给出引文。",
   "claim.reason.number-unquoted":
     "不显示结论：找到的引文都没有给出这个数字，当前模型也无法用文档里的数字算出它。请对照文档核实。",
   "claim.reason.number-not-worked-out":
@@ -3940,6 +3941,8 @@ export const zhCN = {
   "usageData.card.decline": "不发送",
   "usageData.card.what": "会发送什么",
   "usageData.card.example": "例如：",
+  "usageData.example.ownAiCheck":
+    "Claude Code 用 15 到 60 秒核对了 6 到 20 句：6 到 20 句有依据，1 到 5 句与文档矛盾",
   "usageData.example.question": "用 Anthropic 的云端模型提了一个问题",
   "usageData.example.answer": "一个回答用了 6 秒，有 3 处引用，每处都找到了引文",
   "usageData.example.documents": "添加了 2 个文档：一个 PDF 和一个 Word 文件",
@@ -5315,6 +5318,8 @@ export const zhCN = {
   "checkRecord.models.one": "{model}，1 次句子核对",
   "checkRecord.models.other": "{model}，{count} 次句子核对",
   "checkRecord.kind.sentence": "句子",
+  "checkRecord.kind.part": "部分",
+  "checkRecord.kind.passage": "段落",
   "checkRecord.kind.citation": "引用",
   "checkRecord.sentences.heading": "对照文档核对的句子（{count}）",
   "checkRecord.sentences.none": "还没有核对过任何句子。",
@@ -5339,6 +5344,8 @@ export const zhCN = {
   "checkRecord.column.service": "服务",
   "checkRecord.column.checked": "核对时间（UTC）",
   "checkRecord.column.person": "人工核对",
+  "checkRecord.column.sentenceNumber": "句子序号",
+  "checkRecord.keptInsideUnnamed": "仅在所在文件夹内使用",
   "checkRecord.person": "{name} · {time}",
   "checkRecord.notInNote": "当前笔记中没有",
   "checkRecord.person.changed": "{name} · {time} · 核对后已改动",
@@ -8262,9 +8269,9 @@ export const zhCN = {
   "agents.deck.proposeLeft.other":
     "为免结果过长，还有 {count} 条提醒没有列出（{overflow} 处超出文本框、{unfound} 个未找到的引用）：请在 IncarnaMind 中查看待确认的幻灯片修改，或减少单次修改的页数。",
   "agents.search.left.one":
-    "本页还有 1 个段落放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
+    "本页还有 1 条结果放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
   "agents.search.left.other":
-    "本页还有 {count} 个段落放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
+    "本页还有 {count} 条结果放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
   "agents.search.clipped":
     "该段落已截断以控制长度：请调用 read_passages 并把 passageId 设为“{passageId}”分段读取。",
   "agents.search.phrasesTooMuch":
@@ -8273,10 +8280,22 @@ export const zhCN = {
     "还有 {count} 个文档未列出：请用相同的 phrases 并把 from 设为 {from} 再次调用 search。",
   "agents.search.phrasesClipped":
     "“{document}”中找到的句子没有全部放下：more 是其余的句数；用更长的短语可以找得更少。",
+  "agents.search.phrasesUnsearched.one":
+    "给出的 {given} 个短语中，第 {first} 个没有搜索：一次调用最多搜索 {phrases} 个短语，合计不超过 {sentences} 句。请在另一次调用中搜索这个短语。",
+  "agents.search.phrasesUnsearched.other":
+    "给出的 {given} 个短语中，第 {first} 至第 {last} 个没有搜索：一次调用最多搜索 {phrases} 个短语，合计不超过 {sentences} 句。请在另一次调用中搜索这些短语。",
+  "agents.search.phraseInPart":
+    "第 {phrase} 个短语只搜索了前 {sentences} 句：一次调用最多搜索 {sentences} 句。请在另一次调用中搜索其余的句子。",
   "agents.search.phrasesForgotten":
     "这一页之前的各页已不再保留，例如在多次其他搜索之后：请用相同的 phrases 从 0 重新调用 search。",
   "agents.search.phrasesNone":
     "这些文档中没有句子含有 {phrases}：请少写几个词，只写这类句子都有的词，不写会变化的名称和数字。",
+  "agents.search.emptyScope": "这里没有可搜索的内容：所搜索的文件夹里没有文档。",
+  "agents.search.pastEnd": "第 {page} 页已超出搜索结果的最后一页（第 {last} 页）。",
+  "agents.search.fromPastEnd.one":
+    "from 为 {from} 时没有结果：这次搜索共有 1 条结果，从 0 开始编号。",
+  "agents.search.fromPastEnd.other":
+    "from 为 {from} 时没有结果：这次搜索共有 {count} 条结果，从 0 开始编号。",
   "agents.search.stopped": "搜索在完成前被停止了。",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.write.refusedLeft.one":
@@ -8292,7 +8311,12 @@ export const zhCN = {
   "agents.write.refusedLeftCanvas.other":
     "为免结果过长，还有 {count} 项未写入的内容没有列出：调用 read_canvas（canvasId 设为“{canvasId}”）可读取页面。",
   "agents.mind.listDocsTrimmed":
-    "部分文件夹中的文档多于这里列出的数量，list_minds 不会再列出其余的：用 search 加 phrases，或用 read_passages 加 folderId，可以读到全部文档。",
+    "部分文件夹中的文档多于这里列出的数量：把文件夹的 documentsAfter 作为 after 传入，即可列出后面的文档。用 search 加 phrases，或用 read_passages 加 folderId，可以读到全部文档。",
+  "agents.mind.listDocsLeft.one":
+    "这个文件夹里还有 1 个文档：把它的 documentsAfter 作为 after 传入即可列出。",
+  "agents.mind.listDocsLeft.other":
+    "这个文件夹里还有 {count} 个文档：把它的 documentsAfter 作为 after 传入即可列出后面的文档。",
+  "agents.mind.listDocsEnd": "这个文件夹的文档已全部列出。",
   "agents.mind.listFoldersLeft.one":
     "还有 1 个文件夹放不下：用 list_minds 并把 after 设为“{after}”即可列出。",
   "agents.mind.listFoldersLeft.other":
@@ -8313,13 +8337,24 @@ export const zhCN = {
   "agents.check.claimsLeft.other":
     "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.sentencesLeft.one":
-    "共 {total} 句，还剩 1 句：请先用 report_check 提交这些结果，再调用 check_mind_yourself。",
+    "共 {total} 句，还剩 1 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。",
   "agents.check.sentencesLeft.other":
-    "共 {total} 句，还剩 {count} 句：请先用 report_check 提交这些结果，再调用 check_mind_yourself。",
+    "共 {total} 句，还剩 {count} 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。",
   "agents.check.sentencesLeftAgain.one":
-    "共 {total} 句，还剩 1 句：请先用 report_check 提交这些结果，再把 again 设为 true 调用 check_mind_yourself。",
+    "共 {total} 句，还剩 1 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。这次核对中调用 check_mind_yourself 时，须把 again 设为 true。",
   "agents.check.sentencesLeftAgain.other":
-    "共 {total} 句，还剩 {count} 句：请先用 report_check 提交这些结果，再把 again 设为 true 调用 check_mind_yourself。",
+    "共 {total} 句，还剩 {count} 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。这次核对中调用 check_mind_yourself 时，须把 again 设为 true。",
+  "agents.check.rulesAlone":
+    "以上是判断这篇笔记中句子的规则；下一句太长，无法和规则一起给出。请调用 {call} 获取这一句。",
+  "agents.check.nextOnCall":
+    "这篇笔记的下一句太长，无法随这次交回的结果一起给出。请调用 {call} 获取这一句。",
+  "agents.check.rulesRepeated": "以下规则与之前相同，在这里重复一遍，方便你对照。",
+  "agents.check.redoUnreported.one": "第 {sentences} 句排在最前：你交回的结果里没有这一句。",
+  "agents.check.redoUnreported.other": "第 {sentences} 句排在最前：你交回的结果里没有这些句子。",
+  "agents.check.redoUnconfirmed.one":
+    "第 {sentences} 句排在最前：IncarnaMind 无法采用你交回的这一句的结果。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的 cite 引用、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
+  "agents.check.redoUnconfirmed.other":
+    "第 {sentences} 句排在最前：IncarnaMind 无法采用你交回的这些句子的结果。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的 cite 引用、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
   "agents.check.sentenceTooLong.one": "有 1 句话太长，无法一次核对，已标为未核对。",
   "agents.check.sentenceTooLong.other": "有 {count} 句话太长，无法一次核对，已标为未核对。",
   "agents.check.reportLeft":
@@ -8340,6 +8375,11 @@ export const zhCN = {
     "这不是整篇文档：其 {total} 个段落中还有最后 1 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
   "agents.read.left.other":
     "这不是整篇文档：其 {total} 个段落中还有 {count} 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
+  "agents.list.noParts": "内容太多，这里无法分成几部分：请用搜索。",
+  "agents.list.notCounted":
+    "本次列表未统计部分数：用 folderId 和 part 1 调用 read_passages 即可统计。",
+  "agents.list.reading":
+    "带有 parts 和 plan 时，read_passages 可读取文件夹全文。查找某个事实时请用搜索；要看开头或结尾等具体位置时，直接读对应的部分；涉及全文的请求可一次读取全部部分，达到 {tokens} 个 token 及以上时每次按顺序读几部分，并在回答中说明哪些部分没有读。",
   "agents.read.partsTooMuch":
     "这些文档内容太多，无法整篇读取：请用 phrases 搜索，或一次少读几个文档。",
   "agents.read.noSuchPart": "没有第 {part} 部分：这些文档共分 {parts} 部分。",
@@ -8360,10 +8400,21 @@ export const zhCN = {
   "agents.read.gone": "本部分不含 {names}：统计各部分之后已被删除、移走或不再共享。",
   "agents.read.goneAsked":
     "统计这些部分之后已被删除或不再共享：{names}。请用不含它们的 documentIds、不带 plan 重新读取第 1 部分。",
+  "agents.read.goneAskedAll":
+    "统计这些部分之后已被删除或不再共享：{names}。请求读取的文档已全部不可用。",
   "agents.read.passageUnknown":
     "该文档中没有段落“{passageId}”。去掉 passageId 即可从头读取该文档，或使用 search 或 read_passages 返回的 passageId。",
   "agents.read.partsOrOne":
-    "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
+    "from 和 passageId 从某个段落起读一篇文档，part 读取分好的一部分：不要在一次调用里同时使用。请用 documentId 加 from 或 passageId 调用 read_passages，或用 folderId、documentIds 或 documentId 加 part 调用。",
+  "agents.read.folderOrIds":
+    "folderId 和 documentIds 都指定了要读的内容：请只用其中一个加 part 调用 read_passages。",
+  "agents.read.oneOrMany":
+    "documentId 指定一篇文档，而 folderId 或 documentIds 还指定了其他文档：要读这一篇，用 documentId 加 part 调用 read_passages；要全部读取，用 folderId 或 documentIds 加 part 调用，不带 documentId。",
+  "agents.read.partOfWhat":
+    "part 是 folderId、documentIds 或 documentId 所指内容的一部分：请用其中一个加 part 调用 read_passages。",
+  "agents.read.notInPart": "plan {plan} 的第 {part} 部分没有“{document}”的内容：它在{parts}。",
+  "agents.read.alone.other":
+    "plan {plan} 读取的是其他文档：这是“{document}”{parts} 部分中的第 {part} 部分，按它自己的 plan {own}。请用这个 plan 继续读。",
   "agents.read.unread": "未读取：“{document}”（{why}）。",
   "agents.unread.line": "已读取 {total} 篇文档中的 {read} 篇。未读取：{names}。",
   "agents.unread.group": "{names}（{why}）",
@@ -8380,6 +8431,10 @@ export const zhCN = {
     "这不是整篇文档：其余内容在 plan {plan} 的{parts}，请先读取，再写关于它的内容。",
   "agents.read.state.nextLater":
     "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在 plan {plan} 的{parts}，请都读完，再写关于它的内容。",
+  "agents.read.state.laterBeyond":
+    "这不是整篇文档：其余内容在 plan {plan} 的{parts}。如果没有读这些部分就回答，请在回答中说明哪些部分没有读。",
+  "agents.read.state.nextLaterBeyond":
+    "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在 plan {plan} 的{parts}。如果没有读这些就回答，请在回答中说明哪些内容没有读。",
   "agents.read.parts.one": "第 {from} 部分",
   "agents.read.parts.other": "第 {from} 至 {to} 部分",
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
@@ -8412,10 +8467,16 @@ export const zhCN = {
     "这次运行中，IncarnaMind 只为 hand_over_file 按路径打开文件。请使用共享给这个智能体的文档和笔记。",
   "agents.problem.read-only":
     "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
+  "agents.problem.checkUnshared":
+    "这篇笔记或其核对所需的文档未共享给此智能体，这次核对已停止：这次调用没有写入任何内容，之前提交的结果依然有效。",
+  "agents.problem.checkTimedOut":
+    "这次核对已达到 IncarnaMind 的时间上限，已停止。已经提交的结果依然有效，之后不再接收任何内容。",
   "agents.problem.stopped": "用户已在 IncarnaMind 中停止这个请求，没有写入任何内容。",
   "agents.problem.noLongerShared":
     "这篇笔记已不再共享给此智能体，这个请求已停止，没有写入任何内容。",
   "agents.problem.changed": "智能体读取后，这篇笔记有了改动。重新读取，再提出修改。",
+  "agents.problem.passageChanged":
+    "读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
   "agents.problem.waiting": "{paragraph} 已有修订待处理。先在 IncarnaMind 中接受或拒绝。",
   "agents.problem.busy": "IncarnaMind 正在写入 {paragraph}。写完后再试。",
   "agents.problem.citedOutOfReach":
@@ -8446,6 +8507,10 @@ export const zhCN = {
   "agents.check.stopped.plan-limit": "核对因达到 AI 模型套餐的限额而停止。",
   "agents.check.taskChanged":
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
+  "agents.check.taskUnknown":
+    "IncarnaMind 现在没有这个任务。请调用 check_mind_yourself 获取还需判断的句子（如果你在重新核对每个句子，须把 again 设为 true），再交回结果。",
+  "agents.check.againUntracked":
+    "IncarnaMind 没有记录这次重新核对每个句子时已判断了哪些句子，因此不能说这次核对已完成。请把 again 设为 true 调用 check_mind_yourself 继续：它会重新给出每个句子。",
   "agents.check.framingChanged":
     "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留。请重新调用 check_mind_yourself 核对。",
   "agents.check.rowsNotRead":
@@ -8470,8 +8535,32 @@ export const zhCN = {
     "第 {n} 句尚未标记，因为{cite}无法保留；请用 cite 或 run_analysis 重新引用该段落，再重新交回第 {n} 句。",
   "agents.check.evidenceUnkept.ended":
     "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
+  "agents.check.reasonKeptInside": "原因保存在未与这个智能体共享的文件夹内。",
   "agents.check.unknownSentence.one": "第 {sentences} 句不在这次核对中。",
   "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
+  "agents.check.alreadyReported.one": "第 {sentences} 句已在这次核对中交回过结果。",
+  "agents.check.alreadyReported": "第 {sentences} 句已在这次核对中交回过结果。",
+  "agents.check.offLatestPage.one":
+    "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出它时再交回。",
+  "agents.check.offLatestPage":
+    "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出这些句子时再交回。",
+  "agents.check.againStands.one":
+    "第 {sentences} 句在这一页给出之后开始的重新核对每个句子中已有结果，这个结果依然有效；这次交回的该句结果未保存。",
+  "agents.check.againStands":
+    "第 {sentences} 句在这一页给出之后开始的重新核对每个句子中已有结果，这些结果依然有效；这次交回的这些句子的结果未保存。",
+  "agents.check.nextPageFailed":
+    "这次交回的结果已写入，但无法给出这篇笔记接下来的句子；请调用 {call} 继续。",
+  "agents.check.unknownCites.one":
+    "第 {sentences} 句未标记，因为所给引用不在记录中。请带 cited: true 调用 search 或 read_passages 获取新的引用标识后再交回结果。",
+  "agents.check.unknownCites":
+    "第 {sentences} 句未标记，因为所给引用不在记录中。请带 cited: true 调用 search 或 read_passages 获取新的引用标识后再交回结果。",
+  "agents.check.changedCites.one":
+    "第 {sentences} 句未标记，因为读取之后{documents}的该段落有了改动。请带 cited: true 重新读取{documents}后再交回结果。",
+  "agents.check.changedCites":
+    "第 {sentences} 句未标记，因为读取之后{documents}的相关段落有了改动。请带 cited: true 重新读取{documents}后再交回结果。",
+  "agents.check.changedCites.fallbackDocument": "该文档",
+  "agents.check.handleChanged":
+    "读取之后“{document}”的该段落有了改动；请带 cited: true 重新读取“{document}”。",
   "agents.check.nextDrawFailed":
     "这次交回的结果已写入，但搜索文档以加载下一批句子失败；请调用 check_mind_yourself 继续。",
   "agents.check.results": "请提供 results：每个句子一条结果，最多 {max} 条。",
@@ -8494,9 +8583,41 @@ export const zhCN = {
   "agents.check.sheetsMore":
     "工作簿内容还有后续部分：请先用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完剩余部分后再做判断。",
   "agents.check.sheetsDone": "工作簿的所有部分都已给出，请判断各句并调用 report_check。",
+  "agents.check.counted":
+    "这次核对已完成：counts 是笔记页面现在统计的结果。请把这些数字告诉用户，不要自己另行计数。",
+  "agents.check.countedStands":
+    "这次核对的每个结果都有效，之前各页的与最后一页的一样：每个结果都是基于 IncarnaMind 给出的句子判断的，即使这些句子可能已不在你的上下文中。请就整篇笔记回复用户。",
+  "agents.check.countedUnseen.one":
+    "这次核对已完成：counts 是你能看到的笔记结果。其中 1 个句子由用户用你无法读取的文档核对过：counts 把它计为未核对，但用户的页面会显示它的结果。请把这些数字告诉用户，并说明页面上会显示这一句的结果，不要自己另行计数。",
+  "agents.check.countedUnseen.other":
+    "这次核对已完成：counts 是你能看到的笔记结果。其中 {count} 个句子由用户用你无法读取的文档核对过：counts 把它们计为未核对，但用户的页面会显示它们的结果。请把这些数字告诉用户，并说明页面上会显示这些句子的结果，不要自己另行计数。",
+  "agents.check.holds.one": "IncarnaMind 保存了这次核对的 1 个结果，对应{sentences}。",
+  "agents.check.holds.other": "IncarnaMind 保存了这次核对的 {count} 个结果，对应{sentences}。",
+  "agents.check.holdsOfTask": "任务 {task} 的第 {numbers} 句",
+  "agents.check.holdsCountOfTask.one": "任务 {task} 的 1 句",
+  "agents.check.holdsCountOfTask.other": "任务 {task} 的 {count} 句",
+  "agents.check.holdsCounted": "IncarnaMind 保存了这次核对的 {count} 个结果，对应{sentences}。",
+  "agents.check.holdsOfTasks":
+    "IncarnaMind 保存了这次核对的 {count} 个结果，对应它的 {tasks} 个任务中的句子。",
+  "agents.check.holdsGiven.one":
+    "IncarnaMind 已在这次核对之前的一个结果中完整给出这个句子，你的程序之后可能已把那个结果从视图中清除。如果它判为有依据或矛盾，其结果基于一条 IncarnaMind 在文档中找到了引文的引用，或经 IncarnaMind 确认的 run_analysis 结果或计算过程。这个结果依然有效：不要再次判断这个句子，也不要告诉用户它存疑。",
+  "agents.check.holdsGiven.other":
+    "IncarnaMind 已在这次核对之前的结果中完整给出这些句子，你的程序之后可能已把那些结果从视图中清除。其中判为有依据或矛盾的结果，都基于 IncarnaMind 在文档中找到了引文的引用，或经 IncarnaMind 确认的 run_analysis 结果或计算过程。这些结果依然有效：不要再次判断这些句子，也不要告诉用户它们存疑。",
+  "agents.check.nextOfCheck.one":
+    "以下是这次核对共 {total} 句中的下一句，在它自己的任务 {task} 下编号为第 {numbers} 句。",
+  "agents.check.nextOfCheck.other":
+    "以下是这次核对共 {total} 句中的接下来 {count} 句，在它们自己的任务 {task} 下编号为第 {numbers} 句。",
+  "agents.check.againOver.one":
+    "这份笔记正在进行的核对已在任务 {task} 下给出 1 个句子，并保存了它的结果，这个结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
+  "agents.check.againOver.other":
+    "这份笔记正在进行的核对已在任务 {task} 下给出 {given} 个句子，并保存了其中 {count} 个句子的结果，这些结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
+  "agents.check.againOverTasks":
+    "这份笔记正在进行的核对已在 {tasks} 个任务下（最后一个是 {task}）给出 {given} 个句子，并保存了其中 {count} 个句子的结果，这些结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
   "agents.check.reportNothingLeft":
     "这篇笔记没有要核对的句子了：需要结果的句子都已经有了结果。请回答用户。",
   "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",
+  "agents.check.sheetsFromNotWorkbook":
+    "这篇笔记不是工作簿，没有工作表分段：sheetsFrom 只用于工作簿笔记，值为结果给出的 sheetsNext。请不带 sheetsFrom 调用 check_mind_yourself 获取这篇笔记的句子；每次 report_check 的结果会给出接下来的句子。",
   "agents.check.sheetsFromNoTask":
     "你目前没有这篇笔记进行中的工作簿核对任务：请先不带 sheetsFrom 调用 check_mind_yourself。",
   "agents.check.sheetsTaskMismatch":
@@ -8712,6 +8833,8 @@ export const zhCN = {
     "未添加：该段落已不再共享或已变更，请带 cited: true 重新读取文档。",
   "agents.propose.citationHandleChanged":
     "未添加：读取之后该文档有了改动，这句话已不在原来的位置。请带 cited: true 重新读取。",
+  "agents.propose.citationHandleChangedNamed":
+    "未添加：读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
   "agents.propose.citationMalformed":
     "未添加：引用标记格式有误。请使用 cited: true 返回的句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的引用标识。",
   "agents.propose.citationTooManyFiles":
@@ -9142,6 +9265,11 @@ export const zhCN = {
   "noteAsk.doing.list_minds": "正在查看你的笔记",
   "noteAsk.doing.search": "正在你的文档中搜索“{summary}”",
   "noteAsk.doing.read_passages": "正在读“{summary}”",
+  "noteAsk.doing.read_passages.two": "正在读“{first}”和“{second}”",
+  "noteAsk.doing.read_passages.more": "正在读“{first}”、“{second}”等 {total} 个文档",
+  "noteAsk.doing.read_passages.oneMore": "正在读“{first}”等 {total} 个文档",
+  "noteAsk.doing.read_passages.folder.one": "正在读“{folder}” · 1 个文档",
+  "noteAsk.doing.read_passages.folder": "正在读“{folder}” · {total} 个文档",
   "noteAsk.doing.cite": "正在核对引文",
   "noteAsk.doing.propose_changes": "正在修改“{summary}”",
   "noteAsk.doing.create_mind": "正在写“{summary}”",
@@ -9155,7 +9283,7 @@ export const zhCN = {
   "noteAsk.doing.report_check": "正在保存核对结果",
   "noteAsk.doing.read_canvas": "正在读页面",
   "noteAsk.doing.read_request": "正在读你的请求",
-  "noteAsk.doing.hand_over_file": "正在将文件加入资料库",
+  "noteAsk.doing.hand_over_file": "正在将“{summary}”加入资料库",
   "noteAsk.doing.read_deck": "正在读演示文稿",
   "noteAsk.doing.propose_deck_changes": "正在修改演示文稿",
   "noteAsk.doing.reply": "正在回复",
@@ -9192,6 +9320,7 @@ export const zhCN = {
   "noteAsk.doing.own.skill": "正在使用技能",
   "noteAsk.showInNotes": "在笔记视图中查看",
   "noteAsk.doing.save_as_word.any": "正在生成 Word 文件",
+  "noteAsk.doing.hand_over_file.any": "正在将文件加入资料库",
   "noteAsk.done.held.one": "这篇笔记中有 1 处修改等你确认。",
   "noteAsk.done.held.other": "这篇笔记中有 {count} 处修改等你确认。",
   "noteAsk.busy": "{agent} 还在处理上一个请求。先停止它，再提新的请求。",
@@ -9211,7 +9340,14 @@ export const zhCN = {
   "noteAsk.doing.cite.from": "正在核对“{document}”中的引文",
   "noteColumn.readingDocs": "正在读 {count} 个文档",
   "noteColumn.readDocs": "读了 {count} 个文档",
+  "noteColumn.readDocs.one": "读了 1 个文档",
   "noteColumn.readDoc.any": "读了一个文档",
+  "noteColumn.readDoc.two": "{first}、{second}",
+  "noteColumn.readDoc.more": "{first}、{second}等 {total} 个文档",
+  "noteColumn.readDoc.oneMore": "{first}等 {total} 个文档",
+  "noteColumn.readDoc.count": "{count} 个文档",
+  "noteColumn.readDoc.folder.one": "{folder} · 1 个文档",
+  "noteColumn.readDoc.folder": "{folder} · {total} 个文档",
   "noteColumn.failed.read_passages": "无法读取“{summary}”",
   "noteColumn.failed.read_passages.any": "无法读取文档",
   "noteColumn.failed.read_mind": "无法读取“{summary}”",
@@ -9224,6 +9360,8 @@ export const zhCN = {
   "noteColumn.failed.create_mind.any": "未能新建笔记",
   "noteColumn.failed.save_as_word": "未能保存“{summary}”",
   "noteColumn.failed.save_as_word.any": "未能保存 Word 文件",
+  "noteColumn.failed.hand_over_file": "未能将“{summary}”加入资料库",
+  "noteColumn.failed.hand_over_file.any": "未能将文件加入资料库",
   "noteColumn.failed.run_analysis": "未能计算数字",
   "noteColumn.failed.publish_canvas": "未能制作页面",
   "noteColumn.failed.read_canvas": "无法读取页面",
@@ -9250,14 +9388,29 @@ export const zhCN = {
   "noteColumn.stopped.nothing": "已停止，还没读任何内容。",
   "noteColumn.what.mindAnd": "“{mind}”和 {count} 个文档",
   "noteColumn.what.mindAndOne": "“{mind}”和“{document}”",
+  "noteColumn.what.mindAndOneDoc": "“{mind}”和 1 个文档",
   "noteColumn.what.mind": "“{mind}”",
   "noteColumn.what.docs": " {count} 个文档",
   "noteColumn.what.doc": "“{document}”",
+  "noteColumn.what.oneDoc": " 1 个文档",
   "noteColumn.made.note": "笔记",
   "noteColumn.made.open": "打开",
+  "noteColumn.saved.openLabel": "打开“{title}”",
+  "noteColumn.saved.checkLabel": "核对“{title}”",
+  "noteColumn.saved.showLabel.mac": "在访达中显示“{title}”",
+  "noteColumn.saved.showLabel.other": "在文件夹中显示“{title}”",
+  "noteColumn.saved.deleted": "已从资料库删除。",
+  "noteColumn.saved.tooMany": "未核对：手动输入的数字超过 {most} 个。",
+  "noteColumn.saved.tooManyItems": "未核对：可核对的内容超过 {most} 项。",
+  "noteColumn.saved.notChecked.local-mode": "未核对：已开启“所有内容都留在这台电脑上”。",
+  "noteColumn.saved.notChecked.consent-needed": "未核对：尚未允许发送到 AI 模型服务。",
+  "noteColumn.saved.notChecked.no-documents": "未核对：此文件夹里没有可用来核对的文档。",
+  "noteColumn.saved.notChecked.failed": "未能核对：{message}",
+  "noteColumn.saved.notChecked.cancelled": "未核对：核对在完成前已停止。",
   "noteColumn.made.waiting.one": "1 处修改等你确认",
   "noteColumn.made.waiting.other": "{count} 处修改等你确认",
   "noteColumn.close": "隐藏对话",
+  "noteColumn.resize": "调整对话栏宽度：← 和 → 也可移动；双击恢复默认宽度",
   "noteColumn.worked": "用时 {seconds} 秒",
   "noteColumn.model": "这篇笔记的对话所用的模型",
   "noteAsk.modelNone": "模型",
@@ -9458,6 +9611,11 @@ export const zhCN = {
   "noteAsk.did.list_minds": "查看了你的笔记",
   "noteAsk.did.search": "在你的文档中搜索了“{summary}”",
   "noteAsk.did.read_passages": "读了“{summary}”",
+  "noteAsk.did.read_passages.two": "读了“{first}”和“{second}”",
+  "noteAsk.did.read_passages.more": "读了“{first}”、“{second}”等 {total} 个文档",
+  "noteAsk.did.read_passages.oneMore": "读了“{first}”等 {total} 个文档",
+  "noteAsk.did.read_passages.folder.one": "读了“{folder}” · 1 个文档",
+  "noteAsk.did.read_passages.folder": "读了“{folder}” · {total} 个文档",
   "noteAsk.did.cite": "核对了引文",
   "noteAsk.did.propose_changes": "修改了“{summary}”",
   "noteAsk.did.create_mind": "写了“{summary}”",
@@ -9477,7 +9635,8 @@ export const zhCN = {
   "noteAsk.did.report_check": "保存了核对结果",
   "noteAsk.did.read_canvas": "读了页面",
   "noteAsk.did.read_request": "读了你的请求",
-  "noteAsk.did.hand_over_file": "将文件加入了资料库",
+  "noteAsk.did.hand_over_file": "将“{summary}”加入了资料库",
+  "noteAsk.did.hand_over_file.any": "将文件加入了资料库",
   "noteAsk.did.read_deck": "读了演示文稿",
   "noteAsk.did.propose_deck_changes": "修改了演示文稿",
   "noteAsk.did.other": "调用了 IncarnaMind",
@@ -9527,7 +9686,7 @@ export const zhCN = {
   "noteAsk.problem.service": "{agent} 未完成就停止了。",
   "noteAsk.problem.too-much": "{agent} 写出的内容超过了 IncarnaMind 为一次请求保留的上限，已停止。",
   "noteAsk.problem.too-long":
-    "{agent} 已停止：文档超出了这个 AI 模型一次能读取的量。减少要问的文档，或换一个能读取更多内容的模型。",
+    "{agent} 已停止：内容超出了这个 AI 模型一次能读取的量。缩小要问的范围，或换一个能读取更多内容的模型。",
   "noteAsk.kept": "{why}在此之前完成的内容都已保留。",
   "noteAsk.problem.read-only": "{agent} 只能读取。允许它提出修改吗？",
   "error.agent.meetingUnavailable": "这场会议的转写稿暂时无法读取。",

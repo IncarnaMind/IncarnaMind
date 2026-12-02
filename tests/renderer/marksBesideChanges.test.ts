@@ -102,7 +102,7 @@ describe("Marks beside a change (#2362)", () => {
     markSentence(paragraph as Y.XmlElement, 0, "npm test".length, CHECK_ATTRS);
     const roundTripped = yXmlFragmentToProseMirrorRootNode(fragment, schema);
     expect(() => roundTripped.check()).not.toThrow();
-    expect(claimSpans(roundTripped)).toHaveLength(1);
+    expect(claimSpans(roundTripped, null)).toHaveLength(1);
   });
 
   // protects=inline code still holds no other look or comment, while taking AI text (generated), a change's marks and a sentence check (#2362, #3839, #3961); fails_when=code can be bold or a link, or excludes generated, claimCheck or a change's mark
@@ -171,7 +171,7 @@ describe("Marks beside a change (#2362)", () => {
 
     const checkedDoc = yXmlFragmentToProseMirrorRootNode(fragment, schema);
     expect(() => checkedDoc.check()).not.toThrow();
-    const spans = claimSpans(checkedDoc);
+    const spans = claimSpans(checkedDoc, null);
     expect(spans).toHaveLength(1);
     expect(spans[0]?.sentence.text).toBe(fullText);
 
@@ -302,7 +302,7 @@ describe("Marks beside a change (#2362)", () => {
     const openedNew = boundEditorTo(beforeDoc);
     expect(() => openedNew.state.doc.check()).not.toThrow();
     expect(openedNew.state.doc.textContent).toBe("KPI-03 is $10M.");
-    expect(claimSpans(openedNew.state.doc)).toHaveLength(1);
+    expect(claimSpans(openedNew.state.doc, null)).toHaveLength(1);
     const newCodeRuns: string[] = [];
     openedNew.state.doc.descendants((node) => {
       if (node.isText && node.marks.some((m) => m.type.name === INLINE_CODE_MARK)) {
@@ -338,7 +338,7 @@ describe("Marks beside a change (#2362)", () => {
 
     const openedInPrevious = bind(afterDoc, previousExtensions());
     expect(openedInPrevious.state.doc.textContent).toBe("KPI-03 is $10M.KPI-03 = $10M");
-    expect(claimSpans(openedInPrevious.state.doc)).toHaveLength(2);
+    expect(claimSpans(openedInPrevious.state.doc, null)).toHaveLength(2);
     const prevCodeRuns: string[] = [];
     openedInPrevious.state.doc.descendants((node) => {
       if (node.isText && node.marks.some((m) => m.type.name === INLINE_CODE_MARK)) {

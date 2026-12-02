@@ -32,6 +32,7 @@ const NEAP = "Neap tides have the largest range of the month.";
 const PENGUINS = "Penguins nest on the cliffs above the harbour.";
 const TWICE = "Spring tides happen twice a month";
 const LARGEST = "The range of a spring tide is the largest of the month.";
+const COUNTED = translate("en", "agents.check.counted");
 
 const NOT_YOURS =
   "Only a note this agent wrote with create_mind can be checked. It didn’t write this one.";
@@ -143,7 +144,7 @@ async function marks(setup: Awaited<ReturnType<typeof written>>) {
   const { core, client, coast } = setup;
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     text: span.sentence.text,
     state: claimCheckShown(span.check, {
       footing: "not-yet-known",
@@ -189,7 +190,13 @@ describe("a check the User asks of their own AI, on a Note they wrote (#3622)", 
     expect(given.sentences.map((each) => each.text)).toEqual([SPRING, NEAP, PENGUINS]);
     expect(
       structured(await report(claude.agent, mindId, given.task, await judged(claude.agent, given))),
-    ).toMatchObject({ marked: 3, unconfirmed: [], unreported: [], next: null });
+    ).toMatchObject({
+      marked: 3,
+      unconfirmed: [],
+      unreported: [],
+      next: COUNTED,
+      counts: { supported: 0, needLook: 2, notChecked: 0, canBeCited: 1, ownViews: 0 },
+    });
 
     expect(await marks(setup)).toEqual([
       { text: SPRING, state: "supported", by: ["Claude Code"], quote: TWICE },
@@ -345,7 +352,7 @@ describe("a check the User asks of their own AI, on a Note they wrote (#3622)", 
         { n: n(SPRING), verdict: "supported", cites: [await cited(claude.agent, TWICE)] },
       ]),
     );
-    expect(reported).toMatchObject({ marked: 2, unconfirmed: [], unreported: [], next: null });
+    expect(reported).toMatchObject({ marked: 2, unconfirmed: [], unreported: [], next: COUNTED });
     // The ask ended cleanly: library unsettled is settled, not unconfirmed.
     expect(refusal(await task(claude.agent, mindId))).toBe(NOT_YOURS);
 
@@ -355,7 +362,7 @@ describe("a check the User asks of their own AI, on a Note they wrote (#3622)", 
         new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash])),
         await core.libraryListsVersion(mindId),
       );
-      return claimSpans(readMind(client)).map((span) => ({
+      return claimSpans(readMind(client), null).map((span) => ({
         text: span.sentence.text,
         check: span.check,
         shown: claimCheckShown(span.check, {

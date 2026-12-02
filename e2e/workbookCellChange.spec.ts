@@ -12,6 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { translate } from "../src/shared/i18n";
 import { xlsxPackage } from "../tests/helpers/office";
 import {
   acceptPlainTextKeys,
@@ -211,12 +212,10 @@ test("verified workbook per-cell own-AI check: B2, same-row B3 & D3, repeated-va
         if (!match) throw new Error(`Missing unit for ${row} / ${column}`);
         return match;
       };
-      // Col-A cells emit with cell addresses for the model to judge; covered cells C6 and D6 of B6:D6 do not emit.
-      expect(given.sentences.find((each) => each.cell === "Schedule!A2")).toMatchObject({
-        text: "Rent",
-        cell: "Schedule!A2",
-        column: "Metric",
-      });
+      // A row's label goes in its figures' rows, not as a cell of its own (#3506); covered cells
+      // C6 and D6 of B6:D6 do not emit.
+      expect(given.sentences.find((each) => each.cell === "Schedule!A2")).toBeUndefined();
+      expect(unit("Rent", "Q1")).toMatchObject({ cell: "Schedule!B2" });
       expect(given.sentences.filter((each) => each.row === "Tax rate")).toMatchObject([
         { n: expect.any(Number), text: "25%", cell: "Schedule!B6", row: "Tax rate", column: "Q1" },
       ]);
@@ -318,12 +317,15 @@ test("verified workbook per-cell own-AI check: B2, same-row B3 & D3, repeated-va
         arguments: { mindId, task: given.task, results },
       });
       expect(reported.isError ?? false).toBe(false);
-      // Zero changesNotKept (no not-once) and zero unreported/unconfirmed cells.
+      // Zero changesNotKept (no not-once) and zero unreported/unconfirmed cells. The report ends the
+      // check, so it says so and counts the Note as its page does: the nine right cells hold no
+      // Citation, so they read as can be cited (#3948).
       expect(reported.structuredContent).toMatchObject({
         marked: 14,
         unconfirmed: [],
         unreported: [],
-        next: null,
+        next: translate("en", "agents.check.counted"),
+        counts: { supported: 0, needLook: 5, notChecked: 0, canBeCited: 9, ownViews: 0 },
       });
     } finally {
       await agent.close();

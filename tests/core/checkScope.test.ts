@@ -102,7 +102,7 @@ const checkAll = (core: Core, mindId: string, id = "all") =>
 
 async function checkOf(client: MindClient) {
   await client.settled();
-  const [span] = claimSpans(readMind(client));
+  const [span] = claimSpans(readMind(client), null);
   if (!span) throw new Error("The sentence has no check.");
   return span;
 }
@@ -438,7 +438,9 @@ describe("A Mind imported from a Word file", () => {
     await checkAll(core, mindId);
 
     await client.settled();
-    const loan = claimSpans(readMind(client)).find((span) => span.sentence.text.trim() === LOAN);
+    const loan = claimSpans(readMind(client), null).find(
+      (span) => span.sentence.text.trim() === LOAN,
+    );
     expect(loan?.check).toMatchObject({
       state: "contradicted",
       evidence: { quote: BANK },

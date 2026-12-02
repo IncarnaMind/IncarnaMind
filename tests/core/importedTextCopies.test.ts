@@ -168,7 +168,7 @@ const checkAll = (core: Core, mindId: string, requestId: string) =>
 /** What the claim's check left out, by name and reason. */
 async function leftOut(client: MindClient, sentence: string) {
   await client.settled();
-  const check = claimSpans(readMind(client)).find(
+  const check = claimSpans(readMind(client), null).find(
     (span) => span.sentence.text.trim() === sentence,
   )?.check;
   return (check?.excluded ?? []).map((each) => [each.documentName, each.reason]);
@@ -462,7 +462,7 @@ describe("A Note imported from a file whose original isn't in the Library", () =
       const again = set.start();
       const client = await connectToMind(again, set.mindId);
       await client.settled();
-      const check = claimSpans(readMind(client)).find(
+      const check = claimSpans(readMind(client), null).find(
         (span) => span.sentence.text.trim() === SENTENCE.en,
       )?.check;
       expect([check?.state, check?.reason]).toEqual(["not-checked", "stopped"]);

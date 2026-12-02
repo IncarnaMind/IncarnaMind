@@ -178,7 +178,7 @@ describe("Write notes, then its Check, on the User's own AI (#3762)", { timeout:
       const versions = new Map(
         (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
       );
-      const marks = claimSpans(readMind(client)).map((span) => [
+      const marks = claimSpans(readMind(client), null).map((span) => [
         span.sentence.text,
         claimCheckShown(span.check, {
           footing: "not-yet-known",

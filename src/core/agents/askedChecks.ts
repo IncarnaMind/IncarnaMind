@@ -11,13 +11,16 @@ import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
   type AgentActivity,
+  type AgentHandedFileInfo,
   type AgentSavedFile,
   type AgentToolName,
   ASKED_CHECK_MS,
   type AskedCheckEnd,
   type NoteChangeApplied,
+  type NoteReadBatch,
   type NoteSelectionBlock,
 } from "../api";
+import type { CheckReportUsage } from "../ownAiUsage";
 
 export { ASKED_CHECK_MS };
 
@@ -69,6 +72,12 @@ export interface CheckRun {
    * adds no activity line (#3885, #3889).
    */
   stopped?: () => boolean;
+  /**
+   * Why it stopped when the User didn't stop it: its Note, or a Document its check needs, isn't
+   * shared with this AI, or the check reached its time limit; null for the User's Stop, Local mode
+   * or a take-back.
+   */
+  stoppedFor?: () => "unshared" | "time-limit" | null;
   /** The Note's sentences this run draws from, with the runs beside it (#3946). */
   share?: CheckShare;
   /**
@@ -112,6 +121,8 @@ export interface ConversationRun extends ConversationHears {
     selection: readonly SelectedInBlock[] | null;
     words: string;
     folder: string | null;
+    /** True when the active request came from "Ask your AI to fix" on a check result (#4048). */
+    fixAsk?: true;
   };
 }
 
@@ -144,6 +155,8 @@ export interface CallHears {
    * writes nothing (ADR-0034, #3885).
    */
   stopped(): boolean;
+  /** Fires as soon as the run is stopped or ends, so a waiting call wakes up at once (#3653). */
+  signal?: AbortSignal;
   /** Whether it stopped because its Note is no longer shared with this AI, not by the User's Stop. */
   unshared?(): boolean;
   /** The call ended, however it ended. */
@@ -155,11 +168,16 @@ export interface CallHears {
   applies?(): boolean;
 }
 
-/** A call of a run, as its activity row records it, and the file it saved for the User, if any. */
+/** A call of a run, as its activity row records it, and any file it saved or handed over. */
 export type RunCall = Pick<
   AgentActivity,
   "tool" | "summary" | "outcome" | "problem" | "count" | "effects" | "documentIds"
-> & { saved?: AgentSavedFile };
+> & {
+  saved?: AgentSavedFile;
+  checkReport?: CheckReportUsage;
+  handed?: AgentHandedFileInfo;
+  readBatch?: NoteReadBatch;
+};
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */
 export type AskedInFront = NoteChangeApplied;
