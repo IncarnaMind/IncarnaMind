@@ -144,7 +144,7 @@ async function cited(agent: Agent, query: string, quote: string): Promise<string
 async function cards(core: Awaited<ReturnType<typeof paired>>["core"], mindId: string) {
   const client = await connectToMind(core, mindId);
   await client.settled();
-  const spans = claimSpans(readMind(client));
+  const spans = claimSpans(readMind(client), null);
   const shown = new Map(
     spans.map((span) => [
       span.sentence.text,
@@ -642,7 +642,7 @@ describe("a check of a reply in the Note's conversation, written in another lang
     const checked = (await core.noteTurnsForMind(mindId)).find((each) => each.id === turn?.turnId);
     const doc = new Y.Doc();
     Y.applyUpdate(doc, checked?.checkDoc ?? new Uint8Array());
-    const spans = claimSpans(readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) }));
+    const spans = claimSpans(readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) }), null);
     expect(spans.map((span) => [span.check.state, span.check.says])).toEqual([
       ["supported", "文档写的是每月两次。"],
       ["supported", "文档写的是大潮潮差最大。"],

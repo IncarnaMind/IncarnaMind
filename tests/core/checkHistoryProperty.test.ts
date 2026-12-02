@@ -124,7 +124,7 @@ async function sequence(seed: number) {
   const marks = async () => {
     await client.settled();
     return new Map(
-      claimSpans(readMind(client)).map((span) => [
+      claimSpans(readMind(client), null).map((span) => [
         span.sentence.text,
         span.check.state === "unsupported" && span.check.unsupported?.word === "own-view"
           ? "own-view"

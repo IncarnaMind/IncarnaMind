@@ -655,7 +655,7 @@ export function CitationView({
   const at = getPos();
   const signOff =
     mindId !== null && at !== undefined
-      ? citationSignOff(records, editor.state.doc, at, attributes, versions, personId)
+      ? citationSignOff(records, editor.state, at, attributes, versions, personId)
       : null;
   const toggleSignOff = () => {
     const pos = getPos();

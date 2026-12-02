@@ -212,12 +212,10 @@ test("verified workbook per-cell own-AI check: B2, same-row B3 & D3, repeated-va
         if (!match) throw new Error(`Missing unit for ${row} / ${column}`);
         return match;
       };
-      // Col-A cells emit with cell addresses for the model to judge; covered cells C6 and D6 of B6:D6 do not emit.
-      expect(given.sentences.find((each) => each.cell === "Schedule!A2")).toMatchObject({
-        text: "Rent",
-        cell: "Schedule!A2",
-        column: "Metric",
-      });
+      // A row's label goes in its figures' rows, not as a cell of its own (#3506); covered cells
+      // C6 and D6 of B6:D6 do not emit.
+      expect(given.sentences.find((each) => each.cell === "Schedule!A2")).toBeUndefined();
+      expect(unit("Rent", "Q1")).toMatchObject({ cell: "Schedule!B2" });
       expect(given.sentences.filter((each) => each.row === "Tax rate")).toMatchObject([
         { n: expect.any(Number), text: "25%", cell: "Schedule!B6", row: "Tax rate", column: "Q1" },
       ]);

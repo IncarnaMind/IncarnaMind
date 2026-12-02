@@ -450,7 +450,7 @@ describe("Check integrity after marks (#3961)", () => {
     await client.settled();
     const doc = readMind(client);
     const versions = new Map((await core.listDocuments()).map((d) => [d.id, d.contentHash]));
-    const states = claimSpans(doc).map((span) => [
+    const states = claimSpans(doc, null).map((span) => [
       span.sentence.text,
       claimCheckShown(span.check, {
         footing: "not-yet-known",
@@ -681,7 +681,7 @@ describe("Check integrity after marks (#3961)", () => {
     await client.settled();
     const doc = readMind(client);
     expect(() => doc.check()).not.toThrow();
-    expect(claimSpans(doc)).toHaveLength(4);
+    expect(claimSpans(doc, null)).toHaveLength(4);
 
     const codeRuns: string[] = [];
     doc.descendants((node) => {
@@ -1554,7 +1554,7 @@ describe("Check integrity after marks (#3961)", () => {
 
     await client.settled();
     const pmDoc = readMind(client);
-    expect(claimSpans(pmDoc)).toHaveLength(0);
+    expect(claimSpans(pmDoc, null)).toHaveLength(0);
     const claimState = claimsOf(pmDoc, {
       footing: "not-yet-known",
       versions: new Map([[doc.id, doc.contentHash]]),
@@ -1679,7 +1679,7 @@ describe("Check integrity after marks (#3961)", () => {
 
     await client.settled();
     const pmDoc = readMind(client);
-    expect(claimSpans(pmDoc)).toHaveLength(1);
+    expect(claimSpans(pmDoc, null)).toHaveLength(1);
     const claimState = claimsOf(pmDoc, {
       footing: "not-yet-known",
       versions: new Map([[doc.id, doc.contentHash]]),

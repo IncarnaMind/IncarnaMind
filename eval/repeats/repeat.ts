@@ -67,10 +67,12 @@ export async function marksOf(core: Core, mindId: string) {
   const { state } = await core.openMind(mindId);
   const doc = new Y.Doc();
   Y.applyUpdate(doc, state);
-  return claimSpans(readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) })).map((span) => ({
-    sentence: span.sentence.text.trim(),
-    check: span.check,
-  }));
+  return claimSpans(readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) }), null).map(
+    (span) => ({
+      sentence: span.sentence.text.trim(),
+      check: span.check,
+    }),
+  );
 }
 
 /**

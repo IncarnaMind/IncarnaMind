@@ -255,7 +255,10 @@ function watchNote(
   const landed: Landed[] = [];
   let firstMarkMs: number | null = null;
   const read = () => {
-    for (const span of claimSpans(readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) }))) {
+    for (const span of claimSpans(
+      readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) }),
+      null,
+    )) {
       if (!span.check?.state) continue;
       firstMarkMs ??= since();
       const shown = shownMark(span.check, span.sentence.text, versions);

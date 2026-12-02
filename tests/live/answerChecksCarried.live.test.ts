@@ -150,7 +150,7 @@ async function noteFrom(
     model: answer.model,
   });
   await client.settled();
-  const marks = claimSpans(readMind(client)).map((span) => ({
+  const marks = claimSpans(readMind(client), null).map((span) => ({
     words: wordsOf(span.check.text),
     state: span.check.state,
     fromAnswer: span.check.fromAnswer ?? null,

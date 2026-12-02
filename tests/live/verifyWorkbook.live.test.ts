@@ -109,7 +109,7 @@ describe("a workbook someone else built, live", () => {
           (await core.listDocuments()).map((one) => [one.id, one.contentHash]),
         );
         const doc = readMind(client);
-        const spans = claimSpans(doc);
+        const spans = claimSpans(doc, null);
         const statesByRow = new Map<string, string[]>();
         doc.descendants((node, pos) => {
           if (node.type.name !== "tableRow") return true;

@@ -73,7 +73,7 @@ async function library(sentences: readonly string[], ownAi?: OwnAiRunner) {
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
     );
     return new Map(
-      claimSpans(readMind(client)).map((span) => [
+      claimSpans(readMind(client), null).map((span) => [
         span.sentence.text,
         claimCheckShown(span.check, {
           footing: "not-yet-known",

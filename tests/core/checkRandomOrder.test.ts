@@ -212,7 +212,7 @@ describe("a check asked for in chat, in any order (#3948)", () => {
         }
         const client = await connectToMind(core, note.mindId);
         await client.settled();
-        const marks = claimSpans(readMind(client)).map((span) => ({
+        const marks = claimSpans(readMind(client), null).map((span) => ({
           text: span.sentence.text,
           state:
             span.check.state === "unsupported" && span.check.unsupported?.word === "own-view"
