@@ -252,6 +252,9 @@ export type CheckStartedBy = (typeof CHECK_STARTED_BY)[number];
 export const CHECK_OUTCOMES = ["done", "stopped", "failed"] as const;
 export type CheckOutcome = (typeof CHECK_OUTCOMES)[number];
 
+export const CHECK_FIX_WAYS = ["in_app", "check_change", "asked_ai"] as const;
+export type CheckFixWay = (typeof CHECK_FIX_WAYS)[number];
+
 export const HANDED_FILE_KINDS = [
   "pptx",
   "xlsx",
@@ -397,7 +400,11 @@ export const USAGE_EVENTS = {
   settings_page_viewed: { page: oneOf(SETTINGS_PAGES) },
   /** The User set up a connection for one of their own AI programs. */
   ai_connected: { program: oneOf(AI_PROGRAMS) },
-  /** An own-AI request ended (for an outside AI, a run of Tool calls with no gap over two minutes). */
+  /**
+   * An own-AI request ended. For an outside AI, a run of Tool calls ends after two minutes with no
+   * call, when the AI's last connection closes, when the pairing is disconnected, or when a new
+   * request from a link is read (#4048).
+   */
   ai_request_ended: {
     where: oneOf(AI_REQUEST_PLACES),
     program: oneOf(AI_PROGRAMS),
@@ -407,7 +414,12 @@ export const USAGE_EVENTS = {
     made_note: flag,
     carried_citations: flag,
   },
-  /** A User-started check run ended: sentence count and all five verdict counts are banded (#4048). */
+  /**
+   * A check the User or their AI started ran or failed (including a started check that fails before
+   * any sentence reaches the model, with `sentences: "0"` and `outcome: "failed"`). Never sent for
+   * background contradiction watches, automatic checks on handed-over files, reading results, or a
+   * check that finds nothing new to check (#4048).
+   */
   check_run: {
     started_by: oneOf(CHECK_STARTED_BY),
     program: oneOf(CHECK_PROGRAMS),
@@ -422,8 +434,14 @@ export const USAGE_EVENTS = {
   },
   /** The User read a check mark's card (shown for two seconds, once per mark in a window session). */
   check_mark_opened: {},
-  /** A fix from a check result landed and was saved. */
-  check_fix_applied: {},
+  /**
+   * A fix from a check result actually landed: in the app (`in_app`), accepting the change that
+   * came with a check (`check_change`), or a change asked of the User's own AI landing (`asked_ai`).
+   * Never sent when nothing was written, or when a change was refused or declined (#4048).
+   */
+  check_fix_applied: {
+    way: oneOf(CHECK_FIX_WAYS),
+  },
   /** An AI handed over a file to the Library; `save_as_word` is covered by `mind_exported`. */
   file_handed_over: {
     kind: oneOf(HANDED_FILE_KINDS),

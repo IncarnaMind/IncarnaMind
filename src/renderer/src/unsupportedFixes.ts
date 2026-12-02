@@ -312,7 +312,7 @@ export function cutUnsupported(
     from: claim.sentence.from,
     to: claim.sentence.to,
   }).then((applied) => {
-    if (applied) recordUsage({ event: "check_fix_applied", fields: {} });
+    if (applied) recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
     return applied;
   });
 }
@@ -384,7 +384,7 @@ export function cutSentence(editor: Editor, claim: ShownClaim): void {
   else tr.delete(from - lead, to + trail);
   asOneStep(editor, () => editor.view.dispatch(tr));
   offerEditorUndo(editor, (t) => t("claim.cutSentence.done"));
-  recordUsage({ event: "check_fix_applied", fields: {} });
+  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
 }
 
 /** Makes the sentence the User's own view: their words, and a check that no longer counts. */
@@ -401,7 +401,7 @@ export function keepAsView(editor: Editor, claim: ShownClaim): void {
   makeMine(state, tr, claim.sentence.from, claim.sentence.to);
   asOneStep(editor, () => editor.view.dispatch(tr));
   offerEditorUndo(editor, (t) => t("claim.keptAsWritten"));
-  recordUsage({ event: "check_fix_applied", fields: {} });
+  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
 }
 
 /**
@@ -446,7 +446,7 @@ export function applyFigure(editor: Editor, mindId: string, doc: Y.Doc, claim: S
     recheck,
   );
   recheck();
-  recordUsage({ event: "check_fix_applied", fields: {} });
+  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
 }
 
 export function applyDocumentWording(
@@ -487,7 +487,7 @@ export function applyDocumentWording(
   tr.insert(first.from, editor.state.schema.text(quote, first.marks));
   asOneStep(editor, () => editor.view.dispatch(tr));
   offerEditorUndo(editor, (t) => t("claim.usedDocumentWording"));
-  recordUsage({ event: "check_fix_applied", fields: {} });
+  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
 }
 
 export function documentWordingAt(editor: Editor) {

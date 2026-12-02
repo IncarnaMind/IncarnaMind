@@ -293,7 +293,7 @@ export function applyCorrection(
   if (!fixesFree(mindId)) return false;
   const plan = editor.isEditable ? planCorrection(editor.state, claim, span) : null;
   if (plan && apply(editor, mindId, doc, [plan]) > 0) {
-    recordUsage({ event: "check_fix_applied", fields: {} });
+    recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
     return true;
   }
   useNotices.getState().showError(new Error(translateNow("error.check.partChanged")));
@@ -308,7 +308,9 @@ export function correctContradictions(editor: Editor, mindId: string, doc: Y.Doc
     return plan ? [plan] : [];
   });
   const corrected = apply(editor, mindId, doc, plans);
-  for (let i = 0; i < corrected; i++) recordUsage({ event: "check_fix_applied", fields: {} });
+  for (let i = 0; i < corrected; i++) {
+    recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+  }
   if (plans.length > 0 && corrected === 0)
     useNotices.getState().showError(new Error(translateNow("error.check.partChanged")));
   return corrected;

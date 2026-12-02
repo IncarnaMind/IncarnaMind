@@ -719,23 +719,22 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             decision={decision}
             added={added}
             onAdd={() => {
-              addAsCitation(editor, currentClaim(), onPage);
-              recordUsage({ event: "check_fix_applied", fields: {} });
+              if (addAsCitation(editor, currentClaim(), onPage)) {
+                recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+              }
               done(true);
             }}
             onWiden={() => {
               const nowDecision = citationDecision(editor.state, currentClaim(), onPage);
-              if (nowDecision.kind === "widen") {
-                widenCitation(editor, nowDecision);
-                recordUsage({ event: "check_fix_applied", fields: {} });
+              if (nowDecision.kind === "widen" && widenCitation(editor, nowDecision)) {
+                recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
               }
               done(true);
             }}
             onReplace={() => {
               const nowDecision = citationDecision(editor.state, currentClaim(), onPage);
-              if (nowDecision.kind === "replace") {
-                replaceCitation(editor, nowDecision, onPage);
-                recordUsage({ event: "check_fix_applied", fields: {} });
+              if (nowDecision.kind === "replace" && replaceCitation(editor, nowDecision, onPage)) {
+                recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
               }
               done(true);
             }}
@@ -743,21 +742,25 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               claim,
               onPage,
               onAdd: (parts) => {
-                if (addPartCitations(editor, currentClaim(), parts, onPage) === "changed")
+                const outcome = addPartCitations(editor, currentClaim(), parts, onPage);
+                if (outcome === "changed")
                   useNotices
                     .getState()
                     .showError(new Error(translateNow("error.check.partChanged")));
-                else recordUsage({ event: "check_fix_applied", fields: {} });
+                else if (outcome === "added")
+                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
                 done(true);
               },
               onWiden: (part) => {
-                widenCitation(editor, shiftedPart(part));
-                recordUsage({ event: "check_fix_applied", fields: {} });
+                if (widenCitation(editor, shiftedPart(part))) {
+                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+                }
                 done(true);
               },
               onReplace: (part) => {
-                replaceCitation(editor, shiftedPart(part), onPage);
-                recordUsage({ event: "check_fix_applied", fields: {} });
+                if (replaceCitation(editor, shiftedPart(part), onPage)) {
+                  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+                }
                 done(true);
               },
             }}

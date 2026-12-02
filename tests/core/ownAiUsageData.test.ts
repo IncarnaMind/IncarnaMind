@@ -13,10 +13,11 @@ import {
 } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
-import type { NoteTurnEvent } from "../../src/core/api";
+import { MIND_CONTENT_FIELD, type NoteTurnEvent } from "../../src/core/api";
 import { createOutsideAiUsageTracker, DEFAULT_OUTSIDE_IDLE_MS } from "../../src/core/ownAiUsage";
 import { InvalidUsageEventError, parseUsageEvent } from "../../src/core/usageEvents";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { decideProposals } from "../../src/shared/proposals";
 import { agentSocketAnswers } from "../helpers/agentClients";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -139,12 +140,16 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
       not_found: "1_5",
       not_checked: "0",
     };
+    const fixApplied: UsageEventFields<"check_fix_applied"> = {
+      // @ts-expect-error: way must be from the closed list, not free text.
+      way: "custom_way",
+    };
     const handed: UsageEventFields<"file_handed_over"> = {
       // @ts-expect-error: kind must be from the closed list, not a filename.
       kind: "Board_Deck_Q4.pptx",
       from: "outside_agent",
     };
-    void [connected, requestEnded, checkRun, handed];
+    void [connected, requestEnded, checkRun, fixApplied, handed];
 
     const rejected: [string, unknown][] = [
       ["ai_connected", { program: "My Secret Agent" }],
@@ -222,7 +227,9 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
         },
       ],
       ["check_mark_opened", { sentence: "The north quay holds 42 boats." }],
-      ["check_fix_applied", { replacement: "19 boats" }],
+      ["check_fix_applied", {}],
+      ["check_fix_applied", { way: "free text" }],
+      ["check_fix_applied", { way: "in_app", replacement: "19 boats" }],
       ["file_handed_over", { kind: "/Users/alice/Deck.pptx", from: "outside_agent" }],
       ["file_handed_over", { kind: "pptx", from: "outside_agent", title: "Harbour review" }],
     ];
@@ -244,6 +251,12 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
         core.recordUsage({
           event: "check_fix_applied",
           fields: { text: "Secret" },
+        } as never),
+      ).rejects.toThrow(InvalidInputError);
+      await expect(
+        core.recordUsage({
+          event: "check_fix_applied",
+          fields: { way: "free text" },
         } as never),
       ).rejects.toThrow(InvalidInputError);
     } finally {
@@ -802,9 +815,11 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
 
       // 5. check_mark_opened and check_fix_applied via core.recordUsage.
       await core.recordUsage({ event: "check_mark_opened", fields: {} });
-      await core.recordUsage({ event: "check_fix_applied", fields: {} });
+      await core.recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
       expect(fieldsOf(sent, "check_mark_opened")).toHaveLength(1);
-      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(1);
+      expect(fieldsOf(sent, "check_fix_applied")).toEqual([
+        expect.objectContaining({ way: "in_app" }),
+      ]);
 
       // Every single sent message strictly matches the catalog and contains zero user content.
       for (const message of sent) {
@@ -901,7 +916,7 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
       );
       await agent.close();
       await core.recordUsage({ event: "check_mark_opened", fields: {} });
-      await core.recordUsage({ event: "check_fix_applied", fields: {} });
+      await core.recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
 
       expect(sent).toEqual([]);
 
@@ -916,7 +931,7 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
         propose: false,
       });
       await core.recordUsage({ event: "check_mark_opened", fields: {} });
-      await core.recordUsage({ event: "check_fix_applied", fields: {} });
+      await core.recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
       expect(sent).toHaveLength(before);
     } finally {
       core.close();
@@ -1645,6 +1660,479 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
       tracker.clear();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  test("check_run skips nothing-to-check across button, conversation, and outside agent, while keeping failed starts", async () => {
+    const clock = manualClock("2026-11-06T10:00:00.000Z");
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const socketPath = agentSocketPath(dataDir, process.platform);
+    const { sender, sent } = fakeSender();
+    let runnerMode: "check-nothing" | "fail-start" = "check-nothing";
+    const ownAi: OwnAiRunner = {
+      installed: async (client) => client === "claude-code",
+      status: async () => ({ kind: "ready", version: "2.0.0" }),
+      choosesModes: () => true,
+      purge: async () => true,
+      run: async (request) => {
+        request.started?.();
+        if (runnerMode === "fail-start") {
+          clock.advance(2_000);
+          return { kind: "failed", reason: "service" };
+        }
+        const agent = await connectLegacyAgent(request.server);
+        try {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          structured(await agent.callTool({ name: "check_mind", arguments: { mindId } }));
+          clock.advance(1_000);
+          return { kind: "finished", reply: "Already checked." };
+        } finally {
+          await agent.close();
+        }
+      },
+    };
+    const core = startCore(dataDir, {
+      now: clock.now,
+      keychain: createMemoryKeychain(),
+      usageData: sender,
+      agents: await agentsAdapter(dataDir),
+      ownAi,
+      canvasFiles: createCanvasFiles(join(dataDir, "Canvases")),
+      createChatModel: () => checkingModel(PLANS),
+    });
+    try {
+      await core.updatePrivacySettings({ usageData: true });
+      await core.setAgentsEnabled(true);
+      await agentSocketAnswers(socketPath);
+      const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+      const added = await addAndProcess(core, [
+        await writeSourceFile(sources, "Harbour survey.md", SURVEY),
+      ]);
+      for (const document of added) await core.assignDocumentGroup(document.id, coast.id);
+      const provider = await core.saveChatProvider({ kind: "ollama", modelId: "local-check" });
+      await core.updateSettings({
+        user: { chatModel: { providerId: provider.id, modelId: "local-check" } },
+      });
+      const claude = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [coast.id],
+        propose: true,
+      });
+
+      // 1. Outside agent calling check_mind twice on a one-sentence Note: only the first emits check_run.
+      const outside = await connectLegacyAgent(claude.launch);
+      const outsideNote = structured<{ mindId: string }>(
+        await outside.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Twice checked outside",
+            folderId: coast.id,
+            markdown: "The north quay holds 42 boats.",
+          },
+        }),
+      );
+      structured(
+        await outside.callTool({ name: "check_mind", arguments: { mindId: outsideNote.mindId } }),
+      );
+      expect(fieldsOf(sent, "check_run")).toEqual([
+        expect.objectContaining({
+          started_by: "outside_agent",
+          program: "in-app",
+          sentences: "1_5",
+          outcome: "done",
+        }),
+      ]);
+      structured(
+        await outside.callTool({ name: "check_mind", arguments: { mindId: outsideNote.mindId } }),
+      );
+      expect(fieldsOf(sent, "check_run")).toHaveLength(1);
+      await outside.close();
+
+      // 2. Button checkMind called twice (mode: "changed"): second call ("nothing") emits no check_run.
+      const btnNote = await core.createMind({ title: "Twice checked button", folderId: coast.id });
+      const btnClient = await connectToMind(core, btnNote.id);
+      writeMind(btnClient, [note("The north quay holds 42 boats.")]);
+      await btnClient.settled();
+      btnClient.doc.destroy();
+
+      await core.checkMind({ mindId: btnNote.id, requestId: "req-btn-1", mode: "changed" });
+      expect(fieldsOf(sent, "check_run")).toHaveLength(2);
+      const nothingResult = await core.checkMind({
+        mindId: btnNote.id,
+        requestId: "req-btn-2",
+        mode: "changed",
+      });
+      expect(nothingResult).toEqual({ kind: "nothing" });
+      expect(fieldsOf(sent, "check_run")).toHaveLength(2);
+
+      // 3. Note conversation calling check_mind on an already-checked Note emits no check_run.
+      runnerMode = "check-nothing";
+      const turnDone = new Promise<NoteTurnEvent>((resolve) => {
+        const off = core.on("agents.noteTurn", (ev) => {
+          if (ev.state !== "working") {
+            off();
+            resolve(ev);
+          }
+        });
+      });
+      const convStart = await core.askInNote({
+        mindId: outsideNote.mindId,
+        pairingId: claude.pairing.id,
+        words: "Check again.",
+      });
+      expect(convStart.kind).toBe("started");
+      expect((await turnDone).state).toBe("landed");
+      expect(fieldsOf(sent, "check_run")).toHaveLength(2);
+
+      // 4. Started check failing before any sentence reaches the model still emits check_run (outcome: "failed", sentences: "0").
+      runnerMode = "fail-start";
+      const freshNote = await core.createMind({ title: "Fail start note", folderId: coast.id });
+      const freshClient = await connectToMind(core, freshNote.id);
+      writeMind(freshClient, [note("The north quay holds 42 boats.")]);
+      await freshClient.settled();
+      freshClient.doc.destroy();
+
+      const failedDone = nextEvent(core, "agents.ownCheck");
+      expect((await core.checkWithOwnAi(freshNote.id, claude.pairing.id)).kind).toBe("started");
+      expect((await failedDone).outcome).toBe("failed");
+      expect(fieldsOf(sent, "check_run")).toHaveLength(3);
+      expect(fieldsOf(sent, "check_run")[2]).toEqual(
+        expect.objectContaining({
+          started_by: "button",
+          program: "claude-code",
+          sentences: "0",
+          outcome: "failed",
+          supported: "0",
+          contradicted: "0",
+          unsupported: "0",
+          not_found: "0",
+          not_checked: "0",
+        }),
+      );
+    } finally {
+      core.close();
+    }
+  });
+
+  test("check_fix_applied records way: asked_ai only when a fix ask lands in the Note or handed file", async () => {
+    const clock = manualClock("2026-11-07T10:00:00.000Z");
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const files = await createSourceFolder();
+    const socketPath = agentSocketPath(dataDir, process.platform);
+    const { sender, sent } = fakeSender();
+    let convAction: "propose" | "refuse" = "propose";
+    let proposedText = "The south quay holds 19 boats.";
+
+    const ownAi: OwnAiRunner = {
+      installed: async (client) => client === "claude-code",
+      status: async () => ({ kind: "ready", version: "2.0.0" }),
+      choosesModes: () => true,
+      purge: async () => true,
+      run: async (request) => {
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
+        try {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          const read = structured<{ version: string }>(
+            await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+          );
+          const result = await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId,
+              version: convAction === "refuse" ? "stale-version" : read.version,
+              changes: [{ paragraph: "¶1", text: proposedText }],
+            },
+          });
+          if (convAction === "refuse") {
+            expect((result as { isError?: boolean }).isError).toBe(true);
+          } else {
+            structured(result);
+          }
+          clock.advance(2_000);
+          return { kind: "finished", reply: "Done." };
+        } finally {
+          await agent.close();
+        }
+      },
+    };
+
+    const core = startCore(dataDir, {
+      now: clock.now,
+      keychain: createMemoryKeychain(),
+      usageData: sender,
+      agents: await agentsAdapter(dataDir),
+      ownAi,
+      canvasFiles: createCanvasFiles(join(dataDir, "Canvases")),
+    });
+    try {
+      await core.updatePrivacySettings({ usageData: true });
+      await core.setAgentsEnabled(true);
+      await agentSocketAnswers(socketPath);
+      const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+      const added = await addAndProcess(core, [
+        await writeSourceFile(sources, "Harbour survey.md", SURVEY),
+      ]);
+      for (const document of added) await core.assignDocumentGroup(document.id, coast.id);
+      const claude = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [coast.id],
+        propose: true,
+      });
+
+      const waitTurnEnd = () =>
+        new Promise<NoteTurnEvent>((resolve) => {
+          const off = core.on("agents.noteTurn", (ev) => {
+            if (ev.state !== "working") {
+              off();
+              resolve(ev);
+            }
+          });
+        });
+
+      // 1. Note-conversation fix ask landing immediately on an AI-written Note -> 1 asked_ai.
+      const seedAgent = await connectLegacyAgent(claude.launch);
+      const aiNote = structured<{ mindId: string }>(
+        await seedAgent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "AI drafted memo",
+            folderId: coast.id,
+            markdown: "The south quay holds 17 boats.",
+          },
+        }),
+      );
+      await seedAgent.close();
+
+      convAction = "propose";
+      proposedText = "The south quay holds 19 boats.";
+      let turnDone = waitTurnEnd();
+      expect(
+        (
+          await core.askInNote({
+            mindId: aiNote.mindId,
+            pairingId: claude.pairing.id,
+            words: "Fix the boat count.",
+            fixAsk: true,
+          })
+        ).kind,
+      ).toBe("started");
+      expect((await turnDone).state).toBe("landed");
+      expect(fieldsOf(sent, "check_fix_applied")).toEqual([
+        expect.objectContaining({ way: "asked_ai" }),
+      ]);
+
+      // 2. Non-fix Note-conversation ask landing on the AI-written Note -> 0 additional events.
+      proposedText = "The south quay holds 19 boats in summer.";
+      turnDone = waitTurnEnd();
+      await core.askInNote({
+        mindId: aiNote.mindId,
+        pairingId: claude.pairing.id,
+        words: "Mention summer.",
+      });
+      expect((await turnDone).state).toBe("landed");
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(1);
+
+      // 3. Refused propose_changes on a fixAsk turn -> 0 additional events.
+      convAction = "refuse";
+      turnDone = waitTurnEnd();
+      await core.askInNote({
+        mindId: aiNote.mindId,
+        pairingId: claude.pairing.id,
+        words: "Fix again.",
+        fixAsk: true,
+      });
+      expect((await turnDone).state).toBe("landed");
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(1);
+
+      // 4. Waiting proposal on User-written Note: 0 while waiting, +1 when accepted, +0 on later edits, +0 when declined.
+      const userNote = await core.createMind({ title: "User memo", folderId: coast.id });
+      const userClient = await connectToMind(core, userNote.id);
+      writeMind(userClient, [note("The south quay holds 17 boats.")]);
+      await userClient.settled();
+
+      convAction = "propose";
+      proposedText = "The south quay holds 19 boats.";
+      turnDone = waitTurnEnd();
+      await core.askInNote({
+        mindId: userNote.id,
+        pairingId: claude.pairing.id,
+        words: "Fix the south quay count.",
+        fixAsk: true,
+      });
+      expect((await turnDone).state).toBe("landed");
+      // Still waiting for the User to accept: must not count yet.
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(1);
+
+      // Accept the waiting proposal through Yjs -> core.applyMindUpdate records asked_ai once.
+      const resolvedAccept = decideProposals(
+        userClient.doc.getXmlFragment(MIND_CONTENT_FIELD),
+        () => true,
+        "accept",
+      );
+      expect(resolvedAccept.length).toBeGreaterThan(0);
+      await userClient.settled();
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(2);
+      expect(fieldsOf(sent, "check_fix_applied")[1]).toEqual(
+        expect.objectContaining({ way: "asked_ai" }),
+      );
+
+      // Subsequent ordinary edit to the same Note must NOT double-count the already accepted fix.
+      writeMind(userClient, [note("The south quay holds 19 boats year-round.")]);
+      await userClient.settled();
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(2);
+
+      // Another fix ask on the User-written Note, declined by the User -> 0 additional events.
+      proposedText = "The south quay holds 20 boats.";
+      turnDone = waitTurnEnd();
+      await core.askInNote({
+        mindId: userNote.id,
+        pairingId: claude.pairing.id,
+        words: "Change to 20.",
+        fixAsk: true,
+      });
+      expect((await turnDone).state).toBe("landed");
+      const resolvedReject = decideProposals(
+        userClient.doc.getXmlFragment(MIND_CONTENT_FIELD),
+        () => true,
+        "reject",
+      );
+      expect(resolvedReject.length).toBeGreaterThan(0);
+      await userClient.settled();
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(2);
+
+      // 5. Link-route outside-agent fix ask: landed -> +1, refused -> +0, non-fix -> +0.
+      await core.askAgent({
+        pairingId: claude.pairing.id,
+        mindId: aiNote.mindId,
+        ask: {
+          kind: "fix",
+          sentences: [{ sentence: "The south quay holds 17 boats.", verdict: "contradicted" }],
+        },
+      });
+      const outside = await connectLegacyAgent(claude.launch);
+      structured(await outside.callTool({ name: "read_request", arguments: {} }));
+      const readAi = structured<{ version: string }>(
+        await outside.callTool({
+          name: "read_mind",
+          arguments: { mindId: aiNote.mindId, named: true },
+        }),
+      );
+      // Refused write first -> +0.
+      const badWrite = await outside.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: aiNote.mindId,
+          version: "wrong-version",
+          changes: [{ paragraph: "¶1", text: "Bad version." }],
+        },
+      });
+      expect((badWrite as { isError?: boolean }).isError).toBe(true);
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(2);
+      // Landed write for the same fix ask -> +1.
+      structured(
+        await outside.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: aiNote.mindId,
+            version: readAi.version,
+            changes: [{ paragraph: "¶1", text: "The south quay holds 19 boats per survey." }],
+          },
+        }),
+      );
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(3);
+
+      // Non-fix link ask clears active fix state -> landed write adds +0.
+      await core.askAgent({
+        pairingId: claude.pairing.id,
+        mindId: aiNote.mindId,
+        ask: { kind: "note" },
+      });
+      structured(await outside.callTool({ name: "read_request", arguments: {} }));
+      const readAi2 = structured<{ version: string }>(
+        await outside.callTool({
+          name: "read_mind",
+          arguments: { mindId: aiNote.mindId, named: true },
+        }),
+      );
+      structured(
+        await outside.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: aiNote.mindId,
+            version: readAi2.version,
+            changes: [{ paragraph: "¶1", text: "The south quay holds 19 boats today." }],
+          },
+        }),
+      );
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(3);
+
+      // 6. Handed-over file fix ask: fresh updated file -> +1; identical-bytes poll -> +0.
+      const deckFile = join(files, "Fixable deck.pptx");
+      await writeFile(deckFile, DECK);
+      const handed = structured<{ mindId: string }>(
+        await outside.callTool({
+          name: "hand_over_file",
+          arguments: { path: deckFile, folderId: coast.id },
+        }),
+      );
+      await core.askAgent({
+        pairingId: claude.pairing.id,
+        mindId: handed.mindId,
+        ask: {
+          kind: "fix",
+          sentences: [{ sentence: "The south quay holds 17 boats.", verdict: "contradicted" }],
+        },
+      });
+      structured(await outside.callTool({ name: "read_request", arguments: {} }));
+      await writeFile(
+        deckFile,
+        plainDeck([{ title: "Updated deck" }, { lines: ["The south quay holds 19 boats."] }]),
+      );
+      structured(
+        await outside.callTool({
+          name: "hand_over_file",
+          arguments: { path: deckFile, folderId: coast.id },
+        }),
+      );
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(4);
+      // Identical-bytes poll is not a fresh landing -> still 4.
+      structured(
+        await outside.callTool({
+          name: "hand_over_file",
+          arguments: { path: deckFile, folderId: coast.id },
+        }),
+      );
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(4);
+      await outside.close();
+
+      // 7. Privacy guard: a fix accepted while usage data is off never retroactively counts when turned back on.
+      await core.updatePrivacySettings({ usageData: false });
+      proposedText = "The south quay holds 19 boats quietly.";
+      turnDone = waitTurnEnd();
+      await core.askInNote({
+        mindId: userNote.id,
+        pairingId: claude.pairing.id,
+        words: "Fix while off.",
+        fixAsk: true,
+      });
+      expect((await turnDone).state).toBe("landed");
+      decideProposals(userClient.doc.getXmlFragment(MIND_CONTENT_FIELD), () => true, "accept");
+      await userClient.settled();
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(4);
+
+      await core.updatePrivacySettings({ usageData: true });
+      writeMind(userClient, [note("Post-reenable edit.")]);
+      await userClient.settled();
+      expect(fieldsOf(sent, "check_fix_applied")).toHaveLength(4);
+
+      userClient.doc.destroy();
+    } finally {
+      core.close();
     }
   });
 });

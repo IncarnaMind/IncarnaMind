@@ -234,7 +234,7 @@ export async function fixSentence(
   if (step) restoreOnUndo(editor, step, claim.check, range);
   // The core checks the words it holds: the accepted rewrite reaches it first.
   await flushMindUpdates(mindId);
-  recordUsage({ event: "check_fix_applied", fields: {} });
+  recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
   await checkSentences(editor, mindId, doc, "check-against-documents", { ranges: [at] });
   const now = await resultIn(editor, range);
   if (editor.isDestroyed) return "not-made";

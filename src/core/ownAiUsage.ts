@@ -180,6 +180,8 @@ export interface OutsideCallInfo {
   mindId: string | null;
   isContinuation?: boolean;
   askedCheckHolds?: boolean;
+  /** Note id when `read_request` read a "fix" request from a check result, or null for any other request. */
+  fixAskMindId?: string | null;
   /** True only when `check_mind_yourself` handed sentences over to be judged, not when reading results. */
   handedSentences?: boolean;
   checkReport?: CheckReportUsage;
@@ -195,6 +197,7 @@ interface OutsideBurst {
   anyDone: boolean;
   anyRefused: boolean;
   anyFailed: boolean;
+  fixAskMindId: string | null;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -361,12 +364,16 @@ export function createOutsideAiUsageTracker(options: {
           anyDone: false,
           anyRefused: false,
           anyFailed: false,
+          fixAskMindId: null,
           timer: null,
         };
         bursts.set(info.pairingId, burst);
       } else {
         burst.program = program;
         burst.lastEndedAt = Math.max(burst.lastEndedAt, now);
+      }
+      if (info.tool === "read_request" && !info.isContinuation && info.outcome === "done") {
+        burst.fixAskMindId = info.fixAskMindId ?? null;
       }
       if (info.outcome === "done") {
         burst.anyDone = true;
@@ -421,6 +428,11 @@ export function createOutsideAiUsageTracker(options: {
           active.lastActivityAt,
         );
       }
+    },
+
+    /** The Note id of an active outside fix ask for `pairingId`, or null when none is active (#4048). */
+    fixAskMindOf(pairingId: string): string | null {
+      return options.enabled() ? (bursts.get(pairingId)?.fixAskMindId ?? null) : null;
     },
 
     /** Drops all held bursts and checks without sending, on disable, local mode, or quit (#4048). */

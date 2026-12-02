@@ -537,6 +537,6 @@ describe("Fix the sentence", () => {
     edits.rewrite = "The terminal opened six months later than planned.";
     answerWith(editor, "supported");
     expect(await fixSentence(editor, "mind", doc, claim(editor, "late"))).toBe("fixed");
-    expect(usageCalls).toEqual([{ event: "check_fix_applied", fields: {} }]);
+    expect(usageCalls).toEqual([{ event: "check_fix_applied", fields: { way: "in_app" } }]);
   });
 });

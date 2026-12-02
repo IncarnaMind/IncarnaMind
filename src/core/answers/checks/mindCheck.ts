@@ -1338,10 +1338,7 @@ export function createMindCheck(options: MindCheckOptions) {
           trackUsage &&
           !options.lifetime?.aborted &&
           (options.usageEnabled?.() ?? true) &&
-          (result.kind === "checked" ||
-            result.kind === "cancelled" ||
-            result.kind === "failed" ||
-            result.kind === "nothing")
+          (result.kind === "checked" || result.kind === "cancelled" || result.kind === "failed")
         ) {
           const verdicts = content.read(parsed.mindId, (blocks) =>
             verdictSummaryOfMarks(
@@ -1402,10 +1399,7 @@ export function createMindCheck(options: MindCheckOptions) {
           trackUsage &&
           !options.lifetime?.aborted &&
           (options.usageEnabled?.() ?? true) &&
-          (result.kind === "checked" ||
-            result.kind === "cancelled" ||
-            result.kind === "failed" ||
-            result.kind === "nothing")
+          (result.kind === "checked" || result.kind === "cancelled" || result.kind === "failed")
             ? {
                 outcome:
                   result.kind === "cancelled"

@@ -231,6 +231,8 @@ export interface HandedFileToolContext {
   within: string | null;
   /** Called once a new file or new version lands through `hand_over_file`, for `file_handed_over` usage data (#4048). */
   onHandedFile?(kind: HandedFile["kind"]): void;
+  /** Called once a fresh handed-over file or Word version lands, for fix-ask usage data (#4048). */
+  onHandedFix?(fileId: string, mindId: string | null, versionKey: string): void;
 }
 
 export const WRITES_LIBRARY: Effect = { action: "write", scope: { kind: "library" } };
@@ -461,8 +463,9 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         // Once a file is written where the User asked, Stop cannot undo the hand-over (#3653).
         if (!saved) context.notStopped(hears);
         done.settle();
-        if (tool === "hand_over_file" && done.fresh !== false) {
-          context.onHandedFile?.(done.file.kind);
+        if (done.fresh !== false) {
+          if (tool === "hand_over_file") context.onHandedFile?.(done.file.kind);
+          context.onHandedFix?.(done.file.id, done.mindId, `${done.file.id}:${done.version}`);
         }
         const handedInfo: AgentHandedFileInfo = {
           fileId: done.file.id,

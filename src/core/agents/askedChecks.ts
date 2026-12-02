@@ -115,6 +115,8 @@ export interface ConversationRun extends ConversationHears {
     selection: readonly SelectedInBlock[] | null;
     words: string;
     folder: string | null;
+    /** True when the active request came from "Ask your AI to fix" on a check result (#4048). */
+    fixAsk?: true;
   };
 }
 

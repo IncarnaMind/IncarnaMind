@@ -1068,6 +1068,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
     const intoRunning = input.intoRunning === true;
+    if (input.fixAsk !== undefined && typeof input.fixAsk !== "boolean") {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    const fixAsk = input.fixAsk === true;
     if (input.mode !== undefined && !(NOTE_MODES as readonly string[]).includes(input.mode)) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
@@ -1114,6 +1118,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           words: request,
           pairing,
           model,
+          ...(fixAsk && { fixAsk: true as const }),
           editors: new Set(),
         },
       ]);
@@ -1310,6 +1315,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       caret,
       selection,
       model,
+      ...(fixAsk && { fixAsk: true as const }),
     });
     if (stopped.signal.aborted) run.stop.abort();
     options.changed?.(conversation.id);
@@ -1327,6 +1333,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     caret: string;
     selection: SelectedInBlock[] | null;
     model: string | undefined;
+    fixAsk?: true;
   }): Running {
     const { mindId, pairing, conversation } = first;
     const stop = new AbortController();
@@ -1428,6 +1435,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       caret: "",
       selection: null,
       model: message.model,
+      ...(message.fixAsk && { fixAsk: true as const }),
     });
     return true;
   }
@@ -1454,6 +1462,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     caret: string;
     selection: SelectedInBlock[] | null;
     model: string | undefined;
+    fixAsk?: true;
     stop: AbortController;
     live: Live;
   }): Promise<void> {
@@ -1471,7 +1480,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; the end
     // of the last request ended, told again while those wait for the next to be taken.
-    const sent: { turnId: string; prompt: string; words: string }[] = [];
+    const sent: { turnId: string; prompt: string; words: string; fixAsk?: true }[] = [];
     let send: ((id: string, prompt: string) => void) | null = null;
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
     // request its AI works on, which `take` moves on to one sent meanwhile, about the whole Note.
@@ -1480,6 +1489,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       selection: turn.selection,
       words: turn.request,
       folder: null,
+      ...(turn.fixAsk && { fixAsk: true as const }),
     };
     let lastEnd = null as NoteTurnEvent | null;
     let lost: NoteTurnProblem | null = null;
@@ -1846,6 +1856,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (taken) {
         front.selection = null;
         front.words = taken.words;
+        if (taken.fixAsk) front.fixAsk = true;
+        else delete front.fixAsk;
       }
       latest = taking(id, options.now(), options.usageEnabled?.() ?? true);
       current = latest;
@@ -1916,9 +1928,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             caret: "",
             selection: null,
             model: turn.model,
+            ...(first.fixAsk && { fixAsk: true as const }),
           });
         })();
-      for (const each of going ? next : rest) carrying.live.send(each.turnId, each.words);
+      for (const each of going ? next : rest)
+        carrying.live.send(each.turnId, each.words, each.fixAsk);
     };
     const progress = (step: OwnAiProgress) => {
       if (!over && BEGUN[step.kind]) begun();
@@ -2166,7 +2180,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       waiting.give(answer);
     };
-    turn.live.send = (id, words) => {
+    turn.live.send = (id, words, fixAsk) => {
       // About the whole Note, as the record keeps it: the selection was the first request's.
       const prompt = promptOf(
         options.titleOf(mindId),
@@ -2178,7 +2192,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
       );
-      sent.push({ turnId: id, prompt, words });
+      sent.push({ turnId: id, prompt, words, ...(fixAsk && { fixAsk: true as const }) });
       send?.(id, prompt);
       turn.live.told();
     };
@@ -2801,7 +2815,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const run = running.get(conversationId);
       if (run) {
         unhold(conversationId, turnId);
-        run.live.send(message.turnId, message.words);
+        run.live.send(message.turnId, message.words, message.fixAsk);
       } else if (!startHeld(conversationId, message))
         throw new TranslatableError({ key: "error.noteAsk.heldNotSent" });
     },
@@ -3313,7 +3327,7 @@ interface Live {
   questions(): NoteQuestion[];
   answer(questionId: string, answer: NoteAnswer): void;
   now(): NoteTurnEvent | null;
-  send(turnId: string, words: string): void;
+  send(turnId: string, words: string, fixAsk?: true): void;
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
@@ -3343,6 +3357,7 @@ interface Held {
   words: string;
   pairing: AgentPairing;
   model: string | undefined;
+  fixAsk?: true;
   /** The windows its editor is open in, by their own id: it isn't sent until each closes. */
   editors: Set<string>;
   /** It couldn't be kept as never sent: it goes only when the User sends it. */

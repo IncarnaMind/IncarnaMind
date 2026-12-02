@@ -63,7 +63,13 @@ import { sameName } from "../shared/names";
 import { mindName, numberedName } from "../shared/naming";
 import { noteWriterOf, recordNoteWriter } from "../shared/noteWriter";
 import { paperFor } from "../shared/printDocument";
-import { cleanStagedProposals, resolveProposals, restoreRevised } from "../shared/proposals";
+import {
+  cleanStagedProposals,
+  decisionsOn,
+  proposalRequestOf,
+  resolveProposals,
+  restoreRevised,
+} from "../shared/proposals";
 import { readableQuoteText } from "../shared/readableQuote";
 import { isPaperOrBook, referenceFieldOrder } from "../shared/references";
 import { RESEARCH_TASK } from "../shared/research";
@@ -188,6 +194,7 @@ import {
   type Meeting,
   type MergedFolder,
   MIND_CONTENT_FIELD,
+  MIND_PROPOSAL_REQUESTS_FIELD,
   MIND_SETTINGS_FIELD,
   type Mind,
   type MindCitationStyle,
@@ -1338,7 +1345,27 @@ export function createCore(adapters: CoreAdapters): Core {
     record: (event) => usageData.record(event),
     now: () => (adapters.now?.() ?? new Date()).getTime(),
   });
-  onUsageDisabled.push(() => outsideUsage.clear());
+  const countedFixAskRequests = new Set<string>();
+  const recordFixAskLanded = (requestId: string) => {
+    if (!usageData.isSending() || countedFixAskRequests.has(requestId)) return;
+    countedFixAskRequests.add(requestId);
+    usageData.record({ event: "check_fix_applied", fields: { way: "asked_ai" } });
+  };
+  const acceptedFixAskRequests = (doc: Y.Doc): Set<string> => {
+    const found = new Set<string>();
+    const map = doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD);
+    for (const requestId of map.keys()) {
+      const made = proposalRequestOf(doc, requestId);
+      if (made?.source === "outside-agent" && made.fixAsk === true) {
+        if (decisionsOn(doc, requestId).accepted > 0) found.add(requestId);
+      }
+    }
+    return found;
+  };
+  onUsageDisabled.push(() => {
+    outsideUsage.clear();
+    countedFixAskRequests.clear();
+  });
   const modelSpend = createModelSpend({
     db,
     settings,
@@ -7510,6 +7537,7 @@ export function createCore(adapters: CoreAdapters): Core {
       canvasChanged: (change) => events.emit("agents.canvasChanged", change),
       handedAt: (pairingId, path) => handedFiles.atPath(pairingId, path),
       handedNote: newestHandedNote,
+      handedFileOfMind: (mindId) => handedFiles.ofMind(mindId)?.file.id ?? null,
       handOver: (input) => handOver.handOver(input),
       handedCheck: (mindId, waitMs, reach, signal) =>
         handOver.handedCheck(mindId, waitMs, reach, signal),
@@ -7564,6 +7592,7 @@ export function createCore(adapters: CoreAdapters): Core {
     onHandedFile: (kind, from) =>
       usageData.record({ event: "file_handed_over", fields: { kind, from } }),
     onOutsideMindCheck: (fields) => usageData.record({ event: "check_run", fields }),
+    onFixAskLanded: recordFixAskLanded,
     reportError: (error) => console.error(error),
   });
   agentsLocalModeChanged = () => agents.localModeChanged();
@@ -8424,7 +8453,21 @@ export function createCore(adapters: CoreAdapters): Core {
       return { mind, access: prepared.access, state: content.state(mind.id) };
     },
     applyMindUpdate: async (mindId, update) => {
-      content.apply(writableMind(mindId).id, update);
+      const id = writableMind(mindId).id;
+      if (!usageData.isSending()) {
+        content.apply(id, update);
+        return;
+      }
+      const before = content.read(id, (blocks) =>
+        blocks.doc ? acceptedFixAskRequests(blocks.doc) : new Set<string>(),
+      );
+      content.apply(id, update);
+      const after = content.read(id, (blocks) =>
+        blocks.doc ? acceptedFixAskRequests(blocks.doc) : new Set<string>(),
+      );
+      for (const requestId of after) {
+        if (!before.has(requestId)) recordFixAskLanded(requestId);
+      }
     },
     unsavedChanges: async () => unsaved.summary(),
     saveChangesAgain: async () => {

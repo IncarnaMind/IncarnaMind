@@ -248,6 +248,8 @@ export interface AgentsOptions {
   onHandedFile?(kind: HandedFile["kind"], from: AiRequestPlace): void;
   /** Records a settled `check_mind` run triggered by an agent (#4048). */
   onOutsideMindCheck?(fields: UsageEventFields<"check_run">): void;
+  /** Records a landed change that came from "Ask your AI to fix" (#4048). */
+  onFixAskLanded?(requestId: string): void;
   reportError(error: unknown): void;
 }
 
@@ -764,6 +766,8 @@ export function createAgents(options: AgentsOptions) {
           verdicts: usage.verdicts,
         }),
       ),
+    fixAskMindOf: (pairingId) => options.outsideUsage?.fixAskMindOf(pairingId) ?? null,
+    onFixAskLanded: options.onFixAskLanded,
     reportError: options.reportError,
   };
 

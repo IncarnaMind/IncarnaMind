@@ -139,6 +139,6 @@ export function acceptChange(
       },
     ])
     .catch((error: unknown) => useNotices.getState().showError(error));
-  recordUsage({ event: "check_fix_applied", fields: {} });
+  recordUsage({ event: "check_fix_applied", fields: { way: "check_change" } });
   return true;
 }
