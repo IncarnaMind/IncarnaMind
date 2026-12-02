@@ -192,11 +192,38 @@ export interface CheckTask {
   drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
 }
 
+/** Per-conversation, per-Note sentence numbering carried across turns and into a CheckShare (#4057). */
+export interface CheckNumbering {
+  /** Number first handed to each sentence line in this conversation on this Note (#4057). */
+  readonly numberOf: Map<string, number>;
+  /** Next unused sentence number for this conversation on this Note. */
+  next: number;
+}
+
+export const newCheckNumbering = (): CheckNumbering => ({
+  numberOf: new Map(),
+  next: 1,
+});
+
 /**
  * One check's sentences shared out to the runs that judge them side by side (#3946): each draw
- * takes the next sentences in the Note's order that no task holds, numbered on from the last
- * draw's, so a number names one sentence in the whole check.
+ * takes the next sentences in the Note's order that no task holds. Across parties sharing one
+ * `CheckShare`, a task and a sentence number together name one sentence, and each party sees only
+ * its own numbers (#4057).
  */
+export interface CheckDraw {
+  share: CheckShare;
+  most: number;
+  /** Sentence line ids placed first in the draw, such as sentences to report again (#4057). */
+  prioritize?: ReadonlySet<string>;
+  /** Draw only these sentence line ids after sizing a page from a peek (#4057). */
+  onlyIds?: ReadonlySet<string>;
+  /** Identifies the caller's check party so `again: true` stays scoped to that party (#4057). */
+  party?: string;
+  /** Conversation's per-Note numbering carried across turns and into this share (#4057). */
+  numbering?: CheckNumbering;
+}
+
 export interface CheckShare {
   /** Every sentence the check is to judge, by its line: each one a draw found with no result. */
   readonly all: Set<string>;
@@ -204,6 +231,8 @@ export interface CheckShare {
   readonly held: Map<string, string>;
   /** Each sentence a result landed for in this check, by its line. */
   readonly landed: Set<string>;
+  /** The mark id of each standing result landed in this check (null for "nothing to check"), by its line (#4057). */
+  readonly landedResults: Map<string, string | null>;
   /** Each sentence whose evidence couldn't be kept in this check, by its line (#3961). */
   readonly unkept: Set<string>;
   /** Each sentence whose report hit a repeated whole-call refusal in this check, by its line (#3961). */
@@ -214,23 +243,24 @@ export interface CheckShare {
   readonly tasks: Map<string, { numbers: number[]; lines: string[]; givenBack: boolean }>;
   /** How many sentences no task holds, as the last draw counted them and give-backs since. */
   left: number;
-  /** The number the next sentence drawn takes. */
+  /** The next fresh sentence number a draw hands out (including a Check button re-hand). */
   next: number;
-  /** True once a draw in this check asked for `again: true`, so follow-up draws reach past batch 1 (#3961). */
-  every: boolean;
+  /** Parties in this check that asked for `again: true`, so follow-up draws reach past batch 1 without affecting another party (#3961, #4057). */
+  readonly everyParties: Set<string>;
 }
 
 export const newCheckShare = (): CheckShare => ({
   all: new Set(),
   held: new Map(),
   landed: new Set(),
+  landedResults: new Map(),
   unkept: new Set(),
   refused: new Set(),
   rechecked: new Set(),
   tasks: new Map(),
   left: 0,
   next: 1,
-  every: false,
+  everyParties: new Set(),
 });
 
 /**
@@ -269,8 +299,9 @@ export function markRefused(
  * Gives back every sentence a task holds with no result yet, as when every run has ended: true when
  * any is left to draw. Sentences already refused repeatedly stay out so recovery never loops (#3961).
  */
-export function releaseUnlanded(share: CheckShare): boolean {
+export function releaseUnlanded(share: CheckShare, onlyTasks?: ReadonlySet<string>): boolean {
   for (const [line, task] of share.held) {
+    if (onlyTasks && !onlyTasks.has(task)) continue;
     if (share.landed.has(line) || share.refused.has(line)) continue;
     share.held.delete(line);
     share.left += 1;
@@ -1068,7 +1099,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   ) => {
     if (share.landed.size === 0) return;
     const inNote = new Set(lines.map(lineId));
-    for (const id of share.landed) if (!inNote.has(id)) share.landed.delete(id);
+    for (const id of share.landed) {
+      if (!inNote.has(id)) {
+        share.landed.delete(id);
+        share.landedResults.delete(id);
+      }
+    }
     const carriedBy = marksCarried(blocks);
     const reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
     for (const line of lines) {
@@ -1083,6 +1119,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       if (stands || (carried.length > 0 && share.rechecked.has(id))) continue;
       if (carried.length > 0) share.rechecked.add(id);
       share.landed.delete(id);
+      share.landedResults.delete(id);
       if (share.held.delete(id)) share.left += 1;
     }
   };
@@ -1280,7 +1317,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       reach: ReadonlySet<string>,
       every = false,
       agentLibraryVersion?: string | null,
-      draw?: { share: CheckShare; most: number },
+      draw?: CheckDraw,
       peek = false,
       runKey?: string,
       apart?: string,
@@ -1299,15 +1336,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const perCellWorkbook = isPerCellWorkbook(verification);
         const handoutTables = note.tables();
         const resolvedBasis = resolvedIn(note, skipped);
-        if (draw && every) draw.share.every = true;
-        const allAgain = every || draw?.share.every === true;
+        const partyKey = draw?.party ?? "";
+        if (draw && every && !peek) draw.share.everyParties.add(partyKey);
+        const allAgain = every || (draw?.share.everyParties.has(partyKey) ?? false);
         const open = (
           allAgain
             ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
             : pending(blocks, lines, skipped, scope.reader, resolvedBasis)
         ).filter((sentence) => !unkeptInRun?.has(lineId(sentence)));
         if (draw) unlandMoved(draw.share, blocks, lines, skipped, scope.reader, resolvedBasis);
-        const notHeld = draw
+        const unheld = draw
           ? open.filter(
               (each) =>
                 !draw.share.held.has(lineId(each)) &&
@@ -1315,6 +1353,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 !draw.share.refused.has(lineId(each)),
             )
           : open;
+        const ordered =
+          draw?.prioritize && draw.prioritize.size > 0
+            ? [
+                ...unheld.filter((each) => draw.prioritize?.has(lineId(each))),
+                ...unheld.filter((each) => !draw.prioritize?.has(lineId(each))),
+              ]
+            : unheld;
+        const notHeld = draw?.onlyIds
+          ? ordered.filter((each) => draw.onlyIds?.has(lineId(each)))
+          : ordered;
         const sentences = draw ? notHeld.slice(0, draw.most) : open;
         const title = options.titleOf?.(mindId) ?? "";
         const contextOf = contextReader(verification, tableCache, title);
@@ -1337,17 +1385,40 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         }
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
-          const { share } = draw;
-          for (const each of open) share.all.add(lineId(each));
-          numbers = sentences.map((_, index) => share.next + index);
-          share.next += sentences.length;
-          if (sentences.length > 0) {
-            // The same sentences drawn again, after a run gave them back, are another run's task (#3946).
-            task = `${task}.${share.tasks.size + 1}`;
-            share.tasks.set(task, { numbers, lines: sentences.map(lineId), givenBack: false });
-            for (const each of sentences) share.held.set(lineId(each), task);
+          const { share, numbering } = draw;
+          if (peek) {
+            let nextNumber = numbering ? Math.max(share.next, numbering.next) : share.next;
+            numbers = sentences.map((each) => {
+              const existing = numbering?.numberOf.get(lineId(each));
+              if (existing !== undefined) return existing;
+              const assigned = nextNumber;
+              nextNumber += 1;
+              return assigned;
+            });
+            if (sentences.length > 0) task = `${task}.${share.tasks.size + 1}`;
+          } else {
+            for (const each of open) share.all.add(lineId(each));
+            if (numbering && share.next < numbering.next) share.next = numbering.next;
+            numbers = sentences.map((each) => {
+              const id = lineId(each);
+              const existing = numbering?.numberOf.get(id);
+              if (existing !== undefined) return existing;
+              const assigned = share.next;
+              share.next += 1;
+              if (numbering) {
+                numbering.numberOf.set(id, assigned);
+                if (numbering.next < share.next) numbering.next = share.next;
+              }
+              return assigned;
+            });
+            if (sentences.length > 0) {
+              // The same sentences drawn again, after a run gave them back, are another run's task (#3946).
+              task = `${task}.${share.tasks.size + 1}`;
+              share.tasks.set(task, { numbers, lines: sentences.map(lineId), givenBack: false });
+              for (const each of sentences) share.held.set(lineId(each), task);
+            }
+            share.left = unheld.length - sentences.length;
           }
-          share.left = notHeld.length - sentences.length;
         }
         if (!peek) {
           keep(
@@ -1487,10 +1558,22 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
      * Gives back the sentences a drawn task still holds with no result, for another draw (#3946);
      * sentences another task holds since stay with it.
      */
-    giveBack(task: string, share: CheckShare): void {
+    giveBack(task: string, share: CheckShare, redoIds?: ReadonlySet<string>): void {
       const entry = share.tasks.get(task);
       if (!entry || entry.givenBack) return;
       entry.givenBack = true;
+      if (redoIds && redoIds.size > 0) {
+        for (const id of redoIds) {
+          if (share.refused.has(id)) continue;
+          if (share.held.get(id) !== task && !entry.lines.includes(id)) continue;
+          share.landed.delete(id);
+          share.landedResults.delete(id);
+          if (share.held.get(id) === task) {
+            share.held.delete(id);
+            share.left += 1;
+          }
+        }
+      }
       for (const [line, holder] of share.held) {
         if (holder !== task || share.landed.has(line) || share.refused.has(line)) continue;
         share.held.delete(line);
@@ -1612,13 +1695,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               },
             }),
           };
-          markSentence(
-            sentence.element,
-            sentence.from,
-            sentence.to,
-            options.withResult(mark, result, at, blocks, mindId, sentence.said),
-          );
-          if (share) share.landed.add(lineId(sentence));
+          const markedMark = options.withResult(mark, result, at, blocks, mindId, sentence.said);
+          markSentence(sentence.element, sentence.from, sentence.to, markedMark);
+          if (share) {
+            const id = lineId(sentence);
+            share.landed.add(id);
+            share.landedResults.set(id, markedMark.id);
+          }
           count++;
         }
         if (kept?.mindId === mindId) {
@@ -1634,7 +1717,18 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         }
         if (share) {
           const entry = share.tasks.get(task);
-          if (entry) entry.numbers = entry.numbers.filter((n) => !targetSet.has(n));
+          if (entry) {
+            const keptNumbers: number[] = [];
+            const keptLines: string[] = [];
+            for (const [index, n] of entry.numbers.entries()) {
+              if (targetSet.has(n)) continue;
+              keptNumbers.push(n);
+              const line = entry.lines[index];
+              if (line !== undefined) keptLines.push(line);
+            }
+            entry.numbers = keptNumbers;
+            entry.lines = keptLines;
+          }
         }
         return { ok: true, value: count };
       });
@@ -1646,12 +1740,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
      * How far a shared check has come on the Note as it is now (#3946): of its sentences still in
      * the Note, how many carry a result it landed.
      */
-    progress(mindId: string, share: CheckShare): { done: number; total: number } {
+    progress(mindId: string, share: CheckShare): { done: number; total: number; pending: number } {
       options.requireMind(mindId);
       const skipped = skippedOf(mindId);
       return content.read(mindId, (blocks) => {
         let done = 0;
         let total = 0;
+        let pending = 0;
         const note = noteReadOf(blocks);
         const { lines } = note;
         const resolvedBasis = resolvedIn(note, skipped);
@@ -1661,8 +1756,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (!share.all.has(id)) continue;
           total += 1;
           if (share.landed.has(id)) done += 1;
+          else if (!share.refused.has(id) && !share.held.has(id)) pending += 1;
         }
-        return { done, total };
+        return { done, total, pending };
       });
     },
 
@@ -1954,6 +2050,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           verdicts.push({ id, verdict: "not_checked" });
           marked++;
           landedResult.add(n);
+          results.set(id, notCheckedMark.id);
           clearUnrepaired(id);
           runPrevInvalid?.delete(id);
           share?.unkept.add(id);
@@ -2343,12 +2440,24 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const unknown = [...unknownSet].sort((a, b) => a - b);
         const unknownCites = [...unknownCitesSet].sort((a, b) => a - b);
         const changedCites = [...changedCitesSet].sort((a, b) => a - b);
+        const notStanding = new Set<number>([
+          ...unconfirmed,
+          ...changed,
+          ...explainAgain,
+          ...evidenceUnkept.filter((each) => !each.ended).map((each) => each.n),
+        ]);
         for (const [index, sentence] of sentences.entries()) {
           if (!share) continue;
           const n = numberOf(index);
           const id = lineId(sentence);
-          if (landedResult.has(n)) share.landed.add(id);
-          else if (framingChanged.has(n) && share.held.get(id) === task && share.held.delete(id)) {
+          if (landedResult.has(n)) {
+            share.landed.add(id);
+            if (!notStanding.has(n)) share.landedResults.set(id, results.get(id) ?? null);
+          } else if (
+            framingChanged.has(n) &&
+            share.held.get(id) === task &&
+            share.held.delete(id)
+          ) {
             share.left += 1;
           }
         }
@@ -2574,14 +2683,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         }
         if (touched || runKey !== undefined) prevInvalidByRun.delete(key);
       }
-      let unkeptCount = share ? share.unkept.size : 0;
+      const partyUnkept = new Set<string>();
       for (const key of keys) {
         const ended = unkeptByRun.get(key);
         if (!ended || ended.mindId !== mindId) continue;
-        if (!share) unkeptCount += ended.ids.size;
+        for (const id of ended.ids) partyUnkept.add(id);
         unkeptByRun.delete(key);
       }
-      if (pendingEntries.length === 0) return unkeptCount;
+      if (pendingEntries.length === 0) return partyUnkept.size;
       const at = options.now().toISOString();
       const request = randomUUID();
       let newlyMarked = 0;
@@ -2645,7 +2754,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           );
           markSentence(sentence.element, sentence.from, sentence.to, full);
           share?.landed.add(id);
+          share?.landedResults.set(id, full.id);
           share?.unkept.add(id);
+          partyUnkept.add(id);
           newlyMarked++;
         }
       });
@@ -2656,7 +2767,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           options.onRetainError?.(mindId, error);
         }
       }
-      return share ? share.unkept.size : unkeptCount + newlyMarked;
+      return partyUnkept.size;
     },
 
     /** Clears refusal history for an ended or abandoned run so it never counts against a later one. */

@@ -98,6 +98,7 @@ import { createFileCiting } from "./agents/citedFiles";
 import { NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { createNoteCheckShares } from "./agents/noteCheckShares";
 import {
   addOwnAiReplyCitedUnits,
   addOwnAiReplyCitedVersions,
@@ -7535,7 +7536,7 @@ export function createCore(adapters: CoreAdapters): Core {
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
-      giveBack: (task, share) => checks.giveBackOutside(task, share),
+      giveBack: (task, share, redoIds) => checks.giveBackOutside(task, share, redoIds),
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
       keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
       markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
@@ -8007,10 +8008,21 @@ export function createCore(adapters: CoreAdapters): Core {
       releaseWholeTablesIfIdle();
     }
   };
+  const noteCheckShares = createNoteCheckShares();
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix, stoppedFor) =>
+    checkGrant: (
+      pairingId,
+      mindId,
+      stopped,
+      share,
+      called,
+      onRepeated,
+      runPrefix,
+      stoppedFor,
+      onShareTask,
+    ) =>
       agents.checkGrant(
         pairingId,
         mindId,
@@ -8020,7 +8032,9 @@ export function createCore(adapters: CoreAdapters): Core {
         onRepeated,
         runPrefix,
         stoppedFor,
+        onShareTask,
       ),
+    acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: (
       pairingId,
       turnId,
@@ -8116,6 +8130,10 @@ export function createCore(adapters: CoreAdapters): Core {
     liveMeeting: liveMeetingOf,
     language: () => LANGUAGE_NAMES[settings.get().language],
     checksWritten: () => settings.get().user.checkAssistantWrites,
+    acquireShare: (mindId, numbering) => noteCheckShares.acquire(mindId, numbering),
+    checkProgress: (mindId, share) => checks.progressOutside(mindId, share),
+    finalizeUnkept: (mindId, share, runPrefix) =>
+      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
     newId: () => crypto.randomUUID(),
     now,
     usageEnabled: () => usageData.isSending(),

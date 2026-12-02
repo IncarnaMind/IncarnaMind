@@ -214,6 +214,9 @@ export function doingOf(
     return started ? t(started) : t(AGENT_DOING[doing.tool], { summary: "", agent: ask.agent });
   }
   if (doing.kind === "quoting") return t("noteAsk.doing.cite.from", { document: doing.document });
+  if (doing.kind === "checking") {
+    return t("badge.checking", { done: doing.done, total: doing.total });
+  }
   if (doing.kind === "said") return t("noteAsk.doing.reply");
   const key = AGENT_DOING[doing.tool];
   const started = AGENT_STARTED[doing.tool];

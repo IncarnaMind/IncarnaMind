@@ -8639,6 +8639,14 @@ export const zhCN = {
     "以下是这次核对共 {total} 句中的下一句，在它自己的任务 {task} 下编号为第 {numbers} 句。",
   "agents.check.nextOfCheck.other":
     "以下是这次核对共 {total} 句中的接下来 {count} 句，在它们自己的任务 {task} 下编号为第 {numbers} 句。",
+  "agents.check.nextOfCheck.more.one":
+    "以下是这次核对共 {total} 句中的下一句，在它自己的任务 {task} 下编号为第 {numbers} 句（其后还剩 {left} 句）：请判断后用这个 task 调用 report_check 交回。",
+  "agents.check.nextOfCheck.more.other":
+    "以下是这次核对共 {total} 句中的接下来 {count} 句，在它们自己的任务 {task} 下编号为第 {numbers} 句（其后还剩 {left} 句）：请判断后用这个 task 调用 report_check 全部交回。",
+  "agents.check.nextOfCheck.last.one":
+    "以下是这次核对共 {total} 句中的最后 1 句，在它自己的任务 {task} 下编号为第 {numbers} 句：请判断后先用这个 task 调用 report_check 交回再回复，交回后不再有剩余句子。",
+  "agents.check.nextOfCheck.last.other":
+    "以下是这次核对共 {total} 句中的最后 {count} 句，在它们自己的任务 {task} 下编号为第 {numbers} 句：请判断后先用这个 task 调用 report_check 全部交回再回复，交回后不再有剩余句子。",
   "agents.check.againOver.one":
     "这份笔记正在进行的核对已在任务 {task} 下给出 1 个句子，并保存了它的结果，这个结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
   "agents.check.againOver.other":

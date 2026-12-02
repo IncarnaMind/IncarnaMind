@@ -1399,6 +1399,7 @@ export function createAgents(options: AgentsOptions) {
       onRepeated?: CheckRun["onRepeated"],
       runPrefix?: string,
       stoppedFor?: CheckRun["stoppedFor"],
+      onShareTask?: (task: string) => void,
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal): Promise<void>;
@@ -1412,6 +1413,7 @@ export function createAgents(options: AgentsOptions) {
         ...(stopped && { stopped }),
         ...(stoppedFor && { stoppedFor }),
         ...(share && { share }),
+        ...(onShareTask && { onShareTask }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
         ...(runPrefix && { runPrefix }),
