@@ -1130,8 +1130,10 @@ export function createOwnAi({
         }
         return checked.status;
       }
-      const claude: "claude-code" = client;
-      void claude;
+      if (client !== "claude-code") {
+        const unhandled: never = client;
+        return unhandled;
+      }
       if (command === null) return { kind: "missing" };
       const executable = (await resolveCommand(command)) ?? command;
       const identity = await identityOf(executable);
@@ -1155,8 +1157,10 @@ export function createOwnAi({
     async run(request) {
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
-      const claude: "claude-code" = request.client;
-      void claude;
+      if (request.client !== "claude-code") {
+        const unhandled: never = request.client;
+        return unhandled;
+      }
       if (command === null) return { kind: "failed", reason: "other" };
       const { conversation } = request;
       const ready = conversation ? await folderReady(conversation.key) : undefined;

@@ -9,6 +9,9 @@ import type {
   AgentSetupResult,
 } from "../../../../core/api";
 
+/** The apps that lead the list when found, in this order; the rest follow in the list's own. */
+const FIRST: readonly AgentClientId[] = ["claude-code", "codex", "claude-desktop"];
+
 /** The list shows this many found apps; the rest fold into one row that opens in place. */
 export const SHOWN_FIRST = 3;
 
@@ -26,10 +29,8 @@ export const shownApps = (
     : found.filter((client, index) => index < SHOWN_FIRST || ticked.has(client.id));
 
 /**
- * The AI apps on this computer, each once: apps that can answer in a Note (`noteConversation`)
- * lead, then chat apps (`chat`), then the rest, keeping the catalog's own order within each group.
- * Claude Code counts as found once its one-press install has put it here, before the list of apps
- * is read again.
+ * The AI apps on this computer, each once, those that lead first. Claude Code counts as found once
+ * its one-press install has put it here, before the list of apps is read again.
  */
 export function foundApps(clients: readonly AgentClient[], claudeCodeHere: boolean): AgentClient[] {
   const found = clients
@@ -40,10 +41,13 @@ export function foundApps(clients: readonly AgentClient[], claudeCodeHere: boole
     )
     .map((client) =>
       claudeCodeHere && client.id === "claude-code"
-        ? { ...client, installed: true, noteConversation: true, noteConversationReady: true }
+        ? { ...client, installed: true, noteConversationReady: true }
         : client,
     );
-  const rank = (client: AgentClient) => (client.noteConversation ? 0 : client.chat ? 1 : 2);
+  const rank = (client: AgentClient) => {
+    const at = FIRST.indexOf(client.id);
+    return at === -1 ? FIRST.length : at;
+  };
   return found
     .map((client, index) => ({ client, index }))
     .sort((a, b) => rank(a.client) - rank(b.client) || a.index - b.index)

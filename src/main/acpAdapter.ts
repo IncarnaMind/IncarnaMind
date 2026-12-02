@@ -59,7 +59,7 @@ const alive = (pid: number) => {
 const lstatOrNull = (path: string, agent: string) =>
   lstat(path).catch((error: unknown) => {
     if (errorCode(error) !== "ENOENT") {
-      console.warn(`Could not look at ${path} left by a ${agent} run:`, errorCode(error));
+      console.warn(`Could not look at ${path} left by the ${agent} run:`, errorCode(error));
     }
     return null;
   });
@@ -90,7 +90,7 @@ export async function sweepAcpRuns(
       const markStat = await lstatOrNull(join(entryPath, mark), agent);
       if (!markStat || markStat.isSymbolicLink() || !markStat.isFile()) return;
       await rm(entryPath, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) =>
-        console.warn(`Could not remove ${entryPath} left by a ${agent} run:`, errorCode(error)),
+        console.warn(`Could not remove ${entryPath} left by the ${agent} run:`, errorCode(error)),
       );
     }),
   );
@@ -134,7 +134,7 @@ function waitSettle(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Strict JSON-RPC 2.0 writer for ACP over newline-delimited stdio. */
-export function acpWriter<T>(stdin: Writable) {
+function acpWriter<T>(stdin: Writable) {
   let last = 0;
   const waiting = new Map<number, (message: Record<string, unknown>) => T | undefined>();
   const write = (message: Record<string, unknown>) => {
@@ -192,17 +192,14 @@ export function missingAcpSession(error: unknown): boolean {
   );
 }
 
-export interface ParsedAcpConfig {
+interface ParsedAcpConfig {
   models: OwnAiModel[];
   currentModel: string;
   activeMode: string;
 }
 
 /** Reads models, current model and active mode from ACP `configOptions`. */
-export function acpConfigOf(
-  result: Record<string, unknown>,
-  defaultMode = "build",
-): ParsedAcpConfig {
+function acpConfigOf(result: Record<string, unknown>, defaultMode = "build"): ParsedAcpConfig {
   const options = Array.isArray(result.configOptions) ? result.configOptions.map(object) : [];
   let currentModel = "";
   const models: OwnAiModel[] = [];
@@ -296,7 +293,6 @@ export interface AcpBackgroundTracker {
   open(): number;
   hasOpenHelper(): boolean;
   hasOpenShell(): boolean;
-  startedThisRequest(): boolean;
   isLive(): boolean;
   isQuietWaiting(): boolean;
   waitedOnBackground(): boolean;
@@ -326,7 +322,6 @@ const NOOP_BACKGROUND: AcpBackgroundTracker = {
   open: () => 0,
   hasOpenHelper: () => false,
   hasOpenShell: () => false,
-  startedThisRequest: () => false,
   isLive: () => false,
   isQuietWaiting: () => false,
   waitedOnBackground: () => false,
@@ -401,14 +396,10 @@ export interface AcpProgram<TRun extends AcpConversationRun = AcpConversationRun
   serverName: string;
   /** Tool-call and permission-card translation. */
   asks: AcpToolAsks;
-  /** ACP method used to resume an existing session (`session/resume` by default). */
-  resumeMethod?: "session/resume" | "session/load";
   /** Fallback mode id when the session reports none. */
   defaultMode?: string;
   /** Program-specific error classification (`defaultAcpFailure` by default). */
   classifyError?(error: unknown): OwnAiFailure;
-  /** Program-specific session config parser (`acpConfigOf` by default). */
-  parseConfig?(result: Record<string, unknown>): ParsedAcpConfig;
   /** Optional background helper / child-session update support. */
   background?: AcpBackgroundSupport;
   /** Builds spawn arguments, environment, MCP server list and optional scratch files. */
@@ -436,9 +427,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
   const failureOf = program.classifyError ?? defaultAcpFailure;
-  const parseConfig =
-    program.parseConfig ??
-    ((result: Record<string, unknown>) => acpConfigOf(result, program.defaultMode));
+  const parseConfig = (result: Record<string, unknown>) => acpConfigOf(result, program.defaultMode);
   const { own } = run;
   const kept = keptBytes(run.maxBytes);
   const progress = run.progress && told(kept, run.progress);
@@ -446,17 +435,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
   const prepared = await program.prepareRun(run, environment);
   if (prepared.kind === "failed") return prepared;
-
-  const places: Places = {
-    folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
-    home: environment.HOME || "",
-    codexHome: codexHomeOf(environment),
-    opencodeConfig: opencodeConfigOf(environment),
-    opencodeData: opencodeDataOf(environment),
-    opencodeConfigFile: opencodeConfigFileOf(environment),
-    opencodeDb: opencodeDbOf(environment),
-  };
-  const steering = agentSteering(places);
 
   const lifecycle = new AbortController();
   const childGone = new AbortController();
@@ -472,6 +450,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   let stopListeningNewSession: (() => void) | null = null;
 
   try {
+    const places: Places = {
+      folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
+      home: environment.HOME || "",
+      codexHome: codexHomeOf(environment),
+      opencodeConfig: opencodeConfigOf(environment),
+      opencodeData: opencodeDataOf(environment),
+      opencodeConfigFile: opencodeConfigFileOf(environment),
+      opencodeDb: opencodeDbOf(environment),
+    };
+    const steering = agentSteering(places);
+
     let toolsListedAt: number | null = null;
     const toolsReady = run.waitForToolsListed
       ? run.waitForToolsListed(lifecycle.signal).then(
@@ -499,7 +488,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         resolve([code, sig]);
       }),
     );
-    if (run.session === null && program.deleteSessions && child.stdout) {
+    if (run.session === null && child.stdout) {
       let leftover = "";
       const onData = (chunk: Buffer | string) => {
         if (pendingNewSession !== null || sessionNewRequestId === null) return;
@@ -1139,7 +1128,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       }
     };
 
-    const resumeMethod = program.resumeMethod ?? "session/resume";
     const childUpdateMethod = program.background?.childUpdateMethod;
 
     return await readJsonLines<OwnAiEnd>(child, {
@@ -1190,7 +1178,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               );
             } else {
               writer.request(
-                resumeMethod,
+                "session/resume",
                 { sessionId: run.session, cwd: run.cwd, mcpServers: prepared.mcpServers },
                 onSessionOpened,
               );
@@ -1293,7 +1281,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       await waitSettle(150, childGone.signal);
     }
     stopListeningNewSession?.();
-    if (pendingNewSession !== null && program.deleteSessions) {
+    if (pendingNewSession !== null) {
       await forgetUnkeptSession(program, run, pendingNewSession);
     }
     await prepared.cleanup?.();
@@ -1311,19 +1299,20 @@ async function forgetUnkeptSession<TRun extends AcpConversationRun>(
   id: string,
 ): Promise<void> {
   const { agent, deleteSessions } = program;
-  if (!deleteSessions) return;
-  const deleted = await deleteSessions(
-    run.path,
-    [id],
-    run.cwd,
-    AbortSignal.timeout(DELETE_AFTER_MS),
-    run.processes,
-  ).catch((error: unknown) => {
-    console.warn(`Could not delete a ${agent} session the run never used:`, error);
-    return false;
-  });
-  if (deleted) return;
-  console.warn(`${agent} didn't delete a session the run never used; it is kept for later.`);
+  if (deleteSessions) {
+    const deleted = await deleteSessions(
+      run.path,
+      [id],
+      run.cwd,
+      AbortSignal.timeout(DELETE_AFTER_MS),
+      run.processes,
+    ).catch((error: unknown) => {
+      console.warn(`Could not delete the ${agent} session the run never used:`, error);
+      return false;
+    });
+    if (deleted) return;
+    console.warn(`${agent} didn't delete a session the run never used; it is kept for later.`);
+  }
   await run
     .kept(id)
     .catch((error: unknown) => console.warn(`Could not keep the id of ${agent}'s session:`, error));

@@ -17,7 +17,6 @@ import {
   type AcpProgram,
   defaultAcpFailure,
   deleteAcpSessions,
-  missingAcpSession,
   runAcpConversation,
   sweepAcpRuns,
 } from "./acpAdapter";
@@ -52,9 +51,6 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 /** Removes OpenCode run scratch folders (holding per-run `0o600` grant tokens) whose app is gone (#3966). */
 export const sweepOpenCodeRuns = (folder = tmpdir()): Promise<void> =>
   sweepAcpRuns(RUN_FOLDER_PREFIX, RUN_MARK, "OpenCode", folder);
-
-/** Whether an OpenCode ACP JSON-RPC error means the session no longer exists (never `-32601`). */
-export const missingOpenCodeSession = missingAcpSession;
 
 /** Classifies an OpenCode ACP JSON-RPC error into IncarnaMind's failure categories. */
 function classifyOpenCodeError(error: unknown): OwnAiFailure {

@@ -69,7 +69,7 @@ rl.on("line", (line) => {
     globalThis.__servers = servers;
     return;
   }
-  if (msg.method === "session/load") {
+  if (msg.method === "session/resume") {
     send({ id: msg.id, result: { sessionId: msg.params.sessionId } });
     return;
   }
@@ -106,7 +106,6 @@ let starts: { args: string[]; env: Record<string, string> }[];
 const GENERIC_PROGRAM: AcpProgram<AcpConversationRun> = {
   agent: "GenericAcp",
   serverName: "incarnamind_note",
-  resumeMethod: "session/load",
   asks: {
     mergeToolCall: mergeOpenCodeToolCall,
     directOurTool: directOurOpenCodeTool,
@@ -243,5 +242,40 @@ describe("general ACP adapter (#4049)", () => {
       stallMs: 10_000,
     });
     expect(failed).toEqual({ kind: "failed", reason: "plan-limit" });
+  });
+
+  // protects=stopping a new session before kept still records its sessionId for later purge even when the program has no deleteSessions; fails_when=kept stays empty after an early stop
+  it("keeps an opened session id for later purge when stopped before kept without deleteSessions", async () => {
+    const kept: string[] = [];
+    const stop = new AbortController();
+    await expect(
+      runAcpConversation(GENERIC_PROGRAM, {
+        path: "generic-acp",
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        instructions: "Use tools.",
+        prompt: "hello",
+        session: null,
+        waitForToolsListed: (signal) =>
+          new Promise<void>((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          }),
+        kept: async (id) => {
+          kept.push(id);
+        },
+        own: { ask: async () => "deny" },
+        listModels: true,
+        progress: (step) => {
+          if (step.kind === "models") stop.abort();
+        },
+        signal: stop.signal,
+        stopSignal: stop.signal,
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      }),
+    ).rejects.toThrow();
+
+    expect(kept).toEqual(["gen-sess-1"]);
   });
 });

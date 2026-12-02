@@ -41,38 +41,20 @@ const pairing = (client: string, lastUsedAt: string | null = null): AgentPairing
 });
 
 describe("the apps found", () => {
-  // protects=the step leads with the apps whose definition enables Note conversations, then chat apps, then the rest in catalog order; fails_when=the list's own order or an app not found leads or a noteConversation CLI is left behind non-chat apps
-  it("leads with noteConversation apps, then chat apps, then the rest in the list's order", () => {
+  // protects=the step leads with the apps that can answer in IncarnaMind's window, then the chat apps, as the owner ordered them; fails_when=the list's own order or an app not found leads
+  it("lists Claude Code, then ChatGPT and Codex, then Claude, then the rest in the list's order", () => {
     const clients = [
-      client("claude-desktop", true, { chat: true }),
+      client("claude-desktop"),
       client("cursor"),
-      client("claude-code", true, { noteConversation: true }),
+      client("codex"),
       client("zed", false),
-      client("codex", true, { chat: true, noteConversation: true }),
+      client("claude-code"),
       client("vscode"),
-      client("opencode", true, { noteConversation: true }),
       client("other"),
     ];
     expect(foundApps(clients, false).map((each) => each.id)).toEqual([
       "claude-code",
       "codex",
-      "opencode",
-      "claude-desktop",
-      "cursor",
-      "vscode",
-    ]);
-  });
-
-  // protects=any client with noteConversation leads in first run without being hardcoded in yourAiList.ts (#4049); fails_when=a new noteConversation client stays folded behind chat or editor apps
-  it("leads with any app whose definition sets noteConversation", () => {
-    const clients = [
-      client("claude-desktop", true, { chat: true }),
-      client("cursor"),
-      client("vscode"),
-      client("gemini-cli", true, { noteConversation: true }),
-    ];
-    expect(foundApps(clients, false).map((each) => each.id)).toEqual([
-      "gemini-cli",
       "claude-desktop",
       "cursor",
       "vscode",
@@ -81,10 +63,7 @@ describe("the apps found", () => {
 
   // protects=Claude Code counts as found once the one-press install put it here, before the apps are read again; fails_when=the installed Claude Code is missing from the list
   it("counts Claude Code once it is installed here, though the list hasn't found it yet", () => {
-    const clients = [
-      client("claude-desktop", true, { chat: true }),
-      client("claude-code", false, { noteConversation: true }),
-    ];
+    const clients = [client("claude-desktop"), client("claude-code", false)];
     expect(foundApps(clients, false).map((each) => each.id)).toEqual(["claude-desktop"]);
     expect(foundApps(clients, true).map((each) => each.id)).toEqual([
       "claude-code",
@@ -94,14 +73,11 @@ describe("the apps found", () => {
 
   // protects=an app Connect would connect is always in sight: a ticked app the list re-read past the first three stays shown, not folded under "N more found"; fails_when=a ticked row is folded out of sight and still connected
   it("never folds a ticked app out of sight", () => {
-    const clients = [
-      client("claude-desktop", true, { chat: true }),
-      client("claude-code", true, { noteConversation: true }),
-      client("codex", true, { chat: true, noteConversation: true }),
-      client("cursor"),
-      client("zed"),
-    ];
-    const found = foundApps(clients, false);
+    const ids: AgentClientId[] = ["claude-code", "codex", "claude-desktop", "cursor", "zed"];
+    const found = foundApps(
+      ids.map((id) => client(id)),
+      false,
+    );
     expect(shownApps(found, new Set(), false).map((each) => each.id)).toEqual([
       "claude-code",
       "codex",
@@ -118,13 +94,7 @@ describe("the apps found", () => {
 
   // protects=only one app is ticked as the step opens, and none for a User who came back with one connected; fails_when=every app starts ticked, or a connected app is ticked again
   it("ticks the first not yet connected, and none once one is connected", () => {
-    const found = foundApps(
-      [
-        client("claude-desktop", true, { chat: true }),
-        client("claude-code", true, { noteConversation: true }),
-      ],
-      false,
-    );
+    const found = foundApps([client("codex"), client("claude-code")], false);
     expect(firstTicked(found, [])).toBe("claude-code");
     expect(firstTicked(found, [pairing("claude-code")])).toBeNull();
     expect(firstTicked([], [])).toBeNull();
