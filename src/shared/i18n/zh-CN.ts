@@ -8335,13 +8335,24 @@ export const zhCN = {
   "agents.check.claimsLeft.other":
     "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.sentencesLeft.one":
-    "共 {total} 句，还剩 1 句：请先用 report_check 提交这些结果，再调用 check_mind_yourself。",
+    "共 {total} 句，还剩 1 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。",
   "agents.check.sentencesLeft.other":
-    "共 {total} 句，还剩 {count} 句：请先用 report_check 提交这些结果，再调用 check_mind_yourself。",
+    "共 {total} 句，还剩 {count} 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。",
   "agents.check.sentencesLeftAgain.one":
-    "共 {total} 句，还剩 1 句：请先用 report_check 提交这些结果，再把 again 设为 true 调用 check_mind_yourself。",
+    "共 {total} 句，还剩 1 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。这次核对中调用 check_mind_yourself 时，须把 again 设为 true。",
   "agents.check.sentencesLeftAgain.other":
-    "共 {total} 句，还剩 {count} 句：请先用 report_check 提交这些结果，再把 again 设为 true 调用 check_mind_yourself。",
+    "共 {total} 句，还剩 {count} 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。这次核对中调用 check_mind_yourself 时，须把 again 设为 true。",
+  "agents.check.rulesAlone":
+    "以上是判断这篇笔记中句子的规则；下一句太长，无法和规则一起给出。请调用 {call} 获取这一句。",
+  "agents.check.nextOnCall":
+    "这篇笔记的下一句太长，无法随这次交回的结果一起给出。请调用 {call} 获取这一句。",
+  "agents.check.rulesRepeated": "以下规则与之前相同，在这里重复一遍，方便你对照。",
+  "agents.check.redoUnreported.one": "第 {sentences} 句排在最前：你交回的结果里没有这一句。",
+  "agents.check.redoUnreported.other": "第 {sentences} 句排在最前：你交回的结果里没有这些句子。",
+  "agents.check.redoUnconfirmed.one":
+    "第 {sentences} 句排在最前：IncarnaMind 无法采用你交回的这一句的结果。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的 cite 引用、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
+  "agents.check.redoUnconfirmed.other":
+    "第 {sentences} 句排在最前：IncarnaMind 无法采用你交回的这些句子的结果。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的 cite 引用、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
   "agents.check.sentenceTooLong.one": "有 1 句话太长，无法一次核对，已标为未核对。",
   "agents.check.sentenceTooLong.other": "有 {count} 句话太长，无法一次核对，已标为未核对。",
   "agents.check.reportLeft":
@@ -8454,6 +8465,10 @@ export const zhCN = {
     "这次运行中，IncarnaMind 只为 hand_over_file 按路径打开文件。请使用共享给这个智能体的文档和笔记。",
   "agents.problem.read-only":
     "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
+  "agents.problem.checkUnshared":
+    "这篇笔记或其核对所需的文档未共享给此智能体，这次核对已停止：这次调用没有写入任何内容，之前提交的结果依然有效。",
+  "agents.problem.checkTimedOut":
+    "这次核对已达到 IncarnaMind 的时间上限，已停止。已经提交的结果依然有效，之后不再接收任何内容。",
   "agents.problem.stopped": "用户已在 IncarnaMind 中停止这个请求，没有写入任何内容。",
   "agents.problem.noLongerShared":
     "这篇笔记已不再共享给此智能体，这个请求已停止，没有写入任何内容。",
@@ -8490,6 +8505,10 @@ export const zhCN = {
   "agents.check.stopped.plan-limit": "核对因达到 AI 模型套餐的限额而停止。",
   "agents.check.taskChanged":
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
+  "agents.check.taskUnknown":
+    "IncarnaMind 现在没有这个任务。请调用 check_mind_yourself 获取还需判断的句子（如果你在重新核对每个句子，须把 again 设为 true），再交回结果。",
+  "agents.check.againUntracked":
+    "IncarnaMind 没有记录这次重新核对每个句子时已判断了哪些句子，因此不能说这次核对已完成。请把 again 设为 true 调用 check_mind_yourself 继续：它会重新给出每个句子。",
   "agents.check.framingChanged":
     "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留。请重新调用 check_mind_yourself 核对。",
   "agents.check.rowsNotRead":
@@ -8517,6 +8536,18 @@ export const zhCN = {
   "agents.check.reasonKeptInside": "原因保存在未与这个智能体共享的文件夹内。",
   "agents.check.unknownSentence.one": "第 {sentences} 句不在这次核对中。",
   "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
+  "agents.check.alreadyReported.one": "第 {sentences} 句已在这次核对中交回过结果。",
+  "agents.check.alreadyReported": "第 {sentences} 句已在这次核对中交回过结果。",
+  "agents.check.offLatestPage.one":
+    "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出它时再交回。",
+  "agents.check.offLatestPage":
+    "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出这些句子时再交回。",
+  "agents.check.againStands.one":
+    "第 {sentences} 句在这一页给出之后开始的重新核对每个句子中已有结果，这个结果依然有效；这次交回的该句结果未保存。",
+  "agents.check.againStands":
+    "第 {sentences} 句在这一页给出之后开始的重新核对每个句子中已有结果，这些结果依然有效；这次交回的这些句子的结果未保存。",
+  "agents.check.nextPageFailed":
+    "这次交回的结果已写入，但无法给出这篇笔记接下来的句子；请调用 {call} 继续。",
   "agents.check.unknownCites.one":
     "第 {sentences} 句未标记，因为所给引用不在记录中。请带 cited: true 调用 search 或 read_passages 获取新的引用标识后再交回结果。",
   "agents.check.unknownCites":
@@ -8550,9 +8581,41 @@ export const zhCN = {
   "agents.check.sheetsMore":
     "工作簿内容还有后续部分：请先用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完剩余部分后再做判断。",
   "agents.check.sheetsDone": "工作簿的所有部分都已给出，请判断各句并调用 report_check。",
+  "agents.check.counted":
+    "这次核对已完成：counts 是笔记页面现在统计的结果。请把这些数字告诉用户，不要自己另行计数。",
+  "agents.check.countedStands":
+    "这次核对的每个结果都有效，之前各页的与最后一页的一样：每个结果都是基于 IncarnaMind 给出的句子判断的，即使这些句子可能已不在你的上下文中。请就整篇笔记回复用户。",
+  "agents.check.countedUnseen.one":
+    "这次核对已完成：counts 是你能看到的笔记结果。其中 1 个句子由用户用你无法读取的文档核对过：counts 把它计为未核对，但用户的页面会显示它的结果。请把这些数字告诉用户，并说明页面上会显示这一句的结果，不要自己另行计数。",
+  "agents.check.countedUnseen.other":
+    "这次核对已完成：counts 是你能看到的笔记结果。其中 {count} 个句子由用户用你无法读取的文档核对过：counts 把它们计为未核对，但用户的页面会显示它们的结果。请把这些数字告诉用户，并说明页面上会显示这些句子的结果，不要自己另行计数。",
+  "agents.check.holds.one": "IncarnaMind 保存了这次核对的 1 个结果，对应{sentences}。",
+  "agents.check.holds.other": "IncarnaMind 保存了这次核对的 {count} 个结果，对应{sentences}。",
+  "agents.check.holdsOfTask": "任务 {task} 的第 {numbers} 句",
+  "agents.check.holdsCountOfTask.one": "任务 {task} 的 1 句",
+  "agents.check.holdsCountOfTask.other": "任务 {task} 的 {count} 句",
+  "agents.check.holdsCounted": "IncarnaMind 保存了这次核对的 {count} 个结果，对应{sentences}。",
+  "agents.check.holdsOfTasks":
+    "IncarnaMind 保存了这次核对的 {count} 个结果，对应它的 {tasks} 个任务中的句子。",
+  "agents.check.holdsGiven.one":
+    "IncarnaMind 已在这次核对之前的一个结果中完整给出这个句子，你的程序之后可能已把那个结果从视图中清除。如果它判为有依据或矛盾，其结果基于一条 IncarnaMind 在文档中找到了引文的引用，或经 IncarnaMind 确认的 run_analysis 结果或计算过程。这个结果依然有效：不要再次判断这个句子，也不要告诉用户它存疑。",
+  "agents.check.holdsGiven.other":
+    "IncarnaMind 已在这次核对之前的结果中完整给出这些句子，你的程序之后可能已把那些结果从视图中清除。其中判为有依据或矛盾的结果，都基于 IncarnaMind 在文档中找到了引文的引用，或经 IncarnaMind 确认的 run_analysis 结果或计算过程。这些结果依然有效：不要再次判断这些句子，也不要告诉用户它们存疑。",
+  "agents.check.nextOfCheck.one":
+    "以下是这次核对共 {total} 句中的下一句，在它自己的任务 {task} 下编号为第 {numbers} 句。",
+  "agents.check.nextOfCheck.other":
+    "以下是这次核对共 {total} 句中的接下来 {count} 句，在它们自己的任务 {task} 下编号为第 {numbers} 句。",
+  "agents.check.againOver.one":
+    "这份笔记正在进行的核对已在任务 {task} 下给出 1 个句子，并保存了它的结果，这个结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
+  "agents.check.againOver.other":
+    "这份笔记正在进行的核对已在任务 {task} 下给出 {given} 个句子，并保存了其中 {count} 个句子的结果，这些结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
+  "agents.check.againOverTasks":
+    "这份笔记正在进行的核对已在 {tasks} 个任务下（最后一个是 {task}）给出 {given} 个句子，并保存了其中 {count} 个句子的结果，这些结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
   "agents.check.reportNothingLeft":
     "这篇笔记没有要核对的句子了：需要结果的句子都已经有了结果。请回答用户。",
   "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",
+  "agents.check.sheetsFromNotWorkbook":
+    "这篇笔记不是工作簿，没有工作表分段：sheetsFrom 只用于工作簿笔记，值为结果给出的 sheetsNext。请不带 sheetsFrom 调用 check_mind_yourself 获取这篇笔记的句子；每次 report_check 的结果会给出接下来的句子。",
   "agents.check.sheetsFromNoTask":
     "你目前没有这篇笔记进行中的工作簿核对任务：请先不带 sheetsFrom 调用 check_mind_yourself。",
   "agents.check.sheetsTaskMismatch":

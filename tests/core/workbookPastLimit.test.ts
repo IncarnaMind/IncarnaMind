@@ -139,12 +139,17 @@ describe("notReadLineOfParts and notReadSummary (#3962)", () => {
       language: "en",
       notRead: null,
     });
-    const outside = howToJudge(null, true);
+    const outside = howToJudge(null, true, false, { notRead: true });
     expect(withPartial).toContain("speaking for a whole");
     expect(withoutPartial).not.toContain("speaking for a whole");
     expect(outside).toContain("speaking for a whole");
     expect(outside).toContain("outside the run");
     expect(outside).toContain("notRead");
+    // A run's report can name sheets outside the run in any check; `notRead` is named only with it (#3948).
+    const allRead = howToJudge(null, true);
+    expect(allRead).toContain("speaking for a whole");
+    expect(allRead).toContain("outside the run");
+    expect(allRead).not.toContain("notRead");
   });
 
   test("workbookToWholeTable caps expanded dense cells on sparse wide sheets without OOM", () => {
