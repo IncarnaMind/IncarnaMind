@@ -1940,7 +1940,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
     for (const notice of useNotices.getState().errors) {
       useNotices.getState().dismissError(notice.id);
     }
-    sessionStorage.clear();
+    if (typeof sessionStorage !== "undefined") sessionStorage.clear();
     const homeLayout = {
       groups: [
         {
