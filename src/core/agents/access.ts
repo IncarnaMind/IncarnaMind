@@ -1601,7 +1601,7 @@ export interface AgentAccessDeps {
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
-  trim(mindId: string, task: string, share: CheckShare, kept: number): void;
+  trim(mindId: string, task: string, share: CheckShare, kept: number, rewind?: boolean): void;
   /** Keeps only the listed sentence numbers on an own-check task (for bounded pages, #3941). */
   keepTaskOnly(mindId: string, task: string, ns: readonly number[]): void;
   /** Marks sentences that exceed one bounded result as Not checked ("too-long") (#3941). */
@@ -5424,7 +5424,7 @@ export function createAgentAccess(
         fit = fitWith({}, bound, allowEmpty);
       }
       if (fit.consumed < drawn.value.sentences.length) {
-        deps.trim(mindId, task, share, fit.consumed);
+        deps.trim(mindId, task, share, fit.consumed, session !== undefined);
       }
       if (fit.tooLong.length > 0) {
         const markedLong = deps.markTooLong(
@@ -11844,12 +11844,30 @@ export function createAgentAccess(
           };
           const baseReport = reportOf(lines);
           const oncePerSession = grant?.kind === "conversation";
+          const nextMore = (part: DrawnPart): string => {
+            if (!oncePerSession) return t("agents.check.more");
+            const count = part.sentences.length;
+            if (part.left === 0) {
+              return t(
+                count === 1
+                  ? "agents.check.more.conversation.last.one"
+                  : "agents.check.more.conversation.last.other",
+                { count },
+              );
+            }
+            return t(
+              count === 1
+                ? "agents.check.more.conversation.one"
+                : "agents.check.more.conversation.other",
+              { count, left: part.left },
+            );
+          };
           const withDraw = (part: DrawnPart): AgentReported => ({
             ...baseReport,
             next:
               joinLeft(
                 baseReport.next ?? undefined,
-                t("agents.check.more"),
+                nextMore(part),
                 part.sheetsNext !== undefined
                   ? t("agents.check.sheetsMore", { from: part.sheetsNext })
                   : undefined,

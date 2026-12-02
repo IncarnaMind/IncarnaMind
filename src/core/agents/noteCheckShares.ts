@@ -91,7 +91,10 @@ export function createNoteCheckShares() {
 
 export interface TurnCheckTrackerOptions {
   acquireShare?(mindId: string): NoteCheckShareLease;
-  checkProgress?(mindId: string, share: CheckShare): { done: number; total: number };
+  checkProgress?(
+    mindId: string,
+    share: CheckShare,
+  ): { done: number; total: number; pending?: number };
   finalizeUnkept?(mindId: string, share: CheckShare | undefined, runPrefix: string): number;
   log: Logger;
 }
@@ -105,10 +108,10 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
   let progress: { mindId: string; done: number; total: number } | null = null;
   let finalized = false;
 
-  const progressOf = (
+  const readProgress = (
     mindId: string,
     share: CheckShare,
-  ): { done: number; total: number } | null => {
+  ): { done: number; total: number; pending?: number } | null => {
     if (!options.checkProgress) return null;
     try {
       return options.checkProgress(mindId, share);
@@ -120,7 +123,35 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
     }
   };
 
+  const pendingOf = (
+    now: { done: number; total: number; pending?: number } | null,
+    share: CheckShare,
+    released: boolean,
+  ): number => {
+    if (now?.pending !== undefined) return now.pending;
+    if (now) return Math.max(0, now.total - now.done - share.refused.size);
+    return released ? share.left : 0;
+  };
+
+  const finalizeOnce = (runPrefix: string): void => {
+    if (finalized || !options.finalizeUnkept) return;
+    finalized = true;
+    for (const [mindId, lease] of leases) {
+      try {
+        options.finalizeUnkept(mindId, lease.share, runPrefix);
+      } catch (error) {
+        options.log.warn("agents.ownAiConversation.finalizeUnkeptFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }
+    }
+  };
+
   return {
+    /** Whether this turn has opened any shared Note check. */
+    hasChecks(): boolean {
+      return leases.size > 0;
+    },
     /** Current live checking progress (`Checking {done} of {total}`), or null when idle. */
     current(): { done: number; total: number } | null {
       return progress ? { done: progress.done, total: progress.total } : null;
@@ -147,10 +178,10 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
     advance(mindId: string): boolean {
       const lease = leases.get(mindId);
       if (!lease) return false;
-      const now = progressOf(mindId, lease.share);
+      const now = readProgress(mindId, lease.share);
       const prev = progress;
-      if (now && now.total > 0 && (now.done < now.total || lease.share.left > 0)) {
-        progress = { mindId, ...now };
+      if (now && now.total > 0 && (now.done < now.total || (now.pending ?? lease.share.left) > 0)) {
+        progress = { mindId, done: now.done, total: now.total };
         return (
           !prev || prev.mindId !== mindId || prev.done !== now.done || prev.total !== now.total
         );
@@ -158,20 +189,46 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       if (prev?.mindId === mindId) progress = null;
       return false;
     },
+    /**
+     * Releases this turn's unlanded sentences and returns the first Note that still has sentences
+     * not landed (counted from what landed, never from `left`), or null when none remain (#4057).
+     */
+    nextPending(): {
+      mindId: string;
+      done: number;
+      total: number;
+      pending: number;
+      landed: ReadonlySet<string>;
+    } | null {
+      for (const [mindId, lease] of leases) {
+        const released = lease.releaseOwn();
+        const now = readProgress(mindId, lease.share);
+        const pending = pendingOf(now, lease.share, released);
+        if (pending <= 0) continue;
+        const done = now?.done ?? 0;
+        const total = now?.total ?? done + pending;
+        progress = { mindId, done, total };
+        return { mindId, done, total, pending, landed: new Set(lease.share.landed) };
+      }
+      return null;
+    },
+    /** Current landed and pending counts for `mindId`, or null when this turn holds no check for it. */
+    countsFor(mindId: string): { done: number; total: number; pending: number } | null {
+      const lease = leases.get(mindId);
+      if (!lease) return null;
+      const now = readProgress(mindId, lease.share);
+      const pending = pendingOf(now, lease.share, false);
+      const done = now?.done ?? 0;
+      const total = now?.total ?? done + pending;
+      return { done, total, pending };
+    },
+    /** Finalizes unkept evidence for this turn's checks once, keeping leases open until `finish`. */
+    finalize(runPrefix: string): void {
+      finalizeOnce(runPrefix);
+    },
     /** Finalizes unkept evidence for this turn's checks (once) and releases every held share lease. */
     finish(finalize: boolean, runPrefix: string): void {
-      if (finalize && !finalized && options.finalizeUnkept) {
-        finalized = true;
-        for (const [mindId, lease] of leases) {
-          try {
-            options.finalizeUnkept(mindId, lease.share, runPrefix);
-          } catch (error) {
-            options.log.warn("agents.ownAiConversation.finalizeUnkeptFailed", {
-              error: error instanceof Error ? error.name : "unknown",
-            });
-          }
-        }
-      }
+      if (finalize) finalizeOnce(runPrefix);
       for (const lease of leases.values()) lease.end();
       leases.clear();
       progress = null;

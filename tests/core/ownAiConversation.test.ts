@@ -6554,6 +6554,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         });
         return { kind: "finished", reply: "Reported paragraph." };
       }
+      if (!request.prompt.includes("check table and chart")) {
+        return { kind: "finished", reply: "Leaving paragraph not checked for now." };
+      }
       const task = structured<{ task: string; sentences: { n: number }[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
       );
@@ -7299,6 +7302,10 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           return { kind: "finished", reply: "Checked B." };
         }
 
+        if (!request.prompt.includes("user-same-paragraph")) {
+          return { kind: "finished", reply: "Leaving appended sentence not checked for now." };
+        }
+
         // User-typed sentence in the SAME paragraph as AI sentence A during taskUser.
         const made = structured<{ mindId: string }>(
           await agent.callTool({
@@ -7541,6 +7548,10 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           return { kind: "finished", reply: "Reported A on T1." };
+        }
+
+        if (!request.prompt.includes("step-3")) {
+          return { kind: "finished", reply: "Leaving B not checked for now." };
         }
 
         // Now settle B on T2 -> B's key clears and the Note reads Checked.

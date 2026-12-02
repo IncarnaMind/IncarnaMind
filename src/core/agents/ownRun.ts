@@ -121,7 +121,7 @@ export interface OwnAiChecksOptions {
   /** About how many of the Note's sentences hold no result yet. */
   toJudge?(mindId: string): number;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
-  progress(mindId: string, share: CheckShare): { done: number; total: number };
+  progress(mindId: string, share: CheckShare): { done: number; total: number; pending?: number };
   /**
    * Marks the sentences its runs, by `runPrefix`, left unrepaired from unretainable evidence as not
    * checked, and returns the count (#3961).
@@ -387,13 +387,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
      * result for them, which go back to be drawn again, or never drawn. A run that stops early so
      * leaves them to one more run, up to a bound.
      */
-    const orphansLeft = (): boolean =>
-      shareLease !== undefined &&
-      !stopped() &&
-      !lost &&
-      !halted() &&
-      runs < MOST_RUNS * 2 &&
-      shareLease.releaseOwn();
+    const orphansLeft = (): boolean => {
+      if (shareLease === undefined || stopped() || lost || halted() || runs >= MOST_RUNS * 2) {
+        return false;
+      }
+      const released = shareLease.releaseOwn();
+      const now = progressOf();
+      return now?.pending !== undefined ? now.pending > 0 : released;
+    };
 
     /** Starts runs beside those running, one for each few of `total` sentences, up to a bound. */
     const runsFor = (total: number) => {

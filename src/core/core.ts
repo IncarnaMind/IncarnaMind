@@ -7469,7 +7469,8 @@ export function createCore(adapters: CoreAdapters): Core {
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
       giveBack: (task, share) => checks.giveBackOutside(task, share),
-      trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
+      trim: (mindId, task, share, kept, rewind) =>
+        checks.trimOutside(mindId, task, share, kept, rewind),
       keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
       markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
         checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),

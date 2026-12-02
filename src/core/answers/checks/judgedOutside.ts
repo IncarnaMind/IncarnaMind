@@ -1464,17 +1464,26 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     },
 
     /** Keeps a drawn task's first `kept` sentences and gives the rest back, unseen (#3946). */
-    trim(task: string, share: CheckShare, mindId: string, kept: number): void {
+    trim(task: string, share: CheckShare, mindId: string, kept: number, rewind = false): void {
       const entry = share.tasks.get(task);
       const known = given.get(task);
       if (!entry || known?.mindId !== mindId) return;
+      const lastBefore = entry.numbers.at(-1);
+      const firstBefore = entry.numbers[0];
       for (const each of known.sentences.slice(kept)) {
         const line = lineId(each);
         if (share.held.get(line) !== task) continue;
         share.held.delete(line);
         share.left += 1;
       }
-      entry.numbers = entry.numbers.slice(0, kept);
+      const keptNumbers = entry.numbers.slice(0, kept);
+      // Rewind `share.next` only when no later draw advanced it, keeping numbers contiguous (#4057).
+      if (rewind && lastBefore !== undefined && share.next === lastBefore + 1) {
+        const lastKept = keptNumbers.at(-1);
+        if (lastKept !== undefined) share.next = lastKept + 1;
+        else if (firstBefore !== undefined) share.next = firstBefore;
+      }
+      entry.numbers = keptNumbers;
       entry.lines = entry.lines.slice(0, kept);
       given.set(task, {
         ...known,
@@ -1611,12 +1620,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
      * How far a shared check has come on the Note as it is now (#3946): of its sentences still in
      * the Note, how many carry a result it landed.
      */
-    progress(mindId: string, share: CheckShare): { done: number; total: number } {
+    progress(mindId: string, share: CheckShare): { done: number; total: number; pending: number } {
       options.requireMind(mindId);
       const skipped = skippedOf(mindId);
       return content.read(mindId, (blocks) => {
         let done = 0;
         let total = 0;
+        let pending = 0;
         const note = noteReadOf(blocks);
         const { lines } = note;
         const resolvedBasis = resolvedIn(note, skipped);
@@ -1626,8 +1636,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (!share.all.has(id)) continue;
           total += 1;
           if (share.landed.has(id)) done += 1;
+          else if (!share.refused.has(id) && !share.held.has(id)) pending += 1;
         }
-        return { done, total };
+        return { done, total, pending };
       });
     },
 

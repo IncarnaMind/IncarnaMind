@@ -14,7 +14,7 @@
  */
 
 import { clockTime } from "../../shared/clock";
-import { translate } from "../../shared/i18n";
+import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import type {
@@ -113,6 +113,19 @@ const isAgentTool = (name: string): name is AgentToolName =>
 const MAX_QUOTE = 4000;
 const MAX_CARET = 200;
 const MAX_SELECTED_BLOCKS = 200;
+
+const continueCheckPrompt = (mindId: string, left: number): string =>
+  `${left} ${left === 1 ? "sentence is" : "sentences are"} still not checked in note ${mindId}: call check_mind_yourself to check the rest with report_check until none remain, then finish the User's request in one reply.`;
+
+const partialCheckReply = (
+  say: (key: MessageKey, params?: MessageParams) => string,
+  done: number,
+  left: number,
+): string => {
+  const donePart = done === 0 ? "none" : done === 1 ? "one" : "other";
+  const leftPart = left === 1 ? "one" : "other";
+  return say(`noteAsk.check.partial.${donePart}.${leftPart}`, { done, left });
+};
 
 const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnProblem> = {
   "signed-out": "signed-out",
@@ -225,7 +238,10 @@ export interface OwnAiConversationsOptions {
   /** Acquires the Note's active shared check so the Check control and conversations never overlap (#4057). */
   acquireShare?(mindId: string): NoteCheckShareLease;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result (#4057). */
-  checkProgress?(mindId: string, share: CheckShare): { done: number; total: number };
+  checkProgress?(
+    mindId: string,
+    share: CheckShare,
+  ): { done: number; total: number; pending?: number };
   /** Marks sentences left unrepaired from unretainable evidence as not checked when a turn ends (#4057). */
   finalizeUnkept?(mindId: string, share: CheckShare | undefined, runPrefix: string): number;
   newId(): string;
@@ -2351,7 +2367,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
-    const runOnce = (resume: boolean, sessionId: string) =>
+    const initialPrompt = promptOf(
+      options.titleOf(mindId),
+      mindId,
+      turn.request,
+      turn.quote,
+      turn.caret,
+      options.liveMeeting?.(mindId) ?? null,
+      options.language?.() ?? null,
+      options.checksWritten?.() ?? false,
+      options.noteFolderParts?.(pairing.id, mindId) ?? null,
+    );
+    const runOnce = (resume: boolean, sid: string, prompt: string, listModels: boolean) =>
       options.runner
         ? options.runner
             .run({
@@ -2361,23 +2388,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               tools: "all",
               own: { ask, meanwhile },
               instructions: INSTRUCTIONS,
-              prompt: promptOf(
-                options.titleOf(mindId),
-                mindId,
-                turn.request,
-                turn.quote,
-                turn.caret,
-                options.liveMeeting?.(mindId) ?? null,
-                options.language?.() ?? null,
-                options.checksWritten?.() ?? false,
-                options.noteFolderParts?.(pairing.id, mindId) ?? null,
-              ),
-              conversation: { key: conversation.id, sessionId, resume },
+              prompt,
+              conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),
               ...(options.runner?.choosesModes(client) && {
                 modes: modesFor(chosenModes.get(conversation.id)),
               }),
-              listModels: true,
+              ...(listModels && { listModels: true }),
               progress,
               signal,
             })
@@ -2395,17 +2412,84 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
 
     let end: OwnAiEnd;
+    let partialReply: string | null = null;
     let listening: ReturnType<typeof setInterval> | undefined;
     try {
       listening = listen();
-      end = await runOnce(willResume, sessionId);
+      end = await runOnce(willResume, sessionId, initialPrompt, true);
       if (end.kind === "finished" && !signal.aborted) begun();
       if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
         fresh = true;
         session = sessions.restart(conversation.id);
         renewId();
-        end = await runOnce(false, sessionId);
+        end = await runOnce(false, sessionId, initialPrompt, true);
+        if (end.kind === "finished" && !signal.aborted) begun();
+      }
+      let checkRounds = 0;
+      const landedBefore = new Map<string, Set<string>>();
+      for (;;) {
+        const active = current;
+        if (
+          signal.aborted ||
+          lost ||
+          !active ||
+          end.kind !== "finished" ||
+          end.endedBy !== undefined ||
+          end.stoppedAnswering ||
+          end.backgroundStopped ||
+          end.backgroundNoReply ||
+          end.endedAtAsk === true ||
+          sent.length > 0 ||
+          (held.get(conversation.id)?.length ?? 0) > 0 ||
+          !active.checks.hasChecks()
+        ) {
+          break;
+        }
+        const pendingCheck = active.checks.nextPending();
+        if (!pendingCheck) break;
+        const { mindId: checkedMindId, done, total, pending: left, landed } = pendingCheck;
+        const prev = landedBefore.get(checkedMindId);
+        const added = prev ? [...landed].some((id) => !prev.has(id)) : landed.size > 0;
+        if (checkRounds > 0 && !added) {
+          active.checks.finalize(checkRunPrefix);
+          const after = active.checks.countsFor(checkedMindId);
+          const finalDone = after?.done ?? done;
+          const finalLeft = Math.max(1, after?.pending ?? left);
+          active.written = "";
+          while (active.steps.at(-1)?.kind === "said") active.steps.pop();
+          const lang = uiLanguage();
+          partialReply = partialCheckReply(
+            (key, params) => translate(lang, key, params),
+            finalDone,
+            finalLeft,
+          );
+          options.log.info("agents.ownAiConversation.checkStoppedNoProgress", {
+            rounds: checkRounds,
+            done: finalDone,
+            left: finalLeft,
+          });
+          break;
+        }
+        landedBefore.set(checkedMindId, new Set(landed));
+        checkRounds += 1;
+        // Drop this round's premature reply only now that we are carrying on (#4057).
+        active.written = "";
+        while (active.steps.at(-1)?.kind === "said") active.steps.pop();
+        active.doing = { kind: "checking", done, total };
+        if (pending !== null) {
+          clearTimeout(pending);
+          pending = null;
+        }
+        tell(event(active, { state: "working" }));
+        options.log.info("agents.ownAiConversation.checkContinued", {
+          rounds: checkRounds,
+          done,
+          total,
+          left,
+        });
+        end = await runOnce(true, sessionId, continueCheckPrompt(checkedMindId, left), false);
+        if (end.kind === "finished" && !signal.aborted) begun();
       }
     } finally {
       over = true;
@@ -2440,10 +2524,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ? { state: "failed", problem: lost }
           : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
             ? { state: "stopped", problem: null }
-            : answeredOf(current, end),
-        end.kind === "finished" ? end.reply.trim() : "",
-        !lost && !signal.aborted && end.kind === "finished" && end.endedAtAsk === true,
-        end.kind === "finished" ? end.newest : undefined,
+            : partialReply !== null
+              ? { state: "landed", problem: null }
+              : answeredOf(current, end),
+        partialReply ?? (end.kind === "finished" ? end.reply.trim() : ""),
+        partialReply === null &&
+          !lost &&
+          !signal.aborted &&
+          end.kind === "finished" &&
+          end.endedAtAsk === true,
+        partialReply === null && end.kind === "finished" ? end.newest : undefined,
       );
     } else if (
       (neverTaken || next.length > 0 || heldCleared) &&

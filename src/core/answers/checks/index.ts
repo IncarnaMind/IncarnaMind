@@ -1954,8 +1954,13 @@ export function createChecks(options: ChecksOptions) {
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
     clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),
     giveBackOutside: (task: string, share: CheckShare) => judgedOutside.giveBack(task, share),
-    trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
-      judgedOutside.trim(task, share, mindId, kept),
+    trimOutside: (
+      mindId: string,
+      task: string,
+      share: CheckShare,
+      kept: number,
+      rewind?: boolean,
+    ) => judgedOutside.trim(task, share, mindId, kept, rewind),
     keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>
       judgedOutside.keepOnly(mindId, task, ns),
     markTooLongOutside: (
