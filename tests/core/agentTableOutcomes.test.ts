@@ -119,7 +119,7 @@ const nameOf = (markdown: string, words: string, nth = 0) => {
   return found;
 };
 
-const tableName = (markdown: string) => markdown.match(/^¶\d+$/m)?.[0] ?? "";
+const tableName = (markdown: string) => markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0] ?? "";
 
 /**
  * The Note's first table as the User sees it: each row's cells' words, a calculated figure as
@@ -432,7 +432,8 @@ describe("an outside agent's table changes, as the User then sees the table (#39
     await client.settled();
     const waiting = rows(client);
     read = await readNamed(agent, mindId);
-    const name = read.markdown.match(/^(¶\d+) \(changes waiting\)$/m)?.[1] ?? "";
+    const name =
+      read.markdown.match(/^(¶\d+) \(changes waiting\) \(table, \d+ rows\)$/m)?.[1] ?? "";
     const said = refusal(
       await propose(agent, mindId, read.version, [
         { paragraph: name, text: "| Item | Count |\n| --- | --- |\n| B | 4 |\n| A | 7 |" },

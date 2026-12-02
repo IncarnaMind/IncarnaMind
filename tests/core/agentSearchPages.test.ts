@@ -202,7 +202,7 @@ async function everyPage(agent: Agent, args: Record<string, unknown>) {
 }
 
 describe("a search of a large Library (#3989)", () => {
-  // protects=a search over more Documents than a page gives a result for each Document, up to three of its Passages and how many more matched, pages on past the fifth with none repeated, says on every page what it matched, and answers a page past the last in plain words; fails_when=one Document's Passages fill the pages, a matched Passage is neither shown nor counted, the pages stop at five or repeat a Document, or a page past the end is a validation error
+  // protects=a search over more Documents than a page gives a result for each Document, up to two of its Passages and how many more matched, pages on past the fifth with none repeated, says on every page what it matched, and answers a page past the last in plain words; fails_when=one Document's Passages fill the pages, a matched Passage is neither shown nor counted, the pages stop at five or repeat a Document, or a page past the end is a validation error
   it("gives each Document once, with how many more of its Passages matched", async () => {
     const files = Object.fromEntries(
       Array.from({ length: 27 }, (_, index) => [
@@ -232,9 +232,9 @@ describe("a search of a large Library (#3989)", () => {
     expect(new Set(passages.map((each) => each.passageId)).size).toBe(passages.length);
     expect(passages.reduce((sum, each) => sum + 1 + (each.more ?? 0), 0)).toBe(matched?.passages);
     const longest = results.find((each) => each[0]?.document === "Harbour log 01") ?? [];
-    expect(longest).toHaveLength(3);
+    expect(longest).toHaveLength(2);
     expect(longest.slice(0, -1).every((each) => each.more === undefined)).toBe(true);
-    expect(longest.at(-1)?.more).toBeGreaterThan(3);
+    expect(longest.at(-1)?.more).toBeGreaterThan(2);
     expect(pages.at(-1)?.more).toBe(false);
 
     const past = await search(agent, { query: "ferry", folderIds: [folder.id], page: 9 });
@@ -293,8 +293,8 @@ describe("a search of a large Library (#3989)", () => {
     const ranked = inside.flatMap((page) => page.passages).map((each) => each.passageId);
     expect(ranked.length).toBeGreaterThan(4);
     const order = (await readWhole(agent, reportDocument.id)).map((each) => each.passageId);
-    const firstMatching = order.filter((id) => ranked.includes(id)).slice(0, 3);
-    const best = ranked.slice(0, 3);
+    const firstMatching = order.filter((id) => ranked.includes(id)).slice(0, 2);
+    const best = ranked.slice(0, 2);
     expect(firstMatching).not.toEqual(
       [...best].sort((a, b) => order.indexOf(a) - order.indexOf(b)),
     );
@@ -308,11 +308,11 @@ describe("a search of a large Library (#3989)", () => {
       [...best].sort((a, b) => order.indexOf(a) - order.indexOf(b)),
     );
     expect(shown?.slice(0, -1).every((each) => each.more === undefined)).toBe(true);
-    expect(shown?.at(-1)?.more).toBe(ranked.length - 3);
+    expect(shown?.at(-1)?.more).toBe(ranked.length - 2);
     await agent.close();
   });
 
-  // protects=with embeddings on, hybrid search's order still gives each Document once, with at most three of its Passages, each further one holding a word of the query (#3989); fails_when=a page by hybrid search repeats a Document or a Passage, shows more than three of one Document's Passages, or shows a further Passage the keyword index didn't match
+  // protects=with embeddings on, hybrid search's order still gives each Document once, with at most two of its Passages, each further one holding a word of the query (#3989); fails_when=a page by hybrid search repeats a Document or a Passage, shows more than two of one Document's Passages, or shows a further Passage the keyword index didn't match
   it("gives each Document once with embeddings on", async () => {
     const { agent, folder } = await harbour(crossing(), {}, { embeddings: true });
     const pages = await everyPage(agent, { query: "ferry", folderIds: [folder.id] });
@@ -325,7 +325,7 @@ describe("a search of a large Library (#3989)", () => {
     );
     const ids = results.flat().map((each) => each.passageId);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(results.every((each) => each.length <= 3)).toBe(true);
+    expect(results.every((each) => each.length <= 2)).toBe(true);
     expect(
       results.every((each) => each.slice(1).every((passage) => /ferry/i.test(passage.text))),
     ).toBe(true);
@@ -435,11 +435,11 @@ describe("a search of a large Library (#3989)", () => {
   // protects=a page too big for what the AI program keeps whole gives fewer Documents, each with all the Passages its result shows, before it cuts one Document's Passages, and says from where the rest goes on, every Document given once (#3989); fails_when=a page cuts a Document's Passages while it still gives several Documents, or a Document is left out or given twice across the pages
   it("gives fewer Documents on a page before it cuts one Document's Passages", async () => {
     const line = (index: number) =>
-      `石英矿第${index + 1}号采区的记录显示，这一周的产量比上一周多了一些，运输车辆按时进出，仓库里的石英样品已经分类保存，检验员逐一核对了编号和重量，没有发现差错。`;
+      `รายงานท่าเรือหมายเลข ${index + 1} บันทึกว่าเรือข้ามฟากแล่นตรงเวลาทุกวันและเจ้าหน้าที่ท่าเรือตรวจสอบรายการสินค้าและจำนวนผู้โดยสารครบถ้วนทุกรอบการเดินเรือโดยไม่มีข้อผิดพลาดในสมุดบันทึกประจำสัปดาห์ของสำนักงานท่าเรือ`;
     const files = Object.fromEntries(
       Array.from({ length: 7 }, (_, index) => [
-        `石英采区报告${index + 1}.md`,
-        [`# 石英采区报告${index + 1}`, "", ...Array.from({ length: 30 }, (_, at) => line(at))].join(
+        `รายงานท่าเรือ${index + 1}.md`,
+        [`# รายงานท่าเรือ${index + 1}`, "", ...Array.from({ length: 24 }, (_, at) => line(at))].join(
           "\n\n",
         ),
       ]),
@@ -449,7 +449,7 @@ describe("a search of a large Library (#3989)", () => {
     let from: number | undefined;
     do {
       const { out } = await search(agent, {
-        query: "石英",
+        query: "รายงานท่าเรือ",
         folderIds: [folder.id],
         ...(from !== undefined && { from }),
       });
@@ -460,7 +460,7 @@ describe("a search of a large Library (#3989)", () => {
     const firstResults = resultsOf(first?.passages ?? []);
     expect(firstResults.length).toBeGreaterThan(0);
     expect(firstResults.length).toBeLessThan(5);
-    expect(firstResults.every((each) => each.length === 3)).toBe(true);
+    expect(firstResults.every((each) => each.length === 2)).toBe(true);
     expect(first?.nextFrom).toBe(firstResults.length);
     expect(first?.left).toContain(`from ${firstResults.length}`);
     const results = pages.flatMap((page) => resultsOf(page.passages));

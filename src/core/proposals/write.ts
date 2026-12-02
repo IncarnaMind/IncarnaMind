@@ -2609,11 +2609,16 @@ export function proposeRewrite(
   request: string,
   newId: () => string,
   fresh: ReadonlyMap<number, Attributes> = new Map(),
-  { named = false, removesOnly = false }: { named?: boolean; removesOnly?: boolean } = {},
+  {
+    named = false,
+    removesOnly = false,
+    oneForOne = false,
+  }: { named?: boolean; removesOnly?: boolean; oneForOne?: boolean } = {},
 ): Written {
   const rewrite = createRewriteStream(selection, request, newId, () => fresh, {
     named,
     removesOnly,
+    oneForOne,
   });
   rewrite.write(text, true);
   rewrite.finish();
@@ -2694,6 +2699,7 @@ export function createRewriteStream(
     named = false,
     removesOnly = false,
     addsNothing = false,
+    oneForOne = false,
   }: {
     leftOut?: "keep" | "remove";
     named?: boolean;
@@ -2701,6 +2707,13 @@ export function createRewriteStream(
     removesOnly?: boolean;
     /** The task adds no paragraph (Shorten, Improve): a plain line that says none of the selection's words is the model's talk (#2333). */
     addsNothing?: boolean;
+    /**
+     * The selection is the one paragraph an agent named for its change: the text's first
+     * paragraph is its new words, whatever they say, unless the text makes it another kind of
+     * Block; the rest follow it (#3970). A list item too, however unlike: the name says which
+     * item, where `counterpart` would take it out and add the new one after it.
+     */
+    oneForOne?: boolean;
   } = {},
 ) {
   const { proposals, next } = proposalsOf(request, newId);
@@ -3569,6 +3582,28 @@ export function createRewriteStream(
             if (paragraph) takeNamed(paragraph);
           }
           writingName = paragraphs[finished]?.name;
+          return;
+        }
+        if (oneForOne) {
+          for (; taken < finished; taken++) {
+            const paragraph = paragraphs[taken];
+            const segment = segments[0];
+            if (!paragraph) continue;
+            const sameKind =
+              segment !== undefined &&
+              !paragraph.table &&
+              (paragraph.kind === null || paragraph.kind === segment.kind);
+            if (taken === 0 && sameKind) pairWith(paragraph, 0);
+            // After a list item, a paragraph that names no kind is the next item.
+            else if (
+              segment &&
+              LIST_ITEMS.has(segment.kind) &&
+              paragraph.kind === null &&
+              !paragraph.table
+            )
+              addNew({ ...paragraph, kind: segment.kind });
+            else addNew(paragraph);
+          }
           return;
         }
         // A text written at once pairs all at once; one held for a name pairs as it came.

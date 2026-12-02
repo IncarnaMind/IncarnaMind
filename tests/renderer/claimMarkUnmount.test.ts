@@ -9,7 +9,12 @@ import { act, type ComponentType, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import type { ClaimCheckAttributes } from "../../src/core/api";
+import {
+  CLAIM_CHECK_MARK,
+  type ClaimCheckAttributes,
+  PROPOSAL_INSERT_MARK,
+} from "../../src/core/api";
+import { ClaimChecks } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 
 const SENTENCE = "Revenue rose 8%; we think the deal is risky.";
@@ -50,6 +55,28 @@ beforeEach(() => {
   Object.defineProperty(document, "styleSheets", { value: [] });
   Object.defineProperty(document, "fonts", {
     value: { addEventListener: () => {}, removeEventListener: () => {}, ready: Promise.resolve() },
+  });
+  Object.defineProperty(document, "getSelection", {
+    configurable: true,
+    value: () => ({
+      rangeCount: 0,
+      anchorNode: null,
+      focusNode: null,
+      anchorOffset: 0,
+      focusOffset: 0,
+      isCollapsed: true,
+      removeAllRanges: () => {},
+      addRange: () => {},
+    }),
+  });
+  Object.defineProperty(document, "createRange", {
+    configurable: true,
+    value: () => ({
+      setStart: () => {},
+      setEnd: () => {},
+      getClientRects: () => [],
+      getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+    }),
   });
   document.documentElement.dataset.motion = "off";
   const window = document.defaultView;
@@ -111,7 +138,13 @@ beforeEach(() => {
       unobserve() {}
       disconnect() {}
     },
-    getComputedStyle: () => ({ fontStyle: "", fontWeight: "", fontSize: "", fontFamily: "" }),
+    getComputedStyle: () => ({
+      fontStyle: "",
+      fontWeight: "",
+      fontSize: "",
+      fontFamily: "",
+      getPropertyValue: () => "12px",
+    }),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
@@ -208,5 +241,228 @@ describe("unmounting an open ClaimMark (#3815)", () => {
     expect(useChecks.getState().openClaim[MIND_ID]).toBe("summary-check");
     expect(useChecks.getState().peekingClaim[MIND_ID]).not.toBe("menu-check");
     expect(globalThis.document.querySelector('[data-testid="claim-card"]')).not.toBeNull();
+  });
+
+  // protects=removing a peeking mark's sentence calls closePeekingClaim so Undo restoring the mark does not resurrect the peeking card (#3943); fails_when=MarginChecks leaves peekingClaim set when a mark unmounts from the list
+  test("MarginChecks clears peekingClaim when a mark leaves the Note so Undo does not bring its card back", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    useAppStore.setState({
+      settings: { language: "en", user: { personId: "person" }, device: {} },
+      documents: [],
+      groups: [],
+    } as never);
+    const { setPeekingClaim, useChecks } = await import("../../src/renderer/src/checks");
+    useChecks.setState({ openClaim: {}, peekingClaim: {}, focusClaim: {} });
+
+    const check: ClaimCheckAttributes = { ...makeCheck("peek-1"), state: "contradicted" };
+    const docJson: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: SENTENCE,
+              marks: [{ type: CLAIM_CHECK_MARK, attrs: check }],
+            },
+          ],
+        },
+      ],
+    };
+    const host = globalThis.document.createElement("div");
+    host.className = "mind-column";
+    host.getBoundingClientRect = () =>
+      ({ top: 0, left: 0, right: 900, bottom: 500, width: 900, height: 500 }) as DOMRect;
+    globalThis.document.body.append(host);
+    const ed = new Editor({
+      element: host,
+      extensions: [...noteExtensions(), ClaimChecks],
+      content: docJson,
+    });
+    editor = ed;
+    // Stub non-zero layout geometry so MarginChecks measures marks in linkedom.
+    ed.view.dom.getBoundingClientRect = () =>
+      ({ top: 0, left: 0, right: 600, bottom: 400, width: 600, height: 400 }) as DOMRect;
+    ed.view.coordsAtPos = () => ({ top: 10, bottom: 28, left: 10, right: 200 });
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const flushRaf = async () => {
+      while (rafQueue.length > 0) {
+        const next = rafQueue.shift();
+        await act(() => {
+          next?.(performance.now());
+        });
+      }
+    };
+
+    const doc = new Y.Doc();
+    const marginPath = "../../src/renderer/src/editor/MarginChecks.tsx";
+    const { MarginChecks }: { MarginChecks: ComponentType<Record<string, unknown>> } = await import(
+      marginPath
+    );
+    const ctxPath = "../../src/renderer/src/editor/mindContext.ts";
+    const { MindIdContext } = await import(ctxPath);
+    const mind = {
+      id: MIND_ID,
+      title: "Note",
+      folderId: null,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      doc,
+    };
+
+    await act(() =>
+      root?.render(
+        createElement(
+          MindIdContext.Provider,
+          { value: MIND_ID },
+          createElement(MarginChecks, { editor: ed, mind, readOnly: false }),
+        ),
+      ),
+    );
+    await flushRaf();
+    expect(globalThis.document.querySelector('[data-mark-key="peek-1"]')).not.toBeNull();
+
+    // Peek the mark, then remove its sentence from the Note.
+    await act(() => {
+      setPeekingClaim(MIND_ID, "peek-1");
+    });
+    expect(useChecks.getState().peekingClaim[MIND_ID]).toBe("peek-1");
+
+    await act(() => {
+      editor?.commands.setContent({ type: "doc", content: [{ type: "paragraph" }] });
+    });
+    await flushRaf();
+    expect(globalThis.document.querySelector('[data-mark-key="peek-1"]')).toBeNull();
+    expect(useChecks.getState().peekingClaim[MIND_ID]).toBeUndefined();
+
+    // Restoring the mark (as Undo does) must not reopen the cleared peeking card.
+    await act(() => {
+      editor?.commands.setContent(docJson);
+    });
+    await flushRaf();
+    expect(useChecks.getState().peekingClaim[MIND_ID]).toBeUndefined();
+    expect(globalThis.document.querySelector('[data-testid="claim-card"]')).toBeNull();
+    await act(() => root?.unmount());
+    root = null;
+    ed.destroy();
+    editor = null;
+    host.remove();
+  });
+
+  // protects=OpenClaimPopover updates live offers (such as Accept change) when a tracked-change proposal lands on or leaves the open card's sentence (#3943); fails_when=useEditorState equalityFn ignores placeChange/correctionsFor changes and keeps a stale Accept button
+  test("OpenClaimPopover updates Accept offer live when a proposal mark covers and leaves its sentence", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    useAppStore.setState({
+      settings: { language: "en", user: { personId: "person" }, device: {} },
+      documents: [],
+      groups: [],
+    } as never);
+    const { setOpenClaim, useChecks } = await import("../../src/renderer/src/checks");
+    useChecks.setState({ openClaim: {}, peekingClaim: {}, focusClaim: {} });
+
+    const check: ClaimCheckAttributes = {
+      ...makeCheck("offer-1"),
+      state: "contradicted",
+      change: { replace: "8%", with: "12%" },
+    };
+    const host = globalThis.document.createElement("div");
+    host.className = "mind-column";
+    host.getBoundingClientRect = () =>
+      ({ top: 0, left: 0, right: 900, bottom: 500, width: 900, height: 500 }) as DOMRect;
+    globalThis.document.body.append(host);
+    const ed = new Editor({
+      element: host,
+      extensions: [...noteExtensions(), ClaimChecks],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: SENTENCE,
+                marks: [{ type: CLAIM_CHECK_MARK, attrs: check }],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    editor = ed;
+    ed.view.dom.getBoundingClientRect = () =>
+      ({ top: 0, left: 0, right: 600, bottom: 400, width: 600, height: 400 }) as DOMRect;
+    ed.view.coordsAtPos = () => ({ top: 10, bottom: 28, left: 10, right: 200 });
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    const flushRaf = async () => {
+      while (rafQueue.length > 0) {
+        const next = rafQueue.shift();
+        await act(() => {
+          next?.(performance.now());
+        });
+      }
+    };
+
+    const doc = new Y.Doc();
+    const marginPath = "../../src/renderer/src/editor/MarginChecks.tsx";
+    const { MarginChecks }: { MarginChecks: ComponentType<Record<string, unknown>> } = await import(
+      marginPath
+    );
+    const ctxPath = "../../src/renderer/src/editor/mindContext.ts";
+    const { MindIdContext } = await import(ctxPath);
+    const mind = {
+      id: MIND_ID,
+      title: "Note",
+      folderId: null,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      doc,
+    };
+
+    setOpenClaim(MIND_ID, "offer-1");
+    await act(() =>
+      root?.render(
+        createElement(
+          MindIdContext.Provider,
+          { value: MIND_ID },
+          createElement(MarginChecks, { editor: ed, mind, readOnly: false }),
+        ),
+      ),
+    );
+    await flushRaf();
+    expect(globalThis.document.querySelector('[data-testid="claim-accept-change"]')).not.toBeNull();
+
+    // Mark "8%" as under review via PROPOSAL_INSERT_MARK while the card stays open.
+    const pctAt = 1 + SENTENCE.indexOf("8%");
+    const proposalMark = editor.schema.marks[PROPOSAL_INSERT_MARK]?.create({ id: "prop-1" });
+    expect(proposalMark).toBeTruthy();
+    await act(() => {
+      if (editor && proposalMark) {
+        editor.view.dispatch(editor.state.tr.addMark(pctAt, pctAt + 2, proposalMark));
+      }
+    });
+    expect(globalThis.document.querySelector('[data-testid="claim-accept-change"]')).toBeNull();
+
+    // Removing the proposal mark restores the Accept offer live.
+    await act(() => {
+      if (editor && proposalMark) {
+        editor.view.dispatch(editor.state.tr.removeMark(pctAt, pctAt + 2, proposalMark));
+      }
+    });
+    expect(globalThis.document.querySelector('[data-testid="claim-accept-change"]')).not.toBeNull();
+    await act(() => root?.unmount());
+    root = null;
+    ed.destroy();
+    editor = null;
+    host.remove();
   });
 });

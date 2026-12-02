@@ -901,7 +901,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
               results: page.sentences.map((s) => ({
                 n: s.n,
                 verdict: testUnconfirmed && s.n === 1 ? "supported" : "not found",
-                cites: testUnconfirmed && s.n === 1 ? ["[cite:bad00000]"] : [],
+                cites: [],
               })),
             },
             "report_check(200)",
@@ -3886,7 +3886,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         expect(combined).toContain(marker);
       }
       if (named) {
-        expect(tableName).toMatch(/^¶\d+✓?$/);
+        expect(tableName).toMatch(/^¶\d+✓? \(table, \d+ rows\)$/);
         expect(pagesNamed).toEqual(pagesNamed.map(() => tableName));
       }
       await agent.close();
@@ -3969,7 +3969,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       const firstLines = opening.split("\n");
       const headerAt = firstLines.findIndex((line) => line.startsWith("|"));
       expect(headerAt).toBeGreaterThan(0);
-      expect(firstLines[headerAt - 1]).toMatch(/^¶\d+✓?$/);
+      expect(firstLines[headerAt - 1]).toMatch(/^¶\d+✓? \(table, \d+ rows\)$/);
       const repeated = firstLines.slice(headerAt - 1, headerAt + 2);
       const ofRows = rest.filter((page) => page.includes("\n|"));
       expect(ofRows.length).toBeGreaterThanOrEqual(2);

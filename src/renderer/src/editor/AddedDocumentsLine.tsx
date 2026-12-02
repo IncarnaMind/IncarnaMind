@@ -16,17 +16,27 @@ import { core } from "../core";
 import { useLanguage, useT } from "../i18n";
 import { startMindCheck, useMindCheck } from "../mindCheck";
 import { useAppStore } from "../store";
-import { shownClaims } from "./claimChecks";
+import { claimChecksToken, type ShownClaim, shownClaims } from "./claimChecks";
 import { COUNT_IDLE_MS } from "./WordCount";
+
+const addedChecksCache = new WeakMap<object, string>();
+
+function addedChecksOf(token: object, claims: readonly ShownClaim[]): string {
+  const known = addedChecksCache.get(token);
+  if (known !== undefined) return known;
+  const checks = claims
+    .filter((claim) => addedCouldChange(claim.check, claim.shown))
+    .map((claim) => `${claim.check.id}@${claim.check.checkedAt}`)
+    .join(" ");
+  addedChecksCache.set(token, checks);
+  return checks;
+}
 
 export function useWatchAddedDocuments(editor: Editor, mindId: string): void {
   const checks = useEditorState({
     editor,
     selector: ({ editor: current }) =>
-      shownClaims(current.state)
-        .filter((claim) => addedCouldChange(claim.check, claim.shown))
-        .map((claim) => `${claim.check.id}@${claim.check.checkedAt}`)
-        .join(" "),
+      addedChecksOf(claimChecksToken(current.state), shownClaims(current.state)),
   });
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,

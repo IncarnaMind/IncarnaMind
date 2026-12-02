@@ -5,6 +5,14 @@ const GAP = 8;
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 
+/** Direct element child of `parent` carrying `className`, avoiding deep scans of the Note text (#3943). */
+function directChildWithClass(parent: Element, className: string): HTMLElement | null {
+  for (const child of parent.children) {
+    if (child instanceof HTMLElement && child.classList.contains(className)) return child;
+  }
+  return null;
+}
+
 /**
  * The Note's input box at the foot of the page that holds `anchor`, when it floats over the Note
  * (not when docked in the window's left conversation column). Cards hanging from the Note's text
@@ -14,7 +22,26 @@ export function noteAskBoxOf(anchor: Element | VirtualElement): HTMLElement | nu
   const context = anchor instanceof Element ? anchor : anchor.contextElement;
   const page = context?.closest(".mind-tab-page");
   if (!page) return null;
+  const askFoot = directChildWithClass(page, "note-ask-foot");
+  if (askFoot) {
+    return askFoot.querySelector<HTMLElement>(
+      '[data-testid="note-ask"] > [data-testid="note-ask-box"]',
+    );
+  }
   return page.querySelector<HTMLElement>('[data-testid="note-ask"] > [data-testid="note-ask-box"]');
+}
+
+function paddingForBox(box: Rect | null | undefined): {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+} {
+  const bottom =
+    box && box.bottom - box.top > 0 && typeof window !== "undefined"
+      ? Math.max(GAP, Math.ceil(window.innerHeight - box.top) + GAP)
+      : GAP;
+  return { top: GAP, right: GAP, bottom, left: GAP };
 }
 
 /**
@@ -27,12 +54,7 @@ export function noteCardPadding(anchor: Element | VirtualElement): {
   bottom: number;
   left: number;
 } {
-  const box = noteAskBoxOf(anchor)?.getBoundingClientRect();
-  const bottom =
-    box && box.height > 0 && typeof window !== "undefined"
-      ? Math.max(GAP, Math.ceil(window.innerHeight - box.top) + GAP)
-      : GAP;
-  return { top: GAP, right: GAP, bottom, left: GAP };
+  return paddingForBox(noteAskBoxOf(anchor)?.getBoundingClientRect());
 }
 
 /**
@@ -42,19 +64,23 @@ export function noteCardPadding(anchor: Element | VirtualElement): {
  * window), and moved clear of the page's check badge (#1686) and Note input (#3919).
  */
 export function claimCardPlace(anchor: Element | VirtualElement): Middleware[] {
-  const padding = noteCardPadding(anchor);
+  const box = noteAskBoxOf(anchor)?.getBoundingClientRect() ?? null;
+  const padding = paddingForBox(box);
   return [
     offset(4),
     flip({ padding }),
     size({
       padding,
       apply({ availableHeight, elements }) {
-        elements.floating.style.setProperty("--card-room", `${Math.max(0, availableHeight)}px`);
+        const next = `${Math.max(0, Math.round(availableHeight))}px`;
+        if (elements.floating.style.getPropertyValue("--card-room") !== next) {
+          elements.floating.style.setProperty("--card-room", next);
+        }
       },
     }),
     shift({ padding }),
     clearOfBadge(anchor),
-    clearOfNoteAsk(anchor),
+    clearOfNoteAsk(anchor, box),
   ];
 }
 
@@ -106,12 +132,22 @@ export function movedClearOfNoteAsk(
 export function badgeCorner(anchor: Element | VirtualElement): Element | null | undefined {
   const context = anchor instanceof Element ? anchor : anchor.contextElement;
   const page = context?.closest(".mind-tab-page");
-  return (
-    page?.querySelector(".mind-foot-badge:has(.note-check)") ??
-    page
-      ?.closest('[data-testid="tab-group"]')
-      ?.querySelector('[data-testid="note-controls"] .note-head-badge:has(.note-check)')
-  );
+  if (!page) return undefined;
+  const sheet = directChildWithClass(page, "mind-tab-sheet");
+  if (sheet) {
+    const slot = directChildWithClass(sheet, "mind-foot-slot");
+    const footBadge = slot ? directChildWithClass(slot, "mind-foot-badge") : null;
+    if (footBadge?.querySelector(".note-check")) return footBadge;
+  } else {
+    const footCheck = page.querySelector(".mind-foot-badge .note-check");
+    const footBadge = footCheck?.closest(".mind-foot-badge");
+    if (footBadge) return footBadge;
+  }
+  const controls = page
+    .closest('[data-testid="tab-group"]')
+    ?.querySelector('[data-testid="note-controls"]');
+  const headCheck = controls?.querySelector(".note-head-badge .note-check");
+  return headCheck?.closest(".note-head-badge") ?? undefined;
 }
 
 /** Moves a card off the Note's Check, as `movedClearOfBadge` says. */
@@ -128,11 +164,15 @@ export function clearOfBadge(anchor: Element | VirtualElement): Middleware {
 }
 
 /** Moves a card off the floating Note input box, as `movedClearOfNoteAsk` says (#3919). */
-export function clearOfNoteAsk(anchor: Element | VirtualElement): Middleware {
+export function clearOfNoteAsk(
+  anchor: Element | VirtualElement,
+  measuredBox?: DOMRect | null,
+): Middleware {
   return {
     name: "clearOfNoteAsk",
     fn({ x, y, rects }) {
-      const box = noteAskBoxOf(anchor)?.getBoundingClientRect();
+      const box =
+        measuredBox !== undefined ? measuredBox : noteAskBoxOf(anchor)?.getBoundingClientRect();
       if (!box || box.height === 0) return {};
       const { width, height } = rects.floating;
       return movedClearOfNoteAsk({ x, y, width, height }, rects.reference.y, box) ?? {};

@@ -45,6 +45,7 @@ import {
   withShownName,
 } from "../../shared/citations";
 import { CHANGE_CHARS, givenChange } from "../../shared/claimChange";
+import type { PartVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
 import { gap, unitsOf } from "../../shared/i18n/join";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
@@ -214,6 +215,8 @@ import {
   HANDLE,
   HeldParagraph,
   type KeptParagraph,
+  type MovedNames,
+  movedNames,
   type NamedChange,
   type NamedNote,
   type NamedOptions,
@@ -222,6 +225,8 @@ import {
   proposeNamed,
   type Settled,
   settledOf,
+  type TakenOut,
+  takenOutBeyond,
 } from "./proposals";
 import {
   MAX_PARTED_CHARS,
@@ -676,6 +681,10 @@ export interface AgentProposed extends AgentToldCitations {
   waitingInNote: number;
   /** What a next change is built on; the Note's text isn't sent back (#3941): `read_mind` reads it. */
   version: string;
+  /** What the change did to the names the agent read, when it moved any (#3970). */
+  moved?: string;
+  /** What the change took out beyond the names it gave: a table with its rows, or paragraphs (#4033). */
+  removed?: string;
   /** The last paragraph's name in this version (e.g. "¶7"), or null when the Note has none (#3941). */
   lastParagraph: string | null;
   /** Sentences of the text with no Citation in them, each named by its paragraph, at most `MAX_UNCITED`. */
@@ -735,6 +744,13 @@ export interface AgentCheckYourselfInput extends AgentCheckMindInput {
   task?: string;
 }
 
+/** One part of a multi-part checked claim, strictly inside the agent's reach. */
+export interface AgentCheckedClaimPart {
+  word: PartVerdictWord;
+  says: string | null;
+  document: string | null;
+}
+
 /** A claim of a checked Note that needs a look, isn't checked or can be cited. */
 export interface AgentCheckedClaim {
   sentence: string;
@@ -745,6 +761,9 @@ export interface AgentCheckedClaim {
     | "supported"
     | "citation-not-found"
     | "unsupported"
+    | "overstated"
+    | "partly-supported"
+    | "units-may-differ"
     | "contradicted"
     | "not-found"
     | "not-checked"
@@ -755,7 +774,7 @@ export interface AgentCheckedClaim {
    * or "beyond-reach": the User had it checked against Documents this agent may not read.
    */
   reason: string | null;
-  /** What the Document says, in the check's words; null when it gave none. */
+  /** What the Document says, in the check's words; null when it gave none or only parts carry reasons. */
   says: string | null;
   /** The Passage it was judged on: its Document, Location and quote; null when none backs it. */
   document: string | null;
@@ -763,6 +782,8 @@ export interface AgentCheckedClaim {
   quote: string | null;
   /** A token to cite that quote by, when it is found in its Document now. */
   cite: string | null;
+  /** Per-part verdict, reason and Document when the sentence was judged in parts, inside reach. */
+  parts?: AgentCheckedClaimPart[];
 }
 
 /** A Note's results, counted as its page counts them. */
@@ -1102,10 +1123,9 @@ export interface PersistedReplyCitations {
 /** Results per page of a search. */
 export const SEARCH_PAGE_SIZE = 5;
 /**
- * The most Passages of one Document its result shows in a search by Document: a figure asked for
- * by its label was, in every Document that held it, among its three best (#3989).
+ * The most Passages of one Document its result shows in a search by Document (#3989).
  */
-export const SEARCH_PASSAGES_PER_RESULT = 3;
+export const SEARCH_PASSAGES_PER_RESULT = 2;
 /** The most characters of a Passage a result carries. */
 export const PASSAGE_CHARS = 1200;
 /** The most Passages read before or after one. */
@@ -1211,6 +1231,99 @@ const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] = [
   ["object", "agents.check.changeObject"],
   ["too-long", "agents.check.changeTooLong"],
 ];
+
+/** The words for a stretch of names a change moved, by how far it reaches and which way. */
+const MOVED_LINES: Readonly<
+  Record<"on" | "range", Readonly<Record<"higher" | "lower", MessageKey>>>
+> = {
+  on: { higher: "agents.propose.moved.on.higher", lower: "agents.propose.moved.on.lower" },
+  range: {
+    higher: "agents.propose.moved.range.higher",
+    lower: "agents.propose.moved.range.lower",
+  },
+};
+
+const rowsSaid = (rows: number, t: Say) =>
+  t(rows === 1 ? "agents.mind.rows.one" : "agents.mind.rows.other", { rows });
+
+const MAX_NAME_STRETCHES = 5;
+
+/** Names as stretches of names in a row, "¶4 to ¶9, ¶12", then how many paragraphs more. */
+function namesSaid(names: readonly string[], t: Say): string {
+  const stretches: { from: string; to: string; count: number }[] = [];
+  for (const name of names) {
+    const last = stretches.at(-1);
+    if (last && Number(name.slice(1)) === Number(last.to.slice(1)) + 1) {
+      last.to = name;
+      last.count++;
+    } else stretches.push({ from: name, to: name, count: 1 });
+  }
+  const listed = stretches.slice(0, MAX_NAME_STRETCHES);
+  const said = listed.map(({ from, to }) =>
+    from === to ? from : t("agents.propose.namesFromTo", { from, to }),
+  );
+  const more = names.length - listed.reduce((sum, each) => sum + each.count, 0);
+  if (more > 0) said.push(t("agents.propose.namesMore", { count: more }));
+  return said.join(t("agents.propose.namesJoin"));
+}
+
+/**
+ * What a call took out beyond the names it gave, so an answer of "applied" hides none of it; of a
+ * call whose changes wait for the User, what it takes out once the User applies them.
+ */
+function takenOutLine(taken: TakenOut, waits: boolean, t: Say): string | null {
+  const lines = taken.tables.map(({ name, rows }) =>
+    t(waits ? "agents.propose.tableTakenOutWaits" : "agents.propose.tableTakenOut", {
+      name,
+      rows: rowsSaid(rows, t),
+    }),
+  );
+  if (taken.names.length > 0) {
+    const one = taken.names.length === 1;
+    lines.push(
+      t(
+        waits
+          ? one
+            ? "agents.propose.alsoTakesOutWaits.one"
+            : "agents.propose.alsoTakesOutWaits.other"
+          : one
+            ? "agents.propose.alsoTookOut.one"
+            : "agents.propose.alsoTookOut.other",
+        { count: taken.names.length, names: namesSaid(taken.names, t) },
+      ),
+    );
+  }
+  return lines.length === 0 ? null : lines.join(" ");
+}
+
+/** What a change did to the names the agent read, a sentence a stretch; null when it moved none. */
+function movedLine(stretches: readonly MovedNames[], t: Say): string | null {
+  if (stretches.length === 0) return null;
+  return stretches
+    .map(({ from, to, by }) => {
+      const count = Math.abs(by);
+      if (to === from) {
+        return t("agents.propose.moved.one", { from, now: `¶${Number(from.slice(1)) + by}` });
+      }
+      const way = by > 0 ? "higher" : "lower";
+      return to === null
+        ? t(MOVED_LINES.on[way], { from, count })
+        : t(MOVED_LINES.range[way], { from, to, count });
+    })
+    .join(" ");
+}
+
+/** Reasons a change wasn't kept that ask the agent to re-report that sentence (#3973). */
+const ACTIONABLE_CHANGE_NOT_KEPT: ReadonlySet<ChangeNotKept> = new Set([
+  "not-once",
+  "citation",
+  "line-break",
+  "object",
+  "too-long",
+]);
+
+/** Max characters quoted per refused sentence in `report_check` feedback (#3973). */
+const REFUSED_SENTENCE_CHARS = 200;
 
 /**
  * The line `next` gives for results to explain again in the language of the text checked: a
@@ -4323,44 +4436,51 @@ export function createAgentAccess(
       hits: DocumentHits<PhraseSentence>;
     }[] = [];
     for (const document of ordered) {
-      // Let a Stop through on a long scan: the matching itself never waits (#3970).
-      if (Date.now() > ranUntil) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        ranUntil = Date.now() + PHRASE_SCAN_SLICE_MS;
-      }
-      stopped();
       const sentences: PhraseSentence[] = [];
-      const passages = deps.passagesBetween(document.id, 0, Number.MAX_SAFE_INTEGER);
-      // Each sentence by its place: what a Passage repeats of the one before is read once (#3970).
-      const unrepeated = new Map(
-        withoutOverlap(passages, repeatedOf).map((passage) => [
-          passage.passageId,
-          passage.text.length,
-        ]),
-      );
-      for (const [order, passage] of passages.entries()) {
-        if (!characters.some((each) => mayHoldRaw(passage.text, each))) continue;
-        chars += passage.text.length;
-        if (chars > MAX_PARTED_CHARS) {
-          throw new AgentRefusedError("invalid", t("agents.search.phrasesTooMuch"));
+      let previous: WindowedPassage | undefined;
+      let order = 0;
+      for (let at = 0; ; ) {
+        // Let a Stop through on a long scan: the matching itself never waits (#3970).
+        if (Date.now() > ranUntil) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          ranUntil = Date.now() + PHRASE_SCAN_SLICE_MS;
         }
-        const words = wordSet(passage.text);
-        if (!phrases.some((phrase) => mayHold(words, phrase))) continue;
-        // A sentence too long for a handle still holds its phrase: it is counted, never shown.
-        const handled = new Map(citeSpansOf(passage.text).map((span) => [span.start, span]));
-        const repeats = passage.text.length - (unrepeated.get(passage.passageId) ?? 0);
-        const end = passage.text.trimEnd().length;
-        for (const each of sentenceSpansOf(passage.text, { requireWord: true })) {
-          sentences.push({
-            text: each.text,
-            overlap: each.end <= repeats ? "repeated" : each.start < repeats ? "runsOn" : "new",
-            passage: order,
-            endsPassage: each.end >= end,
-            quotable: handled.has(each.start),
-            from: passage,
-            span: handled.get(each.start) ?? null,
-          });
+        stopped();
+        const batch = deps.passagesBetween(document.id, at, at + PART_BATCH - 1);
+        const first = batch[0];
+        if (!first || first.position < at) break;
+        for (const passage of batch) {
+          const before = previous;
+          previous = passage;
+          const index = order;
+          order += 1;
+          chars += passage.text.length;
+          if (chars > MAX_PARTED_CHARS) {
+            throw new AgentRefusedError("invalid", t("agents.search.phrasesTooMuch"));
+          }
+          if (!characters.some((each) => mayHoldRaw(passage.text, each))) continue;
+          const words = wordSet(passage.text);
+          if (!phrases.some((phrase) => mayHold(words, phrase))) continue;
+          // A sentence too long for a handle still holds its phrase: it is counted, never shown.
+          const handled = new Map(citeSpansOf(passage.text).map((span) => [span.start, span]));
+          // Each sentence by its place: what a Passage repeats of the one before is read once (#3970).
+          const repeats = repeatedOf(before, passage);
+          const end = passage.text.trimEnd().length;
+          for (const each of sentenceSpansOf(passage.text, { requireWord: true })) {
+            sentences.push({
+              text: each.text,
+              overlap: each.end <= repeats ? "repeated" : each.start < repeats ? "runsOn" : "new",
+              passage: index,
+              endsPassage: each.end >= end,
+              quotable: handled.has(each.start),
+              from: passage,
+              span: handled.get(each.start) ?? null,
+            });
+          }
         }
+        const last = batch.at(-1);
+        if (!last || last.position < at) break;
+        at = last.position + 1;
       }
       scanned.push({
         document,
@@ -5589,11 +5709,16 @@ export function createAgentAccess(
       return null;
     };
 
+    const documentNameInScope = (documentId: string): string | null =>
+      inScope.has(documentId) ? (deps.documentsNamed([documentId])[0]?.name ?? null) : null;
+
     const resolveSentenceRef = (handle: string, index: number, raw: string): string | null => {
       const singleKey = `sentence\u0000${handle}\u0000${index}`;
       if (byKey.has(singleKey)) return byKey.get(singleKey) ?? null;
-      const looked = passageCites.lookup(pairing.id, handle, index);
-      if (!looked) {
+      const looked = passageCites.resolve(pairing.id, handle, index, (id, place) =>
+        passageSnapshot(pairing, inScope, id, place),
+      );
+      if (looked.status === "unknown") {
         byKey.set(singleKey, null);
         failedReports.push({
           cite: clip(raw, 120),
@@ -5606,6 +5731,37 @@ export function createAgentAccess(
         });
         return null;
       }
+      if (looked.status === "changed") {
+        byKey.set(singleKey, null);
+        const docName = looked.place ? documentNameInScope(looked.place.documentId) : null;
+        if (looked.place && inScope.has(looked.place.documentId)) {
+          failedReports.push({
+            cite: clip(raw, 120),
+            check: "not-found",
+            document: docName,
+            location: null,
+            quote: null,
+            changed: true,
+            text: docName
+              ? t("agents.propose.citationHandleChangedNamed", { document: docName })
+              : t("agents.propose.citationHandleChanged"),
+          });
+        } else {
+          const extra = extraNotShared();
+          failedReports.push({
+            cite: clip(raw, 120),
+            check: "not-found",
+            document: null,
+            location: null,
+            quote: null,
+            changed: false,
+            text: [t("agents.propose.citationHandleOutOfReach"), ...(extra ? [extra] : [])].join(
+              " ",
+            ),
+          });
+        }
+        return null;
+      }
       const found = handledPassage(pairing, inScope, looked);
       const passage = found === "changed" ? null : found;
       if (passage && deps.notCited(passage.passageId)) {
@@ -5613,20 +5769,24 @@ export function createAgentAccess(
       }
       if (!passage) {
         byKey.set(singleKey, null);
+        const docName =
+          found === "changed" && looked.place ? documentNameInScope(looked.place.documentId) : null;
         const extra = found === "changed" ? null : extraNotShared();
         failedReports.push({
           cite: clip(raw, 120),
           check: "not-found",
-          document: null,
+          document: docName,
           location: null,
           quote: null,
-          changed: false,
+          changed: found === "changed",
           text: [
-            t(
-              found === "changed"
-                ? "agents.propose.citationHandleChanged"
-                : "agents.propose.citationHandleOutOfReach",
-            ),
+            found === "changed" && docName
+              ? t("agents.propose.citationHandleChangedNamed", { document: docName })
+              : t(
+                  found === "changed"
+                    ? "agents.propose.citationHandleChanged"
+                    : "agents.propose.citationHandleOutOfReach",
+                ),
             ...(extra ? [extra] : []),
           ].join(" "),
         });
@@ -5734,6 +5894,18 @@ export function createAgentAccess(
     };
   };
 
+  const passageSnapshot = (
+    pairing: AdmittedPairing,
+    inScope: ReadonlySet<string>,
+    passageId: string,
+    place?: PassagePlace,
+  ) => {
+    const byId = findPassageInScope(pairing, inScope, passageId);
+    if (byId) return byId;
+    if (!place || !inScope.has(place.documentId)) return null;
+    return deps.passagesBetween(place.documentId, place.position, place.position)[0] ?? null;
+  };
+
   /**
    * The Passage a handle's sentence is in now: its own; or, a Transcript stored again since, as one
    * being recorded is with each word said, the one at its place, while every word of the Transcript
@@ -5770,23 +5942,68 @@ export function createAgentAccess(
     handle: string,
     index: number,
   ): {
-    status: "found" | "cant-check" | "not-found" | "out-of-scope" | "unknown";
+    status: "found" | "cant-check" | "not-found" | "changed" | "out-of-scope" | "unknown";
     passage: WindowedPassage | null;
     citation: Citation | null;
     changed: boolean;
+    document: string | null;
   } => {
-    const looked = passageCites.lookup(pairing.id, handle, index);
-    if (!looked) return { status: "unknown", passage: null, citation: null, changed: false };
-    const found = handledPassage(pairing, inScope, looked);
-    const passage = found === "changed" ? null : found;
-    if (!passage || deps.notCited(passage.passageId)) {
-      return { status: "out-of-scope", passage: null, citation: null, changed: false };
+    const looked = passageCites.resolve(pairing.id, handle, index, (id, place) =>
+      passageSnapshot(pairing, inScope, id, place),
+    );
+    if (looked.status === "unknown") {
+      return { status: "unknown", passage: null, citation: null, changed: false, document: null };
     }
-    const citation = deps.citing.citeQuote(passage.passageId, looked.quote);
-    if (!citation) return { status: "out-of-scope", passage: null, citation: null, changed: false };
+    const changedResult = (place: PassagePlace | undefined) => {
+      if (place && inScope.has(place.documentId)) {
+        const document = deps.documentsNamed([place.documentId])[0]?.name ?? null;
+        return {
+          status: "changed" as const,
+          passage: null,
+          citation: null,
+          changed: true,
+          document,
+        };
+      }
+      return {
+        status: "out-of-scope" as const,
+        passage: null,
+        citation: null,
+        changed: false,
+        document: null,
+      };
+    };
+    if (looked.status === "changed") return changedResult(looked.place);
+    const found = handledPassage(pairing, inScope, looked);
+    if (found === "changed") return changedResult(looked.place);
+    if (!found || deps.notCited(found.passageId)) {
+      return {
+        status: "out-of-scope",
+        passage: null,
+        citation: null,
+        changed: false,
+        document: null,
+      };
+    }
+    const citation = deps.citing.citeQuote(found.passageId, looked.quote);
+    if (!citation) {
+      return {
+        status: "out-of-scope",
+        passage: null,
+        citation: null,
+        changed: false,
+        document: null,
+      };
+    }
     const status =
       citation.check === "found" || citation.check === "cant-check" ? citation.check : "not-found";
-    return { status, passage, citation, changed: passage.contentHash !== looked.contentHash };
+    return {
+      status,
+      passage: found,
+      citation,
+      changed: found.contentHash !== looked.contentHash,
+      document: found.documentName,
+    };
   };
 
   /** A new Note's name as `create_mind` takes it: text, short enough, none of the call's markup. */
@@ -6358,6 +6575,7 @@ export function createAgentAccess(
     busy: t("agents.mind.busy"),
     yours: t("agents.mind.yours"),
     yoursRemoved: t("agents.mind.yoursRemoved"),
+    table: (rows: number) => t("agents.mind.table", { rows: rowsSaid(rows, t) }),
     untitledTab: (number: number) => t("noteTabs.defaultTitle", { n: number }),
   });
 
@@ -6764,18 +6982,70 @@ export function createAgentAccess(
       const sentence = clip(item.text, READY_QUOTE_CHARS);
       const { group } = item;
       if (beyond(item)) {
-        return { sentence, group, result: "not-checked", reason: "beyond-reach", ...unsaid };
+        return {
+          sentence,
+          group,
+          result: "not-checked",
+          reason: "beyond-reach",
+          ...unsaid,
+          ...(item.walledReason && { says: item.says ?? t("agents.check.reasonKeptInside") }),
+        };
       }
       // What the page calls Supported, not yet cited reads Supported here, not as the Not checked, found elsewhere it is stored as.
       const claim = {
         sentence,
         group,
-        result: group === "canBeCited" ? ("supported" as const) : CLAIM_RESULTS[item.result],
+        result:
+          group === "canBeCited"
+            ? ("supported" as const)
+            : (item.verdictWord ?? CLAIM_RESULTS[item.result]),
         reason: group === "canBeCited" ? null : item.reason,
       };
       // A sentence whose check no longer stands (including after a grant or Library change) keeps no prior explanation or evidence.
       if (group === "notChecked") {
+        if (item.walledReason) {
+          return {
+            ...claim,
+            result: "not-checked",
+            reason: "beyond-reach",
+            ...unsaid,
+            says: item.says ?? t("agents.check.reasonKeptInside"),
+          };
+        }
         return { ...claim, ...unsaid };
+      }
+      // A sentence judged in parts keeps nothing at the head and lists each part's word, reason and Document inside reach.
+      if (group === "needLook" && item.parts && item.parts.length > 0) {
+        const language = deps.language();
+        const parts = item.parts.map((part): AgentCheckedClaimPart => {
+          const partJudgedOn = part.judgedOn ? citationOf(part.judgedOn) : null;
+          if (partJudgedOn?.documentId === LIBRARY_FACTS && part.evidence) {
+            if (
+              libVersion === null ||
+              partJudgedOn.contentHash !== libVersion ||
+              partJudgedOn.location?.kind !== "library" ||
+              partJudgedOn.location.source.kind !== "scope"
+            ) {
+              return { word: part.word, says: null, document: null };
+            }
+            return {
+              word: part.word,
+              says:
+                part.supported || part.says === null ? null : clip(part.says, EXPLANATION_CHARS),
+              document: sourceWords(partJudgedOn.location.source, t, language),
+            };
+          }
+          if (!partJudgedOn || !part.evidence || !inScope.has(partJudgedOn.documentId)) {
+            return { word: part.word, says: null, document: null };
+          }
+          read.add(partJudgedOn.documentId);
+          return {
+            word: part.word,
+            says: part.supported || part.says === null ? null : clip(part.says, EXPLANATION_CHARS),
+            document: part.evidence.name,
+          };
+        });
+        return { ...claim, ...unsaid, parts };
       }
       // A sentence that can be cited is given the Passage an Add would cite, not the one it rests on.
       const passage = group === "canBeCited" ? item.toCite : item;
@@ -7384,6 +7654,19 @@ export function createAgentAccess(
               citation: resolved.citation,
             };
           }
+          if (resolved.status === "changed") {
+            return {
+              report: {
+                cite: citeTag(token),
+                check: "not-found" as const,
+                document: resolved.document,
+                location: null,
+                quote: null,
+                changed: true,
+              },
+              citation: null,
+            };
+          }
           return {
             report: {
               cite: citeTag(token),
@@ -7703,6 +7986,25 @@ export function createAgentAccess(
             resolved.citation,
             resolved.citation.documentName,
             resolved.citation.quote,
+          );
+        }
+        if (resolved.status === "changed") {
+          const docName = resolved.document ?? "";
+          return keepUnconfirmed(
+            {
+              passageId: "",
+              documentId: "",
+              documentName: docName,
+              contentHash: "",
+              pageFrom: null,
+              pageTo: null,
+              location: null,
+              quote: "",
+              check: "not-found",
+              checkReason: null,
+            },
+            docName,
+            "",
           );
         }
         return notFoundTag("");
@@ -8053,6 +8355,20 @@ export function createAgentAccess(
             });
             return false;
           }
+          if (resolved.status === "changed") {
+            citations.push({
+              cite: raw,
+              check: "not-found",
+              document: resolved.document,
+              location: null,
+              quote: null,
+              changed: true,
+              text: resolved.document
+                ? t("agents.check.handleChanged", { document: resolved.document })
+                : t("agents.propose.citationHandleChanged"),
+            });
+            return false;
+          }
           if (resolved.status === "out-of-scope" || !resolved.citation || !resolved.passage) {
             citations.push({
               cite: raw,
@@ -8153,6 +8469,13 @@ export function createAgentAccess(
             sentence[1],
             Number(sentence[2]),
           );
+          if (resolved.status === "changed") {
+            throw new NotReachedError(
+              resolved.document
+                ? t("agents.problem.passageChanged", { document: resolved.document })
+                : t("agents.problem.not-found"),
+            );
+          }
           if (resolved.status !== "found" || !resolved.citation || !resolved.passage) {
             throw new NotReachedError(t("agents.problem.not-found"));
           }
@@ -9344,9 +9667,15 @@ export function createAgentAccess(
         const mapWriteError = (error: unknown): never => {
           if (error instanceof ChangeRefused) {
             const line = error.left ? visuals.line(error.left) : "";
+            const { rows } = error.values;
             throw new AgentRefusedError(
               "invalid",
-              t(error.key, { ...error.values, name: error.paragraph, line }),
+              t(error.key, {
+                ...error.values,
+                ...(typeof rows === "number" && { rows: rowsSaid(rows, t) }),
+                name: error.paragraph,
+                line,
+              }),
             );
           }
           if (!(error instanceof HeldParagraph)) throw error;
@@ -9362,10 +9691,16 @@ export function createAgentAccess(
         // while the Note's words stand as they were then: its own change landing, a window saving
         // the Note again or a Check moved it on, not the User (#3917). A paragraph it changes must
         // still be as much the User's, and cite only what the pairing reaches, as it was then.
-        const builtOnTold = (blocks: Y.XmlFragment, note: NamedNote): AskedChange[] => {
+        // `read`: the names as that version told them, which the agent holds as it writes.
+        const builtOnTold = (
+          blocks: Y.XmlFragment,
+          note: NamedNote,
+        ): { changes: AskedChange[]; read: readonly { name: string; blockId: string }[] } => {
           const kept = deps.versions.get(key);
           const then = kept?.told.find((each) => each.version === version);
-          if (!then && note.version === version) return resolvedAsked;
+          if (!then && note.version === version) {
+            return { changes: resolvedAsked, read: note.paragraphs };
+          }
           const settled = settledOf(blocks, pairing.id, reaches);
           // A version still current holds the words it was told; an older one must settle as it.
           if (!then || (note.version !== version && then.settled !== settled.version)) {
@@ -9386,7 +9721,7 @@ export function createAgentAccess(
             then.endedAt !== undefined && kept?.told.at(-1)?.version === version
               ? now.get(then.endedAt)
               : undefined;
-          return resolvedAsked.map((change, index) => {
+          const changes = resolvedAsked.map((change, index) => {
             if (change.n === null) {
               return index === 0 && goesOn !== undefined ? { ...change, n: goesOn } : change;
             }
@@ -9422,15 +9757,17 @@ export function createAgentAccess(
               throw new AgentRefusedError("changed", t("agents.problem.changedByYou"));
             return { ...change, n };
           });
+          const read = [...then.blocks].map(([n, blockId]) => ({ name: `¶${n}`, blockId }));
+          return { changes, read };
         };
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
-          const changes = builtOnTold(blocks, note);
+          const { changes, read } = builtOnTold(blocks, note);
           if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) {
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
           const placed = placeChanges(changes, note, t);
-          return { note, placed };
+          return { note, placed, read };
         };
         /** The Note as the call leaves it, as it tells the agent so. */
         const leftAs = (blocks: Y.XmlFragment) => ({
@@ -9481,7 +9818,7 @@ export function createAgentAccess(
           blocks: Y.XmlFragment,
           mode: "core-accept" | "editor-stage" | "held" | "standard",
         ) => {
-          const { note, placed } = assertVersionAndPlace(blocks);
+          const { note, placed, read } = assertVersionAndPlace(blocks);
           askedHere =
             mode === "standard" &&
             front !== null &&
@@ -9576,17 +9913,29 @@ export function createAgentAccess(
                   blocks,
                   (each) => each.request !== request && requestOwn.has(each.request),
                 );
+          const left = leftAs(blocks);
           return {
             ...proposed,
             kinds,
             summary,
             aiUse,
             stateVector,
+            readBefore: read,
             moved,
             holds,
             earlier,
             adds: addsOf(placed, note),
-            ...leftAs(blocks),
+            ...left,
+            takenOut: takenOutBeyond(
+              read,
+              note,
+              new Set(
+                placed.flatMap((change) =>
+                  change.kind === "add" ? [] : (note.paragraphs[change.at]?.blockId ?? []),
+                ),
+              ),
+              left.now,
+            ),
           };
         };
         let written: ReturnType<typeof write>;
@@ -9748,6 +10097,10 @@ export function createAgentAccess(
           : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
         const lastParagraph = written.now.paragraphs.at(-1)?.name ?? null;
+        // First, where it can't be missed: a later change by a name read before this one would
+        // land in another paragraph (#3970).
+        const moved = movedLine(movedNames(written.readBefore, written.now.paragraphs), t);
+        const removed = takenOutLine(written.takenOut, !applied, t);
         const paragraphByBlock = new Map(
           written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
         );
@@ -9772,6 +10125,8 @@ export function createAgentAccess(
             citations,
             leftOut(written.refused),
             (told, refused) => ({
+              ...(moved !== null && { moved }),
+              ...(removed !== null && { removed }),
               mindId: mind.id,
               status: applied ? ("applied" as const) : ("waiting" as const),
               waiting: applied ? 0 : written.waiting + written.earlier,
@@ -10514,54 +10869,99 @@ export function createAgentAccess(
           const inScope = reach.documentIds;
           const worked = new Set<string>();
           const workings: string[] = [];
-          const confirmed = new Map<string, Citation | null>();
-          const citationOfToken = (given: string): Citation | null => {
+          type ReportCiteOutcome =
+            | { kind: "found"; citation: Citation }
+            | { kind: "changed"; document: string | null }
+            | { kind: "unknown" }
+            | { kind: "not-found" };
+          const resolvedCites = new Map<string, ReportCiteOutcome>();
+          const resolveReportCite = (given: string): ReportCiteOutcome => {
             const trimmed = given.trim();
             const sentence = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
             if (sentence?.[1] && sentence[2]) {
-              if (!confirmed.has(trimmed)) {
-                const resolved = resolveLiveSentenceHandle(
-                  pairing,
-                  inScope,
-                  sentence[1],
-                  Number(sentence[2]),
-                );
-                confirmed.set(trimmed, resolved.status === "found" ? resolved.citation : null);
-              }
-              return confirmed.get(trimmed) ?? null;
+              const cached = resolvedCites.get(trimmed);
+              if (cached) return cached;
+              const resolved = resolveLiveSentenceHandle(
+                pairing,
+                inScope,
+                sentence[1],
+                Number(sentence[2]),
+              );
+              const outcome: ReportCiteOutcome =
+                resolved.status === "found" && resolved.citation
+                  ? { kind: "found", citation: resolved.citation }
+                  : resolved.status === "changed"
+                    ? { kind: "changed", document: resolved.document }
+                    : resolved.status === "not-found" || resolved.status === "cant-check"
+                      ? { kind: "not-found" }
+                      : { kind: "unknown" };
+              resolvedCites.set(trimmed, outcome);
+              return outcome;
             }
             const token = [...given.matchAll(CITATION_TOKEN)][0]?.[1] ?? trimmed;
-            if (!confirmed.has(token)) {
-              const kept = deps.citations.find(pairing.id, token);
-              confirmed.set(
-                token,
-                kept && usable(inScope, kept.documentId) && !deps.notCited(kept.passageId)
-                  ? foundNow(kept, recheckKept(kept))
-                  : null,
-              );
+            const cached = resolvedCites.get(token);
+            if (cached) return cached;
+            const kept = deps.citations.find(pairing.id, token);
+            let outcome: ReportCiteOutcome;
+            if (!kept) {
+              outcome = { kind: "unknown" };
+            } else if (!usable(inScope, kept.documentId) || deps.notCited(kept.passageId)) {
+              outcome = { kind: "not-found" };
+            } else {
+              const found = foundNow(kept, recheckKept(kept));
+              outcome = found ? { kind: "found", citation: found } : { kind: "not-found" };
             }
-            return confirmed.get(token) ?? null;
+            resolvedCites.set(token, outcome);
+            return outcome;
+          };
+          const citationOfToken = (given: string): Citation | null => {
+            const outcome = resolveReportCite(given);
+            return outcome.kind === "found" ? outcome.citation : null;
           };
           const rowsApply: Record<string, unknown> | undefined = isRecord(input.rows)
             ? input.rows
             : undefined;
+          const changedDocsByN = new Map<number, string[]>();
           const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
               return [];
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
             if (verdict === undefined) return [];
-            const tokens = (given: unknown): Citation[] =>
-              (Array.isArray(given) ? given : []).flatMap((cite: unknown) =>
-                typeof cite === "string" ? (citationOfToken(cite) ?? []) : [],
+            const rawStrings = (given: unknown): string[] =>
+              (Array.isArray(given) ? given : []).filter(
+                (cite): cite is string => typeof cite === "string" && cite.trim() !== "",
               );
-            const otherwise = tokens(each.otherwise);
-            const named = tokens(each.cites);
+            const rawOtherwise = rawStrings(each.otherwise);
+            const rawNamed = rawStrings(each.cites);
+            const otherwiseOutcomes = rawOtherwise.map(resolveReportCite);
+            const namedOutcomes = rawNamed.map(resolveReportCite);
+            const otherwise = otherwiseOutcomes.flatMap((item) =>
+              item.kind === "found" ? [item.citation] : [],
+            );
+            const named = namedOutcomes.flatMap((item) =>
+              item.kind === "found" ? [item.citation] : [],
+            );
             const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
             const change = givenChange(each.change);
+            const workingOutcomes =
+              isRecord(each.working) && Array.isArray(each.working.inputs)
+                ? each.working.inputs.flatMap((entry) => {
+                    if (
+                      !isRecord(entry) ||
+                      typeof entry.cite !== "string" ||
+                      entry.cite.trim() === ""
+                    ) {
+                      return [];
+                    }
+                    const trimmed = entry.cite.trim();
+                    return SENTENCE_REF_TAG.test(trimmed) || SENTENCE_REF_INNER.test(trimmed)
+                      ? [resolveReportCite(trimmed)]
+                      : [];
+                  })
+                : [];
             const working = isRecord(each.working)
               ? workedFrom(each.working, citationOfToken, cited)
               : undefined;
-            if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
             const run = working
               ? working.ok
                 ? working.worked
@@ -10570,11 +10970,74 @@ export function createAgentAccess(
                 ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
                 : undefined;
             if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
+            const outcomes = [...namedOutcomes, ...otherwiseOutcomes];
+            const unresolvedFrom = (list: readonly ReportCiteOutcome[]) => {
+              const changedDocs = [
+                ...new Set(
+                  list.flatMap((item) =>
+                    item.kind === "changed" && item.document ? [item.document] : [],
+                  ),
+                ),
+              ];
+              if (list.some((item) => item.kind === "changed")) {
+                return { problem: "changed-cite" as const, changedDocs };
+              }
+              if (list.some((item) => item.kind === "unknown")) {
+                return { problem: "unknown-cite" as const, changedDocs };
+              }
+              return null;
+            };
+            const runCiteProblem =
+              (verdict === "supported" || verdict === "contradicted") &&
+              run &&
+              !run.ok &&
+              run.reason === "number-not-worked-out"
+                ? unresolvedFrom(outcomes)
+                : null;
+            const workingCiteProblem =
+              (verdict === "supported" || verdict === "contradicted") && working && !working.ok
+                ? unresolvedFrom(workingOutcomes)
+                : null;
+            if (working && !working.ok && !workingCiteProblem) {
+              workings.push(`${each.n}: ${working.problem}`);
+            }
             // The run's report named it too; told here beside the sentence, the agent can cite its quote.
-            if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
+            if (
+              run &&
+              !run.ok &&
+              run.reason === "number-not-worked-out" &&
+              run.detail &&
+              !runCiteProblem
+            ) {
               workings.push(
                 `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
               );
+            }
+            let evidenceProblem: JudgedSentence["evidenceProblem"];
+            if (runCiteProblem ?? workingCiteProblem) {
+              const foundProblem = runCiteProblem ?? workingCiteProblem;
+              if (foundProblem) {
+                evidenceProblem = foundProblem.problem;
+                if (foundProblem.changedDocs.length > 0) {
+                  changedDocsByN.set(each.n, foundProblem.changedDocs);
+                }
+              }
+            } else if (
+              (verdict === "supported" || verdict === "contradicted") &&
+              cited.length === 0 &&
+              run === undefined
+            ) {
+              if (outcomes.length === 0) {
+                evidenceProblem = "no-cite";
+              } else if (!outcomes.some((item) => item.kind === "not-found")) {
+                const foundProblem = unresolvedFrom(outcomes);
+                if (foundProblem) {
+                  evidenceProblem = foundProblem.problem;
+                  if (foundProblem.changedDocs.length > 0) {
+                    changedDocsByN.set(each.n, foundProblem.changedDocs);
+                  }
+                }
+              }
             }
             return [
               {
@@ -10582,6 +11045,7 @@ export function createAgentAccess(
                 verdict,
                 evidence: cited,
                 ...(run !== undefined && { worked: run }),
+                ...(evidenceProblem !== undefined && { evidenceProblem }),
                 explanation:
                   typeof each.explanation === "string" && each.explanation.trim() !== ""
                     ? clip(each.explanation.trim(), EXPLANATION_CHARS)
@@ -10688,6 +11152,8 @@ export function createAgentAccess(
             unreported,
             unknown,
             changed,
+            unknownCites = [],
+            changedCites = [],
             changesNotKept,
             explainIn,
             evidenceUnkept,
@@ -10713,8 +11179,13 @@ export function createAgentAccess(
           let moreAgainPending = false;
           if (trackedAgain) {
             const byN = trackedAgain.byTask.get(task);
-            // A sentence refused because its framing changed is still to judge in this pass (#3973).
-            const stillToJudge = new Set([...unconfirmed, ...changed]);
+            // A sentence refused because its framing changed or its cites weren't usable is still to judge in this pass (#3973, #4040).
+            const stillToJudge = new Set([
+              ...unconfirmed,
+              ...changed,
+              ...unknownCites,
+              ...changedCites,
+            ]);
             for (const each of judged) {
               if (stillToJudge.has(each.n)) continue;
               const id = byN?.get(each.n);
@@ -10771,7 +11242,18 @@ export function createAgentAccess(
           } else if (!share) {
             checkRuns.set(mind.id, { scope: reportRunKey, going: true });
           }
-          const evidenceLines = evidenceUnkept.map(({ n, cite, ended }) => {
+          const quotedHeld = (items: readonly { n: number; text?: string }[]): string[] =>
+            items.flatMap(({ n, text }) =>
+              text !== undefined && text !== ""
+                ? [
+                    t("agents.check.sentenceHeld", {
+                      n: String(n),
+                      text: clip(text.replace(/\r?\n/g, " "), REFUSED_SENTENCE_CHARS),
+                    }),
+                  ]
+                : [],
+            );
+          const evidenceLines = evidenceUnkept.flatMap(({ n, cite, ended, text }) => {
             const citeText =
               cite.pageFrom !== null && cite.pageTo !== null
                 ? cite.pageFrom === cite.pageTo
@@ -10787,10 +11269,13 @@ export function createAgentAccess(
                 : cite.pageFrom !== null || cite.pageTo !== null
                   ? t("agents.check.evidenceCite.incomplete", { document: cite.document })
                   : t("agents.check.evidenceCite.plain", { document: cite.document });
-            return t(ended ? "agents.check.evidenceUnkept.ended" : "agents.check.evidenceUnkept", {
-              n: String(n),
-              cite: citeText,
-            });
+            return [
+              t(ended ? "agents.check.evidenceUnkept.ended" : "agents.check.evidenceUnkept", {
+                n: String(n),
+                cite: citeText,
+              }),
+              ...(!ended ? quotedHeld([{ n, text }]) : []),
+            ];
           });
           const lines = [
             ...evidenceLines,
@@ -10835,6 +11320,38 @@ export function createAgentAccess(
                   ),
                 ]
               : []),
+            ...(changedCites.length > 0
+              ? [
+                  (() => {
+                    const docs = [
+                      ...new Set(changedCites.flatMap((n) => changedDocsByN.get(n) ?? [])),
+                    ];
+                    const documents =
+                      docs.length > 0
+                        ? namesSaid(docs)
+                        : t("agents.check.changedCites.fallbackDocument");
+                    return t(
+                      changedCites.length === 1
+                        ? "agents.check.changedCites.one"
+                        : "agents.check.changedCites",
+                      {
+                        sentences: unitsOf(changedCites.map(String), deps.language()),
+                        documents,
+                      },
+                    );
+                  })(),
+                ]
+              : []),
+            ...(unknownCites.length > 0
+              ? [
+                  t(
+                    unknownCites.length === 1
+                      ? "agents.check.unknownCites.one"
+                      : "agents.check.unknownCites",
+                    { sentences: unitsOf(unknownCites.map(String), deps.language()) },
+                  ),
+                ]
+              : []),
             ...(again
               ? [
                   share
@@ -10853,16 +11370,21 @@ export function createAgentAccess(
                       sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
                     },
                   ),
+                  ...quotedHeld(explainIn.texts ?? []),
                 ]
               : []),
             ...NOT_KEPT_LINES.flatMap(([why, key]) => {
-              const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
-              return sentences.length > 0
+              const matched = changesNotKept.filter((each) => each.why === why);
+              return matched.length > 0
                 ? [
                     t(key, {
-                      sentences: unitsOf(sentences.map(String), deps.language()),
+                      sentences: unitsOf(
+                        matched.map(({ n }) => String(n)),
+                        deps.language(),
+                      ),
                       max: CHANGE_CHARS,
                     }),
+                    ...(ACTIONABLE_CHANGE_NOT_KEPT.has(why) ? quotedHeld(matched) : []),
                   ]
                 : [];
             }),
@@ -10992,7 +11514,9 @@ export function createAgentAccess(
             count: Math.max(0, marked - endedUnkept),
             documentIds: [
               ...new Set([
-                ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
+                ...[...resolvedCites.values()].flatMap((each) =>
+                  each.kind === "found" ? [each.citation.documentId] : [],
+                ),
                 ...worked,
                 ...(next?.passages.map((each) => each.documentId) ?? []),
               ]),
