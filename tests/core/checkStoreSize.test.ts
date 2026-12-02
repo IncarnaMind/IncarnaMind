@@ -72,7 +72,7 @@ async function measuredNote(
   }
   writeMind(client, blocks);
   await client.settled();
-  const marks = claimSpans(readMind(client)).map((span) => span.check);
+  const marks = claimSpans(readMind(client), null).map((span) => span.check);
   expect(marks).toHaveLength(SENTENCES);
   for (const mark of marks) {
     expect(quotesOf(mark).every((each) => each.length <= CHECK_QUOTE_CHARS_AT_MOST)).toBe(true);

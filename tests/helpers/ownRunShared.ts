@@ -185,11 +185,11 @@ export async function written(
       .then(() => ends);
   const marks = async () => {
     await client.settled();
-    return claimSpans(readMind(client)).map((span) => [span.sentence.text, span.check.state]);
+    return claimSpans(readMind(client), null).map((span) => [span.sentence.text, span.check.state]);
   };
   const quoted = async () => {
     await client.settled();
-    return claimSpans(readMind(client)).map((span) => [
+    return claimSpans(readMind(client), null).map((span) => [
       span.sentence.text,
       span.check.parts?.[0]?.evidence[0]?.quote ?? null,
     ]);

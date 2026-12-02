@@ -7,6 +7,7 @@ import {
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
   type ClaimCheckPart,
+  MIND_SETTINGS_FIELD,
 } from "../../src/core/api";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
@@ -22,6 +23,7 @@ import {
   opinionsIn,
 } from "../../src/renderer/src/editor/opinionLocations";
 import { writeOpinionSentences } from "../../src/shared/opinions";
+import { type WorkbookCheck, writeVerification } from "../../src/shared/verification";
 
 const actions = vi.hoisted(() => ({
   checkSentences: vi.fn(async () => undefined),
@@ -68,6 +70,29 @@ const part = (
   excluded: [],
   citedCaseUnchecked: false,
   citedCaseFound: false,
+});
+/** A check of `text` that judged its `parts`. */
+const checkWith = (id: string, text: string, parts: ClaimCheckPart[]): ClaimCheckAttributes => ({
+  id,
+  request: "r",
+  action: "check-against-documents",
+  state: "supported",
+  reason: null,
+  detail: null,
+  providerId: null,
+  modelId: null,
+  text,
+  evidence: null,
+  says: null,
+  unsupported: null,
+  calculation: null,
+  citedCaseUnchecked: false,
+  citedCaseFound: false,
+  scope: { folderId: null, widened: false },
+  versions: [],
+  excluded: [],
+  checkedAt: "2026-10-28T20:00:00.000Z",
+  parts,
 });
 const paragraph = (id: string, text: string, check?: ClaimCheckAttributes): JSONContent => ({
   type: "paragraph",
@@ -272,29 +297,7 @@ describe("left-out opinions in the Note", () => {
   test("one mixed opinion counts once and remains separate from the sentence verdict", () => {
     const text = "Revenue rose 8%; we think the deal is risky.";
     const start = text.indexOf("we think");
-    const parts = [part(0, start, "fact"), part(start, text.length)];
-    const check: ClaimCheckAttributes = {
-      id: "mixed",
-      request: "r",
-      action: "check-against-documents",
-      state: "supported",
-      reason: null,
-      detail: null,
-      providerId: null,
-      modelId: null,
-      text,
-      evidence: null,
-      says: null,
-      unsupported: null,
-      calculation: null,
-      citedCaseUnchecked: false,
-      citedCaseFound: false,
-      scope: { folderId: null, widened: false },
-      versions: [],
-      excluded: [],
-      checkedAt: "2026-10-28T20:00:00.000Z",
-      parts,
-    };
+    const check = checkWith("mixed", text, [part(0, start, "fact"), part(start, text.length)]);
     const current = note(paragraph("p", text, check));
     const stored = new Y.Doc();
     const opinions = opinionsIn(current, stored);
@@ -315,6 +318,64 @@ describe("left-out opinions in the Note", () => {
     });
     expect(health.supported).toBe(1);
     expect(health.toCheck).toHaveLength(0);
+  });
+
+  // protects=the opinions left out are read with the Note's workbook record, and a record written alone, the page unchanged, reads them again when its workbook changes and only then: a row label's old opinion is no opinion while the record names the cells (#3506) and is one while it doesn't; fails_when=the opinions kept for the page stay what the earlier record said, or are read again for a record whose workbook is the same
+  test("a workbook record written alone reads the page's opinions again, only when its workbook changes", () => {
+    const cell = (type: string, content: JSONContent): JSONContent => ({
+      type,
+      content: [content],
+    });
+    const current = note({
+      type: "table",
+      attrs: { id: "t" },
+      content: [
+        {
+          type: "tableRow",
+          content: [
+            cell("tableHeader", paragraph("h1", "Item")),
+            cell("tableHeader", paragraph("h2", "2026")),
+          ],
+        },
+        {
+          type: "tableRow",
+          content: [
+            cell("tableCell", paragraph("a2", "Rent", checkWith("label", "Rent", [part(0, 4)]))),
+            cell("tableCell", paragraph("b2", "14000")),
+          ],
+        },
+      ],
+    });
+    const doc = new Y.Doc();
+    const workbook: WorkbookCheck = {
+      sheet: "Budget",
+      range: null,
+      formulaBlocks: [],
+      typedBlocks: ["b2"],
+      checked: 0,
+      unchecked: 0,
+      differs: [],
+    };
+    const record = (namesCells: boolean, comments = false) =>
+      writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
+        documentId: "budget",
+        documentName: "Harbour budget.xlsx",
+        pages: {},
+        claims: null,
+        comments,
+        workbook: namesCells
+          ? { ...workbook, cells: { a2: "Budget!A2", b2: "Budget!B2" } }
+          : workbook,
+      });
+    record(true);
+    expect(opinionsIn(current, doc)).toEqual([]);
+    record(false);
+    expect(opinionsIn(current, doc).map((each) => each.id)).toEqual(["label"]);
+    record(true);
+    const read = opinionsIn(current, doc);
+    expect(read).toEqual([]);
+    record(true, true);
+    expect(opinionsIn(current, doc)).toBe(read);
   });
 });
 

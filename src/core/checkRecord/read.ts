@@ -1223,7 +1223,7 @@ export function readRecord(sources: RecordSources): {
   const verification = doc ? verificationOf(doc) : null;
   const perCellWorkbook = isPerCellWorkbook(verification);
   const tableCache = createTableCache();
-  const workbookCells = workbookCellsOf(verification, tableCache);
+  const workbookCells = workbookCellsOf(verification);
   const skipped = new Set((doc ? mindCheckOf(doc)?.skipped : undefined) ?? []);
   const resolvedBasis =
     verification && perCellWorkbook

@@ -424,7 +424,8 @@ async function checkingLibrary(sentence: string, files: readonly FixtureFile[]) 
 /** The claim's check, as its mark keeps it. */
 async function checkOfClaim(client: MindClient, sentence: string) {
   await client.settled();
-  return claimSpans(readMind(client)).find((span) => span.sentence.text.trim() === sentence)?.check;
+  return claimSpans(readMind(client), null).find((span) => span.sentence.text.trim() === sentence)
+    ?.check;
 }
 
 const pairOf = (language: Language, name: string) => {

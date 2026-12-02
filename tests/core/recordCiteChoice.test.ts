@@ -86,7 +86,7 @@ type Setup = Awaited<ReturnType<typeof setUp>>;
 
 async function storedChecks(client: MindClient): Promise<ClaimCheckAttributes[]> {
   await client.settled();
-  return claimSpans(readMind(client)).map((span) => span.check);
+  return claimSpans(readMind(client), null).map((span) => span.check);
 }
 
 async function storedCheck(client: MindClient): Promise<ClaimCheckAttributes> {

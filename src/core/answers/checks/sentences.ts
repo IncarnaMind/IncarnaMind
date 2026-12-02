@@ -33,13 +33,18 @@ import {
   keyedFormats,
   markValueOf,
 } from "../../../shared/markKeys";
-import { perBlock, perElement } from "../../../shared/memo";
+import { perBlock, perBlockText, perElement } from "../../../shared/memo";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { INLINE_NODE, onlyNamesItsTable, sentenceSpans } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
-import { verificationOf } from "../../../shared/verification";
-import { workbookCellSpans } from "../../../shared/workbookTable";
+import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
+import {
+  labelsItsRow,
+  onlyLabelsItsRow,
+  type WorkbookRowCell,
+  workbookCellSpans,
+} from "../../../shared/workbookTable";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
@@ -72,6 +77,7 @@ import {
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
+import type { WorkbookCells } from "./verifyTables";
 
 const BREAK = "hardBreak";
 
@@ -413,6 +419,15 @@ function perCellWorkbookReader(doc: Y.Doc | null): () => boolean {
       cached = workbook?.typedBlocks !== undefined && workbook.cells !== undefined;
     }
     return cached;
+  };
+}
+
+/** The sentences a mark from `from` to `to` lies on, and their words as a check reads them. */
+function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: number) {
+  const touched = frame.spans.filter((span) => span.from < to && span.to > from);
+  return {
+    touched,
+    sentence: frame.text.slice(touched[0]?.start ?? 0, touched.at(-1)?.end ?? 0),
   };
 }
 
@@ -779,12 +794,145 @@ function completeParts(raw: unknown, check: ClaimCheckAttributes): boolean {
   return parts == null || readClaimParts(parts, check.text, check.state) !== null;
 }
 
-/** Every check's mark in one of the Mind's top-level Blocks, in order. */
-const marksOfBlock = perBlock((block): readonly MarkedSentence[] => {
+/** A table cell's first paragraph: the cell's words as a workbook's check reads them. */
+export const paragraphOf = (cell: unknown): Y.XmlElement | null => {
+  const paragraph = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
+  return paragraph instanceof Y.XmlElement ? paragraph : null;
+};
+
+export const isIn = (cell: unknown, ids: ReadonlySet<string> | null | undefined): boolean => {
+  const id = ids && paragraphOf(cell)?.getAttribute(BLOCK_ID_ATTRIBUTE);
+  return typeof id === "string" && ids?.has(id) === true;
+};
+
+const NO_WORKBOOK = {};
+
+/** A table's rows as `rowCellsOf` read them, for each workbook's cells, kept while its words stay. */
+const rowsRead = perBlockText(
+  (_table: Y.XmlElement) =>
+    new WeakMap<object, WeakMap<Y.XmlElement, readonly WorkbookRowCell[]>>(),
+);
+
+/**
+ * A table row's cells as a workbook's check reads them, read once while the table's words stay the
+ * same: a check's items and the marks of each report it lands read the same rows (#3948).
+ */
+export function rowCellsOf(
+  row: Y.XmlElement,
+  workbook?: WorkbookCells,
+): readonly WorkbookRowCell[] {
+  const table = row.parent;
+  const kept = table instanceof Y.XmlElement ? rowsRead(table) : null;
+  let rows = kept?.get(workbook ?? NO_WORKBOOK);
+  const known = rows?.get(row);
+  if (known) return known;
+  const cells = row.toArray().map((each) => {
+    const isFormula = isIn(each, workbook?.formulas);
+    const isTyped = isIn(each, workbook?.typed);
+    const left = workbook?.typed === null && isFormula;
+    const paragraph = left ? null : paragraphOf(each);
+    return {
+      text: paragraph ? wordsOf(paragraph).trim() : "",
+      isFormula,
+      isTyped,
+    };
+  });
+  if (kept) {
+    rows ??= new WeakMap();
+    kept.set(workbook ?? NO_WORKBOOK, rows);
+    rows.set(row, cells);
+  }
+  return cells;
+}
+
+const workbookCells = new WeakMap<WorkbookCheck, WorkbookCells>();
+
+/** A workbook's cells by their paragraphs' ids (#3278), read once for each record the Note holds. */
+export function workbookCellsOfCheck(workbook: WorkbookCheck): WorkbookCells {
+  const known = workbookCells.get(workbook);
+  if (known) return known;
+  const built: WorkbookCells = {
+    formulas: new Set(workbook.formulaBlocks),
+    typed: workbook.typedBlocks ? new Set(workbook.typedBlocks) : null,
+    ...(workbook.cells && { cells: workbook.cells }),
+  };
+  workbookCells.set(workbook, built);
+  return built;
+}
+
+/** The cells of a Note checked cell by cell (#3920); null for any other Note. */
+function perCellWorkbookCells(doc: Y.Doc | null): WorkbookCells | null {
+  const workbook = doc ? verificationOf(doc)?.workbook : undefined;
+  return workbook?.typedBlocks !== undefined && workbook.cells !== undefined
+    ? workbookCellsOfCheck(workbook)
+    : null;
+}
+
+/**
+ * For a paragraph that may label its row of a per-cell workbook, whether a mark from `from` to `to`
+ * lies on words that only label it (`onlyLabelsItsRow`), as a check's items read the sentence;
+ * null for any other paragraph.
+ */
+function rowLabelReader(
+  element: Y.XmlElement,
+  workbook: WorkbookCells | null,
+): ((from: number, to: number) => boolean) | null {
+  const cell = element.parent;
+  const row = cell instanceof Y.XmlElement ? cell.parent : null;
+  if (!workbook || !(cell instanceof Y.XmlElement) || cell.nodeName !== "tableCell") return null;
+  if (!(row instanceof Y.XmlElement) || paragraphOf(cell) !== element) return null;
+  if (isIn(cell, workbook.typed) || isIn(cell, workbook.formulas)) return null;
+  const cells = rowCellsOf(row, workbook);
+  const column = row.toArray().indexOf(cell);
+  if (!labelsItsRow(cells, column)) return null;
+  const frame = claimFrame(element, () => true);
+  return (from, to) =>
+    onlyLabelsItsRow(cells, column, sentenceOfMark(frame, from, to).sentence.trim());
+}
+
+/**
+ * `read` of a top-level Block as the Note's workbook record has it (`perCellWorkbookCells`), kept
+ * while the Block stays the same, for each record: a record is written without touching any Block,
+ * and `perBlock` alone would keep what the one before it said.
+ */
+function perBlockAndRecord<T>(
+  read: (block: Y.XmlElement, workbook: WorkbookCells | null) => T,
+): (block: Y.XmlElement) => T {
+  const kept = perBlock((_block: Y.XmlElement) => new WeakMap<object, { value: T }>());
+  return (block) => {
+    const workbook = perCellWorkbookCells(block.doc);
+    const reads = kept(block);
+    const known = reads.get(workbook ?? NO_WORKBOOK);
+    if (known) return known.value;
+    const value = read(block, workbook);
+    reads.set(workbook ?? NO_WORKBOOK, { value });
+    return value;
+  };
+}
+
+let blockMarkReads = 0;
+
+/**
+ * How many times a top-level Block's marks have been read in this process: a test bounds what
+ * landing a report reads again by it (#3948).
+ */
+export const blockMarksRead = (): number => blockMarkReads;
+
+/**
+ * Every check's mark in one of the Mind's top-level Blocks, in order. A mark an earlier check left
+ * on a workbook row's label isn't one: the label is no item of a check (#3506), so nothing that
+ * reads the Note's checks reads it, though it stays in the Note.
+ */
+const marksOfBlock = perBlockAndRecord((block, workbook): readonly MarkedSentence[] => {
+  blockMarkReads += 1;
   const found = new Map<string, MarkedSentence>();
   for (const { element } of textBlocksOf(block, { charts: true })) {
-    for (const mark of marksOfElement(element))
-      if (!found.has(mark.check.id)) found.set(mark.check.id, mark);
+    const marks = marksOfElement(element);
+    if (marks.length === 0) continue;
+    const labels = rowLabelReader(element, workbook);
+    for (const mark of marks)
+      if (!found.has(mark.check.id) && !labels?.(mark.from, mark.to))
+        found.set(mark.check.id, mark);
   }
   return [...found.values()];
 });
@@ -1052,8 +1200,8 @@ type CheckedSentence = MarkedSentence & {
   sentences: { from: number; to: number };
 };
 
-const checkedOfBlock = perBlock((block): readonly CheckedSentence[] => {
-  const isPerCellWorkbook = perCellWorkbookReader(block.doc);
+const checkedOfBlock = perBlockAndRecord((block, workbook): readonly CheckedSentence[] => {
+  const isPerCellWorkbook = () => workbook !== null;
   return marksOfBlock(block).map((marked) => {
     const { element, from, to } = marked;
     if (element.nodeName === CHART_NODE)
@@ -1064,13 +1212,12 @@ const checkedOfBlock = perBlock((block): readonly CheckedSentence[] => {
         citations: [],
         sentences: { from: 0, to: 1 },
       };
-    const { text, spans } = claimFrame(element, isPerCellWorkbook);
-    const touched = spans.filter((span) => span.from < to && span.to > from);
+    const { touched, sentence } = sentenceOfMark(claimFrame(element, isPerCellWorkbook), from, to);
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     const start = touched[0]?.from ?? 0;
     return {
       ...marked,
-      sentence: text.slice(touched[0]?.start ?? 0, touched.at(-1)?.end ?? 0),
+      sentence,
       cited: touched.flatMap((span) => span.cited),
       citations: touched.flatMap((span) => span.citations),
       noteText: textOf(element).slice(start, touched.at(-1)?.to ?? 0),

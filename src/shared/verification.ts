@@ -168,7 +168,7 @@ export function readVerification(settings: Y.Map<unknown>): Verification | null 
   }
   const known = readVerifications.get(value);
   if (known) return known;
-  const read = verificationFrom(value, value.documentId);
+  const read = verificationFrom(value, value.documentId, workbookOf(settings, value.workbook));
   readVerifications.set(value, read);
   return read;
 }
@@ -179,8 +179,27 @@ export function readVerification(settings: Y.Map<unknown>): Verification | null 
  */
 const readVerifications = new WeakMap<object, Verification>();
 
-function verificationFrom(value: Record<string, unknown>, documentId: string): Verification {
-  const workbook = readWorkbook(value.workbook);
+/**
+ * The workbook each Note's record last held, with its stored form. A record is written again for
+ * its claims or its comments with the workbook as it was, and what reads a Note's marks by its
+ * workbook reads every Block again for a new one (#3506).
+ */
+const lastWorkbooks = new WeakMap<Y.Map<unknown>, { stored: string; workbook: WorkbookCheck }>();
+
+function workbookOf(settings: Y.Map<unknown>, value: unknown): WorkbookCheck | undefined {
+  const stored = JSON.stringify(value) ?? "";
+  const last = lastWorkbooks.get(settings);
+  if (last?.stored === stored) return last.workbook;
+  const workbook = readWorkbook(value);
+  if (workbook) lastWorkbooks.set(settings, { stored, workbook });
+  return workbook;
+}
+
+function verificationFrom(
+  value: Record<string, unknown>,
+  documentId: string,
+  workbook: WorkbookCheck | undefined,
+): Verification {
   return {
     documentId,
     documentName: typeof value.documentName === "string" ? value.documentName : "",

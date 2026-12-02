@@ -1320,7 +1320,7 @@ async function checkAll(core: Core, language: Language, notes: readonly Written[
           mode: "all",
         });
         await client.settled();
-        const spans = claimSpans(readMind(client));
+        const spans = claimSpans(readMind(client), null);
         for (const probe of probes) {
           const span = spans.find((each) => each.sentence.text.trim() === probe.sentence);
           const check = span?.check;
@@ -1562,7 +1562,7 @@ async function wholeNoteRound(language: Language) {
   // When the first sentence shows a verdict: what the User waits for after starting the check.
   let firstMarkSeconds: number | null = null;
   const watching = setInterval(() => {
-    if (claimSpans(readMind(client)).some((span) => span.check.state !== "checking")) {
+    if (claimSpans(readMind(client), null).some((span) => span.check.state !== "checking")) {
       firstMarkSeconds = (performance.now() - started) / 1000;
       clearInterval(watching);
     }
@@ -1571,7 +1571,7 @@ async function wholeNoteRound(language: Language) {
   clearInterval(watching);
   await client.settled();
   const seconds = (performance.now() - started) / 1000;
-  const spans = claimSpans(readMind(client));
+  const spans = claimSpans(readMind(client), null);
   const states = Object.fromEntries(
     cases.map((each) => [
       each.id,

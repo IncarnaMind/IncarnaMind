@@ -105,7 +105,7 @@ const request = (mindId: string, more: Partial<VerifyClaimsInput> = {}): VerifyC
 async function shownChecks(core: Core, client: MindClient) {
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     sentence: span.sentence.text,
     check: span.check,
     shown: claimCheckShown(span.check, {

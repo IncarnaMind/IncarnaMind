@@ -223,7 +223,7 @@ async function mindCiting(core: Core, tides: Document, folderId: string | null) 
 async function shownChecks(core: Core, client: MindClient, folderId: string) {
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     sentence: span.sentence.text.replace(/￼/gu, "").trim(),
     check: span.check,
     shown: claimCheckShown(span.check, {

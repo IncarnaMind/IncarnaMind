@@ -20,11 +20,8 @@ import {
   CITATION_NODE,
   type CitationAttributes,
   type CitationCheck,
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_INSERT_MARK,
 } from "../../../core/api";
 import type { AnalysisTableShown } from "../../../shared/analysisTables";
-import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import {
   chartCheckText,
   chartPoints,
@@ -41,7 +38,7 @@ import {
   keptOn,
 } from "../../../shared/claimChecks";
 import { readTableBinding } from "../../../shared/figureRuns";
-import { readFigures } from "../../../shared/figures";
+import { holdsFigures } from "../../../shared/figures";
 import { inlineRange } from "../../../shared/inlineText";
 import { memoized } from "../../../shared/memo";
 import { sentenceKey } from "../../../shared/mindCheck";
@@ -51,7 +48,6 @@ import {
   emptyHealth,
   type NoteHealth,
 } from "../../../shared/noteHealth";
-import { readProposalAttribute } from "../../../shared/proposals";
 import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
@@ -72,6 +68,7 @@ import {
 } from "../../../shared/workbookTable";
 import { claimPlaces, keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
+import { cellRawWords, cellWords, proposed, workbookRowCells } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
 
@@ -85,15 +82,8 @@ export const HEALTH_PARTS = [
 ] as const;
 export type HealthPart = (typeof HEALTH_PARTS)[number];
 
-/** A digit or a Chinese numeral: a sentence with neither holds no figure, and isn't read for one. */
-const MAY_HOLD_FIGURE = /[\d〇零一二三四五六七八九十百千万亿两]/;
-
 /** Whether a sentence holds a figure, read once while its words stay the same: the health is counted again after every change. */
-const holdsFigures = memoized(
-  20_000,
-  (words: string) => words,
-  (words: string) => MAY_HOLD_FIGURE.test(words) && readFigures(words).length > 0,
-);
+const holdsFiguresOnce = memoized(20_000, (words: string) => words, holdsFigures);
 
 /**
  * Blocks whose text isn't counted: a table's header cell among them, which names its column or
@@ -106,11 +96,6 @@ const UNCOUNTED: ReadonlySet<string> = new Set([
   "blockMath",
   "tableHeader",
 ]);
-
-/** Words or a node a change adds: not the Mind's until it is accepted. */
-const proposed = (node: ProseMirrorNode) =>
-  readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "insert" ||
-  node.marks.some((mark) => mark.type.name === PROPOSAL_INSERT_MARK);
 
 /** What each sentence counts with, read the same way from the core and the window. */
 export interface SentenceInput {
@@ -200,25 +185,6 @@ const lineText = (paragraph: ProseMirrorNode): string =>
   paragraph.textBetween(0, paragraph.content.size, "\n", (leaf) =>
     leaf.type.name === "hardBreak" ? "\n" : INLINE_NODE,
   );
-
-/** A cell paragraph's projected text matching core `wordsOf` (Citations omitted, calculated figures expanded). */
-function cellRawWords(paragraph: ProseMirrorNode): string {
-  let out = "";
-  paragraph.forEach((child) => {
-    if (proposed(child)) return;
-    if (child.isText) out += child.text ?? "";
-    else if (child.type.name === CITATION_NODE) return;
-    else if (child.type.name === "hardBreak") out += "\n";
-    else if (child.type.name === CALCULATED_FIGURE_NODE) {
-      out += readCalculatedFigureEvidence(child.attrs)?.figure.shown ?? INLINE_NODE;
-    } else {
-      out += INLINE_NODE;
-    }
-  });
-  return out;
-}
-
-const cellWords = (paragraph: ProseMirrorNode): string => cellRawWords(paragraph).trim();
 
 function workbookTablesFromDoc(
   doc: ProseMirrorNode,
@@ -384,7 +350,7 @@ function readParagraphSentences(
       )
     )
       return [];
-    const hasFigures = figures.some(({ at }) => at >= start && at < end) || holdsFigures(text);
+    const hasFigures = figures.some(({ at }) => at >= start && at < end) || holdsFiguresOnce(text);
     return [{ from, to, text, cited, hasFigures, key: sentenceKey(text), occurrence }];
   });
 }
@@ -540,32 +506,10 @@ function eachSentence(
       if (node.type.name === "tableRow") {
         if (node.firstChild?.type.name === "tableHeader") return;
         let offset = pos + 1;
-        const cells: {
-          from: number;
-          to: number;
-          blockId: unknown;
-          text: string;
-          isFormula: boolean;
-          isTyped: boolean;
-        }[] = [];
-        node.forEach((child) => {
+        const cells = workbookRowCells(node, typedIds, formulaIds).map((cell, index) => {
           const from = offset;
-          const to = offset + child.nodeSize;
-          const para = child.firstChild;
-          const cellBlockId = para?.attrs[BLOCK_ID_ATTRIBUTE];
-          const isFormula =
-            typeof cellBlockId === "string" && formulaIds?.has(cellBlockId) === true;
-          const isTyped = typeof cellBlockId === "string" && typedIds?.has(cellBlockId) === true;
-          const left = typedIds === null && isFormula;
-          cells.push({
-            from,
-            to,
-            blockId: cellBlockId,
-            text: para && !left ? cellWords(para) : "",
-            isFormula,
-            isTyped,
-          });
-          offset = to;
+          offset += node.child(index).nodeSize;
+          return { ...cell, from, to: offset };
         });
         const rowEnd = pos + node.nodeSize;
         const rowClaims = claimsWithin(input.claims, disjointClaims, pos, rowEnd);
