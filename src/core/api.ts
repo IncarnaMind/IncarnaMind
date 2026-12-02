@@ -3826,6 +3826,8 @@ export interface CheckDecisionStatus {
 export interface DeviceSettings {
   /** Width of the left sidebar, in CSS pixels. */
   sidebarWidth: number;
+  /** Width of a Note's conversation column, in CSS pixels (#4044). */
+  noteColumnWidth: number;
   /** The User hid the sidebar (the shortcut, the button, View menu, or dragging it shut). Its width is kept. */
   sidebarHidden: boolean;
   /** The User dismissed the sidebar's line saying the app runs without its sandbox (#1179). */

@@ -1,4 +1,12 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import {
+  type CSSProperties,
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import type { LayoutGroup } from "../../../../core/api";
 import { GROUP_MIN_WIDTH } from "../../assistantPlace";
@@ -21,7 +29,15 @@ import { MindTab, NoTabOpen } from "./MindTab";
 import { TabStrip } from "./TabStrip";
 import { TabPlaceContext } from "./tabItems";
 import { type DropTarget, type TabDrag, useTabDrag } from "./useTabDrag";
-import { columnFits, scrollbarRoom, sharesBeside, WindowColumnContext } from "./windowColumn";
+import {
+  COLUMN_DEFAULT,
+  COLUMN_MIN,
+  columnMax,
+  columnWidthInUse,
+  scrollbarRoom,
+  sharesBeside,
+  WindowColumnContext,
+} from "./windowColumn";
 
 /**
  * The card's content: up to three groups side by side, each with its tab
@@ -52,7 +68,7 @@ export function TabGroups() {
   const shareMind = useAppStore((state) => state.minds.find((mind) => mind.id === sharing));
   const [scrollbar] = useState(scrollbarRoom);
   const column = useWindowColumn(merged, scrollbar);
-  const width = useWidth(container, column.value.drawn);
+  const width = useWidth(container, column.value.drawn, column.width);
 
   // A double-click on a divider makes the groups equal, as in VS Code.
   useEffect(() => {
@@ -84,12 +100,18 @@ export function TabGroups() {
   return (
     <>
       {column.place}
+      {column.rod}
       <div
         ref={setContainer}
         data-testid="tab-groups"
         data-merged={merged || undefined}
         data-resizing={asked.length > 0 || undefined}
         className="tab-groups"
+        style={
+          column.width > 0
+            ? ({ "--note-column-width": `${column.width}px` } as CSSProperties)
+            : undefined
+        }
         {...drag.dropProps}
       >
         <WindowColumnContext.Provider value={column.value}>
@@ -137,9 +159,24 @@ export function TabGroups() {
  * the Note it showed.
  */
 function useWindowColumn(merged: boolean, scrollbar: number) {
+  const t = useT();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
+  const [pending, setPending] = useState<number | null>(null);
+  const pendingCount = useRef(0);
   const groups = useAppStore((state) => (merged ? 1 : (state.layout?.groups.length ?? 1)));
-  const fits = useCardWidth((state) => columnFits(state.width, groups, scrollbar));
+  const remembered = useAppStore(
+    (state) => state.settings?.device.noteColumnWidth ?? COLUMN_DEFAULT,
+  );
+  const cardWidth = useCardWidth((state) => state.width);
+  const max = columnMax(cardWidth, groups, scrollbar);
+  const activeWidth = columnWidthInUse(
+    preview ?? pending ?? remembered,
+    cardWidth,
+    groups,
+    scrollbar,
+  );
+  const fits = activeWidth !== null;
   const focused = useAppStore((state) => {
     const tab = currentTabOf(state.layout);
     return tab?.item.kind === "mind" ? tab.id : null;
@@ -147,13 +184,56 @@ function useWindowColumn(merged: boolean, scrollbar: number) {
   const [tabId, setTabId] = useState(focused);
   if (focused !== null && focused !== tabId) setTabId(focused);
   const drawn = useFilled(slot) && fits;
+  const drawnWidth = useRef(activeWidth ?? COLUMN_DEFAULT);
+  if (activeWidth !== null) drawnWidth.current = activeWidth;
   const value = useMemo(
     () => ({ slot: fits ? slot : null, tabId, drawn }),
     [fits, slot, tabId, drawn],
   );
+  const commit = (width: number) => {
+    drawnWidth.current = Math.min(Math.max(width, COLUMN_MIN), Math.max(COLUMN_MIN, max));
+    setPreview(null);
+    setPending(width);
+    pendingCount.current += 1;
+    useAppStore.getState().previewLayout({ noteColumnWidth: width });
+    void useAppStore
+      .getState()
+      .updateSettings({ device: { noteColumnWidth: width } })
+      .finally(() => {
+        pendingCount.current -= 1;
+        if (pendingCount.current === 0) setPending(null);
+      });
+  };
   return {
     value,
-    place: <div ref={setSlot} data-testid="note-column-place" className="note-column-place" />,
+    width: drawn && activeWidth !== null ? activeWidth : 0,
+    place: (
+      <div
+        ref={setSlot}
+        data-testid="note-column-place"
+        className="note-column-place"
+        style={drawn && activeWidth !== null ? { width: activeWidth } : undefined}
+      />
+    ),
+    rod:
+      drawn && activeWidth !== null ? (
+        <ResizeRod
+          testId="note-column-resize"
+          label={t("noteColumn.resize")}
+          width={activeWidth}
+          min={COLUMN_MIN}
+          max={max}
+          direction={1}
+          drawn={() => drawnWidth.current}
+          onPreview={(next) => {
+            drawnWidth.current = next;
+            setPreview(next);
+          }}
+          onRelease={() => setPreview(null)}
+          onCommit={commit}
+          onReset={() => commit(COLUMN_DEFAULT)}
+        />
+      ) : null,
   };
 }
 
@@ -177,7 +257,7 @@ function useFilled(element: HTMLElement | null): boolean {
  * The width of an element, followed as it changes, and measured again in the same frame as the
  * column beside it comes or goes (`beside`).
  */
-function useWidth(element: HTMLElement | null, beside: boolean): number {
+function useWidth(element: HTMLElement | null, beside: boolean, besideWidth: number): number {
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
     if (!element) return;
@@ -187,10 +267,10 @@ function useWidth(element: HTMLElement | null, beside: boolean): number {
     observer.observe(element);
     return () => observer.disconnect();
   }, [element]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again as the column comes or goes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again as the column comes, goes, or resizes.
   useLayoutEffect(() => {
     if (element) setWidth(element.getBoundingClientRect().width);
-  }, [element, beside]);
+  }, [element, beside, besideWidth]);
   return width;
 }
 
