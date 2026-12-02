@@ -1632,12 +1632,14 @@ export function createOwnAi({
                 progress?.({ kind: "said", text: part.text.slice(0, MAX_REPLY_CHARS) });
               }
               if (stray(part)) throw new StrayRunError("a call to a tool of its own");
-              if (part.type !== "tool_use") continue;
-              whole(part);
-              if (ours(part.name) || !own) {
+              const isToolUse = typeof part.type === "string" && part.type.endsWith("tool_use");
+              if (!isToolUse) continue;
+              if (part.type === "tool_use") whole(part);
+              if (part.type === "tool_use" && (ours(part.name) || !own)) {
                 running.add(String(part.id));
                 continue;
               }
+              if (!own) continue;
               const wait = waitOf(String(part.name ?? ""), part.input);
               if (wait > 0)
                 commands.set(String(part.id), { wait, until: performance.now() + wait });
@@ -1645,6 +1647,8 @@ export function createOwnAi({
               if (action) {
                 ownCalls.set(String(part.id), action);
                 progress?.({ kind: "own", id: String(part.id), action, state: "going" });
+              } else {
+                progress?.({ kind: "outside" });
               }
             }
           },

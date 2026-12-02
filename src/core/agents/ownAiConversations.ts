@@ -166,6 +166,34 @@ const BEGUN: Record<OwnAiProgress["kind"], boolean> = {
   taken: true,
   answered: true,
   background: true,
+  outside: true,
+};
+
+/**
+ * Only these progress kinds — plus `tool` / `writing` naming one of `AGENT_TOOLS` — keep a
+ * conversation's read set known (#4050). Any own step, background task, `outside` step, other
+ * tool name, or unseen kind flips the conversation unknown permanently.
+ */
+const ALLOWED_CONVERSATION_PROGRESS: ReadonlySet<OwnAiProgress["kind"]> = new Set([
+  "heard",
+  "taken",
+  "answered",
+  "compacting",
+  "compacted",
+  "models",
+  "modeRefused",
+  "mode",
+  "model",
+  "said",
+  "thinking",
+  "quoting",
+]);
+
+const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
+  if (ALLOWED_CONVERSATION_PROGRESS.has(step.kind)) return true;
+  if (step.kind === "tool") return isAgentTool(step.name);
+  if (step.kind === "writing") return isAgentTool(step.tool);
+  return false;
 };
 
 export interface OwnAiConversationsOptions {
@@ -1999,10 +2027,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         carrying.live.send(each.turnId, each.words, each.fixAsk);
     };
     const progress = (step: OwnAiProgress) => {
+      if (!isAllowedProgressStep(step)) sessions.markUnknown(conversation.id);
       if (!over && BEGUN[step.kind]) begun();
       if (signal.aborted || over) return;
       heard();
-      if (step.kind === "heard") return;
+      if (step.kind === "heard" || step.kind === "outside") return;
       if (step.kind === "taken") {
         take(step.id);
         return;
@@ -2176,6 +2205,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     /** A question of the agent's, waiting on the User until they answer or it is taken back. */
     const ask = (asked: OwnAiAsk, withdrawn: AbortSignal) =>
       new Promise<NoteAnswer>((resolve, reject) => {
+        sessions.markUnknown(conversation.id);
         if (over || signal.aborted || withdrawn.aborted) {
           reject(new Error("The run is over."));
           return;
@@ -2485,8 +2515,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ]);
     };
     if (unbegun) renewId();
-    const willResume = !unbegun && hasEarlierTurns(conversation.id, turnId);
-    sessions.begin(conversation.id, willResume);
+    const hadEarlier = hasEarlierTurns(conversation.id, turnId);
+    const willResume = !unbegun && hadEarlier;
+    sessions.begin(conversation.id, hadEarlier || renewed);
     // Only this run's own calls and changes: another run of the connection, or the User's own
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {

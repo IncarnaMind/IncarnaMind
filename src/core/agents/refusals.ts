@@ -9,6 +9,7 @@ export class AgentRefusedError extends Error {
   constructor(
     readonly problem: AgentProblem,
     message: string,
+    readonly disclosedDocumentIds?: readonly string[],
   ) {
     super(message);
     this.name = "AgentRefusedError";

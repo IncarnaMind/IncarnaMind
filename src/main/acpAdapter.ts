@@ -979,6 +979,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               action: withBg(action),
               state: status === "failed" ? "failed" : "done",
             });
+          } else {
+            progress?.({ kind: "outside" });
           }
         }
         if (!isChild && bg === null) {
@@ -1017,7 +1019,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       if (asks.isOnlyOurServer(merged, serverName)) return;
       if (ownSteps.has(callId)) return;
       const action = asks.actionOfTool(merged, places, steering, serverName);
-      if (!action) return;
+      if (!action) {
+        progress?.({ kind: "outside" });
+        return;
+      }
       ownSteps.set(callId, action);
       progress?.({ kind: "own", id: callId, action, state: "going" });
     };

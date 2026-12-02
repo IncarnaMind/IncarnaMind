@@ -1,28 +1,18 @@
 /**
- * Per-conversation live session state owned by IncarnaMind (#4050, #4057): both handed Passages
- * and observed Document reads share one notion of whether a session's beginning is known. A fresh
- * or restarted conversation is known; a resumed conversation absent from memory starts unknown
- * (nothing handed, earlier reads unknown); context compaction clears handed Passages while keeping
- * prior ref-to-passageId mappings so `read_passages` can still hand back a compacted Passage.
+ * Per-conversation live read-set state owned by IncarnaMind (#4050).
+ *
+ * Each Note conversation runs in its own private working folder (`<conversations>/<id>`), never
+ * shared with another conversation, across all turns, compactions, restarts, and app restarts.
+ * A brand-new conversation with no prior turns starts known; any prior history (after app restart),
+ * any step outside IncarnaMind's Tools, or a lost-session restart in the same folder marks the
+ * conversation unknown for the rest of its life — it never returns to known.
  */
 
-export interface HandedPassages {
-  readonly refByKey: Map<string, string>;
-  readonly passageByRef: Map<string, string>;
-  nextRef: number;
-}
-
 export interface ConversationSession {
-  /** True only when IncarnaMind observed this session start in this app lifetime. */
+  /** True only while every turn of this conversation stayed within IncarnaMind's own Tools in this app lifetime. */
   known: boolean;
-  /** Non-Library Document ids shown through our Tools in this session. */
+  /** Non-Library Document ids shown through our Tools in this conversation. */
   readonly documentsRead: Set<string>;
-  /** Passages handed whole in this session's checks. */
-  readonly handedPassages: HandedPassages;
-}
-
-export function createHandedPassages(): HandedPassages {
-  return { refByKey: new Map(), passageByRef: new Map(), nextRef: 1 };
 }
 
 export function createConversationSessions() {
@@ -30,31 +20,34 @@ export function createConversationSessions() {
   const fresh = (known: boolean): ConversationSession => ({
     known,
     documentsRead: new Set(),
-    handedPassages: createHandedPassages(),
   });
   return {
     /**
-     * Returns this conversation's live session: a new conversation starts known; a resumed one
-     * already in memory keeps its state; a resumed one absent from memory (after an app restart)
-     * starts unknown with nothing handed.
+     * Returns this conversation's live session: an entry already in memory is kept as-is (so an
+     * unknown conversation never becomes known again, and earlier reads are never dropped); an
+     * entry absent from memory starts known only when the conversation has no prior turns
+     * (`hadHistory === false`), and unknown after an app restart (`hadHistory === true`).
      */
-    begin(conversationId: string, resume: boolean): ConversationSession {
-      if (!resume) {
-        const next = fresh(true);
-        byId.set(conversationId, next);
-        return next;
-      }
+    begin(conversationId: string, hadHistory: boolean): ConversationSession {
       const existing = byId.get(conversationId);
       if (existing) return existing;
+      const next = hadHistory ? fresh(false) : fresh(true);
+      byId.set(conversationId, next);
+      return next;
+    },
+    /**
+     * Marks a lost conversation's session unknown before starting anew in the same working folder
+     * (which can still hold files or program project memory from the lost session).
+     */
+    restart(conversationId: string): ConversationSession {
+      const existing = byId.get(conversationId);
+      if (existing) {
+        existing.known = false;
+        return existing;
+      }
       const unknown = fresh(false);
       byId.set(conversationId, unknown);
       return unknown;
-    },
-    /** Resets state when a lost conversation starts anew under a new session id. */
-    restart(conversationId: string): ConversationSession {
-      const next = fresh(true);
-      byId.set(conversationId, next);
-      return next;
     },
     /** Records non-empty Document ids shown in this conversation's live session. */
     noteRead(conversationId: string, documentIds: readonly string[]): void {
@@ -69,17 +62,14 @@ export function createConversationSessions() {
       const existing = byId.get(conversationId);
       return existing?.known ? [...existing.documentsRead] : null;
     },
-    /** Marks a session's read set as unknown (for example after an undeclared Tool or unknown second-order reason). */
+    /** Permanently marks a conversation's read set unknown for the life of the conversation. */
     markUnknown(conversationId: string): void {
       const existing = byId.get(conversationId);
-      if (existing) existing.known = false;
-    },
-    /**
-     * Forgets which Passages the model still holds in context after compaction so later batches
-     * send them again, while keeping `passageByRef` so `read_passages` still resolves earlier refs.
-     */
-    compacted(conversationId: string): void {
-      byId.get(conversationId)?.handedPassages.refByKey.clear();
+      if (existing) {
+        existing.known = false;
+        return;
+      }
+      byId.set(conversationId, fresh(false));
     },
     /** Drops all state when a conversation is deleted. */
     delete(conversationId: string): void {

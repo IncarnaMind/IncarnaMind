@@ -3475,6 +3475,13 @@ export function createAgentAccess(
       const failedName = failureSummary?.() ?? "";
       const summaryField = failedName ? { summary: clip(failedName, SUMMARY_CHARS) } : {};
       if (error instanceof AgentRefusedError) {
+        if (error.disclosedDocumentIds && error.disclosedDocumentIds.length > 0) {
+          recordToolDisclosure(
+            tool,
+            { documentIds: [], disclosedDocumentIds: error.disclosedDocumentIds },
+            { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
+          );
+        }
         record(error.problem === "failed" ? "failed" : "refused", {
           problem: error.problem,
           ...summaryField,
@@ -4183,6 +4190,7 @@ export function createAgentAccess(
           document: clipLabel(unread.name),
           why: t(`agents.unread.why.${unread.why}`),
         }),
+        [documentId],
       );
     }
     return partOf(pairing, documentId, 0, cited);
@@ -4247,6 +4255,7 @@ export function createAgentAccess(
       throw new AgentRefusedError(
         "changed",
         t("agents.problem.documentChanged", { document: earlier.documentName }),
+        [earlier.documentId],
       );
     }
     throw new NotReachedError(t("agents.problem.not-found"));
@@ -4748,7 +4757,11 @@ export function createAgentAccess(
     let using: PartPlan;
     if (kept === undefined) {
       if (readIds.length === 0) {
-        throw new AgentRefusedError("not-read", unreadSaid ?? t("agents.problem.not-read"));
+        throw new AgentRefusedError(
+          "not-read",
+          unreadSaid ?? t("agents.problem.not-read"),
+          unread.map((each) => each.id),
+        );
       }
       const made = partsOf(pairing, readIds, unreadSaid, { asked, cited: citing, listed: false });
       if (made.plan === null) {
@@ -4879,6 +4892,8 @@ export function createAgentAccess(
         ...reread,
         ...goneDocIds,
         ...partials.map((each) => each.id),
+        ...(alone !== undefined && narrowTo !== undefined ? [narrowTo] : []),
+        ...(alone !== undefined && one !== undefined ? [one] : []),
       ]),
     ];
     const unreadField = {
@@ -13477,8 +13492,12 @@ export function createAgentAccess(
       };
       const requestDisclosures = (req: KeptRequest, looking: Looking | null) => {
         const ids = [
-          ...(looking?.open.map((doc) => doc.id) ?? []),
-          ...(looking?.documents.map((doc) => doc.id) ?? []),
+          ...new Set([
+            ...(looking?.open.map((doc) => doc.id) ?? []),
+            ...(looking?.documents.map((doc) => doc.id) ?? []),
+            ...(req.named?.open ?? []),
+            ...(req.named?.documents ?? []),
+          ]),
         ];
         return {
           ...(ids.length > 0 && { disclosedDocumentIds: ids }),

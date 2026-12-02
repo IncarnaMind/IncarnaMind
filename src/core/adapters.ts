@@ -1885,7 +1885,12 @@ export type OwnAiProgress =
    * The AI answered, and the run reads on while work it put in the background still runs (#3903):
    * `reply`, the request's words so far.
    */
-  | { kind: "background"; reply: string };
+  | { kind: "background"; reply: string }
+  /**
+   * A tool call, subagent, or item outside IncarnaMind's own Tools that didn't map to a shown
+   * `own` step (#4050): marks the conversation's read set unknown without altering its step list.
+   */
+  | { kind: "outside" };
 
 /** How a run of the User's own AI ended, or one of its requests before the last (#3765). */
 export type OwnAiEnd =

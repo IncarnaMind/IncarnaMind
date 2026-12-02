@@ -469,6 +469,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "subAgentActivity") {
+      progress?.({ kind: "outside" });
       const subId = text(item.agentThreadId) || id;
       if (subId !== "") {
         const kind = text(item.kind);
@@ -482,7 +483,10 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     }
     if (item.type === "fileChange") fileItems.set(id, item);
     const action = itemActionOf(item, places, asking.steering, SERVER);
-    if (!action || id === "") return;
+    if (!action || id === "") {
+      if (item.type !== "plan") progress?.({ kind: "outside" });
+      return;
+    }
     ownSteps.set(id, action);
     going.set(id, performance.now());
     progress?.({ kind: "own", id, action, state: "going" });
