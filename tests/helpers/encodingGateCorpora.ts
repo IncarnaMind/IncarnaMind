@@ -8,7 +8,7 @@ import { type CorpusFile, seeded } from "./encodingCorpora";
 import { encodable, encode } from "./encodings";
 
 export const TUNING_SEED = 403701;
-export const HELDOUT_SEED = 403703;
+export const HELDOUT_SEED = 403704;
 
 const pickWith =
   (rng: () => number) =>

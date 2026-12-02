@@ -59,6 +59,8 @@ describe("A text file in UTF-8, GBK or marked UTF-16 reads as it did (#4032)", (
       "在VS Code或Cursor编辑器里打开这个文件\n",
       "这个项目支持VS Code或Cursor编辑器，方便快速切换。\n",
       "对比A和B两份报告的差异，确认最终方案。\n",
+      "Chrome浏览器的设置\n",
+      "Enter running交给fastest浏览\n",
     ]) {
       const bytes = encode("gb18030", text);
       expect(readText(bytes), text).toEqual({

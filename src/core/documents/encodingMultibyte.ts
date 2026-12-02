@@ -88,6 +88,12 @@ const isNeutralBlock = (code: number) =>
 const isLowerAscii = (char: string | undefined): boolean =>
   char !== undefined && char >= "a" && char <= "z";
 
+/** Whether `chars[at]` sits between two ASCII letters (at least one lowercase), as paired accented Latin bytes do. */
+const isSandwichedInLatin = (chars: readonly string[], at: number): boolean =>
+  isAsciiLetter(chars[at - 1]) &&
+  isAsciiLetter(chars[at + 1]) &&
+  (isLowerAscii(chars[at - 1]) || isLowerAscii(chars[at + 1]));
+
 /**
  * Judges main's strict GB18030 reading ON ITS OWN TEXT ONLY, with no rival in the room (#4032).
  * Returns false only when the text shows plain damage (PUA/unassigned/C1), a swallowed ASCII
@@ -120,9 +126,9 @@ export function gb18030Plausible(text: string, sample: Uint8Array): boolean {
       const inL1 = gbL1.has(char);
       const inL2 = !inL1 && gbL2.has(char);
       if (!inL1 && !inL2) extHan++;
-      // Paired accented Latin letters (0xDF..0xFF) decode in GB18030 as Level-2/extension Han
-      // glued inside lowercase Latin words (e.g. "Größe" -> "Gr鲞e", "Descrição" -> "Descri醨o").
-      if (!inL1 && (isLowerAscii(chars[at - 1]) || isLowerAscii(chars[at + 1]))) return false;
+      // Paired accented Latin letters (0xDF..0xFF) decode in GB18030 as a lone Level-2/extension
+      // Han wedged inside a Latin word (e.g. "Größe" -> "Gr鲞e", "Descrição" -> "Descri玢o").
+      if (!inL1 && isSandwichedInLatin(chars, at)) return false;
       const logP = Math.log2(hanShare(char, "zh-Hans"));
       hanSevereSum += Math.max(logP, -18);
       hanProseSum += inL2 ? Math.max(logP, -14.5) : Math.max(logP, -18);
@@ -174,11 +180,7 @@ export function gb18030CorruptsLatin(text: string, sample: Uint8Array): boolean 
   for (let at = 0; at < chars.length; at++) {
     const char = chars[at] as string;
     const code = char.codePointAt(0) ?? 0;
-    if (
-      isHan(code) &&
-      !gbL1.has(char) &&
-      (isLowerAscii(chars[at - 1]) || isLowerAscii(chars[at + 1]))
-    ) {
+    if (isHan(code) && !gbL1.has(char) && isSandwichedInLatin(chars, at)) {
       return true;
     }
   }
