@@ -63,9 +63,9 @@ export function contentKindOf(bytes: Uint8Array): ContentKind | null {
 
 /**
  * A PDF: optional UTF-8 BOM and leading whitespace, `%PDF-d.d` followed by a line break, and
- * structural PDF markers (`%%EOF`, `xref`/`trailer`/`startxref`, or an indirect object followed by
- * a PDF value token and `endobj`). A prose note starting `%PDF-1.4\n1 0 obj ... endobj` has no
- * cross-reference/trailer/EOF structure and reads as text (#4032).
+ * concrete PDF cross-reference/trailer/object syntax (`startxref` + offset + `%%EOF`, a 20-byte
+ * `xref` entry, a `trailer << ... >>` dictionary, or a `/Type /XRef` stream object). Prose notes
+ * merely mentioning `xref`, `trailer`, `%%EOF` or `endobj` lines read as text (#4032).
  */
 function isPdf(bytes: Uint8Array): boolean {
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, 64 * 1024));
@@ -73,15 +73,22 @@ function isPdf(bytes: Uint8Array): boolean {
   const trimmed = stripped.trimStart();
   if (!/^%PDF-\d\.\d[\r\n]/.test(trimmed)) return false;
   const tail = new TextDecoder("latin1").decode(bytes.subarray(Math.max(0, bytes.length - 2048)));
-  const hasEof = /(?:^|[\r\n])%%EOF(?:[\r\n\s]|$)/.test(tail);
-  const hasXrefOrTrailer =
-    /(?:^|[\r\n])(?:xref|trailer|startxref)\b/.test(tail) ||
-    /(?:^|[\r\n])(?:xref|trailer|startxref)\b/.test(trimmed) ||
-    /\/Type\s*\/XRef\b/.test(trimmed);
+  const hasXrefStream = /(?:^|[\r\n])\d+\s+\d+\s+obj[\r\n\s]*<<[\s\S]*?\/Type\s*\/XRef\b/.test(
+    trimmed,
+  );
+  if (hasXrefStream) return true;
   const hasIndirectObj =
     /(?:^|[\r\n])\d+\s+\d+\s+obj[\r\n\s]*(?:<<|\[|\d|\(|\/)/.test(trimmed) &&
-    /(?:^|[\r\n])endobj\b/.test(trimmed);
-  return (hasEof && (hasXrefOrTrailer || hasIndirectObj)) || (hasIndirectObj && hasXrefOrTrailer);
+    /(?:^|[\r\n])endobj(?:[\r\n\s]|$)/.test(trimmed);
+  if (!hasIndirectObj) return false;
+  const hasStartXref = /(?:^|[\r\n])startxref[\r\n]+\d+[\r\n]+%%EOF(?:[\r\n\s]|$)/.test(tail);
+  const hasXrefTable =
+    /(?:^|[\r\n])xref[\r\n]+\d+\s+\d+[\r\n]+\d{10}\s+\d{5}\s+[fn]/.test(tail) ||
+    /(?:^|[\r\n])xref[\r\n]+\d+\s+\d+[\r\n]+\d{10}\s+\d{5}\s+[fn]/.test(trimmed);
+  const hasTrailerDict =
+    /(?:^|[\r\n])trailer[\r\n\s]*<<[\s\S]*?\/(?:Size|Root)\b/.test(tail) ||
+    /(?:^|[\r\n])trailer[\r\n\s]*<<[\s\S]*?\/(?:Size|Root)\b/.test(trimmed);
+  return hasStartXref || hasXrefTable || hasTrailerDict;
 }
 
 /**

@@ -125,10 +125,22 @@ const LETTER = /[\p{L}\p{M}]/u;
 const UPPER = /\p{Lu}/u;
 const LOWER = /\p{Ll}/u;
 const LATIN = /\p{Script=Latin}/u;
+const COMBINING = /\p{M}/u;
+const VIETNAMESE_VOWEL = /[aeiouyăâêôơư]/iu;
+const FORMAT_CHAR = /\p{Cf}/u;
+const SYMBOL = /[\p{S}\p{No}]/u;
 const IN_WORD = new Set(["'", "’", "·", "‐", "-"]);
-const isAsciiLetter = (char: string | undefined) => char !== undefined && /^[A-Za-z]$/.test(char);
-const isLetter = (char: string | undefined) => char !== undefined && LETTER.test(char);
-const isSymbol = (char: string) => /[\p{S}\p{No}]/u.test(char) && char !== "°";
+const isAsciiUpper = (code: number) => code >= 0x41 && code <= 0x5a;
+const isAsciiLower = (code: number) => code >= 0x61 && code <= 0x7a;
+const isAsciiLetterCode = (code: number) => isAsciiUpper(code) || isAsciiLower(code);
+const isAsciiLetter = (char: string | undefined) =>
+  char !== undefined && char.length === 1 && isAsciiLetterCode(char.charCodeAt(0));
+const isLetter = (char: string | undefined) => {
+  if (char === undefined) return false;
+  const code = char.charCodeAt(0);
+  return code < 0x80 ? isAsciiLetterCode(code) : LETTER.test(char);
+};
+const isSymbol = (char: string) => SYMBOL.test(char) && char !== "°";
 
 /** Runs only chardet's pure SBCS recognisers (no `node:fs` import). */
 function sbcsScores(sample: Uint8Array): Map<string, number> {
@@ -237,21 +249,28 @@ function inspectSingleByte(
   text: string,
 ): { fits: boolean; letters: number; beyond: number } {
   const script = NON_LATIN_SCRIPT_OF[encoding] ?? LATIN;
-  const chars = [...text];
   const letters = new Set<string>();
   let all = 0;
   let beyond = 0;
-  for (let at = 0; at < chars.length; at++) {
-    const char = chars[at] as string;
-    const code = char.codePointAt(0) ?? 0;
-    if (
-      (code >= 0x80 && code <= 0x9f) ||
-      code === 0x00 ||
-      (code >= 0x02 && code <= 0x08) ||
-      (code >= 0x0e && code <= 0x1a) ||
-      code === 0x7f ||
-      /\p{Cf}/u.test(char)
-    ) {
+  for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    if (code < 0x80) {
+      if (isAsciiLetterCode(code)) {
+        all++;
+        continue;
+      }
+      if (
+        code === 0x00 ||
+        (code >= 0x02 && code <= 0x08) ||
+        (code >= 0x0e && code <= 0x1a) ||
+        code === 0x7f
+      ) {
+        return { fits: false, letters: 0, beyond: 0 };
+      }
+      continue;
+    }
+    const char = text[at] as string;
+    if ((code >= 0x80 && code <= 0x9f) || FORMAT_CHAR.test(char)) {
       return { fits: false, letters: 0, beyond: 0 };
     }
     // Reject generic currency sign ¤ in Latin-1 when it sits standalone (ISO-8859-15 € is 0xA4).
@@ -259,37 +278,42 @@ function inspectSingleByte(
       return { fits: false, letters: 0, beyond: 0 };
     }
     if (!LETTER.test(char)) {
-      const touches = isLetter(chars[at - 1]) || isLetter(chars[at + 1]);
-      const inside = isLetter(chars[at - 1]) && isLetter(chars[at + 1]);
-      if (code >= 0x80 && !IN_WORD.has(char) && (inside || (touches && isSymbol(char)))) {
+      const prev = at > 0 ? text[at - 1] : undefined;
+      const next = at + 1 < text.length ? text[at + 1] : undefined;
+      const touches = isLetter(prev) || isLetter(next);
+      const inside = isLetter(prev) && isLetter(next);
+      if (!IN_WORD.has(char) && (inside || (touches && isSymbol(char)))) {
         return { fits: false, letters: 0, beyond: 0 };
       }
       continue;
     }
     all++;
-    if (code < 0x80) continue;
     beyond++;
-    if (/\p{M}/u.test(char) && !isLetter(chars[at - 1])) {
-      return { fits: false, letters: 0, beyond: 0 };
+    const prev = at > 0 ? text[at - 1] : undefined;
+    const next = at + 1 < text.length ? text[at + 1] : undefined;
+    if (COMBINING.test(char)) {
+      if (!isLetter(prev)) return { fits: false, letters: 0, beyond: 0 };
+      if (encoding === "windows-1258" && !(prev !== undefined && VIETNAMESE_VOWEL.test(prev))) {
+        return { fits: false, letters: 0, beyond: 0 };
+      }
     }
-    if (!script.test(char) && !/\p{M}/u.test(char)) return { fits: false, letters: 0, beyond: 0 };
-    if (script !== LATIN && (isAsciiLetter(chars[at - 1]) || isAsciiLetter(chars[at + 1]))) {
+    if (!script.test(char) && !COMBINING.test(char)) return { fits: false, letters: 0, beyond: 0 };
+    if (script !== LATIN && (isAsciiLetter(prev) || isAsciiLetter(next))) {
       return { fits: false, letters: 0, beyond: 0 };
     }
     letters.add(char.toLowerCase());
   }
   if (beyond === 0) {
-    // Non-Latin script code pages (Cyrillic, Greek, Hebrew, Arabic, Thai) don't fit text with 0 letters of their script.
     return { fits: script === LATIN, letters: all, beyond: 0 };
   }
   if (script === LATIN && (beyond === all || (all >= 12 && beyond * 4 > all * 3))) {
     return { fits: false, letters: all, beyond };
   }
-  if (!wordsHaveCase(chars)) return { fits: false, letters: all, beyond };
+  if (!wordsHaveCase(text)) return { fits: false, letters: all, beyond };
   if (encoding === "windows-1253" && /ς[\p{L}]/u.test(text)) {
     return { fits: false, letters: all, beyond };
   }
-  if (encoding === "windows-874" && !thaiSpelled(chars)) {
+  if (encoding === "windows-874" && !thaiSpelled(text)) {
     return { fits: false, letters: all, beyond };
   }
   const alphabets =
@@ -297,7 +321,7 @@ function inspectSingleByte(
     (WRITES[encoding] ?? []).map((language) => LATIN_LANGUAGES[language] ?? "");
   if (alphabets.length === 0) return { fits: true, letters: all, beyond };
   const fits = alphabets.some((alphabet) =>
-    [...letters].every((letter) => /\p{M}/u.test(letter) || alphabet.includes(letter)),
+    [...letters].every((letter) => COMBINING.test(letter) || alphabet.includes(letter)),
   );
   return { fits, letters: all, beyond };
 }
@@ -310,34 +334,56 @@ const isThaiVowelMark = (char: string | undefined) =>
 const isThaiToneMark = (char: string | undefined) =>
   char !== undefined && char >= "\u0e48" && char <= "\u0e4e";
 
-function thaiSpelled(chars: string[]): boolean {
-  return chars.every((char, at) => {
-    const before = chars[at - 1];
-    if (isThaiVowelMark(char)) return isThaiConsonant(before);
-    if (isThaiToneMark(char)) return isThaiConsonant(before) || isThaiVowelMark(before);
-    if (char === "\u0e30" || char === "\u0e32" || char === "\u0e33" || char === "\u0e45") {
-      return isThaiConsonant(before) || isThaiVowelMark(before) || isThaiToneMark(before);
+function thaiSpelled(text: string): boolean {
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at] as string;
+    const before = at > 0 ? text[at - 1] : undefined;
+    if (isThaiVowelMark(char) && !isThaiConsonant(before)) return false;
+    if (isThaiToneMark(char) && !(isThaiConsonant(before) || isThaiVowelMark(before))) return false;
+    if (
+      (char === "\u0e30" || char === "\u0e32" || char === "\u0e33" || char === "\u0e45") &&
+      !(isThaiConsonant(before) || isThaiVowelMark(before) || isThaiToneMark(before))
+    ) {
+      return false;
     }
-    if (char >= "\u0e40" && char <= "\u0e44") return isThaiConsonant(chars[at + 1]);
-    return true;
-  });
+    if (char >= "\u0e40" && char <= "\u0e44" && !isThaiConsonant(text[at + 1])) return false;
+  }
+  return true;
 }
 
-function wordsHaveCase(chars: string[]): boolean {
+function wordsHaveCase(text: string): boolean {
   let upper = 0;
   let lower = 0;
   let firstUpper = false;
   let beyond = false;
   let length = 0;
-  for (const char of [...chars, " "]) {
-    if (LETTER.test(char)) {
-      if (UPPER.test(char)) {
-        upper++;
-        if (length === 0) firstUpper = true;
-      } else if (LOWER.test(char)) lower++;
-      if (char >= "\u0080") beyond = true;
-      length++;
-      continue;
+  for (let at = 0; at <= text.length; at++) {
+    if (at < text.length) {
+      const code = text.charCodeAt(at);
+      if (code < 0x80) {
+        if (isAsciiUpper(code)) {
+          upper++;
+          if (length === 0) firstUpper = true;
+          length++;
+          continue;
+        }
+        if (isAsciiLower(code)) {
+          lower++;
+          length++;
+          continue;
+        }
+      } else {
+        const char = text[at] as string;
+        if (LETTER.test(char)) {
+          if (UPPER.test(char)) {
+            upper++;
+            if (length === 0) firstUpper = true;
+          } else if (LOWER.test(char)) lower++;
+          beyond = true;
+          length++;
+          continue;
+        }
+      }
     }
     if (beyond && upper > 0 && lower > 0 && !(upper === 1 && firstUpper)) return false;
     upper = 0;

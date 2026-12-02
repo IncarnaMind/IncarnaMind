@@ -2,13 +2,8 @@
  * GB18030 self-plausibility gate and multibyte candidate scoring (#4032). Pure, with no Node
  * imports: processing and the Document viewer share it.
  *
- * Design:
- * - `gb18030Plausible` judges main's GB18030 reading ON ITS OWN TEXT ONLY, with no rival in the
- *   room. Everything GB2312 itself encodes beside Han (rows 0xA1..0xA9: punctuation, full-width
- *   forms including ￥, Greek, Cyrillic, kana, box drawing) plus GB18030's 0x80 (€) is neutral.
- * - Only when main's reading fails the gate are other multibyte encodings scored (`scoreMultibyte`).
- * - The swallowed-ASCII-letter rule runs for GB18030 only — never for Big5 or Shift_JIS, whose
- *   second bytes include ASCII letters (0x40..0x7E) by design.
+ * The swallowed-ASCII-letter rule runs for GB18030 only — never for Big5 or Shift_JIS, whose
+ * second bytes include ASCII letters (0x40..0x7E) by design.
  */
 import {
   COMMON_HANGUL,
@@ -29,9 +24,7 @@ export interface MultibyteReading {
   likelihood: number;
   bits: number;
   hasFullWidth: boolean;
-  /** Count of CJK + half-width kana characters in `sample`. */
   cjkCount: number;
-  /** Count of half-width katakana characters in `sample`. */
   halfWidthCount: number;
 }
 
@@ -45,27 +38,12 @@ const MULTIBYTE = [
   "utf-16be",
 ] as const;
 
-/**
- * Severe low-frequency Han floor over >= 6 Han characters (catches Shift-JIS 100% extension Han,
- * Big5, and strict-GB18030 Windows-1251 Russian while staying ~2 bits below the rarest everyday
- * GBK surname/place-name lines on the tuning B1 GBK corpus).
- */
 export const GATE_SEVERE_MIN_HAN = 6;
 export const GATE_SEVERE_FLOOR = -16.0;
 
-/**
- * Prose low-frequency Han floor over >= 20 Han characters (with GB2312 Level-2 clamped at -14.5
- * bits so rare surnames/place names don't dominate). Catches random Level-1 Han (EUC-KR prose,
- * long kanji-only EUC-JP) while leaving >0.45 bits of margin on everyday GBK tuning corpora.
- */
 export const GATE_PROSE_MIN_HAN = 20;
 export const GATE_PROSE_FLOOR = -12.8;
 
-/**
- * Minimum CJK characters (Han + kana) and hiragana share above which a GB18030 reading is judged
- * implausible (Japanese EUC-JP prose/notes decode hiragana verbatim alongside garbled kanji, while
- * Chinese with katakana loanwords has 0 hiragana). Calibrated on tuning B1 GBK with kana vs EUC-JP.
- */
 export const GATE_MIN_KANA_CJK = 5;
 export const GATE_HIRAGANA_SHARE = 0.16;
 
@@ -73,13 +51,16 @@ const UNASSIGNED = /\p{Cn}/u;
 
 const isHan = (code: number) =>
   (code >= 0x3400 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff) || code >= 0x20000;
+const isBmpAssignedHan = (code: number) => code >= 0x4e00 && code <= 0x9fa5;
 const isHiragana = (code: number) => code >= 0x3041 && code <= 0x309f;
 const isKatakana = (code: number) => code >= 0x30a0 && code <= 0x30ff;
 const isKana = (code: number) => code >= 0x3041 && code <= 0x30ff;
 const isHangul = (code: number) => code >= 0xac00 && code <= 0xd7a3;
-const isAsciiLetter = (char: string | undefined) => char !== undefined && /^[A-Za-z]$/.test(char);
+const isAsciiLetterCode = (code: number) =>
+  (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+const isAsciiLetter = (char: string | undefined) =>
+  char !== undefined && char.length === 1 && isAsciiLetterCode(char.charCodeAt(0));
 
-/** Unicode blocks of punctuation, symbols, arrows, box drawing, CJK punctuation, and fullwidth forms (neutral). */
 const isNeutralBlock = (code: number) =>
   (code >= 0x2000 && code <= 0x27bf) ||
   (code >= 0x3000 && code <= 0x303f) ||
@@ -88,72 +69,84 @@ const isNeutralBlock = (code: number) =>
 const isLowerAscii = (char: string | undefined): boolean =>
   char !== undefined && char >= "a" && char <= "z";
 
-/** Whether `chars[at]` sits between two ASCII letters (at least one lowercase), as paired accented Latin bytes do. */
 const isSandwichedInLatin = (chars: readonly string[], at: number): boolean =>
   isAsciiLetter(chars[at - 1]) &&
   isAsciiLetter(chars[at + 1]) &&
   (isLowerAscii(chars[at - 1]) || isLowerAscii(chars[at + 1]));
 
+const zhHansLogP = new Map<string, number>();
+function hanLogP(char: string): number {
+  let cached = zhHansLogP.get(char);
+  if (cached === undefined) {
+    cached = Math.log2(hanShare(char, "zh-Hans"));
+    zhHansLogP.set(char, cached);
+  }
+  return cached;
+}
+
 /**
- * Judges main's strict GB18030 reading ON ITS OWN TEXT ONLY, with no rival in the room (#4032).
- * Returns false only when the text shows plain damage (PUA/unassigned/C1), a swallowed ASCII
- * letter inside a Latin word, a rare non-GB2312-Level-1 Han character glued directly to a
- * lowercase ASCII letter (paired accented Latin bytes), unexpected non-GB2312 characters,
- * Japanese-level hiragana share, 100% GBK-extension Han (3+ chars), or Han frequencies below
- * the calibrated floor.
+ * Decides whether a strict GB18030 sample is plausible on its own text alone (#4032).
+ * Returning false only unlocks scoring rival encodings; it never flags M by itself.
  */
 export function gb18030Plausible(text: string, sample: Uint8Array): boolean {
   if (gb18030SwallowedAscii(sample)) return false;
 
-  const neutral = gb2312Neutral();
   const [gbL1, gbL2] = levels("zh-Hans");
+  const [tradL1] = levels("zh-Hant");
   const chars = [...text];
   let han = 0;
   let extHan = 0;
+  let tradHan = 0;
   let hanSevereSum = 0;
   let hanProseSum = 0;
   let hiragana = 0;
   let katakana = 0;
-  let unexpected = 0;
 
   for (let at = 0; at < chars.length; at++) {
     const char = chars[at] as string;
     const code = char.codePointAt(0) ?? 0;
     if (code < 0x80) continue;
+    if (isBmpAssignedHan(code)) {
+      han++;
+      const inL1 = gbL1.has(char);
+      const inL2 = !inL1 && gbL2.has(char);
+      if (!inL1 && !inL2) {
+        extHan++;
+        if (tradL1.has(char)) tradHan++;
+      }
+      if (!inL1 && isSandwichedInLatin(chars, at)) return false;
+      const logP = hanLogP(char);
+      hanSevereSum += Math.max(logP, -18);
+      hanProseSum += inL2 ? Math.max(logP, -14.5) : Math.max(logP, -18);
+      continue;
+    }
     if (isDamageCode(code) || UNASSIGNED.test(char)) return false;
     if (isHan(code)) {
       han++;
       const inL1 = gbL1.has(char);
       const inL2 = !inL1 && gbL2.has(char);
-      if (!inL1 && !inL2) extHan++;
-      // Paired accented Latin letters (0xDF..0xFF) decode in GB18030 as a lone Level-2/extension
-      // Han wedged inside a Latin word (e.g. "Größe" -> "Gr鲞e", "Descrição" -> "Descri玢o").
+      if (!inL1 && !inL2) {
+        extHan++;
+        if (tradL1.has(char)) tradHan++;
+      }
       if (!inL1 && isSandwichedInLatin(chars, at)) return false;
-      const logP = Math.log2(hanShare(char, "zh-Hans"));
+      const logP = hanLogP(char);
       hanSevereSum += Math.max(logP, -18);
       hanProseSum += inL2 ? Math.max(logP, -14.5) : Math.max(logP, -18);
     } else if (isHiragana(code)) {
       hiragana++;
     } else if (isKatakana(code)) {
       katakana++;
-    } else if (!neutral.has(char) && !isNeutralBlock(code)) {
-      unexpected++;
     }
   }
 
-  // Non-GB2312 non-Han characters (e.g. Hangul/Tibetan/Arabic from 4-byte GB18030 collisions).
-  if (unexpected > 0) return false;
+  if (han >= 3 && extHan === han && tradHan * 2 < han) return false;
 
-  // 3+ Han characters all outside GB2312 Level 1 & 2 (e.g. Shift-JIS kanji decoded as GBK ext).
-  if (han >= 3 && extHan === han) return false;
-
-  // High hiragana share over CJK characters (EUC-JP prose/notes).
   const cjk = han + hiragana + katakana;
   if (cjk >= GATE_MIN_KANA_CJK && hiragana >= 1 && hiragana / cjk >= GATE_HIRAGANA_SHARE) {
     return false;
   }
 
-  // Low Han frequency over at least GATE_SEVERE_MIN_HAN (severe) or GATE_PROSE_MIN_HAN (prose).
   if (han >= GATE_SEVERE_MIN_HAN && hanSevereSum / han < GATE_SEVERE_FLOOR) {
     return false;
   }
@@ -168,30 +161,6 @@ const isAsciiLowerByte = (b: number | undefined) => b !== undefined && b >= 0x61
 const isAsciiUpperByte = (b: number | undefined) => b !== undefined && b >= 0x41 && b <= 0x5a;
 const isAsciiLetterByte = (b: number | undefined) => isAsciiLowerByte(b) || isAsciiUpperByte(b);
 
-/**
- * Whether a strict GB18030 reading provably corrupted a Latin word: either a two-byte sequence
- * swallowed an ASCII letter (`crème` -> `cr脨e`), or paired accented Latin bytes formed a rare
- * non-GB2312-Level-1 Han glued to a lowercase ASCII letter (`Größe` -> `Gr鲞e`).
- */
-export function gb18030CorruptsLatin(text: string, sample: Uint8Array): boolean {
-  if (gb18030SwallowedAscii(sample)) return true;
-  const [gbL1] = levels("zh-Hans");
-  const chars = [...text];
-  for (let at = 0; at < chars.length; at++) {
-    const char = chars[at] as string;
-    const code = char.codePointAt(0) ?? 0;
-    if (isHan(code) && !gbL1.has(char) && isSandwichedInLatin(chars, at)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Whether a strict GB18030 byte sample has a two-byte sequence whose trail byte is an ASCII letter
- * swallowed from a neighbouring Latin word (e.g. Windows-1252 "crème" `e8 6d` -> GBK `脨` inside
- * `cr` + `e`). Never called for Big5 or Shift_JIS.
- */
 function gb18030SwallowedAscii(sample: Uint8Array): boolean {
   let i = 0;
   let prevAscii: number | undefined;
@@ -255,7 +224,7 @@ export function scoreMultibyte(
 type Language = "zh-Hans" | "zh-Hant" | "ja" | "ko";
 
 const LANGUAGES: Readonly<Record<string, readonly Language[]>> = {
-  gb18030: ["zh-Hans"],
+  gb18030: ["zh-Hans", "zh-Hant"],
   big5: ["zh-Hant"],
   shift_jis: ["ja"],
   "euc-jp": ["ja"],
@@ -511,16 +480,6 @@ function levels(language: "zh-Hans" | "zh-Hant"): [Set<string>, Set<string>] {
     standardLevels.set(language, known);
   }
   return known;
-}
-
-let gb2312NeutralSet: Set<string> | undefined;
-/** Every non-Han character GB2312 encodes in rows 0xA1..0xA9 (incl. ￥, Greek, Cyrillic, box drawing) plus €. */
-function gb2312Neutral(): Set<string> {
-  if (!gb2312NeutralSet) {
-    gb2312NeutralSet = rows("gb18030", 0xa1, 0xa9);
-    gb2312NeutralSet.add("€");
-  }
-  return gb2312NeutralSet;
 }
 
 let jisLevel1: Set<string> | undefined;

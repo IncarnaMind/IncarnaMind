@@ -8,7 +8,7 @@ import { type CorpusFile, seeded } from "./encodingCorpora";
 import { encodable, encode } from "./encodings";
 
 export const TUNING_SEED = 403701;
-export const HELDOUT_SEED = 403704;
+export const HELDOUT_SEED = 403705;
 
 const pickWith =
   (rng: () => number) =>
@@ -696,5 +696,282 @@ export function probeEncodingsCorpora(seed: number): SeededCorpus[] {
     { name: "EUC-KR short", files: eucKrShort },
     { name: "EUC-KR prose", files: eucKrProse },
     { name: "ISO-8859-15", files: iso885915 },
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// B1: Additional everyday GBK, GB18030 and strict UTF-8 families (#4032)
+
+const SURNAMES = [
+  "杜",
+  "闫",
+  "王",
+  "李",
+  "张",
+  "陈",
+  "周",
+  "孙",
+  "郭",
+  "林",
+  "龚",
+  "樊",
+  "翟",
+  "覃",
+  "谌",
+  "缪",
+  "靳",
+  "滕",
+  "殷",
+  "郝",
+  "邵",
+  "彭",
+  "崔",
+  "谭",
+  "魏",
+  "薛",
+  "叶",
+  "阎",
+  "潘",
+  "戴",
+];
+const GIVEN_NAMES = [
+  "杰",
+  "磊",
+  "喆",
+  "堃",
+  "玥",
+  "昇",
+  "祎",
+  "婕",
+  "璐",
+  "歆",
+  "明",
+  "静",
+  "敏",
+  "涛",
+  "宇",
+  "婷",
+  "华",
+  "飞",
+  "洁",
+  "博",
+  "涵",
+  "轩",
+  "梓",
+  "萱",
+  "睿",
+  "皓",
+  "晨",
+  "曦",
+  "琪",
+  "瑶",
+];
+const TRADITIONAL_GBK_ONLY = [
+  "壓",
+  "嵗",
+  "錢",
+  "風",
+  "長",
+  "會",
+  "時",
+  "雲",
+  "濟",
+  "滄",
+  "營",
+  "業",
+  "財",
+  "務",
+  "報",
+  "議",
+  "紀",
+  "錄",
+  "專",
+  "計",
+  "畫",
+  "質",
+  "細",
+  "測",
+  "試",
+  "資",
+  "回饋",
+  "統",
+  "團",
+  "隊",
+  "發",
+  "銷",
+  "規",
+  "範",
+  "標",
+  "臺",
+  "灣",
+  "蓮",
+  "園",
+  "義",
+  "東",
+  "蘭",
+  "館",
+  "學",
+  "術",
+  "論",
+  "壇",
+  "書",
+  "籍",
+  "檔",
+];
+const GBK_EXTRA_SYMBOLS = ["㎡", "㎏", "㊣", "㈱", "﹏", "︰"];
+const GB18030_FOUR_BYTE: readonly [Uint8Array, string][] = [
+  [new Uint8Array([0x95, 0x32, 0x82, 0x36]), "𠀀"],
+  [new Uint8Array([0x95, 0x32, 0x82, 0x37]), "𠀁"],
+  [new Uint8Array([0x95, 0x32, 0x82, 0x38]), "𠀂"],
+  [new Uint8Array([0x95, 0x32, 0x82, 0x39]), "𠀃"],
+  [new Uint8Array([0x95, 0x32, 0x83, 0x30]), "𠀄"],
+];
+
+function gb2312Level2Chars(): string[] {
+  const decoder = new TextDecoder("gb18030", { fatal: true });
+  const out: string[] = [];
+  for (let lead = 0xd8; lead <= 0xf7; lead++) {
+    for (let trail = 0xa1; trail <= 0xfe; trail++) {
+      try {
+        const ch = decoder.decode(new Uint8Array([lead, trail]));
+        if (/\p{Script=Han}/u.test(ch)) out.push(ch);
+      } catch {
+        // Skip unassigned cells.
+      }
+    }
+  }
+  return out;
+}
+
+function gbkLetterTrailHan(): string[] {
+  const decoder = new TextDecoder("gb18030", { fatal: true });
+  const out: string[] = [];
+  for (let lead = 0x81; lead <= 0xfe; lead++) {
+    for (let trail = 0x41; trail <= 0x7a; trail++) {
+      if (trail > 0x5a && trail < 0x61) continue;
+      try {
+        const ch = decoder.decode(new Uint8Array([lead, trail]));
+        if (/\p{Script=Han}/u.test(ch)) out.push(ch);
+      } catch {
+        // Skip unassigned cells.
+      }
+    }
+  }
+  return out;
+}
+
+export function everydayEdgeB1Corpora(seed: number): SeededCorpus[] {
+  const rng = seeded(seed + 71);
+  const pick = pickWith(rng);
+  const name = () => `${pick(SURNAMES)}${pick(GIVEN_NAMES)}`;
+  const amounts = [200, 300, 500, 600, 800, 1000, 1200, 2000];
+
+  const weddingLists: CorpusFile[] = Array.from({ length: 600 }, () => {
+    const rows = Array.from(
+      { length: 8 + Math.floor(rng() * 5) },
+      () => `${name()} ${pick(amounts)}元`,
+    );
+    const text = `礼金登记\n${rows.join("\n")}\n`;
+    return { bytes: gbk(text), text };
+  });
+
+  const namePriceCsvs: CorpusFile[] = Array.from({ length: 600 }, () => {
+    const rows = Array.from(
+      { length: 7 + Math.floor(rng() * 5) },
+      () => `${name()},${pick(GBK_WORDS)},${(50 + rng() * 900).toFixed(0)}元`,
+    );
+    const text = `姓名,项目,金额\n${rows.join("\n")}\n`;
+    return { bytes: gbk(text), text };
+  });
+
+  const attendeeLines: CorpusFile[] = Array.from({ length: 600 }, () => {
+    const people = Array.from({ length: 10 + Math.floor(rng() * 6) }, () => name());
+    const text = `参会人员：${people.join("、")}\n`;
+    return { bytes: gbk(text), text };
+  });
+
+  const level2 = gb2312Level2Chars();
+  const rareProse19and20: CorpusFile[] = Array.from({ length: 400 }, (_, i) => {
+    const hanCount = i < 200 ? 19 : 20;
+    const body = Array.from({ length: hanCount }, () => pick(level2)).join("");
+    const text = `${body}。\n`;
+    return { bytes: gbk(text), text };
+  });
+
+  const nonGb2312AndFourByte: CorpusFile[] = Array.from({ length: 200 }, (_, i) => {
+    if (i % 4 === 0) {
+      const [fourBytes, fourChar] = pick(GB18030_FOUR_BYTE);
+      const prefix = gbk("生僻字记录：");
+      const suffix = gbk("（存档）\n");
+      const bytes = new Uint8Array(prefix.length + fourBytes.length + suffix.length);
+      bytes.set(prefix, 0);
+      bytes.set(fourBytes, prefix.length);
+      bytes.set(suffix, prefix.length + fourBytes.length);
+      return { bytes, text: `生僻字记录：${fourChar}（存档）\n` };
+    }
+    const sym = pick(GBK_EXTRA_SYMBOLS);
+    const val = 20 + Math.floor(rng() * 200);
+    const text =
+      i % 2 === 0
+        ? `建筑面积：${val}${sym}\n`
+        : `${pick(GBK_WORDS)}参数：${val}${sym} ${pick(GBK_EXTRA_SYMBOLS)}\n`;
+    return { bytes: gbk(text), text };
+  });
+
+  const singleTrad = TRADITIONAL_GBK_ONLY.filter((s) => [...s].length === 1);
+  const tradGbkTitles: CorpusFile[] = Array.from({ length: 600 }, (_, i) => {
+    const len = 3 + (i % 4);
+    const text =
+      i === 0 ? "壓嵗錢\n" : `${Array.from({ length: len }, () => pick(singleTrad)).join("")}\n`;
+    return { bytes: gbk(text), text };
+  });
+
+  const latinFrames: readonly [string, string][] = [
+    ["Apple", "Google"],
+    ["iOS", "macOS"],
+    ["Tom", "Mary"],
+    ["hello", "world"],
+    ["Alpha", "Beta"],
+    ["Rust", "Swift"],
+  ];
+  const l2BetweenAscii: CorpusFile[] = Array.from({ length: 600 }, () => {
+    const [left, right] = pick(latinFrames);
+    const text = `${left}${pick(level2)}${right}\n`;
+    return { bytes: gbk(text), text };
+  });
+
+  const letterTrail = gbkLetterTrailHan();
+  const letterTrailBesideAscii: CorpusFile[] = Array.from({ length: 600 }, (_, i) => {
+    const ch = pick(letterTrail);
+    const patterns = [
+      () => `王${ch}hi\n`,
+      () => `${ch}hello\n`,
+      () => `hello${ch}\n`,
+      () => `文${ch}https://example.com\n`,
+    ];
+    const text = (patterns[i % patterns.length] as () => string)();
+    return { bytes: gbk(text), text };
+  });
+
+  const specialControls = ["\ufffd", "\u0001", "\u001a", "\u0007", "\u0085"];
+  const strictUtf8Specials: CorpusFile[] = Array.from({ length: 200 }, (_, i) => {
+    const ch = specialControls[i % specialControls.length] as string;
+    const text =
+      ch === "\u001a"
+        ? `${pick(ASCII_SENTENCES)}\r\n${ch}`
+        : `${pick(ASCII_SENTENCES)}${ch}${pick(ASCII_SENTENCES)}\n`;
+    return { bytes: utf8(text), text };
+  });
+
+  return [
+    { name: "B1 GBK wedding gift lists", files: weddingLists, b1: true },
+    { name: "B1 GBK name/price CSVs", files: namePriceCsvs, b1: true },
+    { name: "B1 GBK attendee lines", files: attendeeLines, b1: true },
+    { name: "B1 GBK rare-char prose (19 & 20 Han)", files: rareProse19and20, b1: true },
+    { name: "B1 GBK/GB18030 extra symbols & 4-byte", files: nonGb2312AndFourByte, b1: true },
+    { name: "B1 GBK traditional titles", files: tradGbkTitles, b1: true },
+    { name: "B1 GBK L2 Han between ASCII letters", files: l2BetweenAscii, b1: true },
+    { name: "B1 GBK letter-trail Han beside ASCII", files: letterTrailBesideAscii, b1: true },
+    { name: "B1 strict UTF-8 (U+FFFD/^A/^Z/BEL/NEL)", files: strictUtf8Specials, b1: true },
   ];
 }

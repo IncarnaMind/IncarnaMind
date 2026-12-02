@@ -143,13 +143,25 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     },
   },
   {
-    // Already UTF-8 (flagged only for the stray control code): never says "save it as UTF-8".
+    // Strict UTF-8 with a stray control code (BEL) matches main without flagging (#4032).
     name: "Bell.txt",
     bytes: () => `${FRENCH}\u0007${FRENCH}`,
+    outcome: { read: "Réunion prévue" },
+  },
+  {
+    // Already UTF-8 with an invalid byte: flagged, never says "save it as UTF-8".
+    name: "Damaged UTF-8.txt",
+    bytes: () => {
+      const broken = new Uint8Array(
+        new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
+      );
+      broken[broken.findIndex((byte) => byte >= 0xe0)] = 0xff;
+      return broken;
+    },
     outcome: {
       partly: "some characters couldn’t be read",
       zh: "有些字符未能读取",
-      text: "Réunion prévue",
+      text: "Spring tides happen.",
     },
   },
   {
@@ -242,6 +254,11 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     name: "PDF endobj note.txt",
     bytes: () => "%PDF-1.4\n1 0 obj is how PDF objects start and end with endobj.\n",
     outcome: { read: "1 0 obj is how PDF objects start and end with endobj." },
+  },
+  {
+    name: "PDF xref note.txt",
+    bytes: () => "%PDF-1.4\nNotes on PDF structure:\nxref\ntrailer\n%%EOF\n",
+    outcome: { read: "Notes on PDF structure:" },
   },
   {
     name: "Leading newline.md",

@@ -21,6 +21,7 @@ import {
   utf8WithOneBadByte,
 } from "../helpers/encodingCorpora";
 import {
+  everydayEdgeB1Corpora,
   gbkB1Corpora,
   HELDOUT_SEED,
   probeEncodingsCorpora,
@@ -556,8 +557,39 @@ describe("Text files in each encoding, by shape (#4032)", () => {
   test("held-out corpora satisfy B1 (0 main-right text/sureness diffs) and B2 (0 DiffFromMain_WS, 0 refused)", () => {
     const before = readRightBefore(2000);
     const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: mirrors decode.ts unreadable check.
-    const damagedMain = /[\u0001-\u0008\u000e-\u001a\u001c-\u001f\u007f-\u009f\ufffd]/;
+    const strictGb = new TextDecoder("gb18030", { fatal: true });
+    const strictUtf16Le = new TextDecoder("utf-16le", { fatal: true });
+    const strictUtf16Be = new TextDecoder("utf-16be", { fatal: true });
+    const mainUnsure = (bytes: Uint8Array): boolean => {
+      if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+        try {
+          strictUtf16Le.decode(bytes);
+          return false;
+        } catch {
+          return true;
+        }
+      }
+      if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+        try {
+          strictUtf16Be.decode(bytes);
+          return false;
+        } catch {
+          return true;
+        }
+      }
+      try {
+        strictUtf8.decode(bytes);
+        return false;
+      } catch {
+        // Not strict UTF-8; fall through to GB18030 as main did.
+      }
+      try {
+        strictGb.decode(bytes);
+        return false;
+      } catch {
+        return true;
+      }
+    };
     const corpora: {
       name: string;
       files: CorpusFile[];
@@ -567,6 +599,11 @@ describe("Text files in each encoding, by shape (#4032)", () => {
       ...utf8B1Corpora(HELDOUT_SEED).map((c) => ({ ...c, checkB1: true, checkB1Sureness: true })),
       ...gbkB1Corpora(HELDOUT_SEED).map((c) => ({ ...c, checkB1: true, checkB1Sureness: true })),
       ...win1252B1Corpora(HELDOUT_SEED).map((c) => ({
+        ...c,
+        checkB1: true,
+        checkB1Sureness: true,
+      })),
+      ...everydayEdgeB1Corpora(HELDOUT_SEED).map((c) => ({
         ...c,
         checkB1: true,
         checkB1Sureness: true,
@@ -606,8 +643,8 @@ describe("Text files in each encoding, by shape (#4032)", () => {
     ];
 
     const lines = [
-      "| Corpus | Files | Sure | Flagged | Wrong, flagged | As main (B3) | DiffFromMain WS (B2) | Refused | B1 diffs |",
-      "|---|---|---|---|---|---|---|---|---|",
+      "| Corpus | Files | Sure | Flagged | Wrong, flagged | As main (B3) | DiffFromMain WS (B2) | Refused | B1 text diffs | B1 sure diffs |",
+      "|---|---|---|---|---|---|---|---|---|---|",
     ];
     const failures: string[] = [];
 
@@ -618,20 +655,18 @@ describe("Text files in each encoding, by shape (#4032)", () => {
       let asMain = 0;
       let diffFromMainWS = 0;
       let refused = 0;
-      let b1Diffs = 0;
+      let b1TextDiffs = 0;
+      let b1SureDiffs = 0;
       for (const file of files) {
         const expected = file.text.replace(/\r\n?/g, "\n");
         const mainText = decodeAsMain(file.bytes);
         const mainRight = mainText === expected;
         const read = readText(file.bytes);
         if (checkB1 && mainRight) {
-          const expectedUnsure = damagedMain.test(mainText);
-          if (
-            read === null ||
-            read.text !== mainText ||
-            (checkB1Sureness && read.unsure !== expectedUnsure)
-          ) {
-            b1Diffs++;
+          if (read === null || read.text !== mainText) {
+            b1TextDiffs++;
+          } else if (checkB1Sureness && read.unsure !== mainUnsure(file.bytes)) {
+            b1SureDiffs++;
           }
         }
         if (read === null) {
@@ -651,11 +686,12 @@ describe("Text files in each encoding, by shape (#4032)", () => {
         }
       }
       lines.push(
-        `| ${name} | ${files.length} | ${sure} | ${flagged} | ${wrongFlagged} | ${asMain} | ${diffFromMainWS} | ${refused} | ${checkB1 ? b1Diffs : "–"} |`,
+        `| ${name} | ${files.length} | ${sure} | ${flagged} | ${wrongFlagged} | ${asMain} | ${diffFromMainWS} | ${refused} | ${checkB1 ? b1TextDiffs : "–"} | ${checkB1 ? b1SureDiffs : "–"} |`,
       );
       if (diffFromMainWS > 0) failures.push(`${name}: ${diffFromMainWS} DiffFromMain_WS`);
       if (refused > 0) failures.push(`${name}: ${refused} refused`);
-      if (b1Diffs > 0) failures.push(`${name}: ${b1Diffs} B1 diffs`);
+      if (b1TextDiffs > 0) failures.push(`${name}: ${b1TextDiffs} B1 text diffs`);
+      if (b1SureDiffs > 0) failures.push(`${name}: ${b1SureDiffs} B1 sure diffs`);
     }
     console.log(lines.join("\n"));
     expect(failures).toEqual([]);

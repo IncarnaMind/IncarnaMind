@@ -23,7 +23,7 @@ export function sampleWindow(bytes: Uint8Array): {
   const rawStart = first < 0 ? 0 : Math.max(0, first - CONTEXT_BYTES);
   const start = rawStart - (rawStart % 2);
   const end = Math.min(bytes.length, start + SAMPLE_BYTES);
-  const sample = bytes.subarray(start, end);
+  const sample = start === 0 && end === bytes.length ? bytes : bytes.subarray(start, end);
   return { sample, start, whole: end === bytes.length };
 }
 

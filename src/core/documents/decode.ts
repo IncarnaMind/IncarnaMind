@@ -24,25 +24,25 @@ export interface ReadText {
   encoding: string;
 }
 
-/** Control codes no text uses, or a replacement character: leaves a reading unsure. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: detects stray C0/C1 control codes and U+FFFD (#4032).
-const UNREADABLE_CHAR = /[\u0001-\u0008\u000e-\u001a\u001c-\u001f\u007f-\u009f\ufffd]/;
-
 /**
  * Decodes a TXT, Markdown or CSV file through the encoding gate (#4032):
  * 1. UTF-16 with a byte-order mark, or unmarked UTF-16 told by zero bytes on every other byte.
- * 2. Strict UTF-8: ALWAYS UTF-8, sure. Nothing else is scored and nothing is flagged.
+ * 2. Strict UTF-8: always UTF-8, sure, matching main to the bit regardless of control bytes or U+FFFD.
  * 3. Nearly-valid UTF-8 (valid multibyte characters far outnumber damaged bytes, when strict
  *    GB18030 doesn't pass the gate): lossy UTF-8, flagged, as main showed it.
- * 4. Otherwise `chooseEncoding`: main's GB18030 reading stays (sure) whenever plausible on its own
- *    text; only when main's reading is implausible are other encodings scored.
+ * 4. Otherwise `chooseEncoding`: main's reading and sureness stay untouched unless a rival clears
+ *    its evidence and margin bounds.
  *
- * Zero bytes are left out, a character overstruck with a backspace is read once, and line endings
- * become "\n". Null if the bytes are binary data (`isBinary`).
+ * A flag (`unsure: true`) has only two sources: bytes the chosen reading could not decode, or a
+ * rival that replaced main without reaching its sure bound.
  */
 export function readText(bytes: Uint8Array): ReadText | null {
-  const marked = byteOrderMark(bytes) ?? utf16WithoutMark(bytes);
-  if (marked) return decodeAndNormalize(bytes, marked, true);
+  const bom = byteOrderMark(bytes);
+  if (bom) {
+    return tryDecodeStrict(bytes, bom, true) ?? decodeAndNormalize(bytes, bom, false);
+  }
+  const unmarkedUtf16 = utf16WithoutMark(bytes);
+  if (unmarkedUtf16) return decodeAndNormalize(bytes, unmarkedUtf16, true, true);
 
   const { sample, whole } = sampleWindow(bytes);
   const sampleUtf8 = strictlySample("utf-8", sample, whole);
@@ -66,16 +66,28 @@ export function readText(bytes: Uint8Array): ReadText | null {
     return decodeAndNormalize(bytes, "utf-8", false);
   }
 
-  const choice = chooseEncoding(bytes);
-  const utf16 = choice.encoding.startsWith("utf-16");
-  if (!utf16 && isBinary(bytes)) return null;
-  if (choice.text !== null) {
-    if (utf16 && hasBinaryCharacters(choice.text)) return null;
-    return readDecoded(choice.text, choice.sure, choice.encoding);
+  const rejected = new Set<string>();
+  for (;;) {
+    const choice = chooseEncoding(bytes, rejected.size > 0 ? rejected : undefined);
+    const utf16 = choice.encoding.startsWith("utf-16");
+    if (!utf16 && isBinary(bytes)) return null;
+    if (choice.text !== null) {
+      if (utf16 && hasBinaryCharacters(choice.text)) return null;
+      return readDecoded(choice.text, choice.sure, choice.encoding);
+    }
+    if (choice.strict) {
+      const result = tryDecodeStrict(bytes, choice.encoding, choice.sure);
+      if (result === null) {
+        rejected.add(choice.encoding);
+        continue;
+      }
+      if (utf16 && hasBinaryCharacters(result.text)) return null;
+      return result;
+    }
+    const result = decodeAndNormalize(bytes, choice.encoding, choice.sure);
+    if (utf16 && hasBinaryCharacters(result.text)) return null;
+    return result;
   }
-  const result = decodeAndNormalize(bytes, choice.encoding, choice.sure);
-  if (utf16 && hasBinaryCharacters(result.text)) return null;
-  return result;
 }
 
 /** `readText`'s text alone: what an auto-detecting caller shows. */
@@ -219,7 +231,6 @@ export function decodeAndNormalize(
   }
   const decoder = new TextDecoder(encoding, { fatal });
   let text = "";
-  let unreadable = false;
   let pendingCr = false;
   for (let offset = 0; offset < bytes.length; offset += DECODE_CHUNK_BYTES) {
     const end = Math.min(bytes.length, offset + DECODE_CHUNK_BYTES);
@@ -242,11 +253,9 @@ export function decodeAndNormalize(
       text = text.slice(0, -1);
       chunk = chunk.slice(1);
     }
-    const kept = normalizeText(chunk);
-    if (!unreadable && UNREADABLE_CHAR.test(kept)) unreadable = true;
-    text += kept;
+    text += normalizeText(chunk);
   }
-  return { text, unsure: !sure || unreadable, encoding };
+  return { text, unsure: !sure, encoding };
 }
 
 function tryDecodeStrict(bytes: Uint8Array, encoding: string, sure: boolean): ReadText | null {
@@ -258,15 +267,11 @@ function tryDecodeStrict(bytes: Uint8Array, encoding: string, sure: boolean): Re
 }
 
 /**
- * Decoded text as a Document reads it. `sure`: the encoding was told with confidence. Zero bytes
- * are left out without a word: a stray one is no lost character. A character overstruck with a
- * backspace, as manual pages print bold and underlined letters, is read once. Any other control
- * code no text uses, or a character that couldn't be decoded, leaves the text unsure.
+ * Decoded text as a Document reads it. `sure`: whether the reading is confident and lossless.
+ * Zero bytes are left out and a character overstruck with a backspace is read once.
  */
 export function readDecoded(text: string, sure: boolean, encoding = "utf-8"): ReadText {
-  const kept = normalizeText(text);
-  const unreadable = UNREADABLE_CHAR.test(kept);
-  return { text: kept, unsure: !sure || unreadable, encoding };
+  return { text: normalizeText(text), unsure: !sure, encoding };
 }
 
 /** "N\bN" and "_\bN" as "N": a character and the backspace after it are left out. */

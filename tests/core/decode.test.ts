@@ -168,6 +168,55 @@ describe("A text file in UTF-8, GBK or marked UTF-16 reads as it did (#4032)", (
     });
   });
 
+  test("everyday GBK/GB18030 edge cases match main in both text and sureness (exact bytes)", () => {
+    const exactBytesCases: [label: string, bytes: Uint8Array, expected: string][] = [
+      [
+        "建筑面积：120㎡",
+        new Uint8Array([
+          0xbd, 0xa8, 0xd6, 0xfe, 0xc3, 0xe6, 0xbb, 0xfd, 0xa3, 0xba, 0x31, 0x32, 0x30, 0xa9, 0x4f,
+        ]),
+        "建筑面积：120㎡",
+      ],
+      ["GB18030 4-byte 𠀀", new Uint8Array([0x95, 0x32, 0x82, 0x36]), "𠀀"],
+      ["壓嵗錢", new Uint8Array([0x89, 0xba, 0x8d, 0xc0, 0xe5, 0x58]), "壓嵗錢"],
+      [
+        "Apple暨Google",
+        new Uint8Array([
+          0x41, 0x70, 0x70, 0x6c, 0x65, 0xf4, 0xdf, 0x47, 0x6f, 0x6f, 0x67, 0x6c, 0x65,
+        ]),
+        "Apple暨Google",
+      ],
+      ["玥hello", new Uint8Array([0xab, 0x68, 0x68, 0x65, 0x6c, 0x6c, 0x6f]), "玥hello"],
+      ["王玥hi", new Uint8Array([0xcd, 0xf5, 0xab, 0x68, 0x68, 0x69]), "王玥hi"],
+    ];
+    for (const [label, bytes, expected] of exactBytesCases) {
+      expect(readText(bytes), label).toEqual({
+        text: expected,
+        unsure: false,
+        encoding: "gb18030",
+      });
+      expect(decodeAsMain(bytes), label).toBe(expected);
+    }
+
+    const moreGbk = [
+      "重量：50㎏ ㊣ ㈱ ﹏ ︰\n",
+      "iOS暨macOS\n",
+      "Tom偕Mary\n",
+      "文檔https://example.com\n",
+      "礼金登记\n杜杰 500元\n闫磊 200元\n王喆 500元\n李堃 200元\n张玥 300元\n陈昇 500元\n周祎 200元\n孙婕 300元\n郭璐 500元\n",
+      "喆堃玥昇祎婕璐歆龚闫樊翟覃谌缪靳滕殷郝。\n",
+      "喆堃玥昇祎婕璐歆龚闫樊翟覃谌缪靳滕殷郝邵。\n",
+    ];
+    for (const text of moreGbk) {
+      const bytes = encode("gb18030", text);
+      expect(readText(bytes), text).toEqual({
+        text: decodeAsMain(bytes),
+        unsure: false,
+        encoding: "gb18030",
+      });
+    }
+  });
+
   test("nearly-valid UTF-8 with one invalid byte reads as UTF-8 with replacement, flagged, as main did", () => {
     const raw = new TextEncoder().encode(
       "第一季度港口费用为一百二十万元。\nSpring tides happen.\n",
@@ -352,21 +401,39 @@ describe("Text with stray bytes, and binary data (#4032)", () => {
     });
   });
 
-  test("a control code no text uses reads, and says some characters may be wrong", () => {
-    const read = readText(new TextEncoder().encode(`${ENGLISH}\u0007${ENGLISH}`));
-    expect(read?.unsure).toBe(true);
-    expect(read?.text).toContain("Neap tides");
+  test("strict UTF-8 holding U+FFFD, ^A, ^Z, BEL or NEL matches main in text and sureness", () => {
+    const cases: [label: string, bytes: Uint8Array][] = [
+      ["literal U+FFFD", new Uint8Array([0x4e, 0x6f, 0x74, 0x65, 0x20, 0xef, 0xbf, 0xbd, 0x0a])],
+      [
+        "Hive ^A export",
+        new TextEncoder().encode("Name\u0001Größe\u0001Gewicht\u0001Jürgen\u0001182\n"),
+      ],
+      ["DOS ^Z EOF", new TextEncoder().encode(`${ENGLISH}\u001a`)],
+      ["BEL", new TextEncoder().encode(`${ENGLISH}\u0007${ENGLISH}`)],
+      [
+        "NEL",
+        new Uint8Array([
+          0x4c, 0x69, 0x6e, 0x65, 0x20, 0x31, 0xc2, 0x85, 0x4c, 0x69, 0x6e, 0x65, 0x20, 0x32,
+        ]),
+      ],
+    ];
+    for (const [label, bytes] of cases) {
+      expect(readText(bytes), label).toEqual({
+        text: decodeAsMain(bytes),
+        unsure: false,
+        encoding: "utf-8",
+      });
+    }
   });
 
-  test("control-delimited text (^A) reads as text, flagged, never refused as binary", () => {
+  test("control-delimited text (^A) reads as text, never refused as binary", () => {
     for (const [encoding, text] of [
       ["windows-1252", "Größe\u0001Preis\u0001Menge\n"],
       ["windows-1252", "Name\u0001Größe\u0001Gewicht\u0001Jürgen\u0001182\n"],
       ["utf-8", "Name\u0001Größe\u0001Gewicht\u0001Jürgen\u0001182\n"],
     ] as const) {
       const bytes = encoding === "utf-8" ? new TextEncoder().encode(text) : encode(encoding, text);
-      const read = readText(bytes);
-      expect(read).toEqual({ text, unsure: true, encoding });
+      expect(readText(bytes), `${encoding}: ${text}`).toEqual({ text, unsure: false, encoding });
     }
   });
 
@@ -389,5 +456,117 @@ describe("Text with stray bytes, and binary data (#4032)", () => {
       ...new Uint8Array(64),
     ]);
     expect(readText(png)).toBeNull();
+  });
+});
+
+describe("Every encoding-choice threshold is held by a boundary file (#4032)", () => {
+  test("MIN_NON_ASCII_MULTIBYTE keeps 2-Han GBK from flipping to Shift-JIS", () => {
+    const bytes = encode("gb18030", "僣僣h");
+    expect(readText(bytes)).toEqual({ text: "僣僣h", unsure: false, encoding: "gb18030" });
+  });
+
+  test("UTF16_MIN_CJK keeps 3-Han GBK bytes from flipping to unmarked UTF-16", () => {
+    const bytes = new Uint8Array([0x9f, 0x53, 0xad, 0x65, 0xbe, 0x75]);
+    expect(readText(bytes)).toEqual({ text: "烻璭緐", unsure: false, encoding: "gb18030" });
+  });
+
+  test("REPLACE_MARGIN_BITS holds sub-5-bit multibyte leads to main", () => {
+    const bytes = encode("big5", "測試專案");
+    expect(readText(bytes)).toEqual({
+      text: decodeAsMain(bytes),
+      unsure: false,
+      encoding: "gb18030",
+    });
+  });
+
+  test("SURE_MARGIN_BITS flags multibyte leads between 5 and 10 bits", () => {
+    const big5Close = encode("big5", "營營董公明試");
+    const read = readText(big5Close);
+    expect(read).not.toBeNull();
+    if (read && read.text !== "營營董公明試") {
+      expect(read.unsure).toBe(true);
+    }
+    const big5Right = encode("big5", "品質明細");
+    expect(readText(big5Right)).toEqual({ text: "品質明細", unsure: true, encoding: "big5" });
+  });
+
+  test("SURE_SELF_BITS flags low-self-bit multibyte readings instead of reading wrong and sure", () => {
+    const swedish = encode("windows-1252", "Åsa Åsa Åsa\n");
+    const read = readText(swedish);
+    expect(read).not.toBeNull();
+    if (read && read.text !== "Åsa Åsa Åsa\n" && read.text !== decodeAsMain(swedish)) {
+      expect(read.unsure).toBe(true);
+    }
+    const sjis = encode("shift_jis", "山田太郎\n");
+    expect(readText(sjis)).toEqual({ text: "山田太郎\n", unsure: true, encoding: "shift_jis" });
+  });
+
+  test("MIN_NON_ASCII_SINGLE blocks 0- or 1-letter single-byte rivals from stealing GBK", () => {
+    for (const text of ["玥hello", "奵hello"]) {
+      const bytes = encode("gb18030", text);
+      expect(readText(bytes), text).toEqual({ text, unsure: false, encoding: "gb18030" });
+    }
+  });
+
+  test("SINGLE_LONE_SURE_SCORE holds lone low-score single-byte rivals from stealing GBK or Shift-JIS", () => {
+    const gbk = encode("gb18030", "hello哌world");
+    expect(readText(gbk)).toEqual({ text: "hello哌world", unsure: false, encoding: "gb18030" });
+    const halfKana = encode("shift_jis", "ｶﾀｶﾅ ﾆｭｳﾘｮｸ ｼｽﾃﾑ ｶﾀｶﾅ ﾆｭｳﾘｮｸ ｼｽﾃﾑ\n");
+    const read = readText(halfKana);
+    expect(read?.encoding).not.toBe("windows-874");
+  });
+
+  test("SINGLE_COMPETING_SURE_SCORE flags competing single-byte readings below 50", () => {
+    const italian = encode("windows-1252", "caffè caffè città città project\n");
+    const read = readText(italian);
+    expect(read).not.toBeNull();
+    if (
+      read &&
+      read.text !== "caffè caffè città città project\n" &&
+      read.text !== decodeAsMain(italian)
+    ) {
+      expect(read.unsure).toBe(true);
+    }
+  });
+
+  test("SINGLE_COMPETING_MARGIN flags competing single-byte readings with margin under 25", () => {
+    const french = encode("windows-1252", "prénom café première prénom\n");
+    const read = readText(french);
+    expect(read).not.toBeNull();
+    if (
+      read &&
+      read.text !== "prénom café première prénom\n" &&
+      read.text !== decodeAsMain(french)
+    ) {
+      expect(read.unsure).toBe(true);
+    }
+  });
+
+  test("SINGLE_COMPETING_MIN_LETTERS blocks short competing single-byte files from wrong and sure", () => {
+    const russian = encode("windows-1251", "таблица сумма сумма\n");
+    const read = readText(russian);
+    expect(read).not.toBeNull();
+    if (read && read.text !== "таблица сумма сумма\n" && read.text !== decodeAsMain(russian)) {
+      expect(read.unsure).toBe(true);
+    }
+  });
+
+  test("SINGLE_COMPETING_LATIN_MIN_BEYOND flags competing Latin files with fewer than 4 non-ASCII letters", () => {
+    const czech = encode("windows-1250", "úpěl den čtvrtek meeting budget\n");
+    const read = readText(czech);
+    expect(read).not.toBeNull();
+    if (
+      read &&
+      read.text !== "úpěl den čtvrtek meeting budget\n" &&
+      read.text !== decodeAsMain(czech)
+    ) {
+      expect(read.unsure).toBe(true);
+    }
+  });
+
+  test("windows-1258 combining marks attach only to vowels, never stealing UTF-16BE CJK", () => {
+    const bytes = utf16("売上売上売", "be", false);
+    const read = readText(bytes);
+    expect(read).toEqual({ text: "売上売上売", unsure: false, encoding: "utf-16be" });
   });
 });
