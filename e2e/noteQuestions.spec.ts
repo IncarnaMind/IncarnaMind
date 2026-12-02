@@ -1578,6 +1578,7 @@ test("each question waiting is a card of its own: a second command opens at its 
      * where a fast double-click's second press lands: the first goes, the second answers nothing.
      */
     const allowTwice = async (card: Locator, nextShows: () => Promise<void>) => {
+      await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
       await expect(card).not.toHaveAttribute("data-answers-wait");
       const before = await heardCount();
       const first = await centreOf(card.getByTestId("own-ask-once"));
@@ -1952,34 +1953,32 @@ async function readCommandToEnd(window: Page, card: Locator) {
   const frame = card.locator(".own-ask-frame");
   const shown = card.locator(".own-ask-shown");
   const actions = card.locator(".own-ask-actions");
-  const body = card.locator(".own-ask-body");
   if ((await frame.count()) > 0 && (await frame.getAttribute("data-more-below")) !== null) {
-    await shown.evaluate((node) => node.scrollIntoView({ block: "start" }));
-    await shown.focus();
+    await shown.evaluate((node) => (node as HTMLElement).focus({ preventScroll: true }));
     await window.keyboard.press("End");
     await expect(frame).not.toHaveAttribute("data-more-below");
   }
   if ((await shown.count()) > 0 && (await actions.getAttribute("data-unseen")) !== null) {
-    for (const block of ["start", "center"] as const) {
-      await shown.evaluate((node, pos) => node.scrollIntoView({ block: pos }), block);
-      await window.evaluate(
-        () =>
-          new Promise((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
-          ),
-      );
-      if ((await actions.getAttribute("data-unseen")) === null) break;
-    }
+    // Align `.own-ask-shown` inside the card's own scroll container without scrolling outer app shells.
+    await card.evaluate(async (node) => {
+      let outer: HTMLElement | null = node.parentElement;
+      while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+        outer = outer.parentElement;
+      }
+      const box = node.querySelector<HTMLElement>(".own-ask-shown");
+      if (!outer || !box) return;
+      for (const offset of [0, 24]) {
+        const oRect = outer.getBoundingClientRect();
+        const bRect = box.getBoundingClientRect();
+        outer.scrollTop += bRect.top - (oRect.top + outer.clientTop + offset);
+        await new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+        );
+        if (!node.querySelector(".own-ask-actions")?.hasAttribute("data-unseen")) break;
+      }
+    });
   }
   await expect(actions).not.toHaveAttribute("data-unseen");
-  if ((await body.count()) > 0) {
-    await body.evaluate((el) => {
-      if (el.scrollTop !== 0) el.scrollTop = 0;
-    });
-    await window.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    );
-  }
 }
 
 /**
@@ -3290,9 +3289,6 @@ async function edgesChecked(
       from: end.once.left + 2,
       to: end.once.right - 2,
       blank: blankOf(end),
-    });
-    await card.locator(".own-ask-body").evaluate((el) => {
-      if (el.scrollTop !== 0) el.scrollTop = 0;
     });
     const start = await scrolledTo(card, 0);
     const shown = await scrolledTo(card, start.scroll + start.line.top - (start.top + 40));
