@@ -20,7 +20,6 @@ import {
   type NoteReadBatch,
   type NoteSelectionBlock,
 } from "../api";
-import type { HandedPassages } from "./sessionState";
 
 export { ASKED_CHECK_MS };
 
@@ -141,8 +140,6 @@ export interface ConversationHears {
    * finalizes its own unkept evidence and no other check's (#4057).
    */
   checkRunPrefix?: string;
-  /** Live session state of Passages handed whole during this conversation (#4057). */
-  sessionPassages?(): HandedPassages;
 }
 
 /** What a conversation's run hears of one call it started. */

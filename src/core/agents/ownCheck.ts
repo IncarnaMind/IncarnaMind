@@ -98,8 +98,6 @@ export interface JudgingRules {
   notRead: boolean;
   /** The page's `sheets` list rows without figures, which a report says what they apply to. */
   rows: boolean;
-  /** Passages are sent once per session under their `ref`, with `read_passages` fallback (#4057). */
-  oncePerSession?: boolean;
 }
 
 const SHEETS_LINE =
@@ -109,15 +107,12 @@ const SHEETS_LINE =
 const wholeLine = (notRead: boolean) =>
   `When ${notRead ? "`notRead` is included or " : ""}a run's report names sheets outside the run, a sentence speaking for a whole (a count of parts, a total, a largest or smallest, or that none exists) is supported only by evidence covering that whole: work it out over every part the claim speaks of with \`run_analysis\`, and never mark it supported while parts it speaks of stay ${notRead ? "unread or " : ""}outside the run.`;
 
-const ONCE_PER_SESSION =
-  "Each Passage is sent once in this session under its `ref` (such as P1); earlier Passages stay valid across later batches, and `read_passages` with `passageId` set to that `ref` gives one back if earlier context was compacted.";
-
 // Measured with these words (#3342, #3363, #3393, #2525, #2578, #3506), sent as they are here.
 export const howToJudge = (
   folderId: string | null,
   given = false,
   framed = false,
-  holds: { sheets?: boolean; notRead?: boolean; rows?: boolean; oncePerSession?: boolean } = {},
+  holds: { sheets?: boolean; notRead?: boolean; rows?: boolean } = {},
 ): string =>
   [
     "Judge every sentence below by these rules, one sentence at a time, each on its own.",
@@ -134,7 +129,6 @@ export const howToJudge = (
       : []),
     "",
     given ? givenFirst(folderId) : searchFirst(folderId),
-    ...(given && holds.oncePerSession ? [ONCE_PER_SESSION] : []),
     "A figure no Passage states rests on how it was worked out, not on a quote that doesn't state it. A total or a count over a sheet's rows, or a count of the Documents, Folders or Notes you may read, is worked out with `run_analysis`: give its id as `run`. For a sentence about the User's Library or files as a collection, count the lists with `run_analysis` before searching; never judge what the files cover from words in their names, Folders or Tags (a low or zero word count in labels leaves what they cover unsettled, unless an exact stored fact such as a count, kind, Folder or Tag contradicts the sentence), and when checking a name, count both exact matches and close or partial matches as numbers without printing names (zero exact with a close match is `library unsettled`). One worked out from numbers Passages give (a sum, a difference, a share, a product) you work out yourself and give as `working`: each input's number as a plain value with the [cite:…] whose quote holds it, the expression over their names, and the figure it gives, with its unit: for a sentence it contradicts, that right figure, not the sentence's. IncarnaMind confirms each number in its quote and that the expression gives the figure: a number the expression writes itself, other than 0, 1, 2 or 100, is in no quote, so give it as an input with its Citation, and a scale or a unit in the input's own value (the quote's digits moved by a power of ten).",
     "A sentence you wrote from a file IncarnaMind doesn't hold, citing it by its path, is judged against that file as it is now: read it again, and `cite` the quote that decides it with the file's `path`.",
     reportEach(holds.rows === true) +
@@ -147,5 +141,4 @@ export const rulesText = (rules: JudgingRules): string =>
     sheets: rules.sheets,
     notRead: rules.notRead,
     rows: rules.rows,
-    ...(rules.oncePerSession && { oncePerSession: true }),
   });
