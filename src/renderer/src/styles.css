@@ -4380,22 +4380,31 @@
     box-shadow: none;
   }
   /*
-   * Everything above the answers row (AI's line, command box, Details): scrolls with a fade at its
-   * cut whenever the card hits its box's height limit, while the answers stay at the foot (#3942).
+   * Everything above the pinned answers and what lasting ones cover: scrolls with fades at its
+   * cuts whenever the card hits its box's height limit (#3942).
    */
   .own-ask-body-frame {
     position: relative;
     border-radius: 7px 7px 0 0;
+    &::before,
     &::after {
       content: "";
       position: absolute;
       inset-inline: 0;
-      bottom: 0;
       height: 24px;
-      background: linear-gradient(transparent, var(--color-sheet));
       pointer-events: none;
       opacity: 0;
     }
+    &::before {
+      top: 0;
+      border-radius: 7px 7px 0 0;
+      background: linear-gradient(var(--color-sheet), transparent);
+    }
+    &::after {
+      bottom: 0;
+      background: linear-gradient(transparent, var(--color-sheet));
+    }
+    &[data-more-above]::before,
     &[data-more-below]::after {
       opacity: 1;
     }
@@ -4406,10 +4415,12 @@
       overflow-x: hidden;
       overflow-y: auto;
       overscroll-behavior: contain;
+      scrollbar-gutter: stable;
+      scroll-padding-top: 24px;
       scroll-padding-bottom: 24px;
     }
   }
-  .own-ask-covers-box {
+  .own-ask-grants-box[data-open] {
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -4433,7 +4444,7 @@
   }
   .own-ask-card .own-ask-details {
     gap: 8px;
-    &:has(+ .own-ask-covers-box) {
+    &:has(+ .own-ask-grants-box[data-open]) {
       padding-bottom: 8px;
     }
   }
@@ -4627,9 +4638,17 @@
     gap: 8px;
     min-width: 0;
     padding: 10px 16px 12px 32px;
-    /* Out of sight and out of reach while what the card would do is out of view (#3942). */
+    /* Out of sight and out of reach until what the card would do has been read (#3942); what a
+       lasting answer grants, once opened, still reads (#3988). */
     &[data-unseen] {
       visibility: hidden;
+      & .own-ask-granted {
+        visibility: visible;
+      }
+    }
+    &:has(> .own-ask-answers[data-split]) {
+      gap: 6px;
+      padding-block: 8px 10px;
     }
   }
   /*
@@ -4716,30 +4735,43 @@
     }
   }
   @media (max-height: 320px) {
-    .note-ask-foot:has(.note-ask) {
-      padding-block: 2px 6px;
+    .note-ask-foot:has(.own-ask-card) {
+      padding-block: 0 2px;
     }
-    .note-ask-panel-head {
-      height: 28px;
-      padding-top: 2px;
+    .note-ask-panel:has(.own-ask-card) .note-ask-panel-head {
+      height: 24px;
+      padding-top: 0;
     }
     .note-ask-panel-body:has(.own-ask-card) {
-      --scroll-head: 4px;
-      --scroll-foot: 4px;
+      --scroll-head: 2px;
+      --scroll-foot: 2px;
     }
     .note-ask-box:has(.own-ask-card) {
       & .note-ask-top {
-        padding-top: 4px;
+        padding-top: 2px;
+      }
+      & .note-ask-pill {
+        height: 20px;
       }
       & .note-ask-row {
-        padding-top: 4px;
+        padding-top: 2px;
+      }
+      & .note-ask-round {
+        width: 24px;
+        height: 24px;
       }
       & .note-ask-input-text {
-        min-height: 28px;
-        padding: 4px 0;
+        min-height: 24px;
+        padding: 2px 0;
       }
       & .note-ask-under {
-        padding-bottom: 4px;
+        padding-block: 0 2px;
+      }
+      & .note-ask-input-about {
+        min-height: 22px;
+      }
+      & .note-ask-model {
+        height: 22px;
       }
     }
     .own-ask-card .approval-head {
@@ -4749,12 +4781,13 @@
       padding-block: 4px 6px;
     }
     .own-ask-card .own-ask-actions {
-      padding-block: 6px 8px;
+      padding-block: 4px 6px;
     }
   }
   @container own-ask (width < 190px) {
     .own-ask-body .approval-head,
     .own-ask-body .own-ask-details,
+    .own-ask-body .own-ask-grants-box,
     .approval-actions.own-ask-actions {
       padding-inline: 8px;
     }

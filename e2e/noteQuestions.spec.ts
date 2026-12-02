@@ -413,20 +413,15 @@ const drawnOf = (card: Locator) =>
  */
 const pastWhatRuns = (card: Locator) =>
   card.evaluate((node) => {
+    if (!node.hasAttribute("data-short")) return false;
+    let view: HTMLElement | null = node.parentElement;
+    while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
     const part =
       node.getAttribute("data-kind") === "command"
         ? node.querySelector(".own-ask-shown")
         : (node.querySelector('[data-testid="own-ask-facts"]') ??
           node.querySelector(".approval-title"));
-    if (!part) return false;
-    const body = node.querySelector<HTMLElement>(".own-ask-body");
-    if (body && body.scrollTop > 1 && body.scrollHeight > body.clientHeight + 1) {
-      return part.getBoundingClientRect().top < body.getBoundingClientRect().top + body.clientTop;
-    }
-    if (!node.hasAttribute("data-short")) return false;
-    let view: HTMLElement | null = node.parentElement;
-    while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
-    if (!view) return false;
+    if (!view || !part) return false;
     return part.getBoundingClientRect().top < view.getBoundingClientRect().top + view.clientTop;
   });
 
@@ -482,7 +477,7 @@ async function answersWithoutWhatRuns(window: Page, card: Locator): Promise<stri
           : null,
       );
     const reached = await answer();
-    if (reached !== null && !(await drawnOf(card)).named && !(await pastWhatRuns(card))) {
+    if (reached !== null && !(await drawnOf(card)).named) {
       found.push(`${at}: Shift+Tab reached ${reached} without it`);
     }
     if ((await card.getAttribute("data-short")) === null) continue;
@@ -645,8 +640,9 @@ const wholeAt = (card: Locator, parts: readonly string[]) =>
       const outerEdge = outerFrame.top + outer.clientTop + outer.clientHeight - foot;
       const outerBottom = node.hasAttribute("data-more-below") ? outerEdge - 24 : outerEdge;
       const bodyRect = body?.getBoundingClientRect();
-      const bodyTop =
+      const rawBodyTop =
         body && bodyRect ? Math.max(outerTop, bodyRect.top + body.clientTop) : outerTop;
+      const bodyTop = bodyFrame?.hasAttribute("data-more-above") ? rawBodyTop + 24 : rawBodyTop;
       const bodyEdge =
         body && bodyRect
           ? Math.min(outerBottom, bodyRect.top + body.clientTop + body.clientHeight)
@@ -1281,7 +1277,7 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
     // How much the change itself scrolls inside a nested box of its own (none: `.own-ask-body`
     // scrolls everything above the pinned answers row instead, #3942).
     const hiddenInside = await change.evaluate((node) => {
-      for (let at: Element | null = node; at && at.matches(":not(.own-ask-body):not(fieldset)"); ) {
+      for (let at: Element | null = node; at?.matches(":not(.own-ask-body):not(fieldset)"); ) {
         if (getComputedStyle(at).overflowY !== "visible" && at.scrollHeight > at.clientHeight + 1)
           return at.scrollHeight - at.clientHeight;
         at = at.parentElement;
@@ -2742,10 +2738,16 @@ test("in the smallest window at 100% and 125%, Details closed and open: what the
           const answered = Object.entries(first).flatMap(([part, at]) =>
             ["own-ask-deny", "own-ask-once", "own-ask-suggested"].includes(part) ? [at ?? 0] : [],
           );
-          expect([...where, (first.command ?? 0) <= Math.min(...answered)]).toEqual([
-            ...where,
-            true,
-          ]);
+          if (!bodyScrolls) {
+            expect([...where, (first.command ?? 0) <= Math.min(...answered)]).toEqual([
+              ...where,
+              true,
+            ]);
+          } else {
+            // Already read at 100%, the pinned foot stays drawn across body scrolls; at landing,
+            // the command's first two lines and the covers line are drawn alongside every answer.
+            expect([...where, (await drawnOf(card)).named]).toEqual([...where, true]);
+          }
           if (!splitScroll) {
             expect([...where, (await unreadOf(card, true)).at.length > 0]).toEqual([
               ...where,
@@ -4593,6 +4595,7 @@ const answersBeforeRead = (card: Locator, frames: number) =>
       ) => { top: number; bottom: number }[];
       const view = node.closest<HTMLElement>('[data-testid="ask-card-alone"]');
       const body = node.querySelector<HTMLElement>(".own-ask-body");
+      const bodyFrame = node.querySelector<HTMLElement>(".own-ask-body-frame");
       const box = node.querySelector<HTMLElement>(".own-ask-shown");
       const text = node.querySelector('[data-testid="own-ask-value"]');
       const actions = node.querySelector(".own-ask-actions");
@@ -4602,15 +4605,19 @@ const answersBeforeRead = (card: Locator, frames: number) =>
         await new Promise((done) => requestAnimationFrame(done));
         const [around, within] = [view.getBoundingClientRect(), box.getBoundingClientRect()];
         const bodyAt = body?.getBoundingClientRect();
+        const bodyTopFade = bodyFrame?.hasAttribute("data-more-above") ? 24 : 0;
+        const bodyBotFade = bodyFrame?.hasAttribute("data-more-below") ? 24 : 0;
         const top = Math.max(
           around.top + view.clientTop,
           within.top + box.clientTop,
-          body && bodyAt ? bodyAt.top + body.clientTop : 0,
+          body && bodyAt ? bodyAt.top + body.clientTop + bodyTopFade : 0,
         );
         const bottom = Math.min(
           around.top + view.clientTop + view.clientHeight,
           within.top + box.clientTop + box.clientHeight,
-          body && bodyAt ? bodyAt.top + body.clientTop + body.clientHeight : innerHeight,
+          body && bodyAt
+            ? bodyAt.top + body.clientTop + body.clientHeight - bodyBotFade
+            : innerHeight,
         );
         const lines = linesOf(text);
         lines.forEach((line, at) => {
@@ -4650,8 +4657,8 @@ const readAlone = (card: Locator) =>
     const viewTop = () => view.getBoundingClientRect().top + view.clientTop;
     view.scrollTop += box.getBoundingClientRect().top - viewTop();
     if (body && body.scrollHeight > body.clientHeight + 1) {
-      body.scrollTop +=
-        box.getBoundingClientRect().top - (body.getBoundingClientRect().top + body.clientTop);
+      const targetTop = body.getBoundingClientRect().top + body.clientTop + 26;
+      body.scrollTop += box.getBoundingClientRect().top - targetTop;
     }
     await frames();
     const last = linesOf(text).at(-1);
@@ -4661,7 +4668,12 @@ const readAlone = (card: Locator) =>
     await frames();
     const now = linesOf(text).at(-1);
     if (now && body && body.scrollHeight > body.clientHeight + 1) {
-      const bodyBottom = body.getBoundingClientRect().top + body.clientTop + body.clientHeight;
+      const moreBelow = body.scrollTop + body.clientHeight < body.scrollHeight - 1;
+      const bodyBottom =
+        body.getBoundingClientRect().top +
+        body.clientTop +
+        body.clientHeight -
+        (moreBelow ? 24 : 0);
       if (now.bottom > bodyBottom) body.scrollTop += now.bottom - bodyBottom + 2;
     }
     const after = linesOf(text).at(-1);
@@ -4732,9 +4744,18 @@ test("a question's card drawn alone in a box of its own, with no Note around it,
   }
 });
 
-test("while a card waits, its answers stay at its foot and in view from landing without manual scrolling (#3942): at 900 × 560 and 125% with Details open (English and Chinese, folded and open upward), at 900 × 560 and 200% (English and Chinese), and for a twenty-line command; the upper body scrolls with its fade, nothing scrolls sideways, and keyboard Tab reaches the answers in unchanged order", async () => {
-  test.setTimeout(480_000);
+test("while a card waits, its answers and covers line stay pinned at its foot and in view from landing without manual scrolling (#3942): at 900 × 560 and 125% with Details open (English and Chinese, folded and open upward), for a twenty-line command, and at 900 × 560 and 200% across all card kinds (English and Chinese); the upper body scrolls with top and bottom fades and no sub-half-line text slivers, nothing scrolls sideways, and Shift+Tab reaches Deny directly (in split layout Tab order matches row layout)", async () => {
+  test.setTimeout(600_000);
   const { app, window } = await launched();
+  const zoomAt = async (factor: number) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+    });
+    // A zoom given back can leave the window a little smaller on Linux: sized again each round.
+    await setWindowSize(app, window, 900, 560);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    if (factor !== 1) await zoomTo(app, window, factor, 560);
+  };
   const pinnedAnswers = (card: Locator) =>
     card.evaluate((node) => {
       let scroller: HTMLElement | null = node.parentElement;
@@ -4744,24 +4765,126 @@ test("while a card waits, its answers stay at its foot and in view from landing 
       const body = node.querySelector<HTMLElement>(".own-ask-body");
       const frame = node.querySelector<HTMLElement>(".own-ask-body-frame");
       const actions = node.querySelector<HTMLElement>(".own-ask-actions");
+      const box = node.querySelector<HTMLElement>(".own-ask-shown");
+      const value = node.querySelector<HTMLElement>('[data-testid="own-ask-value"]');
+      const facts = node.querySelector<HTMLElement>('[data-testid="own-ask-facts"]');
+      const title = node.querySelector<HTMLElement>(".approval-title");
+      const covers = node.querySelector<HTMLElement>('[data-testid="own-ask-covers"]');
+      const kind = node.getAttribute("data-kind") ?? "";
       const buttons = [
         ...node.querySelectorAll<HTMLButtonElement>('[data-testid="own-ask-answers"] button'),
       ].filter((button) => !button.hidden);
       const hitAll =
         buttons.length > 0 &&
         buttons.every((button) => {
-          const box = button.getBoundingClientRect();
+          const rect = button.getBoundingClientRect();
           const hit = document.elementFromPoint(
-            (box.left + box.right) / 2,
-            (box.top + box.bottom) / 2,
+            (rect.left + rect.right) / 2,
+            (rect.top + rect.bottom) / 2,
           );
           return (
-            hit !== null && button.contains(hit) && box.top >= 0 && box.bottom <= innerHeight + 0.5
+            hit !== null &&
+            button.contains(hit) &&
+            rect.top >= 0 &&
+            rect.bottom <= innerHeight + 0.5
           );
         });
-      const horiz = [node, body, node.querySelector<HTMLElement>(".own-ask-shown")].some(
+      const horiz = [node, body, box].some(
         (el) => el !== null && el.scrollWidth > el.clientWidth + 1,
       );
+      const bodyRect = body?.getBoundingClientRect();
+      const bodyTop = body && bodyRect ? bodyRect.top + body.clientTop : 0;
+      const bodyBottom = body && bodyRect ? bodyTop + body.clientHeight : innerHeight;
+      const moreAbove = frame?.hasAttribute("data-more-above") ?? false;
+      const moreBelow = frame?.hasAttribute("data-more-below") ?? false;
+      const clearTop = bodyTop + (moreAbove ? 24 : 0);
+      const clearBottom = bodyBottom - (moreBelow ? 24 : 0);
+      const linesOf = (el: HTMLElement) => {
+        const out: { top: number; bottom: number }[] = [];
+        const range = document.createRange();
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          for (const run of (n.textContent ?? "").matchAll(/\S+/g)) {
+            range.setStart(n, run.index);
+            range.setEnd(n, run.index + run[0].length);
+            for (const r of range.getClientRects()) {
+              const last = out.at(-1);
+              if (last && r.top < last.bottom - 1) last.bottom = Math.max(last.bottom, r.bottom);
+              else out.push({ top: r.top, bottom: r.bottom });
+            }
+          }
+        }
+        return out;
+      };
+      const targetLines =
+        (kind === "command" || (kind === "skill" && value)) && value
+          ? linesOf(value).slice(0, 2)
+          : facts
+            ? linesOf(facts).slice(0, 2)
+            : title
+              ? linesOf(title).slice(0, 2)
+              : [];
+      const targetClear =
+        targetLines.length > 0 &&
+        targetLines.every((l) => l.top >= clearTop - 1 && l.bottom <= clearBottom + 1);
+      const slivers: string[] = [];
+      if (body && body.scrollHeight > body.clientHeight + 1) {
+        const clipOf = (el: HTMLElement) => {
+          let top = Number.NEGATIVE_INFINITY;
+          let bottom = Number.POSITIVE_INFINITY;
+          for (let at: HTMLElement | null = el; at && at !== body; at = at.parentElement) {
+            if (getComputedStyle(at).overflowY === "visible") continue;
+            const b = at.getBoundingClientRect();
+            top = Math.max(top, b.top + at.clientTop);
+            bottom = Math.min(bottom, b.top + at.clientTop + at.clientHeight);
+          }
+          return Number.isFinite(top) || Number.isFinite(bottom) ? { top, bottom } : null;
+        };
+        const allLines: { top: number; bottom: number }[] = [];
+        const range = document.createRange();
+        const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const parent = n.parentElement;
+          if (!parent || parent.closest(".sr-only")) continue;
+          const clip = clipOf(parent);
+          for (const run of (n.textContent ?? "").matchAll(/\S+/g)) {
+            range.setStart(n, run.index);
+            range.setEnd(n, run.index + run[0].length);
+            for (const r of range.getClientRects()) {
+              if (r.height < 1) continue;
+              if (clip && (r.bottom <= clip.top + 0.5 || r.top >= clip.bottom - 0.5)) continue;
+              const last = allLines.at(-1);
+              if (last && Math.abs(r.top - last.top) < 2) {
+                last.bottom = Math.max(last.bottom, r.bottom);
+              } else {
+                allLines.push({ top: r.top, bottom: r.bottom });
+              }
+            }
+          }
+        }
+        for (const l of allLines) {
+          const h = l.bottom - l.top;
+          if (l.top < bodyTop - 0.5 && l.bottom > bodyTop + 0.5 && l.bottom - bodyTop < h * 0.5) {
+            slivers.push(`top:${Math.round((l.bottom - bodyTop) * 10) / 10}/${Math.round(h)}`);
+          }
+          if (
+            l.top < bodyBottom - 0.5 &&
+            l.bottom > bodyBottom + 0.5 &&
+            bodyBottom - l.top < h * 0.5
+          ) {
+            slivers.push(`bottom:${Math.round((bodyBottom - l.top) * 10) / 10}/${Math.round(h)}`);
+          }
+        }
+      }
+      const coversRect = covers?.getBoundingClientRect();
+      const outerRect = scroller?.getBoundingClientRect();
+      const coversWhole =
+        covers === null ||
+        (Boolean(actions?.contains(covers)) &&
+          coversRect !== undefined &&
+          outerRect !== undefined &&
+          coversRect.top >= Math.max(outerRect.top, 0) - 0.5 &&
+          coversRect.bottom <= Math.min(outerRect.bottom, innerHeight) + 0.5);
       return {
         fitsOuter:
           scroller !== null && node.getBoundingClientRect().height <= scroller.clientHeight + 1,
@@ -4769,7 +4892,12 @@ test("while a card waits, its answers stay at its foot and in view from landing 
         hitAll,
         horiz,
         bodyScrolls: body !== null && body.scrollHeight > body.clientHeight + 1,
-        bodyFade: frame?.hasAttribute("data-more-below") ?? false,
+        moreAbove,
+        moreBelow,
+        scrolled: body !== null && body.scrollTop > 1,
+        targetClear,
+        slivers,
+        coversWhole,
         atFoot:
           actions !== null &&
           Math.abs(node.getBoundingClientRect().bottom - actions.getBoundingClientRect().bottom) <=
@@ -4779,13 +4907,12 @@ test("while a card waits, its answers stay at its foot and in view from landing 
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
-    await setWindowSize(app, window, 900, 560);
 
     // 1. 900 × 560 at 125% with Details open: EN and ZH, folded and open upward.
     for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
       for (const place of ["folded", "open"] as const) {
-        await zoomTo(app, window, 1, 560);
+        await zoomAt(1);
         const before = (await outcomesOf(window, mindId)).length;
         let card = await ask(window, "ask-command", "Count the late crossings");
         if (place === "open") {
@@ -4795,7 +4922,7 @@ test("while a card waits, its answers stay at its foot and in view from landing 
         }
         await pointAndClick(window, card.getByTestId("own-ask-covers-more"));
         await expect(card.getByTestId("own-ask-grants")).toBeVisible();
-        await zoomTo(app, window, 1.25, 560);
+        await zoomAt(1.25);
         await expect(card).not.toHaveAttribute("data-answers-wait");
         const where = ["125%-details", language, place];
         const state = await pinnedAnswers(card);
@@ -4806,10 +4933,13 @@ test("while a card waits, its answers stay at its foot and in view from landing 
           state.hitAll,
           state.horiz,
           state.bodyScrolls,
-          state.bodyFade,
+          state.moreBelow,
+          state.scrolled ? state.moreAbove : true,
+          state.targetClear,
+          state.coversWhole,
+          state.slivers,
           state.atFoot,
-        ]).toEqual([...where, true, false, true, false, true, true, true]);
-        // Keyboard reaches Deny directly from the Note's input without scrolling by hand.
+        ]).toEqual([...where, true, false, true, false, true, true, true, true, true, [], true]);
         await inNote(window, "note-ask-input").focus();
         await window.keyboard.press("Shift+Tab");
         expect([...where, await focusedId(window)]).toEqual([...where, "own-ask-deny"]);
@@ -4823,7 +4953,7 @@ test("while a card waits, its answers stay at its foot and in view from landing 
     // 2. Twenty-line command at 900 × 560 (100% and 125%): whole command as written, answers pinned.
     await setLanguage(window, "en");
     for (const factor of [1, 1.25]) {
-      await zoomTo(app, window, factor, 560);
+      await zoomAt(factor);
       const before = (await outcomesOf(window, mindId)).length;
       const card = await ask(window, "ask-twenty", "Work out the weekday delays");
       await expect(card).not.toHaveAttribute("data-answers-wait");
@@ -4839,6 +4969,8 @@ test("while a card waits, its answers stay at its foot and in view from landing 
         state.unseen,
         state.hitAll,
         state.horiz,
+        state.targetClear,
+        state.slivers,
         state.atFoot,
       ]).toEqual([
         "twenty",
@@ -4850,6 +4982,8 @@ test("while a card waits, its answers stay at its foot and in view from landing 
         false,
         true,
         false,
+        true,
+        [],
         true,
       ]);
       await inNote(window, "note-ask-input").focus();
@@ -4863,40 +4997,241 @@ test("while a card waits, its answers stay at its foot and in view from landing 
       await ended(window, mindId, before);
     }
 
-    // 3. 900 × 560 at 200%: EN and ZH, folded and open upward, answers pinned and reachable by Tab.
-    await zoomTo(app, window, 2, 560);
+    // 3. 900 × 560 at 200%: EN and ZH, all card kinds (folded) plus open upward for a 20-line command.
+    const allKinds200 = [
+      "ask-command",
+      "ask-described",
+      "ask-twenty",
+      "ask-write",
+      "ask-change",
+      "ask-read",
+      "ask-web",
+      "ask-search",
+      "ask-tool",
+      "ask-skill",
+    ] as const;
+    await zoomAt(2);
     for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
-      for (const place of ["folded", "open"] as const) {
-        const before = (await outcomesOf(window, mindId)).length;
-        let card = await ask(window, "ask-twenty", "Work out the weekday delays");
-        if (place === "open") {
-          await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
-          card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
-          await expect(card).toBeVisible();
+      for (const mode of allKinds200) {
+        const places =
+          mode === "ask-twenty" ? (["folded", "open"] as const) : (["folded"] as const);
+        for (const place of places) {
+          const before = (await outcomesOf(window, mindId)).length;
+          let card = await ask(window, mode, "Work out the weekday delays");
+          if (place === "open") {
+            await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+            card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
+            await expect(card).toBeVisible();
+          }
+          await expect(card).not.toHaveAttribute("data-answers-wait");
+          const where = ["200%", language, mode, place];
+          const state = await pinnedAnswers(card);
+          expect([
+            ...where,
+            state.fitsOuter,
+            state.unseen,
+            state.hitAll,
+            state.horiz,
+            state.scrolled ? state.moreAbove : true,
+            state.targetClear,
+            state.slivers,
+            state.atFoot,
+          ]).toEqual([...where, true, false, true, false, true, true, [], true]);
+          await inNote(window, "note-ask-input").focus();
+          await window.keyboard.press("Shift+Tab");
+          expect([...where, await focusedId(window)]).toEqual([...where, "own-ask-deny"]);
+          await window.keyboard.press("Enter");
+          await ended(window, mindId, before);
+          expect([...where, await lastAnswer()]).toEqual([...where, "deny"]);
+          if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
         }
-        await expect(card).not.toHaveAttribute("data-answers-wait");
-        const where = ["200%", language, place];
-        const state = await pinnedAnswers(card);
-        expect([
-          ...where,
-          state.fitsOuter,
-          state.unseen,
-          state.hitAll,
-          state.horiz,
-          state.atFoot,
-        ]).toEqual([...where, true, false, true, false, true]);
-        await inNote(window, "note-ask-input").focus();
-        await window.keyboard.press("Shift+Tab");
-        expect([...where, await focusedId(window)]).toEqual([...where, "own-ask-deny"]);
-        await window.keyboard.press("Enter");
-        await ended(window, mindId, before);
-        expect([...where, await lastAnswer()]).toEqual([...where, "deny"]);
-        if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
       }
     }
-    await zoomTo(app, window, 1, 560);
+    await zoomAt(1);
     await setLanguage(window, "en");
+  } finally {
+    await app.close();
+  }
+});
+
+test("safety guards on the pinned ask card (#3942): (a) a scroll position set by script before reading opens nothing; (b) a line inside the body's 24 px bottom fade is not read until scrolled clear, and once read the pinned row stays across any body scroll; (c) a lasting answer never takes a press with its covers line out of view", async () => {
+  test.setTimeout(300_000);
+  const { app, window } = await launched();
+  const zoomAt = async (factor: number) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+    });
+    await setWindowSize(app, window, 900, 560);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    if (factor !== 1) await zoomTo(app, window, factor, 560);
+  };
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+
+    // (a) Script-set body.scrollTop before reading opens nothing, and (b) a line inside the 24 px
+    // bottom fade is not read until scrolled clear; once read, the pinned row stays through any scroll.
+    await zoomAt(2);
+    const beforeBlank = (await outcomesOf(window, mindId)).length;
+    const heardBefore = await heardCount();
+    const blank = await ask(window, "ask-blank-first", "Set up the harbour tools");
+    for (const top of [0, 1, 2, 20, 60]) {
+      await blank.evaluate(async (node, scrollTop) => {
+        const body = node.querySelector<HTMLElement>(".own-ask-body");
+        if (body) body.scrollTop = scrollTop;
+        for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+      }, top);
+      await expect(blank.locator(".own-ask-actions")).toHaveAttribute("data-unseen", "true");
+      await expect(blank.getByTestId("own-ask-deny")).toHaveAttribute("tabindex", "-1");
+      await inNote(window, "note-ask-input").focus();
+      await window.keyboard.press("Shift+Tab");
+      expect(["script-scroll", top, await focusedId(window)]).not.toEqual([
+        "script-scroll",
+        top,
+        "own-ask-deny",
+      ]);
+    }
+    expect(await heardCount()).toBe(heardBefore);
+
+    // (b) Place the second non-blank line inside the body's 24 px bottom fade (raw visible inside
+    // `.own-ask-body`, 0 px clear of the 24 px fade): must stay unread after multiple painted frames.
+    const fadedState = await blank.evaluate(async (node) => {
+      const body = node.querySelector<HTMLElement>(".own-ask-body");
+      const frame = node.querySelector<HTMLElement>(".own-ask-body-frame");
+      const box = node.querySelector<HTMLElement>(".own-ask-shown");
+      const value = node.querySelector<HTMLElement>('[data-testid="own-ask-value"]');
+      if (!body || !frame || !box || !value) return null;
+      const readLines = () => {
+        const range = document.createRange();
+        const walker = document.createTreeWalker(value, NodeFilter.SHOW_TEXT);
+        const out: { top: number; bottom: number }[] = [];
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          for (const run of (n.textContent ?? "").matchAll(/\S+/g)) {
+            range.setStart(n, run.index);
+            range.setEnd(n, run.index + run[0].length);
+            for (const r of range.getClientRects()) {
+              const last = out.at(-1);
+              if (last && r.top < last.bottom - 1) last.bottom = Math.max(last.bottom, r.bottom);
+              else out.push({ top: r.top, bottom: r.bottom });
+            }
+          }
+        }
+        return out;
+      };
+      // Put `.own-ask-body` at scrollTop = 0 first so `.own-ask-shown` is below the fold, then
+      // scroll `.own-ask-shown` so line 1 and line 2 sit at the top of `.own-ask-shown`, then
+      // position `body.scrollTop` so line 2 sits inside the bottom 24 px fade (`data-more-below`).
+      body.scrollTop = 0;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const initial = readLines();
+      const firstLine = initial[0];
+      if (!firstLine) return null;
+      box.scrollTop += firstLine.top - (box.getBoundingClientRect().top + box.clientTop + 6);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const line2 = readLines()[1];
+      if (!line2) return null;
+      const bTop = body.getBoundingClientRect().top + body.clientTop;
+      const bBottom = bTop + body.clientHeight;
+      // Place line2.bottom at bBottom - 4 (wholly inside raw body, wholly inside the 24 px fade).
+      const targetScroll = Math.max(
+        0,
+        Math.min(
+          body.scrollHeight - body.clientHeight - 4,
+          body.scrollTop + (line2.bottom - (bBottom - 4)),
+        ),
+      );
+      body.scrollTop = targetScroll;
+      for (let i = 0; i < 8; i++) await new Promise((r) => requestAnimationFrame(r));
+      const moreBelow = frame.hasAttribute("data-more-below");
+      const unseen = node.querySelector(".own-ask-actions")?.hasAttribute("data-unseen") ?? true;
+      return { moreBelow, unseen };
+    });
+    expect(fadedState).toEqual({ moreBelow: true, unseen: true });
+
+    // Scroll `.own-ask-body` down so both lines clear the fades: latch opens, then stays across
+    // scrolling back to the top of `.own-ask-body`.
+    await blank.evaluate(async (node) => {
+      const body = node.querySelector<HTMLElement>(".own-ask-body");
+      if (body) body.scrollTop = body.scrollHeight;
+      for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r));
+    });
+    await expect(blank.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+    await expect(blank).not.toHaveAttribute("data-answers-wait");
+    await blank.evaluate(async (node) => {
+      const body = node.querySelector<HTMLElement>(".own-ask-body");
+      if (body) body.scrollTop = 0;
+      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    });
+    await expect(blank.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+    await inNote(window, "note-ask-input").focus();
+    await window.keyboard.press("Shift+Tab");
+    await expect(blank.getByTestId("own-ask-deny")).toBeFocused();
+    await window.keyboard.press("Enter");
+    await ended(window, mindId, beforeBlank);
+    expect(await lastAnswer()).toBe("deny");
+
+    // (c) Lasting answer never takes a press with its covers line out of view: at 125% with
+    // sidebar open and Details opened at 100%, covers stays outside `.own-ask-body` and 100% in
+    // view beside the lasting button; in a shorter box where the whole card scrolls and covers is
+    // clipped above the viewport, pressing Enter on the lasting button does not answer.
+    await zoomAt(1);
+    const beforeLasting = (await outcomesOf(window, mindId)).length;
+    const lastingCard = await ask(window, "ask-command", "Count the late crossings");
+    await pointAndClick(window, lastingCard.getByTestId("own-ask-covers-more"));
+    await expect(lastingCard.getByTestId("own-ask-grants")).toBeVisible();
+    await zoomAt(1.25);
+    await expect(lastingCard).not.toHaveAttribute("data-answers-wait");
+    const coversCheck = await lastingCard.evaluate((node) => {
+      const body = node.querySelector<HTMLElement>(".own-ask-body");
+      const actions = node.querySelector<HTMLElement>(".own-ask-actions");
+      const covers = node.querySelector<HTMLElement>('[data-testid="own-ask-covers"]');
+      let outer: HTMLElement | null = node.parentElement;
+      while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+        outer = outer.parentElement;
+      }
+      if (!body || !actions || !covers || !outer) return null;
+      const c = covers.getBoundingClientRect();
+      const o = outer.getBoundingClientRect();
+      const vis = Math.max(
+        0,
+        Math.min(c.bottom, Math.min(o.bottom, innerHeight)) - Math.max(c.top, Math.max(o.top, 0)),
+      );
+      return {
+        inBody: body.contains(covers),
+        inActions: actions.contains(covers),
+        whole: vis >= c.height - 1,
+      };
+    });
+    expect(coversCheck).toEqual({ inBody: false, inActions: true, whole: true });
+
+    // Shrink the box so the whole card scrolls (`bodyMax: null`): scrolling to the foot puts the
+    // lasting button in view while its covers line is clipped above the viewport; neither pointer
+    // click nor Enter may answer while covers is out of view.
+    await pushNoteTop(window, 180);
+    await expect(lastingCard).not.toHaveAttribute("data-answers-wait");
+    const heardAtShrink = await heardCount();
+    const sug = lastingCard.getByTestId("own-ask-suggested");
+    await sug.evaluate(async (button) => {
+      button.scrollIntoView({ block: "end" });
+      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    });
+    await pointAndClick(window, sug);
+    await window.waitForTimeout(300);
+    expect(await heardCount()).toBe(heardAtShrink);
+    await sug.evaluate(async (button) => {
+      button.scrollIntoView({ block: "end" });
+      button.focus({ preventScroll: true });
+      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+    });
+    await window.keyboard.press("Enter");
+    await window.waitForTimeout(300);
+    expect(await heardCount()).toBe(heardAtShrink);
+    await pushNoteTop(window, 0);
+    await expect(lastingCard).not.toHaveAttribute("data-answers-wait");
+    await pointAndClick(window, lastingCard.getByTestId("own-ask-deny"));
+    await ended(window, mindId, beforeLasting);
+    await zoomAt(1);
   } finally {
     await app.close();
   }
