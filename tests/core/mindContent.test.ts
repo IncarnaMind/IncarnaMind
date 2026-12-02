@@ -1,9 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import { InvalidInputError, MIND_CONTENT_FIELD, NotFoundError } from "../../src/core";
+import {
+  ANALYSIS_TABLE_ATTRIBUTE,
+  ANALYSIS_TABLE_NODE,
+  CLAIM_CHECK_MARK,
+  InvalidInputError,
+  MIND_CONTENT_FIELD,
+  NotFoundError,
+} from "../../src/core";
+import { hasCheckingMark } from "../../src/core/answers/checks/sentences";
+import { figureCitations } from "../../src/core/answers/citedVersions";
 import { COMPACT_AFTER_UPDATES, createMindContent } from "../../src/core/mindContent";
 import { migrate, openDatabase } from "../../src/core/storage";
+import { installFigureRuns } from "../../src/shared/figureRuns";
+import { readFigures } from "../../src/shared/figures";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { appendParagraph, connectToMind, typeInto } from "../helpers/mindClient";
 
@@ -281,5 +292,201 @@ describe("Mind content", () => {
     expect(closedSnaps[0]?.footing).toEqual([]);
     expect(closedSnaps[1]?.cellFigures).toEqual(openSnaps[1]?.cellFigures);
     expect(closedSnaps[1]?.footing).toEqual(openSnaps[1]?.footing);
+  });
+
+  // protects=prepareOpen decodes storage once for editable and read-only Minds, cachedStateHolds inspects cached bytes and invalidates on edits, hasCheckingMark detects real Yjs checking marks, and figureCitations keeps figure-check and bound-table caption citations (#3943); fails_when=prepareOpen leaves editable Minds unloaded or loads read-only ones, cachedStateHolds returns stale results after edits, hasCheckingMark misses a checking mark, or figureCitations misses a figure check or bound-table caption; no_claim=SQLite I/O timing.
+  test("prepareOpen, cachedStateHolds, hasCheckingMark and figureCitations fast paths preserve exact behaviour", () => {
+    const db = openDatabase(":memory:");
+    migrate(db);
+    try {
+      const now = () => new Date().toISOString();
+      const writer = createMindContent(db, now, () => {});
+      writer.apply("editable", paragraphUpdate("Plain checked sentence."));
+      writer.close("editable");
+
+      const content = createMindContent(db, now, () => {});
+      expect(content.isLoaded("editable")).toBe(false);
+      const opened = content.prepareOpen("editable", () => "edit");
+      expect(opened).toEqual({ access: "edit" });
+      expect(content.isLoaded("editable")).toBe(true);
+      expect(content.cachedStateHolds("editable", "Plain checked")).toBe(true);
+      expect(content.cachedStateHolds("editable", "checking")).toBe(false);
+      const readBlocks = () => {
+        const snap = new Y.Doc();
+        Y.applyUpdate(snap, content.state("editable"));
+        return snap.getXmlFragment(MIND_CONTENT_FIELD);
+      };
+      expect(hasCheckingMark(readBlocks())).toBe(false);
+
+      // Adding a real Yjs claimCheck mark with state "checking" invalidates cachedState and is detected.
+      content.edit("editable", (blocks) => {
+        const p = blocks.get(0);
+        if (p instanceof Y.XmlElement) {
+          const text = p.get(0);
+          if (text instanceof Y.XmlText) {
+            text.format(0, text.length, {
+              [CLAIM_CHECK_MARK]: {
+                id: "chk-1",
+                request: "req-1",
+                action: "check",
+                state: "checking",
+                text: "Plain checked sentence.",
+                evidence: [],
+                versions: [],
+              },
+            });
+          }
+        }
+      });
+      expect(content.cachedStateHolds("editable", "checking")).toBeNull();
+      expect(hasCheckingMark(readBlocks())).toBe(true);
+      expect(content.state("editable").byteLength).toBeGreaterThan(0);
+      expect(content.cachedStateHolds("editable", "checking")).toBe(true);
+
+      // figureCitations finds citations inside a figure-check mark and preserves bound-table caption markers.
+      const figDoc = new Y.Doc();
+      const figFrag = figDoc.getXmlFragment(MIND_CONTENT_FIELD);
+      const figP = new Y.XmlElement("paragraph");
+      const figText = new Y.XmlText("Revenue was 100.");
+      figP.insert(0, [figText]);
+      const capP = new Y.XmlElement("paragraph");
+      const marker = new Y.XmlElement(ANALYSIS_TABLE_NODE);
+      capP.insert(0, [marker]);
+      const reading = readFigures("100", { language: "en" })[0];
+      if (!reading) throw new Error("Missing figure reading.");
+      const figureCitation = {
+        passageId: "p-fig",
+        documentId: "doc-1",
+        documentName: "Report.pdf",
+        contentHash: "hash-1",
+        pageFrom: 1,
+        pageTo: 1,
+        location: { kind: "page" as const, from: 1, to: 1 },
+        quote: "Revenue was 100.",
+        check: "found" as const,
+      };
+      figDoc.transact(() => {
+        figFrag.push([figP, capP]);
+        figText.format(0, figText.length, {
+          [CLAIM_CHECK_MARK]: {
+            id: "chk-fig",
+            request: "req-fig",
+            action: "check-against-documents",
+            state: "supported",
+            text: "Revenue was 100.",
+            evidence: null,
+            says: null,
+            unsupported: null,
+            calculation: null,
+            reason: null,
+            detail: null,
+            providerId: null,
+            modelId: null,
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+            scope: { folderId: null, widened: false },
+            versions: [],
+            excluded: [],
+            checkedAt: "2026-12-01T00:00:00.000Z",
+            remainder: null,
+            figures: [
+              {
+                id: "fig-1",
+                request: "req-fig",
+                action: "check-against-documents",
+                state: "supported",
+                text: "Revenue was 100.",
+                evidence: figureCitation,
+                says: null,
+                unsupported: null,
+                calculation: null,
+                reason: null,
+                detail: null,
+                providerId: null,
+                modelId: null,
+                citedCaseUnchecked: false,
+                citedCaseFound: false,
+                scope: { folderId: null, widened: false },
+                versions: [],
+                excluded: [],
+                checkedAt: "2026-12-01T00:00:00.000Z",
+                locator: {
+                  kind: "text",
+                  from: { blockId: "b1", offset: 12 },
+                  to: { blockId: "b1", offset: 15 },
+                },
+                reading,
+                calculated: null,
+                context: "Revenue was 100.",
+                sourceInput: null,
+                roundedFrom: null,
+                difference: null,
+                footing: [],
+              },
+            ],
+          },
+        });
+        (marker as unknown as { setAttribute: (k: string, v: unknown) => void }).setAttribute(
+          ANALYSIS_TABLE_ATTRIBUTE,
+          { id: "run-caption", table: { result: "summary" } },
+        );
+        installFigureRuns(figDoc, [
+          {
+            id: "run-caption",
+            title: "Summary",
+            language: "python",
+            code: "result('summary', table)",
+            inputs: [
+              {
+                kind: "range",
+                name: "sales",
+                range: "A1:B5",
+                rows: 5,
+                columns: 2,
+                rowCount: 5,
+                cut: false,
+                sha256: "a".repeat(64),
+                citation: {
+                  passageId: "p-table",
+                  documentId: "doc-table",
+                  documentName: "Sales.xlsx",
+                  contentHash: "hash-table",
+                  pageFrom: 1,
+                  pageTo: 1,
+                  location: { kind: "rows", sheet: "Sheet1", from: 1, to: 5 },
+                  quote: "Total 100",
+                  check: "found",
+                },
+              },
+            ],
+            versions: null,
+            codeSha256: "a".repeat(64),
+            ranAt: "2026-12-01T00:00:00.000Z",
+            values: [],
+            tables: [
+              {
+                key: { result: "summary" },
+                label: "Summary",
+                table: { columns: ["A"], rows: [["100"]], truncated: false },
+                columns: [],
+              },
+            ],
+          },
+        ]);
+      });
+      const foundCitations = figureCitations(figFrag);
+      expect(foundCitations?.map((c) => c.documentId)).toEqual(["doc-table", "doc-1"]);
+      figFrag.delete(1, 1);
+      expect(figureCitations(figFrag)?.map((c) => c.documentId)).toEqual(["doc-1"]);
+
+      // Read-only Mind stays unloaded and returns its stored state bytes directly.
+      const reader = createMindContent(db, now, () => {});
+      const ro = reader.prepareOpen("editable", () => "read-only");
+      expect(ro.access).toBe("read-only");
+      expect(ro.state?.byteLength).toBeGreaterThan(0);
+      expect(reader.isLoaded("editable")).toBe(false);
+    } finally {
+      db.close();
+    }
   });
 });

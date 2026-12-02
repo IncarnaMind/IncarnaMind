@@ -202,7 +202,7 @@ export function openMindCopy(
   const send = (update: Uint8Array, origin: unknown) => {
     if (origin !== FROM_CORE && origin !== EDIT_FROM_CORE && editable) void store(update, true);
   };
-  local.on("update", send);
+  let sending = false;
   core.openMind(mindId).then(
     ({ state, access }) => {
       if (!active) return;
@@ -211,7 +211,13 @@ export function openMindCopy(
         return;
       }
       editable = access === "edit";
+      // Listen only after the initial state loads: an update listener makes Yjs re-encode the
+      // whole state just to discard FROM_CORE (#3943).
       Y.applyUpdate(local, state, FROM_CORE);
+      if (editable) {
+        local.on("update", send);
+        sending = true;
+      }
       watching = true;
       const copies = copiesOpen.get(mindId) ?? 0;
       copiesOpen.set(mindId, copies + 1);
@@ -234,7 +240,7 @@ export function openMindCopy(
     stopWaitingComposition = null;
     deferred.length = 0;
     stopListening();
-    local.off("update", send);
+    if (sending) local.off("update", send);
     if (watching) {
       const copies = (copiesOpen.get(mindId) ?? 1) - 1;
       if (copies <= 0) {

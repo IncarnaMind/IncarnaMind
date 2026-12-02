@@ -1,5 +1,6 @@
 import { type Editor, getSchema } from "@tiptap/core";
 import type { Slice } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
@@ -88,7 +89,7 @@ describe("Checked by me on a Citation", () => {
     const now = () =>
       citationSignOff(
         signOffsOf(doc),
-        editor.state.doc,
+        editor.state,
         pos,
         (editor.state.doc.nodeAt(pos)?.attrs ?? {}) as CitationAttributes,
         versions,
@@ -132,7 +133,7 @@ describe("Checked by me on a Citation", () => {
       const shown = (versions: Map<string, string>) =>
         citationSignOff(
           signOffsOf(doc),
-          editor.state.doc,
+          editor.state,
           pos,
           (editor.state.doc.nodeAt(pos)?.attrs ?? {}) as CitationAttributes,
           versions,
@@ -392,8 +393,7 @@ describe("Checked by me on a Citation", () => {
       undoStackOf(editor)?.stopCapturing();
       toggleCitationSignOff(editor, citationAt(editor).pos, signer);
       const versions = new Map([["document-1", "v1"]]);
-      const counts = () =>
-        signOffCounts(editor.state.doc, signOffsOf(doc), null, versions, "person-1");
+      const counts = () => signOffCounts(editor.state, signOffsOf(doc), null, versions, "person-1");
       expect(counts()).toEqual({ checked: 1, changed: 0 });
 
       undoStackOf(editor)?.stopCapturing();
@@ -526,7 +526,7 @@ describe("Checked by me on Note-owned part receipts", () => {
       const before = editor.state.doc.toJSON();
       const counts = () =>
         signOffCounts(
-          editor.state.doc,
+          editor.state,
           signOffsOf(doc),
           null,
           new Map([["document-1", "v1"]]),
@@ -552,7 +552,7 @@ describe("Checked by me on Note-owned part receipts", () => {
       expect(counts()).toEqual({ checked: 1, changed: 0 });
       expect(
         signOffCounts(
-          editor.state.doc,
+          editor.state,
           signOffsOf(doc),
           null,
           new Map([["document-1", "v2"]]),
@@ -628,11 +628,27 @@ test.each(["Spring tides come at new moon.", "大潮出现在新月时。"])(
         personId: signer.personId,
       },
     ];
-    expect(signOffCounts(doc, records, null, new Map([["d", "v1"]]), signer.personId)).toEqual({
+    expect(
+      signOffCounts(
+        EditorState.create({ doc }),
+        records,
+        null,
+        new Map([["d", "v1"]]),
+        signer.personId,
+      ),
+    ).toEqual({
       checked: 1,
       changed: 0,
     });
-    expect(signOffCounts(doc, records, null, new Map([["d", "v2"]]), signer.personId)).toEqual({
+    expect(
+      signOffCounts(
+        EditorState.create({ doc }),
+        records,
+        null,
+        new Map([["d", "v2"]]),
+        signer.personId,
+      ),
+    ).toEqual({
       checked: 0,
       changed: 1,
     });

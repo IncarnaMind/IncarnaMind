@@ -17,6 +17,7 @@ import {
   ASKED_CHECK_MS,
   type AskedCheckEnd,
   type NoteChangeApplied,
+  type NoteReadBatch,
   type NoteSelectionBlock,
 } from "../api";
 
@@ -162,7 +163,7 @@ export interface CallHears {
 export type RunCall = Pick<
   AgentActivity,
   "tool" | "summary" | "outcome" | "problem" | "count" | "effects" | "documentIds"
-> & { saved?: AgentSavedFile; handed?: AgentHandedFileInfo };
+> & { saved?: AgentSavedFile; handed?: AgentHandedFileInfo; readBatch?: NoteReadBatch };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */
 export type AskedInFront = NoteChangeApplied;

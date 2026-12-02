@@ -501,6 +501,7 @@ function evaluateParsedNote(
     figurePlaces: parsed.figurePlaces,
     keptInside,
     judgedNow: parsed.judgedNow,
+    workbook: parsed.verification?.workbook ?? null,
   });
   const health = noteHealth(parsed.root, {
     claims,
@@ -641,6 +642,7 @@ export async function decodeHomeSnapshot(
         figurePlaces: parsed.figurePlaces,
         keptInside,
         judgedNow: parsed.judgedNow,
+        workbook: parsed.verification?.workbook ?? null,
       });
       if (heavy) await turn();
       const health = noteHealth(parsed.root, {

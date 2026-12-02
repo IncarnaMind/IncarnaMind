@@ -420,7 +420,7 @@ const choose = (core: Core, model: CheckDecisionModel | "off" | null = DECIDER) 
 async function marks(client: MindClient) {
   await client.settled();
   return Object.fromEntries(
-    claimSpans(readMind(client)).map(({ sentence, check }) => {
+    claimSpans(readMind(client), null).map(({ sentence, check }) => {
       const part = check.parts?.[0];
       return [
         sentence.text.trim(),
@@ -438,7 +438,7 @@ async function marks(client: MindClient) {
 
 /** What the stored check of `sentence` says its Document says, on the check and on its part. */
 function said(client: MindClient, sentence: string) {
-  const check = claimSpans(readMind(client)).find(
+  const check = claimSpans(readMind(client), null).find(
     (each) => each.sentence.text.trim() === sentence,
   )?.check;
   return [check?.says ?? null, check?.parts?.[0]?.says ?? null];

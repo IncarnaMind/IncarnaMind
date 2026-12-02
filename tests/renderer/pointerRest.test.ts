@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { DOMParser } from "linkedom";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   keyboardTakesOver,
   onKeyboardTakesOver,
@@ -82,4 +83,53 @@ describe("the keyboard taking a card from the pointer", () => {
     keyboardTakesOver({}, 1_000);
     expect(pointerMayAsk()).toBe(false);
   });
+
+  test("keyboard takeover before any hover listener attaches document tracking so the next pointer move unlocks hover", () => {
+    const doc = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+    const win = doc.defaultView;
+    vi.stubGlobal("document", doc);
+    try {
+      resetPointer();
+      keyboardTakesOver({}, 1_000);
+      expect(pointerMayAsk()).toBe(false);
+      const move = new win.Event("pointermove", { bubbles: true });
+      Object.assign(move, { clientX: 120, clientY: 80, buttons: 0 });
+      doc.dispatchEvent(move);
+      expect(pointerMayAsk()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      resetPointer();
+    }
+  });
+
+  test("pointer tracked from module load keeps its keyboard hold when pointerover re-fires at the same spot", async () => {
+    const doc = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+    const win = doc.defaultView;
+    vi.stubGlobal("document", doc);
+    vi.resetModules();
+    try {
+      const fresh = await import("../../src/renderer/src/editor/pointerRest");
+      const move = new win.Event("pointermove", { bubbles: true });
+      Object.defineProperty(move, "timeStamp", { value: 0 });
+      Object.assign(move, { clientX: 120, clientY: 80, buttons: 0 });
+      doc.dispatchEvent(move);
+
+      fresh.keyboardTakesOver({}, 1_000);
+      expect(fresh.pointerMayAsk()).toBe(false);
+
+      const over = new win.Event("pointerover", { bubbles: true });
+      Object.defineProperty(over, "timeStamp", { value: 1_100 });
+      Object.assign(over, { clientX: 120, clientY: 80, buttons: 0 });
+      doc.dispatchEvent(over);
+      expect(fresh.pointerMayAsk()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+      resetPointer();
+    }
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });

@@ -193,16 +193,21 @@ export function createVersionRetention(db: Database, now: () => string) {
         const version = parseVersion(input);
         wanted.set(keyOf(version), version);
       }
+      const toDelete: string[] = [];
+      for (const row of ownRows(kind, ownerId)) {
+        const key = keyOf(toVersion(row));
+        // Retained already: left as it is. A second row for it, as a sync may bring, goes.
+        if (wanted.delete(key)) continue;
+        toDelete.push(row.id);
+      }
+      if (toDelete.length === 0 && wanted.size === 0) return;
       const at = now();
       db.transaction(() => {
-        for (const row of ownRows(kind, ownerId)) {
-          const key = keyOf(toVersion(row));
-          // Retained already: left as it is. A second row for it, as a sync may bring, goes.
-          if (wanted.delete(key)) continue;
+        for (const id of toDelete) {
           db.run("UPDATE retained_versions SET deleted_at = ?, updated_at = ? WHERE id = ?", [
             at,
             at,
-            row.id,
+            id,
           ]);
         }
         for (const version of wanted.values()) {

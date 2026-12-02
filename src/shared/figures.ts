@@ -3587,6 +3587,13 @@ export function readFigures(text: string, context: FigureContext = {}): Figure[]
   }
 }
 
+/** A digit or a Chinese numeral: a text with neither holds no figure, and isn't read for one. */
+const MAY_HOLD_FIGURE = /[\d〇零一二三四五六七八九十百千万亿两]/;
+
+/** Whether `text` holds a figure, as a Note counts a sentence with one. */
+export const holdsFigures = (text: string): boolean =>
+  MAY_HOLD_FIGURE.test(text) && readFigures(text).length > 0;
+
 function figuresIn(text: string, context: FigureContext): Figure[] {
   const prepared = prepare(text, context.midLine);
   const { s } = prepared;

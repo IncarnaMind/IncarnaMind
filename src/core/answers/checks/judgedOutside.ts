@@ -146,6 +146,8 @@ export interface JudgedSentence extends WorkbookRowsApplying {
   otherwise?: readonly Citation[];
   /** The change the agent gave, kept only where its verdict takes one and its words can be (#3715). */
   change?: ClaimChange | null;
+  /** Why a supported/contradicted result lacked a confirmed Citation (#4040). */
+  evidenceProblem?: "no-cite" | "unknown-cite" | "changed-cite";
 }
 
 /** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
@@ -387,6 +389,10 @@ export interface LandedCheck {
   unreported: number[];
   /** Sentences whose enclosing framing changed before this report, left unmarked to draw again (#3973). */
   changed: number[];
+  /** Sentences left unmarked because every cite given was unknown (#4040). */
+  unknownCites?: number[];
+  /** Sentences left unmarked because a handle's Passage changed since it was read (#4040). */
+  changedCites?: number[];
   /** Sentence numbers reported that are not in this check (#3961). */
   unknown: number[];
   /** Each change given that wasn't kept, why, and the sentence text IncarnaMind holds for `n` (#3973). */
@@ -770,7 +776,7 @@ function contextReader(
   title: string,
 ): (element: Y.XmlElement) => LineContext {
   const perCellWorkbook = isPerCellWorkbook(verification);
-  const workbookCells = workbookCellsOf(verification, tableCache);
+  const workbookCells = workbookCellsOf(verification);
   const grids = new Map<Y.XmlElement, TableLayout>();
   const read = sectionsRead();
   return (element: Y.XmlElement): LineContext =>
@@ -1791,6 +1797,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
         const unconfirmed: number[] = [];
         const changed: number[] = [];
+        const unknownCitesSet = new Set<number>();
+        const changedCitesSet = new Set<number>();
         const unknownSet = new Set<number>();
         const explainAgain: number[] = [];
         const explainAgainTexts: { n: number; text: string }[] = [];
@@ -1948,13 +1956,23 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (reported.has(each.n)) continue;
           // In a shared check a sentence lands from the one task that holds it (#3946).
           if (share && share.held.get(lineId(sentence)) !== task) continue;
-          reported.add(each.n);
           const id = lineId(sentence);
           if (framingChanged.has(each.n)) {
+            reported.add(each.n);
             changed.push(each.n);
             if (share && share.held.get(id) === task && share.held.delete(id)) share.left += 1;
             continue;
           }
+          // A Supported or Contradicted result whose cites are unknown or point to a changed
+          // Passage is never marked: it stays open so the agent can fetch fresh handles (#4040).
+          if (each.evidenceProblem === "unknown-cite" || each.evidenceProblem === "changed-cite") {
+            if (each.evidenceProblem === "changed-cite") changedCitesSet.add(each.n);
+            else unknownCitesSet.add(each.n);
+            continue;
+          }
+          reported.add(each.n);
+          unknownCitesSet.delete(each.n);
+          changedCitesSet.delete(each.n);
           const { worked } = each;
           if (
             worked === null ||
@@ -2269,6 +2287,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           return openIds.has(lineId(sentence)) ? [n] : [];
         });
         const unknown = [...unknownSet].sort((a, b) => a - b);
+        const unknownCites = [...unknownCitesSet].sort((a, b) => a - b);
+        const changedCites = [...changedCitesSet].sort((a, b) => a - b);
         for (const [index, sentence] of sentences.entries()) {
           if (!share) continue;
           const n = numberOf(index);
@@ -2306,6 +2326,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             unconfirmed,
             unreported,
             changed,
+            ...(unknownCites.length > 0 && { unknownCites }),
+            ...(changedCites.length > 0 && { changedCites }),
             unknown,
             changesNotKept,
             rowsNotGiven: [...rowsNotGiven],
@@ -2712,7 +2734,7 @@ function onEachValue(
 }
 
 function resultOf(
-  { verdict, explanation }: JudgedSentence,
+  { verdict, explanation, evidenceProblem }: JudgedSentence,
   evidence: readonly Citation[],
   libraryVersions: readonly CheckedVersion[],
 ): ClaimCheckResult {
@@ -2743,7 +2765,14 @@ function resultOf(
   };
   if (verdict === "supported" || verdict === "contradicted") {
     // The one thing IncarnaMind confirms: the verdict's quote is in its Document.
-    if (!quoted) return { verdict: "not-checked", reason: "no-evidence", detail: null, ...read };
+    if (!quoted) {
+      return {
+        verdict: "not-checked",
+        reason: evidenceProblem === "no-cite" ? "no-quote" : "no-evidence",
+        detail: null,
+        ...read,
+      };
+    }
     return { verdict, evidence: quoted, says: explanation, unsupported: null, ...judgment };
   }
   return {

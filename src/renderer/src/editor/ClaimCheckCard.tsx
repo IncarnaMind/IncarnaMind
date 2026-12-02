@@ -8,7 +8,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,9 +21,14 @@ import type {
   ClaimChange,
   ClaimCheckPart,
   ClaimPartSpan,
+  QuotedWords,
 } from "../../../core/api";
 import { changeView } from "../../../shared/checkChange";
-import { citedSpeakers, shownDocumentName } from "../../../shared/citations";
+import {
+  citedSpeakers,
+  type QuotedWordsOnPage,
+  shownDocumentName,
+} from "../../../shared/citations";
 import {
   checkedScope,
   checkedWith,
@@ -38,7 +42,13 @@ import { isOwnView, restsOnPassage } from "../../../shared/claimParts";
 import { hasKnownDomain } from "../../../shared/claimRows";
 import { quotedSourceText } from "../../../shared/figureSchedule";
 import { formulaText } from "../../../shared/formula";
-import { citationLocation, formatLocation, openKind } from "../../../shared/locations";
+import type { MessageKey } from "../../../shared/i18n";
+import {
+  citationLocation,
+  formatLocation,
+  openKind,
+  type Translate,
+} from "../../../shared/locations";
 import { stoppedAtBudget } from "../../../shared/readBudget";
 import { comparableSentence } from "../../../shared/sentences";
 import { checkedByMe } from "../../../shared/signOffs";
@@ -83,6 +93,7 @@ import {
   FirstReadingIcon,
   ImproveIcon,
   MineLineIcon,
+  marginClaimMarkIcon,
   OpenBesideLineIcon,
   PencilLineIcon,
   QuoteIcon,
@@ -177,6 +188,7 @@ import {
   keepFocusInside,
   returnAtEnds,
 } from "./cardFocus";
+import { placeChange } from "./changePlacement";
 import { useCardPlace } from "./checkPlace";
 import type { NumberedCitation } from "./citationNumbers";
 import { useReadableQuote } from "./citationScan";
@@ -260,7 +272,10 @@ const coversSentence = (text: string, span: { start: number; end: number }) =>
  * The card's Accept change that ⌘↩ presses, as it presses a change's Accept in the Note; null when
  * the key isn't ⌘↩ or the card has none, which leaves the key to whatever else takes it.
  */
-function acceptKeyed(event: KeyboardEvent, card: HTMLElement | null): HTMLButtonElement | null {
+export function acceptKeyed(
+  event: KeyboardEvent,
+  card: HTMLElement | null,
+): HTMLButtonElement | null {
   if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.isComposing) return null;
   const accept = card?.querySelector<HTMLButtonElement>('[data-testid="claim-accept-change"]');
   return accept && !accept.disabled ? accept : null;
@@ -295,91 +310,239 @@ function searchTheWeb(mindId: string, sentence: string): void {
   else void askInAssistant({ text, mindId });
 }
 
+/** Lazily allocated interaction state for a mark once the pointer or keyboard touches it (#3943). */
+export interface MarkInteraction {
+  askers: Set<string>;
+  timer: number | undefined;
+  mounted: boolean;
+  sourcePickerOpen: boolean;
+  enteredFromMark: boolean;
+  openedByKeyboard: boolean;
+  stopKeyboardTakesOver: (() => void) | null;
+}
+
+/** Mounted only for the rare closed mark whose Citations have failed `quotedWords` (#3943). */
+export function QuotedWordsWatcher({
+  asks,
+  mindId,
+  onChange,
+}: {
+  asks: readonly { words: QuotedWords; cited: CitationAttributes }[];
+  mindId: string;
+  onChange(onPage: QuotedWordsOnPage): void;
+}) {
+  const onPage = useQuotedWordsOnPage(asks, mindId, useContext(ConversationIdContext));
+  useEffect(() => {
+    onChange(onPage);
+  }, [onPage, onChange]);
+  return null;
+}
+
+export interface MarkDisplayInfo {
+  plus: boolean;
+  quotedAsks: readonly { words: QuotedWords; cited: CitationAttributes }[];
+  headingKey: MessageKey;
+}
+
+const NO_QUOTED_ASKS: readonly { words: QuotedWords; cited: CitationAttributes }[] = [];
+
+const markDisplayCache = new WeakMap<
+  ShownClaim["check"],
+  {
+    reads: ShownClaim["reads"];
+    shown: ShownClaim["shown"];
+    citations: ShownClaim["citations"];
+    readOnly: boolean;
+    info: MarkDisplayInfo;
+  }
+>();
+
 /**
- * A sentence check's mark in the margin (#96), level with the sentence's
- * first line: an amber "!", an outlined red "≠", a grey ring when it wasn't
- * checked, ↻ when it needs a re-check, a dashed ring around what a decision
- * model's first reading leans to while no verdict stands (#3118); with every
- * result shown (#3358), a quiet tick, with "+" when the Passage found can
- * become its Citation. A mark that doesn't show keeps its place, unseen, as
- * its card's anchor. Hovering or focusing it shows its card, and clicking
- * keeps the card until it is dismissed; Esc closes it and puts the caret back
- * in the sentence. While the card is open, its sentence is outlined.
+ * Computes a closed mark's `+` indicator, `quotedWords` asks, and state heading key, cached by
+ * `(check, reads, shown, citations)` so position-only shifts (typing, paste) do O(1) work (#3943).
  */
-export const ClaimMark = memo(function ClaimMark({
-  claim: given,
-  markKey = given.check.id,
+export function markDisplayInfo(
+  editor: Editor,
+  claim: ShownClaim,
+  readOnly: boolean,
+  quotedOnPage?: QuotedWordsOnPage,
+): MarkDisplayInfo {
+  const cacheable = quotedOnPage === undefined && claim.citations !== undefined;
+  if (cacheable) {
+    const cached = markDisplayCache.get(claim.check);
+    if (
+      cached &&
+      cached.reads === claim.reads &&
+      cached.shown === claim.shown &&
+      cached.citations === claim.citations &&
+      cached.readOnly === readOnly
+    ) {
+      return cached.info;
+    }
+  }
+  const state = claim.shown.state;
+  const awaiting = foundElsewhere(claim);
+  const needsAddable = !readOnly && (state === "supported" || awaiting) && claim.kind !== "chart";
+  const quotedAsks = needsAddable ? quotedWordsAsks(editor.state, claim) : NO_QUOTED_ASKS;
+  const rows = needsAddable ? claimPartRows(claim.reads) : undefined;
+  const plus = needsAddable
+    ? rows
+      ? citesMore(editor.state, claim, rows, quotedOnPage)
+      : citationDecision(editor.state, claim, quotedOnPage).kind === "add"
+    : false;
+  const info: MarkDisplayInfo = {
+    plus,
+    quotedAsks,
+    headingKey: checkStateKey(editor, claim),
+  };
+  if (cacheable) {
+    markDisplayCache.set(claim.check, {
+      reads: claim.reads,
+      shown: claim.shown,
+      citations: claim.citations,
+      readOnly,
+      info,
+    });
+  }
+  return info;
+}
+
+interface OpenClaimPopoverProps {
+  given: ShownClaim;
+  markKey: string;
+  editor: Editor;
+  mindId: string;
+  doc: Y.Doc;
+  place: string;
+  button: HTMLButtonElement;
+  readOnly: boolean;
+  pinned: boolean;
+  requestedFocus: boolean;
+  fixingBy: string | null;
+  byKeyboard: boolean;
+  t: Translate;
+  cardRef: RefObject<HTMLDivElement | null>;
+  interaction: MarkInteraction;
+  hold(source: string, on: boolean, now?: boolean): void;
+  dismiss(): void;
+  sourcePickerChanged(open: boolean): void;
+  returnToNote(): void;
+}
+
+function sameOpenPopoverProps(a: OpenClaimPopoverProps, b: OpenClaimPopoverProps): boolean {
+  return (
+    (a.given === b.given ||
+      (a.given.kind === b.given.kind &&
+        a.given.check === b.given.check &&
+        a.given.reads === b.given.reads &&
+        a.given.shown === b.given.shown &&
+        a.given.citations === b.given.citations &&
+        a.given.holdsWithItsText === b.given.holdsWithItsText)) &&
+    a.markKey === b.markKey &&
+    a.editor === b.editor &&
+    a.mindId === b.mindId &&
+    a.doc === b.doc &&
+    a.place === b.place &&
+    a.button === b.button &&
+    a.readOnly === b.readOnly &&
+    a.pinned === b.pinned &&
+    a.requestedFocus === b.requestedFocus &&
+    a.fixingBy === b.fixingBy &&
+    a.byKeyboard === b.byKeyboard &&
+    a.t === b.t &&
+    a.cardRef === b.cardRef &&
+    a.interaction === b.interaction &&
+    a.hold === b.hold &&
+    a.dismiss === b.dismiss &&
+    a.sourcePickerChanged === b.sourcePickerChanged &&
+    a.returnToNote === b.returnToNote
+  );
+}
+
+/**
+ * The open check card, outline, and all card-only store subscriptions: mounted only while a mark's
+ * card is pinned or peeking so hundreds of closed marks stay lightweight (#3943).
+ */
+export const OpenClaimPopover = memo(function OpenClaimPopover({
+  given,
+  markKey,
   editor,
   mindId,
   doc,
-  style,
-  reveal,
-  onRevealed,
-  inline = false,
-  shown,
-  selected = false,
-}: ClaimMarkProps) {
-  // Where the sentence is now: a mark isn't drawn again for an edit that only moved it. A result
-  // that came since waits for the margin, which decides whether it shows and plays its entrance.
-  const now = claimNow(editor.state, markKey, given);
-  const claim = readsTheSame(now, given) ? now : given;
-  const t = useT();
-  const state = claim.shown.state;
-  const running = useChecks((store) => store.running[mindId] !== undefined);
-  const mark = markOf(claim);
-  // Supported by the User's own notes alone: a box, so shape says it as well as colour (#335).
-  const ownNoteOnly = mark === "supported" && supportedByOwnNotesOnly(claim.reads);
-  const awaiting = foundElsewhere(claim);
-  // What a decision model's first reading leans to, while no verdict stands behind it (#3118).
-  const leaning = firstReadingShown(claim);
-  // The card opens by its mark, as two sentences can hold one check.
-  const id = markKey;
-  const place = useCardPlace(mindId);
-  const [button, setButton] = useState<HTMLButtonElement | null>(null);
-  const pinned = useChecks((store) => store.openClaim[place] === id);
-  const peeking = useChecks((store) => store.peekingClaim[place] === id);
-  const requestedFocus = useChecks((store) => store.focusClaim[place] === id);
-  /** Shown only because of the keyboard's focus: no pointer and no pin asks for it (#3102). */
-  const [byKeyboard, setByKeyboard] = useState(false);
-  /** The focus is in the card: Space or Enter on the mark went in. */
-  const [inCard, setInCard] = useState(false);
-  const enteredFromMark = useRef(false);
-  const askers = useRef(new Set<string>());
-  const timer = useRef<number | undefined>(undefined);
-  const mounted = useRef(true);
-  const card = useRef<HTMLDivElement>(null);
-  const sourcePickerOpen = useRef(false);
-  /** Whether the card was opened with the keyboard, whose Esc gives the caret back (#1762). */
-  const openedByKeyboard = useRef(false);
-  const open = claim.kind !== "chart" && (pinned || peeking);
-  // An open card follows every change to the Note, so what it offers is for the sentence as it is.
-  useEditorState({
-    editor: open ? editor : null,
-    selector: ({ transactionNumber }) => transactionNumber,
-    equalityFn: Object.is,
+  place,
+  button,
+  readOnly,
+  pinned,
+  requestedFocus,
+  fixingBy,
+  byKeyboard,
+  t,
+  cardRef,
+  interaction,
+  hold,
+  dismiss,
+  sourcePickerChanged,
+  returnToNote,
+}: OpenClaimPopoverProps) {
+  // Follow only changes to this sentence, its Citations, or editability so typing elsewhere in a
+  // long Note does not re-render the open card on every keystroke (#3943).
+  const live = useEditorState({
+    editor,
+    selector: ({ editor: current }) => {
+      const found = claimNow(current.state, markKey, given);
+      const cited = citationsOf(current.state, found);
+      const changeKey = readOnly
+        ? ""
+        : (() => {
+            const placed = placeChange(current.state, found);
+            return placed.ok
+              ? `ok:${placed.edits.map((e) => `${e.from - found.sentence.from}:${e.to - found.sentence.from}:${e.text}`).join(",")}`
+              : placed.why;
+          })();
+      const correctionsKey = readOnly
+        ? ""
+        : correctionsFor(current, found)
+            .map((c) => `${c.span?.start ?? ""}:${c.span?.end ?? ""}:${c.correction.from}`)
+            .join("|");
+      return {
+        claim: found,
+        cited,
+        editable: current.isEditable,
+        rowText: rowAt(current, found.sentence.from),
+        changeKey,
+        correctionsKey,
+        citedKey: cited
+          .map(
+            (each) =>
+              `${each.number}:${each.attributes.documentId ?? ""}:${each.attributes.contentHash ?? ""}:${each.attributes.passageId ?? ""}:${each.attributes.pageFrom ?? ""}:${each.attributes.pageTo ?? ""}:${each.attributes.location ?? ""}:${each.attributes.check ?? ""}:${each.attributes.quote ?? ""}:${each.attributes.quotedWords ?? ""}`,
+          )
+          .join("|"),
+      };
+    },
+    equalityFn: (a, b) =>
+      b !== null &&
+      a.editable === b.editable &&
+      a.rowText === b.rowText &&
+      a.changeKey === b.changeKey &&
+      a.correctionsKey === b.correctionsKey &&
+      a.citedKey === b.citedKey &&
+      readsTheSame(a.claim, b.claim),
   });
-  // A card taken away with the focus in it sends no blur.
-  useEffect(() => {
-    if (!open) setInCard(false);
-  }, [open]);
+  const claim = live.claim;
+  const currentClaim = () => claimNow(editor.state, markKey, claim);
+  const state = claim.shown.state;
+  const awaiting = foundElsewhere(claim);
+  const running = useChecks((store) => store.running[mindId] !== undefined);
+  const [inCard, setInCard] = useState(false);
   const onPage = useQuotedWordsOnPage(
-    (state === "supported" || awaiting) && claim.kind !== "chart"
-      ? quotedWordsAsks(editor.state, claim)
-      : [],
+    state === "supported" || awaiting ? quotedWordsAsks(editor.state, claim) : [],
     mindId,
     useContext(ConversationIdContext),
   );
-  const readOnly = useContext(InReplyContext);
   const decision =
-    !readOnly && (state === "supported" || awaiting) && claim.kind !== "chart"
+    !readOnly && (state === "supported" || awaiting)
       ? citationDecision(editor.state, claim, onPage)
       : NO_DECISION;
-  const rows = claimPartRows(claim.reads);
-  const plus =
-    !readOnly &&
-    (rows
-      ? (state === "supported" || awaiting) && citesMore(editor.state, claim, rows, onPage)
-      : decision.kind === "add");
   const added = useAddedDocuments((store) => store.byMind[mindId]?.[claim.check.id]?.length ?? 0);
   const heading = t(checkStateKey(editor, claim));
   const editing = useEdits((store) => store.pending[mindId] !== undefined);
@@ -410,148 +573,41 @@ export const ClaimMark = memo(function ClaimMark({
     claim.check.id,
     comparableSentence(claim.sentence.text),
   );
-  const fixingInNote = useFixingSentence(mindId, claim.check.id);
-  const fixingBy = readOnly ? null : fixingInNote;
-  const label = fixingBy
-    ? t("claim.fixing", { agent: fixingBy })
-    : ownNoteOnly
-      ? t("claim.ownNote")
-      : t("claim.mark.label", { state: heading });
-
-  /** `now`: the keyboard's focus shows or hides the card at once; the pointer waits (#3102). */
-  const hold = useCallback(
-    (source: string, on: boolean, now = false) => {
-      if (!mounted.current) return;
-      if (on) askers.current.add(source);
-      else if (!askers.current.delete(source)) return;
-      window.clearTimeout(timer.current);
-      const wanted = askers.current.size > 0;
-      const settle = () => {
-        if (!mounted.current) return;
-        if (wanted) setPeekingClaim(place, id);
-        else closePeekingClaim(place, id);
-        setByKeyboard(
-          wanted && [...askers.current].every((each) => each === "focus" || each === "card-focus"),
-        );
-      };
-      if (now) settle();
-      else timer.current = window.setTimeout(settle, wanted ? SHOW_MS : HIDE_MS);
-    },
-    [place, id],
-  );
-  /** Lets go of what the pointer holds, as another control's keyboard focus takes over (#3102). */
-  const dropPointer = useCallback(() => {
-    if (!mounted.current) return;
-    const hadPointer = askers.current.delete("pointer");
-    const hadCard = askers.current.delete("card");
-    if (!hadPointer && !hadCard) return;
-    window.clearTimeout(timer.current);
-    const wanted = askers.current.size > 0;
-    if (wanted) setPeekingClaim(place, id);
-    else closePeekingClaim(place, id);
-    setByKeyboard(
-      wanted && [...askers.current].every((each) => each === "focus" || each === "card-focus"),
-    );
-  }, [place, id]);
-  useEffect(
-    () =>
-      onKeyboardTakesOver((taker) => {
-        if (taker !== button) dropPointer();
-      }),
-    [button, dropPointer],
-  );
-  const sourcePickerChanged = useCallback(
-    (open: boolean) => {
-      if (sourcePickerOpen.current === open) return;
-      sourcePickerOpen.current = open;
-      hold("source-picker", open);
-    },
-    [hold],
-  );
-  const dismiss = useCallback(() => {
-    askers.current.clear();
-    window.clearTimeout(timer.current);
-    openedByKeyboard.current = false;
-    enteredFromMark.current = false;
-    closeOpenClaim(place, id);
-    closePeekingClaim(place, id);
-    setClaimFocus(place, null);
-    setByKeyboard(false);
-  }, [place, id]);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      askers.current.clear();
-      window.clearTimeout(timer.current);
-      closePeekingClaim(place, id);
-    };
-  }, [place, id]);
 
   // The ⋯ is first in Tab order, on the verdict's line where it is drawn; the focus starts on the
   // card's first action after it (#2869).
   const takeFirstAction = useCallback(() => {
-    focusFirstAction(card.current, button, FOCUS_LATER);
+    focusFirstAction(cardRef.current, button, FOCUS_LATER);
     setClaimFocus(place, null);
-  }, [place, button]);
+  }, [place, button, cardRef]);
   useEffect(() => {
-    if (requestedFocus) openedByKeyboard.current = true;
-  }, [requestedFocus]);
+    if (requestedFocus) interaction.openedByKeyboard = true;
+  }, [requestedFocus, interaction]);
   /** The focus fell out of the card when its action went, and waits on the mark for the next one (#2002). */
   const parked = useRef(false);
-  const wasOpen = useRef(false);
-  // Another card can take this one's place without dismissing it: a later mouse opening must not steal the focus.
-  useEffect(() => {
-    if (!open) {
-      if (wasOpen.current) {
-        askers.current.clear();
-        window.clearTimeout(timer.current);
-        setByKeyboard(false);
-      }
-      openedByKeyboard.current = false;
-      parked.current = false;
-      enteredFromMark.current = false;
-    }
-    wasOpen.current = open;
-  }, [open]);
   // A new verdict can take the focused action away: the focus would fall to the page, not the Mind.
   // A mark the User focused keeps the focus when the verdict comes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a verdict or finished run can replace the available actions.
   useEffect(() => {
     const active = document.activeElement;
     const waiting = parked.current && active === button;
-    if (!open || !openedByKeyboard.current || (active !== document.body && !waiting)) return;
-    focusFirstAction(card.current, button, FOCUS_LATER);
+    if (!interaction.openedByKeyboard || (active !== document.body && !waiting)) return;
+    focusFirstAction(cardRef.current, button, FOCUS_LATER);
     parked.current = document.activeElement === button;
-  }, [open, state, running, button]);
+  }, [state, running, button, cardRef, interaction]);
   // A card already open under the mouse: the popover only takes the focus as it first shows.
   useEffect(() => {
-    if (!requestedFocus || !open) return;
-    if (!card.current?.checkVisibility({ checkVisibilityCSS: true })) return;
+    if (!requestedFocus) return;
+    if (!cardRef.current?.checkVisibility({ checkVisibilityCSS: true })) return;
     takeFirstAction();
-  }, [requestedFocus, open, takeFirstAction]);
+  }, [requestedFocus, takeFirstAction, cardRef]);
   const initialFocus = useMemo(
     () => ({ current: requestedFocus ? { focus: takeFirstAction } : null }),
     [requestedFocus, takeFirstAction],
   );
 
-  const returnToNote = () => {
-    if (editor.isDestroyed || !editor.view.dom.checkVisibility()) return;
-    editor.view.focus();
-  };
-
-  const guided = useAppStore((app) => {
-    const progress = app.settings?.device.gettingStarted;
-    return state === "contradicted" && !progress?.mistakeSeen && citationStepOpen(progress);
-  });
-  // In the example's red ≠: opening its card, by a click or with Space or Enter, records that the check was seen.
-  const sawCheck = () => {
-    if (state === "contradicted")
-      useAppStore.getState().updateGettingStarted({ mistakeSeen: true });
-  };
-
   /**
-   * After an action the card goes, and the focus stays in the Mind.
+   * After an action the card goes, and the focus stays in the Note.
    * `inNote`: the action changed the note, so the focus goes back once React
    * has taken the card out, or the removal would take it from the note and
    * ⌘Z would reach the window's undo instead (#1620).
@@ -565,7 +621,532 @@ export const ClaimMark = memo(function ClaimMark({
     else inTheNote();
   };
 
-  const outlineLayer = button?.parentElement ?? null;
+  const shiftedPart = <T extends { citation: NumberedCitation }>(part: T): T => {
+    const delta = currentClaim().sentence.from - claim.sentence.from;
+    return delta === 0
+      ? part
+      : { ...part, citation: { ...part.citation, pos: part.citation.pos + delta } };
+  };
+
+  const outlineLayer = button.parentElement ?? null;
+
+  return (
+    <>
+      {outlineLayer && <ClaimOutline editor={editor} id={markKey} layer={outlineLayer} />}
+      {createPortal(
+        <Popover
+          anchor={button}
+          placement="bottom-end"
+          middleware={() => claimCardPlace(button)}
+          follows={() => badgeCorner(button)}
+          onDismiss={(how) => {
+            if (interaction.sourcePickerOpen) return;
+            if (how === "escape" && interaction.openedByKeyboard) returnToNote();
+            dismiss();
+          }}
+          initialFocus={initialFocus}
+          aria-label={t("claim.card.label", {
+            state: heading,
+            sentence: comparableSentence(claim.sentence.text),
+          })}
+          data-testid="claim-card"
+          data-check={state}
+          onPointerEnter={() => {
+            if (pointerMayAsk()) hold("card", true);
+          }}
+          onPointerMove={() => {
+            if (pointerMayAsk()) hold("card", true);
+          }}
+          onPointerLeave={() => hold("card", false)}
+          onFocus={() => {
+            setInCard(true);
+            hold("card-focus", true, true);
+          }}
+          onBlur={(event) => {
+            setInCard(false);
+            hold(
+              "card-focus",
+              false,
+              goingElsewhere(event.relatedTarget, event.currentTarget, button),
+            );
+          }}
+          onKeyDown={(event) => {
+            const accept = acceptKeyed(event.nativeEvent, cardRef.current);
+            if (accept) {
+              event.preventDefault();
+              if (!event.repeat) accept.click();
+              return;
+            }
+            if (!interaction.enteredFromMark) {
+              keepFocusInside(event, event.currentTarget);
+              return;
+            }
+            // Gone into from the mark: its ends and Esc lead back to the mark, not round the card (#3102).
+            if (returnAtEnds(event, event.currentTarget, button)) {
+              // Back on the mark by Tab: Esc there hides the card and leaves the focus on the mark.
+              interaction.openedByKeyboard = false;
+              return;
+            }
+            if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            interaction.openedByKeyboard = false;
+            button.focus();
+          }}
+        >
+          <ClaimCard
+            hint={<CardKeyHint shown={byKeyboard && !pinned && !inCard} />}
+            rootRef={cardRef}
+            claim={claim}
+            heading={heading}
+            doc={doc}
+            onSourcePickerChange={sourcePickerChanged}
+            checking={state === "checking" || running}
+            verified={verificationOf(doc)?.documentId ?? null}
+            cited={live.cited}
+            fixes={!readOnly && !fileOnly && offersFixes(editor, claim)}
+            notFound={!readOnly && offersNotFound(editor, claim)}
+            keep={!readOnly && offersKeepAsView(editor, claim)}
+            corrections={corrections}
+            editor={editor}
+            decision={decision}
+            added={added}
+            onAdd={() => {
+              addAsCitation(editor, currentClaim(), onPage);
+              done(true);
+            }}
+            onWiden={() => {
+              const nowDecision = citationDecision(editor.state, currentClaim(), onPage);
+              if (nowDecision.kind === "widen") widenCitation(editor, nowDecision);
+              done(true);
+            }}
+            onReplace={() => {
+              const nowDecision = citationDecision(editor.state, currentClaim(), onPage);
+              if (nowDecision.kind === "replace") replaceCitation(editor, nowDecision, onPage);
+              done(true);
+            }}
+            partCitations={{
+              claim,
+              onPage,
+              onAdd: (parts) => {
+                if (addPartCitations(editor, currentClaim(), parts, onPage) === "changed")
+                  useNotices
+                    .getState()
+                    .showError(new Error(translateNow("error.check.partChanged")));
+                done(true);
+              },
+              onWiden: (part) => {
+                widenCitation(editor, shiftedPart(part));
+                done(true);
+              },
+              onReplace: (part) => {
+                replaceCitation(editor, shiftedPart(part), onPage);
+                done(true);
+              },
+            }}
+            onCheckAgain={(allDocuments) => {
+              void checkAgain(editor, mindId, doc, currentClaim(), allDocuments);
+              done();
+            }}
+            onUseWording={(part) => {
+              applyDocumentWording(editor, currentClaim(), part);
+              done(true);
+            }}
+            onCheckPart={(span) => {
+              const now = currentClaim();
+              const opinion = opinionChecks(editor, doc).find(
+                (each) =>
+                  each.id === now.check.id &&
+                  each.span.start === span.start &&
+                  each.span.end === span.end,
+              );
+              if (opinion) checkOpinion(editor, mindId, doc, opinion, place);
+            }}
+            onOpen={done}
+            fixable={fixable}
+            onFix={() => {
+              const now = currentClaim();
+              if (fixable) {
+                void fixSentence(editor, mindId, doc, now);
+                done(true);
+                return;
+              }
+              // No model to rewrite it: the sentence is selected for the User's own words.
+              editor
+                .chain()
+                .focus()
+                .setTextSelection({ from: now.sentence.from, to: now.sentence.to })
+                .run();
+              done();
+            }}
+            onFindSources={() => {
+              useFindSources.getState().show({ query: sentenceOf(editor, currentClaim()) });
+              done();
+            }}
+            onSearchWeb={() => {
+              searchTheWeb(mindId, sentenceOf(editor, currentClaim()));
+              done();
+            }}
+            onTurnOnWebSearch={() => {
+              useAppStore.getState().openSettings("ai", "web-search");
+              done();
+            }}
+            onRemove={() => {
+              removeClaimMark(editor, currentClaim());
+              done();
+            }}
+            onCut={() => {
+              void cutUnsupported(editor, mindId, doc, currentClaim());
+              done();
+            }}
+            onCutSentence={() => {
+              cutSentence(editor, currentClaim());
+              done();
+            }}
+            onKeep={() => {
+              keepAsView(editor, currentClaim());
+              done();
+            }}
+            onCorrect={(span) => {
+              applyCorrection(editor, mindId, doc, currentClaim(), span);
+              done(true);
+            }}
+            change={ownChange}
+            onAccept={() => {
+              acceptChange(editor, mindId, doc, currentClaim(), !noModel);
+              done(true);
+            }}
+            use={!readOnly && !fileOnly && offersUseFigure(editor, claim)}
+            onUse={() => {
+              applyFigure(editor, mindId, doc, currentClaim());
+              done(true);
+            }}
+            ask={readOnly || askVerdictOf(editor, claim) === null || fixingBy ? [] : askable}
+            askFirst={noModel || fileOnly}
+            fileOnly={fileOnly}
+            asked={
+              fixingBy
+                ? t("claim.fixing", { agent: fixingBy })
+                : asked &&
+                  t(asked.read ? "agents.ask.read" : "agents.ask.waiting", { agent: asked.agent })
+            }
+            onAsk={(agent) => {
+              const sentence = askedSentenceOf(editor, currentClaim());
+              if (sentence) void askToFix(agent, mindId, editor.state, [sentence]);
+              done();
+            }}
+          />
+        </Popover>,
+        document.body,
+      )}
+    </>
+  );
+}, sameOpenPopoverProps);
+
+export interface MarginClaimButtonProps {
+  claim: ShownClaim;
+  markKey: string;
+  editor: Editor;
+  open: boolean;
+  guided: boolean;
+  fixingBy: string | null;
+  readOnly: boolean;
+  t: Translate;
+  style?: CSSProperties;
+  reveal: boolean;
+  inline: boolean;
+  shown: boolean;
+  selected: boolean;
+  quotedOnPage?: QuotedWordsOnPage;
+}
+
+function sameMarginButtonProps(a: MarginClaimButtonProps, b: MarginClaimButtonProps): boolean {
+  return (
+    (a.claim === b.claim ||
+      (a.claim.kind === b.claim.kind &&
+        a.claim.check === b.claim.check &&
+        a.claim.reads === b.claim.reads &&
+        a.claim.shown === b.claim.shown &&
+        a.claim.citations === b.claim.citations &&
+        a.claim.holdsWithItsText === b.claim.holdsWithItsText)) &&
+    a.markKey === b.markKey &&
+    a.editor === b.editor &&
+    a.open === b.open &&
+    a.guided === b.guided &&
+    a.fixingBy === b.fixingBy &&
+    a.readOnly === b.readOnly &&
+    a.t === b.t &&
+    a.reveal === b.reveal &&
+    a.inline === b.inline &&
+    a.shown === b.shown &&
+    a.selected === b.selected &&
+    a.quotedOnPage === b.quotedOnPage &&
+    sameStyle(a.style, b.style)
+  );
+}
+
+/**
+ * Zero-hook pure margin mark button for `MarginChecks` (#3943): all pointer, focus, keyboard, and
+ * popover state is handled once by `MarginChecks` via event delegation so mounting or shifting
+ * hundreds of marks allocates zero React hooks, effects, or closures.
+ */
+export const MarginClaimButton = memo(function MarginClaimButton({
+  claim: given,
+  markKey,
+  editor,
+  open,
+  guided,
+  fixingBy,
+  readOnly,
+  t,
+  style,
+  reveal,
+  inline,
+  shown,
+  selected,
+  quotedOnPage,
+}: MarginClaimButtonProps) {
+  const now = claimNow(editor.state, markKey, given);
+  const claim = readsTheSame(now, given) ? now : given;
+  const mark = markOf(claim);
+  const ownNoteOnly = mark === "supported" && supportedByOwnNotesOnly(claim.reads);
+  const awaiting = foundElsewhere(claim);
+  const leaning = firstReadingShown(claim);
+  const { plus, headingKey } = markDisplayInfo(editor, claim, readOnly, quotedOnPage);
+  const label = fixingBy
+    ? t("claim.fixing", { agent: fixingBy })
+    : ownNoteOnly
+      ? t("claim.ownNote")
+      : t("claim.mark.label", { state: t(headingKey) });
+
+  return (
+    <button
+      type="button"
+      data-testid="claim-mark"
+      data-mark-key={markKey}
+      data-check={mark}
+      data-fixing={fixingBy ? true : undefined}
+      data-claim={claim.check.id}
+      data-open={open || undefined}
+      data-guided={guided || undefined}
+      data-addable={plus || undefined}
+      data-waiting={awaiting || undefined}
+      data-leaning={leaning?.verdict}
+      data-own-note={ownNoteOnly || undefined}
+      data-quiet={shown ? undefined : true}
+      data-selected={selected || undefined}
+      className={`margin-check claim-mark ${inline ? "claim-mark--inline" : ""} ${reveal ? "margin-check--reveal" : ""}`}
+      style={style}
+      aria-label={label}
+      title={label}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-keyshortcuts={claim.kind === "chart" ? undefined : "Space Enter"}
+    >
+      {leaning ? (
+        <FirstReadingIcon verdict={leaning.verdict} className="margin-check-icon" />
+      ) : (
+        shown && marginClaimMarkIcon(fixingBy ? "checking" : mark, ownNoteOnly)
+      )}
+      {shown && plus && <span aria-hidden="true">+</span>}
+    </button>
+  );
+}, sameMarginButtonProps);
+
+/**
+ * Featherweight standalone check mark (#96, #3943): used by `ClaimMark` outside `MarginChecks`.
+ */
+export const MarginClaimMark = memo(function MarginClaimMark({
+  claim: given,
+  markKey = given.check.id,
+  editor,
+  mindId,
+  doc,
+  place,
+  pinned,
+  peeking,
+  requestedFocus,
+  guided,
+  fixingBy,
+  readOnly,
+  t,
+  style,
+  reveal,
+  onRevealed,
+  inline = false,
+  shown,
+  selected = false,
+}: MarginClaimMarkProps) {
+  // Where the sentence is now: a mark isn't drawn again for an edit that only moved it. A result
+  // that came since waits for the margin, which decides whether it shows and plays its entrance.
+  const now = claimNow(editor.state, markKey, given);
+  const claim = readsTheSame(now, given) ? now : given;
+  const state = claim.shown.state;
+  const mark = markOf(claim);
+  // Supported by the User's own notes alone: a box, so shape says it as well as colour (#335).
+  const ownNoteOnly = mark === "supported" && supportedByOwnNotesOnly(claim.reads);
+  const awaiting = foundElsewhere(claim);
+  // What a decision model's first reading leans to, while no verdict stands behind it (#3118).
+  const leaning = firstReadingShown(claim);
+  // The card opens by its mark, as two sentences can hold one check.
+  const id = markKey;
+  const open = claim.kind !== "chart" && (pinned || peeking);
+
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  // Only triggers a re-render if this mark mounts already open before its button ref attaches.
+  const [mountedButton, setMountedButton] = useState<HTMLButtonElement | null>(null);
+  const mountedButtonRef = useRef(mountedButton);
+  mountedButtonRef.current = mountedButton;
+  const setButton = useCallback((element: HTMLButtonElement | null) => {
+    buttonRef.current = element;
+    if (openRef.current && element !== mountedButtonRef.current) setMountedButton(element);
+  }, []);
+  const button = buttonRef.current ?? mountedButton;
+
+  /** Shown only because of the keyboard's focus: no pointer and no pin asks for it (#3102). */
+  const [byKeyboard, setByKeyboard] = useState(false);
+  const interactionRef = useRef<MarkInteraction | null>(null);
+  const ensureInteraction = useCallback((): MarkInteraction => {
+    if (!interactionRef.current) {
+      interactionRef.current = {
+        askers: new Set<string>(),
+        timer: undefined,
+        mounted: true,
+        sourcePickerOpen: false,
+        enteredFromMark: false,
+        openedByKeyboard: false,
+        stopKeyboardTakesOver: null,
+      };
+    }
+    return interactionRef.current;
+  }, []);
+
+  const [quotedOnPage, setQuotedOnPage] = useState<QuotedWordsOnPage | undefined>(undefined);
+  const { plus, quotedAsks, headingKey } = markDisplayInfo(editor, claim, readOnly, quotedOnPage);
+  const heading = t(headingKey);
+  const label = fixingBy
+    ? t("claim.fixing", { agent: fixingBy })
+    : ownNoteOnly
+      ? t("claim.ownNote")
+      : t("claim.mark.label", { state: heading });
+
+  const dropPointer = useCallback(() => {
+    const inter = interactionRef.current;
+    if (!inter?.mounted) return;
+    const hadPointer = inter.askers.delete("pointer");
+    const hadCard = inter.askers.delete("card");
+    if (!hadPointer && !hadCard) return;
+    inter.stopKeyboardTakesOver?.();
+    inter.stopKeyboardTakesOver = null;
+    window.clearTimeout(inter.timer);
+    const wanted = inter.askers.size > 0;
+    if (wanted) setPeekingClaim(place, id);
+    else closePeekingClaim(place, id);
+    setByKeyboard(
+      wanted && [...inter.askers].every((each) => each === "focus" || each === "card-focus"),
+    );
+  }, [place, id]);
+
+  /** `now`: the keyboard's focus shows or hides the card at once; the pointer waits (#3102). */
+  const hold = useCallback(
+    (source: string, on: boolean, now = false) => {
+      const inter = on ? ensureInteraction() : interactionRef.current;
+      if (!inter?.mounted) return;
+      if (on) inter.askers.add(source);
+      else if (!inter.askers.delete(source)) return;
+      const hasPointer = inter.askers.has("pointer") || inter.askers.has("card");
+      if (hasPointer && !inter.stopKeyboardTakesOver) {
+        inter.stopKeyboardTakesOver = onKeyboardTakesOver((taker) => {
+          if (taker !== buttonRef.current) dropPointer();
+        });
+      } else if (!hasPointer && inter.stopKeyboardTakesOver) {
+        inter.stopKeyboardTakesOver();
+        inter.stopKeyboardTakesOver = null;
+      }
+      window.clearTimeout(inter.timer);
+      const wanted = inter.askers.size > 0;
+      const settle = () => {
+        if (!inter.mounted) return;
+        if (wanted) setPeekingClaim(place, id);
+        else closePeekingClaim(place, id);
+        setByKeyboard(
+          wanted && [...inter.askers].every((each) => each === "focus" || each === "card-focus"),
+        );
+      };
+      if (now) settle();
+      else inter.timer = window.setTimeout(settle, wanted ? SHOW_MS : HIDE_MS);
+    },
+    [place, id, ensureInteraction, dropPointer],
+  );
+  const sourcePickerChanged = useCallback(
+    (pickerOpen: boolean) => {
+      const inter = pickerOpen ? ensureInteraction() : interactionRef.current;
+      if (!inter || inter.sourcePickerOpen === pickerOpen) return;
+      inter.sourcePickerOpen = pickerOpen;
+      hold("source-picker", pickerOpen);
+    },
+    [ensureInteraction, hold],
+  );
+  const dismiss = useCallback(() => {
+    const inter = interactionRef.current;
+    if (inter) {
+      inter.askers.clear();
+      inter.stopKeyboardTakesOver?.();
+      inter.stopKeyboardTakesOver = null;
+      window.clearTimeout(inter.timer);
+      inter.openedByKeyboard = false;
+      inter.enteredFromMark = false;
+    }
+    closeOpenClaim(place, id);
+    closePeekingClaim(place, id);
+    setClaimFocus(place, null);
+    setByKeyboard(false);
+  }, [place, id]);
+
+  useEffect(() => {
+    if (interactionRef.current) interactionRef.current.mounted = true;
+    return () => {
+      const inter = interactionRef.current;
+      if (!inter) return;
+      inter.mounted = false;
+      inter.askers.clear();
+      inter.stopKeyboardTakesOver?.();
+      inter.stopKeyboardTakesOver = null;
+      window.clearTimeout(inter.timer);
+      closePeekingClaim(place, id);
+    };
+  }, [place, id]);
+
+  const wasOpen = useRef(false);
+  // Another card can take this one's place without dismissing it: a later mouse opening must not steal the focus.
+  useEffect(() => {
+    if (!open && wasOpen.current) {
+      const inter = interactionRef.current;
+      if (inter) {
+        inter.askers.clear();
+        inter.stopKeyboardTakesOver?.();
+        inter.stopKeyboardTakesOver = null;
+        window.clearTimeout(inter.timer);
+        inter.openedByKeyboard = false;
+        inter.enteredFromMark = false;
+      }
+      setByKeyboard(false);
+    }
+    wasOpen.current = open;
+  }, [open]);
+
+  const returnToNote = useCallback(() => {
+    if (editor.isDestroyed || !editor.view.dom.checkVisibility()) return;
+    editor.view.focus();
+  }, [editor]);
+
+  // In the example's red ≠: opening its card, by a click or with Space or Enter, records that the check was seen.
+  const sawCheck = () => {
+    if (state === "contradicted")
+      useAppStore.getState().updateGettingStarted({ mistakeSeen: true });
+  };
 
   return (
     <>
@@ -601,16 +1182,18 @@ export const ClaimMark = memo(function ClaimMark({
         onPointerLeave={() => hold("pointer", false)}
         aria-keyshortcuts={claim.kind === "chart" ? undefined : "Space Enter"}
         onFocus={(event) => {
-          enteredFromMark.current = false;
+          if (interactionRef.current) interactionRef.current.enteredFromMark = false;
           if (isQuietFocus(event.currentTarget) || cameBack(event.nativeEvent)) return;
           if (event.currentTarget.matches(":focus-visible")) keyboardTakesOver(event.currentTarget);
           hold("focus", true, true);
         }}
-        onBlur={(event) => hold("focus", false, goingElsewhere(event.relatedTarget, card.current))}
+        onBlur={(event) =>
+          hold("focus", false, goingElsewhere(event.relatedTarget, cardRef.current))
+        }
         // Space and Enter go into the card the focus shows; they don't pin it (#3102).
         onKeyDown={(event) => {
           if (claim.kind === "chart" || event.nativeEvent.isComposing) return;
-          const accept = acceptKeyed(event.nativeEvent, card.current);
+          const accept = acceptKeyed(event.nativeEvent, cardRef.current);
           if (accept) {
             event.preventDefault();
             if (!event.repeat) accept.click();
@@ -619,7 +1202,7 @@ export const ClaimMark = memo(function ClaimMark({
           if (!isSpaceKey(event) && !(event.key === "Enter" && !event.shiftKey)) return;
           event.preventDefault();
           if (event.repeat) return;
-          enteredFromMark.current = true;
+          ensureInteraction().enteredFromMark = true;
           // A focus that came back shows no card: Space or Enter shows it, and goes in.
           hold("focus", true, true);
           setClaimFocus(place, id);
@@ -654,211 +1237,75 @@ export const ClaimMark = memo(function ClaimMark({
         )}
         {shown && plus && <span aria-hidden="true">+</span>}
       </button>
-      {open && outlineLayer && <ClaimOutline editor={editor} id={id} layer={outlineLayer} />}
-      {open &&
-        button &&
-        createPortal(
-          <Popover
-            anchor={button}
-            placement="bottom-end"
-            middleware={() => claimCardPlace(button)}
-            follows={() => badgeCorner(button)}
-            onDismiss={(how) => {
-              if (sourcePickerOpen.current) return;
-              if (how === "escape" && openedByKeyboard.current) returnToNote();
-              dismiss();
-            }}
-            initialFocus={initialFocus}
-            aria-label={t("claim.card.label", {
-              state: heading,
-              sentence: comparableSentence(claim.sentence.text),
-            })}
-            data-testid="claim-card"
-            data-check={state}
-            onPointerEnter={() => {
-              if (pointerMayAsk()) hold("card", true);
-            }}
-            onPointerMove={() => {
-              if (pointerMayAsk()) hold("card", true);
-            }}
-            onPointerLeave={() => hold("card", false)}
-            onFocus={() => {
-              setInCard(true);
-              hold("card-focus", true, true);
-            }}
-            onBlur={(event) => {
-              setInCard(false);
-              hold(
-                "card-focus",
-                false,
-                goingElsewhere(event.relatedTarget, event.currentTarget, button),
-              );
-            }}
-            onKeyDown={(event) => {
-              const accept = acceptKeyed(event.nativeEvent, card.current);
-              if (accept) {
-                event.preventDefault();
-                if (!event.repeat) accept.click();
-                return;
-              }
-              if (!enteredFromMark.current) {
-                keepFocusInside(event, event.currentTarget);
-                return;
-              }
-              // Gone into from the mark: its ends and Esc lead back to the mark, not round the card (#3102).
-              if (returnAtEnds(event, event.currentTarget, button)) {
-                // Back on the mark by Tab: Esc there hides the card and leaves the focus on the mark.
-                openedByKeyboard.current = false;
-                return;
-              }
-              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              openedByKeyboard.current = false;
-              button.focus();
-            }}
-          >
-            <ClaimCard
-              hint={<CardKeyHint shown={byKeyboard && !pinned && !inCard} />}
-              rootRef={card}
-              claim={claim}
-              heading={heading}
-              doc={doc}
-              onSourcePickerChange={sourcePickerChanged}
-              checking={state === "checking" || running}
-              verified={verificationOf(doc)?.documentId ?? null}
-              cited={citationsOf(editor.state, claim)}
-              fixes={!readOnly && !fileOnly && offersFixes(editor, claim)}
-              notFound={!readOnly && offersNotFound(editor, claim)}
-              keep={!readOnly && offersKeepAsView(editor, claim)}
-              corrections={corrections}
-              editor={editor}
-              decision={decision}
-              added={added}
-              onAdd={() => {
-                addAsCitation(editor, claim, onPage);
-                done(true);
-              }}
-              onWiden={() => {
-                if (decision.kind === "widen") widenCitation(editor, decision);
-                done(true);
-              }}
-              onReplace={() => {
-                if (decision.kind === "replace") replaceCitation(editor, decision, onPage);
-                done(true);
-              }}
-              partCitations={{
-                claim,
-                onPage,
-                onAdd: (parts) => {
-                  if (addPartCitations(editor, claim, parts, onPage) === "changed")
-                    useNotices
-                      .getState()
-                      .showError(new Error(translateNow("error.check.partChanged")));
-                  done(true);
-                },
-                onWiden: (part) => {
-                  widenCitation(editor, part);
-                  done(true);
-                },
-                onReplace: (part) => {
-                  replaceCitation(editor, part, onPage);
-                  done(true);
-                },
-              }}
-              onCheckAgain={(allDocuments) => {
-                void checkAgain(editor, mindId, doc, claim, allDocuments);
-                done();
-              }}
-              onUseWording={(part) => {
-                applyDocumentWording(editor, claim, part);
-                done(true);
-              }}
-              onCheckPart={(span) => {
-                const opinion = opinionChecks(editor, doc).find(
-                  (each) =>
-                    each.id === claim.check.id &&
-                    each.span.start === span.start &&
-                    each.span.end === span.end,
-                );
-                if (opinion) checkOpinion(editor, mindId, doc, opinion, place);
-              }}
-              onOpen={done}
-              fixable={fixable}
-              onFix={() => {
-                if (fixable) {
-                  void fixSentence(editor, mindId, doc, claim);
-                  done(true);
-                  return;
-                }
-                // No model to rewrite it: the sentence is selected for the User's own words.
-                editor
-                  .chain()
-                  .focus()
-                  .setTextSelection({ from: claim.sentence.from, to: claim.sentence.to })
-                  .run();
-                done();
-              }}
-              onFindSources={() => {
-                useFindSources.getState().show({ query: sentenceOf(editor, claim) });
-                done();
-              }}
-              onSearchWeb={() => {
-                searchTheWeb(mindId, sentenceOf(editor, claim));
-                done();
-              }}
-              onTurnOnWebSearch={() => {
-                useAppStore.getState().openSettings("ai", "web-search");
-                done();
-              }}
-              onRemove={() => {
-                removeClaimMark(editor, claim);
-                done();
-              }}
-              onCut={() => {
-                void cutUnsupported(editor, mindId, doc, claim);
-                done();
-              }}
-              onCutSentence={() => {
-                cutSentence(editor, claim);
-                done();
-              }}
-              onKeep={() => {
-                keepAsView(editor, claim);
-                done();
-              }}
-              onCorrect={(span) => {
-                applyCorrection(editor, mindId, doc, claim, span);
-                done(true);
-              }}
-              change={ownChange}
-              onAccept={() => {
-                acceptChange(editor, mindId, doc, claim, !noModel);
-                done(true);
-              }}
-              use={!readOnly && !fileOnly && offersUseFigure(editor, claim)}
-              onUse={() => {
-                applyFigure(editor, mindId, doc, claim);
-                done(true);
-              }}
-              ask={readOnly || askVerdictOf(editor, claim) === null || fixingBy ? [] : askable}
-              askFirst={noModel || fileOnly}
-              fileOnly={fileOnly}
-              asked={
-                fixingBy
-                  ? t("claim.fixing", { agent: fixingBy })
-                  : asked &&
-                    t(asked.read ? "agents.ask.read" : "agents.ask.waiting", { agent: asked.agent })
-              }
-              onAsk={(agent) => {
-                const sentence = askedSentenceOf(editor, claim);
-                if (sentence) void askToFix(agent, mindId, editor.state, [sentence]);
-                done();
-              }}
-            />
-          </Popover>,
-          document.body,
-        )}
+      {quotedAsks.length > 0 && !open && (
+        <QuotedWordsWatcher asks={quotedAsks} mindId={mindId} onChange={setQuotedOnPage} />
+      )}
+      {open && button && (
+        <OpenClaimPopover
+          given={claim}
+          markKey={id}
+          editor={editor}
+          mindId={mindId}
+          doc={doc}
+          place={place}
+          button={button}
+          readOnly={readOnly}
+          pinned={pinned}
+          requestedFocus={requestedFocus}
+          fixingBy={fixingBy}
+          byKeyboard={byKeyboard}
+          t={t}
+          cardRef={cardRef}
+          interaction={ensureInteraction()}
+          hold={hold}
+          dismiss={dismiss}
+          sourcePickerChanged={sourcePickerChanged}
+          returnToNote={returnToNote}
+        />
+      )}
     </>
+  );
+}, sameMarginMarkProps);
+
+/**
+ * A sentence check's mark in the margin (#96), level with the sentence's
+ * first line: an amber "!", an outlined red "≠", a grey ring when it wasn't
+ * checked, ↻ when it needs a re-check, a dashed ring around what a decision
+ * model's first reading leans to while no verdict stands (#3118); with every
+ * result shown (#3358), a quiet tick, with "+" when the Passage found can
+ * become its Citation. A mark that doesn't show keeps its place, unseen, as
+ * its card's anchor. Hovering or focusing it shows its card, and clicking
+ * keeps the card until it is dismissed; Esc closes it and puts the caret back
+ * in the sentence. While the card is open, its sentence is outlined.
+ */
+export const ClaimMark = memo(function ClaimMark(props: ClaimMarkProps) {
+  const { claim, markKey = claim.check.id, mindId } = props;
+  const t = useT();
+  const place = useCardPlace(mindId);
+  const pinned = useChecks((store) => store.openClaim[place] === markKey);
+  const peeking = useChecks((store) => store.peekingClaim[place] === markKey);
+  const requestedFocus = useChecks((store) => store.focusClaim[place] === markKey);
+  const readOnly = useContext(InReplyContext);
+  const fixingInNote = useFixingSentence(mindId, claim.check.id);
+  const guided = useAppStore((app) => {
+    const progress = app.settings?.device.gettingStarted;
+    return (
+      claim.shown.state === "contradicted" && !progress?.mistakeSeen && citationStepOpen(progress)
+    );
+  });
+  return (
+    <MarginClaimMark
+      {...props}
+      markKey={markKey}
+      place={place}
+      pinned={pinned}
+      peeking={peeking}
+      requestedFocus={requestedFocus}
+      guided={guided}
+      fixingBy={readOnly ? null : fixingInNote}
+      readOnly={readOnly}
+      t={t}
+    />
   );
 }, sameMarkProps);
 
@@ -878,6 +1325,17 @@ interface ClaimMarkProps {
   shown: boolean;
   /** Whether the selection covers its whole sentence. */
   selected?: boolean;
+}
+
+interface MarginClaimMarkProps extends ClaimMarkProps {
+  place: string;
+  pinned: boolean;
+  peeking: boolean;
+  requestedFocus: boolean;
+  guided: boolean;
+  fixingBy: string | null;
+  readOnly: boolean;
+  t: Translate;
 }
 
 const sameStyle = (a: CSSProperties | undefined, b: CSSProperties | undefined) => {
@@ -904,6 +1362,20 @@ function sameMarkProps(a: ClaimMarkProps, b: ClaimMarkProps): boolean {
     a.shown === b.shown &&
     a.selected === b.selected &&
     sameStyle(a.style, b.style)
+  );
+}
+
+function sameMarginMarkProps(a: MarginClaimMarkProps, b: MarginClaimMarkProps): boolean {
+  return (
+    sameMarkProps(a, b) &&
+    a.place === b.place &&
+    a.pinned === b.pinned &&
+    a.peeking === b.peeking &&
+    a.requestedFocus === b.requestedFocus &&
+    a.guided === b.guided &&
+    a.fixingBy === b.fixingBy &&
+    a.readOnly === b.readOnly &&
+    a.t === b.t
   );
 }
 
@@ -1363,16 +1835,39 @@ export function ClaimCard({
   // The quotes are ruled off from the top and the foot only while they scroll (#3715).
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrolls, setScrolls] = useState(false);
-  useLayoutEffect(() => {
+  useEffect(() => {
     const area = scrollRef.current;
     if (!area || typeof ResizeObserver !== "function") return;
     const measure = () => setScrolls(area.scrollHeight > area.clientHeight + 1);
-    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(area);
-    for (const child of area.children) observer.observe(child);
-    return () => observer.disconnect();
-  });
+    const observed = new Set<Element>();
+    const syncChildren = () => {
+      const current = new Set(area.children);
+      for (const prev of observed) {
+        if (!current.has(prev)) {
+          observer.unobserve(prev);
+          observed.delete(prev);
+        }
+      }
+      for (const child of current) {
+        if (!observed.has(child)) {
+          observer.observe(child);
+          observed.add(child);
+        }
+      }
+    };
+    syncChildren();
+    const children = new MutationObserver(() => {
+      syncChildren();
+      measure();
+    });
+    children.observe(area, { childList: true });
+    return () => {
+      observer.disconnect();
+      children.disconnect();
+    };
+  }, []);
 
   // A figure written as bare digits names the unit its Document states, which it was read in (#2864).
   const statedUnits =
@@ -1494,12 +1989,12 @@ export function ClaimCard({
     (id) =>
       editor.isEditable &&
       noteDocOf(editor) !== null &&
-      partCitationOwner(editor.state.doc, id) !== null,
+      partCitationOwner(editor.state, id) !== null,
   );
   const signs = signable.map((id) => {
-    const owner = partCitationOwner(editor.state.doc, id);
+    const owner = partCitationOwner(editor.state, id);
     return owner
-      ? citationSignOff(records, editor.state.doc, id, owner.citation, versions, personId)
+      ? citationSignOff(records, editor.state, id, owner.citation, versions, personId)
       : null;
   });
   const signedAll = signable.length > 0 && signs.every(checkedByMe);

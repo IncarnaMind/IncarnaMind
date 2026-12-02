@@ -280,7 +280,7 @@ describe("text written before cite, read as more Blocks once an Analysis has run
       );
       const [change] = changesIn(answer);
       expect(change?.selfCheck).toMatchObject({ cited: 1, failed: 0 });
-      const marked = claimSpans(readMind(client)).map((span) =>
+      const marked = claimSpans(readMind(client), null).map((span) =>
         span.sentence.text.replaceAll(INLINE_NODE, "").trim(),
       );
       expect(marked).toContain("North revenue was 270.5 .");

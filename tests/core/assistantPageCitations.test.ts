@@ -33,7 +33,7 @@ const REPORT = "Made “Tide notes” with a short summary of spring tides happe
 
 /** Each sentence a check marked, with its mark's state, as the Note holds them. */
 const markedIn = (page: Parameters<typeof readMind>[0]) =>
-  claimSpans(readMind(page)).map((span) => [
+  claimSpans(readMind(page), null).map((span) => [
     span.sentence.text.replaceAll(INLINE_NODE, "").trim(),
     span.check.state,
   ]);

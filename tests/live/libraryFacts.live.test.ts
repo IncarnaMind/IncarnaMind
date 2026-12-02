@@ -202,7 +202,7 @@ async function checkedAsNote(
   await mind.settled();
   await core.checkMind({ requestId: `check-${randomUUID()}`, mindId: note.id, mode: "all" });
   await mind.settled();
-  const check = claimSpans(readMind(mind))[0]?.check;
+  const check = claimSpans(readMind(mind), null)[0]?.check;
   const opinions = readOpinionSentences(mind.doc);
   const leftOut = [...(check?.parts ?? []), ...opinions.flatMap((each) => each.parts)].flatMap(
     (part) =>

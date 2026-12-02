@@ -173,7 +173,7 @@ async function askToFix(core: Core, pairingId: string, agent: Agent, saved: Save
   const checkNote = saved.mindId ?? "";
   const client = await connectToMind(core, checkNote);
   await client.settled();
-  const flagged = claimSpans(readMind(client)).find((span) => span.sentence.text === SOUTH);
+  const flagged = claimSpans(readMind(client), null).find((span) => span.sentence.text === SOUTH);
   if (!flagged) throw new Error("The flagged claim has no mark.");
   await core.askAgent({
     pairingId,
