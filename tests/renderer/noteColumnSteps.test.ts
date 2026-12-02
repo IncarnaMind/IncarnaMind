@@ -894,6 +894,143 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(list?.lastElementChild?.querySelector('[data-testid="own-first"]')).toBe(notices[0]);
   });
 
+  // protects=hand_over_file cards deduplicate per fileId across polls and v2 upgrades, coexist beside save_as_word cards, and show plain-words why when mindId is null (#3653, #3963); fails_when=polling or v2 stacks duplicate cards or omits the unchecked reason
+  test("deduplicates handed-over file cards per fileId across polls and v2 and renders beside save_as_word", async () => {
+    const turn = makeTurn("turn-handed", {
+      outcome: "landed",
+      reply: "Saved the Word brief and handed over your workbook and deck.",
+    });
+    const why = "Not checked: more than 1,000 typed numbers.";
+    useAppStore.setState({
+      documents: [
+        { id: "d-deck", name: "Board review" },
+        { id: "d-wb", name: "Large model" },
+      ] as never,
+      minds: [
+        { id: MIND_ID, title: "Harbour notes", autoTitle: "", folderId: "folder-1" },
+        { id: "m-v2", title: "Board review", autoTitle: "", folderId: "folder-1" },
+      ] as never,
+    });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-handed": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            {
+              kind: "call",
+              tool: "save_as_word",
+              summary: "Harbour brief",
+              done: true,
+              file: {
+                path: "/Users/ada/Documents/IncarnaMind/Harbour brief.docx",
+                name: "Harbour brief.docx",
+              },
+            },
+            {
+              kind: "call",
+              tool: "hand_over_file",
+              summary: "Board review",
+              done: true,
+              handed: {
+                fileId: "f-deck",
+                documentId: "d-deck",
+                mindId: "m-v1",
+                kind: "pptx",
+                title: "Board review",
+                version: 1,
+                status: "running",
+                why: null,
+              },
+            },
+            // Poll on same fileId while running -> updates in place, no duplicate card.
+            {
+              kind: "call",
+              tool: "hand_over_file",
+              summary: "Board review",
+              done: true,
+              handed: {
+                fileId: "f-deck",
+                documentId: "d-deck",
+                mindId: "m-v2",
+                kind: "pptx",
+                title: "Board review",
+                version: 2,
+                status: "checked",
+                why: null,
+              },
+            },
+            // Second distinct file over 1,000 typed numbers -> mindId: null with why.
+            {
+              kind: "call",
+              tool: "hand_over_file",
+              summary: "Large model",
+              done: true,
+              handed: {
+                fileId: "f-wb",
+                documentId: "d-wb",
+                mindId: null,
+                kind: "xlsx",
+                title: "Large model",
+                version: 1,
+                status: "not-checked",
+                why,
+              },
+            },
+            // Failed hand_over_file -> no card, shown as failed step.
+            {
+              kind: "call",
+              tool: "hand_over_file",
+              summary: "Outside",
+              done: false,
+            },
+          ],
+          model: null,
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:05.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+    const cards = [...container.querySelectorAll('[data-testid="note-column-saved"]')];
+    expect(cards).toHaveLength(3);
+    // Card 0: save_as_word (.docx extension stripped to match handed-over cards)
+    expect(cards[0]?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour brief");
+    expect(cards[0]?.querySelector('[data-testid="note-column-saved-show"]')).not.toBeNull();
+    // Card 1: deduplicated Board review (v2, Check opens m-v2)
+    expect(cards[1]?.getAttribute("data-handed-file")).toBe("f-deck");
+    expect(cards[1]?.textContent).toContain("Board review");
+    expect(cards[1]?.querySelector('[data-testid="note-column-saved-check"]')).not.toBeNull();
+    const openMind = vi.fn();
+    useAppStore.setState({ openMind });
+    await act(async () => {
+      (
+        cards[1]?.querySelector(
+          '[data-testid="note-column-saved-check"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    expect(openMind).toHaveBeenCalledWith("m-v2");
+    // Card 2: Large model (mindId null -> Open only + why line)
+    expect(cards[2]?.getAttribute("data-handed-file")).toBe("f-wb");
+    expect(cards[2]?.querySelector('[data-testid="note-column-saved-check"]')).toBeNull();
+    expect(cards[2]?.querySelector('[data-testid="note-column-saved-why"]')?.textContent).toBe(why);
+    // Failed hand_over_file stays visible under the folded step line.
+    expect(
+      container.querySelector('[data-testid="note-column-failed-steps"]')?.textContent,
+    ).toContain("Couldn’t add “Outside” to your Library");
+  });
+
   // protects=opened step labels for read_passages(documentIds) stay bounded to two names plus the rest at 1, 2, 3 and 40 Documents in both EN and zh-CN, without quoting the remainder (#3977); fails_when=40 names render or the count falls inside quotes
   test.each([
     {

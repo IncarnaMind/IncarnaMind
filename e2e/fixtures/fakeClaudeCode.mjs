@@ -83,6 +83,7 @@
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
+  copyFileSync,
   existsSync,
   readFileSync,
   renameSync,
@@ -826,6 +827,24 @@ async function run(message) {
         subtype: "success",
         is_error: false,
         result: readOr(`${modeFile}.reply`, "") || "I saved your note as a Word file.",
+      });
+      return;
+    }
+    if (mode === "hand-over-cards") {
+      // Runs save_as_word and/or hand_over_file from the conversation's own folder (#3653, #3963).
+      const plan = JSON.parse(readOr(`${modeFile}.handover.json`, "{}"));
+      if (plan.word) await use("save_as_word", { mindId });
+      for (const item of plan.files ?? []) {
+        const dest = join(process.cwd(), item.name);
+        copyFileSync(item.source, dest);
+        await use("hand_over_file", { path: dest });
+      }
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: readOr(`${modeFile}.reply`, "") || "Done.",
       });
       return;
     }

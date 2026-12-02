@@ -97,6 +97,7 @@ import { repeatedLength, withoutOverlap } from "../answers/documentText";
 import {
   type AgentActivity,
   type AgentCitationShown,
+  type AgentHandedFileInfo,
   type AgentNoteChange,
   type AgentOpened,
   type AgentSavedFile,
@@ -2382,6 +2383,8 @@ interface Done<T> {
   summary?: string;
   /** The file it saved in the Output location, for the step a Note's conversation shows (#3751). */
   saved?: AgentSavedFile;
+  /** The file it handed over to the Library, for the step a Note's conversation shows (#3653). */
+  handed?: AgentHandedFileInfo;
   /** Bounded Document names and total count for a multi-Document read step (#3977). */
   readBatch?: NoteReadBatch;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
@@ -3020,6 +3023,7 @@ export function createAgentAccess(
       rest: Partial<AgentActivity>,
       requestId?: string,
       saved?: AgentSavedFile,
+      handed?: AgentHandedFileInfo,
       readBatch?: NoteReadBatch,
     ) => {
       const activity = {
@@ -3042,6 +3046,7 @@ export function createAgentAccess(
       const heard = {
         ...activity,
         ...(saved && { saved }),
+        ...(handed && { handed }),
         ...(readBatch && { readBatch }),
       };
       if (hears) hears.called(heard);
@@ -3082,6 +3087,7 @@ export function createAgentAccess(
         },
         done.requestId,
         done.saved,
+        done.handed,
         done.readBatch,
       );
       return bounded;
@@ -6707,6 +6713,7 @@ export function createAgentAccess(
     deps,
     t,
     call,
+    notStopped,
     reached: (pairing) => reachedFolders(deps, pairing),
     again: () => deps.admit(pairingId),
     documentsIn: (pairing) => new Set(scopeOf(pairing, undefined)),
