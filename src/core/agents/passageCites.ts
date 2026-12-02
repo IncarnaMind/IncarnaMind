@@ -332,9 +332,6 @@ export function createPassageCiteRegistry(options?: {
       ([k]) => !pendingInserts.has(k) && !pendingDeletes.has(k),
     );
     const deletes = [...pendingDeletes.values()];
-    pendingInserts.clear();
-    pendingTouches.clear();
-    pendingDeletes.clear();
 
     storage.db.transaction(() => {
       for (const entry of inserts) {
@@ -377,6 +374,10 @@ export function createPassageCiteRegistry(options?: {
       }
       for (const pairingId of deletedPairings) pruneTombstones(pairingId);
     });
+
+    pendingInserts.clear();
+    pendingTouches.clear();
+    pendingDeletes.clear();
   };
 
   const keyOf = (passageId: string, contentHash: string, textHash: string) =>
