@@ -1953,7 +1953,6 @@ async function readCommandToEnd(window: Page, card: Locator) {
   const shown = card.locator(".own-ask-shown");
   const actions = card.locator(".own-ask-actions");
   const body = card.locator(".own-ask-body");
-  const prevBodyScroll = (await body.count()) > 0 ? await body.evaluate((el) => el.scrollTop) : 0;
   if ((await frame.count()) > 0 && (await frame.getAttribute("data-more-below")) !== null) {
     await shown.evaluate((node) => node.scrollIntoView({ block: "start" }));
     await shown.focus();
@@ -1974,9 +1973,12 @@ async function readCommandToEnd(window: Page, card: Locator) {
   }
   await expect(actions).not.toHaveAttribute("data-unseen");
   if ((await body.count()) > 0) {
-    await body.evaluate((el, top) => {
-      el.scrollTop = top;
-    }, prevBodyScroll);
+    await body.evaluate((el) => {
+      if (el.scrollTop !== 0) el.scrollTop = 0;
+    });
+    await window.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
   }
 }
 
@@ -3288,6 +3290,9 @@ async function edgesChecked(
       from: end.once.left + 2,
       to: end.once.right - 2,
       blank: blankOf(end),
+    });
+    await card.locator(".own-ask-body").evaluate((el) => {
+      if (el.scrollTop !== 0) el.scrollTop = 0;
     });
     const start = await scrolledTo(card, 0);
     const shown = await scrolledTo(card, start.scroll + start.line.top - (start.top + 40));
