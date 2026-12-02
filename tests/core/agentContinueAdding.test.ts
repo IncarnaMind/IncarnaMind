@@ -112,9 +112,11 @@ describe("an agent writing a Note in several calls (#3970)", () => {
       { paragraph: "¶+", text: "Pellin carried 61,020." },
     ]);
     expect(read.isError ?? false, read.content?.[0]?.text).toBe(false);
-    expect(
-      (read.structuredContent as { wrote?: string; lastParagraph?: string } | undefined)?.wrote,
-    ).toBe("¶3");
+    const readContent = read.structuredContent as
+      | { wrote?: string; placed?: string; lastParagraph?: string }
+      | undefined;
+    expect(readContent?.wrote).toBe("¶3");
+    expect(readContent?.placed).toMatch(/end.*read/i);
     await client.settled();
     expect(lines(readMind(client).toJSON())).toEqual([
       "Opening words.",

@@ -8787,6 +8787,8 @@ export const en = {
     "Not the whole range: read on with named: true, from “{from}” and to “{to}”.",
   "agents.mind.offsetUsed":
     "offset {offset} is a character position, so this starts at {paragraph}: with named: true, pass paragraph names in from and to.",
+  "agents.mind.offsetUsedMid":
+    "offset {offset} is a character position inside {paragraph}, so this starts mid-paragraph: with named: true, pass paragraph names in from and to.",
   "agents.mind.offsetUsedEnd":
     "offset {offset} is past the end of the note ({last} is its last paragraph): with named: true, pass paragraph names in from and to.",
   "agents.canvas.left":
@@ -9056,6 +9058,8 @@ export const en = {
     "Your own change gave this note a new version after you read it. Use the version propose_changes returned, or read the note again with named, then make this change again.",
   "agents.problem.changedByUser":
     "The User changed this note after you read it. Read it again with named, then make your changes again.",
+  "agents.problem.wrongNoteVersion":
+    "That version is from another note. Read this note with read_mind (named: true) first, then pass the version it returns.",
   "agents.problem.too-many":
     "This agent has written {max} notes in the last hour, which is the most it may. Try again later.",
   // An outside agent has a figure worked out by IncarnaMind (#3363).
@@ -9314,11 +9318,29 @@ export const en = {
     "It waits for the User in the note, and so do your earlier changes in this request: together they rewrite most of their own text, so they can choose Apply or Discard.",
   "agents.propose.windowGoneWithEarlier":
     "It waits for the User in the note, and so do your earlier changes in this request: the window they asked from has closed or reloaded, so they accept or reject them there.",
-  "agents.propose.moved.on.higher": "Names you read from {from} on are now {count} higher.",
-  "agents.propose.moved.on.lower": "Names you read from {from} on are now {count} lower.",
-  "agents.propose.moved.range.higher": "Names you read from {from} to {to} are now {count} higher.",
-  "agents.propose.moved.range.lower": "Names you read from {from} to {to} are now {count} lower.",
-  "agents.propose.moved.one": "The paragraph you read as {from} is now {now}.",
+  "agents.propose.bareAddWaiting":
+    "Your last change on this note is still waiting for the User, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.bareAddUnknown":
+    "IncarnaMind no longer holds where your last change ended: name the place (¶N+) or use ¶end+.",
+  "agents.propose.placedAtEnd":
+    "Added at the end (after {last}), because your last call on this note was a read.",
+  "agents.propose.placedAtEnd.empty":
+    "Added at the end of this empty note, because your last call on this note was a read.",
+  "agents.propose.placedAtEndWaiting":
+    "Placed at the end (after {last}), because your last call on this note was a read.",
+  "agents.propose.placedAtEndWaiting.empty":
+    "Placed at the end of this empty note, because your last call on this note was a read.",
+  "agents.propose.movedUnknown":
+    "Names after {after} moved with your change: read there first (from: {from}).",
+  "agents.propose.movedUnknown.start":
+    "Names from {from} moved with your change: read there first (from: {from}).",
+  "agents.propose.wroteWaiting": "Waiting for the User ({names})",
+  "agents.propose.outlineLeft.headings":
+    "{shown} of {total} headings: use read_mind with named: true and from/to to see the rest.",
+  "agents.propose.outlineLeft.tables":
+    "{shown} of {total} tables: use read_mind with named: true and from/to to see the rest.",
+  "agents.propose.outlineLeft.both":
+    "{shown} of {total} headings and tables: use read_mind with named: true and from/to to see the rest.",
   "agents.propose.ownOutsideSelection":
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
   "agents.propose.firstWaiting":
@@ -9421,7 +9443,8 @@ export const en = {
   "agents.mind.paragraphName": "{field} must be a paragraph name such as ¶12.",
   "agents.mind.emptyRange": "This note is empty: it has no paragraphs to read from {from}.",
   "agents.mind.fromOutOfRange": "{from} isn’t in this note: its paragraphs are {first} to {last}.",
-  "agents.mind.rangeOrder": "from ({from}) comes after to ({to}).",
+  "agents.mind.rangeOrder":
+    "from ({from}) comes after to ({to}): pass the earlier paragraph in from and the later one in to.",
   // Settings → AI → Your AI (#351, #3645): plain words for people who never edit a settings file.
   "agents.settings.intro": "Let the AI tool you use read your Documents.",
   "agents.settings.switch": "Connect AI agents",

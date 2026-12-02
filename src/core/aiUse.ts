@@ -37,7 +37,8 @@ import type { Database } from "./storage";
 /** How long a Mind must stay unchanged before its Blocks are compared with the record. */
 const QUIET_MS = 2_000;
 /** The most entries one call records. */
-const MAX_INPUTS = 500;
+export const MAX_AI_USE_INPUTS = 500;
+const MAX_INPUTS = MAX_AI_USE_INPUTS;
 const MAX_NAME_CHARACTERS = 200;
 
 interface TrackedBlock {

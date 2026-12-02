@@ -107,7 +107,7 @@ import { createAgentSorting } from "./agents/sorting";
 import { withTabFences } from "./agents/tabs";
 import { textTitleOf, wordItemOf } from "./agents/wordFiles";
 import type { AgentReach } from "./agents/workings";
-import { createAiUse } from "./aiUse";
+import { createAiUse, MAX_AI_USE_INPUTS } from "./aiUse";
 import { createAiUseStatement } from "./aiUseStatement";
 import { createAnnotations } from "./annotations";
 import { createAiSdkAnswerEngine, createAnswers } from "./answers";
@@ -206,6 +206,7 @@ import {
   RECENTLY_DELETED_DAYS,
   type RecheckCitationInput,
   type RecheckResult,
+  type RecordAiUseInput,
   type SavedExport,
   type SavedFile,
   type ScannedQuoteInput,
@@ -1020,7 +1021,11 @@ export function createCore(adapters: CoreAdapters): Core {
       return newest ? { ...mind, supersededBy: newest } : mind;
     });
   };
-  const mindsChanged = () => events.emit("minds.changed", listedMinds());
+  let agentsMindsChanged = () => {};
+  const mindsChanged = () => {
+    agentsMindsChanged();
+    events.emit("minds.changed", listedMinds());
+  };
   function renameJoinedTranscripts(mind: Mind): void {
     const transcripts = documents.rows().filter((each) => each.meetingMindId === mind.id);
     if (transcripts.length === 0) return;
@@ -1152,6 +1157,11 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: (status) => events.emit("aiUse.changed", status),
     reportError: (error) => console.error(error),
   });
+  const recordAiUseBatched = (inputs: readonly RecordAiUseInput[]) => {
+    for (let at = 0; at < inputs.length; at += MAX_AI_USE_INPUTS) {
+      aiUse.record(inputs.slice(at, at + MAX_AI_USE_INPUTS));
+    }
+  };
   // A writing suggestion the User accepted (#282). It holds no Block ids: the words went into
   // the paragraph being written, so there is nothing to follow, only the use to record.
   events.on("suggestion.accepted", (accepted) => {
@@ -2395,7 +2405,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const askedChanges = createAskedChanges(content, {
     now,
     requireMind: (mindId) => writableMind(mindId).id,
-    recordAiUse: (inputs) => void aiUse.record(inputs),
+    recordAiUse: (inputs) => recordAiUseBatched(inputs),
     checkpoint: (mindId) => checkpoints.save(mindId, "accept"),
     reportError: (mindId, error) =>
       console.error(`AI use recording failed for Mind ${mindId}:`, error),
@@ -3567,7 +3577,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     defaultModel: () => settings.get().user.chatModel,
     modelInUse: (own) => chat.modelInUse(own),
-    recordAiUse: (inputs) => void aiUse.record(inputs),
+    recordAiUse: (inputs) => recordAiUseBatched(inputs),
     chat,
     ...(adapters.checkPaths && { checkPaths: adapters.checkPaths }),
     consent,
@@ -3706,7 +3716,7 @@ export function createCore(adapters: CoreAdapters): Core {
       };
     },
     mindFolder: (mindId) => minds.get(mindId).folderId,
-    recordAiUse: (inputs) => void aiUse.record(inputs),
+    recordAiUse: (inputs) => recordAiUseBatched(inputs),
     now: () => adapters.now?.() ?? new Date(),
   });
 
@@ -7437,7 +7447,7 @@ export function createCore(adapters: CoreAdapters): Core {
       checkpoint: (mindId) => {
         checkpoints.save(mindId, "accept");
       },
-      recordAiUse: (inputs) => void aiUse.record(inputs),
+      recordAiUse: (inputs) => recordAiUseBatched(inputs),
       noteChanged: (change) => events.emit("agents.noteChanged", change),
       ...(adapters.agents?.openNoteEditor && { openNoteEditor: adapters.agents.openNoteEditor }),
       mindMarkdown: agentMarkdown,
@@ -7529,6 +7539,7 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   agentsLocalModeChanged = () => agents.localModeChanged();
   agentsModelChanged = (ready) => agents.modelChanged(ready);
+  agentsMindsChanged = () => agents.mindsChanged();
   agents.start().catch((error: unknown) => console.error(error));
   // Setting IncarnaMind up in the User's agent, from Settings → AI.
   const agentSetup = createAgentSetup({

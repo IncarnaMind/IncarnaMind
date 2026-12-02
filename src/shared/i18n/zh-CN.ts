@@ -8223,6 +8223,8 @@ export const zhCN = {
     "未读完所选范围：请带 named: true，把 from 设为“{from}”、to 设为“{to}”接着读。",
   "agents.mind.offsetUsed":
     "offset {offset} 是字符位置，已从所在段落 {paragraph} 开始读取：带 named: true 时，请用 from 和 to 传入段落名称。",
+  "agents.mind.offsetUsedMid":
+    "offset {offset} 位于 {paragraph} 段落中间，已从该位置开始读取：带 named: true 时，请用 from 和 to 传入段落名称。",
   "agents.mind.offsetUsedEnd":
     "offset {offset} 已超出笔记末尾（最后一段为 {last}）：带 named: true 时，请用 from 和 to 传入段落名称。",
   "agents.canvas.left":
@@ -8476,6 +8478,8 @@ export const zhCN = {
     "你读取这篇笔记后，你自己的修改让它有了新版本。用 propose_changes 返回的 version，或用 named 重新读取笔记，再做这次修改。",
   "agents.problem.changedByUser":
     "你读取这篇笔记后，用户修改了它。用 named 重新读取，再做你的修改。",
+  "agents.problem.wrongNoteVersion":
+    "这个 version 来自另一篇笔记。请先对这篇笔记带 named: true 调用 read_mind，再用返回的 version。",
   "agents.problem.too-many": "这个智能体在过去一小时内已新建 {max} 篇笔记，达到上限。稍后再试。",
   "agents.problem.no-python":
     "这台电脑无法为 IncarnaMind 运行代码，因此不能使用 run_analysis。段落中有数字的，用 calculate 推算；只能靠代码推算的数字，判为 not found。",
@@ -8667,7 +8671,7 @@ export const zhCN = {
   "agents.propose.removeOnly": "要删除 {name}，只给出 remove，不要给出文字。",
   "agents.propose.text": "给出 {name} 的文字。",
   "agents.propose.textTooLong":
-    "这次调用中的文字超过 {max} 个字符。每次调用最多发送 {max} 个字符，其余的请在下一次 propose_changes 调用中发送，基于这次返回的 version。",
+    "本次调用的文字超过 {max} 个字符。单次最多发送 {max} 个字符，其余内容请带上返回的 version，再调用一次 propose_changes。",
   "agents.propose.version": "给出 read_mind 加 named 时返回的 version。",
   "agents.propose.outsideSelection":
     "它在笔记里等用户确认：改动超出了用户选中的文字。只改这些文字的修改单独调用一次，就会直接生效。",
@@ -8679,13 +8683,26 @@ export const zhCN = {
     "它和你在本次请求中先前的修改一起在笔记里等用户确认：这些修改合起来会改写用户自己写的大部分内容，由用户选择应用或放弃。",
   "agents.propose.windowGoneWithEarlier":
     "它和你在本次请求中先前的修改一起在笔记里等用户确认：用户提出请求的窗口已经关闭或重新加载，由用户在笔记里接受或拒绝这些修订。",
-  "agents.propose.moved.on.higher": "你读到的 {from} 及之后的段落名称，数字现在都加了 {count}。",
-  "agents.propose.moved.on.lower": "你读到的 {from} 及之后的段落名称，数字现在都减了 {count}。",
-  "agents.propose.moved.range.higher":
-    "你读到的 {from} 到 {to} 的段落名称，数字现在都加了 {count}。",
-  "agents.propose.moved.range.lower":
-    "你读到的 {from} 到 {to} 的段落名称，数字现在都减了 {count}。",
-  "agents.propose.moved.one": "你读到的 {from} 段现在是 {now}。",
+  "agents.propose.bareAddWaiting":
+    "上一处修改仍在等待用户确认，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.bareAddUnknown":
+    "IncarnaMind 已不再记录上一处修改结束的位置：请写明位置（¶N+）或用 ¶end+。",
+  "agents.propose.placedAtEnd": "因上一次操作为读取这篇笔记，已添加在末尾（{last} 之后）。",
+  "agents.propose.placedAtEnd.empty": "因上一次操作为读取这篇空笔记，已添加在末尾。",
+  "agents.propose.placedAtEndWaiting":
+    "因上一次操作为读取这篇笔记，已安排在末尾（{last} 之后）等待确认。",
+  "agents.propose.placedAtEndWaiting.empty": "因上一次操作为读取这篇空笔记，已安排在末尾等待确认。",
+  "agents.propose.movedUnknown":
+    "{after} 之后的段落编号已随刚才的修改变动：请先从这里读取（from: {from}）。",
+  "agents.propose.movedUnknown.start":
+    "从 {from} 起的段落编号已随刚才的修改变动：请先从这里读取（from: {from}）。",
+  "agents.propose.wroteWaiting": "等待用户确认（{names}）",
+  "agents.propose.outlineLeft.headings":
+    "已列出 {shown}/{total} 个标题：如需查看其余部分，请带 named: true 和 from/to 调用 read_mind。",
+  "agents.propose.outlineLeft.tables":
+    "已列出 {shown}/{total} 个表格：如需查看其余部分，请带 named: true 和 from/to 调用 read_mind。",
+  "agents.propose.outlineLeft.both":
+    "已列出 {shown}/{total} 个标题与表格：如需查看其余部分，请带 named: true 和 from/to 调用 read_mind。",
   "agents.propose.ownOutsideSelection":
     "{paragraph} 已有你在本次请求中对用户选中文字的修改，请求结束后写入笔记。超出这些文字的修改要等用户确认，不能替换它：只改选中的文字，单独调用一次。",
   "agents.propose.firstWaiting": "首批段落已在等待确认。请等用户处理后再建议添加。",
@@ -8800,8 +8817,9 @@ export const zhCN = {
   "agents.mind.fromOrOffset": "from 和 offset 不能同时传入，请只用其中一个。",
   "agents.mind.paragraphName": "{field} 必须是段落名称，例如 ¶12。",
   "agents.mind.emptyRange": "这篇笔记是空的，没有可供从 {from} 开始读取的段落。",
-  "agents.mind.fromOutOfRange": "{from} 不在这篇笔记中：它的段落范围是 {first} 至 {last}。",
-  "agents.mind.rangeOrder": "from（{from}）在 to（{to}）之后。",
+  "agents.mind.fromOutOfRange": "{from} 不在这篇笔记中：段落范围为 {first} 至 {last}。",
+  "agents.mind.rangeOrder":
+    "from（{from}）在 to（{to}）之后：请把靠前的段落传入 from，靠后的段落传入 to。",
   "agents.settings.intro": "让你常用的 AI 工具读取你的文档。",
   "agents.settings.switch": "连接 AI 智能体",
   "agents.settings.switch.off": "已关闭：任何智能体都无法读取你的文档。",

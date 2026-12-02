@@ -74,6 +74,7 @@ import {
 import { shownSpeaker } from "../../shared/speakers";
 import { setTextOrigin } from "../../shared/textOrigins";
 import type { AnalysisRuntime, NamedFile, OpenNoteEditor, Pictures } from "../adapters";
+import { MAX_AI_USE_INPUTS } from "../aiUse";
 import type { OutsideAnswer } from "../answers";
 import type {
   ChangeNotKept,
@@ -177,6 +178,21 @@ import {
   SENTENCE_REF_INNER,
   SENTENCE_REF_TAG,
 } from "./inlineCitations";
+import {
+  changeEndOf,
+  fittedNamedPage,
+  mergeReadKnown,
+  namedNumbersIn,
+  nextKnownNames,
+  parseParagraphName,
+  resolveChangeEnd,
+  safeInlineBreak,
+  TOP_ENDED_AT,
+  type ToldAct,
+  type ToldVersionsState,
+  unknownMovedRange,
+  versionFromOtherNote,
+} from "./namedNotePlaces";
 import { howToJudge, OWN_VERDICTS, type OwnVerdict } from "./ownCheck";
 import {
   citeSpansOf,
@@ -217,9 +233,6 @@ import {
   type CitedToken,
   HANDLE,
   HeldParagraph,
-  type KeptParagraph,
-  type MovedNames,
-  movedNames,
   type NamedChange,
   type NamedNote,
   type NamedOptions,
@@ -711,14 +724,16 @@ export interface AgentProposed extends AgentToldCitations {
   waitingInNote: number;
   /** What a next change is built on; the Note's text isn't sent back (#3941): `read_mind` reads it. */
   version: string;
-  /** What the change did to the names the agent read, when it moved any (#3970). */
-  moved?: string;
   /** What the change took out beyond the names it gave: a table with its rows, or paragraphs (#4033). */
   removed?: string;
-  /** Paragraph names this call wrote, as stretches (e.g. "¶12 to ¶19") (#4033). */
+  /** Paragraph names this call wrote, as stretches (e.g. "¶12 to ¶19"), or waiting notice (#4033). */
   wrote?: string;
+  /** Plain-language note when opening `¶+` landed at the end because the last call was a read (#4033). */
+  placed?: string;
   /** Headings and tables this call wrote, in the named read's form, at most 12 (#4033). */
   outline?: string[];
+  /** Present when more than 12 headings/tables were written, saying the total and how to read the rest (#4033). */
+  outlineLeft?: string;
   /** The last paragraph's name in this version (e.g. "¶7"), or null when the Note has none (#3941). */
   lastParagraph: string | null;
   /** Sentences of the text with no Citation in them, each named by its paragraph, at most `MAX_UNCITED`. */
@@ -1279,39 +1294,29 @@ const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] = [
   ["too-long", "agents.check.changeTooLong"],
 ];
 
-/** The words for a stretch of names a change moved, by how far it reaches and which way. */
-const MOVED_LINES: Readonly<
-  Record<"on" | "range", Readonly<Record<"higher" | "lower", MessageKey>>>
-> = {
-  on: { higher: "agents.propose.moved.on.higher", lower: "agents.propose.moved.on.lower" },
-  range: {
-    higher: "agents.propose.moved.range.higher",
-    lower: "agents.propose.moved.range.lower",
-  },
-};
-
 const rowsSaid = (rows: number, t: Say) =>
   t(rows === 1 ? "agents.mind.rows.one" : "agents.mind.rows.other", { rows });
 
 const MAX_NAME_STRETCHES = 5;
 
 /** Names as stretches of names in a row, "¶4 to ¶9, ¶12", then how many paragraphs more. */
-function paragraphStretches(names: readonly string[], t: Say): string {
-  const stretches: { from: string; to: string; count: number }[] = [];
+function paragraphStretches(names: readonly string[], t: Say): { text: string; shown: string[] } {
+  const stretches: { from: string; to: string; names: string[] }[] = [];
   for (const name of names) {
     const last = stretches.at(-1);
     if (last && Number(name.slice(1)) === Number(last.to.slice(1)) + 1) {
       last.to = name;
-      last.count++;
-    } else stretches.push({ from: name, to: name, count: 1 });
+      last.names.push(name);
+    } else stretches.push({ from: name, to: name, names: [name] });
   }
   const listed = stretches.slice(0, MAX_NAME_STRETCHES);
   const said = listed.map(({ from, to }) =>
     from === to ? from : t("agents.propose.namesFromTo", { from, to }),
   );
-  const more = names.length - listed.reduce((sum, each) => sum + each.count, 0);
+  const shown = listed.flatMap((each) => each.names);
+  const more = names.length - shown.length;
   if (more > 0) said.push(t("agents.propose.namesMore", { count: more }));
-  return said.join(t("agents.propose.namesJoin"));
+  return { text: said.join(t("agents.propose.namesJoin")), shown };
 }
 
 /**
@@ -1336,28 +1341,11 @@ function takenOutLine(taken: TakenOut, waits: boolean, t: Say): string | null {
           : one
             ? "agents.propose.alsoTookOut.one"
             : "agents.propose.alsoTookOut.other",
-        { count: taken.names.length, names: paragraphStretches(taken.names, t) },
+        { count: taken.names.length, names: paragraphStretches(taken.names, t).text },
       ),
     );
   }
   return lines.length === 0 ? null : lines.join(" ");
-}
-
-/** What a change did to the names the agent read, a sentence a stretch; null when it moved none. */
-function movedLine(stretches: readonly MovedNames[], t: Say): string | null {
-  if (stretches.length === 0) return null;
-  return stretches
-    .map(({ from, to, by }) => {
-      const count = Math.abs(by);
-      if (to === from) {
-        return t("agents.propose.moved.one", { from, now: `¶${Number(from.slice(1)) + by}` });
-      }
-      const way = by > 0 ? "higher" : "lower";
-      return to === null
-        ? t(MOVED_LINES.on[way], { from, count })
-        : t(MOVED_LINES.range[way], { from, to, count });
-    })
-    .join(" ");
 }
 
 /** Reasons a change wasn't kept that ask the agent to re-report that sentence (#3973). */
@@ -1406,17 +1394,7 @@ export interface AdmittedPairing {
  * it named then while the Note's words stand as they were, and is refused for its true cause once
  * they don't (#3917).
  */
-export interface ToldVersions {
-  wrote: string | null;
-  told: {
-    version: string;
-    settled: string;
-    kept: ReadonlyMap<string, KeptParagraph>;
-    blocks: ReadonlyMap<number, string>;
-    /** The Block the pairing's change that returned this version ended on, where it added a run. */
-    endedAt?: string;
-  }[];
-}
+export type ToldVersions = ToldVersionsState;
 
 /** Lets go what pairings were told of Notes, for a pairing removed or a Note deleted (#3917). */
 export function forgetTold(
@@ -2379,86 +2357,6 @@ const TAIL_BATCH = 32;
 const MAX_SINCE_IDS = 50;
 /** The most of each name such a line shows. */
 const MAX_UNREAD_NAME = 100;
-
-/** Where a call's last change landed, so a follow-up opening with `¶+` continues there (#4033). */
-interface ChangeEnd {
-  kind: NamedChange["kind"];
-  target: string | null;
-  predecessors: readonly string[];
-  before: ReadonlySet<string>;
-}
-
-/** Sentinel `endedAt` meaning the top of the Note (before the first paragraph, like `¶0+`). */
-const TOP_ENDED_AT = "";
-
-function changeEndOf(placed: readonly NamedChange[], note: NamedNote): ChangeEnd | null {
-  const last = placed.at(-1);
-  if (!last) return null;
-  const before = new Set(note.paragraphs.map((paragraph) => paragraph.blockId));
-  if (last.kind === "add") {
-    const target = last.after === null ? null : (note.paragraphs[last.after]?.blockId ?? null);
-    if (last.after !== null && target === null) return null;
-    const predecessors =
-      last.after === null
-        ? []
-        : note.paragraphs.slice(0, last.after + 1).map((paragraph) => paragraph.blockId);
-    return { kind: "add", target, predecessors, before };
-  }
-  const target = note.paragraphs[last.at]?.blockId ?? null;
-  const predecessors = note.paragraphs.slice(0, last.at).map((paragraph) => paragraph.blockId);
-  return { kind: last.kind, target, predecessors, before };
-}
-
-/** The Block a call's last change ended on (`TOP_ENDED_AT` when at the very start of the Note). */
-function resolveChangeEnd(end: ChangeEnd, now: NamedNote): string | null {
-  const ids = now.paragraphs.map((paragraph) => paragraph.blockId);
-  const survivingPredecessor = (): string => {
-    for (let i = end.predecessors.length - 1; i >= 0; i--) {
-      const id = end.predecessors[i];
-      if (id !== undefined && ids.includes(id)) return id;
-    }
-    return TOP_ENDED_AT;
-  };
-  if (end.kind === "remove") return survivingPredecessor();
-  if (end.kind === "rewrite") {
-    if (end.target !== null) {
-      const idx = ids.indexOf(end.target);
-      if (idx >= 0) {
-        let ended = end.target;
-        for (const id of ids.slice(idx + 1)) {
-          if (end.before.has(id)) break;
-          ended = id;
-        }
-        return ended;
-      }
-    }
-    const prev = survivingPredecessor();
-    const from = prev === TOP_ENDED_AT ? 0 : ids.indexOf(prev) + 1;
-    let ended: string = prev;
-    for (const id of ids.slice(from)) {
-      if (end.before.has(id)) break;
-      ended = id;
-    }
-    return ended;
-  }
-  const from = end.target === null ? 0 : ids.indexOf(end.target) + 1;
-  if (from === 0 && end.target !== null) {
-    const prev = survivingPredecessor();
-    const altFrom = prev === TOP_ENDED_AT ? 0 : ids.indexOf(prev) + 1;
-    let ended: string = prev;
-    for (const id of ids.slice(altFrom)) {
-      if (end.before.has(id)) break;
-      ended = id;
-    }
-    return ended;
-  }
-  let ended: string | null = end.target ?? TOP_ENDED_AT;
-  for (const id of ids.slice(from)) {
-    if (end.before.has(id)) break;
-    ended = id;
-  }
-  return ended;
-}
 
 /** What a call returns, with what its activity row says of it. */
 interface Done<T> {
@@ -6627,168 +6525,6 @@ export function createAgentAccess(
   // A table's own name, and its status, on the line before its rows (#3958).
   const TABLE_NAME_LINE = /^¶\d+[✓✗]?(?: .*)?$/;
 
-  const NON_CJK_WORD = /(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}_]/u;
-
-  /**
-   * Moves `end` back if needed so a split never cuts a Citation/handle bracket, a `¶N` name, a
-   * word (when `avoidWord` is true), or a UTF-16 surrogate pair (#4033).
-   */
-  const safeInlineBreak = (
-    textValue: string,
-    floor: number,
-    end: number,
-    avoidWord = true,
-  ): number => {
-    let cut = end;
-    if (cut <= floor || cut >= textValue.length) return cut;
-    const open = textValue.lastIndexOf("[", cut - 1);
-    if (open > floor && cut - open <= 80) {
-      const closedBefore = textValue.indexOf("]", open);
-      if (closedBefore === -1 || closedBefore >= cut) {
-        const closedAfter = textValue.indexOf("]", cut);
-        if (closedAfter !== -1 && closedAfter - open <= 96) cut = open;
-      }
-    }
-    const pilcrow = textValue.lastIndexOf("¶", cut - 1);
-    if (pilcrow > floor && cut - pilcrow <= 16) {
-      const between = textValue.slice(pilcrow + 1, cut);
-      if (/^\d*[✓✗]?$/.test(between) && /^[\d✓✗ ]/.test(textValue[cut] ?? "")) {
-        cut = pilcrow;
-      }
-    }
-    if (
-      avoidWord &&
-      cut > floor &&
-      NON_CJK_WORD.test(textValue[cut - 1] ?? "") &&
-      NON_CJK_WORD.test(textValue[cut] ?? "")
-    ) {
-      let scan = cut - 1;
-      while (scan > floor && cut - scan <= 128 && NON_CJK_WORD.test(textValue[scan - 1] ?? "")) {
-        scan--;
-      }
-      if (scan > floor && cut - scan <= 128) cut = scan;
-    }
-    const code = textValue.charCodeAt(cut - 1);
-    if (cut > floor + 1 && code >= 0xd800 && code <= 0xdbff) cut -= 1;
-    return cut;
-  };
-
-  interface NamedUnit {
-    readonly start: number;
-    readonly end: number;
-    readonly minN: number | null;
-    readonly maxN: number | null;
-    readonly firstName: string | null;
-    readonly tableHeader: string | null;
-    readonly tableName: string | null;
-  }
-
-  const namedNumbersIn = (slice: string): number[] => {
-    const out: number[] = [];
-    for (const match of slice.matchAll(/(?:^|\|[ \t]*)¶(\d+)/gm)) {
-      if (match[1] !== undefined) out.push(Number(match[1]));
-    }
-    return out;
-  };
-
-  const namedUnitsOf = (markdown: string): NamedUnit[] => {
-    if (markdown === "") return [];
-    const units: NamedUnit[] = [];
-    let pos = 0;
-    while (pos < markdown.length) {
-      const nextGap = markdown.indexOf("\n\n", pos);
-      const blockEnd = nextGap === -1 ? markdown.length : nextGap;
-      const table = pipeTableAt(markdown, pos);
-      if (table !== null && table.start === pos) {
-        const headerNums = namedNumbersIn(markdown.slice(table.start, table.headerEnd));
-        if (table.headerEnd >= table.end) {
-          const minN = headerNums.length > 0 ? Math.min(...headerNums) : null;
-          const maxN = headerNums.length > 0 ? Math.max(...headerNums) : null;
-          units.push({
-            start: table.start,
-            end: table.end,
-            minN,
-            maxN,
-            firstName: minN === null ? null : `¶${minN}`,
-            tableHeader: null,
-            tableName: null,
-          });
-        } else {
-          let rowPos = table.headerEnd + 1;
-          let firstRow = true;
-          while (rowPos <= table.end) {
-            const nl = markdown.indexOf("\n", rowPos);
-            const rowEnd = nl === -1 || nl > table.end ? table.end : nl;
-            const rowNums = namedNumbersIn(markdown.slice(rowPos, rowEnd));
-            if (firstRow) {
-              const all = [...headerNums, ...rowNums];
-              const minN = all.length > 0 ? Math.min(...all) : null;
-              const maxN = all.length > 0 ? Math.max(...all) : null;
-              units.push({
-                start: table.start,
-                end: rowEnd,
-                minN,
-                maxN,
-                firstName: minN === null ? null : `¶${minN}`,
-                tableHeader: null,
-                tableName: null,
-              });
-              firstRow = false;
-            } else if (rowNums.length === 0 && units.length > 0) {
-              const prev = units[units.length - 1];
-              if (prev) units[units.length - 1] = { ...prev, end: rowEnd };
-            } else {
-              const minN = rowNums.length > 0 ? Math.min(...rowNums) : null;
-              const maxN = rowNums.length > 0 ? Math.max(...rowNums) : null;
-              units.push({
-                start: rowPos,
-                end: rowEnd,
-                minN,
-                maxN,
-                firstName: minN === null ? null : `¶${minN}`,
-                tableHeader: table.header,
-                tableName: table.name,
-              });
-            }
-            if (nl === -1 || nl >= table.end) break;
-            rowPos = nl + 1;
-          }
-        }
-      } else {
-        const found = /^¶(\d+)/.exec(markdown.slice(pos, blockEnd));
-        const n = found?.[1] === undefined ? null : Number(found[1]);
-        units.push({
-          start: pos,
-          end: blockEnd,
-          minN: n,
-          maxN: n,
-          firstName: n === null ? null : `¶${n}`,
-          tableHeader: null,
-          tableName: null,
-        });
-      }
-      if (nextGap === -1) break;
-      pos = nextGap + 2;
-    }
-    return units;
-  };
-
-  const parseParagraphName = (raw: unknown, field: "from" | "to"): number => {
-    if (typeof raw !== "string") {
-      throw new AgentRefusedError("invalid", t("agents.mind.paragraphName", { field }));
-    }
-    const trimmed = raw.trim();
-    const match = /^¶?(\d+)[✓✗]?$/.exec(trimmed);
-    if (!match?.[1] || trimmed.length > 24) {
-      throw new AgentRefusedError("invalid", t("agents.mind.paragraphName", { field }));
-    }
-    const value = Number(match[1]);
-    if (!Number.isSafeInteger(value)) {
-      throw new AgentRefusedError("invalid", t("agents.mind.paragraphName", { field }));
-    }
-    return value;
-  };
-
   const pipeTableAt = (
     markdown: string,
     pos: number,
@@ -6930,242 +6666,13 @@ export function createAgentAccess(
     return plain.result;
   };
 
-  /**
-   * One page of a named Note over whole paragraph/table-row units (`slice`), ending strictly at
-   * a paragraph or table row whenever a single unit fits the bound (#4033).
-   */
-  const pageNamedSlice = (
-    mind: Mind,
-    base: Pick<AgentMindText, "mindId" | "title" | "folder" | "version" | "next">,
-    markdown: string,
-    slice: readonly NamedUnit[],
-    options: { offsetNote: string | null; toLabel: string | null },
-  ): AgentMindText | null => {
-    const first = slice[0];
-    if (!first) return { ...base, markdown: "", offset: 0, nextOffset: null };
-    const build = (take: number, repeatHeader: boolean): AgentMindText => {
-      const last = slice[take - 1] ?? first;
-      const repeated =
-        first.tableHeader === null
-          ? ""
-          : repeatHeader
-            ? first.tableHeader
-            : (first.tableName ?? "");
-      const prefix = repeated ? `${repeated}\n` : "";
-      const more = take < slice.length;
-      const nextUnit = more ? slice[take] : undefined;
-      const nextFrom = more
-        ? (slice.slice(take).find((each) => each.firstName !== null)?.firstName ?? undefined)
-        : undefined;
-      const nextOffset = more && nextUnit ? nextUnit.start : null;
-      const moreLine =
-        more && nextOffset !== null
-          ? options.toLabel !== null && nextFrom !== undefined
-            ? t("agents.mind.leftNamedTo", { from: nextFrom, to: options.toLabel })
-            : nextFrom !== undefined
-              ? t("agents.mind.leftNamed", {
-                  count: markdown.length - nextOffset,
-                  total: markdown.length,
-                  from: nextFrom,
-                })
-              : t("agents.mind.left", {
-                  count: markdown.length - nextOffset,
-                  total: markdown.length,
-                  offset: nextOffset,
-                })
-          : null;
-      const leftText = [options.offsetNote, moreLine].filter(Boolean).join(" ");
-      return {
-        ...base,
-        markdown: `${prefix}${markdown.slice(first.start, last.end)}`,
-        offset: first.start,
-        nextOffset,
-        ...(nextFrom !== undefined && { nextFrom }),
-        ...(leftText !== "" && { left: leftText }),
-      };
-    };
-    const fitCount = (repeatHeader: boolean): { count: number; result: AgentMindText } => {
-      const repeated =
-        first.tableHeader === null
-          ? ""
-          : repeatHeader
-            ? first.tableHeader
-            : (first.tableName ?? "");
-      const prefixLen = repeated ? repeated.length + 1 : 0;
-      let maxByChars = 0;
-      for (let k = 1; k <= slice.length; k++) {
-        const unit = slice[k - 1];
-        if (!unit || prefixLen + (unit.end - first.start) > MIND_PAGE_CHARS) break;
-        maxByChars = k;
-      }
-      if (maxByChars === 0) return { count: 0, result: build(1, repeatHeader) };
-      const fitted = fitWhile(maxByChars, (k) => build(k, repeatHeader));
-      return { count: fitted.count, result: fitted.result };
-    };
-    const withHeader = fitCount(true);
-    if (withHeader.count > 0 && resultFits(withHeader.result)) return withHeader.result;
-    if (first.tableHeader !== null) {
-      const nameOnly = fitCount(false);
-      if (nameOnly.count > 0 && resultFits(nameOnly.result)) return nameOnly.result;
-    }
-    return null;
-  };
-
-  const fittedNamedPage = (
-    mind: Mind,
-    note: NamedNote,
-    options: {
-      offset: number;
-      hasOffset: boolean;
-      from?: number;
-      to?: number;
-      next: string | null;
-    },
-  ): AgentMindText => {
-    const folder = deps.folders().find((each) => each.id === mind.folderId);
-    const base = {
-      mindId: mind.id,
-      title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
-      folder: clipLabel(folder?.name ?? ""),
-      version: note.version,
-      next: options.next,
-    };
-    const markdown = note.text;
-    const units = namedUnitsOf(markdown);
-    const firstParagraph = note.paragraphs[0];
-    const lastParagraph = note.paragraphs.at(-1);
-
-    const serveSlice = (
-      slice: readonly NamedUnit[],
-      offsetNote: string | null,
-      toLabel: string | null,
-    ): AgentMindText => {
-      const whole = pageNamedSlice(mind, base, markdown, slice, { offsetNote, toLabel });
-      if (whole !== null) return whole;
-      const first = slice[0];
-      const last = slice.at(-1);
-      const bounded = last ? markdown.slice(0, last.end) : markdown;
-      return fittedPage(mind, bounded, first?.start ?? 0, (part) => {
-        const leftText = [offsetNote, part.left].filter(Boolean).join(" ");
-        return {
-          ...part,
-          version: note.version,
-          next: options.next,
-          ...(leftText !== "" && { left: leftText }),
-        };
-      });
-    };
-
-    if (options.from !== undefined || options.to !== undefined) {
-      if (!firstParagraph || !lastParagraph || units.length === 0) {
-        if (options.from === 0 && options.to === undefined) {
-          return { ...base, markdown: "", offset: 0, nextOffset: null };
-        }
-        const asked = options.from !== undefined ? `¶${options.from}` : `¶${options.to}`;
-        throw new AgentRefusedError("invalid", t("agents.mind.emptyRange", { from: asked }));
-      }
-      const firstN = Number(firstParagraph.name.slice(1));
-      const lastN = Number(lastParagraph.name.slice(1));
-      const rawFrom = options.from ?? firstN;
-      const fromN = rawFrom === 0 && firstN === 1 ? 1 : rawFrom;
-      if (fromN > lastN) {
-        throw new AgentRefusedError(
-          "invalid",
-          t("agents.mind.fromOutOfRange", {
-            from: `¶${fromN}`,
-            first: firstParagraph.name,
-            last: lastParagraph.name,
-          }),
-        );
-      }
-      if (options.to !== undefined && options.to < fromN) {
-        throw new AgentRefusedError(
-          "invalid",
-          t("agents.mind.rangeOrder", { from: `¶${fromN}`, to: `¶${options.to}` }),
-        );
-      }
-      let toN = options.to !== undefined ? Math.min(options.to, lastN) : lastN;
-      if (options.to !== undefined) {
-        const toPara = note.paragraphs.find((each) => each.name === `¶${toN}`);
-        const table = toPara?.table ? note.tables.get(toPara.blockId) : undefined;
-        if (table) {
-          for (const row of table.rows) {
-            for (const cell of row.cells) {
-              for (const at of cell.at) {
-                const cellN = Number(note.paragraphs[at]?.name.slice(1));
-                if (Number.isFinite(cellN) && cellN > toN) toN = cellN;
-              }
-            }
-          }
-        }
-      }
-      let startIdx = units.findIndex((unit) => unit.maxN !== null && unit.maxN >= fromN);
-      if (startIdx === -1) startIdx = 0;
-      if (fromN === firstN && startIdx > 0 && units[0]?.minN === null) startIdx = 0;
-      let endIdx = units.length - 1;
-      for (let i = units.length - 1; i >= startIdx; i--) {
-        const minN = units[i]?.minN ?? null;
-        if (minN !== null && minN <= toN) {
-          endIdx = i;
-          break;
-        }
-      }
-      return serveSlice(
-        units.slice(startIdx, endIdx + 1),
-        null,
-        options.to !== undefined ? `¶${toN}` : null,
-      );
-    }
-
-    if (options.hasOffset && options.offset > 0) {
-      if (units.length === 0 || options.offset >= markdown.length) {
-        return {
-          ...base,
-          markdown: "",
-          offset: options.offset,
-          nextOffset: null,
-          ...(lastParagraph && {
-            left: t("agents.mind.offsetUsedEnd", {
-              offset: options.offset,
-              last: lastParagraph.name,
-            }),
-          }),
-        };
-      }
-      const unitIdx = units.findIndex((unit) => options.offset < unit.end);
-      const idx = unitIdx === -1 ? units.length - 1 : unitIdx;
-      const unit = units[idx];
-      if (!unit) return { ...base, markdown: "", offset: options.offset, nextOffset: null };
-      const holdingName =
-        unit.firstName ??
-        units.slice(idx).find((each) => each.firstName !== null)?.firstName ??
-        firstParagraph?.name ??
-        "¶0";
-      const offsetNote = t("agents.mind.offsetUsed", {
-        offset: options.offset,
-        paragraph: holdingName,
-      });
-      if (options.offset > unit.start) {
-        const whole = pageNamedSlice(mind, base, markdown, [unit], {
-          offsetNote,
-          toLabel: null,
-        });
-        if (whole === null) {
-          return fittedPage(mind, markdown, options.offset, (part) => ({
-            ...part,
-            version: note.version,
-            next: options.next,
-            left: [offsetNote, part.left].filter(Boolean).join(" "),
-          }));
-        }
-      }
-      return serveSlice(units.slice(idx), offsetNote, null);
-    }
-
-    if (units.length === 0) {
-      return { ...base, markdown: "", offset: 0, nextOffset: null };
-    }
-    return serveSlice(units, null, null);
+  const namedPagingHost = {
+    pageChars: MIND_PAGE_CHARS,
+    pipeTableAt,
+    fitWhile,
+    resultFits,
+    fittedPage,
+    t,
   };
 
   /**
@@ -7187,7 +6694,13 @@ export function createAgentAccess(
     key: string,
     note: NamedNote,
     settled: Settled,
-    wrote?: { endedAt: string | null },
+    update:
+      | { act: "read"; readNumbers: readonly number[] | null }
+      | {
+          act: Exclude<ToldAct, "read">;
+          endedAt: string | null;
+          known: ReadonlySet<number> | null;
+        },
   ) => {
     const live = new Set(deps.minds().map((mind) => mind.id));
     forgetTold(deps.versions, (_, mindId) => !live.has(mindId));
@@ -7195,11 +6708,19 @@ export function createAgentAccess(
     const blocks = new Map(
       note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
     );
-    const endedAt = wrote
-      ? wrote.endedAt
-      : (kept?.told.find((each) => each.version === note.version)?.endedAt ?? null);
+    const endedAt = update.act === "read" ? null : update.endedAt;
+    const known =
+      update.act === "read"
+        ? mergeReadKnown({
+            existing: kept,
+            version: note.version,
+            settled: settled.version,
+            blocks,
+            readNumbers: update.readNumbers,
+          })
+        : update.known;
     deps.versions.set(key, {
-      wrote: wrote ? settled.version : (kept?.wrote ?? null),
+      wrote: update.act === "read" ? (kept?.wrote ?? null) : settled.version,
       told: [
         ...(kept?.told ?? []).filter((each) => each.version !== note.version),
         {
@@ -7207,7 +6728,9 @@ export function createAgentAccess(
           settled: settled.version,
           kept: settled.kept,
           blocks,
+          act: update.act,
           ...(endedAt !== null && { endedAt }),
+          known,
         },
       ].slice(-MAX_TOLD),
     });
@@ -10191,8 +9714,9 @@ export function createAgentAccess(
         if (hasRange && input?.offset !== undefined && offset > 0) {
           throw new AgentRefusedError("invalid", t("agents.mind.fromOrOffset"));
         }
-        const from = input?.from !== undefined ? parseParagraphName(input.from, "from") : undefined;
-        const to = input?.to !== undefined ? parseParagraphName(input.to, "to") : undefined;
+        const from =
+          input?.from !== undefined ? parseParagraphName(input.from, "from", t) : undefined;
+        const to = input?.to !== undefined ? parseParagraphName(input.to, "to", t) : undefined;
         const mind = mindInScope(pairing, id);
         const inScope = new Set(scopeOf(pairing, undefined));
         const live = deps.liveDocuments();
@@ -10216,15 +9740,33 @@ export function createAgentAccess(
             note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
             settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
           }));
-          told(versionKey(pairing, mind.id), note, settled);
-          return {
-            result: fittedNamedPage(mind, note, {
+          const folder = deps.folders().find((each) => each.id === mind.folderId);
+          const result = fittedNamedPage(
+            namedPagingHost,
+            mind,
+            {
+              mindId: mind.id,
+              title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
+              folder: clipLabel(folder?.name ?? ""),
+              version: note.version,
+              next,
+            },
+            note,
+            {
               offset,
               hasOffset: input?.offset !== undefined,
               from,
               to,
-              next,
-            }),
+            },
+          );
+          const wholeRead =
+            from === undefined && to === undefined && offset === 0 && result.nextOffset === null;
+          told(versionKey(pairing, mind.id), note, settled, {
+            act: "read",
+            readNumbers: wholeRead ? null : namedNumbersIn(result.markdown),
+          });
+          return {
+            result,
             count: 1,
             documentIds: cited,
           };
@@ -10504,15 +10046,34 @@ export function createAgentAccess(
         const builtOnTold = (
           blocks: Y.XmlFragment,
           note: NamedNote,
-        ): { changes: AskedChange[]; read: readonly { name: string; blockId: string }[] } => {
+        ): {
+          changes: AskedChange[];
+          read: readonly { name: string; blockId: string }[];
+          prevKnown: ReadonlySet<number> | null;
+          placedAtEndFromRead: boolean;
+        } => {
           const kept = deps.versions.get(key);
           const then = kept?.told.find((each) => each.version === version);
+          const firstAsked = resolvedAsked[0];
+          const opensWithBareAdd =
+            firstAsked?.kind === "add" && !firstAsked.end && firstAsked.n === null;
           if (!then && note.version === version) {
-            return { changes: resolvedAsked, read: note.paragraphs };
+            if (opensWithBareAdd) {
+              throw new AgentRefusedError("invalid", t("agents.propose.bareAddUnknown"));
+            }
+            return {
+              changes: resolvedAsked,
+              read: note.paragraphs,
+              prevKnown: null,
+              placedAtEndFromRead: false,
+            };
           }
           const settled = settledOf(blocks, pairing.id, reaches);
           // A version still current holds the words it was told; an older one must settle as it.
           if (!then || (note.version !== version && then.settled !== settled.version)) {
+            if (!then && versionFromOtherNote(deps.versions, pairing.id, mind.id, version)) {
+              throw new AgentRefusedError("invalid", t("agents.problem.wrongNoteVersion"));
+            }
             // Its own last change left the Note's words as they are now: nothing else changed them.
             const cause = kept?.wrote === settled.version ? "changedByYou" : "changedByUser";
             throw new AgentRefusedError("changed", t(`agents.problem.${cause}`));
@@ -10524,15 +10085,29 @@ export function createAgentAccess(
             ]),
           );
           const titled = then.blocks.has(0);
-          // A call that opens with ¶+ on the version its own last change here returned goes on
-          // after that change (or where it removed a paragraph); with no change made to this Note,
-          // placeChanges puts it at the end. ¶end+ always adds after the last paragraph (#3970, #4033).
-          const goesOn =
-            then.endedAt !== undefined && kept?.told.at(-1)?.version === version
-              ? then.endedAt === TOP_ENDED_AT
-                ? 0
-                : now.get(then.endedAt)
-              : undefined;
+          const latest = kept?.told.at(-1);
+          const effective = latest && latest.settled === settled.version ? latest : then;
+          let goesOn: number | undefined;
+          let placedAtEndFromRead = false;
+          if (opensWithBareAdd) {
+            if (effective.act === "waiting") {
+              throw new AgentRefusedError("invalid", t("agents.propose.bareAddWaiting"));
+            }
+            if (effective.act === "read") {
+              placedAtEndFromRead = true;
+            } else {
+              const resolvedEnd =
+                effective.endedAt === undefined
+                  ? undefined
+                  : effective.endedAt === TOP_ENDED_AT
+                    ? 0
+                    : now.get(effective.endedAt);
+              if (resolvedEnd === undefined) {
+                throw new AgentRefusedError("invalid", t("agents.propose.bareAddUnknown"));
+              }
+              goesOn = resolvedEnd;
+            }
+          }
           const changes = resolvedAsked.map((change, index) => {
             if (change.kind === "add" && change.end) return change;
             if (change.n === null) {
@@ -10554,6 +10129,19 @@ export function createAgentAccess(
                       }),
               );
             }
+            if (
+              !(change.n === 0 && change.kind === "add") &&
+              then.known !== null &&
+              !then.known.has(change.n)
+            ) {
+              const { after, from } = unknownMovedRange(change.n, then.known, then.blocks);
+              throw new AgentRefusedError(
+                "changed",
+                after !== null
+                  ? t("agents.propose.movedUnknown", { after, from })
+                  : t("agents.propose.movedUnknown.start", { from }),
+              );
+            }
             if (change.kind !== "add") {
               const was = then.kept.get(blockId);
               const is = settled.kept.get(blockId);
@@ -10571,16 +10159,16 @@ export function createAgentAccess(
             return { ...change, n };
           });
           const read = [...then.blocks].map(([n, blockId]) => ({ name: `¶${n}`, blockId }));
-          return { changes, read };
+          return { changes, read, prevKnown: then.known, placedAtEndFromRead };
         };
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
-          const { changes, read } = builtOnTold(blocks, note);
+          const { changes, read, prevKnown, placedAtEndFromRead } = builtOnTold(blocks, note);
           if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) {
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
           const placed = placeChanges(changes, note, t);
-          return { note, placed, read };
+          return { note, placed, read, prevKnown, placedAtEndFromRead };
         };
         /** The Note as the call leaves it, as it tells the agent so. */
         const leftAs = (blocks: Y.XmlFragment) => ({
@@ -10631,7 +10219,8 @@ export function createAgentAccess(
           blocks: Y.XmlFragment,
           mode: "core-accept" | "editor-stage" | "held" | "standard",
         ) => {
-          const { note, placed, read } = assertVersionAndPlace(blocks);
+          const { note, placed, read, prevKnown, placedAtEndFromRead } =
+            assertVersionAndPlace(blocks);
           askedHere =
             mode === "standard" &&
             front !== null &&
@@ -10734,6 +10323,9 @@ export function createAgentAccess(
             aiUse,
             stateVector,
             readBefore: read,
+            prevKnown,
+            placedAtEndFromRead,
+            beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,
             beforeIds: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)),
             rewrittenIds: new Set(
               placed.flatMap((change) =>
@@ -10868,65 +10460,111 @@ export function createAgentAccess(
           if (error instanceof AgentRefusedError) throw error;
           throw mapWriteError(error);
         }
-        if (appliedNow && !appliedInEditor && written.aiUse.length > 0) {
-          deps.recordAiUse?.(written.aiUse);
-        }
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
-        told(key, written.now, written.settled, {
-          endedAt: applied && written.adds ? resolveChangeEnd(written.adds, written.now) : null,
+        const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
+        const wroteStretch =
+          writtenInfo.names.length > 0 ? paragraphStretches(writtenInfo.names, t) : null;
+        const outline =
+          writtenInfo.outline.length > 0
+            ? writtenInfo.outline.map((entry) => clip(entry, 160))
+            : undefined;
+        const outlineLeft =
+          writtenInfo.outlineTotal > writtenInfo.outline.length
+            ? t(`agents.propose.outlineLeft.${writtenInfo.outlineKinds}`, {
+                shown: writtenInfo.outline.length,
+                total: writtenInfo.outlineTotal,
+              })
+            : undefined;
+        const nextKnown = nextKnownNames({
+          prevKnown: written.prevKnown,
+          before: written.readBefore,
+          now: written.now,
+          wroteNames: wroteStretch?.shown ?? [],
+          outlineLines: writtenInfo.outline,
         });
+        told(key, written.now, written.settled, {
+          act: applied ? "applied" : "waiting",
+          endedAt: applied && written.adds ? resolveChangeEnd(written.adds, written.now) : null,
+          known: nextKnown,
+        });
+        if (appliedNow && !appliedInEditor && written.aiUse.length > 0) {
+          try {
+            for (let at = 0; at < written.aiUse.length; at += MAX_AI_USE_INPUTS) {
+              deps.recordAiUse?.(written.aiUse.slice(at, at + MAX_AI_USE_INPUTS));
+            }
+          } catch (error) {
+            deps.reportError?.(error);
+          }
+        }
         // A Note the agent wrote, asked from at its foot, took the change already: the line counts it.
         const ownFront =
           own && madeFor !== null && appliedNow && (step !== null || appliedInEditor);
         if ((askedHere || ownFront) && hears) {
-          hears.asked({
-            mindId: mind.id,
-            request,
-            ...(written.moved ?? countsOf(written.kinds)),
-            ...(ownFront && { own: true as const }),
-          });
+          try {
+            hears.asked({
+              mindId: mind.id,
+              request,
+              ...(written.moved ?? countsOf(written.kinds)),
+              ...(ownFront && { own: true as const }),
+            });
+          } catch (error) {
+            deps.reportError?.(error);
+          }
         }
         if (appliedNow && (step !== null || appliedInEditor)) {
           const summary = written.summary ?? {
             ...countsOf(written.kinds),
             firstBlockId: null,
           };
-          deps.noteChanged({
-            mindId: mind.id,
-            agent: pairing.name,
-            kind: "changed",
-            changed: summary.changed,
-            added: summary.added,
-            tables: summary.tables,
-            ...(summary.tablesRemoved && { tablesRemoved: true }),
-            ...(summary.removed && { removed: summary.removed }),
-            ...(summary.named && { named: summary.named }),
-            firstBlockId: summary.firstBlockId,
-            ...(appliedInEditor && { appliedInEditor: true }),
-            step,
-          });
+          try {
+            deps.noteChanged({
+              mindId: mind.id,
+              agent: pairing.name,
+              kind: "changed",
+              changed: summary.changed,
+              added: summary.added,
+              tables: summary.tables,
+              ...(summary.tablesRemoved && { tablesRemoved: true }),
+              ...(summary.removed && { removed: summary.removed }),
+              ...(summary.named && { named: summary.named }),
+              firstBlockId: summary.firstBlockId,
+              ...(appliedInEditor && { appliedInEditor: true }),
+              step,
+            });
+          } catch (error) {
+            deps.reportError?.(error);
+          }
         }
         const citations = [
           ...[...tokens.values()].map((each) => each.report),
           ...inline.extraReports,
         ];
-        const left = own
-          ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
-          : null;
+        let left: ReturnType<typeof deps.checkTask> | null = null;
+        if (own) {
+          try {
+            left = deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id));
+          } catch (error) {
+            deps.reportError?.(error);
+          }
+        }
         const unchecked = left?.ok ? left.value.sentences.length : 0;
         const lastParagraph = written.now.paragraphs.at(-1)?.name ?? null;
-        // First, where it can't be missed: a later change by a name read before this one would
-        // land in another paragraph (#3970).
-        const moved = movedLine(movedNames(written.readBefore, written.now.paragraphs), t);
         const removed = takenOutLine(written.takenOut, !applied, t);
-        const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
-        const wroteNames =
-          writtenInfo.names.length > 0 ? paragraphStretches(writtenInfo.names, t) : undefined;
-        const outline =
-          writtenInfo.outline.length > 0
-            ? writtenInfo.outline.map((entry) => clip(entry, 160))
-            : undefined;
+        const wroteNames = wroteStretch
+          ? applied
+            ? wroteStretch.text
+            : t("agents.propose.wroteWaiting", { names: wroteStretch.text })
+          : undefined;
+        const placed = written.placedAtEndFromRead
+          ? applied
+            ? written.beforeLastParagraph !== null
+              ? t("agents.propose.placedAtEnd", { last: written.beforeLastParagraph })
+              : t("agents.propose.placedAtEnd.empty")
+            : written.beforeLastParagraph !== null
+              ? t("agents.propose.placedAtEndWaiting", { last: written.beforeLastParagraph })
+              : t("agents.propose.placedAtEndWaiting.empty")
+          : undefined;
         const paragraphByBlock = new Map(
           written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
         );
@@ -10951,7 +10589,6 @@ export function createAgentAccess(
             citations,
             leftOut(written.refused),
             (told, refused) => ({
-              ...(moved !== null && { moved }),
               ...(removed !== null && { removed }),
               mindId: mind.id,
               status: applied ? ("applied" as const) : ("waiting" as const),
@@ -10977,7 +10614,9 @@ export function createAgentAccess(
               version: written.now.version,
               lastParagraph,
               ...(wroteNames !== undefined && { wrote: wroteNames }),
+              ...(placed !== undefined && { placed }),
               ...(outline !== undefined && { outline }),
+              ...(outlineLeft !== undefined && { outlineLeft }),
               ...told,
               // As the change's bar counts them, from what was written, each named by its paragraph.
               uncited,
@@ -11054,18 +10693,31 @@ export function createAgentAccess(
             createdAt: deps.now(),
           });
         });
-        deps.noteChanged({
-          mindId: mind.id,
-          agent: pairing.name,
-          kind: "wrote",
-          changed: 0,
-          added: 0,
-          tables: 0,
-          step: null,
-        });
-        opened({ kind: "mind", mindId: mind.id });
+        try {
+          deps.noteChanged({
+            mindId: mind.id,
+            agent: pairing.name,
+            kind: "wrote",
+            changed: 0,
+            added: 0,
+            tables: 0,
+            step: null,
+          });
+        } catch (error) {
+          deps.reportError?.(error);
+        }
+        try {
+          opened({ kind: "mind", mindId: mind.id });
+        } catch (error) {
+          deps.reportError?.(error);
+        }
         const listed = deps.minds().find((each) => each.id === mind.id);
-        const left = deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id));
+        let left: ReturnType<typeof deps.checkTask> | null = null;
+        try {
+          left = deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id));
+        } catch (error) {
+          deps.reportError?.(error);
+        }
         const { listed: uncited, more: uncitedMore } = uncitedIn(
           [proseOf(written)],
           (token) => tokens.get(token)?.cited?.citable === true,
@@ -11091,7 +10743,7 @@ export function createAgentAccess(
               ...told,
               uncited,
               refused,
-              next: leftToCheck(left.ok ? left.value.sentences.length : 0, true),
+              next: leftToCheck(left?.ok ? left.value.sentences.length : 0, true),
             }),
             uncitedLeft,
           ),

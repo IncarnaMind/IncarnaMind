@@ -721,7 +721,7 @@ export function createAgentServer(
     tool("propose_changes"),
     {
       title: "Change a Note",
-      description: `Write/change Note using version from read_mind (named) or the last propose_changes answer; read again only for a paragraph whose name you do not hold. ¶3 rewrites/removes, ¶3+ after, ¶+ after your last change, ¶0+ top/empty, ¶end+ end. Send a table whole to its name; rows after a cell join its table. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline (headings/tables written) and moved if names shifted.`,
+      description: `Change Note with version from read_mind (named) or last propose_changes. ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after a read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send a table whole to its name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
       inputSchema: z.object({
         mindId: z.string(),
         version: z.string().describe("From read_mind (named) or propose_changes."),
@@ -736,7 +736,6 @@ export function createAgentServer(
           .min(1),
       }),
       outputSchema: z.object({
-        moved: z.string().optional(),
         removed: z.string().optional(),
         mindId: z.string(),
         status: z.enum(["applied", "waiting"]),
@@ -748,7 +747,9 @@ export function createAgentServer(
           .nullable()
           .describe("Last paragraph name in this version, or null if empty."),
         wrote: z.string().optional(),
+        placed: z.string().optional(),
         outline: z.array(z.string()).optional(),
+        outlineLeft: z.string().optional(),
         ...toldCitations,
         uncited: z.array(z.string()),
         refused: leftOut,

@@ -180,6 +180,7 @@ export interface NamedParagraph {
 
 export interface NamedOutlineItem {
   readonly blockId: string;
+  readonly kind: "heading" | "table";
   readonly line: string;
 }
 
@@ -934,7 +935,8 @@ export function namedNote(
   );
   const emittedTables = new Set<Y.XmlElement>();
   const shown: { at: number; text: string }[] = [];
-  const outlineItems: { at: number; blockId: string; line: string }[] = [];
+  const outlineItems: { at: number; blockId: string; kind: "heading" | "table"; line: string }[] =
+    [];
   const placeOf = new Map(paragraphs.map((paragraph, index) => [paragraph, index]));
   const tables = new Map<string, ReadTable>();
   paragraphs.forEach((paragraph, index) => {
@@ -946,7 +948,12 @@ export function namedNote(
       const place = places[index] ?? 0;
       shown.push({ at: place, text: rendered });
       if (paragraph.heading && paragraph.yours !== "removed") {
-        outlineItems.push({ at: place, blockId: paragraph.blockId, line: rendered });
+        outlineItems.push({
+          at: place,
+          blockId: paragraph.blockId,
+          kind: "heading",
+          line: rendered,
+        });
       }
       return;
     }
@@ -972,7 +979,7 @@ export function namedNote(
     const place = places[index] ?? 0;
     if (text !== "") shown.push({ at: place, text });
     if (head && headLine !== "" && head.yours !== "removed") {
-      outlineItems.push({ at: place, blockId: head.blockId, line: headLine });
+      outlineItems.push({ at: place, blockId: head.blockId, kind: "table", line: headLine });
     }
   });
   if (words.untitledTab) shown.push(...tabLines(blocks, words.untitledTab));
@@ -982,7 +989,7 @@ export function namedNote(
     .join("\n\n");
   const outline = outlineItems
     .sort((a, b) => a.at - b.at)
-    .map(({ blockId, line: itemLine }) => ({ blockId, line: itemLine }));
+    .map(({ blockId, kind, line: itemLine }) => ({ blockId, kind, line: itemLine }));
   return { paragraphs, text, version, tables, outline };
 }
 
@@ -991,6 +998,10 @@ export interface WrittenSummary {
   readonly names: readonly string[];
   /** Headings and tables this call wrote, in the named read's form, at most `maxOutline`. */
   readonly outline: readonly string[];
+  /** Total headings and tables written by this call, before `maxOutline` clipping (#4033). */
+  readonly outlineTotal: number;
+  /** Whether the written outline contains headings, tables, or both (#4033). */
+  readonly outlineKinds: "headings" | "tables" | "both";
 }
 
 /**
@@ -1029,12 +1040,19 @@ export function writtenByChange(
     names.push(paragraph.name);
   }
   const outline: string[] = [];
+  let outlineTotal = 0;
+  let hasHeadings = false;
+  let hasTables = false;
   for (const entry of now.outline) {
     if (!writtenIds.has(entry.blockId)) continue;
-    outline.push(entry.line);
-    if (outline.length >= maxOutline) break;
+    outlineTotal += 1;
+    if (entry.kind === "heading") hasHeadings = true;
+    else hasTables = true;
+    if (outline.length < maxOutline) outline.push(entry.line);
   }
-  return { names, outline };
+  const outlineKinds =
+    hasHeadings && hasTables ? "both" : hasTables ? "tables" : ("headings" as const);
+  return { names, outline, outlineTotal, outlineKinds };
 }
 
 /** What a paragraph must still hold for a change to it built on an older reading: see `settledOf`. */
@@ -2208,13 +2226,20 @@ function openOwn(blocks: Y.XmlFragment, own: ReadonlySet<string>): Opened[] {
  * Puts what Proposal `id` takes out with it into `into`: a Block that change put new Blocks in the
  * place of, when a later change takes those out or puts others there, goes with the later one.
  */
-function movedTakingOut(blocks: Y.XmlFragment, id: string, into: ProposalAttribute): void {
+function movedTakingOut(
+  blocks: Y.XmlFragment,
+  id: string,
+  into: ProposalAttribute,
+  keep: (child: Y.XmlElement) => boolean,
+): void {
   const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
     for (const child of parent.toArray()) {
       if (!(child instanceof Y.XmlElement)) continue;
       const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
       if (proposal?.kind === "delete" && proposal.id === id) {
-        setProposal(child, { ...proposal, id: into.id, request: into.request });
+        if (!keep(child)) {
+          setProposal(child, { ...proposal, id: into.id, request: into.request });
+        }
         continue;
       }
       if (!TEXT_BLOCKS.has(child.nodeName)) visit(child);
@@ -2261,7 +2286,20 @@ function closeOwn(
       now.request === request &&
       (parent instanceof Y.XmlElement || parent instanceof Y.XmlFragment)
     ) {
-      movedTakingOut(blocks, proposal.id, now);
+      movedTakingOut(blocks, proposal.id, now, (child) => {
+        const next = child.nextSibling;
+        return (
+          next instanceof Y.XmlElement &&
+          next !== element &&
+          opened.some(
+            ({ element: other, proposal: otherProp }) =>
+              other === next &&
+              otherProp.id === proposal.id &&
+              !removedFromNote(other) &&
+              readProposalAttribute(other.getAttribute(PROPOSAL_ATTRIBUTE))?.kind !== "delete",
+          )
+        );
+      });
       parent.delete(parent.toArray().indexOf(element), 1);
       parts = null;
       continue;

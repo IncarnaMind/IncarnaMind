@@ -1,9 +1,14 @@
 import type { JSONContent } from "@tiptap/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
 import { MAX_DRAFT_CHARS } from "../../src/core/agents/access";
+import { markdownToBlocks } from "../../src/core/answers/markdown";
+import { MIND_CONTENT_FIELD, NOTE_TAB_NODE, NOTE_TAB_TITLE_ATTRIBUTE } from "../../src/core/api";
 import { pendingProposals, resolveProposals } from "../../src/shared/proposals";
-import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { agentsAdapter, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { createMemoryKeychain, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { accessAnswering } from "../helpers/fakeAgentAccess";
 import { structured } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
 import { heading, note, readMind, writeMind } from "../helpers/minds";
@@ -16,8 +21,9 @@ interface Proposed {
   version: string;
   lastParagraph: string | null;
   wrote?: string;
+  placed?: string;
   outline?: string[];
-  moved?: string;
+  outlineLeft?: string;
   found: number;
   citations: { cite: string; check: string }[];
 }
@@ -53,7 +59,8 @@ async function readNamed(
 }
 
 async function setup(blocks: JSONContent[] = [], docs: { name: string; text: string }[] = []) {
-  const { core } = await startAgentsCore(replyingModel());
+  const keychain = createMemoryKeychain();
+  const { core, dataDir } = await startAgentsCore(replyingModel(), { keychain });
   const folder = await core.createLibraryGroup({ name: "Reports", description: "Field reports." });
   const source = await createSourceFolder();
   const files = [];
@@ -75,7 +82,7 @@ async function setup(blocks: JSONContent[] = [], docs: { name: string; text: str
     writeMind(client, blocks);
     await client.settled();
   }
-  return { core, folder, documents, agent, mind, client };
+  return { core, dataDir, keychain, launch, folder, documents, agent, mind, client };
 }
 
 describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => {
@@ -319,6 +326,9 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
       }),
     );
     expect(freshAppend.wrote).toBe("¶3");
+    expect(freshAppend.placed).toBe(
+      "Added at the end (after ¶2), because your last call on this note was a read.",
+    );
     await untouchedClient.settled();
     expect(lines(readMind(untouchedClient).toJSON())).toEqual(["Alpha.", "Beta.", "Gamma."]);
 
@@ -510,6 +520,9 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     expect(res.outline).toHaveLength(12);
     expect(res.outline?.[0]).toBe("¶1 ## Section 1");
     expect(res.outline?.[11]).toBe("¶23 ## Section 12");
+    expect(res.outlineLeft).toBe(
+      "12 of 14 headings and tables: use read_mind with named: true and from/to to see the rest.",
+    );
 
     // Writing a heading and a table alone returns both in outline, matching read_mind (named).
     const more = structured<Proposed>(
@@ -676,5 +689,1061 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
     const named = await readNamed(agent, created.mindId);
     expect([...named.markdown.matchAll(/\[cite:[a-z0-9]+\]/g)]).toHaveLength(3);
     expect(named.markdown).not.toContain("[^1]");
+  }, 120_000);
+});
+
+describe("R1: where bare ¶+ lands (#4033)", () => {
+  type R1Case = {
+    name: string;
+    initial: JSONContent[];
+    prepare: (ctx: Awaited<ReturnType<typeof setup>>) => Promise<{
+      agent: Agent;
+      mindId: string;
+      version: string;
+      readLines: () => Promise<string[]>;
+    }>;
+    expectedLines: string[];
+    expectedTold:
+      | { kind: "applied"; wrote: string; placed?: RegExp | null }
+      | { kind: "refused"; message: string | RegExp };
+    afterCheck?: (ctx: { agent: Agent; mindId: string; version: string }) => Promise<void>;
+  };
+
+  const cases: R1Case[] = [
+    {
+      name: "after own applied add: lands right after the added paragraph",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ agent, mind, client }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        const added = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: v0,
+              changes: [{ paragraph: "¶1+", text: "Added." }],
+            },
+          }),
+        );
+        return {
+          agent,
+          mindId: mind.id,
+          version: added.version,
+          readLines: async () => {
+            await client.settled();
+            return lines(readMind(client).toJSON());
+          },
+        };
+      },
+      expectedLines: ["One.", "Added.", "Next.", "Two.", "Three."],
+      expectedTold: { kind: "applied", wrote: "¶3", placed: null },
+    },
+    {
+      name: "after own applied rewrite: lands right after the rewritten paragraph",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ agent, mind, client }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        const rw = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: v0,
+              changes: [{ paragraph: "¶2", text: "Two revised." }],
+            },
+          }),
+        );
+        return {
+          agent,
+          mindId: mind.id,
+          version: rw.version,
+          readLines: async () => {
+            await client.settled();
+            return lines(readMind(client).toJSON());
+          },
+        };
+      },
+      expectedLines: ["One.", "Two revised.", "Next.", "Three."],
+      expectedTold: { kind: "applied", wrote: "¶3", placed: null },
+    },
+    {
+      name: "after own applied removal in middle: lands where the paragraph was removed",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ agent, mind, client }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        const rm = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: v0,
+              changes: [{ paragraph: "¶2", remove: true }],
+            },
+          }),
+        );
+        return {
+          agent,
+          mindId: mind.id,
+          version: rm.version,
+          readLines: async () => {
+            await client.settled();
+            return lines(readMind(client).toJSON());
+          },
+        };
+      },
+      expectedLines: ["One.", "Next.", "Three."],
+      expectedTold: { kind: "applied", wrote: "¶2", placed: null },
+    },
+    {
+      name: "after own applied removal at top of untitled Note: lands at top (¶1)",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ agent, mind, client }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        const rm = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: v0,
+              changes: [{ paragraph: "¶1", remove: true }],
+            },
+          }),
+        );
+        return {
+          agent,
+          mindId: mind.id,
+          version: rm.version,
+          readLines: async () => {
+            await client.settled();
+            return lines(readMind(client).toJSON());
+          },
+        };
+      },
+      expectedLines: ["Next.", "Two.", "Three."],
+      expectedTold: { kind: "applied", wrote: "¶1", placed: null },
+    },
+    {
+      name: "after fresh whole read (no change since): lands at the end and says so",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ agent, mind, client }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        return {
+          agent,
+          mindId: mind.id,
+          version: v0,
+          readLines: async () => {
+            await client.settled();
+            return lines(readMind(client).toJSON());
+          },
+        };
+      },
+      expectedLines: ["One.", "Two.", "Three.", "Next."],
+      expectedTold: {
+        kind: "applied",
+        wrote: "¶4",
+        placed: /Added at the end \(after ¶3\), because your last call on this note was a read\./,
+      },
+    },
+    {
+      name: "after rewrite of ¶2 then whole read at same version: read resets it to the end",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ agent, mind, client }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mind.id,
+            version: v0,
+            changes: [{ paragraph: "¶2", text: "Two revised." }],
+          },
+        });
+        const reread = (await readNamed(agent, mind.id)).version ?? "";
+        return {
+          agent,
+          mindId: mind.id,
+          version: reread,
+          readLines: async () => {
+            await client.settled();
+            return lines(readMind(client).toJSON());
+          },
+        };
+      },
+      expectedLines: ["One.", "Two revised.", "Three.", "Next."],
+      expectedTold: {
+        kind: "applied",
+        wrote: "¶4",
+        placed: /Added at the end \(after ¶3\), because your last call on this note was a read\./,
+      },
+    },
+    {
+      name: "after rewrite of ¶2 then ranged read at same version: ranged read resets it to the end",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ agent, mind, client }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mind.id,
+            version: v0,
+            changes: [{ paragraph: "¶2", text: "Two revised." }],
+          },
+        });
+        const ranged = (await readNamed(agent, mind.id, { from: "¶1", to: "¶2" })).version ?? "";
+        return {
+          agent,
+          mindId: mind.id,
+          version: ranged,
+          readLines: async () => {
+            await client.settled();
+            return lines(readMind(client).toJSON());
+          },
+        };
+      },
+      expectedLines: ["One.", "Two revised.", "Three.", "Next."],
+      expectedTold: {
+        kind: "applied",
+        wrote: "¶4",
+        placed: /Added at the end \(after ¶3\), because your last call on this note was a read\./,
+      },
+    },
+    {
+      name: "second conversation of same pairing reads after first rewrote ¶2: lands at the end",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ agent, launch, mind, client }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mind.id,
+            version: v0,
+            changes: [{ paragraph: "¶2", text: "Two revised." }],
+          },
+        });
+        const secondConversation = await connectLegacyAgent(launch);
+        const vRead = (await readNamed(secondConversation, mind.id)).version ?? "";
+        return {
+          agent: secondConversation,
+          mindId: mind.id,
+          version: vRead,
+          readLines: async () => {
+            await client.settled();
+            return lines(readMind(client).toJSON());
+          },
+        };
+      },
+      expectedLines: ["One.", "Two revised.", "Three.", "Next."],
+      expectedTold: {
+        kind: "applied",
+        wrote: "¶4",
+        placed: /Added at the end \(after ¶3\), because your last call on this note was a read\./,
+      },
+    },
+    {
+      name: "after own change still waiting for the User: refused with why",
+      initial: [note("User one."), note("User two."), note("User three.")],
+      prepare: async ({ agent, mind, client }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        const held = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: v0,
+              changes: [
+                { paragraph: "¶1", text: "Rewritten one." },
+                { paragraph: "¶2", text: "Rewritten two." },
+                { paragraph: "¶3", text: "Rewritten three." },
+              ],
+            },
+          }),
+        );
+        expect(held.status).toBe("waiting");
+        return {
+          agent,
+          mindId: mind.id,
+          version: held.version,
+          readLines: async () => {
+            await client.settled();
+            return lines(readMind(client).toJSON());
+          },
+        };
+      },
+      expectedLines: ["UserRewritten one.", "UserRewritten two.", "UserRewritten three."],
+      expectedTold: {
+        kind: "refused",
+        message:
+          "Your last change on this note is still waiting for the User, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+      },
+    },
+    {
+      name: "after restart (current version not held in this run): refused with explicit-place way out",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ core, dataDir, keychain, launch, agent, mind }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        const rw = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: v0,
+              changes: [{ paragraph: "¶2", text: "Two revised." }],
+            },
+          }),
+        );
+        await agent.close();
+        await core.close();
+        const restarted = startCore(dataDir, { keychain, agents: await agentsAdapter(dataDir) });
+        const freshAgent = await connectLegacyAgent(launch);
+        const freshClient = await connectToMind(restarted, mind.id);
+        await freshClient.settled();
+        return {
+          agent: freshAgent,
+          mindId: mind.id,
+          version: rw.version,
+          readLines: async () => {
+            await freshClient.settled();
+            return lines(readMind(freshClient).toJSON());
+          },
+        };
+      },
+      expectedLines: ["One.", "Two revised.", "Three."],
+      expectedTold: {
+        kind: "refused",
+        message:
+          "IncarnaMind no longer holds where your last change ended: name the place (¶N+) or use ¶end+.",
+      },
+      afterCheck: async ({ agent, mindId, version }) => {
+        const ok = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId,
+              version,
+              changes: [{ paragraph: "¶end+", text: "Explicit end." }],
+            },
+          }),
+        );
+        expect(ok.status).toBe("applied");
+        expect(ok.wrote).toBe("¶4");
+      },
+    },
+    {
+      name: "after delete-and-restore WITH another read between: refused",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ core, folder, agent, mind }) => {
+        const other = await core.createMind({ title: "Other", folderId: folder.id });
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        const rw = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: v0,
+              changes: [{ paragraph: "¶2", text: "Two revised." }],
+            },
+          }),
+        );
+        await core.deleteMind(mind.id);
+        await readNamed(agent, other.id);
+        await core.restore([{ kind: "mind", id: mind.id }]);
+        const restoredClient = await connectToMind(core, mind.id);
+        return {
+          agent,
+          mindId: mind.id,
+          version: rw.version,
+          readLines: async () => {
+            await restoredClient.settled();
+            return lines(readMind(restoredClient).toJSON());
+          },
+        };
+      },
+      expectedLines: ["One.", "Two revised.", "Three."],
+      expectedTold: {
+        kind: "refused",
+        message:
+          "IncarnaMind no longer holds where your last change ended: name the place (¶N+) or use ¶end+.",
+      },
+    },
+    {
+      name: "after delete-and-restore with NO read between: gives the exact same refusal",
+      initial: [note("One."), note("Two."), note("Three.")],
+      prepare: async ({ core, agent, mind }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        const rw = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: v0,
+              changes: [{ paragraph: "¶2", text: "Two revised." }],
+            },
+          }),
+        );
+        await core.deleteMind(mind.id);
+        await core.restore([{ kind: "mind", id: mind.id }]);
+        const restoredClient = await connectToMind(core, mind.id);
+        return {
+          agent,
+          mindId: mind.id,
+          version: rw.version,
+          readLines: async () => {
+            await restoredClient.settled();
+            return lines(readMind(restoredClient).toJSON());
+          },
+        };
+      },
+      expectedLines: ["One.", "Two revised.", "Three."],
+      expectedTold: {
+        kind: "refused",
+        message:
+          "IncarnaMind no longer holds where your last change ended: name the place (¶N+) or use ¶end+.",
+      },
+    },
+    {
+      name: "after fresh read of an empty Note: writes into it and says so",
+      initial: [note("")],
+      prepare: async ({ agent, mind, client }) => {
+        const v0 = (await readNamed(agent, mind.id)).version ?? "";
+        return {
+          agent,
+          mindId: mind.id,
+          version: v0,
+          readLines: async () => {
+            await client.settled();
+            return lines(readMind(client).toJSON());
+          },
+        };
+      },
+      expectedLines: ["Next."],
+      expectedTold: {
+        kind: "applied",
+        wrote: "¶1",
+        placed:
+          /Added at the end of this empty note, because your last call on this note was a read\./,
+      },
+    },
+  ];
+
+  // protects=bare ¶+ lands where R1 specifies (after own applied change; at end with plain-language note after any read; refused after waiting, restart, or delete-and-restore with or without an intervening read); fails_when=bare ¶+ lands in the wrong place or silently appends after restart/restore
+  it.each(cases)(
+    "$name",
+    async ({ initial, prepare, expectedLines, expectedTold, afterCheck }) => {
+      const ctx = await setup(initial);
+      const prepared = await prepare(ctx);
+      const raw = await prepared.agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: prepared.mindId,
+          version: prepared.version,
+          changes: [{ paragraph: "¶+", text: "Next." }],
+        },
+      });
+      if (expectedTold.kind === "refused") {
+        const msg = refusal(raw);
+        if (typeof expectedTold.message === "string") expect(msg).toBe(expectedTold.message);
+        else expect(msg).toMatch(expectedTold.message);
+      } else {
+        const res = structured<Proposed>(raw);
+        expect(res.status).toBe("applied");
+        expect(res.wrote).toBe(expectedTold.wrote);
+        if (expectedTold.placed === null) expect(res.placed).toBeUndefined();
+        else if (expectedTold.placed) expect(res.placed).toMatch(expectedTold.placed);
+      }
+      expect(await prepared.readLines()).toEqual(expectedLines);
+      if (afterCheck) await afterCheck(prepared);
+    },
+    120_000,
+  );
+});
+
+describe("R2: names used only where seen at current numbering (#4033)", () => {
+  const Q = [
+    "Q1 stays here.",
+    "Q2 stays here.",
+    "Q3 stays here.",
+    "Q4 stays here.",
+    "Q5 stays here.",
+    "Q6 stays here.",
+    "Q7 stays here.",
+    "Q8 stays here.",
+  ] as const;
+  const [Q1, Q2, , Q4, Q5, , Q7, Q8] = Q;
+
+  type R2Case = {
+    name: string;
+    first: { paragraph: string; text?: string; remove?: true }[];
+    between?: (agent: Agent, mindId: string, version: string) => Promise<string>;
+    second: { paragraph: string; text?: string; remove?: true }[];
+    expectedLines: string[];
+    expectedTold: { kind: "applied"; wrote: string } | { kind: "refused"; message: string };
+  };
+
+  const cases: R2Case[] = [
+    {
+      name: "add 3 after ¶2, send ¶6 without reading: refused (Q3 untouched)",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      second: [{ paragraph: "¶6", text: "Replaced Q6?" }],
+      expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
+      expectedTold: {
+        kind: "refused",
+        message: "Names after ¶5 moved with your change: read there first (from: ¶6).",
+      },
+    },
+    {
+      name: "add 3 after ¶2, send ¶6+ without reading: refused",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      second: [{ paragraph: "¶6+", text: "After Q6?" }],
+      expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
+      expectedTold: {
+        kind: "refused",
+        message: "Names after ¶5 moved with your change: read there first (from: ¶6).",
+      },
+    },
+    {
+      name: "add 3 after ¶2, send ¶9 (guessing shifted Q6) without reading: refused",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      second: [{ paragraph: "¶9", text: "Guessed Q6." }],
+      expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
+      expectedTold: {
+        kind: "refused",
+        message: "Names after ¶5 moved with your change: read there first (from: ¶6).",
+      },
+    },
+    {
+      name: "add 3 after ¶2, send ¶2 (before first place touched): applied",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      second: [{ paragraph: "¶2", text: "Q2 edited." }],
+      expectedLines: [Q1, "Q2 edited.", "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
+      expectedTold: { kind: "applied", wrote: "¶2" },
+    },
+    {
+      name: "add 3 after ¶2, send ¶4 (inside wrote): applied",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      second: [{ paragraph: "¶4", text: "Added B edited." }],
+      expectedLines: [Q1, Q2, "Added A.", "Added B edited.", "Added C.", ...Q.slice(2)],
+      expectedTold: { kind: "applied", wrote: "¶4" },
+    },
+    {
+      name: "add heading + 2 paras after ¶2, send ¶3 (in outline): applied",
+      first: [{ paragraph: "¶2+", text: "## Inserted\n\nAdded B.\n\nAdded C." }],
+      second: [{ paragraph: "¶3", text: "## Renamed" }],
+      expectedLines: [Q1, Q2, "Renamed", "Added B.", "Added C.", ...Q.slice(2)],
+      expectedTold: { kind: "applied", wrote: "¶3" },
+    },
+    {
+      name: "add 3 after ¶2, send ¶5+ (after known wrote paragraph): applied",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      second: [{ paragraph: "¶5+", text: "Added D." }],
+      expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", "Added D.", ...Q.slice(2)],
+      expectedTold: { kind: "applied", wrote: "¶6" },
+    },
+    {
+      name: "add 3 after ¶2, send ¶end+: applied at the end",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      second: [{ paragraph: "¶end+", text: "Tail." }],
+      expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", ...Q.slice(2), "Tail."],
+      expectedTold: { kind: "applied", wrote: "¶12" },
+    },
+    {
+      name: "add 3 after ¶2, send ¶+: continues right after ¶5",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      second: [{ paragraph: "¶+", text: "Added D." }],
+      expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", "Added D.", ...Q.slice(2)],
+      expectedTold: { kind: "applied", wrote: "¶6" },
+    },
+    {
+      name: "add 3 after ¶2, ranged read from ¶6 to ¶8, then ¶6 is seen and applied",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      between: async (agent, mindId) =>
+        (await readNamed(agent, mindId, { from: "¶6", to: "¶8" })).version ?? "",
+      second: [{ paragraph: "¶6", text: "Q3 updated." }],
+      expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", "Q3 updated.", ...Q.slice(3)],
+      expectedTold: { kind: "applied", wrote: "¶6" },
+    },
+    {
+      name: "add 3 after ¶2, ranged read from ¶6 to ¶8, then ¶10 (still unseen) is refused from ¶9",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      between: async (agent, mindId) =>
+        (await readNamed(agent, mindId, { from: "¶6", to: "¶8" })).version ?? "",
+      second: [{ paragraph: "¶10", text: "Unseen Q7." }],
+      expectedLines: [Q1, Q2, "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
+      expectedTold: {
+        kind: "refused",
+        message: "Names after ¶8 moved with your change: read there first (from: ¶9).",
+      },
+    },
+    {
+      name: "rewrite ¶3 in place (no shift), send ¶6 without re-reading: applied",
+      first: [{ paragraph: "¶3", text: "Q3 rewritten." }],
+      second: [{ paragraph: "¶6", text: "Q6 rewritten." }],
+      expectedLines: [Q1, Q2, "Q3 rewritten.", Q4, Q5, "Q6 rewritten.", Q7, Q8],
+      expectedTold: { kind: "applied", wrote: "¶6" },
+    },
+    {
+      name: "add 3 after ¶2, then rewrite ¶2 in place (no second shift), send ¶6: still refused",
+      first: [{ paragraph: "¶2+", text: "Added A.\n\nAdded B.\n\nAdded C." }],
+      between: async (agent, mindId, version) =>
+        structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: { mindId, version, changes: [{ paragraph: "¶2", text: "Q2 edited." }] },
+          }),
+        ).version,
+      second: [{ paragraph: "¶6", text: "Still unseen." }],
+      expectedLines: [Q1, "Q2 edited.", "Added A.", "Added B.", "Added C.", ...Q.slice(2)],
+      expectedTold: {
+        kind: "refused",
+        message: "Names after ¶5 moved with your change: read there first (from: ¶6).",
+      },
+    },
+    {
+      name: "remove ¶1 in untitled Note (shifts all down), send ¶2: refused from ¶1",
+      first: [{ paragraph: "¶1", remove: true }],
+      second: [{ paragraph: "¶2", text: "Wrong target." }],
+      expectedLines: Q.slice(1),
+      expectedTold: {
+        kind: "refused",
+        message: "Names from ¶1 moved with your change: read there first (from: ¶1).",
+      },
+    },
+  ];
+
+  // protects=after a change shifts paragraph numbering, names below the change are refused until read, while untouched names before it, wrote, outline, ¶+, and ¶end+ keep working, and no moved arithmetic line is returned; fails_when=a stale name silently replaces a shifted paragraph
+  it.each(cases)(
+    "$name",
+    async ({ first, between, second, expectedLines, expectedTold }) => {
+      const { agent, mind, client } = await setup(Q.map((text) => note(text)));
+      const v0 = (await readNamed(agent, mind.id)).version ?? "";
+      const step1 = structured<Proposed & { moved?: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: { mindId: mind.id, version: v0, changes: first },
+        }),
+      );
+      expect(step1.status).toBe("applied");
+      expect(step1.moved).toBeUndefined();
+      const nextVersion = between ? await between(agent, mind.id, step1.version) : step1.version;
+      const raw = await agent.callTool({
+        name: "propose_changes",
+        arguments: { mindId: mind.id, version: nextVersion, changes: second },
+      });
+      if (expectedTold.kind === "refused") {
+        expect(refusal(raw)).toBe(expectedTold.message);
+      } else {
+        const res = structured<Proposed>(raw);
+        expect(res.status).toBe("applied");
+        expect(res.wrote).toBe(expectedTold.wrote);
+      }
+      await client.settled();
+      expect(lines(readMind(client).toJSON())).toEqual(expectedLines);
+    },
+    120_000,
+  );
+});
+
+describe("F1–F5 regressions (#4033)", () => {
+  // protects=writes of 500, 501, and 700 Blocks (short paragraphs, list items, and one large table) succeed and record AI use in batches without failing after the Note changed; fails_when=recordAiUse throws at 500 and hides the committed write behind "Something went wrong"
+  it.each([
+    { shape: "paragraphs", count: 500 },
+    { shape: "paragraphs", count: 501 },
+    { shape: "paragraphs", count: 700 },
+    { shape: "list", count: 500 },
+    { shape: "list", count: 501 },
+    { shape: "list", count: 700 },
+    { shape: "table", count: 500 },
+    { shape: "table", count: 501 },
+    { shape: "table", count: 700 },
+  ] as const)(
+    "F1: writes $count $shape Blocks cleanly and records AI use",
+    async ({ shape, count }) => {
+      const { core, agent, mind } = await setup([note("")]);
+      const v0 = (await readNamed(agent, mind.id)).version ?? "";
+      const text =
+        shape === "paragraphs"
+          ? Array.from({ length: count }, (_, i) => `P${i + 1}.`).join("\n\n")
+          : shape === "list"
+            ? Array.from({ length: count }, (_, i) => `- Item ${i + 1}.`).join("\n")
+            : [
+                "| Cell |",
+                "| --- |",
+                ...Array.from({ length: count - 1 }, (_, i) => `| R${i + 1} |`),
+              ].join("\n");
+      const res = structured<Proposed>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: { mindId: mind.id, version: v0, changes: [{ paragraph: "¶0+", text }] },
+        }),
+      );
+      expect(res.status).toBe("applied");
+      expect(res.wrote).toBeDefined();
+      const after = await readNamed(agent, mind.id, { from: "¶1", to: "¶5" });
+      expect(after.version).toBe(res.version);
+      const recorded = await core.listAiUse(mind.id);
+      expect(recorded.length).toBeGreaterThan(0);
+    },
+    120_000,
+  );
+
+  // protects=a failure in post-write hooks (recordAiUse, noteChanged, checkTask) never replaces a committed Note write's true answer with "Something went wrong"; fails_when=a post-write throw makes the agent retry and write twice
+  it("F1: still returns the true applied answer when post-write hooks throw", async () => {
+    const doc = new Y.Doc();
+    const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const p = new Y.XmlElement("paragraph");
+    p.setAttribute("id", "b-1");
+    p.insert(0, [new Y.XmlText("Opening.")]);
+    fragment.insert(0, [p]);
+    const mind = {
+      id: "m-1",
+      title: "Draft",
+      autoTitle: "",
+      folderId: "coast",
+      kind: "note" as const,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    };
+    const reportError = vi.fn();
+    let seq = 0;
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        admit: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        reachOf: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        minds: () => [mind],
+        mindBlocks: (_id, look) => look(fragment),
+        editOwnMind: (_id, change) => ({ value: change(fragment), step: "step-1" }),
+        recordAiUse: () => {
+          throw new Error("ai_use disk error");
+        },
+        noteChanged: () => {
+          throw new Error("listener error");
+        },
+        checkTask: () => {
+          throw new Error("checkTask error");
+        },
+        newId: () => `id-${++seq}`,
+        reportError,
+      },
+    );
+    const read = await access.readMind({ mindId: "m-1", named: true });
+    const res = await access.proposeChanges({
+      mindId: "m-1",
+      version: read.version ?? "",
+      changes: [{ paragraph: "¶1+", text: "Added safely." }],
+    });
+    expect(res.status).toBe("applied");
+    expect(res.wrote).toBe("¶2");
+    expect(reportError).toHaveBeenCalled();
+  });
+
+  // protects=every tab divider in a four-tab Note appears once at the top of its tab's paragraphs across every nextFrom page boundary (never dropped, never orphaned on the previous page); fails_when=nextFrom skips a nameless tab unit so page 2 starts at ¶31 with no tab line
+  it("F2: preserves every tab line across every page boundary of a four-tab Note", async () => {
+    const tabNames = ["North", "South", "East", "West"];
+    const blocks: JSONContent[] = [];
+    // Size each tab to ~19,200 chars so every tab boundary sits right near the 20,000-char page edge.
+    const filler =
+      "Operational readiness across all coastal berths remained steady throughout the reporting cycle. ";
+    for (let t = 0; t < tabNames.length; t++) {
+      blocks.push({
+        type: NOTE_TAB_NODE,
+        attrs: { id: `tab-${t + 1}`, [NOTE_TAB_TITLE_ATTRIBUTE]: tabNames[t] },
+      });
+      for (let i = 1; i <= 30; i++) {
+        blocks.push(note(`${tabNames[t]} item ${i}: ${filler.repeat(6)}`));
+      }
+    }
+    const { agent, mind } = await setup(blocks);
+    const pages: ReadResult[] = [];
+    let from: string | undefined;
+    for (;;) {
+      const part = await readNamed(agent, mind.id, from ? { from } : {});
+      pages.push(part);
+      if (!part.nextFrom) break;
+      from = part.nextFrom;
+    }
+    expect(pages.length).toBeGreaterThanOrEqual(4);
+    const seenTabs = new Map<string, number>();
+    const seenParas = new Set<number>();
+    for (const page of pages) {
+      // Never orphan a tab fence at the bottom of a page.
+      expect(page.markdown.trimEnd()).not.toMatch(/```tab\n[^\n]+\n```$/);
+      for (const tab of tabNames) {
+        const fence = `\`\`\`tab\n${tab}\n\`\`\``;
+        const hits = page.markdown.split(fence).length - 1;
+        if (hits > 0) {
+          seenTabs.set(tab, (seenTabs.get(tab) ?? 0) + hits);
+          // Tab fence must be immediately followed by that tab's first paragraph on the SAME page.
+          expect(page.markdown).toContain(`${fence}\n\n¶`);
+          const afterFence = page.markdown.slice(page.markdown.indexOf(fence) + fence.length);
+          expect(afterFence).toMatch(new RegExp(`^\\n\\n¶\\d+ ${tab} item 1:`));
+        }
+      }
+      for (const m of page.markdown.matchAll(/^¶(\d+) /gm)) seenParas.add(Number(m[1]));
+    }
+    for (const tab of tabNames) {
+      expect(seenTabs.get(tab), `tab ${tab} count`).toBe(1);
+    }
+    expect(seenParas.size).toBe(120);
+  }, 120_000);
+
+  // protects=digit-leading inline formulas ($2\pi r^2$, $1/r^3$, $3 \times 4 = 12$) stay inlineMath everywhere Markdown becomes Blocks, while two money amounts with a Citation between are never parsed as a formula; fails_when=digit-leading formulas render as plain dollar text or money+Citation triggers a formula error
+  it("F3: keeps digit-leading formulas as inlineMath and keeps money amounts with a Citation as plain text", async () => {
+    const formulaText =
+      "Surface area is $2\\pi r^2$, field falls as $1/r^3$, and product is $3 \\times 4 = 12$.";
+    const mathNodes = (nodes: readonly JSONContent[]): string[] => {
+      const out: string[] = [];
+      const walk = (node: JSONContent) => {
+        if (node.type === "inlineMath" && typeof node.attrs?.latex === "string") {
+          out.push(node.attrs.latex);
+        }
+        for (const child of node.content ?? []) walk(child);
+      };
+      for (const node of nodes) walk(node);
+      return out;
+    };
+    expect(mathNodes(markdownToBlocks(formulaText))).toEqual([
+      "2\\pi r^2",
+      "1/r^3",
+      "3 \\times 4 = 12",
+    ]);
+
+    const { core, agent, mind, client, documents } = await setup(
+      [note("")],
+      [
+        {
+          name: "Budget.md",
+          text: "Revenue reached $328,523 in fiscal 2025. Operating costs totaled $84,600 for the year.",
+        },
+      ],
+    );
+    const readDoc = structured<{ passages: { text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: documents[0]?.id, cited: true },
+      }),
+    );
+    const handles = [
+      ...(readDoc.passages[0]?.text ?? "").matchAll(/\[cite:[a-z2-9]{6}\.\d+\]/g),
+    ].map((m) => m[0]);
+    expect(handles.length).toBeGreaterThanOrEqual(2);
+
+    // create_mind: formulas stay inlineMath; money + Citation stays plain text.
+    const created = structured<{ mindId: string; found: number }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Formulas and Budget",
+          markdown: `${formulaText}\n\nRevenue was $328,523 ${handles[0]} and costs were $84,600 ${handles[1]}.`,
+        },
+      }),
+    );
+    expect(created.found).toBe(2);
+    const createdClient = await connectToMind(core, created.mindId);
+    await createdClient.settled();
+    const createdJson = readMind(createdClient).toJSON();
+    expect(mathNodes(createdJson.content ?? [])).toEqual([
+      "2\\pi r^2",
+      "1/r^3",
+      "3 \\times 4 = 12",
+    ]);
+
+    // propose_changes: both adding formulas and rewriting money + Citation succeed cleanly.
+    const v0 = (await readNamed(agent, mind.id)).version ?? "";
+    const step1 = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: v0,
+          changes: [
+            {
+              paragraph: "¶0+",
+              text: `${formulaText}\n\nRevenue was $328,523 ${handles[0]} and costs were $84,600 ${handles[1]}.`,
+            },
+          ],
+        },
+      }),
+    );
+    expect(step1.status).toBe("applied");
+    expect(step1.found).toBe(2);
+    const step2 = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: step1.version,
+          changes: [
+            {
+              paragraph: "¶2",
+              text: `Confirmed: revenue was $328,523 ${handles[0]} and costs were $84,600 ${handles[1]}.`,
+            },
+          ],
+        },
+      }),
+    );
+    expect(step2.status).toBe("applied");
+    expect(step2.found).toBe(2);
+    await client.settled();
+    expect(mathNodes(readMind(client).toJSON().content ?? [])).toEqual([
+      "2\\pi r^2",
+      "1/r^3",
+      "3 \\times 4 = 12",
+    ]);
+  }, 120_000);
+
+  // protects=F4+F5 small fixes: outline reports "12 of N headings" and how to see the rest; waiting wrote says waiting; mid-paragraph offset says inside/mid-paragraph; Note A version on Note B says it belongs to another Note; ¶end+ beside another change in one call lands at the true end; rangeOrder and fromOutOfRange wording is clear in EN and ZH; fails_when=any of these messages is misleading or ¶end+ behaves like ¶+
+  it("F4 & F5: outline count, waiting wrote, mid-paragraph offset, wrong-Note version, ¶end+ beside edits, and EN/ZH strings", async () => {
+    const { core, folder, agent, mind, client } = await setup([
+      note("One."),
+      note("Two."),
+      note("Three."),
+      note("Four."),
+    ]);
+
+    // (5) ¶end+ beside another change in ONE call lands at the very end, NOT after ¶1.
+    const v0 = (await readNamed(agent, mind.id)).version ?? "";
+    const mixed = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: v0,
+          changes: [
+            { paragraph: "¶1", text: "One edited." },
+            { paragraph: "¶end+", text: "At the very end." },
+          ],
+        },
+      }),
+    );
+    expect(mixed.status).toBe("applied");
+    await client.settled();
+    expect(lines(readMind(client).toJSON())).toEqual([
+      "One edited.",
+      "Two.",
+      "Three.",
+      "Four.",
+      "At the very end.",
+    ]);
+
+    // (4) Version from Note A used on Note B says it is from another Note (EN and ZH).
+    const noteB = await core.createMind({ title: "Note B", folderId: folder.id });
+    const clientB = await connectToMind(core, noteB.id);
+    writeMind(clientB, [note("Beta content.")]);
+    await clientB.settled();
+    const versionA = (await readNamed(agent, mind.id)).version ?? "";
+    expect(
+      refusal(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: noteB.id,
+            version: versionA,
+            changes: [{ paragraph: "¶1", text: "Wrong note." }],
+          },
+        }),
+      ),
+    ).toBe(
+      "That version is from another note. Read this note with read_mind (named: true) first, then pass the version it returns.",
+    );
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    expect(
+      refusal(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: noteB.id,
+            version: versionA,
+            changes: [{ paragraph: "¶1", text: "Wrong note." }],
+          },
+        }),
+      ),
+    ).toContain("另一篇笔记");
+    await core.updateSettings({ user: { language: "en" } });
+
+    // (1) Outline stops at 12 and says "12 of 15 headings" + how to see the rest (EN & ZH).
+    const outlineMind = await core.createMind({ title: "Headings", folderId: folder.id });
+    const outlineV = (await readNamed(agent, outlineMind.id)).version ?? "";
+    const fifteen = Array.from(
+      { length: 15 },
+      (_, i) => `## Heading ${i + 1}\n\nBody ${i + 1}.`,
+    ).join("\n\n");
+    const outRes = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: outlineMind.id,
+          version: outlineV,
+          changes: [{ paragraph: "¶0+", text: fifteen }],
+        },
+      }),
+    );
+    expect(outRes.outline).toHaveLength(12);
+    expect(outRes.outlineLeft).toBe(
+      "12 of 15 headings: use read_mind with named: true and from/to to see the rest.",
+    );
+
+    // (2) "wrote" on a change waiting for the User says waiting (EN & ZH).
+    const waitV = (await readNamed(agent, noteB.id)).version ?? "";
+    const waitRes = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: noteB.id,
+          version: waitV,
+          changes: [{ paragraph: "¶1", text: "Completely rewritten beta text." }],
+        },
+      }),
+    );
+    expect(waitRes.status).toBe("waiting");
+    expect(waitRes.wrote).toBe("Waiting for the User (¶1)");
+
+    // (3) Mid-paragraph offset on a single >20,000-char paragraph says inside/mid-paragraph, never "starts at ¶1".
+    const giantMind = await core.createMind({ folderId: folder.id });
+    const giantClient = await connectToMind(core, giantMind.id);
+    writeMind(giantClient, [note("Long sentence with figures. ".repeat(900))]);
+    await giantClient.settled();
+    const mid = await readNamed(agent, giantMind.id, { offset: 5000 });
+    expect(mid.left).toContain("inside ¶1");
+    expect(mid.left).toContain("mid-paragraph");
+    expect(mid.left).not.toContain("starts at ¶1");
+
+    // F5 string checks: rangeOrder tells what to do; ZH fromOutOfRange omits "它的".
+    expect(
+      refusal(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: mind.id, named: true, from: "¶4", to: "¶2" },
+        }),
+      ),
+    ).toContain("pass the earlier paragraph in from");
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    expect(
+      refusal(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: mind.id, named: true, from: "¶99" },
+        }),
+      ),
+    ).not.toContain("它的");
+    expect(
+      refusal(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: mind.id, named: true, from: "¶4", to: "¶2" },
+        }),
+      ),
+    ).toContain("请把靠前的段落传入 from");
+    await core.updateSettings({ user: { language: "en" } });
   }, 120_000);
 });
