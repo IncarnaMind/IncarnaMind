@@ -388,6 +388,7 @@ function directAccess({
         changesNotKept: [],
         explainIn: null,
         evidenceUnkept: [],
+        results: new Map(),
         changed: [],
       },
     }),

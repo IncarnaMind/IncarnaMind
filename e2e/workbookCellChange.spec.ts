@@ -12,6 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { translate } from "../src/shared/i18n";
 import { xlsxPackage } from "../tests/helpers/office";
 import {
   acceptPlainTextKeys,
@@ -316,12 +317,15 @@ test("verified workbook per-cell own-AI check: B2, same-row B3 & D3, repeated-va
         arguments: { mindId, task: given.task, results },
       });
       expect(reported.isError ?? false).toBe(false);
-      // Zero changesNotKept (no not-once) and zero unreported/unconfirmed cells.
+      // Zero changesNotKept (no not-once) and zero unreported/unconfirmed cells. The report ends the
+      // check, so it says so and counts the Note as its page does: the nine right cells hold no
+      // Citation, so they read as can be cited (#3948).
       expect(reported.structuredContent).toMatchObject({
         marked: 14,
         unconfirmed: [],
         unreported: [],
-        next: null,
+        next: translate("en", "agents.check.counted"),
+        counts: { supported: 0, needLook: 5, notChecked: 0, canBeCited: 9, ownViews: 0 },
       });
     } finally {
       await agent.close();

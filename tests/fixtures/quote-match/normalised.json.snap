@@ -57,7 +57,7 @@
         }
       ],
       "left": 12,
-      "how": "#377e29fb53b2c159 (16999)"
+      "how": "#1be6104198cc5070 (16964)"
     }
   },
   {
@@ -69,8 +69,9 @@
       "marked": 3,
       "unconfirmed": [],
       "unreported": [],
-      "next": "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
+      "next": "#0c5b67fdb434297d (718)",
       "task": "<task2>",
+      "how": "#d764b5af808486de (17043)",
       "sentences": [
         {
           "n": 4,
@@ -593,8 +594,9 @@
       "marked": 10,
       "unconfirmed": [],
       "unreported": [],
-      "next": "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
+      "next": "#9e9b93436a428ab4 (741)",
       "task": "<task3>",
+      "how": "#d764b5af808486de (17043)",
       "sentences": [
         {
           "n": 14,
