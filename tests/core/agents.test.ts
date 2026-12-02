@@ -411,6 +411,7 @@ describe("outside agents", () => {
         name: "Drafts",
         documents: 1,
         parts: 1,
+        tokens: expect.any(Number),
         documentList: [{ id: drafts.id, name: drafts.name, kind: "markdown" }],
         minds: [],
       },
@@ -440,6 +441,7 @@ describe("outside agents", () => {
         path: "Client A / Drafts",
         documents: 1,
         parts: 1,
+        tokens: expect.any(Number),
         documentList: [{ id: drafts.id, name: drafts.name, kind: "markdown" }],
         minds: [],
       },
@@ -449,6 +451,7 @@ describe("outside agents", () => {
         path: "Client A / Filed",
         documents: 1,
         parts: 1,
+        tokens: expect.any(Number),
         documentList: [{ id: filed.id, name: filed.name, kind: "markdown" }],
         minds: [],
       },
@@ -505,6 +508,7 @@ describe("outside agents", () => {
         name: "Client A",
         documents: 1,
         parts: 1,
+        tokens: expect.any(Number),
         documentList: [{ id: harbour.id, name: harbour.name, kind: "markdown" }],
         minds: [],
       },
@@ -1511,11 +1515,14 @@ describe("outside agents", () => {
     // read_mind named a table on its own line and propose_changes said how a table is sent (#3958);
     // 4,386 before check_mind_yourself named the Note a conversation is in (#3967); 4,394 before
     // search took phrases and read_passages many Documents in parts, each later part read from
-    // the plan its part 1 or list_minds gave (#3970); 4,525 before report_check took which figures
-    // each of a workbook's rows without figures applies to, and said back what it couldn't read
-    // (#3986); 4,576 before search said what a result's `more` counts and which call reads them
+    // the plan its part 1 or list_minds gave (#3970); 4,525 before check_mind_yourself's again said
+    // it is only for when the User asks to check the Note again, and its sheetsFrom that it is only
+    // for a workbook Note's sheet parts, as models that lost their context reached for them to carry
+    // on a check or page through a Note's sentences (#3948); 4,557 before report_check took which
+    // figures each of a workbook's rows without figures applies to, and said back what it couldn't
+    // read (#3986); 4,609 before search said what a result's `more` counts and which call reads them
     // (#3989).
-    expect(estimateTokens(definitions)).toBeLessThanOrEqual(4_594);
+    expect(estimateTokens(definitions)).toBeLessThanOrEqual(4_626);
     for (const tool of tools) {
       // Kiro's rule, the strictest: letters, digits and underscores, 64 characters with the prefix.
       expect(`mcp__incarnamind__${tool.name}`).toMatch(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/);

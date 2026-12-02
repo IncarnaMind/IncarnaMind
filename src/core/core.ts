@@ -7505,8 +7505,8 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey),
+      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey, apart) =>
+        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey, apart),
       checkSheets: (mindId, documentIds, libVersion) =>
         checks.checkSheetsOutside(mindId, documentIds, libVersion),
       sheetDelivery: checks.sheetDeliveryOutside,
@@ -7998,9 +7998,27 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix) =>
-      agents.checkGrant(pairingId, mindId, stopped, share, called, onRepeated, runPrefix),
-    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called, onRepeated, runPrefix) =>
+    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix, stoppedFor) =>
+      agents.checkGrant(
+        pairingId,
+        mindId,
+        stopped,
+        share,
+        called,
+        onRepeated,
+        runPrefix,
+        stoppedFor,
+      ),
+    replyCheckGrant: (
+      pairingId,
+      turnId,
+      scopeMindId,
+      stopped,
+      called,
+      onRepeated,
+      runPrefix,
+      stoppedFor,
+    ) =>
       agents.replyCheckGrant(
         pairingId,
         turnId,
@@ -8009,6 +8027,7 @@ export function createCore(adapters: CoreAdapters): Core {
         called,
         onRepeated,
         runPrefix,
+        stoppedFor,
       ),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),

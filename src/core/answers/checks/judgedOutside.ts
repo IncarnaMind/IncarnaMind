@@ -175,7 +175,11 @@ export interface CheckTask {
     row?: string;
     column?: string;
     rowText?: string;
+    /** Read with `peek`: the id of the result the sentence holds now, which a later one replaces. */
+    result?: string;
   }[];
+  /** Read with `peek`: the Note's sentences no check judges, such as one found nothing to check, by id. */
+  skippedIds?: string[];
   /** True when any open sentence carries structural framing in `frames` (#3973). */
   framed?: boolean;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
@@ -283,7 +287,9 @@ export type NotJudgedReason =
   /** None of the Documents it is checked against has text yet: they are still being read (#3906). */
   | "reading"
   /** The words of a sentence the task gave are not in the Note any more. */
-  | "changed";
+  | "changed"
+  /** A task this app doesn't hold, as it restarted since it gave it, whose sentences aren't those open now. */
+  | "unknown-task";
 
 export type Judged<T> = { ok: true; value: T } | { ok: false; reason: NotJudgedReason };
 
@@ -421,6 +427,10 @@ export interface LandedCheck {
   } | null;
   /** Results whose evidence couldn't be kept, either awaiting repair or ended as not checked (#3961). */
   evidenceUnkept: EvidenceUnkeptResult[];
+  /** The id of each result this report marked, by its sentence's line (#3948). */
+  results: ReadonlyMap<string, string>;
+  /** Whether the task was given in a check of every sentence again (#3941). */
+  again?: true;
   /**
    * What the Note has left to check once the report landed, as `task` would give it next, worked
    * out from what the report read (#3948): whether a sentence holds no result that stands, and the
@@ -582,8 +592,15 @@ export interface SheetDeliveryStore<P = unknown> {
 
 /** The tasks given most lately, each with its sentences as given: enough for any check under way. */
 const TASKS_KEPT = 200;
+/**
+ * A task's name, as long as `targetHash`'s longest (53 bits in base 36) whatever it hashes: the
+ * name is part of the task a sentence is sized in alone, so the same Note splits into sentences
+ * given and too long the same way whatever its block ids are (#3948).
+ */
+const taskName = (text: string) =>
+  targetHash(text).padStart(Number.MAX_SAFE_INTEGER.toString(36).length, "0");
 /** The task of a Note with no sentence left to give: the name of no sentences. */
-export const NOTHING_LEFT_TASK = targetHash("");
+export const NOTHING_LEFT_TASK = taskName("");
 /** Distinct hand-out table snapshots kept across tasks: bounds snapshot memory while sharing unchanged sheets (#3920). */
 export const WORKBOOK_SNAPSHOTS_KEPT = 16;
 
@@ -991,6 +1008,19 @@ export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): Sh
 export function createJudgedOutside(options: JudgedOutsideOptions) {
   const { content } = options;
 
+  /** The marks each line carries on its words as they are now, the Note read once. */
+  const marksCarried = (blocks: Y.XmlFragment) => {
+    const byElement = new Map<Y.XmlElement, ReturnType<typeof markedSentences>>();
+    for (const mark of markedSentences(blocks)) {
+      const list = byElement.get(mark.element);
+      if (list) list.push(mark);
+      else byElement.set(mark.element, [mark]);
+    }
+    return (line: Pick<Line, "element" | "from" | "to" | "text">) =>
+      (byElement.get(line.element) ?? []).filter(
+        ({ from, to, check }) => from < line.to && to > line.from && check.text === line.text,
+      );
+  };
   /**
    * Whether a sentence holds no result that stands for the agent now: the Note counts it as not
    * checked yet, as the Note's own Check reads it, or its result no longer stands for `reader`
@@ -1002,27 +1032,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     reader: Reader | null,
     resolvedBasis?: ResolvedWorkbookBasis,
   ): ((sentence: Line) => boolean) => {
-    const marks = markedSentences(blocks);
-    const marksByElement = new Map<Y.XmlElement, typeof marks>();
-    for (const mark of marks) {
-      const list = marksByElement.get(mark.element);
-      if (list) list.push(mark);
-      else marksByElement.set(mark.element, [mark]);
-    }
+    const carried = marksCarried(blocks);
     const reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
-    return (sentence) => {
-      if (isLineSkipped(sentence, skipped, resolvedBasis)) return false;
-      const elementMarks = marksByElement.get(sentence.element);
-      if (!elementMarks) return true;
-      return !elementMarks.some(
-        ({ from, to, check }) =>
-          from < sentence.to &&
-          to > sentence.from &&
-          check.text === sentence.text &&
-          isSettled(check) &&
-          reading?.ofSentence(sentence, check).state !== "needs-recheck",
+    return (sentence) =>
+      !isLineSkipped(sentence, skipped, resolvedBasis) &&
+      !carried(sentence).some(
+        ({ check }) =>
+          isSettled(check) && reading?.ofSentence(sentence, check).state !== "needs-recheck",
       );
-    };
   };
 
   /** The sentences `isPending` holds, in the Note's order. */
@@ -1035,10 +1052,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   ): Line[] => lines.filter(isPending(blocks, skipped, reader, resolvedBasis));
 
   /**
-   * Forgets each result a shared check landed whose sentence no longer carries it, or that `reader`
-   * reads as needing a re-check, and lets it be drawn again (#3946): a sentence's line counts the
-   * earlier copies of its words in its paragraph, so deleting a copy, or adding one before it,
-   * gives another copy a judged copy's line.
+   * Forgets each result a shared check landed whose sentence is no longer in the Note, and each
+   * whose sentence no longer carries it, or that `reader` reads as needing a re-check, and lets
+   * that one be drawn again (#3946): a sentence's line counts the earlier copies of its words in
+   * its paragraph, so deleting a copy, or adding one before it, gives another copy a judged copy's
+   * line.
    */
   const unlandMoved = (
     share: CheckShare,
@@ -1049,20 +1067,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     resolvedBasis?: ResolvedWorkbookBasis,
   ) => {
     if (share.landed.size === 0) return;
-    const marks = markedSentences(blocks);
-    const marksByElement = new Map<Y.XmlElement, typeof marks>();
-    for (const mark of marks) {
-      const list = marksByElement.get(mark.element);
-      if (list) list.push(mark);
-      else marksByElement.set(mark.element, [mark]);
-    }
+    const inNote = new Set(lines.map(lineId));
+    for (const id of share.landed) if (!inNote.has(id)) share.landed.delete(id);
+    const carriedBy = marksCarried(blocks);
     const reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
     for (const line of lines) {
       const id = lineId(line);
       if (!share.landed.has(id) || isLineSkipped(line, skipped, resolvedBasis)) continue;
-      const carried = (marksByElement.get(line.element) ?? []).filter(
-        ({ from, to, check }) => from < line.to && to > line.from && check.text === line.text,
-      );
+      const carried = carriedBy(line);
       const stands = carried.some(
         ({ check }) => reading?.ofSentence(line, check).state !== "needs-recheck",
       );
@@ -1080,7 +1092,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     resolvedBasis?: ResolvedWorkbookBasis,
     contextKeyOfLine?: (sentence: Line) => string,
   ) =>
-    targetHash(
+    taskName(
       sentences
         .map((each) => {
           const basis =
@@ -1201,7 +1213,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     }
   };
 
-  /** The task's sentences as the Note holds them now; null when any sentence's words or framing changed. */
+  /**
+   * The task's sentences as the Note holds them now; "changed" when any sentence's words or framing
+   * changed, and "unknown-task" for a task not held that names no sentences open now.
+   */
   const sentencesOf = (
     task: string,
     mindId: string,
@@ -1209,12 +1224,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     openNow: () => readonly Line[],
     resolvedBasis?: ResolvedWorkbookBasis,
     contextKeyOfLine?: (sentence: Line) => string,
-  ): readonly Line[] | null => {
+  ): readonly Line[] | "changed" | "unknown-task" => {
     const kept = given.get(task);
     // A task from before the app last started: its sentences are those still without a result.
     if (kept?.mindId !== mindId) {
       const open = openNow();
-      return nameOf(open, resolvedBasis, contextKeyOfLine) === task ? open : null;
+      return nameOf(open, resolvedBasis, contextKeyOfLine) === task ? open : "unknown-task";
     }
     const byId = new Map<string, Line>();
     for (const candidate of lines) {
@@ -1224,7 +1239,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     const found: Line[] = [];
     for (const each of kept.sentences) {
       const sentence = byId.get(lineId(each));
-      if (!sentence) return null;
+      if (!sentence) return "changed";
       found.push(sentence);
     }
     return found;
@@ -1268,6 +1283,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       draw?: { share: CheckShare; most: number },
       peek = false,
       runKey?: string,
+      apart?: string,
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
@@ -1313,6 +1329,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           (sentence) =>
             contextKeyBySentence.get(sentence) ?? contextKeyOf(contextOf(sentence.element)),
         );
+        // A check of every sentence again names its task apart from a plain one of the same
+        // sentences, and from an earlier check of every sentence again, so a late report of their
+        // pages never counts toward it (#3948).
+        if (!draw && allAgain && sentences.length > 0) {
+          task = taskName(`${task}\u0000again${apart === undefined ? "" : `\u0000${apart}`}`);
+        }
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
           const { share } = draw;
@@ -1344,6 +1366,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (!peek && sheets.length > 0 && sentences.length > 0) workbookTasks.add(task);
         const frames: CheckFrame[] = [];
         const frameIds = new Map<string, number>();
+        const carried = peek ? marksCarried(blocks) : null;
+        const resultOf = (sentence: Line) => {
+          const result = carried?.(sentence).find(({ check }) => isSettled(check))?.check.id;
+          return result === undefined ? {} : { result };
+        };
         const workbookCells = perCellWorkbook ? workbookCellsOf(verification) : undefined;
         const givenSentences = sentences.map((sentence, index) => {
           const ctx = sentenceContexts[index];
@@ -1383,6 +1410,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(ctx?.row !== undefined && { row: ctx.row }),
             ...(ctx?.column !== undefined && { column: ctx.column }),
             ...(rowText && { rowText }),
+            ...resultOf(sentence),
           };
         });
         const framed =
@@ -1397,6 +1425,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             task,
             ...(frames.length > 0 && { frames }),
             sentences: givenSentences,
+            ...(peek && {
+              skippedIds: lines
+                .filter((line) => isLineSkipped(line, skipped, resolvedBasis))
+                .map(lineId),
+            }),
             ...(framed && { framed: true }),
             ...(sheets.length > 0 && { sheets }),
             ...(framingSheets.length > 0 && { framingSheets }),
@@ -1543,7 +1576,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           resolvedBasis,
           (sentence) => contextKeyOf(contextOf(sentence.element)),
         );
-        if (!sentences) return { ok: false, reason: "changed" };
+        if (typeof sentences === "string") return { ok: false, reason: sentences };
         const kept = given.get(task);
         const numbers =
           kept?.mindId === mindId ? kept.numbers : sentences.map((_, index) => index + 1);
@@ -1693,7 +1726,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           liveResolved,
           (sentence) => contextKeyOf(contextOf(sentence.element)),
         );
-        if (!sentences) return { ok: false, reason: "changed" };
+        if (typeof sentences === "string") return { ok: false, reason: sentences };
         drawn = sentences;
         // Before any mark is written: a sentence left out of the report is told back as unreported
         // only when it was open before this report.
@@ -1837,6 +1870,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           sentence.inWorkbookCell ? sentence.text : sentence.said;
         const reported = new Set<number>();
         const landedResult = new Set<number>();
+        const results = new Map<string, string>();
         let runPrevInvalid = prevInvalidByRun.get(effectiveRunKey);
         let unrepaired = unrepairedByRun.get(effectiveRunKey);
         let unkeptRun = unkeptByRun.get(effectiveRunKey);
@@ -2288,6 +2322,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           marked++;
           verdicts.push({ id: item.id, verdict: verdictKindOf(item.result) });
           landedResult.add(item.each.n);
+          results.set(item.id, item.fullMark.id);
           clearUnrepaired(item.id);
           runPrevInvalid?.delete(item.id);
         }
@@ -2359,6 +2394,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 ? { language, sentences: explainAgain, texts: explainAgainTexts }
                 : null,
             evidenceUnkept,
+            results,
+            ...(kept?.mindId === mindId && kept.every && { again: true }),
           },
         };
       });

@@ -7,6 +7,7 @@
 
 import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
+import { translate } from "../../src/shared/i18n";
 import { buildAgentShim } from "../helpers/agents";
 import { startCore } from "../helpers/core";
 import {
@@ -280,6 +281,29 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     const view = await noteCheckView(core, mindId);
     expect(view.marks).toHaveLength(3);
     expect(view.button).toMatchObject({ kind: "check", count: "17" });
+  });
+
+  // protects=a run whose check reached its time limit is told so on its next call, that what it reported stands and nothing more is taken; fails_when=the AI is told "The User stopped this request" though the User stopped nothing
+  it("tells each run's AI that the check reached its time limit, not that the User stopped it", async () => {
+    const told: string[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const { given } = await called(agent, "check_mind_yourself", { mindId });
+      const next = (await report(agent, mindId, given)).given;
+      await aborted(request);
+      const late = await report(agent, mindId, next);
+      if (late.refused) told.push(late.text);
+      return { kind: "failed", reason: "other" };
+    });
+    const { core, mindId, ended } = await written(run.adapter, LOG.slice(0, 20), {
+      overrides: { ownAiCheckMs: 3_000 },
+    });
+
+    await core.checkWithOwnAi(mindId);
+    expect(await ended()).toEqual([
+      expect.objectContaining({ outcome: "failed", problem: "timeout" }),
+    ]);
+    expect(told).toEqual(run.runs.map(() => translate("en", "agents.problem.checkTimedOut")));
   });
 
   // protects=a check that judged every sentence before its one clock ran out is done, not timed out; fails_when=it reads "took longer than 15 minutes… Try again" with every sentence marked (#3955)

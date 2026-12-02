@@ -5,17 +5,26 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { CITATION_NODE, type Core, DATABASE_FILE } from "../../src/core";
+import * as Y from "yjs";
+import { CITATION_NODE, type Core, DATABASE_FILE, type NoteTurnEvent } from "../../src/core";
+import type { OwnAiRunner } from "../../src/core/adapters";
 import {
   createPassageCiteRegistry,
   MAX_ENTRIES_PER_PAIRING,
 } from "../../src/core/agents/passageCites";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
+import { everySentence } from "../../src/core/answers/checks/sentences";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { sentenceKey } from "../../src/shared/mindCheck";
-import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
+import {
+  agentsAdapter,
+  buildAgentShim,
+  connectLegacyAgent,
+  startAgentsCore,
+} from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -78,6 +87,8 @@ interface ReportedOut {
   unconfirmed: number[];
   unreported: number[];
   next: string | null;
+  how?: string;
+  sentences?: { n: number; text: string }[];
 }
 
 interface CheckCitationsOut {
@@ -355,9 +366,10 @@ describe("persistent sentence Citation handles (#4040)", () => {
       }),
     );
     expect(changedReport).toMatchObject({ marked: 0, unconfirmed: [], unreported: [1] });
-    expect(changedReport.next).toContain("“Tides”");
-    expect(changedReport.next).toContain("changed");
-    expect(changedReport.next).toContain("cited: true");
+    // The page its result hands on gives the sentence again, and says why by its number there.
+    expect(changedReport.how).toContain("“Tides”");
+    expect(changedReport.how).toContain("changed");
+    expect(changedReport.how).toContain("cited: true");
     expect(await readMarks(core4, changedMind.mindId)).toHaveLength(0);
 
     const showErr = refusal(
@@ -595,8 +607,13 @@ describe("persistent sentence Citation handles (#4040)", () => {
       unconfirmed: [4, 5],
       unreported: [3],
     });
-    expect(reported.next).toContain("Sentence 3");
-    expect(reported.next).toContain("search or read_passages with cited: true");
+    const handedA = reported.sentences?.find(
+      (each) => each.text === "Agent A's handle must never work for Agent B.",
+    );
+    expect(reported.how).toContain(
+      translate("en", "agents.check.unknownCites.one", { sentences: String(handedA?.n) }),
+    );
+    expect(reported.next).not.toContain("wasn’t marked");
 
     const landed = await readMarks(core, noteMade.mindId);
     expect(landed.map((each) => [each.check.state, each.check.reason])).toEqual([
@@ -648,10 +665,10 @@ describe("persistent sentence Citation handles (#4040)", () => {
         },
       }),
     );
-    expect(zhReport.next).toContain("所给引用不在记录中");
-    expect(zhReport.next).toContain("search 或 read_passages");
-    expect(zhReport.next).toContain("“Tides”");
-    expect(zhReport.next).toContain("cited: true");
+    expect(zhReport.how).toContain("所给引用不在记录中");
+    expect(zhReport.how).toContain("search 或 read_passages");
+    expect(zhReport.how).toContain("“Tides”");
+    expect(zhReport.how).toContain("cited: true");
     expect(translate("en", "claim.reason.no-quote")).toBe(
       "Verdict hidden: the model gave no quote.",
     );
@@ -749,8 +766,8 @@ describe("persistent sentence Citation handles (#4040)", () => {
         }),
       );
       expect(reported).toMatchObject({ marked: 0, unconfirmed: [], unreported: [1] });
-      expect(reported.next).toContain("“Ships”");
-      expect(reported.next).toContain("changed");
+      expect(reported.how).toContain("“Ships”");
+      expect(reported.how).toContain("changed");
       expect(await readMarks(core2, made.mindId)).toHaveLength(0);
     } finally {
       spy.mockRestore();
@@ -837,8 +854,9 @@ describe("persistent sentence Citation handles (#4040)", () => {
           }),
         );
         expect(reported).toMatchObject({ marked: 0, unconfirmed: [], unreported: [1] });
-        expect(reported.next).toContain("Sentence 1");
-        expect(reported.next).toContain("search or read_passages with cited: true");
+        expect(reported.how).toContain("Sentence 1");
+        expect(reported.how).toContain("search or read_passages with cited: true");
+        expect(reported.how).not.toContain("no quote cited with this sentence gives it");
         expect(reported.next).not.toContain("no quote cited with this sentence gives it");
         expect(await readMarks(core, made.mindId)).toHaveLength(0);
 
@@ -1005,7 +1023,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
         }),
       );
       expect(reported).toMatchObject({ marked: 1, unconfirmed: [], unreported: [1] });
-      expect(reported.next).toContain(
+      expect(reported.how).toContain(
         translate("en", "agents.check.unknownCites.one", { sentences: "1" }),
       );
       const marks = await readMarks(core2, made.mindId);
@@ -1015,6 +1033,709 @@ describe("persistent sentence Citation handles (#4040)", () => {
     } finally {
       await agent.close();
       await core2.close();
+    }
+  });
+
+  // protects=a sentence a report left unmarked for an unknown cite or a Passage changed since it was read is named, with #4040's words and by Document name, by its number on the page the report's result hands on, where it comes first as a result IncarnaMind couldn't take: on a middle page, on a re-report after the Note changed, and on the last page (#3948); fails_when=the line names the sentence by its number on the page reported, either sentence is marked, or the page says the report gave it no result
+  it("names unknown and changed cites by their numbers on the page a report's result hands on", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const core = await startCore(dataDir, {
+      keychain: createMemoryKeychain(),
+      agents: await agentsAdapter(dataDir),
+    });
+    try {
+      const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+      const filePath = await writeSourceFile(sources, "Tides.md", TIDES);
+      const [doc] = await addAndProcess(core, [filePath]);
+      if (!doc) throw new Error("Tides wasn't added.");
+      await core.assignDocumentGroup(doc.id, coast.id);
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [coast.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      const found = structured<SearchOut>(
+        await agent.callTool({ name: "search", arguments: { query: "spring tides", cited: true } }),
+      );
+      const springHandle = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
+      expect(springHandle).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
+      // Sentences of about 380 characters, so the Note takes several pages.
+      const note = Array.from(
+        { length: 170 },
+        (_, at) =>
+          `Station ${at + 1} logged ${at * 7 + 3} high tides in March while the keeper noted ${"the gauge, the wind and the swell on the outer bar ".repeat(5)}on day ${at + 1}.`,
+      );
+      const created = structured<CreatedOut>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: { title: "Station log", folderId: coast.id, markdown: note.join("\n\n") },
+        }),
+      );
+      type Page = ReportedOut & CheckTaskOut & { how?: string; more?: string };
+      const reportOf = async (
+        page: CheckTaskOut,
+        cites: ReadonlyMap<number, string> = new Map(),
+      ): Promise<Page> =>
+        structured<Page>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: created.mindId,
+              task: page.task,
+              results: page.sentences.map(({ n }) => {
+                const cite = cites.get(n);
+                return cite === undefined
+                  ? { n, verdict: "not found" }
+                  : { n, verdict: "supported", cites: [cite] };
+              }),
+            },
+          }),
+        );
+      const changedLine = (n: number) =>
+        translate("en", "agents.check.changedCites.one", {
+          sentences: String(n),
+          documents: "“Tides”",
+        });
+      const unknownLine = (n: number) =>
+        translate("en", "agents.check.unknownCites.one", { sentences: String(n) });
+      const markedTexts = async () =>
+        new Set((await readMarks(core, created.mindId)).map((each) => each.sentence.text));
+      // Whatever the report's numbers were, the handed page gives these sentences first, as 1 and
+      // on, and says so in its own numbers only.
+      const expectFirst = async (answer: Page, texts: readonly string[], lines: string[]) => {
+        expect(answer.sentences.slice(0, texts.length).map(({ text }) => text)).toEqual(texts);
+        for (const line of lines) expect(answer.how).toContain(line);
+        expect(answer.next ?? "").not.toContain("wasn’t marked");
+        expect(answer.how).toContain(
+          translate(
+            "en",
+            texts.length === 1
+              ? "agents.check.redoUnconfirmed.one"
+              : "agents.check.redoUnconfirmed.other",
+            { sentences: texts.map((_, at) => String(at + 1)).join(", ") },
+          ),
+        );
+        expect(answer.how).not.toContain("gave it no result");
+        expect(answer.how).not.toContain("gave them no result");
+        const marked = await markedTexts();
+        for (const text of texts) expect(marked.has(text)).toBe(false);
+      };
+
+      const first = structured<CheckTaskOut>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: created.mindId },
+        }),
+      );
+      const middle = await reportOf(first);
+      const changedOne = middle.sentences[3];
+      const unknownOne = middle.sentences[5];
+      if (!changedOne || !unknownOne || middle.sentences.length < 8) throw new Error("Short page.");
+      expect([changedOne.n, unknownOne.n]).toEqual([4, 6]);
+
+      await writeFile(filePath, TIDES_UPDATED, "utf8");
+      await core.reconcileDocuments();
+      await waitForDocuments(core, (docs) => {
+        const updated = docs.find((each) => each.id === doc.id);
+        expect(updated?.status).toBe("ready");
+        expect(updated?.contentHash).not.toBe(doc.contentHash);
+      });
+      const afterMiddle = await reportOf(
+        middle,
+        new Map([
+          [changedOne.n, springHandle],
+          [unknownOne.n, "[cite:made-up]"],
+        ]),
+      );
+      await expectFirst(
+        afterMiddle,
+        [changedOne.text, unknownOne.text],
+        [changedLine(1), unknownLine(2)],
+      );
+
+      // The Note changes under the next page: its report is refused, and a call draws it again.
+      const edited = await reportOf(afterMiddle);
+      const target = edited.sentences[0];
+      if (!target) throw new Error("No page after the middle one.");
+      const client = await connectToMind(core, created.mindId);
+      client.doc.transact(() => {
+        const [found] = everySentence(client.doc.getXmlFragment("blocks"), {
+          headings: true,
+        }).filter((each) => each.text === target.text);
+        const text = found?.element.toArray()[0];
+        if (!(text instanceof Y.XmlText)) throw new Error("Sentence text missing.");
+        text.insert(0, "Later, ");
+      });
+      await client.settled();
+      client.doc.destroy();
+      const refused = await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: created.mindId,
+          task: edited.task,
+          results: edited.sentences.map(({ n }) => ({ n, verdict: "not found" })),
+        },
+      });
+      expect(refusal(refused)).toContain("The note changed");
+      const again = structured<CheckTaskOut>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: created.mindId },
+        }),
+      );
+      const afterRefusal = again.sentences[2];
+      if (!afterRefusal || again.sentences.length < 4) throw new Error("Short page.");
+      const afterRefusalAnswer = await reportOf(
+        again,
+        new Map([[afterRefusal.n, "[cite:made-up]"]]),
+      );
+      await expectFirst(afterRefusalAnswer, [afterRefusal.text], [unknownLine(1)]);
+
+      // Through to the last page, whose result hands on a page of the one sentence left open.
+      let page = afterRefusalAnswer;
+      while (page.more !== undefined) page = await reportOf(page);
+      const last = page.sentences[page.sentences.length - 1];
+      if (!last || page.sentences.length < 3) throw new Error("Short last page.");
+      expect(last.n).toBeGreaterThan(2);
+      const lastAnswer = await reportOf(page, new Map([[last.n, "[cite:made-up]"]]));
+      expect(lastAnswer.sentences.map(({ text }) => text)).toEqual([last.text]);
+      await expectFirst(lastAnswer, [last.text], [unknownLine(1)]);
+      await agent.close();
+    } finally {
+      await core.close();
+    }
+  }, 180_000);
+
+  // protects=a saved Citation for a changed Passage keeps its Document's id so a conversation shows its name only while in the connection's reach or deleted ("Document removed"), hides it while live outside reach, and never rechecks its empty quote into found (#4040); fails_when=a changed-Passage reply Citation leaks its Document's name after the Document leaves reach or flips to found
+  it("keeps documentId on a changed-Passage reply Citation and follows the connection's reach rules", async () => {
+    const sources = await createSourceFolder();
+    const filePath = await writeSourceFile(sources, "Tides.md", TIDES);
+    let docId = "";
+    let originalHash = "";
+    let coreRef: Core | null = null;
+
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      purge: async () => true,
+      async run(request) {
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
+        try {
+          const found = structured<SearchOut>(
+            await agent.callTool({
+              name: "search",
+              arguments: { query: "spring tides", cited: true },
+            }),
+          );
+          const springHandle = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
+          expect(springHandle).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
+
+          // Change the Passage on disk before the reply finishes so persistence sees status "changed".
+          await writeFile(filePath, TIDES_UPDATED, "utf8");
+          if (!coreRef) throw new Error("Core not ready.");
+          await coreRef.reconcileDocuments();
+          await waitForDocuments(coreRef, (docs) => {
+            const updated = docs.find((each) => each.id === docId);
+            expect(updated?.status).toBe("ready");
+            expect(updated?.contentHash).not.toBe(originalHash);
+          });
+
+          return {
+            kind: "finished",
+            reply: `Spring tides happen twice a month ${springHandle}.`,
+          };
+        } finally {
+          await agent.close();
+        }
+      },
+    };
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    coreRef = core;
+    try {
+      const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+      const [doc] = await addAndProcess(core, [filePath]);
+      if (!doc) throw new Error("Tides wasn't added.");
+      docId = doc.id;
+      originalHash = doc.contentHash;
+      await core.assignDocumentGroup(doc.id, coast.id);
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [coast.id],
+        propose: true,
+      });
+      const mind = await core.createMind({ title: "Coast notes", folderId: coast.id });
+
+      let ended: (() => void) | null = null;
+      const done = new Promise<void>((resolve) => {
+        ended = resolve;
+      });
+      const off = core.on("agents.noteTurn", (turn: NoteTurnEvent) => {
+        if (turn.state !== "working") ended?.();
+      });
+      const started = await core.askInNote({ mindId: mind.id, words: "What do the tides say?" });
+      if (started.kind !== "started") throw new Error(`Expected started, got ${started.kind}`);
+      await done;
+      off();
+
+      const citationsNow = async () =>
+        (await core.noteConversation(started.conversationId))[0]?.citations ?? [];
+
+      // Still in the connection's Folders: shows Document's name as not-found with its documentId.
+      expect(await citationsNow()).toEqual([
+        expect.objectContaining({
+          documentName: "Tides",
+          quote: "",
+          citation: expect.objectContaining({
+            documentId: doc.id,
+            documentName: "Tides",
+            quote: "",
+            check: "not-found",
+            checkReason: null,
+          }),
+        }),
+      ]);
+
+      // Moved outside the connection's Folders while live: hidden (no Document name leaked).
+      await core.assignDocumentGroup(doc.id, null);
+      expect(await citationsNow()).toEqual([]);
+
+      // Back in reach: shows again as not-found (never rechecked into found).
+      await core.assignDocumentGroup(doc.id, coast.id);
+      expect(await citationsNow()).toEqual([
+        expect.objectContaining({
+          documentName: "Tides",
+          quote: "",
+          citation: expect.objectContaining({
+            documentId: doc.id,
+            check: "not-found",
+            checkReason: null,
+          }),
+        }),
+      ]);
+
+      // Deleted: shows Document's name with "Document removed", matching a kept Citation.
+      await core.deleteDocument(doc.id);
+      expect(await citationsNow()).toEqual([
+        expect.objectContaining({
+          documentName: "Tides",
+          quote: "",
+          citation: expect.objectContaining({
+            documentId: doc.id,
+            documentName: "Tides",
+            check: "cant-check",
+            checkReason: "document-removed",
+          }),
+        }),
+      ]);
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=a failed handle-store flush keeps its batch queued until a later flush writes the rows, so handles survive a restart through the Tools and pending inserts/touches/deletes are preserved (#4040); fails_when=clearing the queue before the write drops handles after a transient DB error
+  it("retains queued handles across a failed write so they still resolve after restart", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const openCore = async () =>
+      startCore(dataDir, {
+        keychain,
+        agents: await agentsAdapter(dataDir),
+      });
+
+    const core1 = await openCore();
+    const coast = await core1.createLibraryGroup({ name: "Coast", description: "The sea." });
+    const filePath = await writeSourceFile(sources, "Tides.md", TIDES);
+    const [doc] = await addAndProcess(core1, [filePath]);
+    if (!doc) throw new Error("Tides wasn't added.");
+    await core1.assignDocumentGroup(doc.id, coast.id);
+    await core1.setAgentsEnabled(true);
+    const { launch } = await core1.connectAgent({
+      name: "Claude Code",
+      folderIds: [coast.id],
+      propose: true,
+    });
+
+    const agent1 = await connectLegacyAgent(launch);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let springHandle = "";
+    try {
+      // Fail the first write to agent_passage_handles during the search tool's record/flush.
+      const blocker = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        blocker.exec(
+          `CREATE TRIGGER fail_handle_write BEFORE INSERT ON agent_passage_handles
+           BEGIN
+             SELECT RAISE(ABORT, 'simulated handle write failure');
+           END`,
+        );
+      } finally {
+        blocker.close();
+      }
+
+      const found = structured<SearchOut>(
+        await agent1.callTool({
+          name: "search",
+          arguments: { query: "spring tides", cited: true },
+        }),
+      );
+      springHandle = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
+      expect(springHandle).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
+      expect(errorSpy).toHaveBeenCalled();
+
+      const rowsWhileFailed = queryDatabase<{ c: number }>(
+        dataDir,
+        "SELECT COUNT(*) AS c FROM agent_passage_handles",
+      )[0]?.c;
+      expect(rowsWhileFailed).toBe(0);
+
+      // Clear the fault so closing the app can flush the retained batch.
+      const unblocker = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        unblocker.exec("DROP TRIGGER fail_handle_write");
+      } finally {
+        unblocker.close();
+      }
+    } finally {
+      errorSpy.mockRestore();
+      await agent1.close();
+      await core1.close();
+    }
+
+    const rowsAfterClose = queryDatabase<{ c: number }>(
+      dataDir,
+      "SELECT COUNT(*) AS c FROM agent_passage_handles WHERE deleted_at IS NULL",
+    )[0]?.c;
+    expect(rowsAfterClose).toBeGreaterThan(0);
+
+    // Reopen on the same data folder: the handle from the failed-write search still resolves.
+    const core2 = await openCore();
+    const agent2 = await connectLegacyAgent(launch);
+    try {
+      const checked = structured<CheckCitationsOut>(
+        await agent2.callTool({
+          name: "check_citations",
+          arguments: { text: `Spring tides ${springHandle}.` },
+        }),
+      );
+      expect(checked.citations[0]).toMatchObject({
+        cite: springHandle,
+        check: "found",
+        document: "Tides",
+        changed: false,
+      });
+
+      const created = structured<CreatedOut>(
+        await agent2.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Recovered handle",
+            folderId: coast.id,
+            markdown: "Spring tides happen twice every month.",
+          },
+        }),
+      );
+      const task = structured<CheckTaskOut>(
+        await agent2.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: created.mindId },
+        }),
+      );
+      const reported = structured<ReportedOut>(
+        await agent2.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: created.mindId,
+            task: task.task,
+            results: [{ n: 1, verdict: "supported", cites: [springHandle] }],
+          },
+        }),
+      );
+      expect(reported).toMatchObject({ marked: 1, unconfirmed: [], unreported: [] });
+    } finally {
+      await agent2.close();
+      await core2.close();
+    }
+
+    // Direct registry check: failed flush preserves pending inserts, touches, and eviction deletes.
+    const unitDir = await createTempDataFolder();
+    const db = openDatabase(join(unitDir, DATABASE_FILE));
+    try {
+      migrate(db);
+      let tick = 10_000;
+      let seq = 1;
+      const now = () => new Date(tick++).toISOString();
+      const newId = () => `00000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
+      let failNext = false;
+      const flakyDb: typeof db = {
+        ...db,
+        transaction(fn) {
+          return db.transaction(() => {
+            if (failNext) {
+              failNext = false;
+              throw new Error("transient write failure");
+            }
+            return fn();
+          });
+        },
+      };
+      const liveText = new Map<string, { contentHash: string; text: string }>();
+      const reg1 = createPassageCiteRegistry({
+        maxPerPairing: 2,
+        runPrefix: "cc",
+        storage: { db: flakyDb, now, newId },
+      });
+      const add = (i: number) => {
+        const pid = `p-${i}`;
+        const text = `Sentence ${i}.`;
+        liveText.set(pid, { contentHash: `h-${i}`, text });
+        return reg1.indexPassage("pair-f", pid, `h-${i}`, text, {
+          documentId: `d-${i}`,
+          position: 0,
+        }).handle;
+      };
+      const h1 = add(1);
+      const h2 = add(2);
+      reg1.flush();
+
+      // Touch h1 so h2 becomes oldest, then add h3 (evicting h2), and fail the flush.
+      expect(reg1.resolve("pair-f", h1, 1, (id) => liveText.get(id) ?? null).status).toBe("ok");
+      const h3 = add(3);
+      failNext = true;
+      expect(() => reg1.flush()).toThrow("transient write failure");
+
+      // Next flush succeeds and writes the retained insert (h3), touch (h1), and delete (h2).
+      reg1.flush();
+
+      const reg2 = createPassageCiteRegistry({
+        maxPerPairing: 2,
+        runPrefix: "dd",
+        storage: { db, now, newId },
+      });
+      const lookup = (id: string) => liveText.get(id) ?? null;
+      expect(reg2.resolve("pair-f", h1, 1, lookup).status).toBe("ok");
+      expect(reg2.resolve("pair-f", h2, 1, lookup)).toEqual({ status: "unknown" });
+      expect(reg2.resolve("pair-f", h3, 1, lookup).status).toBe("ok");
+    } finally {
+      db.close();
+    }
+  });
+
+  // protects=flush upserts on (pairing_id, handle) so a pre-existing live or tombstoned row never poisons later flushes or blocks subsequent recordActivity calls (#4040); fails_when=a conflicting (pairing_id, handle) row fails every subsequent flush and activity write
+  it("upserts conflicting live or tombstoned (pairing_id, handle) rows so flush and later recordActivity succeed", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const openCore = async () =>
+      startCore(dataDir, {
+        keychain,
+        agents: await agentsAdapter(dataDir),
+      });
+
+    // Direct registry test: pre-existing LIVE row and TOMBSTONED row on the same (pairing_id, handle).
+    const unitDir = await createTempDataFolder();
+    const db = openDatabase(join(unitDir, DATABASE_FILE));
+    try {
+      migrate(db);
+      let tick = 20_000;
+      let seq = 1;
+      const now = () => new Date(tick++).toISOString();
+      const newId = () => `00000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
+      const liveText = new Map<string, { contentHash: string; text: string }>([
+        ["p-new-live", { contentHash: "h-new-live", text: "Fresh live passage." }],
+        ["p-new-tomb", { contentHash: "h-new-tomb", text: "Fresh tomb passage." }],
+      ]);
+
+      const reg = createPassageCiteRegistry({
+        maxPerPairing: 10,
+        runPrefix: "ee",
+        storage: { db, now, newId },
+      });
+      const eLive = reg.indexPassage("pair-u", "p-new-live", "h-new-live", "Fresh live passage.", {
+        documentId: "d-live",
+        position: 0,
+      });
+      const eTomb = reg.indexPassage("pair-u", "p-new-tomb", "h-new-tomb", "Fresh tomb passage.", {
+        documentId: "d-tomb",
+        position: 1,
+      });
+
+      // Seed colliding rows directly in SQLite (one live, one tombstoned) BEFORE flush().
+      db.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        [
+          "seed-live-id",
+          "pair-u",
+          eLive.handle,
+          "p-old-live",
+          "h-old-live",
+          "th-old-live",
+          "d-old",
+          BigInt(0),
+          null,
+          BigInt(1),
+          now(),
+          now(),
+        ],
+      );
+      db.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          "seed-tomb-id",
+          "pair-u",
+          eTomb.handle,
+          "p-old-tomb",
+          "h-old-tomb",
+          "th-old-tomb",
+          "d-old",
+          BigInt(0),
+          null,
+          BigInt(1),
+          now(),
+          now(),
+          now(),
+        ],
+      );
+
+      // Upsert replaces both rows with the batch's values and clears deleted_at.
+      expect(() => reg.flush()).not.toThrow();
+
+      const reloaded = createPassageCiteRegistry({
+        maxPerPairing: 10,
+        runPrefix: "ff",
+        storage: { db, now, newId },
+      });
+      const lookup = (id: string) => liveText.get(id) ?? null;
+      const resLive = reloaded.resolve("pair-u", eLive.handle, 1, lookup);
+      expect(resLive.status).toBe("ok");
+      if (resLive.status === "ok") expect(resLive.passageId).toBe("p-new-live");
+      const resTomb = reloaded.resolve("pair-u", eTomb.handle, 1, lookup);
+      expect(resTomb.status).toBe("ok");
+      if (resTomb.status === "ok") expect(resTomb.passageId).toBe("p-new-tomb");
+    } finally {
+      db.close();
+    }
+
+    // End-to-end Tool test: a conflicting row in agent_passage_handles does not fail recordActivity
+    // or block subsequent Tool calls after restart.
+    const core1 = await openCore();
+    const coast = await core1.createLibraryGroup({ name: "Coast", description: "The sea." });
+    const filePath = await writeSourceFile(sources, "Tides.md", TIDES);
+    const [doc] = await addAndProcess(core1, [filePath]);
+    if (!doc) throw new Error("Tides wasn't added.");
+    await core1.assignDocumentGroup(doc.id, coast.id);
+    await core1.setAgentsEnabled(true);
+    const { pairing, launch } = await core1.connectAgent({
+      name: "Claude Code",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    const agent1 = await connectLegacyAgent(launch);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // Fail the first write, seed a conflicting tombstoned row with that exact handle, then drop
+      // the trigger and run another Tool call so recordActivity flushes the kept batch via upsert.
+      const blocker = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        blocker.exec(
+          `CREATE TRIGGER fail_once_upsert BEFORE INSERT ON agent_passage_handles
+           BEGIN
+             SELECT RAISE(ABORT, 'first write fails');
+           END`,
+        );
+      } finally {
+        blocker.close();
+      }
+
+      const found = structured<SearchOut>(
+        await agent1.callTool({
+          name: "search",
+          arguments: { query: "spring tides", cited: true },
+        }),
+      );
+      const fullTag = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
+      const rawHandle = /^\[cite:([a-z2-9]{6})\.\d+\]$/.exec(fullTag)?.[1] ?? "";
+      expect(rawHandle).toHaveLength(6);
+
+      const seeder = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        seeder.exec("DROP TRIGGER fail_once_upsert");
+        const ts = "2026-04-15T10:00:00.000Z";
+        seeder.run(
+          `INSERT INTO agent_passage_handles (
+             id, pairing_id, handle, passage_id, content_hash, text_hash,
+             document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            "conflicting-tombstone",
+            pairing.id,
+            rawHandle,
+            "stale-passage",
+            "stale-hash",
+            "stale-text-hash",
+            doc.id,
+            BigInt(0),
+            null,
+            BigInt(1),
+            ts,
+            ts,
+            ts,
+          ],
+        );
+      } finally {
+        seeder.close();
+      }
+      errorSpy.mockClear();
+
+      // Next Tool call triggers recordActivity + passageCites.flush() — upsert succeeds with zero error!
+      await agent1.callTool({ name: "list_minds", arguments: {} });
+      expect(errorSpy).not.toHaveBeenCalled();
+      const recordedTools = queryDatabase<{ tool: string }>(
+        dataDir,
+        "SELECT tool FROM agent_activity WHERE pairing_id = ? AND deleted_at IS NULL",
+        [pairing.id],
+      ).map((row) => row.tool);
+      expect(recordedTools).toContain("list_minds");
+
+      await agent1.close();
+      await core1.close();
+
+      // After restart, the handle resolves to the real Tides Passage (not the stale tombstoned row).
+      const core2 = await openCore();
+      const agent2 = await connectLegacyAgent(launch);
+      try {
+        const checked = structured<CheckCitationsOut>(
+          await agent2.callTool({
+            name: "check_citations",
+            arguments: { text: `Spring tides ${fullTag}.` },
+          }),
+        );
+        expect(checked.citations[0]).toMatchObject({
+          cite: fullTag,
+          check: "found",
+          document: "Tides",
+          changed: false,
+        });
+      } finally {
+        await agent2.close();
+        await core2.close();
+      }
+    } finally {
+      errorSpy.mockRestore();
     }
   });
 });

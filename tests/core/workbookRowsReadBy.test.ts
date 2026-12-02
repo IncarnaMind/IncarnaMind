@@ -527,7 +527,7 @@ describe("A workbook's figure, read by the rows without figures that apply to it
   test("the report's instruction asks rows beside the task, only when the sheets list rows", async () => {
     const asked = await (await workbookNote()).check();
     expect(asked.hows[0]).toContain(
-      'Then call `report_check` once, with the task given here, `rows` (for each row the line above `sheets` lists, "all" or the figures it applies to) and a result for every sentence: ',
+      'Then call `report_check` with the task given here, `rows` (for each row the line above `sheets` lists, "all" or the figures it applies to) and a result for every one of its sentences: ',
     );
     const none = await (
       await workbookNote((book) => {
@@ -541,7 +541,7 @@ describe("A workbook's figure, read by the rows without figures that apply to it
     ).check();
     expect(none.sheets[0]).not.toMatch(/^Rows without figures/);
     expect(none.hows[0]).toContain(
-      "Then call `report_check` once, with the task given here and a result for every sentence: ",
+      "Then call `report_check` with the task given here and a result for every one of its sentences: ",
     );
     expect(none.hows[0]).not.toContain("`rows`");
   });
