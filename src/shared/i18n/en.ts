@@ -8832,9 +8832,9 @@ export const en = {
   "agents.deck.proposeLeft.other":
     "{count} more warnings weren’t listed, to keep this answer short ({overflow} overflow, {unfound} unfound Citations): review the pending deck change in IncarnaMind or propose fewer slides at once.",
   "agents.search.left.one":
-    "1 more passage on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+    "1 more result on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
   "agents.search.left.other":
-    "{count} more passages on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+    "{count} more results on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
   "agents.search.clipped":
     "This passage was clipped to fit: call read_passages with passageId “{passageId}” to read it in parts.",
   "agents.search.phrasesTooMuch":
@@ -8847,6 +8847,12 @@ export const en = {
     "The pages before this one aren’t kept any more, as after many other searches: call search with the same phrases from 0 again.",
   "agents.search.phrasesNone":
     "No sentence in these Documents holds {phrases}: send fewer words, only those every such sentence shares, without the names and figures that change.",
+  "agents.search.emptyScope": "Nothing to search here: the Folders searched hold no Documents.",
+  "agents.search.pastEnd": "Page {page} is past the last page of results, page {last}.",
+  "agents.search.fromPastEnd.one":
+    "There is nothing from {from}: this search has 1 result, numbered from 0.",
+  "agents.search.fromPastEnd.other":
+    "There is nothing from {from}: this search has {count} results, numbered from 0.",
   "agents.search.stopped": "The search was stopped before it finished.",
   "agents.ask.left":
     "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
@@ -8863,7 +8869,12 @@ export const en = {
   "agents.write.refusedLeftCanvas.other":
     "{count} more refused items weren’t listed, to keep this answer short: read_canvas with canvasId “{canvasId}” reads the Canvas.",
   "agents.mind.listDocsTrimmed":
-    "Some Folders hold more Documents than are listed here, and list_minds lists no more of them: search with phrases, or read_passages by folderId, reaches them all.",
+    "Some Folders hold more Documents than are listed here: pass a Folder’s documentsAfter as after to list the next. search with phrases, or read_passages by folderId, reaches them all.",
+  "agents.mind.listDocsLeft.one":
+    "1 more Document in this Folder: pass its documentsAfter as after to list it.",
+  "agents.mind.listDocsLeft.other":
+    "{count} more Documents in this Folder: pass its documentsAfter as after to list the next.",
+  "agents.mind.listDocsEnd": "That is the last of this Folder’s Documents.",
   "agents.mind.listFoldersLeft.one":
     "1 more Folder didn’t fit in this list: list_minds with after “{after}” lists it.",
   "agents.mind.listFoldersLeft.other":
@@ -9883,6 +9894,11 @@ export const en = {
   "noteAsk.doing.list_minds": "Looking through your notes",
   "noteAsk.doing.search": "Searching your Documents for “{summary}”",
   "noteAsk.doing.read_passages": "Reading “{summary}”",
+  "noteAsk.doing.read_passages.two": "Reading “{first}” and “{second}”",
+  "noteAsk.doing.read_passages.more": "Reading “{first}”, “{second}” and {count} more",
+  "noteAsk.doing.read_passages.oneMore": "Reading “{first}” and {count} more",
+  "noteAsk.doing.read_passages.folder.one": "Reading “{folder}” · 1 Document",
+  "noteAsk.doing.read_passages.folder": "Reading “{folder}” · {total} Documents",
   "noteAsk.doing.cite": "Checking quotes",
   "noteAsk.doing.propose_changes": "Changing “{summary}”",
   "noteAsk.doing.create_mind": "Writing “{summary}”",
@@ -9954,7 +9970,14 @@ export const en = {
   "noteAsk.doing.cite.from": "Checking quotes from “{document}”",
   "noteColumn.readingDocs": "Reading {count} Documents",
   "noteColumn.readDocs": "Read {count} Documents",
+  "noteColumn.readDocs.one": "Read 1 Document",
   "noteColumn.readDoc.any": "Read a Document",
+  "noteColumn.readDoc.two": "{first}, {second}",
+  "noteColumn.readDoc.more": "{first}, {second} and {count} more",
+  "noteColumn.readDoc.oneMore": "{first} and {count} more",
+  "noteColumn.readDoc.count": "{count} Documents",
+  "noteColumn.readDoc.folder.one": "{folder} · 1 Document",
+  "noteColumn.readDoc.folder": "{folder} · {total} Documents",
   "noteColumn.failed.read_passages": "Couldn’t read “{summary}”",
   "noteColumn.failed.read_passages.any": "Couldn’t read a Document",
   "noteColumn.failed.read_mind": "Couldn’t read “{summary}”",
@@ -9993,9 +10016,11 @@ export const en = {
   "noteColumn.stopped.nothing": "Stopped before it read anything.",
   "noteColumn.what.mindAnd": "“{mind}” and {count} Documents",
   "noteColumn.what.mindAndOne": "“{mind}” and “{document}”",
+  "noteColumn.what.mindAndOneDoc": "“{mind}” and 1 Document",
   "noteColumn.what.mind": "“{mind}”",
   "noteColumn.what.docs": "{count} Documents",
   "noteColumn.what.doc": "“{document}”",
+  "noteColumn.what.oneDoc": "1 Document",
   "noteColumn.made.note": "Note",
   "noteColumn.made.open": "Open",
   "noteColumn.made.waiting.one": "1 change waits",
@@ -10220,6 +10245,11 @@ export const en = {
   "noteAsk.did.list_minds": "Looked through your notes",
   "noteAsk.did.search": "Searched your Documents for “{summary}”",
   "noteAsk.did.read_passages": "Read “{summary}”",
+  "noteAsk.did.read_passages.two": "Read “{first}” and “{second}”",
+  "noteAsk.did.read_passages.more": "Read “{first}”, “{second}” and {count} more",
+  "noteAsk.did.read_passages.oneMore": "Read “{first}” and {count} more",
+  "noteAsk.did.read_passages.folder.one": "Read “{folder}” · 1 Document",
+  "noteAsk.did.read_passages.folder": "Read “{folder}” · {total} Documents",
   "noteAsk.did.cite": "Checked quotes",
   "noteAsk.did.propose_changes": "Changed “{summary}”",
   "noteAsk.did.create_mind": "Wrote “{summary}”",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { foldRadicals, normaliseText, normaliseWithOffsets } from "../../src/shared/text";
+import { foldRadicals, normaliseText, normaliseWithOffsets, rawForms } from "../../src/shared/text";
 
 describe("normalising text", () => {
   test("collapses whitespace, line breaks included, and trims it", () => {
@@ -115,5 +115,26 @@ describe("folding radical look-alikes in text a model reads", () => {
     expect(foldRadicals("ﬁne “quotes”，　full-width\n\n[p. 4] １２")).toBe(
       "ﬁne “quotes”，　full-width\n\n[p. 4] １２",
     );
+  });
+});
+
+describe("the forms a Chinese character may take before it is normalised (#3989)", () => {
+  // protects=every character normaliseText reads as a Chinese character it isn't is among that character's raw forms, so a phrase search that reads Passages' own text for a character never leaves one out; fails_when=a Kangxi radical, compatibility ideograph or squared word a PDF gives reads as the character once normalised but isn't among its forms, so the Passage holding it is never read
+  test("are every character normaliseText reads as it", () => {
+    expect(rawForms("大")).toContain("⼤");
+    expect(rawForms("平")).toContain("㍻");
+    expect(rawForms("成")).toContain("㍻");
+    expect(rawForms("长")).toContain("⻓");
+    const missing: string[] = [];
+    for (let code = 0; code <= 0x3ffff; code++) {
+      if (code >= 0xd800 && code <= 0xdfff) continue;
+      const raw = String.fromCodePoint(code);
+      for (const read of new Set(normaliseText(raw))) {
+        if (read !== raw && /\p{Script=Han}/u.test(read) && !rawForms(read).includes(raw)) {
+          missing.push(`${raw} → ${read}`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
   });
 });
