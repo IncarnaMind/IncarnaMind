@@ -7,6 +7,7 @@
  * While embeddings are off (the default), hybrid search is keyword search. The
  * search Tool (#30) and Search scopes (#36) build on these.
  */
+import { rawForms } from "../../shared/text";
 import type { DocumentKind, DocumentTextMatch, PassageSearchResult } from "../api";
 import type { Database } from "../storage";
 import { excerptOf, searchTerms, termQuery } from "../wordSearch";
@@ -99,6 +100,347 @@ export function keywordSearch(
     .sort((a, b) => a[1].score - b[1].score || a[1].position - b[1].position || a[0] - b[0])
     .slice(0, limit)
     .map(([seq]) => seq);
+}
+
+/** A result of `rankedPage`: a Passage, and how many of its Document's Passages matched. */
+export interface RankedHit {
+  /** Its text holds a word of the query, unless only its Document's name does (`matched` 0). */
+  seq: number;
+  documentId: string;
+  /** Its Document's Passages whose text holds a word of the query; 0 when only its name does. */
+  matched: number;
+}
+
+export interface RankedPage {
+  hits: RankedHit[];
+  /** How many results all the pages hold, those skipped left out. */
+  results: number;
+  /** The Passages whose text holds a word of the query, a copy of one file counted once. */
+  passages: number;
+  /** The Documents whose text or name holds one, a copy of one file counted once. */
+  documents: number;
+}
+
+/**
+ * One page of keyword search, ranked as `keywordSearch` ranks but in SQL, which neither loads nor
+ * sorts every matching Passage (#3989): each Passage scored by its own words and its Document's
+ * name, a Document whose name alone matches found by its first Passage. `byDocument`: each
+ * Document once, by its best Passage, so a page reaches as many Documents as it has results; else
+ * every matching Passage. Copies of one file are one Document, ranked by the best of them and
+ * shown as the copy `distinctPassages` keeps. `skip` leaves out these Documents (`byDocument`) or
+ * Passages from the pages, but not from the counts. The order never depends on the page, so
+ * paging neither repeats nor drops one.
+ */
+export function rankedPage(
+  db: Database,
+  query: string,
+  documentIds: readonly string[] | undefined,
+  options: {
+    byDocument: boolean;
+    offset: number;
+    count: number;
+    skip?: readonly (string | number)[];
+  },
+): RankedPage {
+  const match = keywordQuery(query);
+  if (!match) return { hits: [], results: 0, passages: 0, documents: 0 };
+  // ?1 the query, ?2 the name's weight, ?3 the scope, ?4 what to skip, ?5 the offset, ?6 the count.
+  const scoped = (column: string) =>
+    documentIds ? `AND ${column} IN (SELECT value FROM json_each(?3))` : "";
+  const rows = db.all<{
+    passages: number | null;
+    documents: number;
+    results: number;
+    seq: number | null;
+    documentId: string | null;
+    matched: number | null;
+  }>(
+    `WITH
+     names AS MATERIALIZED (
+       SELECT document_id, ?2 * bm25(document_names_fts) AS score
+       FROM document_names_fts WHERE document_names_fts MATCH ?1 ${scoped("document_id")}
+     ),
+     texts AS (
+       SELECT p.seq, p.document_id, p.position, bm25(passages_fts) AS score
+       FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
+       WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL ${scoped("p.document_id")}
+     ),
+     hits AS (
+       SELECT t.seq, t.document_id, t.position, t.score + coalesce(n.score, 0) AS score, 1 AS text
+       FROM texts t LEFT JOIN names n ON n.document_id = t.document_id
+       UNION ALL
+       SELECT p.seq, n.document_id, p.position, n.score, 0
+       FROM names n JOIN passages p ON p.seq = (
+         SELECT seq FROM passages
+         WHERE document_id = n.document_id AND deleted_at IS NULL ORDER BY position LIMIT 1
+       )
+     ),
+     -- Grouped before the Documents are joined: joining every matching Passage's Document, and
+     -- a window over them, took twice as long at 10,000 Documents (#3989). Of a Document's equal
+     -- best Passages, the first read is kept.
+     best AS (
+       SELECT document_id, min(score) AS score, seq, position, sum(text) AS matched
+       FROM hits GROUP BY document_id
+     ),
+     docs AS MATERIALIZED (
+       SELECT * FROM (
+         SELECT b.seq, b.document_id, b.matched, b.position,
+           min(b.score) OVER (PARTITION BY coalesce(d.content_hash, d.id)) AS score,
+           row_number() OVER (
+             PARTITION BY coalesce(d.content_hash, d.id)
+             ORDER BY d.file_status <> 'available', d.created_at, d.rowid
+           ) AS copy
+         FROM best b JOIN documents d ON d.id = b.document_id WHERE d.deleted_at IS NULL
+       ) WHERE copy = 1
+     ),
+     results AS (
+       ${
+         options.byDocument
+           ? `SELECT seq, document_id, matched, score, position FROM docs
+              WHERE document_id NOT IN (SELECT value FROM json_each(?4))`
+           : `SELECT h.seq, h.document_id, d.matched, h.score, h.position
+              FROM hits h JOIN docs d USING (document_id)
+              WHERE (h.text = 1 OR d.matched = 0)
+                AND h.seq NOT IN (SELECT value FROM json_each(?4))`
+       }
+     ),
+     page AS (
+       SELECT seq, document_id, matched FROM results
+       ORDER BY score, position, seq LIMIT ?6 OFFSET ?5
+     )
+     SELECT t.passages, t.documents, (SELECT count(*) FROM results) AS results,
+       page.seq, page.document_id AS documentId, page.matched
+     FROM (SELECT sum(matched) AS passages, count(*) AS documents FROM docs) t
+     LEFT JOIN page ON 1`,
+    [
+      match,
+      DOCUMENT_NAME_WEIGHT,
+      JSON.stringify(documentIds ?? []),
+      JSON.stringify(options.skip ?? []),
+      options.offset,
+      options.count,
+    ],
+  );
+  return {
+    hits: rows.flatMap((row) =>
+      row.seq === null || row.documentId === null
+        ? []
+        : [{ seq: row.seq, documentId: row.documentId, matched: row.matched ?? 0 }],
+    ),
+    results: rows[0]?.results ?? 0,
+    passages: rows[0]?.passages ?? 0,
+    documents: rows[0]?.documents ?? 0,
+  };
+}
+
+/**
+ * Of each of these Documents, up to `most` of its Passages whose text holds a word of the query,
+ * best first by the rank `rankedPage` orders them by (#3989).
+ */
+export function bestPassagesOf(
+  db: Database,
+  query: string,
+  documentIds: readonly string[],
+  most: number,
+): Map<string, number[]> {
+  const match = keywordQuery(query);
+  const best = new Map<string, number[]>();
+  if (!match || documentIds.length === 0 || most < 1) return best;
+  // Each Document's Passages by their range of seqs, the ranges first: the index looked up for one
+  // Passage at a time took ten times as long at 10,000 Documents (#3989).
+  const rows = db.all<{ seq: number; documentId: string }>(
+    `WITH ranges AS MATERIALIZED (
+       SELECT document_id, min(seq) AS low, max(seq) AS high FROM passages
+       WHERE document_id IN (SELECT value FROM json_each(?2)) AND deleted_at IS NULL
+       GROUP BY document_id
+     ),
+     scored AS MATERIALIZED (
+       SELECT p.seq, p.document_id, p.position, bm25(passages_fts) AS score
+       FROM ranges r CROSS JOIN passages_fts CROSS JOIN passages p
+       WHERE passages_fts MATCH ?1 AND passages_fts.rowid BETWEEN r.low AND r.high
+         AND p.seq = passages_fts.rowid AND p.document_id = r.document_id AND p.deleted_at IS NULL
+     )
+     SELECT seq, document_id AS documentId FROM (
+       SELECT seq, document_id,
+         row_number() OVER (PARTITION BY document_id ORDER BY score, position, seq) AS nth
+       FROM scored
+     ) WHERE nth <= ?3 ORDER BY document_id, nth`,
+    [match, JSON.stringify(documentIds), most],
+  );
+  for (const row of rows) {
+    const seqs = best.get(row.documentId);
+    if (seqs) seqs.push(row.seq);
+    else best.set(row.documentId, [row.seq]);
+  }
+  return best;
+}
+
+/** Of these Passages, those whose text holds a word of the query. */
+export function passagesHolding(db: Database, query: string, seqs: readonly number[]): Set<number> {
+  const match = keywordQuery(query);
+  if (!match || seqs.length === 0) return new Set();
+  return new Set(
+    db
+      .all<{ seq: number }>(
+        `SELECT value AS seq FROM json_each(?2) WHERE EXISTS (
+           SELECT 1 FROM passages_fts WHERE passages_fts MATCH ?1 AND passages_fts.rowid = value
+         )`,
+        [match, JSON.stringify(seqs)],
+      )
+      .map((row) => row.seq),
+  );
+}
+
+/** What an agent's search finds (see `rankedPage`): one page, and what the whole search matched. */
+export interface SearchPage {
+  /**
+   * Each with how many of its Document's Passages hold a word of the query (`RankedHit`), and
+   * whether it holds one: hybrid search may give a Passage for its meaning alone.
+   */
+  passages: (WindowedPassage & { matched: number; matches: boolean })[];
+  /** How many results all its pages hold. */
+  results: number;
+  matchedPassages: number;
+  matchedDocuments: number;
+  /** The words of the query no Document in the search holds (`unmatchedTerms`). */
+  unmatched: string[];
+}
+
+/**
+ * Of these Documents, those whose text or name holds a word of the query, each with how many of
+ * its live Passages hold one: 0 when only its name does.
+ */
+export function wordsHeld(
+  db: Database,
+  query: string,
+  documentIds: readonly string[],
+): Map<string, number> {
+  const match = keywordQuery(query);
+  const held = new Map<string, number>();
+  if (!match || documentIds.length === 0) return held;
+  const params = [match, JSON.stringify(documentIds)];
+  for (const row of db.all<{ id: string }>(
+    `SELECT document_id AS id FROM document_names_fts
+     WHERE document_names_fts MATCH ?1 AND document_id IN (SELECT value FROM json_each(?2))`,
+    params,
+  )) {
+    held.set(row.id, 0);
+  }
+  for (const row of db.all<{ id: string; count: number }>(
+    `SELECT p.document_id AS id, count(*) AS count
+     FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
+     WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL
+       AND p.document_id IN (SELECT value FROM json_each(?2))
+     GROUP BY p.document_id`,
+    params,
+  )) {
+    held.set(row.id, row.count);
+  }
+  return held;
+}
+
+/**
+ * A word the keyword index splits as a phrase match does, whatever surrounds it: in scripts
+ * written with spaces, and digits. A Chinese, Japanese or Thai word is split by a dictionary that
+ * reads its neighbours, so the index may hold it cut otherwise than the phrase is (#3989).
+ */
+const SPLIT_ALIKE =
+  /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Common}\p{Script=Inherited}]+$/u;
+
+const HAN_CHARACTER = /^\p{Script=Han}$/u;
+
+/**
+ * The live Documents, among `documentIds` (undefined: every Document), a Passage of which holds
+ * every word the keyword index can look up of at least one of the phrases, each given by its
+ * words, or, for a phrase with no such word, each of its Chinese characters: none of the others can
+ * hold a phrase. Null when a phrase has neither, as one all in kana or Hangul: only reading every
+ * Document finds it.
+ */
+export function phraseDocuments(
+  db: Database,
+  phrases: readonly (readonly string[])[],
+  documentIds: readonly string[] | undefined,
+): Set<string> | null {
+  const queries = new Set<string>();
+  const characters: string[][] = [];
+  for (const words of phrases) {
+    const terms = new Set(words.filter((word) => SPLIT_ALIKE.test(word)).flatMap(keywordTerms));
+    if (terms.size > 0) {
+      queries.add([...terms].map((term) => `"${term.replaceAll('"', '""')}"`).join(" AND "));
+      continue;
+    }
+    const han = [...new Set(words.filter((word) => HAN_CHARACTER.test(word)))];
+    if (han.length === 0) return null;
+    characters.push(han);
+  }
+  const scope = documentIds ? "AND p.document_id IN (SELECT value FROM json_each(?2))" : "";
+  const found = new Set<string>();
+  for (const query of queries) {
+    for (const row of db.all<{ id: string }>(
+      `SELECT DISTINCT p.document_id AS id
+       FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
+       JOIN documents d ON d.id = p.document_id
+       WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL ${scope}`,
+      documentIds ? [query, JSON.stringify(documentIds)] : [query],
+    )) {
+      found.add(row.id);
+    }
+  }
+  if (characters.length > 0) {
+    // The index holds Chinese as its own words, which a phrase's may cut otherwise ("南京市" holds
+    // "南京"): the Passages' own text is read for each character in any form it may take (#3989).
+    const params: string[] = documentIds ? [JSON.stringify(documentIds)] : [];
+    const holds = characters.map((han) =>
+      han
+        .map((char) => {
+          const forms = rawForms(char);
+          params.push(...forms);
+          return `(${forms.map(() => "instr(p.text, ?) > 0").join(" OR ")})`;
+        })
+        .join(" AND "),
+    );
+    for (const row of db.all<{ id: string }>(
+      `SELECT DISTINCT p.document_id AS id FROM passages p JOIN documents d ON d.id = p.document_id
+       WHERE p.deleted_at IS NULL AND d.deleted_at IS NULL
+       ${documentIds ? "AND p.document_id IN (SELECT value FROM json_each(?))" : ""}
+       AND (${holds.map((each) => `(${each})`).join(" OR ")})`,
+      params,
+    )) {
+      found.add(row.id);
+    }
+  }
+  return found;
+}
+
+/**
+ * The words of the query that no live Passage's text and no Document's name holds, among
+ * `documentIds` (undefined: every Document): a fact the AI can judge a search by (#3989).
+ */
+export function unmatchedTerms(
+  db: Database,
+  query: string,
+  documentIds: readonly string[] | undefined,
+): string[] {
+  const scope = documentIds ? "AND p.document_id IN (SELECT value FROM json_each(?2))" : "";
+  const nameScope = documentIds ? "AND document_id IN (SELECT value FROM json_each(?2))" : "";
+  return keywordTerms(query).filter((term) => {
+    const quoted = `"${term.replaceAll('"', '""')}"`;
+    const params = documentIds ? [quoted, JSON.stringify(documentIds)] : [quoted];
+    const held =
+      db.get(
+        `SELECT 1 FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
+         JOIN documents d ON d.id = p.document_id
+         WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL ${scope}
+         LIMIT 1`,
+        params,
+      ) ??
+      db.get(
+        `SELECT 1 FROM document_names_fts n JOIN documents d ON d.id = n.document_id
+         WHERE document_names_fts MATCH ?1 AND d.deleted_at IS NULL ${nameScope} LIMIT 1`,
+        params,
+      );
+    return held === undefined;
+  });
 }
 
 /**
