@@ -14202,12 +14202,26 @@ export type NoteStep =
       done?: boolean;
       /** The file it saved in the Output location, which the User can open or show (#3751). */
       file?: AgentSavedFile;
+      /** The file it handed over to the Library, which the User can open (#3653). */
+      handed?: AgentHandedFileInfo;
     };
 
 /** A file an agent's call saved in the Output location: where it is, and its name. */
 export interface AgentSavedFile {
   path: string;
   name: string;
+}
+
+/** A file an agent's call handed over to the Library, with its Document, check Note and status (#3653). */
+export interface AgentHandedFileInfo {
+  fileId: string;
+  documentId: string | null;
+  mindId: string | null;
+  kind: HandedFile["kind"];
+  title: string;
+  version: number;
+  status: "checked" | "running" | "not-checked";
+  why: string | null;
 }
 
 /** A model the User's own AI offers, as it lists them itself (#3677). */

@@ -6923,6 +6923,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return { ...marks, needLook: needLook.map(({ checkId: _, ...claim }) => claim) };
     },
     say: (key, params) => translate(settings.get().language, key, params),
+    language: () => settings.get().language,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     checksWritten: () => settings.get().user.checkAssistantWrites,
     log: adapters.log ?? silentLogger,
@@ -7482,7 +7483,8 @@ export function createCore(adapters: CoreAdapters): Core {
       handedAt: (pairingId, path) => handedFiles.atPath(pairingId, path),
       handedNote: newestHandedNote,
       handOver: (input) => handOver.handOver(input),
-      handedCheck: (mindId, waitMs, reach) => handOver.handedCheck(mindId, waitMs, reach),
+      handedCheck: (mindId, waitMs, reach, signal) =>
+        handOver.handedCheck(mindId, waitMs, reach, signal),
       wordFile: (source, at, reaches) => agentWordFiles.write(source, at, reaches),
       saveWordFile: (source, fileName, data, asks) =>
         agentWordFiles.save(
