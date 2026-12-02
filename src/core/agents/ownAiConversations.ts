@@ -54,6 +54,8 @@ import {
   type NoteConversationNote,
   type NoteConversationSummary,
   type NoteDoing,
+  type NoteDraftEvent,
+  type NoteDraftSnapshot,
   type NoteHeldEdit,
   type NoteQuestion,
   type NoteReadBatch,
@@ -82,6 +84,7 @@ import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { ONE_READ_TOKENS } from "./readParts";
+import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
 
 /**
  * A control character in a model's name, which reaches the agent's command line as `--model`: on
@@ -163,6 +166,8 @@ const BEGUN: Record<OwnAiProgress["kind"], boolean> = {
   said: true,
   tool: true,
   writing: true,
+  draft: true,
+  draftEnd: false,
   quoting: true,
   own: true,
   compacting: true,
@@ -197,6 +202,13 @@ export interface OwnAiConversationsOptions {
   readNamed?(pairingId: string, ref: AgentReadNamedRef): AgentReadNamed | null;
   /** The Folder a Note is in and the parts its Documents' whole text is read in; else null. */
   noteFolderParts?(pairingId: string, mindId: string): AgentNoteFolderParts | null;
+  /** Resolves a streamed `propose_changes` call's target mode and paragraph anchors (#4046). */
+  draftTarget?(
+    pairingId: string,
+    mindId: string,
+    frontMindId: string,
+    version?: string,
+  ): DraftTargetResolver | null;
   /** A grant for one run, which tells it of its own calls and changes, and of no one else's. */
   conversationGrant(
     pairingId: string,
@@ -219,6 +231,8 @@ export interface OwnAiConversationsOptions {
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   turned(event: NoteTurnEvent): void;
+  /** Live streamed Note draft updates pushed to windows (#4046). */
+  drafted?(event: NoteDraftEvent): void;
   /** The mode the input shows for a conversation may have changed: every window reads it again. */
   moded(conversationId: string | null, mindId: string): void;
   /** The list or titles of own-AI conversations changed: every window refreshes History. */
@@ -796,9 +810,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       [conversationId, turnId],
     ) !== undefined;
 
+  const drafts = createStreamedDrafts((event) => options.drafted?.(event));
   // Requests whose preflight checks still run, by conversationId (or mindId before a new one has an id).
   const checking = new Map<string, Set<AbortController>>();
   const stop = (key: string) => {
+    drafts.clearConversation(key);
     const run = running.get(key);
     if (run) run.stop.abort();
     for (const each of checking.get(key) ?? []) each.abort();
@@ -2157,10 +2173,45 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (!isAgentTool(step.name)) return;
         if (!step.input) doingCall(now, step.name, "");
         else {
+          // While the front Note already draws a live streamed draft for this call, keep the live
+          // line on "Writing the change" rather than switching mid-stream (#4046).
+          if (
+            step.name === "propose_changes" &&
+            drafts.hasActiveFor(conversation.id, front.mindId) &&
+            step.input.mindId === front.mindId
+          ) {
+            now.doing = { kind: "writing", tool: "propose_changes", text: "" };
+            tellWorking();
+            return;
+          }
           const named = namedIn(step.name, step.input);
           if (named === null) return;
           doingCall(now, step.name, named.summary, named.readBatch, named.documentIds);
         }
+      } else if (step.kind === "draft") {
+        if (options.draftTarget && !signal.aborted && !over) {
+          const shown = drafts.applyDelta({
+            conversationId: conversation.id,
+            callId: step.callId,
+            mindId: step.mindId,
+            ...(step.version !== undefined ? { version: step.version } : {}),
+            changes: step.changes,
+            resolveTarget: (targetMindId, version) =>
+              options.draftTarget?.(pairing.id, targetMindId, front.mindId, version) ?? null,
+          });
+          if (
+            shown &&
+            step.mindId === front.mindId &&
+            (now.doing?.kind !== "writing" || now.doing.tool !== "propose_changes")
+          ) {
+            now.doing = { kind: "writing", tool: "propose_changes", text: "" };
+            tellWorking();
+          }
+        }
+        return;
+      } else if (step.kind === "draftEnd") {
+        drafts.clearCall(conversation.id, step.callId);
+        return;
       } else if (step.kind === "writing") {
         if (!isAgentTool(step.tool)) return;
         if (now.doing?.kind === "call" && now.doing.tool === step.tool && now.doing.summary !== "")
@@ -2563,6 +2614,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           checkNumbering: (targetMindId) => of.turnChecks.numbering(targetMindId),
           onShareTask: (targetMindId, task) => of.turnChecks.claim(targetMindId, task),
           onCheckRepeated: (targetMindId, detail) => of.turnChecks.repeated(targetMindId, detail),
+          landingDraft: (targetMindId, requestId) => {
+            drafts.landing(conversation.id, targetMindId, requestId);
+          },
+          clearDraft: (targetMindId) => {
+            drafts.clearForMind(conversation.id, targetMindId);
+          },
           called: (call) => heardCall(of, call),
           ended: () => {
             calls -= 1;
@@ -2681,6 +2738,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     } finally {
       over = true;
+      drafts.clearConversation(conversation.id);
       callStop.abort();
       clearInterval(listening);
       offReach();
@@ -2860,6 +2918,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (current) active.push(current);
       }
       return active;
+    },
+
+    /** Every active streamed Note draft right now, for a window or Note opened mid-write (#4046). */
+    noteDrafts(): NoteDraftSnapshot[] {
+      return drafts.snapshots();
     },
 
     /** Answers what the agent asks in the conversation's running request; one no longer waiting does nothing. */

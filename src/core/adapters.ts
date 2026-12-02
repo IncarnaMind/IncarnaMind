@@ -1856,6 +1856,16 @@ export type OwnAiProgress =
   | { kind: "thinking"; text?: string }
   /** The paragraph a call of IncarnaMind's server writing into a Note is at, as it streams (#3677). */
   | { kind: "writing"; tool: string; text: string }
+  /** Incremental `propose_changes` text streamed directly into the Note render layer (#4046). */
+  | {
+      kind: "draft";
+      callId: string;
+      mindId: string;
+      version?: string;
+      changes: readonly import("./api").OwnAiDraftChangeDelta[];
+    }
+  /** Ends a streamed draft whose call stopped before executing (#4046). */
+  | { kind: "draftEnd"; callId: string }
   /** The Passage of the quote a call of IncarnaMind's server is writing, as it streams (#3677). */
   | { kind: "quoting"; passageId: string }
   /** The model the run answers on, as its start names it. */

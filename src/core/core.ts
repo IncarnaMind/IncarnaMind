@@ -8105,10 +8105,13 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
     noteFolderParts: (pairingId, mindId) => agents.noteFolderParts(pairingId, mindId),
+    draftTarget: (pairingId, mindId, frontMindId, version) =>
+      agents.draftTarget(pairingId, mindId, frontMindId, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
     turned: (turn) => events.emit("agents.noteTurn", turn),
+    drafted: (draft) => events.emit("agents.noteDraft", draft),
     moded: (conversationId, mindId) => events.emit("agents.noteMode", { conversationId, mindId }),
     changed: (conversationId) =>
       events.emit(
@@ -10793,6 +10796,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return ownAiConversations.now(conversationId);
     },
     noteRunningTurns: async () => ownAiConversations.runningTurns(),
+    noteDrafts: async () => ownAiConversations.noteDrafts(),
     noteConversation: async (conversationId) => {
       if (typeof conversationId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });

@@ -23,6 +23,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../core/adapters";
+import type { OwnAiDraftChangeDelta } from "../core/api";
 import {
   endLeftRuns,
   OutputTooLargeError,
@@ -72,7 +73,7 @@ import {
   opencodeDataOf,
   opencodeDbOf,
 } from "./ownPlaces";
-import { quotingNow, sayingNow, writingNow } from "./streamedInput";
+import { quotingNow, StreamedWriteParser, sayingNow, writingNow } from "./streamedInput";
 
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
 export const LOWEST_CLAUDE_CODE = "2.1.248";
@@ -213,6 +214,8 @@ const HEARD_EVERY_MS = 1_000;
  * writes at most (#3677): a quote takes a fifth of a second to write, too fast to read.
  */
 const SAY_EVERY_MS = 1_000;
+/** Cadence for pushing incremental `propose_changes` draft chunks into the Note (#4046). */
+const DRAFT_FLUSH_MS = 50;
 /** As much of the AI's thinking as its latest heading or sentence needs. */
 const MAX_THOUGHT_CHARS = 4000;
 
@@ -1315,12 +1318,60 @@ export function createOwnAi({
           told: string;
           at: number;
           input?: Record<string, unknown>;
+          parser?: StreamedWriteParser;
+          draftCallId?: string;
+          draftPending?: Map<number, OwnAiDraftChangeDelta>;
+          draftMindId?: string;
+          draftVersion?: string;
+          draftAt?: number;
+          draftTimer?: ReturnType<typeof setTimeout> | null;
+          draftEmitted?: boolean;
         }
       >();
+      const flushDraft = (call: {
+        id: string;
+        draftCallId?: string;
+        draftPending?: Map<number, OwnAiDraftChangeDelta>;
+        draftMindId?: string;
+        draftVersion?: string;
+        draftAt?: number;
+        draftTimer?: ReturnType<typeof setTimeout> | null;
+        draftEmitted?: boolean;
+      }) => {
+        if (call.draftTimer) {
+          clearTimeout(call.draftTimer);
+          call.draftTimer = null;
+        }
+        if (!call.draftMindId || !call.draftPending || call.draftPending.size === 0) return;
+        const changes = [...call.draftPending.values()].sort((a, b) => a.index - b.index);
+        call.draftPending.clear();
+        const version = call.draftVersion;
+        call.draftVersion = undefined;
+        call.draftAt = performance.now();
+        call.draftEmitted = true;
+        progress?.({
+          kind: "draft",
+          callId: call.draftCallId ?? call.id,
+          mindId: call.draftMindId,
+          ...(version !== undefined ? { version } : {}),
+          changes,
+        });
+      };
       const inputOf = (index: number) => `input ${index}`;
-      const letGo = (index: number) => {
+      const letGo = (index: number, endDraft = false) => {
+        const call = writing.get(index);
+        if (call?.draftTimer) {
+          clearTimeout(call.draftTimer);
+          call.draftTimer = null;
+        }
         writing.delete(index);
         kept.hold(inputOf(index), 0);
+        const draftCallId = call?.draftCallId ?? call?.id ?? "";
+        if (endDraft && call?.draftEmitted) {
+          progress?.({ kind: "draftEnd", callId: draftCallId });
+        } else if (call?.draftEmitted) {
+          kept.hold(`draft ${draftCallId}`, 0);
+        }
       };
       /** A call's whole input, from its whole message: what streamed of it is let go. */
       const whole = (part: Record<string, unknown>) => {
@@ -1352,7 +1403,7 @@ export function createOwnAi({
         if (event.type === "message_start") {
           // A call told at its block's end whose whole message never came is kept as its step.
           for (const [each, call] of [...writing]) {
-            letGo(each);
+            letGo(each, !call.input);
             if (call.input) kept.called(call.input);
           }
         }
@@ -1366,6 +1417,16 @@ export function createOwnAi({
             bytes: 0,
             told: "",
             at: Number.NEGATIVE_INFINITY,
+            ...(name === "propose_changes"
+              ? {
+                  parser: new StreamedWriteParser(),
+                  draftCallId: id || `call-${index}`,
+                  draftPending: new Map(),
+                  draftAt: Number.NEGATIVE_INFINITY,
+                  draftTimer: null,
+                  draftEmitted: false,
+                }
+              : {}),
           });
           progress?.({ kind: "tool", name });
         } else if (event.type === "content_block_start" && block.type === "text") {
@@ -1384,8 +1445,13 @@ export function createOwnAi({
             tellThought(thought.trim());
           }
           const call = writing.get(index);
-          const input = call ? parsedInput(call.json) : null;
-          if (!call || !input) letGo(index);
+          if (call?.parser) flushDraft(call);
+          const input = call
+            ? call.parser
+              ? call.parser.summaryInput()
+              : parsedInput(call.json)
+            : null;
+          if (!call || !input) letGo(index, true);
           else {
             // Told now, its input still held: its whole message counts it, once (#3955).
             call.input = input;
@@ -1401,6 +1467,40 @@ export function createOwnAi({
         } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
           const call = writing.get(index);
           if (!call) return;
+          if (call.parser && call.draftPending) {
+            const parsed = call.parser.feed(delta.partial_json);
+            if (parsed) {
+              call.draftMindId = parsed.mindId;
+              if (parsed.version !== undefined) call.draftVersion = parsed.version;
+              for (const ch of parsed.changes) {
+                const prev = call.draftPending.get(ch.index);
+                if (!prev) {
+                  call.draftPending.set(ch.index, { ...ch });
+                } else {
+                  if (ch.paragraph !== undefined) prev.paragraph = ch.paragraph;
+                  if (ch.remove !== undefined) prev.remove = ch.remove;
+                  if (ch.textDelta !== undefined) {
+                    prev.textDelta = (prev.textDelta ?? "") + ch.textDelta;
+                  }
+                }
+              }
+              const wait =
+                (call.draftAt ?? Number.NEGATIVE_INFINITY) + DRAFT_FLUSH_MS - performance.now();
+              if (wait <= 0) flushDraft(call);
+              else if (!call.draftTimer) {
+                call.draftTimer = setTimeout(() => flushDraft(call), wait);
+              }
+            }
+            if (performance.now() - call.at >= SAY_EVERY_MS) {
+              const line = call.parser.writingLine();
+              if (line !== null && line !== "" && line !== call.told) {
+                call.told = line;
+                call.at = performance.now();
+                progress?.({ kind: "writing", tool: call.name, text: line });
+              }
+            }
+            return;
+          }
           call.json += delta.partial_json;
           call.bytes += Buffer.byteLength(delta.partial_json);
           kept.hold(inputOf(index), call.bytes);
@@ -1700,6 +1800,10 @@ export function createOwnAi({
         asking.clear();
         if (compacting !== null) clearTimeout(compacting);
         if (thoughtLater !== null) clearTimeout(thoughtLater);
+        for (const call of writing.values()) {
+          if (call.draftTimer) clearTimeout(call.draftTimer);
+        }
+        writing.clear();
         await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() =>
           console.warn("Could not remove the temporary folder of a run of the User's own AI."),
         );

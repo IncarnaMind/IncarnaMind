@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { quotingNow, sayingNow, writingNow } from "../../src/main/streamedInput";
+import {
+  quotingNow,
+  StreamedWriteParser,
+  sayingNow,
+  writingNow,
+} from "../../src/main/streamedInput";
 
 /** A call's input as Claude Code streams it: whole JSON, cut at `cut` characters. */
 const cutAt = (input: unknown, cut: number) => JSON.stringify(input).slice(0, cut);
@@ -88,5 +93,138 @@ describe("what a call is writing, from its input as it streams (#3677)", () => {
     expect(sayingNow("我已经读完了十份访谈，正在按主题归类每家店的反馈")).toBe(
       "我已经读完了十份访谈，正在按主题归类每家店的反馈",
     );
+  });
+});
+
+describe("StreamedWriteParser incremental forward parsing (#4046)", () => {
+  function feedInChunks(json: string, chunkSize: number) {
+    const parser = new StreamedWriteParser();
+    const parts = new Map<number, { paragraph?: string; remove?: boolean; text: string }>();
+    let mindId = "";
+    let version: string | undefined;
+    for (let at = 0; at < json.length; at += chunkSize) {
+      const delta = parser.feed(json.slice(at, at + chunkSize));
+      if (!delta) continue;
+      mindId = delta.mindId;
+      if (delta.version !== undefined) version = delta.version;
+      for (const change of delta.changes) {
+        const entry = parts.get(change.index) ?? { text: "" };
+        if (change.paragraph !== undefined) entry.paragraph = change.paragraph;
+        if (change.remove !== undefined) entry.remove = change.remove;
+        if (change.textDelta !== undefined) entry.text += change.textDelta;
+        parts.set(change.index, entry);
+      }
+    }
+    return { parser, mindId, version, parts };
+  }
+
+  // protects=Case 2 (#4046): cutting JSON mid-word, mid-escape (\", \n, \uXXXX), and mid UTF-16 surrogate pair never drops characters, corrupts surrogates, or exposes raw escapes; fails_when=any 1-byte or arbitrary cut mangles decoded text.
+  it("decodes escapes, unicode, and surrogate pairs cleanly across 1-char and 3-char cuts", () => {
+    const input = {
+      mindId: "mind-42",
+      version: "v-9",
+      changes: [
+        {
+          paragraph: "¶0+",
+          text: 'Line 1 with "quotes" and \\ slash\nLine 2: café \u00e9 中文 😀 rocket 🚀 and fake "text": "ignore".',
+        },
+      ],
+    };
+    // Force explicit \uXXXX + surrogate escape forms too.
+    const raw = JSON.stringify(input).replace("é", "\\u00e9").replace("😀", "\\uD83D\\uDE00");
+    for (const chunkSize of [1, 2, 3, 7]) {
+      const res = feedInChunks(raw, chunkSize);
+      expect(res.mindId).toBe("mind-42");
+      expect(res.version).toBe("v-9");
+      expect(res.parts.get(0)).toEqual({
+        paragraph: "¶0+",
+        text: input.changes[0]?.text,
+      });
+    }
+  });
+
+  // protects=Case 7 (#4046): several changes in one call (add, rewrite, remove) and out-of-order keys (text before paragraph, changes before mindId) all stream in order; fails_when=multi-change or key-order variations drop or mix changes.
+  it("handles multiple changes, remove:true, and out-of-order keys cleanly", () => {
+    const ordered = JSON.stringify({
+      mindId: "m-multi",
+      version: "v2",
+      changes: [
+        { paragraph: "¶1", text: "Rewritten opening." },
+        { paragraph: "¶2", remove: true },
+        { paragraph: "¶3+", text: "Appended paragraph." },
+        { paragraph: "¶+", text: "Follow-up paragraph." },
+      ],
+    });
+    const res = feedInChunks(ordered, 5);
+    expect(res.mindId).toBe("m-multi");
+    expect(res.version).toBe("v2");
+    expect(res.parts.get(0)).toEqual({ paragraph: "¶1", text: "Rewritten opening." });
+    expect(res.parts.get(1)).toEqual({ paragraph: "¶2", remove: true, text: "" });
+    expect(res.parts.get(2)).toEqual({ paragraph: "¶3+", text: "Appended paragraph." });
+    expect(res.parts.get(3)).toEqual({ paragraph: "¶+", text: "Follow-up paragraph." });
+
+    // Out-of-order keys: text before paragraph, and changes before mindId.
+    const reordered =
+      '{"changes":[{"text":"Late paragraph key.","paragraph":"¶0+"},{"remove":true,"paragraph":"¶4"}],"version":"v3","mindId":"m-late"}';
+    const res2 = feedInChunks(reordered, 4);
+    expect(res2.mindId).toBe("m-late");
+    expect(res2.version).toBe("v3");
+    expect(res2.parts.get(0)).toEqual({ paragraph: "¶0+", text: "Late paragraph key." });
+    expect(res2.parts.get(1)).toEqual({ paragraph: "¶4", remove: true, text: "" });
+  });
+
+  // protects=Case 2 & Case 5 (#4046): a call cut off mid-word or mid-escape (Stop mid-write) stops cleanly with only complete decoded characters and no thrown error; fails_when=a partial escape emits broken characters or throws.
+  it("stops cleanly when cut off mid-escape or mid-surrogate", () => {
+    const parser = new StreamedWriteParser();
+    const d1 = parser.feed('{"mindId":"m1","changes":[{"paragraph":"¶0+","text":"Hello wor');
+    expect(d1?.changes[0]?.textDelta).toBe("Hello wor");
+    const d2 = parser.feed("\\");
+    expect(d2).toBeNull();
+    const d3 = parser.feed("u00");
+    expect(d3).toBeNull();
+    // High surrogate without low surrogate yet is held back until completed.
+    const parser2 = new StreamedWriteParser();
+    const s1 = parser2.feed('{"mindId":"m1","changes":[{"paragraph":"¶0+","text":"Hi \\uD83D');
+    expect(s1?.changes[0]?.textDelta).toBe("Hi ");
+    const s2 = parser2.feed('\\uDE00!"}]}');
+    expect(s2?.changes[0]?.textDelta).toBe("😀!");
+  });
+
+  // protects=Cost bar (#4046): streaming 30,000 and 100,000 characters in small token-sized chunks takes strictly under 100 ms total main-process CPU and reads strictly forward; fails_when=parser rescans from byte 0 or exceeds 100 ms.
+  it("parses 30,000 and 100,000 streamed characters in under 100 ms total", () => {
+    const makePayload = (targetChars: number) => {
+      const unit =
+        "The harbour authority reported 412 vessel movements in Q3 with total cargo of £18.4 million.\n\n";
+      const text = unit.repeat(Math.ceil(targetChars / unit.length)).slice(0, targetChars);
+      return {
+        text,
+        json: JSON.stringify({
+          mindId: "mind-perf",
+          version: "v10",
+          changes: [{ paragraph: "¶0+", text }],
+        }),
+      };
+    };
+
+    for (const size of [30_000, 100_000]) {
+      const { text, json } = makePayload(size);
+      const chunks: string[] = [];
+      for (let at = 0; at < json.length; at += 16) chunks.push(json.slice(at, at + 16));
+
+      const parser = new StreamedWriteParser();
+      let decodedChars = 0;
+      const t0 = performance.now();
+      for (const chunk of chunks) {
+        const delta = parser.feed(chunk);
+        if (delta) {
+          for (const ch of delta.changes) {
+            if (ch.textDelta) decodedChars += ch.textDelta.length;
+          }
+        }
+      }
+      const elapsedMs = performance.now() - t0;
+      expect(decodedChars).toBe(text.length);
+      expect(elapsedMs, `${size} chars took ${elapsedMs.toFixed(2)} ms`).toBeLessThan(100);
+    }
   });
 });

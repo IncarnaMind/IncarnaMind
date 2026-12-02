@@ -121,6 +121,8 @@ import {
   NOT_IN_A_FOLDER_ID,
   NOTE_TAB_NODE,
   type NoteCitation,
+  type NoteDraftAnchor,
+  type NoteDraftMode,
   type NoteReadBatch,
   type RecordAiUseInput,
 } from "../api";
@@ -1193,6 +1195,18 @@ export interface AgentAccess {
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
    */
   noteFolderParts(mindId: string): AgentNoteFolderParts | null;
+  /**
+   * Resolves a streamed `propose_changes` call's target Note mode and paragraph anchors (#4046);
+   * returns null when the pairing cannot write to `mindId`.
+   */
+  draftTarget(
+    mindId: string,
+    frontMindId: string,
+    version?: string,
+  ): {
+    mode: NoteDraftMode;
+    resolveAnchor(paragraph: string, previous: NoteDraftAnchor | null): NoteDraftAnchor | null;
+  } | null;
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
   /** `search` with `phrases`: each sentence holding one, in every Document in scope (#3970). */
   searchPhrases(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentPhraseResult>;
@@ -9950,6 +9964,76 @@ export function createAgentAccess(
       return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
     },
 
+    draftTarget(mindId, frontMindId, version) {
+      let pairing: AdmittedPairing;
+      let mind: Mind;
+      try {
+        pairing = deps.admit(pairingId);
+        if (!pairing.propose) return null;
+        mind = mindInScope(pairing, mindId);
+      } catch (error) {
+        if (error instanceof AgentRefusedError) return null;
+        throw error;
+      }
+      const own = wrote(pairing, mind.id);
+      const mode: NoteDraftMode = own || mind.id === frontMindId ? "apply" : "waiting";
+      const inScope = new Set(scopeOf(pairing, undefined));
+      const paragraphs = deps.mindBlocks(mind.id, (blocks) => {
+        const note = namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own));
+        return note.paragraphs.map((p) => ({ name: p.name, blockId: p.blockId }));
+      });
+      const currentBlockIds = new Set(paragraphs.map((p) => p.blockId));
+      const currentByNumber = new Map<number, string>();
+      for (const p of paragraphs) {
+        const n = Number(p.name.slice(1));
+        if (Number.isInteger(n)) currentByNumber.set(n, p.blockId);
+      }
+      const key = versionKey(pairing, mind.id);
+      const toldState = version ? deps.versions.get(key) : undefined;
+      const toldVersion =
+        version && toldState
+          ? toldState.told.find((entry) => entry.version === version)
+          : undefined;
+      const blockIdFor = (n: number): string | null => {
+        if (toldVersion) {
+          const mapped = toldVersion.blocks.get(n);
+          if (mapped !== undefined) return currentBlockIds.has(mapped) ? mapped : null;
+          return null;
+        }
+        return currentByNumber.get(n) ?? null;
+      };
+      return {
+        mode,
+        resolveAnchor(paragraph, previous) {
+          const read = PARAGRAPH_NAME.exec(paragraph.trim());
+          if (!read) return null;
+          if (read[3] === "end") return { kind: "end" };
+          const n = read[1] === undefined ? null : Number(read[1]);
+          const plus = read[2] === "+";
+          if (n === null) {
+            if (previous) {
+              return previous.kind === "replace"
+                ? { kind: "after", blockId: previous.blockId }
+                : previous;
+            }
+            const endedAt = toldVersion?.endedAt;
+            if (endedAt === TOP_ENDED_AT) return { kind: "top" };
+            if (typeof endedAt === "string" && currentBlockIds.has(endedAt)) {
+              return { kind: "after", blockId: endedAt };
+            }
+            return { kind: "end" };
+          }
+          if (n === 0 && plus) {
+            const titleId = currentByNumber.get(0);
+            return titleId ? { kind: "after", blockId: titleId } : { kind: "top" };
+          }
+          const blockId = blockIdFor(n);
+          if (!blockId) return null;
+          return plus ? { kind: "after", blockId } : { kind: "replace", blockId };
+        },
+      };
+    },
+
     readNamed({ documentId, documentIds, passageId, folderId }) {
       const pairing = deps.reachOf(pairingId);
       const reach = new Set(scopeOf(pairing, undefined));
@@ -11550,7 +11634,8 @@ export function createAgentAccess(
       ];
       const known = deps.minds().find((mind) => mind.id === mindId);
       const named = known ? mindName(known) : "";
-      return call("propose_changes", named, effects, async (admitted, hears) => {
+      let draftLanded = false;
+      const runPropose = async (admitted: AdmittedPairing, hears: CallHears | null) => {
         if (!admitted.propose) {
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
@@ -12004,6 +12089,10 @@ export function createAgentAccess(
           }
           // What the request itself applied: the run's other requests' changes, though they read as
           // in, are theirs to count and to take back (#3765).
+          if (!draftLanded) {
+            draftLanded = true;
+            hears?.landingDraft?.(mind.id, request);
+          }
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
           const proposed = proposeNamed(blocks, note, placed, {
@@ -12224,6 +12313,9 @@ export function createAgentAccess(
           if (error instanceof AgentRefusedError) throw error;
           throw mapWriteError(error);
         }
+        if (written.kinds.length === 0) {
+          hears?.clearDraft?.(mind.id);
+        }
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
@@ -12426,6 +12518,13 @@ export function createAgentAccess(
             ...inline.read,
           ],
         };
+      };
+      return call("propose_changes", named, effects, async (admitted, hears) => {
+        try {
+          return await runPropose(admitted, hears);
+        } finally {
+          if (!draftLanded && mindId !== "") hears?.clearDraft?.(mindId);
+        }
       });
     },
 

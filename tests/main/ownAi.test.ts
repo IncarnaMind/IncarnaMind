@@ -4067,6 +4067,19 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
         input: { citations: [{ passageId: "p-one", quote: "the kickoff call" }] },
       },
       { kind: "tool", name: "propose_changes" },
+      {
+        kind: "draft",
+        callId: "call-2",
+        mindId: "m1",
+        version: "v1",
+        changes: [
+          {
+            index: 0,
+            paragraph: "¶0+",
+            textDelta: "# Onboarding\n\nData migration was hard",
+          },
+        ],
+      },
       { kind: "writing", tool: "propose_changes", text: "Data migration was hard" },
     ]);
   });

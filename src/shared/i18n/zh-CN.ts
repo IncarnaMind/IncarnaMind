@@ -9373,6 +9373,7 @@ export const zhCN = {
   "noteAsk.doing.read_mind.any": "正在读笔记",
   "noteAsk.doing.search.any": "正在搜索你的文档",
   "noteAsk.doing.propose_changes.any": "正在写修改",
+  "noteDraft.goToWriting": "前往正在写入处",
   "noteAsk.doing.create_mind.any": "正在写新笔记",
   "noteAsk.doing.own.command": "正在运行命令",
   "noteAsk.doing.own.write": "正在写入文件",
