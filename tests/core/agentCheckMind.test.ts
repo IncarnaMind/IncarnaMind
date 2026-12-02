@@ -2054,7 +2054,9 @@ describe("an outside agent has its Note checked (#3317)", () => {
       "label or qualifier the Passage never states or denies",
     ];
     for (const phrase of ownOnlyPhrases) {
-      expect(ownTask.how).toContain(phrase);
+      // A Note with no sheets is given no line on them (#3948).
+      if (phrase === "When `sheets` are included") expect(ownTask.how).not.toContain(phrase);
+      else expect(ownTask.how).toContain(phrase);
     }
     expect(ownTask.how).not.toContain("When `sheets` are included");
 
@@ -2142,7 +2144,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(first.sheetsNext).toBeDefined();
     expect(first.how).toContain("before judging");
     expect(first.how).toContain(`sheetsFrom: ${first.sheetsNext}`);
-    expect(first.more).toContain("then call check_mind_yourself again");
+    expect(first.more).toContain("report these with report_check, whose result gives the next");
 
     // Invalid sheetsFrom is rejected rather than silently falling through.
     for (const badFrom of [-1, 1.5]) {
@@ -2204,7 +2206,10 @@ describe("an outside agent has its Note checked (#3317)", () => {
         },
       }),
     );
-    expect(reported).toMatchObject({ unreported: [], next: null });
+    expect(reported.unreported).toEqual([]);
+    expect(reported.next).toContain(
+      `IncarnaMind holds ${first.sentences.length} results of this check, for sentences 1–${first.sentences.length} of task ${first.task}.`,
+    );
     const second = structured<PagedTask>(
       await agent.callTool({
         name: "check_mind_yourself",

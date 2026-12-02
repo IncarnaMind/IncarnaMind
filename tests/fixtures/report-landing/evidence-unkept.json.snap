@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task1>",
-      "how": "#46f0b659d5e4eb9a (16400)",
+      "how": "#a930f90b086e37a7 (16534)",
       "sentences": [
         {
           "n": 1,
@@ -28,7 +28,15 @@
       "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences."
+      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.\nThis check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "counts": {
+        "supported": 0,
+        "needLook": 0,
+        "notChecked": 1,
+        "canBeCited": 1,
+        "ownViews": 0
+      },
+      "toLook": []
     }
   },
   {
@@ -209,7 +217,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#46f0b659d5e4eb9a (16400)",
+      "how": "#a930f90b086e37a7 (16534)",
       "sentences": [
         {
           "n": 1,
@@ -227,7 +235,15 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences."
+      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.\nThis check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "counts": {
+        "supported": 0,
+        "needLook": 0,
+        "notChecked": 1,
+        "canBeCited": 1,
+        "ownViews": 0
+      },
+      "toLook": []
     }
   },
   {
@@ -408,7 +424,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#46f0b659d5e4eb9a (16400)",
+      "how": "#a930f90b086e37a7 (16534)",
       "sentences": [
         {
           "n": 1,
@@ -426,7 +442,15 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences."
+      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.\nThis check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "counts": {
+        "supported": 0,
+        "needLook": 0,
+        "notChecked": 1,
+        "canBeCited": 1,
+        "ownViews": 0
+      },
+      "toLook": []
     }
   },
   {
@@ -607,7 +631,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#46f0b659d5e4eb9a (16400)",
+      "how": "#a930f90b086e37a7 (16534)",
       "sentences": [
         {
           "n": 1,

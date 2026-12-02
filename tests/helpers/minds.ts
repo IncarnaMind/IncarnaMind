@@ -5,6 +5,7 @@ import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-ti
 import * as Y from "yjs";
 import { GENERATED_MARK, PROPOSAL_ATTRIBUTE, type SearchScope } from "../../src/core";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { isCheckKey } from "../../src/shared/markKeys";
 import { decideProposals, pendingProposals } from "../../src/shared/proposals";
 import { SCOPE_ATTRIBUTES } from "../../src/shared/searchScope";
 import type { MindClient } from "./mindClient";
@@ -174,4 +175,26 @@ export async function resolveChanges(
   }, "editor");
   await client.settled();
   return resolved;
+}
+
+/** Takes the result off the sentence `text`, leaving its words, as the card's action does. */
+export async function takeResultOff(client: MindClient, text: string): Promise<void> {
+  const words = (node: Y.XmlText) =>
+    (node.toDelta() as { insert?: unknown }[])
+      .map(({ insert }) => (typeof insert === "string" ? insert : ""))
+      .join("");
+  const node = client.blocks
+    .toArray()
+    .flatMap((block) => (block instanceof Y.XmlElement ? block.toArray() : []))
+    .find((child): child is Y.XmlText => child instanceof Y.XmlText && words(child) === text);
+  if (!node) throw new Error(`No paragraph reads “${text}”.`);
+  const keys = (node.toDelta() as { attributes?: Record<string, unknown> }[]).flatMap(
+    ({ attributes }) => Object.keys(attributes ?? {}).filter(isCheckKey),
+  );
+  if (keys.length === 0) throw new Error(`“${text}” has no result.`);
+  client.doc.transact(
+    () => node.format(0, node.length, Object.fromEntries(keys.map((key) => [key, null]))),
+    "editor",
+  );
+  await client.settled();
 }
