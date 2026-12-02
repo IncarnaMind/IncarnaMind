@@ -60,7 +60,7 @@ describe("refreshing a shared live Transcript", () => {
   // protects=a Folder withdrawn during indexing stays private; fails_when=the pending read returns words or the search consults the withdrawn Transcript
   it.each(["search", "read"] as const)("checks the grant again before a %s", async (tool) => {
     let shared = ["tides"];
-    const refresh = Promise.withResolvers<void>();
+    const refresh = Promise.withResolvers<readonly string[] | undefined>();
     const search = vi.fn(async () => []);
     const passagesBetween = vi.fn(() => []);
     const refreshLiveTranscripts = vi.fn(() => refresh.promise);
@@ -79,7 +79,7 @@ describe("refreshing a shared live Transcript", () => {
         : access.search({ query: "delivery" });
     expect(refreshLiveTranscripts).toHaveBeenCalledWith(["tides"]);
     shared = [];
-    refresh.resolve();
+    refresh.resolve(undefined);
     if (tool === "read") await expect(reading).rejects.toMatchObject({ problem: "outside-scope" });
     else await expect(reading).resolves.toMatchObject({ passages: [] });
     expect(search).not.toHaveBeenCalled();
@@ -1831,6 +1831,76 @@ describe("a phrase search the agent stops (#3970)", () => {
     expect(wave2.documents.map((each) => each.documentId)).toEqual(["doc-22"]);
     expect(wave2.more).toBe(false);
     expect(wave2.phrases).toEqual([{ phrase: "spring tides", documents: 1, without: 23 }]);
+
+    // Folder-scoped continuation instructs repeating folderIds, unchanged live transcripts don't
+    // stall wave progression, and edited Documents drop stale counts without duplicate listings.
+    const hashes = new Map(ids.map((id) => [id, "v1"]));
+    const editedMatches = new Set(["doc-01", "doc-05", "doc-22"]);
+    const liveReads = new Map<string, number>();
+    const liveAccess = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ids,
+        documentsNamed: (asked) =>
+          asked.map((id) => ({
+            id,
+            name: `Harbour ${id}`,
+            kind: "markdown",
+            contentHash: hashes.get(id) ?? "v1",
+          })),
+        refreshLiveTranscripts: () => Promise.resolve([]),
+        phraseDocuments: () => new Set(ids),
+        passagesBetween: (documentId, from, to) => {
+          if (from === 0) liveReads.set(documentId, (liveReads.get(documentId) ?? 0) + 1);
+          const start = Math.max(0, from);
+          const end = Math.min(passagesPerDoc - 1, to);
+          const batch = [];
+          for (let position = start; position <= end; position += 1) {
+            const text =
+              position === 0 && editedMatches.has(documentId)
+                ? `The spring tides rose at ${documentId}.`
+                : filler;
+            batch.push({
+              ...passageOf(documentId, `Harbour ${documentId}`),
+              passageId: `${documentId}-p${position}`,
+              position,
+              text,
+            });
+          }
+          return batch;
+        },
+      },
+    );
+    const p1 = await liveAccess.searchPhrases({
+      phrases: ["spring tides"],
+      folderIds: ["coast"],
+    });
+    expect(p1.more).toBe(true);
+    expect(p1.left).toContain("folderIds");
+    expect(p1.documents.map((each) => each.documentId)).toEqual(["doc-01", "doc-05"]);
+    expect(p1.phrases).toEqual([
+      {
+        phrase: "spring tides",
+        documents: 2,
+        without: (p1.phrases[0]?.documents ?? 0) + (p1.phrases[0]?.without ?? 0) - 2,
+      },
+    ]);
+    // Edit doc-01 to remove the phrase and edit doc-05 while keeping the phrase.
+    editedMatches.delete("doc-01");
+    hashes.set("doc-01", "v2");
+    hashes.set("doc-05", "v2");
+    const p2 = await liveAccess.searchPhrases({
+      phrases: ["spring tides"],
+      folderIds: ["coast"],
+      from: p1.nextFrom,
+    });
+    expect(p2.more).toBe(false);
+    // doc-05 was already told on page 1 so it isn't listed twice; only doc-22 is newly listed.
+    expect(p2.documents.map((each) => each.documentId)).toEqual(["doc-22"]);
+    // doc-01's removed phrase is no longer counted (only doc-05 and doc-22 hold it now).
+    expect(p2.phrases).toEqual([{ phrase: "spring tides", documents: 2, without: 22 }]);
+    // Unchanged non-matching doc-00 was not re-read despite refreshLiveTranscripts returning a promise.
+    expect(liveReads.get("doc-00")).toBe(1);
   });
 
   // protects=batched phrase scanning keeps overlap deduplication across batch boundaries so a matching sentence repeated at the end of batch 1 and the start of batch 2 is counted and shown once (#3989); fails_when=a sentence repeated across consecutive batches is reported twice

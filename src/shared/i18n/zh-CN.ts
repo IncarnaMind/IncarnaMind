@@ -8292,14 +8292,16 @@ export const zhCN = {
     "该段落已截断以控制长度：请调用 read_passages 并把 passageId 设为“{passageId}”分段读取。",
   "agents.search.phrasesTooMuch":
     "要查找的内容太多，无法一次查完：请用 folderIds 缩小到更少的文件夹。",
+  "agents.search.phrasesSame": "相同的 phrases",
+  "agents.search.phrasesSameFolders": "相同的 phrases 和 folderIds",
   "agents.search.phrasesLeft":
-    "还有 {count} 个文档未列出：请用相同的 phrases 并把 from 设为 {from} 再次调用 search。",
+    "还有 {count} 个文档未列出：请用{same}并把 from 设为 {from} 再次调用 search。",
   "agents.search.phrasesScanned":
-    "目前已读取 {total} 个文档中的 {read} 个（上方各短语计数仅覆盖这 {read} 个）：请用相同的 phrases 并把 from 设为 {from} 再次调用 search，继续读取其余文档。",
+    "目前已读取 {total} 个文档中的 {read} 个（上方各短语计数仅覆盖这 {read} 个）：请用{same}并把 from 设为 {from} 再次调用 search，继续读取其余文档。",
   "agents.search.phrasesScannedLeft.one":
-    "目前已读取 {total} 个文档中的 {read} 个（上方各短语计数仅覆盖这 {read} 个），其中还有 1 个匹配文档未列出：请用相同的 phrases 并把 from 设为 {from} 再次调用 search 继续。",
+    "目前已读取 {total} 个文档中的 {read} 个（上方各短语计数仅覆盖这 {read} 个），其中还有 1 个匹配文档未列出：请用{same}并把 from 设为 {from} 再次调用 search 继续。",
   "agents.search.phrasesScannedLeft.other":
-    "目前已读取 {total} 个文档中的 {read} 个（上方各短语计数仅覆盖这 {read} 个），其中还有 {count} 个匹配文档未列出：请用相同的 phrases 并把 from 设为 {from} 再次调用 search 继续。",
+    "目前已读取 {total} 个文档中的 {read} 个（上方各短语计数仅覆盖这 {read} 个），其中还有 {count} 个匹配文档未列出：请用{same}并把 from 设为 {from} 再次调用 search 继续。",
   "agents.search.phrasesClipped":
     "“{document}”中找到的句子没有全部放下：more 是其余的句数；用更长的短语可以找得更少。",
   "agents.search.phrasesUnsearched.one":
@@ -8436,6 +8438,7 @@ export const zhCN = {
     "还有 {count} 个请求的段落未放下：请用其余 passageIds 再次调用 read_passages。",
   "agents.read.fromInvalid":
     "“{from}”不是 read_passages 返回的 next 位置标识。要从头读取文档，请只传 documentId、不要传 from；要继续读取后续部分，请把上一次调用返回的 next 传入 from；要查找某个章节或字句，请使用 search。",
+  "agents.read.fromTooLong": "from 不能超过 {max} 个字符。",
   "agents.read.missingTarget":
     "请告诉 read_passages 要读取什么：传 documentId 读取整篇文档，传 passageId 或 passageIds 读取指定段落，传上一次调用返回的 next 作为 from 继续读取，或传 folderId、documentIds 搭配 part 分部读取。",
   "agents.read.selectedPassages.one":

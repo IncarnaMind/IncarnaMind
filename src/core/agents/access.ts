@@ -1593,8 +1593,10 @@ export interface AgentAccessDeps {
   reachVersion?(): number;
   /** Every live Transcript that belongs to a Note (#2528). */
   noteTranscripts(): readonly NoteTranscript[];
-  /** Indexes confirmed words in these live Meeting Transcripts; undefined when none are live. */
-  refreshLiveTranscripts(documentIds: readonly string[]): Promise<void> | undefined;
+  /** Indexes confirmed words in these live Meeting Transcripts, returning any whose text changed; undefined when none are live. */
+  refreshLiveTranscripts(
+    documentIds: readonly string[],
+  ): Promise<readonly string[] | undefined> | undefined;
   /** The search Answers use, without reranking, over these Documents. */
   search(
     query: string,
@@ -1675,7 +1677,7 @@ export interface AgentAccessDeps {
   /** These Documents' names and kinds, those that are live, in this order. */
   documentsNamed(
     documentIds: readonly string[],
-  ): { id: string; name: string; kind: string; notRead?: string }[];
+  ): { id: string; name: string; kind: string; contentHash?: string; notRead?: string }[];
   /** Live non-missing Documents among `documentIds` with unread visible parts, in one query (#3962). */
   unreadPartial?(documentIds?: readonly string[]): { id: string; name: string; notRead: string }[];
   /** The Documents among `documentIds` with no Passages to read, in that order (#3970). */
@@ -4154,7 +4156,9 @@ export function createAgentAccess(
   ): AgentReadResult => {
     const raw = typeof given === "number" ? String(given) : given;
     const next = typeof raw === "string" ? raw.trim() : text(raw, "from", 200);
-    if (next.length > 200) throw new AgentRefusedError("invalid", "from is too long.");
+    if (next.length > 200) {
+      throw new AgentRefusedError("invalid", t("agents.read.fromTooLong", { max: 200 }));
+    }
     const looksLikeTextStart =
       next === "" || /^\d+$/.test(next) || START_FROM_ALIASES.test(next) || /\s/.test(next);
     const [from = "", piece, end, first, last, plan] = next.split(PIECE);
@@ -4220,14 +4224,22 @@ export function createAgentAccess(
    * The Documents each phrase search has told and scanned, by cursor, to resume across pages and
    * across MAX_PARTED_CHARS scan waves without re-reading earlier Documents (#3970, #3989).
    */
+  interface ScannedPhraseDoc {
+    held: readonly number[];
+    version?: string;
+  }
+  interface CachedPhraseHit {
+    hits: DocumentHits<PhraseSentence>;
+    version?: string;
+  }
   interface PhraseScanCheckpoint {
     told: readonly string[];
-    scanned: ReadonlyMap<string, readonly number[]>;
+    scanned: ReadonlyMap<string, ScannedPhraseDoc>;
   }
   interface PhrasePageEntry {
     told: string[];
     checkpoints: Map<number, PhraseScanCheckpoint>;
-    cachedHits: Map<string, DocumentHits<PhraseSentence>>;
+    cachedHits: Map<string, CachedPhraseHit>;
     pagedScan: boolean;
   }
   const phrasePages = new Map<string, PhrasePageEntry>();
@@ -4992,14 +5004,16 @@ export function createAgentAccess(
   ): Promise<Done<AgentPhraseResult>> => {
     const { phrases, unsearched } = phrasesOf(input.phrases);
     const from = whole(input.from, "from", 0, Number.MAX_SAFE_INTEGER, 0);
+    const hasFolderFilter = (input.folderIds?.length ?? 0) > 0;
     const pageKey = JSON.stringify([
-      phrases.map((phrase) => phrase.words),
+      phrases.map((phrase) => [phrase.words, phrase.sameWord]),
       [...(input.folderIds ?? [])].sort(),
     ]);
     const existing = from === 0 ? undefined : phrasePages.get(pageKey);
     let toldBefore: readonly string[];
-    let scannedBefore: Map<string, readonly number[]>;
-    let cachedHitsBefore: Map<string, DocumentHits<PhraseSentence>>;
+    let checkpointScanned: ReadonlyMap<string, ScannedPhraseDoc> | undefined;
+    let scannedBefore: Map<string, ScannedPhraseDoc>;
+    let cachedHitsBefore: Map<string, CachedPhraseHit>;
     let wasPagedScan = false;
     if (from === 0) {
       toldBefore = [];
@@ -5009,6 +5023,7 @@ export function createAgentAccess(
       const checkpoint = existing?.checkpoints.get(from);
       if (checkpoint) {
         toldBefore = checkpoint.told;
+        checkpointScanned = checkpoint.scanned;
         scannedBefore = new Map(checkpoint.scanned);
         cachedHitsBefore = new Map(existing?.cachedHits);
         wasPagedScan = existing?.pagedScan ?? false;
@@ -5023,16 +5038,23 @@ export function createAgentAccess(
     let activePairing = pairing;
     let reachAtStart = deps.reachVersion?.();
     let documentIds = scopeOf(activePairing, input.folderIds);
+    let scannedDirty = false;
     const refresh = deps.refreshLiveTranscripts(documentIds);
     if (refresh) {
-      await refresh;
+      const refreshedChanged = await refresh;
       activePairing = deps.admit(pairingId);
       reachAtStart = deps.reachVersion?.();
       const current = new Set(scopeOf(activePairing, input.folderIds));
       documentIds = documentIds.filter((id) => current.has(id));
-      for (const id of documentIds) {
+      const changedLive = Array.isArray(refreshedChanged)
+        ? refreshedChanged
+        : deps
+            .noteTranscripts()
+            .map((each) => each.documentId)
+            .filter((id) => current.has(id));
+      for (const id of changedLive) {
+        if (scannedBefore.delete(id)) scannedDirty = true;
         cachedHitsBefore.delete(id);
-        scannedBefore.delete(id);
       }
     }
     const unreadAtStart = unreadOf(documentIds);
@@ -5053,7 +5075,16 @@ export function createAgentAccess(
     const characters = phrases.map(rawCharactersOf);
     const pureHan = phrases.map(isPureHanPhrase);
     const told = new Set(toldBefore);
-    const scannedNow = new Map<string, readonly number[]>(scannedBefore);
+    const scannedNow = new Map<string, ScannedPhraseDoc>(scannedBefore);
+    if (could !== null) {
+      for (const [id, prior] of scannedNow) {
+        if (!could.has(id) && prior.held.length > 0) {
+          scannedNow.set(id, { held: [] });
+          cachedHitsBefore.delete(id);
+          scannedDirty = true;
+        }
+      }
+    }
     const hitsById = new Map<
       string,
       { document: (typeof ordered)[number]; hits: DocumentHits<PhraseSentence> }
@@ -5061,12 +5092,29 @@ export function createAgentAccess(
     const retryScan: (typeof ordered)[number][] = [];
     const freshScan: (typeof ordered)[number][] = [];
     for (const document of ordered) {
-      const priorHeld = scannedBefore.get(document.id);
-      if (priorHeld !== undefined) {
-        if (told.has(document.id) || priorHeld.length === 0) continue;
+      const prior = scannedNow.get(document.id);
+      const versionChanged =
+        prior !== undefined &&
+        document.contentHash !== undefined &&
+        prior.version !== undefined &&
+        prior.version !== document.contentHash;
+      if (versionChanged) {
+        scannedNow.delete(document.id);
+        cachedHitsBefore.delete(document.id);
+        scannedDirty = true;
+        retryScan.push(document);
+        continue;
+      }
+      if (prior !== undefined) {
+        if (told.has(document.id) || prior.held.length === 0) continue;
         const cached = cachedHitsBefore.get(document.id);
-        if (cached) {
-          hitsById.set(document.id, { document, hits: cached });
+        const cachedValid =
+          cached !== undefined &&
+          (document.contentHash === undefined ||
+            cached.version === undefined ||
+            cached.version === document.contentHash);
+        if (cachedValid) {
+          hitsById.set(document.id, { document, hits: cached.hits });
           continue;
         }
         retryScan.push(document);
@@ -5155,7 +5203,10 @@ export function createAgentAccess(
       }
       const hits = documentHits(sentences, phrases);
       const heldIndices = [...phrases.keys()].filter((idx) => !hits.missing.includes(idx));
-      scannedNow.set(document.id, heldIndices);
+      scannedNow.set(document.id, {
+        held: heldIndices,
+        ...(document.contentHash !== undefined && { version: document.contentHash }),
+      });
       if (heldIndices.length > 0) hitsById.set(document.id, { document, hits });
       scannedInCall += 1;
     }
@@ -5177,9 +5228,9 @@ export function createAgentAccess(
     const notReadLine = unreadLine(unread, read + unread.length);
     const holdingCounts = phrases.map(() => 0);
     for (const id of readNow) {
-      const heldForDoc = scannedNow.get(id);
-      if (!heldForDoc) continue;
-      for (const idx of heldForDoc) {
+      const scannedDoc = scannedNow.get(id);
+      if (!scannedDoc) continue;
+      for (const idx of scannedDoc.held) {
         holdingCounts[idx] = (holdingCounts[idx] ?? 0) + 1;
       }
     }
@@ -5285,6 +5336,9 @@ export function createAgentAccess(
       const hasMore = untoldLeft > 0 || unscannedCount > 0;
       const nextFrom = hasMore ? from + Math.max(1, documents.length) : undefined;
       const clipped = shownFirst !== undefined ? rest[0]?.document.name : undefined;
+      const same = t(
+        hasFolderFilter ? "agents.search.phrasesSameFolders" : "agents.search.phrasesSame",
+      );
       const left = joinLeft(
         unsearched,
         none.length > 0
@@ -5302,15 +5356,17 @@ export function createAgentAccess(
                   untoldLeft === 1
                     ? "agents.search.phrasesScannedLeft.one"
                     : "agents.search.phrasesScannedLeft.other",
-                  { read: covered, total: read, count: untoldLeft, from: nextFrom },
+                  { read: covered, total: read, count: untoldLeft, same, from: nextFrom },
                 )
               : t("agents.search.phrasesScanned", {
                   read: covered,
                   total: read,
+                  same,
                   from: nextFrom,
                 })
             : t("agents.search.phrasesLeft", {
                 count: untoldLeft,
+                same,
                 from: nextFrom,
               })
           : undefined,
@@ -5350,17 +5406,35 @@ export function createAgentAccess(
             pagedScan,
           };
     if (pagedScan) {
+      for (const doc of result.documents) entry.cachedHits.delete(doc.documentId);
+      const nextToldSet = new Set(nextTold);
       for (const [id, each] of hitsById) {
-        if (!entry.cachedHits.has(id) && entry.cachedHits.size < MAX_PHRASE_PAGE_DOCUMENTS) {
-          entry.cachedHits.set(id, each.hits);
+        if (nextToldSet.has(id)) continue;
+        if (!entry.cachedHits.has(id) && entry.cachedHits.size >= MAX_PHRASE_PAGE_DOCUMENTS) {
+          continue;
         }
+        entry.cachedHits.set(id, {
+          hits: each.hits,
+          ...(each.document.contentHash !== undefined && { version: each.document.contentHash }),
+        });
       }
     }
     if (result.nextFrom !== undefined) {
+      const savedScanned =
+        checkpointScanned !== undefined && !scannedDirty && scannedInCall === 0
+          ? checkpointScanned
+          : new Map(scannedNow);
+      entry.checkpoints.delete(result.nextFrom);
       entry.checkpoints.set(result.nextFrom, {
         told: nextTold,
-        scanned: new Map(scannedNow),
+        scanned: savedScanned,
       });
+      // Keep at most the current cursor (for an immediate retry) and nextFrom so multi-page walks stay O(1) in copies.
+      for (const oldCursor of entry.checkpoints.keys()) {
+        if (entry.checkpoints.size <= 2) break;
+        if (oldCursor === from || oldCursor === result.nextFrom) continue;
+        entry.checkpoints.delete(oldCursor);
+      }
     }
     phrasePages.delete(pageKey);
     phrasePages.set(pageKey, entry);
@@ -9436,16 +9510,12 @@ export function createAgentAccess(
           };
           const fitted = fitWhile(orderedEntries.length, buildOne);
           const overflowLeft = fitted.count === 0 ? leftFor(orderedEntries.length - 1) : undefined;
+          const firstPosition = orderedEntries[0]?.passage.position ?? 0;
           const result: AgentReadResult =
             fitted.count > 0
               ? fitted.result
               : {
-                  ...partOf(
-                    pairing,
-                    only.documentId,
-                    orderedEntries[0]?.passage.position ?? 0,
-                    cited,
-                  ),
+                  ...partOf(pairing, only.documentId, firstPosition, cited, 0, firstPosition),
                   ...(overflowLeft !== undefined && { left: overflowLeft }),
                 };
           return {
@@ -9492,7 +9562,14 @@ export function createAgentAccess(
         const fitted = fitWhile(orderedEntries.length, buildMany);
         if (fitted.count === 0 && orderedEntries[0]) {
           const first = orderedEntries[0];
-          const sliced = partOf(pairing, first.documentId, first.passage.position, cited);
+          const sliced = partOf(
+            pairing,
+            first.documentId,
+            first.passage.position,
+            cited,
+            0,
+            first.passage.position,
+          );
           const leftLine = leftFor(orderedEntries.length - 1);
           const result: AgentReadResult = {
             ...sliced,
@@ -11052,6 +11129,12 @@ export function createAgentAccess(
         const byName = (documentIds: string[]) =>
           deps
             .documentsNamed(documentIds.filter((id) => !transcripts.has(id)))
+            .map(({ id, name, kind, notRead }) => ({
+              id,
+              name,
+              kind,
+              ...(notRead !== undefined && { notRead }),
+            }))
             .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
         const listed = (documentIds: string[]) => {
           const own = byName(documentIds);

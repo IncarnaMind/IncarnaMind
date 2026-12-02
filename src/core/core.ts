@@ -7448,12 +7448,20 @@ export function createCore(adapters: CoreAdapters): Core {
       noteTranscripts: () => noteTranscripts(db),
       refreshLiveTranscripts: (documentIds) => {
         if (!transcripts) return;
-        const checks = [...liveMeetings].flatMap(([meetingId, documentId]) =>
-          documentId && documentIds.includes(documentId)
-            ? [transcripts.refresh(meetingId, { waitForPassages: true })]
-            : [],
+        const live = [...liveMeetings].flatMap(([meetingId, documentId]) =>
+          documentId && documentIds.includes(documentId) ? [{ meetingId, documentId }] : [],
         );
-        if (checks.length) return Promise.all(checks).then(() => undefined);
+        if (live.length === 0) return;
+        const ids = live.map((each) => each.documentId);
+        const before = new Map(documents.getMany(ids).map((doc) => [doc.id, doc.contentHash]));
+        return Promise.all(
+          live.map(({ meetingId }) => transcripts.refresh(meetingId, { waitForPassages: true })),
+        ).then(() =>
+          documents
+            .getMany(ids)
+            .filter((doc) => before.get(doc.id) !== doc.contentHash)
+            .map((doc) => doc.id),
+        );
       },
       // Without the reranker: it costs about a second a search (ADR-0009), and an agent's
       // search must answer in well under 100 ms.
@@ -7501,6 +7509,7 @@ export function createCore(adapters: CoreAdapters): Core {
             id: document.id,
             name: document.name,
             kind: document.kind,
+            contentHash: document.contentHash,
             ...(notRead !== null && { notRead }),
           };
         });

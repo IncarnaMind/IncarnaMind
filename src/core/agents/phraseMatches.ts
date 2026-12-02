@@ -213,7 +213,20 @@ function heldInOrder(tokens: readonly WordToken[], phrase: Phrase): boolean {
       }
       if (!tight) {
         const before = reached[from];
-        if (before !== undefined && before < at) next.push(at);
+        if (before !== undefined && before < at) {
+          if (token.startsWord) {
+            next.push(at);
+          } else {
+            for (let k = from; k < reached.length; k += 1) {
+              const candidate = reached[k];
+              if (candidate === undefined || candidate >= at) break;
+              if (at === candidate + 1) {
+                next.push(at);
+                break;
+              }
+            }
+          }
+        }
         continue;
       }
       for (let k = from; k < reached.length; k += 1) {

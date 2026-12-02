@@ -78,24 +78,21 @@ function matched(phrase: string, sentences: readonly string[]): string[] {
 describe("phrase gap in languages written without spaces (#3989)", () => {
   // protects=a phrase in Chinese, Japanese or Thai allows as many words between its words as English does (up to 4 words, not 4 characters), while keeping multi-character words intact so unrelated sentences do not false-match (#3989); fails_when=a Chinese phrase misses a sentence with a city name and figure between its words, or starts matching sentences that scatter its characters across unrelated words
   it("matches Chinese phrases across a name and figure as English does, without false matches", () => {
-    const hits = matched("安全委员会审查了起事故", [
+    for (const positive of [
       "安全委员会审查了南通的6起事故。",
       "安全委员会审查了南通市6起事故。",
       "安全委员会审查了南通市的6起事故。",
       "安全委员会审查了江苏南通的6起事故。",
+    ]) {
+      expect(matched("安全委员会审查了起事故", [positive])).toEqual([positive]);
+    }
+    for (const negative of [
       "安全委员会随后审计并核查了全部记录，无一起事故。",
       "安全委员会审查了江苏省南通市港闸区去年全年登记的6起重大事故。",
       "安全标准要求各委员会在年度总结中审查去年的数据并提起新的事故预防方案。",
-    ]);
-    expect(hits).toEqual([
-      "安全委员会审查了南通的6起事故。",
-      "安全委员会审查了南通市6起事故。",
-      "安全委员会审查了南通市的6起事故。",
-    ]);
-    // Also check 江苏南通 with a fresh call (SHOWN_PER_PHRASE is 3).
-    expect(matched("安全委员会审查了起事故", ["安全委员会审查了江苏南通的6起事故。"])).toEqual([
-      "安全委员会审查了江苏南通的6起事故。",
-    ]);
+    ]) {
+      expect(matched("安全委员会审查了起事故", [negative])).toEqual([]);
+    }
   });
 
   it("keeps multi-character Chinese words intact and handles dropped slots cleanly", () => {

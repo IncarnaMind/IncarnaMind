@@ -4002,15 +4002,6 @@
           "document": "Harbour",
           "location": "lines 1–50",
           "text": "#31c8aa1dd9c82ff1 (1201)"
-        },
-        {
-          "passageId": "<passageId2>",
-          "quote": "Ferry times: 9:30, 11:00 and 14:30.",
-          "check": "not-found",
-          "cite": null,
-          "document": "Harbour",
-          "location": "lines 1–56",
-          "text": "#fc4275720da5c3cf (1201)"
         }
       ]
     }
@@ -4028,15 +4019,6 @@
           "quote": "Ferry times:9:30,11:00 and 14:30.",
           "check": "found",
           "cite": "<cite2>",
-          "document": "Harbour",
-          "location": "line 2",
-          "text": null
-        },
-        {
-          "passageId": "<passageId2>",
-          "quote": "Ferry times:9:30,11:00 and 14:30.",
-          "check": "found",
-          "cite": "<cite76>",
           "document": "Harbour",
           "location": "line 2",
           "text": null
@@ -4085,7 +4067,7 @@
           "passageId": "<passageId2>",
           "quote": "The breakwater shelters the inner harbour from storms.",
           "check": "found",
-          "cite": "<cite77>",
+          "cite": "<cite76>",
           "document": "Harbour",
           "location": "line 4",
           "text": null
@@ -4134,7 +4116,7 @@
           "passageId": "<passageId2>",
           "quote": "The tide gauge at the north pier records the sea level every six minutes.",
           "check": "found",
-          "cite": "<cite78>",
+          "cite": "<cite77>",
           "document": "Harbour",
           "location": "lines 7–8",
           "text": null

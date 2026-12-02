@@ -556,6 +556,7 @@ describe("a search of a large Library (#3989)", () => {
     let overlapIndex = -1;
     let overlapPara = -1;
     let body = "";
+    const adjacentSentence = "The south mole foghorn sounded once at midnight.";
     const makeFoghorn = (at: number, extraAt?: number) =>
       [
         "# Foghorn log",
@@ -563,9 +564,11 @@ describe("a search of a large Library (#3989)", () => {
         ...Array.from({ length: 30 }, (_, i) =>
           i === at
             ? `${FILLER} ${overlapSentence} ${FILLER}`
-            : i === 29 || i === extraAt
-              ? `${FILLER} Paragraph ${i + 1}: ${laterSentence} ${FILLER}`
-              : `${FILLER} Paragraph ${i + 1}. ${FILLER} ${FILLER}`,
+            : i === extraAt
+              ? `${FILLER} Paragraph ${i + 1}: ${adjacentSentence} ${FILLER}`
+              : i === 29
+                ? `${FILLER} Paragraph ${i + 1}: ${laterSentence} ${FILLER}`
+                : `${FILLER} Paragraph ${i + 1}. ${FILLER} ${FILLER}`,
         ).flatMap((p) => [p, ""]),
       ].join("\n");
     for (let at = 4; at < 25; at += 1) {
@@ -645,19 +648,39 @@ describe("a search of a large Library (#3989)", () => {
       documents: 2,
     });
 
-    // 2. Inside 1 Document (byDocument = false): searching Foghorn single alone returns 2 Passages, not 3!
+    // 2. Inside 1 Document (byDocument = false): searching Foghorn single alone returns 2 Passages, not 3,
+    // and searching Foghorn adjacent alone returns p+1 with its own sentence rather than the repeated overlap sentence!
     const solo = await core.createLibraryGroup({ name: "Solo", description: "" });
+    const soloAdjacent = await core.createLibraryGroup({ name: "Solo adjacent", description: "" });
     const singleId = singleResult?.[0]?.documentId ?? "";
+    const adjacentId = adjacentResult?.[0]?.documentId ?? "";
     await core.assignDocumentGroup(singleId, solo.id);
+    await core.assignDocumentGroup(adjacentId, soloAdjacent.id);
     const pairings = (await core.getAgents()).pairings;
     if (pairings[0]) {
-      await core.updateAgent(pairings[0].id, { folderIds: [folder.id, solo.id] });
+      await core.updateAgent(pairings[0].id, {
+        folderIds: [folder.id, solo.id, soloAdjacent.id],
+      });
     }
     const inside = await everyPage(agent, { query: "foghorn", folderIds: [solo.id] });
     const insidePassages = inside.flatMap((page) => page.passages);
     expect(insidePassages).toHaveLength(2);
     expect(inside[0]?.matched).toEqual({ passages: 2, documents: 1 });
     expect(insidePassages.filter((each) => each.text.includes(overlapSentence))).toHaveLength(1);
+
+    const adjacentPassageId = adjacentWhole.find((each) =>
+      each.text.includes(adjacentSentence),
+    )?.passageId;
+    expect(adjacentPassageId).toBeDefined();
+    const insideAdjacent = await everyPage(agent, {
+      query: "foghorn",
+      folderIds: [soloAdjacent.id],
+    });
+    const adjacentHits = insideAdjacent.flatMap((page) => page.passages);
+    expect(adjacentHits).toHaveLength(3);
+    const adjacentHit = adjacentHits.find((each) => each.passageId === adjacentPassageId);
+    expect(adjacentHit?.text).toContain(adjacentSentence);
+    expect(adjacentHit?.text).not.toContain(overlapSentence);
     await agent.close();
   });
 });
