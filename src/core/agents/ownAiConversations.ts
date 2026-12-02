@@ -14,6 +14,7 @@
  */
 
 import { clockTime } from "../../shared/clock";
+import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import type {
   Logger,
@@ -26,6 +27,12 @@ import type {
   OwnAiRunner,
   OwnAiStatus,
 } from "../adapters";
+import {
+  type CheckShare,
+  markRefused,
+  newCheckShare,
+  releaseUnlanded,
+} from "../answers/checks/judgedOutside";
 import {
   addCitedUnit,
   addCitedVersion,
@@ -98,10 +105,68 @@ const TELL_EVERY_MS = 200;
  * waiting for the AI: a line that doesn't change for longer reads as stuck (#3677).
  */
 const QUIET_MS = 30_000;
+/** How long one request may work across carry-on rounds, matching `RUN_MS` in main (#4057). */
+const TURN_RUN_MS = 15 * 60_000;
 /** How long a mode chosen while a request runs waits on the AI's answer before the input reads it. */
 const MODE_ANSWER_MS = 3000;
 const isAgentTool = (name: string): name is AgentToolName =>
   (AGENT_TOOLS as readonly string[]).includes(name);
+/** Tools part of checking a Note: keep the sentence counter steady while they run (#4057). */
+const CHECKING_TOOLS: ReadonlySet<AgentToolName> = new Set([
+  "check_mind_yourself",
+  "report_check",
+  "search",
+  "read_passages",
+  "cite",
+  "run_analysis",
+]);
+const continueCheckPrompt = (mindId: string, left: number): string =>
+  `${left} ${left === 1 ? "sentence is" : "sentences are"} still unchecked in note ${mindId}: call check_mind_yourself to check the rest with report_check until none remain, then finish the User's request in one reply.`;
+
+const partialCheckReply = (
+  say: (key: MessageKey, params?: MessageParams) => string,
+  done: number,
+  left: number,
+): string => {
+  const donePart = done === 0 ? "none" : done === 1 ? "one" : "other";
+  const leftPart = left === 1 ? "one" : "other";
+  return say(`noteAsk.check.partial.${donePart}.${leftPart}`, { done, left });
+};
+
+/**
+ * Counts working time across carry-on rounds of one request, pausing while a question waits on
+ * the User (#4057), and aborts once `totalMs` of working time is spent.
+ */
+function turnClock(totalMs: number, waiting: () => boolean) {
+  const controller = new AbortController();
+  let used = 0;
+  let since = performance.now();
+  const sample = () => {
+    const now = performance.now();
+    if (!waiting()) used += now - since;
+    since = now;
+    if (used >= totalMs) {
+      clearInterval(timer);
+      controller.abort();
+    }
+  };
+  const timer = setInterval(sample, Math.min(1_000, Math.max(10, Math.floor(totalMs / 4))));
+  timer.unref?.();
+  return {
+    signal: controller.signal,
+    remainingMs(): number {
+      sample();
+      return Math.max(0, Math.ceil(totalMs - used));
+    },
+    reset(): void {
+      used = 0;
+      since = performance.now();
+    },
+    end(): void {
+      clearInterval(timer);
+    },
+  };
+}
 const MAX_QUOTE = 4000;
 const MAX_CARET = 200;
 const MAX_SELECTED_BLOCKS = 200;
@@ -218,12 +283,22 @@ export interface OwnAiConversationsOptions {
   language?(): string;
   /** Whether Settings › AI checks what the AI writes as it lands. */
   checksWritten?(): boolean;
+  /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result (#4057). */
+  checkProgress?(mindId: string, share: CheckShare): { done: number; total: number };
+  /** About how many of the Note's sentences hold no result yet (#4057). */
+  toJudge?(mindId: string): number;
+  /** Marks sentences left unrepaired from unretainable evidence as not checked when a turn ends (#4057). */
+  finalizeUnkept?(mindId: string, share: CheckShare | undefined, runPrefix: string): number;
+  /** Localized UI text in the User's current language (#4057). */
+  say?(key: MessageKey, params?: MessageParams): string;
   newId(): string;
   now(): string;
   lifetime: AbortSignal;
   log: Logger;
   /** How long a run may send nothing before the line says so; QUIET_MS by default. */
   quietMs?: number;
+  /** Working-time limit for one request across carry-on rounds; TURN_RUN_MS by default (#4057). */
+  runMs?: number;
 }
 
 interface ConversationRow {
@@ -569,6 +644,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const { db } = options;
   /** Active runs, keyed by conversationId: at most one run per conversation at a time. */
   const running = new Map<string, Running>();
+  let checkRunSeq = 0;
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
   /** By turn, until it ends: the window that asked, while it is open (#3901). */
@@ -1480,38 +1556,80 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         "SELECT COUNT(*) AS count FROM passages WHERE document_id = ? AND deleted_at IS NULL",
         [documentId],
       )?.count ?? 0;
+    const say =
+      options.say ?? ((key: MessageKey, params?: MessageParams) => translate("en", key, params));
+    const checkRunPrefix = `conv-${++checkRunSeq}:`;
+    let worked: ReturnType<typeof turnClock> | null = null;
+    const progressOf = (targetMindId: string, share: CheckShare) => {
+      if (!options.checkProgress) return null;
+      try {
+        return options.checkProgress(targetMindId, share);
+      } catch (error) {
+        options.log.warn("agents.ownAiConversation.checkProgressFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        return null;
+      }
+    };
+    const checkingDoing = (of: Taken): NoteDoing | null => {
+      const p = of.checkProgress;
+      if (!p || p.total <= 0) return null;
+      const share = of.checkShares.get(p.mindId);
+      if (!share) return null;
+      return p.done < p.total || share.left > 0
+        ? { kind: "checking", done: p.done, total: p.total }
+        : null;
+    };
+    const liveDoing = (of: Taken): NoteDoing | null => {
+      const checking = checkingDoing(of);
+      if (!checking) return of.doing;
+      const d = of.doing;
+      if (
+        d?.kind === "own" ||
+        d?.kind === "compacting" ||
+        d?.kind === "background" ||
+        d?.kind === "writing" ||
+        (d?.kind === "call" && !CHECKING_TOOLS.has(d.tool))
+      ) {
+        return d;
+      }
+      return checking;
+    };
     const event = (
       of: Taken,
       rest: Partial<NoteTurnEvent> & Pick<NoteTurnEvent, "state">,
-    ): NoteTurnEvent => ({
-      conversationId: conversation.id,
-      mindId,
-      turnId: of.turnId,
-      pairingId: pairing.id,
-      doing: of.doing,
-      problem: null,
-      reply: of.written,
-      citations: [],
-      checkDoc: null,
-      startedAt: of.startedAt,
-      applied: of.applied,
-      waiting: [...of.waiting.values()],
-      made: of.made,
-      fresh: false,
-      // Said once, at the run's first request: the later ones continue the conversation it began.
-      renewed: renewed && of.turnId === turnId,
-      quiet,
-      model: answeredOn,
-      steps: of.steps.map((step) => ({ ...step })),
-      documentsFound: of.found.size,
-      questions: [...waitingOn.values()].map(questionOf),
-      mode,
-      modeNew,
-      queued: sent.map((each) => each.turnId),
-      held: heldIds(conversation.id),
-      askedIn: askers.get(of.turnId) ?? null,
-      ...rest,
-    });
+    ): NoteTurnEvent => {
+      const working = rest.state === "working";
+      return {
+        conversationId: conversation.id,
+        mindId,
+        turnId: of.turnId,
+        pairingId: pairing.id,
+        doing: working ? liveDoing(of) : of.doing,
+        problem: null,
+        reply: working && checkingDoing(of) !== null ? "" : of.written,
+        citations: [],
+        checkDoc: null,
+        startedAt: of.startedAt,
+        applied: of.applied,
+        waiting: [...of.waiting.values()],
+        made: of.made,
+        fresh: false,
+        // Said once, at the run's first request: the later ones continue the conversation it began.
+        renewed: renewed && of.turnId === turnId,
+        quiet,
+        model: answeredOn,
+        steps: of.steps.map((step) => ({ ...step })),
+        documentsFound: of.found.size,
+        questions: [...waitingOn.values()].map(questionOf),
+        mode,
+        modeNew,
+        queued: sent.map((each) => each.turnId),
+        held: heldIds(conversation.id),
+        askedIn: askers.get(of.turnId) ?? null,
+        ...rest,
+      };
+    };
     const tell = (each: NoteTurnEvent) => {
       try {
         options.turned(each);
@@ -1705,6 +1823,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       latest = taking(id, options.now());
       current = latest;
+      worked?.reset();
       try {
         db.run(
           "UPDATE own_ai_turns SET outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
@@ -2145,11 +2264,43 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(call.saved && call.outcome === "done" && { file: call.saved }),
         });
       }
-      tellWorking();
+      let checkAdvanced = false;
+      if (
+        call.outcome === "done" &&
+        (call.tool === "check_mind_yourself" || call.tool === "report_check") &&
+        mind?.kind === "mind"
+      ) {
+        const share = of.checkShares.get(mind.mindId);
+        if (share) {
+          const now = progressOf(mind.mindId, share);
+          const prev = of.checkProgress;
+          if (now && now.total > 0 && (now.done < now.total || share.left > 0)) {
+            of.checkProgress = { mindId: mind.mindId, ...now };
+            of.doing = { kind: "checking", done: now.done, total: now.total };
+            checkAdvanced =
+              !prev ||
+              prev.mindId !== mind.mindId ||
+              prev.done !== now.done ||
+              prev.total !== now.total;
+          } else if (prev?.mindId === mind.mindId) {
+            of.checkProgress = null;
+          }
+        }
+      }
+      if (checkAdvanced && current === of) {
+        if (pending !== null) {
+          clearTimeout(pending);
+          pending = null;
+        }
+        tell(event(of, { state: "working" }));
+      } else {
+        tellWorking();
+      }
     };
     // Only this run's own calls and changes: another run of the connection, or the User's own
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
+      checkRunPrefix,
       calling: () => {
         const of = current ?? latest;
         calls += 1;
@@ -2162,6 +2313,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           stopped: () => signal.aborted || over,
           unshared: () => lost === "access",
           applies: () => !windowless.has(of.turnId),
+          checkShare: (targetMindId, create) => {
+            let share = of.checkShares.get(targetMindId);
+            if (!share && create) {
+              share = newCheckShare();
+              of.checkShares.set(targetMindId, share);
+            }
+            return share;
+          },
+          onCheckRepeated: (targetMindId, detail) => {
+            const share = of.checkShares.get(targetMindId);
+            if (share && detail) markRefused(share, detail.tasks, detail.numbers);
+          },
           called: (call) => heardCall(of, call),
           ended: () => {
             calls -= 1;
@@ -2171,7 +2334,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             // Its result goes back to the AI, which works on its next step: the line never names
             // as going on a call that has ended.
             if (of.calls === 0 && current === of && !ownGoing(of)) {
-              of.doing = { kind: "thinking" };
+              of.doing = checkingDoing(of) ?? { kind: "thinking" };
               tellWorking();
             }
           },
@@ -2213,8 +2376,67 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
-    const runOnce = (resume: boolean, sessionId: string) =>
-      options.runner
+    const checkCounts = (targetMindId: string, share: CheckShare) => {
+      const p = progressOf(targetMindId, share);
+      let livePending: number | undefined;
+      if (!share.every && options.toJudge) {
+        try {
+          livePending = options.toJudge(targetMindId);
+        } catch {
+          livePending = undefined;
+        }
+      }
+      const done = p?.done ?? share.landed.size;
+      const total = p
+        ? livePending !== undefined
+          ? Math.max(p.total, done + livePending)
+          : p.total
+        : done + share.left;
+      const left =
+        livePending !== undefined
+          ? Math.max(0, livePending - share.refused.size)
+          : p
+            ? Math.min(share.left, Math.max(0, p.total - p.done))
+            : share.left;
+      return { done, total, left, livePending };
+    };
+    const nextPendingCheck = (of: Taken) => {
+      for (const [targetMindId, share] of of.checkShares) {
+        if (!releaseUnlanded(share)) continue;
+        const { done, total, left, livePending } = checkCounts(targetMindId, share);
+        if (left <= 0 && (livePending === 0 || livePending === undefined)) continue;
+        return { mindId: targetMindId, share, done, total, left: Math.max(1, left) };
+      }
+      return null;
+    };
+    const finalizeShares = (of: Taken) => {
+      if (!options.finalizeUnkept) return;
+      for (const [targetMindId, share] of of.checkShares) {
+        try {
+          options.finalizeUnkept(targetMindId, share, checkRunPrefix);
+        } catch (error) {
+          options.log.warn("agents.ownAiConversation.finalizeUnkeptFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
+      }
+    };
+    const runOnce = (
+      resume: boolean,
+      sid: string,
+      prompt: string,
+      listModels: boolean,
+      clock: ReturnType<typeof turnClock>,
+    ) => {
+      const remainingMs = clock.remainingMs();
+      const runSignal = AbortSignal.any([signal, clock.signal]);
+      if (remainingMs <= 0 || runSignal.aborted) {
+        return Promise.resolve<OwnAiEnd>({
+          kind: "failed",
+          reason: clock.signal.aborted && !signal.aborted ? "timeout" : "other",
+        });
+      }
+      return options.runner
         ? options.runner
             .run({
               client,
@@ -2223,40 +2445,39 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               tools: "all",
               own: { ask, meanwhile },
               instructions: INSTRUCTIONS,
-              prompt: promptOf(
-                options.titleOf(mindId),
-                mindId,
-                turn.request,
-                turn.quote,
-                turn.caret,
-                options.liveMeeting?.(mindId) ?? null,
-                options.language?.() ?? null,
-                options.checksWritten?.() ?? false,
-                options.noteFolderParts?.(pairing.id, mindId) ?? null,
-              ),
-              conversation: { key: conversation.id, sessionId, resume },
+              prompt,
+              conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),
               ...(options.runner?.choosesModes(client) && {
                 modes: modesFor(chosenModes.get(conversation.id)),
               }),
-              listModels: true,
+              ...(listModels && { listModels: true }),
               progress,
-              signal,
+              runMs: remainingMs,
+              signal: runSignal,
             })
             .catch((error: unknown) => {
-              if (!signal.aborted) {
+              if (!runSignal.aborted) {
                 options.log.warn("agents.ownAiConversation.runFailed", {
                   error: error instanceof Error ? error.name : "unknown",
                 });
               }
-              return { kind: "failed" as const, reason: "other" as const };
+              return {
+                kind: "failed" as const,
+                reason:
+                  clock.signal.aborted && !signal.aborted
+                    ? ("timeout" as const)
+                    : ("other" as const),
+              };
             })
             .finally(() => {
               send = null;
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
+    };
 
     let end: OwnAiEnd;
+    let partialReply: string | null = null;
     let { session_id: sessionId } = conversation;
     const renewId = () => {
       sessionId = options.newId();
@@ -2268,18 +2489,125 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     if (unbegun) renewId();
     let listening: ReturnType<typeof setInterval> | undefined;
+    const clock = turnClock(options.runMs ?? TURN_RUN_MS, () => waitingOn.size > 0);
+    worked = clock;
+    const initialPrompt = promptOf(
+      options.titleOf(mindId),
+      mindId,
+      turn.request,
+      turn.quote,
+      turn.caret,
+      options.liveMeeting?.(mindId) ?? null,
+      options.language?.() ?? null,
+      options.checksWritten?.() ?? false,
+      options.noteFolderParts?.(pairing.id, mindId) ?? null,
+    );
     try {
       listening = listen();
-      end = await runOnce(!unbegun && hasEarlierTurns(conversation.id, turnId), sessionId);
-      if (end.kind === "finished" && !signal.aborted) begun();
-      if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
+      end = await runOnce(
+        !unbegun && hasEarlierTurns(conversation.id, turnId),
+        sessionId,
+        initialPrompt,
+        true,
+        clock,
+      );
+      if (end.kind === "finished" && !signal.aborted && !clock.signal.aborted) begun();
+      if (
+        end.kind === "failed" &&
+        end.reason === "lost-conversation" &&
+        !signal.aborted &&
+        !clock.signal.aborted
+      ) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
         fresh = true;
         renewId();
-        end = await runOnce(false, sessionId);
+        end = await runOnce(false, sessionId, initialPrompt, true, clock);
+        if (end.kind === "finished" && !signal.aborted && !clock.signal.aborted) begun();
+      }
+      let checkRounds = 0;
+      const landedBefore = new Map<string, Set<string>>();
+      for (;;) {
+        if (clock.signal.aborted && !signal.aborted) {
+          end = { kind: "failed", reason: "timeout" };
+          break;
+        }
+        const active = current;
+        if (
+          signal.aborted ||
+          lost ||
+          !active ||
+          end.kind !== "finished" ||
+          end.endedBy !== undefined ||
+          end.stoppedAnswering ||
+          end.backgroundStopped ||
+          end.backgroundNoReply ||
+          end.endedAtAsk === true ||
+          sent.length > 0 ||
+          (held.get(conversation.id)?.length ?? 0) > 0 ||
+          active.checkShares.size === 0
+        ) {
+          break;
+        }
+        const pendingCheck = nextPendingCheck(active);
+        if (!pendingCheck) break;
+        const { mindId: checkedMindId, share, done, total, left } = pendingCheck;
+        const prev = landedBefore.get(checkedMindId);
+        const added = prev ? [...share.landed].some((id) => !prev.has(id)) : share.landed.size > 0;
+        if (checkRounds > 0 && !added) {
+          finalizeShares(active);
+          const after = checkCounts(checkedMindId, share);
+          partialReply = partialCheckReply(
+            say,
+            after.done,
+            Math.max(1, after.livePending ?? after.left),
+          );
+          options.log.info("agents.ownAiConversation.checkStoppedNoProgress", {
+            rounds: checkRounds,
+            done: after.done,
+            left: Math.max(1, after.livePending ?? after.left),
+          });
+          break;
+        }
+        for (const [id, each] of active.checkShares) {
+          landedBefore.set(id, new Set(each.landed));
+        }
+        checkRounds += 1;
+        // Drop this round's premature reply only now that we are carrying on (#4057).
+        active.written = "";
+        while (active.steps.at(-1)?.kind === "said") active.steps.pop();
+        active.checkProgress = { mindId: checkedMindId, done, total };
+        active.doing = { kind: "checking", done, total };
+        if (pending !== null) {
+          clearTimeout(pending);
+          pending = null;
+        }
+        tell(event(active, { state: "working" }));
+        options.log.info("agents.ownAiConversation.checkContinued", {
+          rounds: checkRounds,
+          done,
+          total,
+          left,
+        });
+        end = await runOnce(
+          true,
+          sessionId,
+          continueCheckPrompt(checkedMindId, left),
+          false,
+          clock,
+        );
+      }
+      if (
+        !signal.aborted &&
+        !lost &&
+        partialReply === null &&
+        current &&
+        current.checkShares.size > 0
+      ) {
+        finalizeShares(current);
       }
     } finally {
       over = true;
+      clock.end();
       clearInterval(listening);
       offReach();
       if (pending !== null) clearTimeout(pending);
@@ -2302,18 +2630,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // conversation again on that.
     const neverTaken = unsent();
     if (current) {
-      // Kept as the AI wrote it: the conversation shows its Markdown, the line its first words.
-      close(
-        current,
-        lost
-          ? { state: "failed", problem: lost }
-          : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
-            ? { state: "stopped", problem: null }
-            : answeredOf(current, end),
-        end.kind === "finished" ? end.reply.trim() : "",
-        !lost && !signal.aborted && end.kind === "finished" && end.endedAtAsk === true,
-        end.kind === "finished" ? end.newest : undefined,
-      );
+      if (partialReply !== null) {
+        close(current, { state: "landed", problem: null }, partialReply);
+      } else {
+        // Kept as the AI wrote it: the conversation shows its Markdown, the line its first words.
+        close(
+          current,
+          lost
+            ? { state: "failed", problem: lost }
+            : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
+              ? { state: "stopped", problem: null }
+              : answeredOf(current, end),
+          end.kind === "finished" ? end.reply.trim() : "",
+          !lost && !signal.aborted && end.kind === "finished" && end.endedAtAsk === true,
+          end.kind === "finished" ? end.newest : undefined,
+        );
+      }
     } else if (
       (neverTaken || next.length > 0 || heldCleared) &&
       lastEnd &&
@@ -3108,6 +3440,10 @@ interface Taken {
   closing: (() => void) | null;
   /** The changes it applied in the Note asked from, by their request ids. */
   own: Set<string>;
+  /** Shared check state per checked Note in this turn (#4057), created on `check_mind_yourself`. */
+  checkShares: Map<string, CheckShare>;
+  /** Live sentence progress of the Note being checked now, counting across rounds (#4057). */
+  checkProgress: { mindId: string; done: number; total: number } | null;
 }
 
 const taking = (turnId: string, startedAt: string): Taken => ({
@@ -3128,6 +3464,8 @@ const taking = (turnId: string, startedAt: string): Taken => ({
   calls: 0,
   closing: null,
   own: new Set(),
+  checkShares: new Map(),
+  checkProgress: null,
 });
 
 /**

@@ -9806,6 +9806,14 @@ export const en = {
   "noteAsk.doing.propose_sorting": "Organizing your Library",
   "noteAsk.doing.check_mind": "Checking the note",
   "noteAsk.doing.report_check": "Saving check results",
+  "noteAsk.check.partial.none.one": "No sentences were checked; 1 sentence is still unchecked.",
+  "noteAsk.check.partial.none.other":
+    "No sentences were checked; {left} sentences are still unchecked.",
+  "noteAsk.check.partial.one.one": "Checked 1 sentence; 1 sentence is still unchecked.",
+  "noteAsk.check.partial.one.other": "Checked 1 sentence; {left} sentences are still unchecked.",
+  "noteAsk.check.partial.other.one": "Checked {done} sentences; 1 sentence is still unchecked.",
+  "noteAsk.check.partial.other.other":
+    "Checked {done} sentences; {left} sentences are still unchecked.",
   "noteAsk.doing.read_canvas": "Reading a page",
   "noteAsk.doing.read_request": "Reading your request",
   "noteAsk.doing.hand_over_file": "Adding a file to your Library",

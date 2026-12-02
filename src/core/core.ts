@@ -8001,11 +8001,17 @@ export function createCore(adapters: CoreAdapters): Core {
     liveMeeting: liveMeetingOf,
     language: () => LANGUAGE_NAMES[settings.get().language],
     checksWritten: () => settings.get().user.checkAssistantWrites,
+    checkProgress: (mindId, share) => checks.progressOutside(mindId, share),
+    toJudge: (mindId) => checks.toJudgeOutside(mindId),
+    finalizeUnkept: (mindId, share, runPrefix) =>
+      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
+    say: (key, params) => translate(settings.get().language, key, params),
     newId: () => crypto.randomUUID(),
     now,
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
+    ...(adapters.ownAiRunMs !== undefined && { runMs: adapters.ownAiRunMs }),
   });
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);

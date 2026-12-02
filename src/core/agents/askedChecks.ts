@@ -125,6 +125,11 @@ export interface ConversationHears {
   calling?(tool: AgentToolName): CallHears;
   /** A call refused before it started, as its activity row records it. */
   called?(call: RunCall): void;
+  /**
+   * Begins the key of every check run this conversation's reports record under, so the turn's end
+   * finalizes its own unkept evidence and no other check's (#4057).
+   */
+  checkRunPrefix?: string;
 }
 
 /** What a conversation's run hears of one call it started. */
@@ -153,6 +158,13 @@ export interface CallHears {
    * that asked has closed (#3901). Absent: the one that asked applies them.
    */
   applies?(): boolean;
+  /**
+   * The Note's shared check state for this turn (#4057): created on `check_mind_yourself`, looked
+   * up without creating on `report_check` / `sheetsFrom`.
+   */
+  checkShare?(mindId: string, create: boolean): CheckShare | undefined;
+  /** Called when a check in this turn hits a repeated whole-call refusal (#4057). */
+  onCheckRepeated?(mindId: string, detail?: RepeatedRefusalDetail): void;
 }
 
 /** A call of a run, as its activity row records it, and the file it saved for the User, if any. */

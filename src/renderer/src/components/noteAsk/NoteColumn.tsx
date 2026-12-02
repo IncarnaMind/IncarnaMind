@@ -1074,6 +1074,13 @@ function LiveSteps({
         </span>
       );
     }
+    if (doing?.kind === "checking") {
+      return (
+        <span className="note-column-live-text">
+          {t("badge.checking", { done: doing.done, total: doing.total })}
+        </span>
+      );
+    }
     if (doing?.kind === "said") {
       return <span className="note-column-live-text">{t("noteAsk.doing.reply")}</span>;
     }
