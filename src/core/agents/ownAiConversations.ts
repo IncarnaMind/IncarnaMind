@@ -190,7 +190,11 @@ export interface OwnAiConversationsOptions {
   releaseReplyRetention?(turnIds: readonly string[]): void;
   readNamed?(pairingId: string, ref: AgentReadNamedRef): AgentReadNamed | null;
   /** The Folder a Note is in and the parts its Documents' whole text is read in; else null. */
-  noteFolderParts?(pairingId: string, mindId: string): AgentNoteFolderParts | null;
+  noteFolderParts?(
+    pairingId: string,
+    mindId: string,
+    startedVersion?: string | null,
+  ): AgentNoteFolderParts | null;
   /** A grant for one run, which tells it of its own calls and changes, and of no one else's. */
   conversationGrant(
     pairingId: string,
@@ -199,6 +203,8 @@ export interface OwnAiConversationsOptions {
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    setProgramVersion?(version: string | null): void;
+    programVersion?(): string | null;
     end(): Promise<void>;
   };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
@@ -2509,6 +2515,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
+    const promptForTurn = () =>
+      promptOf(
+        options.titleOf(mindId),
+        mindId,
+        turn.request,
+        turn.quote,
+        turn.caret,
+        options.liveMeeting?.(mindId) ?? null,
+        options.language?.() ?? null,
+        options.checksWritten?.() ?? false,
+        options.noteFolderParts?.(pairing.id, mindId, grant.programVersion?.()) ?? null,
+      );
     const runOnce = (resume: boolean, sessionId: string) =>
       options.runner
         ? options.runner
@@ -2519,17 +2537,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               tools: "all",
               own: { ask, meanwhile },
               instructions: INSTRUCTIONS,
-              prompt: promptOf(
-                options.titleOf(mindId),
-                mindId,
-                turn.request,
-                turn.quote,
-                turn.caret,
-                options.liveMeeting?.(mindId) ?? null,
-                options.language?.() ?? null,
-                options.checksWritten?.() ?? false,
-                options.noteFolderParts?.(pairing.id, mindId) ?? null,
-              ),
+              prompt: promptForTurn(),
+              buildPrompt: promptForTurn,
+              onProgramVersion: (reported) => grant.setProgramVersion?.(reported),
               conversation: { key: conversation.id, sessionId, resume },
               ...(turn.model !== undefined && { model: turn.model }),
               ...(options.runner?.choosesModes(client) && {

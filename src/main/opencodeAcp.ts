@@ -10,6 +10,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
+import { OPENCODE_TOOL_OUTPUT } from "../core/agents/resultBound";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import {
   type AcpConversationRun,
@@ -60,6 +61,8 @@ function classifyOpenCodeError(error: unknown): OwnAiFailure {
 }
 
 export interface OpenCodeConversation extends AcpConversationRun {
+  /** Override per-run `tool_output` limits (`OPENCODE_TOOL_OUTPUT` by default; `null` omits it). */
+  toolOutput?: Readonly<{ max_bytes: number; max_lines: number }> | null;
   /**
    * Optional cached permission inspector (so `debug agents --standalone` runs once when a
    * conversation opens or resumes rather than before every turn). Receives the merged
@@ -117,11 +120,13 @@ async function prepareOpenCodeRun(
       await cleanup();
       return { kind: "failed", reason: "unusable-path" };
     }
+    const toolOutput = run.toolOutput === undefined ? OPENCODE_TOOL_OUTPUT : run.toolOutput;
     const mergedConfig = mergeOpenCodeConfig(
       environment.OPENCODE_CONFIG_CONTENT,
       SERVER,
       instructionsFile,
       mcpServer,
+      toolOutput,
     );
     if (mergedConfig.kind === "invalid") {
       await cleanup();
@@ -133,6 +138,14 @@ async function prepareOpenCodeRun(
       await cleanup();
       return { kind: "failed", reason: "tools-unavailable" };
     }
+    const parsedRunConfig = object(JSON.parse(runConfigContent));
+    const configuredToolOutput = object(parsedRunConfig.tool_output);
+    const raisedToolOutput =
+      toolOutput !== null &&
+      typeof configuredToolOutput.max_bytes === "number" &&
+      typeof configuredToolOutput.max_lines === "number" &&
+      configuredToolOutput.max_bytes >= OPENCODE_TOOL_OUTPUT.max_bytes &&
+      configuredToolOutput.max_lines >= OPENCODE_TOOL_OUTPUT.max_lines;
 
     return {
       kind: "ready",
@@ -149,6 +162,8 @@ async function prepareOpenCodeRun(
       clientCapabilities: {
         _meta: { "opencode/child-session-updates": true },
       },
+      onInitialized: (reported) =>
+        run.onProgramVersion?.(raisedToolOutput && reported !== "" ? reported : null),
       inspectMode: (activeAgent, reportedVersion, signal) =>
         run.inspectPermissions
           ? run.inspectPermissions(

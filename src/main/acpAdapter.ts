@@ -346,6 +346,10 @@ export interface AcpConversationRun {
   scratchRoot?: string;
   instructions: string;
   prompt: string;
+  /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
+  buildPrompt?(): string;
+  /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
+  onProgramVersion?(version: string | null): void;
   /** Existing ACP session id to resume, or null to start a new session. */
   session: string | null;
   /** Persists the session id once opened, before `session/prompt` is sent. */
@@ -380,6 +384,8 @@ export type AcpPreparedRun =
       env: Record<string, string>;
       mcpServers: readonly Record<string, unknown>[];
       clientCapabilities?: Record<string, unknown>;
+      /** Called once ACP `initialize` returns, with `agentInfo.version` (or `""` if omitted; #4043). */
+      onInitialized?(reportedVersion: string): void;
       inspectMode?(
         activeMode: string,
         reportedVersion: string,
@@ -750,7 +756,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (setupSignal.aborted) return;
         if (modelName !== "") progress?.({ kind: "model", model: modelName });
         if (unaskedMode) progress?.({ kind: "mode", mode: unaskedMode });
-        sendPrompt(run.prompt, null);
+        sendPrompt(run.buildPrompt ? run.buildPrompt() : run.prompt, null);
       };
 
       void (async () => {
@@ -1170,6 +1176,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             }
             const reported = text(object(result.agentInfo).version);
             if (reported !== "") version = reported;
+            prepared.onInitialized?.(reported);
             if (run.session === null) {
               sessionNewRequestId = writer.request(
                 "session/new",

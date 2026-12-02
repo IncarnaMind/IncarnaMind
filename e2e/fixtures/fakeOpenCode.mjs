@@ -2377,7 +2377,10 @@ lines.on("line", async (line) => {
     }
     answer({
       protocolVersion: 1,
-      agentInfo: { name: "opencode", version: "2.4.2" },
+      agentInfo:
+        liveMode === "init-version-none"
+          ? { name: "opencode" }
+          : { name: "opencode", version: liveMode === "init-version-old" ? "2.1.3" : "2.4.2" },
       agentCapabilities: {
         loadSession: true,
         sessionCapabilities: { resume: {}, delete: {} },

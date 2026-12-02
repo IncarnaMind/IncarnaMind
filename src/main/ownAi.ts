@@ -906,6 +906,8 @@ export function createOwnAi({
         ...(opencodeScratchRoot !== undefined && { scratchRoot: opencodeScratchRoot }),
         instructions: request.instructions,
         prompt: request.prompt,
+        ...(request.buildPrompt && { buildPrompt: request.buildPrompt }),
+        ...(request.onProgramVersion && { onProgramVersion: request.onProgramVersion }),
         session,
         kept: (id) => keepOpenCodeSession(conversation.key, id),
         own: asking,

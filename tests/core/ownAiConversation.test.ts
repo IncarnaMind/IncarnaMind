@@ -19,6 +19,7 @@ import * as Y from "yjs";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiAsk, OwnAiRunner, OwnAiStatus, Pictures } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
+import { countLines, OPENCODE_TOOL_OUTPUT } from "../../src/core/agents/resultBound";
 import { estimateTokens } from "../../src/core/answers/context";
 import {
   type AgentLaunch,
@@ -607,6 +608,99 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       }),
     );
     expect(first.parts).toBe(11);
+  });
+
+  // protects=on OpenCode, a verified initialize version (>= 2.1.4) with tool_output gives ten long reports in 2 parts (<= 288,000 B, strictly under OPENCODE_TOOL_OUTPUT.max_bytes and 1 line <= max_lines), while an older/absent initialize version or outside terminal keeps 11 parts at 48,000 B (#4043); fails_when=OpenCode stays on 11 parts on verified versions, exceeds OPENCODE_TOOL_OUTPUT, or raises the bound on unverified/absent/outside runs
+  it("gives OpenCode 2 parts on a verified initialize version and keeps 11 parts when older, absent or outside", async () => {
+    let nextVersion: string | null = "2.4.2";
+    const runsOut: { parts: number; texts: string[]; documents: number }[] = [];
+    const run = runner(async (agent, request) => {
+      request.onProgramVersion?.(nextVersion);
+      const effectivePrompt = request.buildPrompt ? request.buildPrompt() : request.prompt;
+      const folderId = effectivePrompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const [, parts, plan] = effectivePrompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
+      const count = Number(parts ?? 0);
+      const answers = await Promise.all(
+        Array.from({ length: count }, (_, at) =>
+          agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
+        ),
+      );
+      const texts = answers.map(
+        (each) => (each as { content: { text: string }[] }).content[0]?.text ?? "",
+      );
+      const docs = new Set(
+        answers.flatMap((each) =>
+          structured<{ documents: { documentId: string }[] }>(each).documents.map(
+            (doc) => doc.documentId,
+          ),
+        ),
+      );
+      runsOut.push({ parts: count, texts, documents: docs.size });
+      return { kind: "finished", reply: "Read every report." };
+    });
+    const {
+      core,
+      mindId,
+      harbourId: folderId,
+      sources,
+      ended,
+      claude: opencode,
+    } = await written(run.adapter, { client: "opencode" });
+    const rand = random(3970);
+    const reports = await addAndProcess(
+      core,
+      await Promise.all(
+        Array.from({ length: 10 }, (_, at) =>
+          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
+        ),
+      ),
+    );
+    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
+
+    // 1. Verified version (2.4.2): 2 parts, each <= 288,000 B (< OPENCODE_TOOL_OUTPUT.max_bytes) and 1 line.
+    nextVersion = "2.4.2";
+    await core.askInNote({ mindId, words: "summarise every report" });
+    await ended();
+    expect(runsOut[0]?.parts).toBe(2);
+    expect(runsOut[0]?.documents).toBe(11);
+    for (const text of runsOut[0]?.texts ?? []) {
+      const bytes = Buffer.byteLength(text, "utf8");
+      expect(bytes).toBeLessThanOrEqual(288_000);
+      expect(bytes).toBeLessThan(OPENCODE_TOOL_OUTPUT.max_bytes);
+      expect(countLines(text)).toBe(1);
+      expect(countLines(text)).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
+    }
+
+    // 2. Older version (2.1.3): stays on 11 parts, each <= 48,000 B.
+    nextVersion = "2.1.3";
+    await core.askInNote({ mindId, words: "summarise again" });
+    await ended(2);
+    expect(runsOut[1]?.parts).toBeGreaterThanOrEqual(10);
+    expect(runsOut[1]?.documents).toBe(11);
+    for (const text of runsOut[1]?.texts ?? []) {
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(48_000);
+    }
+
+    // 3. No version / tool_output absent (null): stays on 11 parts, each <= 48,000 B.
+    nextVersion = null;
+    await core.askInNote({ mindId, words: "summarise a third time" });
+    await ended(3);
+    expect(runsOut[2]?.parts).toBe(runsOut[1]?.parts);
+    expect(runsOut[2]?.documents).toBe(11);
+    for (const text of runsOut[2]?.texts ?? []) {
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(48_000);
+    }
+
+    // 4. Outside terminal connection keeps the 48,000 B part count.
+    const terminal = await connectLegacyAgent(opencode.launch);
+    const first = structured<{ parts: number }>(
+      await terminal.callTool({
+        name: "read_passages",
+        arguments: { folderId, part: 1, cited: true },
+      }),
+    );
+    expect(first.parts).toBe(runsOut[1]?.parts);
+    await terminal.close();
   });
 
   // protects=a Folder whose whole text is small says only that reading it whole is fine, whatever the request, with how large it is as a part counts it (#3970); fails_when=a small Folder's line sends a lookup to search first, or names no size

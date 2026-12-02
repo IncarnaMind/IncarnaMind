@@ -8090,7 +8090,8 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
-    noteFolderParts: (pairingId, mindId) => agents.noteFolderParts(pairingId, mindId),
+    noteFolderParts: (pairingId, mindId, startedVersion) =>
+      agents.noteFolderParts(pairingId, mindId, startedVersion),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,

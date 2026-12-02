@@ -14,9 +14,14 @@ import { DATABASE_FILE } from "../../src/core";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { createAgentServer } from "../../src/core/agents/mcp";
 import {
+  countLines,
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
   fitWhile,
+  MIN_OPENCODE_TOOL_OUTPUT_VERSION,
+  OPENCODE_PART_HEADROOM_BYTES,
+  OPENCODE_TOOL_OUTPUT,
+  opencodeHonoursToolOutput,
   partBoundFor,
   RESULT_BYTES,
   RESULT_TOKENS,
@@ -377,6 +382,65 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       const text = character.repeat(1_000);
       expect(text.length).toBeLessThanOrEqual(Buffer.byteLength(text, "utf8"));
     }
+  });
+
+  // protects=OpenCode's started part bound and per-run tool_output setting derive from one constant with byte headroom and line cap, and only activate on a verified initialize version >= 2.1.4 (#4043); fails_when=a part could exceed OPENCODE_TOOL_OUTPUT bytes or lines, or an older/unreported/outside OpenCode takes more than 48,000 bytes
+  it("derives OpenCode's started part bound from OPENCODE_TOOL_OUTPUT and gates it on a verified version", () => {
+    const fallback = partBoundFor("opencode");
+    expect(fallback.bytes).toBe(48_000);
+    expect(OPENCODE_TOOL_OUTPUT).toEqual({ max_bytes: 307_200, max_lines: 20_000 });
+    expect(MIN_OPENCODE_TOOL_OUTPUT_VERSION).toBe("2.1.4");
+
+    const started = partBoundFor("opencode", true, MIN_OPENCODE_TOOL_OUTPUT_VERSION);
+    expect(started.bytes).toBe(OPENCODE_TOOL_OUTPUT.max_bytes - OPENCODE_PART_HEADROOM_BYTES);
+    expect(started.bytes).toBe(288_000);
+    expect(started.bytes + OPENCODE_PART_HEADROOM_BYTES).toBeLessThanOrEqual(
+      OPENCODE_TOOL_OUTPUT.max_bytes,
+    );
+    expect(started.bytes).toBeLessThan(OPENCODE_TOOL_OUTPUT.max_bytes);
+    expect(started.maxLines).toBe(OPENCODE_TOOL_OUTPUT.max_lines);
+    expect(started.maxLines).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
+
+    // Every verified version >= 2.1.4 takes the derived bound; outside runs never do.
+    for (const version of ["2.1.4", "2.2.0", "2.4.2", "2.4.3", "3.0.0"]) {
+      expect(opencodeHonoursToolOutput(version)).toBe(true);
+      expect(partBoundFor("opencode", true, version)).toEqual(started);
+      expect(partBoundFor("opencode", false, version)).toEqual(fallback);
+    }
+
+    // Any older, pre-release, malformed, empty, or absent version stays on 48,000.
+    for (const version of [
+      undefined,
+      null,
+      "",
+      " ",
+      "unknown",
+      "1.14.23",
+      "2.0.0",
+      "2.1.3",
+      "2.1.4-rc.1",
+      "v2.4.2",
+    ]) {
+      expect(opencodeHonoursToolOutput(version)).toBe(false);
+      expect(partBoundFor("opencode", true, version)).toEqual(fallback);
+    }
+
+    // A result at the exact derived byte cap fits both bytes and lines, and stays strictly below max_bytes.
+    const frame = JSON.stringify({ text: "" }).length;
+    const atLimit = { text: "a".repeat(started.bytes - frame) };
+    const overLimit = { text: "a".repeat(started.bytes - frame + 1) };
+    const measured = resultSize(atLimit, started);
+    expect(measured.bytes).toBe(started.bytes);
+    expect(measured.bytes).toBeLessThan(OPENCODE_TOOL_OUTPUT.max_bytes);
+    expect(measured.lines).toBe(1);
+    expect(measured.lines).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
+    expect(resultFits(atLimit, started)).toBe(true);
+    expect(resultFits(overLimit, started)).toBe(false);
+    expect(countLines("")).toBe(0);
+    expect(countLines("one")).toBe(1);
+    expect(countLines("a\nb\n")).toBe(2);
+    expect(countLines("a\nb\nc")).toBe(3);
+    expect(resultFits({ text: "ok" }, { tokens: 100, bytes: 100, maxLines: 0 })).toBe(false);
   });
 
   // protects=any oversized Tool result logs only tool name and sizes via agents.resultOverBound and is bounded before MCP sends it, preserving committed write identity/status; fails_when=oversized callback isn't called, leaks payload text, or MCP sends an oversized result raw

@@ -309,7 +309,7 @@ export function createAgentServer(
   );
   const tool = (name: AgentToolName) => name;
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
-  const partBound = access.partBound ?? bound;
+  const declaredPartBound = access.partBound ?? bound;
   const answer = async (
     name: AgentToolName,
     run: () => Promise<object>,
@@ -460,8 +460,8 @@ export function createAgentServer(
         rereadIds: z.array(z.string()).optional(),
       }),
       annotations: READ_ONLY,
-      ...(partBound.declaredChars !== undefined && {
-        _meta: { "anthropic/maxResultSizeChars": partBound.declaredChars },
+      ...(declaredPartBound.declaredChars !== undefined && {
+        _meta: { "anthropic/maxResultSizeChars": declaredPartBound.declaredChars },
       }),
     },
     (input) =>
@@ -469,7 +469,7 @@ export function createAgentServer(
       input.documentIds !== undefined ||
       input.plan !== undefined ||
       (input.documentId !== undefined && input.part !== undefined)
-        ? answer("read_passages", () => access.readParts(input), partBound)
+        ? answer("read_passages", () => access.readParts(input), access.partBound ?? bound)
         : answer("read_passages", () => access.readPassages(input)),
   );
 

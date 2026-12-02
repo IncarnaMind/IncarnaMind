@@ -1774,7 +1774,7 @@ export interface AgentAccessDeps {
    * The connected AI program's bound of a part of many Documents (#3970), else `resultBound`'s;
    * `started`: IncarnaMind started the program for a Note's conversation.
    */
-  partBound?(pairingId: string, started: boolean): ResultBound;
+  partBound?(pairingId: string, started: boolean, startedVersion?: string | null): ResultBound;
   /**
    * By pairing and handle, the plans counted for the requests the app hands over from a Note, which
    * the run's own connection reads with (#3970).
@@ -2924,7 +2924,12 @@ export function createAgentAccess(
   );
   const deps: AgentAccessDeps = { ...reach, lent };
   const bound = deps.resultBound?.(pairingId) ?? DEFAULT_RESULT_BOUND;
-  const partBound = deps.partBound?.(pairingId, grant?.kind === "conversation") ?? bound;
+  const currentPartBound = () =>
+    deps.partBound?.(
+      pairingId,
+      grant?.kind === "conversation",
+      grant?.kind === "conversation" ? grant.programVersion?.() : undefined,
+    ) ?? bound;
   const resultFits = (value: object) => resultFitsBound(value, bound);
   const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>
     fitWhileBound(total, build, bound);
@@ -4328,7 +4333,7 @@ export function createAgentAccess(
       ...(unread !== null && { unread }),
     });
     const framed = sizesAdded([frame, notReadRoom(partialFor(documentIds))]);
-    const plan = planParts(weighed, framed, partBound);
+    const plan = planParts(weighed, framed, currentPartBound());
     const spans = new Map<string, PartRange>();
     plan.forEach((inPart, at) => {
       for (const { documentId } of inPart) {
@@ -4444,7 +4449,8 @@ export function createAgentAccess(
     let shown = 0;
     let held = 0;
     let from = after + 1;
-    const room = () => shown <= partBound.bytes && held <= MAX_TAIL_PARTS * partBound.bytes;
+    const limit = currentPartBound();
+    const room = () => shown <= limit.bytes && held <= MAX_TAIL_PARTS * limit.bytes;
     while (room()) {
       const batch = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1);
       if (batch.length === 0) return { tail };
@@ -4873,7 +4879,7 @@ export function createAgentAccess(
       };
     };
     const total = read.reduce((sum, each) => sum + each.planned.length + each.grown.length, 0);
-    const { count } = fitWhileBound(total, (taken) => build(taken, true), partBound);
+    const { count } = fitWhileBound(total, (taken) => build(taken, true), currentPartBound());
     const folder =
       "folderId" in asked
         ? {
@@ -8518,7 +8524,9 @@ export function createAgentAccess(
 
   return {
     resultBound: bound,
-    partBound,
+    get partBound() {
+      return currentPartBound();
+    },
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
       const summary = Array.isArray(given)
@@ -8540,7 +8548,7 @@ export function createAgentAccess(
         );
         return {
           result,
-          bound: partBound,
+          bound: currentPartBound(),
           count: passages,
           documentIds: [...named.documentIds],
           summary: named.summary,
