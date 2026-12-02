@@ -133,10 +133,13 @@ export function renderRecordHtml(record: CheckRecord): string {
       [t(record.localMode ? "checkRecord.summary.on" : "checkRecord.summary.off")],
     ],
     [t("checkRecord.summary.models"), lines(record.models)],
-    ...(record.unread.length === 0
+    ...(record.unread.length + (record.unreadUnnamed ?? 0) === 0
       ? []
       : [
-          [t("unread.heading"), unreadRecordLines(record.unread, t)] as [string, readonly string[]],
+          [t("unread.heading"), unreadRecordLines(record.unread, t, record.unreadUnnamed ?? 0)] as [
+            string,
+            readonly string[],
+          ],
         ]),
     [t("checkRecord.summary.sentences"), [count(record.sentences)]],
     [t("checkRecord.summary.citations"), [count(record.citations)]],

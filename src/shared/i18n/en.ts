@@ -4144,7 +4144,7 @@ export const en = {
   "privacy.ownAiSteps.title": "Your own AI’s steps",
   "privacy.ownAiSteps.body": "IncarnaMind sees only what your own AI does in steps.",
   "privacy.ownAiSteps.body.details":
-    "In a note’s conversation, whether it read outside IncarnaMind follows what your own AI does in steps — its own planning and tool-lookup steps don’t count. Text your own settings give it with no step (instruction files and their imports, hooks, and its own memory) isn’t seen by IncarnaMind and doesn’t withhold check reasons.",
+    "In a note’s conversation, whether it read outside IncarnaMind follows what your own AI does in steps — steps where Claude Code only looks up which tools it has, and, in Codex, making a plan, don’t count. Text your own settings give it with no step (instruction files and their imports, hooks, and its own memory) isn’t seen by IncarnaMind and doesn’t withhold check reasons.",
   "privacy.aiUse.title": "AI use record",
   "privacy.aiUse.body": "Records what AI wrote and checked.",
   "privacy.aiUse.private":

@@ -3917,7 +3917,7 @@ export const zhCN = {
   "privacy.ownAiSteps.title": "你自己的 AI 的步骤",
   "privacy.ownAiSteps.body": "IncarnaMind 只看到你自己的 AI 在步骤里做的事。",
   "privacy.ownAiSteps.body.details":
-    "在笔记的对话里，你自己的 AI 是否读过 IncarnaMind 之外的内容，取决于它在步骤里做的事——它自己的计划和查找工具步骤不算。你的设置在没有步骤的情况下交给它的文字（指令文件及其引入的文件、钩子和它自己的记忆），IncarnaMind 看不到，也不会因此隐藏核对原因。",
+    "在笔记的对话里，你自己的 AI 是否读过 IncarnaMind 之外的内容，取决于它在步骤里做的事——Claude Code 仅查找可用工具的步骤，以及 Codex 制定计划的步骤不算。你的设置在没有步骤的情况下交给它的文字（指令文件及其引入的文件、钩子和它自己的记忆），IncarnaMind 看不到，也不会因此隐藏核对原因。",
   "privacy.aiUse.title": "AI 使用记录",
   "privacy.aiUse.body": "记录 AI 写了什么、核对了什么。",
   "privacy.aiUse.private":

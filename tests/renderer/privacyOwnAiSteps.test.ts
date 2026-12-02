@@ -1,6 +1,6 @@
 /**
  * Settings -> Privacy renders the own-AI steps note in both English and Simplified Chinese,
- * including its expandable details explaining planning/tool-lookup steps and standing settings (#4050).
+ * including its expandable details explaining which steps don't count and standing settings (#4050).
  */
 import { DOMParser } from "linkedom";
 import type { ComponentType } from "react";
