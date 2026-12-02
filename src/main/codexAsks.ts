@@ -172,6 +172,9 @@ function inputOf(given: unknown): { name: string; value: string }[] {
   }));
 }
 
+/** Codex thread item types that read nothing outside the conversation itself (#4050). */
+export const CODEX_CONVERSATION_ONLY_ITEM_TYPES: ReadonlySet<string> = new Set(["plan"]);
+
 /**
  * What an item Codex starts does, as a step; null for one that does nothing with a tool of its
  * own (its words, its reasoning) or that can't be read. IncarnaMind's own Tools are not its steps.

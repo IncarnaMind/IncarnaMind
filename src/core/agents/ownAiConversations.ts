@@ -193,6 +193,7 @@ const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
   if (ALLOWED_CONVERSATION_PROGRESS.has(step.kind)) return true;
   if (step.kind === "tool") return isAgentTool(step.name);
   if (step.kind === "writing") return isAgentTool(step.tool);
+  if (step.kind === "own") return step.conversationOnly === true;
   return false;
 };
 

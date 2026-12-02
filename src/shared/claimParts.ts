@@ -806,8 +806,18 @@ function judgmentOf(value: unknown): ClaimPartJudgment | null {
   if (value.verdict === "checking") return { ...common, verdict: "checking" };
   if (value.verdict === "not-checked") {
     const reason = CLAIM_CHECK_FAILURES.find((reason) => reason === value.reason);
+    const detailDocumentId =
+      typeof value.detailDocumentId === "string" && value.detailDocumentId !== ""
+        ? value.detailDocumentId
+        : undefined;
     return reason && (value.detail === null || typeof value.detail === "string")
-      ? { ...common, verdict: "not-checked", reason, detail: value.detail }
+      ? {
+          ...common,
+          verdict: "not-checked",
+          reason,
+          detail: value.detail,
+          ...(detailDocumentId && { detailDocumentId }),
+        }
       : null;
   }
   const verdict = VERDICTS.find((verdict) => verdict === value.verdict);
@@ -1036,6 +1046,9 @@ export function readClaimParts(
       ...(workedOut && { workedOut }),
       reason,
       detail: text(each.detail),
+      ...(text(each.detailDocumentId) !== null && {
+        detailDocumentId: text(each.detailDocumentId) as string,
+      }),
       versions,
       excluded,
       citedCaseUnchecked: each.citedCaseUnchecked,
@@ -1169,7 +1182,12 @@ export function partWithResult(
     versions: [...result.versions],
     excluded: [...result.excluded],
     ...(result.verdict === "not-checked"
-      ? { reason: result.reason, detail: result.detail, evidence: kept }
+      ? {
+          reason: result.reason,
+          detail: result.detail,
+          ...(result.detailDocumentId ? { detailDocumentId: result.detailDocumentId } : {}),
+          evidence: kept,
+        }
       : {
           evidence: kept,
           says: result.says,
@@ -1252,15 +1270,17 @@ export function checkedCitation(citation: CitationAttributes | undefined): Citat
 }
 
 function notCheckedPart(
-  { correction: _correction, ...part }: ClaimCheckPart,
+  { correction: _correction, detailDocumentId: _detailDoc, ...part }: ClaimCheckPart,
   reason: ClaimCheckFailure,
   detail: string | null = null,
+  detailDocumentId?: string,
 ): ClaimCheckPart {
   return {
     ...part,
     verdict: "not-checked",
     reason,
     detail,
+    ...(detailDocumentId ? { detailDocumentId } : {}),
     says: null,
     unsupported: null,
     calculation: null,
@@ -1371,7 +1391,12 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
     }
     if (part.verdict === "not-checked") {
       return {
-        part: notCheckedPart(canonical, part.reason ?? "failed", part.detail),
+        part: notCheckedPart(
+          canonical,
+          part.reason ?? "failed",
+          part.detail,
+          part.detailDocumentId,
+        ),
         evidence: [],
       };
     }
@@ -1464,11 +1489,16 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
         : { remainder }),
     }),
   };
-  const failed = (reason: ClaimCheckFailure, detail: string | null = null): ClaimCheckResult => ({
+  const failed = (
+    reason: ClaimCheckFailure,
+    detail: string | null = null,
+    detailDocumentId?: string,
+  ): ClaimCheckResult => ({
     ...common,
     verdict: "not-checked",
     reason,
     detail,
+    ...(detailDocumentId ? { detailDocumentId } : {}),
   });
   if (new Set(native.map((figure) => figure.id)).size !== native.length) return failed("malformed");
   const judged = outcomes.filter(({ part }) => part.verdict !== null && !part.kept);
@@ -1500,7 +1530,12 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
     failures.find(({ part }) => !part.reason || !ANSWERED.has(part.reason)) ??
     failures.find(({ part }) => part.reason && SAYS_WHAT_TO_DO.has(part.reason)) ??
     failures[0];
-  if (!adverse && failure) return failed(failure.part.reason ?? "failed", failure.part.detail);
+  if (!adverse && failure)
+    return failed(
+      failure.part.reason ?? "failed",
+      failure.part.detail,
+      failure.part.detailDocumentId,
+    );
   // Only once every part judged is supported, as this reason's words say.
   if (!adverse && outcomes.some(({ part }) => leftOutByAssistant(part)))
     return failed("assistant-conclusion");
@@ -1665,6 +1700,7 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
     parts: _parts,
     readDocuments: _read,
     correction: _correction,
+    detailDocumentId: _detailDoc,
     ...old
   } = basis;
   const common = {
@@ -1682,6 +1718,8 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
         state: result.verdict,
         reason: result.verdict === "not-checked" ? result.reason : null,
         detail: result.verdict === "not-checked" ? result.detail : null,
+        ...(result.verdict === "not-checked" &&
+          result.detailDocumentId && { detailDocumentId: result.detailDocumentId }),
         evidence: null,
         says: null,
         unsupported: null,

@@ -74,6 +74,12 @@ export function reasonText(
   if (reason === "figures-not-read") return figuresNotReadText(t, detail);
   if (reason === "two-readings") return twoReadingsText(t, language, detail);
   if (reason === "sign-word") return signWordText(t, detail);
+  if (reason === "outside-scope") {
+    const trimmed = detail?.trim() ?? "";
+    return trimmed === ""
+      ? t("claim.reason.outside-scope.unnamed")
+      : t("claim.reason.outside-scope", { detail: trimmed, ...params });
+  }
   if (reason === "failed") {
     const trimmed = detail?.trim() ?? "";
     return trimmed === ""

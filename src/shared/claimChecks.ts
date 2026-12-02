@@ -275,6 +275,9 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     state,
     reason: CLAIM_CHECK_FAILURES.find((each) => each === value.reason) ?? null,
     detail: text(value.detail),
+    ...(text(value.detailDocumentId) !== null && {
+      detailDocumentId: text(value.detailDocumentId) as string,
+    }),
     providerId: text(value.providerId),
     modelId: text(value.modelId),
     text: text(value.text) ?? "",
@@ -315,6 +318,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       check.state = "not-checked";
       check.reason = "malformed";
       check.detail = null;
+      delete check.detailDocumentId;
     } else if (check.state !== "checking") {
       const result = resultFromParts(parts);
       delete check.correction;
@@ -328,9 +332,12 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       if (result.verdict === "not-checked") {
         check.reason = result.reason;
         check.detail = result.detail;
+        if (result.detailDocumentId) check.detailDocumentId = result.detailDocumentId;
+        else delete check.detailDocumentId;
       } else {
         check.reason = null;
         check.detail = null;
+        delete check.detailDocumentId;
         check.evidence = result.evidence;
         if (result.correction) check.correction = result.correction;
         check.says = result.says;

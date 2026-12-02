@@ -1656,6 +1656,7 @@ export const en = {
   "claim.absenceBesideFact": "Supported, except what it says is missing, which wasn’t checked.",
   "claim.reason.kept-inside": "Kept inside {detail}",
   "claim.reason.outside-scope": "“{detail}” is outside this note’s Search scope.",
+  "claim.reason.outside-scope.unnamed": "A Document is outside this note’s Search scope.",
   "claim.reason.rows-run-failed":
     "Not checked: working it out from “{detail}” failed. Check again to retry.",
   "claim.reason.rows-run-timed-out":
@@ -4140,6 +4141,10 @@ export const en = {
   "privacy.screen.sendsPicture": "A visual question can also send one picture.",
   "privacy.screen.stop": "Stopping the meeting deletes captured frames and screen text.",
   "privacy.screen.body": "Only your chosen window is read, on this computer.",
+  "privacy.ownAiSteps.title": "Your own AI’s steps",
+  "privacy.ownAiSteps.body": "IncarnaMind sees only what your own AI does in steps.",
+  "privacy.ownAiSteps.body.details":
+    "In a note’s conversation, whether it read outside IncarnaMind follows what your own AI does in steps. Text your own standing setup gives it with no step — instruction files and their imports, hooks, and its own memory — isn’t seen by IncarnaMind and doesn’t mark a conversation unknown.",
   "privacy.aiUse.title": "AI use record",
   "privacy.aiUse.body": "Records what AI wrote and checked.",
   "privacy.aiUse.private":

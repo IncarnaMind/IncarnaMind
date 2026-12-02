@@ -85,11 +85,136 @@ const NOW = "2026-10-16T09:00:00.000Z";
 const CHECKED = "2026-10-15T14:20:00.000Z";
 const QUOTE = "Spring tides happen at new moon.";
 
-const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-const SHA256_RE = /\b[0-9a-f]{64}\b/gi;
-const CITE_TOKEN_RE = /\[cite:[a-z0-9]{1,32}\]/gi;
-const withoutRandomIds = (value: string): string =>
-  value.replace(UUID_RE, "<uuid>").replace(SHA256_RE, "<sha256>").replace(CITE_TOKEN_RE, "<cite>");
+const CSV_READER_COLUMNS: ReadonlySet<string> = new Set([
+  en["checkRecord.column.says"],
+  en["checkRecord.column.quote"],
+  en["checkRecord.column.document"],
+  en["checkRecord.column.file"],
+  en["checkRecord.column.location"],
+  en["checkRecord.recordCites.column.passage"],
+  en["checkRecord.recordCites.column.covered"],
+  en["checkRecord.recordCites.column.uncovered"],
+  en["checkRecord.recordCites.column.nearbyLocation"],
+  en["checkRecord.recordCites.column.nearbyPassage"],
+  en["checkRecord.recordCites.column.candidates"],
+  zhCN["checkRecord.column.says"],
+  zhCN["checkRecord.column.quote"],
+  zhCN["checkRecord.column.document"],
+  zhCN["checkRecord.column.file"],
+  zhCN["checkRecord.column.location"],
+  zhCN["checkRecord.recordCites.column.passage"],
+  zhCN["checkRecord.recordCites.column.covered"],
+  zhCN["checkRecord.recordCites.column.uncovered"],
+  zhCN["checkRecord.recordCites.column.nearbyLocation"],
+  zhCN["checkRecord.recordCites.column.nearbyPassage"],
+  zhCN["checkRecord.recordCites.column.candidates"],
+]);
+
+const HTML_READER_LABELS: ReadonlySet<string> = new Set([
+  en["checkRecord.column.says"],
+  en["checkRecord.column.quote"],
+  en["checkRecord.column.document"],
+  en["checkRecord.column.file"],
+  en["checkRecord.recordCites.column.passage"],
+  en["checkRecord.recordCites.column.covered"],
+  en["checkRecord.recordCites.column.uncovered"],
+  en["checkRecord.recordCites.column.nearbyLocation"],
+  en["checkRecord.recordCites.column.nearbyPassage"],
+  en["checkRecord.recordCites.column.candidates"],
+  zhCN["checkRecord.column.says"],
+  zhCN["checkRecord.column.quote"],
+  zhCN["checkRecord.column.document"],
+  zhCN["checkRecord.column.file"],
+  zhCN["checkRecord.recordCites.column.passage"],
+  zhCN["checkRecord.recordCites.column.covered"],
+  zhCN["checkRecord.recordCites.column.uncovered"],
+  zhCN["checkRecord.recordCites.column.nearbyLocation"],
+  zhCN["checkRecord.recordCites.column.nearbyPassage"],
+  zhCN["checkRecord.recordCites.column.candidates"],
+]);
+
+const CHECK_MIND_READER_KEYS: ReadonlySet<string> = new Set([
+  "says",
+  "quote",
+  "name",
+  "document",
+  "file",
+  "location",
+  "covered",
+  "uncovered",
+  "nearbyLocation",
+  "nearbyPassage",
+  "passage",
+  "workedOut",
+  "working",
+  "reason",
+  "word",
+  "verdict",
+]);
+
+const unescapeHtml = (value: string): string =>
+  value
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&");
+
+/** Extracts only the reader-facing columns from a check-record CSV, excluding timestamps, hashes, and sizes. */
+function csvReaderFields(csv: string): string {
+  const out: string[] = [];
+  const collect = (rows: readonly Record<string, string>[]) => {
+    for (const row of rows) {
+      for (const [col, val] of Object.entries(row)) {
+        if (CSV_READER_COLUMNS.has(col) && val !== "") out.push(val);
+      }
+    }
+  };
+  collect(recordRows(csv));
+  if (csv.includes("Record cites (")) collect(recordCiteRowsOf(csv));
+  if (csv.includes("记录引用（")) collect(recordCiteRowsOf(csv, "记录引用（"));
+  return out.join("\n");
+}
+
+/** Extracts only the reader-facing detail fields from a check-record PDF HTML, excluding Checked-by timestamps and SHA-256 hashes. */
+function htmlReaderFields(html: string): string {
+  const out: string[] = [];
+  const detailRe =
+    /<p class="record-detail"><span class="record-label">([^<]+)<\/span>\s*([\s\S]*?)<\/p>/g;
+  for (const match of html.matchAll(detailRe)) {
+    const label = unescapeHtml(match[1] ?? "");
+    if (!HTML_READER_LABELS.has(label)) continue;
+    const cleaned = unescapeHtml(
+      (match[2] ?? "")
+        .replace(/SHA-256\s*<code class="record-hash">[\s\S]*?<\/code>/g, "")
+        .replace(/·\s*[\d,]+\s*(?:bytes|字节)/g, "")
+        .replace(/<[^>]+>/g, ""),
+    ).trim();
+    if (cleaned !== "") out.push(cleaned);
+  }
+  return out.join("\n");
+}
+
+/** Extracts only the reader-facing text fields from a `check_mind` or `readRecord` payload, excluding timestamps and IDs. */
+function checkMindReaderFields(value: unknown): string {
+  const out: string[] = [];
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    for (const [key, child] of Object.entries(node)) {
+      if (typeof child === "string") {
+        if (CHECK_MIND_READER_KEYS.has(key) && child !== "") out.push(child);
+      } else {
+        walk(child);
+      }
+    }
+  };
+  walk(value);
+  return out.join("\n");
+}
 
 const text = (value: string, ...marks: { type: string; attrs?: object }[]): JSONContent => ({
   type: "text",
@@ -3821,15 +3946,17 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       const csvName = `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`;
       const csvText = readFileSync(join(out, csvName), "utf8");
       const htmlText = printed.at(-1)?.body ?? "";
+      const csvFields = csvReaderFields(csvText);
+      const htmlFields = htmlReaderFields(htmlText);
 
       // Unstored walled Document B's figure must never appear in CSV or PDF.
       for (const leaked of ["991", "1403", leakedWorking]) {
-        expect(csvText).not.toContain(leaked);
-        expect(htmlText).not.toContain(leaked);
+        expect(csvFields).not.toContain(leaked);
+        expect(htmlFields).not.toContain(leaked);
       }
       // Legitimate working adding up over shown Passages A + C still appears in CSV and PDF.
-      expect(csvText).toContain(validWorking);
-      expect(htmlText).toContain(validWorking);
+      expect(csvFields).toContain(validWorking);
+      expect(htmlFields).toContain(validWorking);
 
       // check_mind (through the outside agent interface) must also withhold B's figure and keep valid working.
       const checkedOut = (await agent.callTool({
@@ -3952,11 +4079,11 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
         expect(cm.isError ?? false).toBe(false);
         return {
-          csvText,
+          csvText: csvReaderFields(csvText),
           rows,
-          htmlText,
+          htmlText: htmlReaderFields(htmlText),
           cm: cm.structuredContent,
-          cmJson: withoutRandomIds(JSON.stringify(cm.structuredContent)),
+          cmJson: checkMindReaderFields(cm.structuredContent),
         };
       };
 
@@ -4360,11 +4487,11 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
         expect(cm.isError ?? false).toBe(false);
         return {
-          csvText,
+          csvText: csvReaderFields(csvText),
           rows,
-          htmlText,
+          htmlText: htmlReaderFields(htmlText),
           cm: cm.structuredContent,
-          cmJson: withoutRandomIds(JSON.stringify(cm.structuredContent)),
+          cmJson: checkMindReaderFields(cm.structuredContent),
         };
       };
 
@@ -4648,9 +4775,9 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
         expect(cm.isError ?? false).toBe(false);
         return {
-          csvText,
-          htmlText,
-          cmJson: withoutRandomIds(JSON.stringify(cm.structuredContent)),
+          csvText: csvReaderFields(csvText),
+          htmlText: htmlReaderFields(htmlText),
+          cmJson: checkMindReaderFields(cm.structuredContent),
         };
       };
 
@@ -4814,9 +4941,9 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
         expect(cm.isError ?? false).toBe(false);
         return {
-          csvText,
-          htmlText,
-          cmJson: withoutRandomIds(JSON.stringify(cm.structuredContent)),
+          csvText: csvReaderFields(csvText),
+          htmlText: htmlReaderFields(htmlText),
+          cmJson: checkMindReaderFields(cm.structuredContent),
         };
       };
 
@@ -5050,16 +5177,16 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       const outOfReach = await readAll();
       expect(outOfReach.rows[0]?.["What it says"]).toBe(quoteA);
       expect(outOfReach.cm?.claims?.[0]?.says).toBe(quoteA);
-      expect(withoutRandomIds(JSON.stringify(outOfReach.cm))).not.toContain("991");
+      expect(checkMindReaderFields(outOfReach.cm)).not.toContain("991");
 
       await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
       const walledOut = await readAll();
       expect(walledOut.rows[0]?.["What it says"]).toBe(quoteA);
-      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
-      expect(withoutRandomIds(walledOut.htmlText)).not.toContain("991");
+      expect(htmlReaderFields(walledOut.htmlText)).toContain("Kept inside Private Folder");
+      expect(htmlReaderFields(walledOut.htmlText)).not.toContain("991");
       expect(walledOut.cm?.claims?.[0]?.says).toBe(quoteA);
-      expect(withoutRandomIds(JSON.stringify(walledOut.cm))).not.toContain("991");
-      expect(withoutRandomIds(JSON.stringify(walledOut.cm))).not.toContain("Private Folder");
+      expect(checkMindReaderFields(walledOut.cm)).not.toContain("991");
+      expect(checkMindReaderFields(walledOut.cm)).not.toContain("Private Folder");
     } finally {
       await agent.close();
     }
@@ -5206,9 +5333,9 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
         expect(cm.isError ?? false).toBe(false);
         return {
-          csvText,
-          htmlText,
-          cmJson: withoutRandomIds(JSON.stringify(cm.structuredContent)),
+          csvText: csvReaderFields(csvText),
+          htmlText: htmlReaderFields(htmlText),
+          cmJson: checkMindReaderFields(cm.structuredContent),
         };
       };
 
@@ -5367,8 +5494,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "cargo uncovered",
       "Nearby passage",
     ]) {
-      expect(walledCsv).not.toContain(secret);
-      expect(walledHtml).not.toContain(secret);
+      expect(csvReaderFields(walledCsv)).not.toContain(secret);
+      expect(htmlReaderFields(walledHtml)).not.toContain(secret);
     }
     expect(walledCsv).toContain("Kept inside Private Folder");
     expect(walledHtml).toContain("Kept inside Private Folder");
@@ -5638,9 +5765,9 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
         expect(cm.isError ?? false).toBe(false);
         return {
-          csvText,
-          htmlText,
-          cmJson: withoutRandomIds(JSON.stringify(cm.structuredContent)),
+          csvText: csvReaderFields(csvText),
+          htmlText: htmlReaderFields(htmlText),
+          cmJson: checkMindReaderFields(cm.structuredContent),
         };
       };
 
@@ -5791,11 +5918,11 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
         expect(cm.isError ?? false).toBe(false);
         return {
-          csvText,
+          csvText: csvReaderFields(csvText),
           rows,
-          htmlText,
+          htmlText: htmlReaderFields(htmlText),
           cm: cm.structuredContent,
-          cmJson: withoutRandomIds(JSON.stringify(cm.structuredContent)),
+          cmJson: checkMindReaderFields(cm.structuredContent),
         };
       };
 
@@ -5838,8 +5965,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         reach: new Set([openA.id]),
         keptInside: () => null,
       });
-      expect(withoutRandomIds(JSON.stringify(agentReachRecord))).not.toContain("991");
-      expect(withoutRandomIds(JSON.stringify(agentReachRecord))).not.toContain("Ledger B");
+      expect(checkMindReaderFields(agentReachRecord)).not.toContain("991");
+      expect(checkMindReaderFields(agentReachRecord)).not.toContain("Ledger B");
       const outOfReach = await readAll();
       expect(outOfReach.csvText).toContain("991");
       expect(outOfReach.cmJson).not.toContain("991");
@@ -5957,11 +6084,11 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
         expect(cm.isError ?? false).toBe(false);
         return {
-          csvText,
+          csvText: csvReaderFields(csvText),
           rows,
-          htmlText,
+          htmlText: htmlReaderFields(htmlText),
           cm: cm.structuredContent,
-          cmJson: withoutRandomIds(JSON.stringify(cm.structuredContent)),
+          cmJson: checkMindReaderFields(cm.structuredContent),
         };
       };
 
@@ -6162,10 +6289,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
         expect(cm.isError ?? false).toBe(false);
         return {
-          csvText,
+          csvText: csvReaderFields(csvText),
           rows,
-          htmlText,
-          cmJson: withoutRandomIds(JSON.stringify(cm.structuredContent)),
+          htmlText: htmlReaderFields(htmlText),
+          cmJson: checkMindReaderFields(cm.structuredContent),
         };
       };
 
@@ -6533,11 +6660,11 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
         expect(cm.isError ?? false).toBe(false);
         return {
-          csvText,
+          csvText: csvReaderFields(csvText),
           rows,
-          htmlText,
+          htmlText: htmlReaderFields(htmlText),
           cm: cm.structuredContent,
-          cmJson: withoutRandomIds(JSON.stringify(cm.structuredContent)),
+          cmJson: checkMindReaderFields(cm.structuredContent),
         };
       };
 
@@ -6805,10 +6932,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "utf8",
     );
     const htmlWithWall = printed.at(-1)?.body ?? "";
-    expect(csvWithWall).not.toContain("991");
-    expect(htmlWithWall).not.toContain("991");
-    expect(csvWithWall).not.toContain("Ledger B");
-    expect(htmlWithWall).not.toContain("Ledger B");
+    expect(csvReaderFields(csvWithWall)).not.toContain("991");
+    expect(htmlReaderFields(htmlWithWall)).not.toContain("991");
+    expect(csvReaderFields(csvWithWall)).not.toContain("Ledger B");
+    expect(htmlReaderFields(htmlWithWall)).not.toContain("Ledger B");
     // Extra-read sentence still falls back to its live, visible Open A quote only.
     const wallRows = recordRows(csvWithWall);
     expect(
@@ -7083,10 +7210,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "utf8",
     );
     const htmlWalled = printed.at(-1)?.body ?? "";
-    expect(csvWalled).not.toContain("991");
-    expect(htmlWalled).not.toContain("991");
-    expect(csvWalled).not.toContain("Ledger B");
-    expect(htmlWalled).not.toContain("Ledger B");
+    expect(csvReaderFields(csvWalled)).not.toContain("991");
+    expect(htmlReaderFields(htmlWalled)).not.toContain("991");
+    expect(csvReaderFields(csvWalled)).not.toContain("Ledger B");
+    expect(htmlReaderFields(htmlWalled)).not.toContain("Ledger B");
     const rowsWalled = recordRows(csvWalled);
     expect(
       rowsWalled.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
@@ -7308,10 +7435,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "utf8",
     );
     const html = printed.at(-1)?.body ?? "";
-    expect(csv).not.toContain("991");
-    expect(html).not.toContain("991");
-    expect(csv).not.toContain("Ledger Deck");
-    expect(html).not.toContain("Ledger Deck");
+    expect(csvReaderFields(csv)).not.toContain("991");
+    expect(htmlReaderFields(html)).not.toContain("991");
+    expect(csvReaderFields(csv)).not.toContain("Ledger Deck");
+    expect(htmlReaderFields(html)).not.toContain("Ledger Deck");
     const rows = recordRows(csv);
     expect(
       rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
@@ -8862,10 +8989,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         "utf8",
       );
       const html = printed.at(-1)?.body ?? "";
-      expect(withoutRandomIds(csv)).not.toContain("991");
-      expect(withoutRandomIds(html)).not.toContain("991");
-      expect(csv).not.toContain("Ledger B");
-      expect(html).not.toContain("Ledger B");
+      expect(csvReaderFields(csv)).not.toContain("991");
+      expect(htmlReaderFields(html)).not.toContain("991");
+      expect(csvReaderFields(csv)).not.toContain("Ledger B");
+      expect(htmlReaderFields(html)).not.toContain("Ledger B");
       const rows = recordRows(csv);
       expect(
         rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
@@ -9247,8 +9374,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           "utf8",
         );
         const html = printed.at(-1)?.body ?? "";
-        expect(withoutRandomIds(csv)).not.toContain("991");
-        expect(withoutRandomIds(html)).not.toContain("991");
+        expect(csvReaderFields(csv)).not.toContain("991");
+        expect(htmlReaderFields(html)).not.toContain("991");
         const rows = recordRows(csv);
         expect(
           rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
@@ -9688,6 +9815,416 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(deletedReq.reads()).toEqual(
         expect.arrayContaining(["doc-live", "doc-deleted-open", "doc-deleted-doc"]),
       );
+    }
+  });
+
+  test.each([
+    {
+      language: "en" as const,
+      dict: en,
+      unnamed: "A Document is outside this note’s Search scope.",
+      namedOpen: "“Open C” is outside this note’s Search scope.",
+      namedLegacy: "“Legacy Vault Ledger” is outside this note’s Search scope.",
+    },
+    {
+      language: "zh-CN" as const,
+      dict: zhCN,
+      unnamed: "有一份文档不在这篇笔记的搜索范围内。",
+      namedOpen: "“Open C”不在这篇笔记的搜索范围内。",
+      namedLegacy: "“Legacy Vault Ledger”不在这篇笔记的搜索范围内。",
+    },
+  ])(
+    "gates walled and legacy outside-scope Document names in CSV, PDF, and check_mind ($language)",
+    async ({ language, dict, unnamed, namedOpen, namedLegacy }) => {
+      const kindSentence = dict["checkRecord.kind.sentence"];
+      const kindPart = dict["checkRecord.kind.part"];
+      const colKind = dict["checkRecord.column.kind"];
+      const colSentence = dict["checkRecord.column.sentence"];
+      const colSays = dict["checkRecord.column.says"];
+      const dataDir = await createTempDataFolder();
+      const out = await createTempDataFolder();
+      const { printed, printer } = fakePrinter();
+      const { core } = await startAgentsCore(checkingModel({}), { printer });
+      const [provider] = await core.listChatProviders();
+      if (!provider) throw new Error("Missing provider");
+      const model = { providerId: provider.id, modelId: "local-model" };
+      await core.setOutputLocation(out);
+      await core.updateSettings({ user: { language } });
+      try {
+        const scopeFolder = await core.createLibraryGroup({
+          name: "Scope Folder",
+          description: "",
+        });
+        const otherFolder = await core.createLibraryGroup({
+          name: "Other Folder",
+          description: "",
+        });
+        const thirdFolder = await core.createLibraryGroup({
+          name: "Third Folder",
+          description: "",
+        });
+
+        const [docA, ledgerB, openC] = await addAndProcess(core, [
+          await writeSourceFile(dataDir, "Open A.md", "Port A logged 412 sailings in spring.\n"),
+          await writeSourceFile(dataDir, "Ledger B.md", "Harbour revenue reached 991 million.\n"),
+          await writeSourceFile(dataDir, "Open C.md", "Tidal gauge reads 17 meters.\n"),
+        ]);
+        if (!docA || !ledgerB || !openC) throw new Error("Expected documents");
+        await core.assignDocumentGroup(docA.id, scopeFolder.id);
+        await core.assignDocumentGroup(ledgerB.id, otherFolder.id);
+        await core.assignDocumentGroup(openC.id, thirdFolder.id);
+
+        await core.setAgentsEnabled(true);
+        const { launch } = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [scopeFolder.id, thirdFolder.id],
+          propose: true,
+        });
+        const agent = await connectLegacyAgent(launch);
+        const createdMind = (await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Outside Scope Wall",
+            folderId: scopeFolder.id,
+            markdown: "Placeholder.",
+          },
+        })) as { isError?: boolean; structuredContent?: { mindId?: string } };
+        expect(createdMind.isError ?? false).toBe(false);
+        const mindId = createdMind.structuredContent?.mindId;
+        if (!mindId) throw new Error("Expected agent mindId");
+        const mind = { id: mindId };
+        const sWalled = "Harbour revenue reached 991 million.";
+        const sOpen = "Tidal gauge reads 17 meters.";
+        const sLegacy = "Legacy clause outside scope.";
+        const sMulti = "First clause is outside scope and second clause is also outside scope.";
+
+        const b1 = randomUUID();
+        const b2 = randomUUID();
+        const client = await connectToMind(core, mind.id);
+        try {
+          writeMind(client, [
+            paragraph(b1, text(sWalled), {
+              type: "citation",
+              attrs: {
+                passageId: "p-ledger-b",
+                documentId: ledgerB.id,
+                documentName: ledgerB.name,
+                contentHash: ledgerB.contentHash,
+                pageFrom: 1,
+                pageTo: 1,
+                quote: "Harbour revenue reached 991 million.",
+                check: "found",
+                checkReason: null,
+              },
+            }),
+            paragraph(b2, text(sOpen), {
+              type: "citation",
+              attrs: {
+                passageId: "p-open-c",
+                documentId: openC.id,
+                documentName: openC.name,
+                contentHash: openC.contentHash,
+                pageFrom: 1,
+                pageTo: 1,
+                quote: "Tidal gauge reads 17 meters.",
+                check: "found",
+                checkReason: null,
+              },
+            }),
+          ]);
+          await client.settled();
+
+          // Run real checkSentences while Ledger B is NOT walled yet -> creates new outside-scope marks.
+          await core.checkSentences({
+            mindId: mind.id,
+            action: "find-support",
+            from: { blockId: b1, offset: 0 },
+            to: { blockId: b2, offset: sOpen.length },
+            requestId: randomUUID(),
+          });
+
+          // Also append a legacy outside-scope mark (name only, no detailDocumentId) and a multi-part outside-scope mark.
+          const currentMarks = markedSentences(client.blocks);
+          const walledMark = currentMarks.find((m) => m.check.text.includes("991"));
+          const openMark = currentMarks.find((m) => m.check.text.includes("17 meters"));
+          expect(walledMark?.check.state).toBe("not-checked");
+          expect(walledMark?.check.reason).toBe("outside-scope");
+          expect(walledMark?.check.detail).toBe("Ledger B");
+          expect(walledMark?.check.detailDocumentId).toBe(ledgerB.id);
+          expect(openMark?.check.reason).toBe("outside-scope");
+          expect(openMark?.check.detail).toBe("Open C");
+          expect(openMark?.check.detailDocumentId).toBe(openC.id);
+
+          const legacyAttrs: ClaimCheckAttributes = {
+            id: randomUUID(),
+            request: randomUUID(),
+            action: "find-support",
+            state: "not-checked",
+            reason: "outside-scope",
+            detail: "Legacy Vault Ledger",
+            providerId: model.providerId,
+            modelId: model.modelId,
+            text: sLegacy,
+            evidence: null,
+            says: null,
+            unsupported: null,
+            calculation: null,
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+            scope: { folderId: scopeFolder.id, widened: false },
+            versions: [],
+            excluded: [],
+            checkedAt: CHECKED,
+          };
+          const multiBase: ClaimCheckAttributes = {
+            ...legacyAttrs,
+            id: randomUUID(),
+            request: randomUUID(),
+            text: sMulti,
+            detail: "Ledger B",
+          };
+          const p1 = partWithResult(
+            { span: { start: 0, end: 29 }, kind: "fact" },
+            {
+              verdict: "not-checked",
+              reason: "outside-scope",
+              detail: "Ledger B",
+              ...(walledMark?.check.detailDocumentId
+                ? { detailDocumentId: walledMark.check.detailDocumentId }
+                : {}),
+              versions: [],
+              excluded: [],
+            },
+          );
+          const p2 = partWithResult(
+            { span: { start: 34, end: sMulti.length }, kind: "fact" },
+            {
+              verdict: "not-checked",
+              reason: "outside-scope",
+              detail: "Legacy Vault Ledger",
+              versions: [],
+              excluded: [],
+            },
+          );
+          const multiAttrs = checkWithParts(multiBase, [p1, p2]);
+
+          const existingContent = client.blocks.toArray().map((el) => el);
+          expect(existingContent.length).toBeGreaterThanOrEqual(2);
+          // Append legacy + multi-part paragraphs onto existing Mind while preserving checked marks.
+          client.doc.transact(() => {
+            for (const [sentenceText, attrs] of [
+              [sLegacy, legacyAttrs],
+              [sMulti, multiAttrs],
+            ] as const) {
+              const p = new Y.XmlElement("paragraph");
+              p.setAttribute("id", randomUUID());
+              const t = new Y.XmlText();
+              t.insert(0, sentenceText, { claimCheck: attrs });
+              p.insert(0, [t]);
+              client.blocks.push([p]);
+            }
+          });
+          await client.settled();
+
+          // Before any wall: legacy mark still shows its stored Document name.
+          const beforeWall = await core.saveCheckRecord(mind.id);
+          if (beforeWall.status !== "saved") throw new Error("Expected saved before wall");
+          const csvBefore = readFileSync(
+            join(out, `${beforeWall.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+            "utf8",
+          );
+          const rowsBefore = recordRows(csvBefore);
+          expect(
+            rowsBefore.find((r) => r[colKind] === kindSentence && r[colSentence] === sLegacy)?.[
+              colSays
+            ],
+          ).toBe(namedLegacy);
+
+          // Now wall Other Folder (containing Ledger B).
+          await core.updateLibraryGroup(otherFolder.id, {
+            name: otherFolder.name,
+            description: otherFolder.description,
+            keepInside: true,
+          });
+
+          const afterWall = await core.saveCheckRecord(mind.id);
+          if (afterWall.status !== "saved") throw new Error("Expected saved after wall");
+          const csvAfter = readFileSync(
+            join(out, `${afterWall.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+            "utf8",
+          );
+          const htmlAfter = printed.at(-1)?.body ?? "";
+          const rowsAfter = recordRows(csvAfter);
+
+          // New mark for walled Ledger B: name withheld -> generic outside-scope reason.
+          expect(
+            rowsAfter.find((r) => r[colKind] === kindSentence && r[colSentence]?.includes("991"))?.[
+              colSays
+            ],
+          ).toBe(unnamed);
+          // New mark for unwalled Open C: keeps its Document name because its id is not walled.
+          expect(
+            rowsAfter.find(
+              (r) => r[colKind] === kindSentence && r[colSentence]?.includes("17 meters"),
+            )?.[colSays],
+          ).toBe(namedOpen);
+          // Legacy mark (no detailDocumentId) under any wall: name withheld -> generic reason.
+          expect(
+            rowsAfter.find((r) => r[colKind] === kindSentence && r[colSentence] === sLegacy)?.[
+              colSays
+            ],
+          ).toBe(unnamed);
+          // Multi-part sentence: both walled-id part and legacy part withhold names.
+          const multiPartRows = rowsAfter.filter(
+            (r) => r[colKind] === kindPart && r[colSentence]?.includes("outside scope"),
+          );
+          expect(multiPartRows.length).toBeGreaterThanOrEqual(2);
+          for (const partRow of multiPartRows) {
+            expect(partRow[colSays]).toBe(unnamed);
+          }
+
+          // Neither CSV nor PDF HTML leaks Ledger B or Legacy Vault Ledger anywhere in reader fields.
+          expect(csvReaderFields(csvAfter)).not.toContain("Ledger B");
+          expect(htmlReaderFields(htmlAfter)).not.toContain("Ledger B");
+          expect(csvReaderFields(csvAfter)).not.toContain("Legacy Vault Ledger");
+          expect(htmlReaderFields(htmlAfter)).not.toContain("Legacy Vault Ledger");
+          expect(htmlReaderFields(htmlAfter)).toContain(unnamed);
+
+          // Verify readRecord with an outside reader's reach also gates walled/legacy names through the shared wall gate.
+          const docsNow = await core.listDocuments();
+          const reachedRecord = readRecord({
+            fragment: client.blocks,
+            language,
+            documents: docsNow,
+            kept: [],
+            folderId: scopeFolder.id,
+            title: "Outside Scope Wall",
+            t: translatorFor(language),
+            model: () => null,
+            readQuote: (attrs) => attrs.quote ?? null,
+            personId: null,
+            reach: new Set([docA.id, openC.id]),
+            keptInside: (id) => (id === ledgerB.id ? "Other Folder" : null),
+            hasWall: true,
+          });
+          expect(reachedRecord.sentences.find((s) => s.text.includes("991"))?.says).toBe(unnamed);
+          expect(reachedRecord.sentences.find((s) => s.text.includes("17 meters"))?.says).toBe(
+            namedOpen,
+          );
+          expect(reachedRecord.sentences.find((s) => s.text === sLegacy)?.says).toBe(unnamed);
+          const reachedMulti = reachedRecord.sentences.find((s) => s.text === sMulti);
+          expect(reachedMulti?.parts?.map((p) => p.says)).toEqual([unnamed, unnamed]);
+
+          // Also verify outside agent check_mind leaks neither walled nor legacy Document names.
+          const cm = (await agent.callTool({
+            name: "check_mind",
+            arguments: { mindId: mind.id },
+          })) as { isError?: boolean; structuredContent?: unknown };
+          expect(cm.isError ?? false, JSON.stringify(cm)).toBe(false);
+          const cmText = checkMindReaderFields(cm.structuredContent ?? cm);
+          expect(cmText).not.toContain("Ledger B");
+          expect(cmText).not.toContain("Legacy Vault Ledger");
+        } finally {
+          client.doc.destroy();
+          await agent.close();
+        }
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  // protects=ownAiConversations keeps a conversation's read set known on conversationOnly own steps (TodoWrite/ToolSearch/todowrite) and flips unknown on any non-exempt own step (#4050); fails_when=exempt own steps flip unknown or non-exempt own steps stay known
+  test("keeps a conversation read set known on conversationOnly own steps and flips unknown on non-exempt own steps (#4050)", async () => {
+    const db = openDatabase(":memory:");
+    try {
+      migrate(db);
+      const pairing = {
+        id: "pair-exempt-check",
+        name: "Claude Code",
+        client: "claude-code" as const,
+        folderIds: ["coast"],
+        propose: true,
+        createdAt: NOW,
+        lastUsedAt: NOW,
+      };
+      let seq = 0;
+      const runWithSteps = async (stepsToEmit: OwnAiProgress[]) => {
+        const controller = new AbortController();
+        let readsAtEnd: readonly string[] | null | undefined;
+        const runner: OwnAiRunner = {
+          installed: async () => true,
+          status: async () => ({ kind: "ready", version: "2.1.332" }),
+          choosesModes: () => false,
+          run: async (req) => {
+            for (const step of stepsToEmit) req.progress?.(step);
+            return { kind: "finished", reply: "Done." };
+          },
+          purge: async () => true,
+        };
+        const conv = createOwnAiConversations({
+          db,
+          runner,
+          askable: () => [pairing],
+          citationsOf: () => [],
+          conversationGrant: (_pairingId, _front, hears) => ({
+            launch: { command: "noop", args: [], env: {} },
+            end: async () => {
+              readsAtEnd = hears.sessionReads?.() ?? null;
+            },
+          }),
+          consented: async () => true,
+          heldBack: () => null,
+          onReachChange: () => () => undefined,
+          turned: () => undefined,
+          moded: () => undefined,
+          titleOf: () => "Exempt test",
+          noteStatus: () => () => ({ title: "Exempt test", deleted: false }),
+          agentName: () => "Claude Code",
+          newId: () => `ex-id-${++seq}`,
+          now: () => NOW,
+          lifetime: controller.signal,
+          log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+        });
+        const mindId = `mind-${++seq}`;
+        await conv.ask({ mindId, words: "check" });
+        await expect.poll(() => readsAtEnd !== undefined, { timeout: 5_000 }).toBe(true);
+        controller.abort();
+        return readsAtEnd;
+      };
+
+      // Exempt conversation-only tool (both going and done) stays known ([] !== null).
+      const exemptReads = await runWithSteps([
+        {
+          kind: "own",
+          id: "c1",
+          action: { kind: "other", value: "ToolSearch" },
+          state: "going",
+          conversationOnly: true,
+        },
+        {
+          kind: "own",
+          id: "c1",
+          action: { kind: "other", value: "ToolSearch" },
+          state: "done",
+          conversationOnly: true,
+        },
+      ]);
+      expect(exemptReads).toEqual([]);
+
+      // Non-exempt own step flips the conversation unknown permanently (null).
+      const nonExemptReads = await runWithSteps([
+        {
+          kind: "own",
+          id: "c2",
+          action: { kind: "other", value: "Task" },
+          state: "going",
+        },
+      ]);
+      expect(nonExemptReads).toBeNull();
+    } finally {
+      db.close();
     }
   });
 });

@@ -272,6 +272,27 @@ export function visibleQuoteFallback(quote: string | null | undefined): string |
 }
 
 /**
+ * Gates the Document name on an `outside-scope` reason under a wall (#4050): marks storing
+ * `detailDocumentId` check that id through `gate`, while older marks with only the name drop
+ * the name whenever the reader has any wall.
+ */
+export function gateOutsideScopeDetail(
+  reason: ClaimCheckFailure | null,
+  detail: string | null,
+  detailDocumentId: string | null | undefined,
+  gate: WallGate,
+): string | null {
+  if (reason !== "outside-scope") return detail;
+  if (typeof detailDocumentId === "string" && detailDocumentId !== "") {
+    const outcome = gate.checkId(detailDocumentId);
+    return outcome.walledFolder !== null || outcome.outsideReach || outcome.goneUnderWall
+      ? null
+      : detail;
+  }
+  return gate.hasWall ? null : detail;
+}
+
+/**
  * Every non-Library Document id read when `check` was produced, and whether the mark's own read
  * set is unknown (an older outside-AI mark without recorded reads or an older `fromAnswer` mark
  * without `readBeyondEvidence`), for second-order session tracking (#4050).

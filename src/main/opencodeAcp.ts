@@ -37,6 +37,7 @@ import {
   isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
+  openCodeToolName,
   questionOfOpenCode,
   refusalOfOpenCode,
 } from "./opencodeAsks";
@@ -201,14 +202,19 @@ export function deleteOpenCodeSessions(
   });
 }
 
+/** OpenCode's own tools that read nothing outside the conversation itself (#4050). */
+export const OPENCODE_CONVERSATION_ONLY_TOOLS: ReadonlySet<string> = new Set(["todowrite"]);
+
 /** OpenCode's program settings for the general ACP adapter. */
 export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
   agent: "OpenCode",
   serverName: SERVER,
   defaultMode: "build",
+  conversationOnlyTools: OPENCODE_CONVERSATION_ONLY_TOOLS,
   classifyError: classifyOpenCodeError,
   asks: {
     mergeToolCall: mergeOpenCodeToolCall,
+    toolNameOf: openCodeToolName,
     directOurTool: directOurOpenCodeTool,
     isDirectOurServer: isDirectOurOpenCodeServer,
     isOnlyOurServer: isOnlyOurOpenCodeServer,

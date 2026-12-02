@@ -4919,4 +4919,90 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       ),
     ).toEqual({ kind: "failed", reason: "too-much" });
   }, 30_000);
+
+  // protects=ownAi.ts emits outside when a Claude Code tool_use returns null from actionOf (X4 site 5) and marks only exact CLAUDE_CODE_CONVERSATION_ONLY_TOOLS (TodoWrite, ToolSearch) conversationOnly while one-letter-off names and Task/Agent stay non-exempt (X3, #4050); fails_when=the outside emission line is removed, TodoWrite/ToolSearch lose conversationOnly, or a near-miss/subagent tool is exempted
+  it("emits outside on unmapped Claude Code tool_use and exempts only exact TodoWrite and ToolSearch (#4050)", async () => {
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        let first = true;
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user" || !first) return;
+          first = false;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["Bash", "Read", "TodoWrite", "ToolSearch", "Task", "mcp__incarnamind__read_mind"]))});
+          const raw = typeof v.message?.content === "string" ? v.message.content : "";
+          const calls = JSON.parse(raw);
+          for (const call of calls) {
+            say({ type: "assistant", message: { content: [{ type: "tool_use", id: call.id, name: call.name, input: call.input }] } });
+            say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: call.id, content: "ok" }] } });
+          }
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });
+      `,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-x3x4-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    let runSeq = 0;
+    const runTools = async (
+      calls: { id: string; name: string; input: Record<string, unknown> }[],
+    ) => {
+      runSeq += 1;
+      const steps: OwnAiProgress[] = [];
+      const end = await createOwnAi({ conversations, maxRunBytes: CAP }).run({
+        client: "claude-code",
+        server: SERVER,
+        tools: "all",
+        own: { ask: async () => "deny" },
+        instructions: INSTRUCTIONS,
+        prompt: JSON.stringify(calls),
+        conversation: {
+          key: `5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a${String(runSeq).padStart(2, "0")}`,
+          sessionId: `7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e${String(runSeq).padStart(2, "0")}`,
+          resume: false,
+        },
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "Done." });
+      return steps;
+    };
+
+    // X4 site 5: Read with empty input -> actionOf returns null -> emits { kind: "outside" }.
+    const unmappedSteps = await runTools([{ id: "tu-unmapped", name: "Read", input: {} }]);
+    expect(unmappedSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    // X3 Program A: exact exempt names (TodoWrite, ToolSearch) carry conversationOnly: true on both going and done.
+    for (const exact of ["TodoWrite", "ToolSearch"]) {
+      const steps = await runTools([{ id: `tu-${exact}`, name: exact, input: {} }]);
+      const ownSteps = steps.filter((step) => step.kind === "own");
+      expect(ownSteps.map((s) => s.state)).toEqual(["going", "done"]);
+      expect(ownSteps.every((s) => s.conversationOnly === true)).toBe(true);
+      expect(steps.some((step) => step.kind === "outside")).toBe(false);
+    }
+
+    // One letter off, Task, and Agent stay non-exempt (no conversationOnly).
+    for (const nonExempt of [
+      "TodoWrit",
+      "TodoWrites",
+      "ToolSearc",
+      "ToolSearchs",
+      "Task",
+      "Agent",
+    ]) {
+      const steps = await runTools([{ id: `tu-${nonExempt}`, name: nonExempt, input: {} }]);
+      const nonExemptSteps = steps.filter(
+        (step) => step.kind === "outside" || (step.kind === "own" && !step.conversationOnly),
+      );
+      expect(nonExemptSteps.length).toBeGreaterThan(0);
+      expect(steps.some((s) => s.kind === "own" && s.conversationOnly === true)).toBe(false);
+    }
+  }, 30_000);
 });

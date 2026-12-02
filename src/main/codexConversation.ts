@@ -14,7 +14,13 @@ import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { TOOL_OUTPUT_TOKENS } from "./codex";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
-import { type Asking, itemActionOf, questionOf, refusalOf } from "./codexAsks";
+import {
+  type Asking,
+  CODEX_CONVERSATION_ONLY_ITEM_TYPES,
+  itemActionOf,
+  questionOf,
+  refusalOf,
+} from "./codexAsks";
 import { keptBytes, told } from "./keptBytes";
 import {
   agentSteering,
@@ -189,6 +195,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   };
   // Codex's own steps going, by their item's id, and its file changes, which its question names.
   const ownSteps = new Map<string, NoteAction>();
+  const startedItems = new Set<string>();
   const fileItems = new Map<string, Record<string, unknown>>();
   // When each began: one whose end never comes stops keeping the run from stalling (STEP_MS).
   const going = new Map<string, number>();
@@ -462,6 +469,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "mcpToolCall" && item.server === SERVER) {
+      if (id !== "") startedItems.add(id);
       going.set(id, performance.now());
       const name = text(item.tool);
       progress?.({ kind: "tool", name });
@@ -469,6 +477,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "subAgentActivity") {
+      if (id !== "") startedItems.add(id);
       progress?.({ kind: "outside" });
       const subId = text(item.agentThreadId) || id;
       if (subId !== "") {
@@ -478,13 +487,16 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       }
       return;
     }
+    if (id !== "") startedItems.add(id);
     if (item.type === "commandExecution" && id !== "") {
       openCommands.add(id);
     }
     if (item.type === "fileChange") fileItems.set(id, item);
     const action = itemActionOf(item, places, asking.steering, SERVER);
     if (!action || id === "") {
-      if (item.type !== "plan") progress?.({ kind: "outside" });
+      if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
+        progress?.({ kind: "outside" });
+      }
       return;
     }
     ownSteps.set(id, action);
@@ -494,6 +506,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
 
   const itemCompleted = (item: Record<string, unknown>) => {
     const id = text(item.id);
+    const wasStarted = id !== "" && startedItems.delete(id);
+    if (item.type === "userMessage") return;
     if (item.type === "agentMessage") {
       written.delete(id);
       kept.hold(wordsOf(id), 0);
@@ -513,7 +527,12 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       progress?.({ kind: "compacted" });
       return;
     }
+    if (item.type === "mcpToolCall" && item.server === SERVER) {
+      going.delete(id);
+      return;
+    }
     if (item.type === "subAgentActivity") {
+      if (!wasStarted) progress?.({ kind: "outside" });
       const subId = text(item.agentThreadId) || id;
       if (subId !== "") {
         const kind = text(item.kind);
@@ -528,16 +547,25 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     }
     going.delete(id);
     fileItems.delete(id);
-    const action = ownSteps.get(id);
-    if (!action) return;
-    ownSteps.delete(id);
     const failed =
       item.status === "failed" ||
       item.status === "declined" ||
       (item.type === "commandExecution" &&
         typeof item.exitCode === "number" &&
         item.exitCode !== 0);
-    progress?.({ kind: "own", id, action, state: failed ? "failed" : "done" });
+    const existing = ownSteps.get(id);
+    if (existing) {
+      ownSteps.delete(id);
+      progress?.({ kind: "own", id, action: existing, state: failed ? "failed" : "done" });
+      return;
+    }
+    if (wasStarted) return;
+    const action = itemActionOf(item, places, asking.steering, SERVER);
+    if (action && id !== "") {
+      progress?.({ kind: "own", id, action, state: failed ? "failed" : "done" });
+    } else if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
+      progress?.({ kind: "outside" });
+    }
   };
 
   const turnEnded = (turn: Record<string, unknown>): OwnAiEnd | undefined => {

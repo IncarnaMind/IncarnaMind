@@ -156,7 +156,7 @@ export function keptInside(
 export function citedOutsideScope(
   deps: Pick<ClaimCheckDependencies, "walledDocument" | "documents">,
   request: Pick<ClaimCheckRequest, "cited" | "scope">,
-): { name: string; every: boolean } | null {
+): { id: string; name: string; every: boolean } | null {
   const { scope, cited = [] } = request;
   const { documentIds } = scope;
   if (documentIds === null) return null;
@@ -167,12 +167,20 @@ export function citedOutsideScope(
     const source = passageId ? deps.documents.citationSource(passageId) : null;
     return source?.citedBy ? null : documentId;
   };
-  const named = cited.find((citation) => {
+  let found: { id: string; name: string } | null = null;
+  for (const citation of cited) {
     const documentId = outside(citation);
-    return documentId !== null && deps.walledDocument(documentId) === null;
-  });
-  return named
-    ? { name: named.documentName, every: cited.every((citation) => outside(citation) !== null) }
+    if (documentId !== null && deps.walledDocument(documentId) === null) {
+      found = { id: documentId, name: citation.documentName };
+      break;
+    }
+  }
+  return found
+    ? {
+        id: found.id,
+        name: found.name,
+        every: cited.every((citation) => outside(citation) !== null),
+      }
     : null;
 }
 
@@ -181,13 +189,18 @@ export function citedOutsideScope(
  * Supported and Contradicted stand on what it read, and Unsupported, which says the Documents
  * don't state it, is Not checked for want of that Document, named by `name`.
  */
-export function withoutDocumentLeftOut(result: ClaimCheckResult, name: string): ClaimCheckResult {
+export function withoutDocumentLeftOut(
+  result: ClaimCheckResult,
+  name: string,
+  documentId?: string,
+): ClaimCheckResult {
   return result.verdict !== "unsupported" || result.kept
     ? result
     : {
         verdict: "not-checked",
         reason: "outside-scope",
         detail: name,
+        ...(documentId ? { detailDocumentId: documentId } : {}),
         versions: result.versions,
         excluded: result.excluded,
         ...(result.recordCites && { recordCites: result.recordCites }),

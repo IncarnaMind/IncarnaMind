@@ -111,6 +111,7 @@ import {
   type ExtraReadRef,
   evaluateWall,
   extraReadRefs,
+  gateOutsideScopeDetail,
   isReportedOutside,
   markReadSet,
   NO_READING_REASONS,
@@ -556,11 +557,18 @@ function buildPartItem(
         ? visibleQuoteFallback(evidence?.quote)
         : null;
   } else {
+    const gatedPart =
+      part.verdict === "not-checked" && part.reason === "outside-scope"
+        ? {
+            ...part,
+            detail: gateOutsideScopeDetail(part.reason, part.detail, part.detailDocumentId, gate),
+          }
+        : part;
     says =
       part.verdict === "contradicted"
         ? (partReasonText(sources.t, sources.language, part) ??
           shownWorkedOut(part, evidence, moreEvidence))
-        : partReasonText(sources.t, sources.language, part);
+        : partReasonText(sources.t, sources.language, gatedPart);
   }
   return {
     hasWalled,
@@ -589,9 +597,22 @@ function soleSentenceSays(
   evidence: RecordDocument | null,
   moreEvidence: readonly RecordDocument[],
   sources: Pick<RecordSources, "t" | "language">,
+  gate: WallGate,
 ): string | null {
   if (shown.state === "not-checked") {
-    return sentenceReasonText(sources.t, sources.language, shown, check);
+    const gatedCheck =
+      shown.reason === "outside-scope"
+        ? {
+            ...check,
+            detail: gateOutsideScopeDetail(
+              shown.reason,
+              check.detail,
+              check.detailDocumentId,
+              gate,
+            ),
+          }
+        : check;
+    return sentenceReasonText(sources.t, sources.language, shown, gatedCheck);
   }
   if (result === "supported") return check.says;
   if (result === "contradicted") {
@@ -876,7 +897,22 @@ export function readRecord(sources: RecordSources): {
       parts = builtParts.map((each) => each.item);
       says =
         !staleForReach && (fixedNoReading || !withholdReason) && shown.state === "not-checked"
-          ? sentenceReasonText(sources.t, sources.language, shown, check)
+          ? sentenceReasonText(
+              sources.t,
+              sources.language,
+              shown,
+              shown.reason === "outside-scope"
+                ? {
+                    ...check,
+                    detail: gateOutsideScopeDetail(
+                      shown.reason,
+                      check.detail,
+                      check.detailDocumentId,
+                      gate,
+                    ),
+                  }
+                : check,
+            )
           : null;
     } else {
       const candidates = soleCandidates(check, solePart);
@@ -906,6 +942,7 @@ export function readRecord(sources: RecordSources): {
           evidence,
           moreEvidence,
           sources,
+          gate,
         );
       }
     }

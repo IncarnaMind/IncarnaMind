@@ -18,6 +18,7 @@ import {
   probeAcp,
   runAcpConversation,
 } from "../../src/main/acpAdapter";
+import { OPENCODE_CONVERSATION_ONLY_TOOLS } from "../../src/main/opencodeAcp";
 import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
@@ -25,9 +26,11 @@ import {
   isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
+  openCodeToolName,
   questionOfOpenCode,
   refusalOfOpenCode,
 } from "../../src/main/opencodeAsks";
+import { createOpenCodeHelpers } from "../../src/main/opencodeHelpers";
 
 const launch = vi.hoisted(() => vi.fn());
 const shell = vi.hoisted(() => ({ PATH: "", HOME: "" }));
@@ -78,6 +81,27 @@ rl.on("line", (line) => {
     const text = msg.params?.prompt?.[0]?.text ?? "";
     if (text === "rate-limit") {
       send({ id: msg.id, error: { code: -32000, message: "429 Too Many Requests" } });
+      return;
+    }
+    if (text.startsWith("updates:")) {
+      const updates = JSON.parse(text.slice("updates:".length));
+      for (const update of updates) {
+        send({
+          method: "session/update",
+          params: { sessionId: msg.params.sessionId, update },
+        });
+      }
+      send({
+        method: "session/update",
+        params: {
+          sessionId: msg.params.sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "ok" },
+          },
+        },
+      });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
       return;
     }
     send({
@@ -277,5 +301,124 @@ describe("general ACP adapter (#4049)", () => {
     ).rejects.toThrow();
 
     expect(kept).toEqual(["gen-sess-1"]);
+  });
+
+  // protects=each unmapped ACP tool update (completed-without-prior-own-step and in-progress-with-details) emits an outside step so the conversation flips unknown (#4050); fails_when=either outside progress emission in acpAdapter.ts is removed
+  it("emits outside on both completed and in-progress unmapped non-IncarnaMind tool calls (#4050)", async () => {
+    const runUpdates = async (updates: Record<string, unknown>[], program = GENERIC_PROGRAM) => {
+      const steps: OwnAiProgress[] = [];
+      const end = await runAcpConversation(program, {
+        path: "generic-acp",
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        instructions: "Use tools.",
+        prompt: `updates:${JSON.stringify(updates)}`,
+        session: "gen-sess-1",
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "ok" });
+      return steps;
+    };
+
+    // Site 1: completed non-our tool call with no prior ownSteps entry where actionOfTool returns null.
+    const completedSteps = await runUpdates([
+      { sessionUpdate: "tool_call", toolCallId: "tc-completed-unmapped", status: "completed" },
+    ]);
+    expect(completedSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    // Site 2: in-progress non-our tool call with details (rawInput) where actionOfTool returns null.
+    const inProgressSteps = await runUpdates([
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "tc-inprog-unmapped",
+        status: "in_progress",
+        rawInput: { probe: 1 },
+      },
+    ]);
+    expect(inProgressSteps.some((step) => step.kind === "outside")).toBe(true);
+  });
+
+  // protects=OpenCode's conversation-only exempt list marks only exact tool names conversationOnly while one-letter-off names, subagents, and child-session calls stay non-exempt (#4050); fails_when=todowrite flips unknown or a near-miss/subagent is exempted
+  it("exempts only exact OpenCode conversation-only tools and never near-misses or subagents (#4050)", async () => {
+    const programWithExempt: AcpProgram<AcpConversationRun> = {
+      ...GENERIC_PROGRAM,
+      conversationOnlyTools: OPENCODE_CONVERSATION_ONLY_TOOLS,
+      asks: {
+        ...GENERIC_PROGRAM.asks,
+        toolNameOf: openCodeToolName,
+      },
+      background: {
+        childUpdateMethod: "opencode/session/child_update",
+        isChildSession: (_params, update) =>
+          Boolean(
+            typeof update._meta === "object" &&
+              update._meta !== null &&
+              (update._meta as Record<string, unknown>)["opencode/child-session"],
+          ),
+        supportsChildUpdates: () => false,
+        create: createOpenCodeHelpers,
+      },
+    };
+    const runTool = async (name: string, extra: Record<string, unknown> = {}) => {
+      const steps: OwnAiProgress[] = [];
+      const updates = [
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: `tc-${name}`,
+          name,
+          status: "in_progress",
+          rawInput: { todos: [{ content: "check", status: "pending" }] },
+          ...extra,
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: `tc-${name}`,
+          name,
+          status: "completed",
+          ...extra,
+        },
+      ];
+      const end = await runAcpConversation(programWithExempt, {
+        path: "generic-acp",
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        instructions: "Use tools.",
+        prompt: `updates:${JSON.stringify(updates)}`,
+        session: "gen-sess-1",
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "ok" });
+      return steps.filter((step) => step.kind === "own");
+    };
+
+    // Exact exempt name stays conversationOnly on both going and done.
+    for (const exact of OPENCODE_CONVERSATION_ONLY_TOOLS) {
+      const ownSteps = await runTool(exact);
+      expect(ownSteps.map((s) => s.state)).toEqual(["going", "done"]);
+      expect(ownSteps.every((s) => s.conversationOnly === true)).toBe(true);
+    }
+
+    // One letter off, subagent, and child-session calls are NEVER exempt.
+    for (const nonExempt of ["todowrit", "todowrites", "subagent"]) {
+      const ownSteps = await runTool(nonExempt);
+      expect(ownSteps.length).toBeGreaterThan(0);
+      expect(ownSteps.some((s) => s.conversationOnly === true)).toBe(false);
+    }
+
+    const childSteps = await runTool("todowrite", { _meta: { "opencode/child-session": true } });
+    expect(childSteps.length).toBeGreaterThan(0);
+    expect(childSteps.some((s) => s.conversationOnly === true)).toBe(false);
   });
 });

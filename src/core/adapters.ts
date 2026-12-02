@@ -1866,7 +1866,14 @@ export type OwnAiProgress =
    * A step of a run with its own abilities (#3653), by the id its stream gives the call: begun,
    * ended, ended with an error, or asked about in a way IncarnaMind can't show, and so denied.
    */
-  | { kind: "own"; id: string; action: NoteAction; state: "going" | "done" | "failed" | "refused" }
+  | {
+      kind: "own";
+      id: string;
+      action: NoteAction;
+      state: "going" | "done" | "failed" | "refused";
+      /** True when the program's own settings exempt this tool as reading nothing outside the conversation (#4050). */
+      conversationOnly?: true;
+    }
   /** The agent's own permission mode, as it names it at its start and as it changes. */
   | { kind: "mode"; mode: string }
   /** The agent refused to switch to `mode`, by its own code for why (#3765). */

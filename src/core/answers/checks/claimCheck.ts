@@ -274,6 +274,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       verdict: "not-checked",
       reason: "outside-scope",
       detail: leftOut.name,
+      detailDocumentId: leftOut.id,
       versions: [],
       excluded: [],
     };
@@ -616,7 +617,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       ...(more.length > 0 && { more }),
     };
   })();
-  return leftOut ? withoutDocumentLeftOut(result, leftOut.name) : result;
+  return leftOut ? withoutDocumentLeftOut(result, leftOut.name, leftOut.id) : result;
 
   /** The correction a contradiction offers: words the sentence has, and a quote that was found. */
   function correctionOf(

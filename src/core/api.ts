@@ -8272,6 +8272,8 @@ export interface ClaimCheckPart
   working?: CheckWorking;
   reason: ClaimCheckFailure | null;
   detail: string | null;
+  /** Document id behind an `outside-scope` detail name, so exports can gate it under a wall (#4050). */
+  detailDocumentId?: string;
   versions: CheckedVersion[];
   excluded: LeftOutDocument[];
   citedCaseUnchecked: boolean;
@@ -8432,6 +8434,8 @@ export type ClaimJudgment =
       reason: ClaimCheckFailure;
       /** "failed": the provider's message. */
       detail: string | null;
+      /** Document id behind an `outside-scope` detail name, so exports can gate it under a wall (#4050). */
+      detailDocumentId?: string;
       versions: CheckedVersion[];
       excluded: LeftOutDocument[];
       recordCites?: RecordCiteResult[];
@@ -8690,6 +8694,8 @@ export interface ClaimCheckBasis {
   reason: ClaimCheckFailure | null;
   /** "failed": the provider's message. */
   detail: string | null;
+  /** Document id behind an `outside-scope` detail name, so exports can gate it under a wall (#4050). */
+  detailDocumentId?: string;
   /** The model that checked it; null on a mark made before it was kept. */
   providerId: string | null;
   modelId: string | null;
