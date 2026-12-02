@@ -92,7 +92,7 @@ import type {
   SheetDeliveryStore,
 } from "../answers/checks/judgedOutside";
 import { NOTHING_LEFT_TASK } from "../answers/checks/judgedOutside";
-import type { NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
+import type { MindCheckUsage, NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
@@ -117,6 +117,7 @@ import {
   type DocumentStatus,
   type Effect,
   GENERATED_MARK,
+  type HandedFile,
   type LibrarySource,
   MIND_CONTENT_FIELD,
   type Mind,
@@ -142,7 +143,9 @@ import type { NoteTranscript } from "../meetings/oneItem";
 import { isKnownKind } from "../mindAccess";
 import type { Footnote } from "../mindText";
 import { insertBlocks } from "../noteAdding";
+import type { CheckReportUsage, OutsideCallInfo } from "../ownAiUsage";
 import { callMarkupIn } from "../tools/callMarkup";
+import type { AiRequestPlace } from "../usageEvents";
 import { type Looking, lookingParts } from "./ask";
 import {
   type AskedChecks,
@@ -1822,6 +1825,8 @@ export interface AgentAccessDeps {
   handedAt: HandedFileToolDeps["handedAt"];
   /** The Note of a handed-over file's newest version that has one, by the file's id; null for none. */
   handedNote(fileId: string): string | null;
+  /** The handed-over file id whose check Note is `mindId`, or null. */
+  handedFileOfMind?(mindId: string): string | null;
   handOver: HandedFileToolDeps["handOver"];
   handedCheck: HandedFileToolDeps["handedCheck"];
   /** Hand-overs taking turns, shared by every connection (`createHandOverTurns`). */
@@ -1862,6 +1867,20 @@ export interface AgentAccessDeps {
     changes: readonly import("../exports/pptxPatch/deckChanges").DeckChange[];
     stillAllowed?: () => void;
   }): Promise<import("../decks/proposals").DeckProposal>;
+  /** Records a non-grant (outside agent) tool call for `ai_request_ended` and `check_run` usage tracking (#4048). */
+  onOutsideCall?(info: Omit<OutsideCallInfo, "client">): void;
+  /** Records a new file or version handed over through `hand_over_file` (#4048). */
+  onHandedFile?(kind: HandedFile["kind"], from: AiRequestPlace): void;
+  /** Records a settled `check_mind` run triggered by an agent (#4048). */
+  onOutsideMindCheck?(input: {
+    pairingId: string;
+    startedBy: "conversation" | "outside_agent";
+    usage: MindCheckUsage;
+  }): void;
+  /** The Note id of an active outside-agent fix ask for `pairingId`, or null (#4048). */
+  fixAskMindOf?(pairingId: string): string | null;
+  /** Records a landed change that came from "Ask your AI to fix" (#4048). */
+  onFixAskLanded?(requestId: string): void;
 }
 
 /**
@@ -2617,6 +2636,13 @@ interface Done<T> {
   readBatch?: NoteReadBatch;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
+  checkReport?: CheckReportUsage;
+  usageMeta?: {
+    mindId?: string | null;
+    isContinuation?: boolean;
+    askedCheckHolds?: boolean;
+    fixAskMindId?: string | null;
+  };
 }
 
 type ReachDeps = Pick<
@@ -3329,6 +3355,8 @@ export function createAgentAccess(
       rest: Partial<AgentActivity>,
       requestId?: string,
       saved?: AgentSavedFile,
+      checkReport?: CheckReportUsage,
+      usageMeta?: Done<T>["usageMeta"],
       handed?: AgentHandedFileInfo,
       readBatch?: NoteReadBatch,
     ) => {
@@ -3352,11 +3380,42 @@ export function createAgentAccess(
       const heard = {
         ...activity,
         ...(saved && { saved }),
+        ...(checkReport && { checkReport }),
         ...(handed && { handed }),
         ...(readBatch && { readBatch }),
       };
       if (hears) hears.called(heard);
       else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
+      else if (grant === undefined) {
+        const mindEffect = activity.effects.find(({ scope }) => scope.kind === "mind")?.scope;
+        const mindId =
+          usageMeta?.mindId !== undefined
+            ? usageMeta.mindId
+            : mindEffect?.kind === "mind" && mindEffect.mindId !== ""
+              ? mindEffect.mindId
+              : null;
+        deps.onOutsideCall?.({
+          pairingId,
+          tool: activity.tool,
+          outcome: activity.outcome,
+          durationMs: activity.durationMs,
+          documentIds: activity.documentIds,
+          mindId,
+          ...(usageMeta?.isContinuation !== undefined && {
+            isContinuation: usageMeta.isContinuation,
+          }),
+          ...(usageMeta?.askedCheckHolds !== undefined && {
+            askedCheckHolds: usageMeta.askedCheckHolds,
+          }),
+          ...(usageMeta?.fixAskMindId !== undefined && {
+            fixAskMindId: usageMeta.fixAskMindId,
+          }),
+          ...(activity.tool === "check_mind_yourself" && {
+            handedSentences: (activity.count ?? 0) > 0,
+          }),
+          ...(checkReport && { checkReport }),
+        });
+      }
     };
     let pairing: AdmittedPairing;
     if (grant?.kind === "check" && grant.stopped?.()) throw stoppedCall();
@@ -3405,6 +3464,8 @@ export function createAgentAccess(
         },
         done.requestId,
         done.saved,
+        done.checkReport,
+        done.usageMeta,
         done.handed,
         done.readBatch,
       );
@@ -7412,6 +7473,13 @@ export function createAgentAccess(
     const run = deps.checkNote(mindId, [...checkReach(pairing)], listsForCheck(pairing, mindId));
     run.then(
       (outcome) => {
+        if (outcome.asked && outcome.usage && SENT.has(outcome.result.kind)) {
+          deps.onOutsideMindCheck?.({
+            pairingId: pairing.id,
+            startedBy: grant?.kind === "conversation" ? "conversation" : "outside_agent",
+            usage: outcome.usage,
+          });
+        }
         if (outcome.asked && SENT.has(outcome.result.kind)) return;
         const times = started.get(pairing.id) ?? [];
         const counted = times.indexOf(now);
@@ -8012,6 +8080,24 @@ export function createAgentAccess(
     placeToWriteIn,
     waitMs: deps.checkWaitMs ?? CHECK_WAIT_MS,
     within: grant?.kind === "conversation" ? (grant.front.folder ?? "") : null,
+    onHandedFile: (kind) =>
+      deps.onHandedFile?.(
+        kind,
+        grant?.kind === "conversation" ? "note_conversation" : "outside_agent",
+      ),
+    onHandedFix: (fileId, mindId, versionKey) => {
+      const askedMindId =
+        grant?.kind === "conversation"
+          ? grant.front.fixAsk === true
+            ? grant.front.mindId
+            : null
+          : (deps.fixAskMindOf?.(pairingId) ?? null);
+      const fromFixAsk =
+        askedMindId !== null &&
+        ((mindId !== null && askedMindId === mindId) ||
+          deps.handedFileOfMind?.(askedMindId) === fileId);
+      if (fromFixAsk) deps.onFixAskLanded?.(`handed:${versionKey}`);
+    },
   });
 
   const wordFileTool = createWordFileTool({
@@ -11214,6 +11300,11 @@ export function createAgentAccess(
         // the assistant does; with words selected, only a change inside them (ADR-0034).
         const front = immediate ? null : madeFor;
         let askedHere = false;
+        const fromFixAsk =
+          (grant?.kind === "conversation" &&
+            grant.front.fixAsk === true &&
+            grant.front.mindId === mind.id) ||
+          (!grant && deps.fixAskMindOf?.(pairing.id) === mind.id);
         const naming = namingOf(own);
         const key = versionKey(pairing, mind.id);
         const request = deps.newId();
@@ -11411,6 +11502,7 @@ export function createAgentAccess(
               }),
               ...(mode === "held" && { held: true as const }),
               ...(mode === "editor-stage" && { staging: true as const }),
+              ...(fromFixAsk && { fixAsk: true as const }),
             },
             cited: (token) => tokens.get(token)?.cited ?? null,
             notFound: t("agents.answer.notFound"),
@@ -11624,6 +11716,7 @@ export function createAgentAccess(
           });
         }
         if (appliedNow && (step !== null || appliedInEditor)) {
+          if (fromFixAsk) deps.onFixAskLanded?.(request);
           const summary = written.summary ?? {
             ...countsOf(written.kinds),
             firstBlockId: null,
@@ -11901,6 +11994,7 @@ export function createAgentAccess(
         async (pairing, hears) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          const askedCheckHolds = deps.askedChecks.holds(pairing.id, mind.id);
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
           if (
@@ -12150,6 +12244,10 @@ export function createAgentAccess(
               documentIds: [],
               ...(checkNotReadIds.length > 0 && { disclosedDocumentIds: checkNotReadIds }),
               rules: { mindId: mind.id, sent: next.sent, alone: next.kind === "alone" },
+              usageMeta: {
+                mindId: mind.id,
+                askedCheckHolds,
+              },
             };
           }
           if (next.kind === "waits") {
@@ -12209,6 +12307,7 @@ export function createAgentAccess(
             ...(checkNotReadIds.length > 0 && { disclosedDocumentIds: checkNotReadIds }),
             ...(readsUnknown && { readsUnknown: true }),
             effects: [...effects, READ_DOCUMENTS],
+            usageMeta: { mindId: mind.id, askedCheckHolds },
           };
         },
       );
@@ -13056,12 +13155,15 @@ export function createAgentAccess(
             throw new Error("A report's result never carries the rules alone.");
           }
           // What was left may all have been too long to give.
+          const askedCheckHolds = deps.askedChecks.holds(pairing.id, mind.id);
           const ended = !againUntracked && (!morePending || page?.kind === "none");
           const checkEnds = !again && changed.length === 0 && explainIn === null && ended;
+          let finalizedUnkept = 0;
           if (checkEnds) {
             const unkept = share
               ? 0
               : (deps.finalizeUnkept?.(mind.id, undefined, reportRunKey) ?? 0);
+            finalizedUnkept = unkept;
             checkRuns.delete(mind.id);
             // An ended check stays known, for a report of it heard late.
             if (trackedAgain) trackedAgain.done = true;
@@ -13143,6 +13245,13 @@ export function createAgentAccess(
               ]),
             ],
             ...(reportDisclosed.length > 0 && { disclosedDocumentIds: reportDisclosed }),
+            checkReport: {
+              mindId: mind.id,
+              verdicts: landed.value.verdicts ?? [],
+              finished: !share && checkEnds,
+              unkept: finalizedUnkept,
+            },
+            usageMeta: { mindId: mind.id, askedCheckHolds },
           };
         },
       );
@@ -13414,7 +13523,14 @@ export function createAgentAccess(
             request: tail,
           };
           if (resultFits(wholePage)) {
-            return { result: wholePage, count: 1, documentIds: [], ...disclosures, summary: title };
+            return {
+              result: wholePage,
+              count: 1,
+              documentIds: [],
+              ...disclosures,
+              summary: title,
+              usageMeta: { isContinuation: true },
+            };
           }
           const page = fitWhile(tail.length, (chars): AgentReadRequest => {
             const slice = safeSlice(tail, chars);
@@ -13431,7 +13547,14 @@ export function createAgentAccess(
               }),
             };
           }).result;
-          return { result: page, count: 1, documentIds: [], ...disclosures, summary: title };
+          return {
+            result: page,
+            count: 1,
+            documentIds: [],
+            ...disclosures,
+            summary: title,
+            usageMeta: { isContinuation: true },
+          };
         });
       }
       const named = typeof input?.note === "string" ? comparableName(input.note) : "";
@@ -13550,6 +13673,9 @@ export function createAgentAccess(
           title,
           request: fullRequest,
         };
+        const askedCheckHolds =
+          chosen.mindId !== null && deps.askedChecks.holds(pairing.id, chosen.mindId);
+        const fixAskMindId = chosen.sentences.length > 0 ? chosen.mindId : null;
         if (resultFits(wholeResult)) {
           const read = deps.requests.markRead(chosen.id, fullRequest);
           if (!read) return none;
@@ -13562,6 +13688,10 @@ export function createAgentAccess(
             ...requestDisclosures(chosen, looking),
             requestId: read.id,
             summary: title,
+            usageMeta: {
+              ...(askedCheckHolds && { askedCheckHolds: true }),
+              fixAskMindId,
+            },
           };
         }
         const placeholder = Math.max(999_999, fullRequest.length);
@@ -13918,6 +14048,10 @@ export function createAgentAccess(
           ...requestDisclosures(chosen, looking),
           requestId: read.id,
           summary: title,
+          usageMeta: {
+            ...(askedCheckHolds && { askedCheckHolds: true }),
+            fixAskMindId,
+          },
         };
       });
     },

@@ -164,6 +164,8 @@ export interface HandOverDone {
   mindId: string | null;
   /** Why no Note was made of it: the file can't be read as its kind, in plain words. */
   unread: string | null;
+  /** True when this call kept a new file or new version, false for an identical-bytes poll (#4048). */
+  fresh?: boolean;
   /** User-facing reason for the conversation card when different from what the AI reads (#3653). */
   cardUnread?: string | null;
   /** Takes back what this hand-over made, for a refusal after it (#3751); nothing new, nothing to do. */
@@ -231,6 +233,10 @@ export interface HandedFileToolContext {
    * Null for an agent the User runs, whose files are its own.
    */
   within: string | null;
+  /** Called once a new file or new version lands through `hand_over_file`, for `file_handed_over` usage data (#4048). */
+  onHandedFile?(kind: HandedFile["kind"]): void;
+  /** Called once a fresh handed-over file or Word version lands, for fix-ask usage data (#4048). */
+  onHandedFix?(fileId: string, mindId: string | null, versionKey: string): void;
 }
 
 export const WRITES_LIBRARY: Effect = { action: "write", scope: { kind: "library" } };
@@ -468,6 +474,10 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         // Once a file is written where the User asked, Stop cannot undo the hand-over (#3653).
         if (!saved) context.notStopped(hears);
         done.settle();
+        if (done.fresh !== false) {
+          if (tool === "hand_over_file") context.onHandedFile?.(done.file.kind);
+          context.onHandedFix?.(done.file.id, done.mindId, `${done.file.id}:${done.version}`);
+        }
         const shownEntries = claimEntries.slice(0, handed.claims.length);
         const disclosedFromClaims: string[] = [];
         let readsUnknown = false;

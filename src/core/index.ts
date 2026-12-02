@@ -148,8 +148,22 @@ export type { TaskApprovalCall } from "./runs/journal";
 export type { TaskEnd, TaskKind, TaskRun, TaskTurn } from "./runs/tasks";
 export { BUILT_IN_SKILLS_PACKAGED, BUILT_IN_SKILLS_SOURCE } from "./skills/builtIn";
 export {
+  AI_PROGRAMS,
+  AI_REQUEST_OUTCOMES,
+  AI_REQUEST_PLACES,
+  aiProgramOf,
+  CHECK_FIX_WAYS,
+  CHECK_OUTCOMES,
+  CHECK_PROGRAMS,
+  CHECK_STARTED_BY,
+  type CheckFixWay,
   COMMON_FIELDS,
+  DURATION_BANDS,
+  durationBand,
+  HANDED_FILE_KINDS,
   SENDER_FIELDS,
+  SENTENCE_BANDS,
+  sentenceBand,
   UI_USAGE_EVENTS,
   type UiUsageEvent,
   USAGE_EVENTS,

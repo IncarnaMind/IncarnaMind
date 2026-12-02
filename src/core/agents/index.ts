@@ -44,14 +44,17 @@ import {
   type DataKind,
   type Effect,
   type ExternalService,
+  type HandedFile,
   NOT_IN_A_FOLDER_ID,
   type NoteCitation,
 } from "../api";
 import type { Consent, ReplacedDecision } from "../consent";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
+import { checkRunFields, type OutsideAiUsageTracker } from "../ownAiUsage";
 import { earliestRestorable } from "../recentlyDeleted";
 import type { Secrets } from "../secrets";
 import type { Database } from "../storage";
+import type { AiRequestPlace, UsageEventFields } from "../usageEvents";
 import {
   type AdmittedPairing,
   type AgentAccessDeps,
@@ -81,7 +84,7 @@ import {
   replyTargetId,
 } from "./askedChecks";
 import { createAgentCitations } from "./citations";
-import { AGENT_CLIENT_DEFINITIONS, clientDefinition } from "./clients";
+import { clientDefinition, NOTE_CONVERSATION_CLIENTS } from "./clients";
 import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
@@ -122,9 +125,7 @@ export const HOSTED_FLOW_SENDS: readonly DataKind[] = [
 ];
 
 /** The agents IncarnaMind can start in the background, by the client their pairing was set up for. */
-export const HOSTED_CLIENTS: readonly string[] = AGENT_CLIENT_DEFINITIONS.filter(
-  (client) => client.noteConversation === true,
-).map((client) => client.id);
+export const HOSTED_CLIENTS: readonly string[] = NOTE_CONVERSATION_CLIENTS;
 
 /** Agents whose connect sheet agrees to running them in the background at connect time. */
 const HOSTED_ON_CONNECT: readonly string[] = ["claude-code", "codex"];
@@ -239,6 +240,14 @@ export interface AgentsOptions {
   requested(request: AgentRequest): void;
   /** A check the User asked of their AI in its own chat ended (#3961). */
   askedCheckEnded?(end: AskedCheckEnd): void;
+  /** Tracks outside-agent requests and checks for `ai_request_ended` and `check_run` (#4048). */
+  outsideUsage?: OutsideAiUsageTracker;
+  /** Records a new file or version handed over through `hand_over_file` (#4048). */
+  onHandedFile?(kind: HandedFile["kind"], from: AiRequestPlace): void;
+  /** Records a settled `check_mind` run triggered by an agent (#4048). */
+  onOutsideMindCheck?(fields: UsageEventFields<"check_run">): void;
+  /** Records a landed change that came from "Ask your AI to fix" (#4048). */
+  onFixAskLanded?(requestId: string): void;
   reportError(error: unknown): void;
 }
 
@@ -333,7 +342,10 @@ export function createAgents(options: AgentsOptions) {
   const requests = createAgentRequests(db, options.now, randomUUID);
   const askedChecks = createAskedChecks(
     options.now,
-    options.askedCheckEnded,
+    (end) => {
+      options.outsideUsage?.onAskedCheckEnded(end.pairingId, end.mindId, end.reason, end.unkept);
+      options.askedCheckEnded?.(end);
+    },
     options.access.finalizeUnkept
       ? (mindId, runPrefix) => {
           try {
@@ -736,6 +748,24 @@ export function createAgents(options: AgentsOptions) {
     clock: options.clock,
     now: options.now,
     newId: randomUUID,
+    onOutsideCall: (info) =>
+      options.outsideUsage?.onCall({
+        ...info,
+        client: findPairing(info.pairingId)?.client ?? null,
+      }),
+    onHandedFile: options.onHandedFile,
+    onOutsideMindCheck: ({ startedBy, usage }) =>
+      options.onOutsideMindCheck?.(
+        checkRunFields({
+          startedBy,
+          program: "in-app",
+          outcome: usage.outcome,
+          durationMs: usage.durationMs,
+          verdicts: usage.verdicts,
+        }),
+      ),
+    fixAskMindOf: (pairingId) => options.outsideUsage?.fixAskMindOf(pairingId) ?? null,
+    onFixAskLanded: options.onFixAskLanded,
     reportError: options.reportError,
   };
 
@@ -952,6 +982,9 @@ export function createAgents(options: AgentsOptions) {
             socket.once("close", () => {
               list.delete(connection);
               granted?.connections.delete(connection);
+              if (grant === undefined && pairingId !== null && list.size === 0) {
+                options.outsideUsage?.onPairingIdle(pairingId);
+              }
               if (pairingId !== null) connectionsChanged();
             });
             if (pairingId === null) return;
@@ -1246,6 +1279,7 @@ export function createAgents(options: AgentsOptions) {
 
     async disconnect(pairingIdInput: unknown): Promise<void> {
       const pairing = requirePairing(pairingIdInput);
+      options.outsideUsage?.onDisconnected(pairing.id);
       const at = options.now();
       db.transaction(() => {
         db.run(
@@ -1570,6 +1604,7 @@ export function createAgents(options: AgentsOptions) {
     /** Stops listening and closes every connection. Safe to call twice. */
     async close(): Promise<void> {
       if (closed) return;
+      options.outsideUsage?.clear();
       closed = true;
       closing.abort();
       passageCites.flush();
