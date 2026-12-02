@@ -129,26 +129,52 @@ function namesText(names: readonly string[], t: Translate): string {
 /** A line names at most this many attached or embedded files, then counts the rest. */
 const NAMED_PARTS = 3;
 
+/** Human-readable display name for a stored text encoding label (#4032). */
+const ENCODING_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  "utf-8": "UTF-8",
+  "utf-16le": "UTF-16LE",
+  "utf-16be": "UTF-16BE",
+  gb18030: "GB18030",
+  shift_jis: "Shift-JIS",
+  big5: "Big5",
+  "euc-jp": "EUC-JP",
+  "euc-kr": "EUC-KR",
+  "windows-1250": "Windows-1250",
+  "windows-1251": "Windows-1251",
+  "windows-1252": "Windows-1252",
+  "windows-1253": "Windows-1253",
+  "windows-1254": "Windows-1254",
+  "windows-1255": "Windows-1255",
+  "windows-1256": "Windows-1256",
+  "windows-1257": "Windows-1257",
+  "windows-1258": "Windows-1258",
+  "windows-874": "Windows-874",
+  "iso-8859-15": "ISO-8859-15",
+  "koi8-r": "KOI8-R",
+};
+
+export function encodingDisplayName(encoding: string): string {
+  return ENCODING_DISPLAY_NAMES[encoding.toLowerCase()] ?? encoding.toUpperCase();
+}
+
 /**
  * What of a Document wasn't read: a workbook's hidden sheets and the sheets its rows were cut
- * short in, named (#740); a text's characters that may be wrong, and a PDF's attached files and a
- * Word file's embedded ones (#4032).
+ * short in, named (#740); a text's unreadable characters or uncertain encoding, and a PDF's
+ * attached files and a Word file's embedded ones (#4032).
  */
 export function unreadPartsText(
   parts: UnreadParts,
   t: Translate,
-  options?: { linked?: boolean; utf8?: boolean },
+  options?: { linked?: boolean },
 ): string {
   const segments: string[] = [];
   if (parts.characters) {
+    segments.push(t(options?.linked ? "unread.parts.charactersLinked" : "unread.parts.characters"));
+  } else if (parts.encoding) {
     segments.push(
-      t(
-        options?.utf8
-          ? "unread.parts.charactersUtf8"
-          : options?.linked
-            ? "unread.parts.charactersLinked"
-            : "unread.parts.characters",
-      ),
+      t(options?.linked ? "unread.parts.encodingLinked" : "unread.parts.encoding", {
+        encoding: encodingDisplayName(parts.encoding),
+      }),
     );
   }
   const attachments = parts.attachments ?? [];
@@ -202,12 +228,10 @@ export function unreadPartsText(
  * line says it is one, then what of it else wasn't read: the files attached to it (#4032).
  */
 export function unreadFileText(
-  file: Pick<UnreadFile, "name" | "reason" | "extension" | "parts" | "linked" | "utf8">,
+  file: Pick<UnreadFile, "name" | "reason" | "extension" | "parts" | "linked">,
   t: Translate,
 ): string {
-  const parts = file.parts
-    ? unreadPartsText(file.parts, t, { linked: file.linked, utf8: file.utf8 })
-    : "";
+  const parts = file.parts ? unreadPartsText(file.parts, t, { linked: file.linked }) : "";
   const why = t(UNREAD_REASON_KEYS[file.reason], { extension: file.extension ?? "" });
   const reason =
     file.reason === "parts" && parts
@@ -252,11 +276,14 @@ export function partsOf(value: unknown): UnreadParts | null {
   if (!hiddenSheets || !sheetsNotRead || !rowsCut) return null;
   const attachments = names(value.attachments);
   const embedded = names(value.embedded);
+  const encoding =
+    typeof value.encoding === "string" && value.encoding !== "" ? value.encoding : undefined;
   return {
     hiddenSheets,
     rowsCut,
     sheetsNotRead,
     ...(value.characters === true && { characters: true as const }),
+    ...(encoding && { encoding }),
     ...(attachments && attachments.length > 0 && { attachments }),
     ...(embedded && embedded.length > 0 && { embedded }),
   };
@@ -270,6 +297,7 @@ export const sheetsUnreadOf = (parts: UnreadParts): boolean =>
 export const unreadOfParts = (parts: UnreadParts): boolean =>
   sheetsUnreadOf(parts) ||
   parts.characters === true ||
+  (typeof parts.encoding === "string" && parts.encoding !== "") ||
   (parts.attachments?.length ?? 0) > 0 ||
   (parts.embedded?.length ?? 0) > 0;
 
@@ -282,6 +310,7 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
   let sheetCut = 0;
   let fileCut = 0;
   let characters = 0;
+  let encodings = 0;
   let inside = 0;
   for (const file of files) {
     if (!file.parts) continue;
@@ -292,6 +321,7 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
     }
     sheetCut += file.parts.sheetsNotRead.length;
     if (file.parts.characters) characters += 1;
+    else if (file.parts.encoding) encodings += 1;
     inside += (file.parts.attachments?.length ?? 0) + (file.parts.embedded?.length ?? 0);
   }
   return [
@@ -302,6 +332,14 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
               ? "unread.parts.charactersCount.one"
               : "unread.parts.charactersCount.other",
             { count: characters },
+          ),
+        ]
+      : []),
+    ...(encodings > 0
+      ? [
+          t(
+            encodings === 1 ? "unread.parts.encodingCount.one" : "unread.parts.encodingCount.other",
+            { count: encodings },
           ),
         ]
       : []),
@@ -376,7 +414,6 @@ function keptFiles(value: unknown): Omit<UnreadFile, "id">[] {
           : [],
         ...(parts ? { parts } : {}),
         ...(each.linked === true && { linked: true as const }),
-        ...(each.utf8 === true && { utf8: true as const }),
       },
     ];
   });
@@ -402,7 +439,7 @@ export function recordCheckUnread(
     // Without a file's path, which is this computer's, not the Mind's.
     unread.set(
       request,
-      files.map(({ name, reason, extension, documentId, pages, parts, linked, utf8 }) => ({
+      files.map(({ name, reason, extension, documentId, pages, parts, linked }) => ({
         name,
         reason,
         extension,
@@ -414,12 +451,12 @@ export function recordCheckUnread(
             rowsCut: parts.rowsCut.map((each) => ({ ...each })),
             sheetsNotRead: [...parts.sheetsNotRead],
             ...(parts.characters && { characters: true }),
+            ...(parts.encoding && { encoding: parts.encoding }),
             ...(parts.attachments && { attachments: [...parts.attachments] }),
             ...(parts.embedded && { embedded: [...parts.embedded] }),
           },
         }),
         ...(linked && { linked: true }),
-        ...(utf8 && { utf8: true }),
       })),
     );
   });

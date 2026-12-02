@@ -6190,11 +6190,10 @@ export interface UnreadParts {
   rowsCut: { sheet: string; from: number }[];
   /** Sheets after the limit was reached, from which nothing was read. */
   sheetsNotRead: string[];
-  /**
-   * A text's characters that may not have been read right (#4032): its encoding couldn't be told
-   * with confidence, or some of its bytes are no character in it.
-   */
+  /** Some bytes could not be decoded and became the replacement character (#4032). */
   characters?: true;
+  /** The encoding label used when a text file's encoding couldn't be told for sure (#4032). */
+  encoding?: string;
   /** Files attached inside a PDF, by name, which aren't read (#4032). */
   attachments?: string[];
   /** Files embedded in a Word file (a workbook, say), by name, which aren't read (#4032). */
@@ -6222,8 +6221,6 @@ export interface UnreadFile {
   parts?: UnreadParts;
   /** True when the Document belongs to a Linked folder (re-read in place when saved, #4032). */
   linked?: true;
-  /** True when the Document's recorded encoding is UTF-8 (never tell the User to save as UTF-8, #4032). */
-  utf8?: true;
 }
 
 /**

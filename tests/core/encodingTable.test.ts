@@ -5,7 +5,7 @@
  * Wrong and sure, and refused, never happen; the table is printed for the pull request.
  */
 import { describe, expect, test } from "vitest";
-import { decodeAsMain, readText } from "../../src/core/documents/decode";
+import { decodeDefaultOrder, readText } from "../../src/core/documents/decode";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
 import {
   type CorpusFile,
@@ -457,7 +457,7 @@ function outcomeOf(bytes: Uint8Array, text: string): Outcome {
   const right = read.text === text;
   if (read.unsure) return right ? "right, flagged" : "wrong, flagged";
   if (right) return "right and sure";
-  return read.text === decodeAsMain(bytes) ? "as main" : "wrong and sure";
+  return read.text === decodeDefaultOrder(bytes) ? "as main" : "wrong and sure";
 }
 
 const ROWS: [label: string, language: Language, write: (text: string) => Uint8Array][] = [
@@ -659,7 +659,7 @@ describe("Text files in each encoding, by shape (#4032)", () => {
       let b1SureDiffs = 0;
       for (const file of files) {
         const expected = file.text.replace(/\r\n?/g, "\n");
-        const mainText = decodeAsMain(file.bytes);
+        const mainText = decodeDefaultOrder(file.bytes);
         const mainRight = mainText === expected;
         const read = readText(file.bytes);
         if (checkB1 && mainRight) {
@@ -708,7 +708,7 @@ describe("Text files in each encoding, by shape (#4032)", () => {
         // Expected for normal GBK.
       }
       const read = readText(bytes);
-      if (read?.text !== decodeAsMain(bytes) || read?.unsure !== false) nonUtf8Diffs++;
+      if (read?.text !== decodeDefaultOrder(bytes) || read?.unsure !== false) nonUtf8Diffs++;
     }
     expect(nonUtf8Diffs).toBe(0);
   });
@@ -745,7 +745,7 @@ describe("Text files in each encoding, by shape (#4032)", () => {
     }
   });
 
-  test("Tier B bars: mixed UTF-8+Latin-1 (600), one-accent 1252 CSV (600), and Ukrainian/Russian 1251 (200+ letters)", () => {
+  test("Non-strict bars: mixed UTF-8+Latin-1 (600), one-accent 1252 CSV (600), and Ukrainian/Russian 1251 (200+ letters)", () => {
     const seeded = (seed: number) => {
       let state = seed >>> 0;
       return () => {
@@ -758,7 +758,7 @@ describe("Text files in each encoding, by shape (#4032)", () => {
       <T>(items: readonly T[]): T =>
         items[Math.floor(rng() * items.length)] as T;
 
-    // 1. UTF-8 with a Latin-1 line (600 Tier B files): 0 sure, report how many keep previous default text.
+    // 1. UTF-8 with a Latin-1 line (600 non-strict files): 0 sure, report how many keep previous default text.
     const rngMixed = seeded(20261202);
     const pickMixed = pickWith(rngMixed);
     const utf8Lines = [
@@ -797,7 +797,7 @@ describe("Text files in each encoding, by shape (#4032)", () => {
       expect(read).not.toBeNull();
       if (!read) continue;
       if (!read.unsure) mixedSure++;
-      else if (read.text === decodeAsMain(bytes)) mixedKeptMain++;
+      else if (read.text === decodeDefaultOrder(bytes)) mixedKeptMain++;
       else mixedOtherFlagged++;
     }
     expect(mixedSure).toBe(0);
@@ -834,7 +834,7 @@ describe("Text files in each encoding, by shape (#4032)", () => {
       expect(read).not.toBeNull();
       if (!read) continue;
       if (read.text === text) csvRight++;
-      else if (!read.unsure && read.text === decodeAsMain(bytes)) csvAsMain++;
+      else if (!read.unsure && read.text === decodeDefaultOrder(bytes)) csvAsMain++;
       else if (read.unsure) csvWrongFlagged++;
       else csvWrongSure++;
     }

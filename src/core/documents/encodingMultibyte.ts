@@ -1,6 +1,6 @@
 /**
- * Tier B multibyte candidate scoring and damaged-GBK detection (#4032). Pure, with no Node
- * imports: processing and the Document viewer share it.
+ * Multibyte encoding scoring and damaged-GBK detection (#4032). Pure, with no Node imports:
+ * processing and the Document viewer share it.
  */
 import {
   COMMON_HANGUL,
@@ -72,8 +72,8 @@ function scoreGbSegment(slice: Uint8Array): { han: number; bits: number } {
 }
 
 /**
- * Recognises a damaged GBK/GB18030 file (one bad byte, or cut mid-character) in Tier B so it reads
- * as GB18030 with U+FFFD, flagged, instead of falling to a single-byte reading of Chinese (#4032).
+ * Recognises a damaged GBK/GB18030 file (one bad byte, or cut mid-character) so it reads as
+ * GB18030 with U+FFFD, flagged, instead of falling to a single-byte reading of Chinese (#4032).
  * Scores each high-byte run at both byte alignments so a single corrupted byte shifting one line's
  * 2-byte phase does not hide the Chinese characters on that line.
  */
@@ -112,7 +112,7 @@ export function isDamagedGb18030(sample: Uint8Array): boolean {
   return totalHan >= DAMAGED_GB_MIN_HAN && totalBits >= DAMAGED_GB_MIN_BITS;
 }
 
-/** Scores all strict-valid Tier B multibyte encodings on `sample`. */
+/** Scores strict-valid Shift-JIS and unmarked UTF-16 candidates on `sample`. */
 export function scoreMultibyte(
   sample: Uint8Array,
   whole: boolean,

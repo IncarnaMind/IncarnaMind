@@ -68,6 +68,8 @@ export interface CsvResult {
   workbook: Workbook;
   /** Some of its characters may not have been read right (#4032). */
   unsure: boolean;
+  /** True when `unsure` and the decoded text holds the replacement character (U+FFFD). */
+  damaged: boolean;
   /** The encoding label used to decode the CSV bytes (#4032). */
   encoding: string;
 }
@@ -121,6 +123,7 @@ export function extractCsv(
       unreadable: [],
     },
     unsure: read.unsure,
+    damaged: read.unsure && read.text.includes("\ufffd"),
     encoding: read.encoding,
   };
 }

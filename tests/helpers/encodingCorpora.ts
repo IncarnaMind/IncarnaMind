@@ -9,7 +9,7 @@
  */
 
 import { JOYO_BY_FREQUENCY } from "../../src/core/documents/commonCharacters";
-import { decodeAsMain } from "../../src/core/documents/decode";
+import { decodeDefaultOrder } from "../../src/core/documents/decode";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
 import { encodable, encode } from "./encodings";
@@ -304,6 +304,6 @@ export function controlDelimited(): CorpusFile[] {
 export function oneByteFiles(): CorpusFile[] {
   return Array.from({ length: 128 }, (_, at) => {
     const bytes = new Uint8Array([0x80 + at]);
-    return { bytes, text: decodeAsMain(bytes) ?? "" };
+    return { bytes, text: decodeDefaultOrder(bytes) ?? "" };
   });
 }

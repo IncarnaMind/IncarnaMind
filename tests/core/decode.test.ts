@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import {
-  decodeAsMain,
+  decodeDefaultOrder,
   decodeDocumentText,
   decodeWithEncoding,
   readText,
@@ -16,12 +16,12 @@ const chinese = Object.values(zhCN).filter(
 const ENGLISH = "Spring tides happen at new moon.\r\nNeap tides at the quarters.\n";
 const MIXED = "Harbour dues 港口费 — £1,200 (2026)\n第二行：潮汐表 ✓ 🌊\n";
 
-describe("Tier A: UTF-8, GB18030 and marked UTF-16 read to the bit as before (#4032)", () => {
+describe("Strict UTF-8, GB18030 and marked UTF-16 read to the bit as before (#4032)", () => {
   test("UTF-8, with and without its mark, byte for byte and sure", () => {
     for (const text of [ENGLISH, MIXED, "", "\ufeff标题\n正文", ...chinese.slice(0, 200)]) {
       const bytes = new TextEncoder().encode(text);
       expect(readText(bytes)).toEqual({
-        text: decodeAsMain(bytes),
+        text: decodeDefaultOrder(bytes),
         unsure: false,
         encoding: "utf-8",
       });
@@ -33,7 +33,7 @@ describe("Tier A: UTF-8, GB18030 and marked UTF-16 read to the bit as before (#4
       for (const endian of ["le", "be"] as const) {
         const bytes = utf16(text, endian, true);
         expect(readText(bytes)).toEqual({
-          text: decodeAsMain(bytes),
+          text: decodeDefaultOrder(bytes),
           unsure: false,
           encoding: `utf-16${endian}`,
         });
@@ -54,7 +54,7 @@ describe("Tier A: UTF-8, GB18030 and marked UTF-16 read to the bit as before (#4
         // Normal GBK: not valid UTF-8.
       }
       expect(readText(bytes), text).toEqual({
-        text: decodeAsMain(bytes),
+        text: decodeDefaultOrder(bytes),
         unsure: false,
         encoding: validUtf8 ? "utf-8" : "gb18030",
       });
@@ -62,7 +62,7 @@ describe("Tier A: UTF-8, GB18030 and marked UTF-16 read to the bit as before (#4
     for (let at = 0; at < chinese.length; at += 10) {
       const bytes = encode("gb18030", chinese.slice(at, at + 10).join("\n"));
       const read = readText(bytes);
-      expect(read?.text).toBe(decodeAsMain(bytes));
+      expect(read?.text).toBe(decodeDefaultOrder(bytes));
       expect(read?.unsure, chinese.slice(at, at + 10).join("\n")).toBe(false);
     }
   });
@@ -88,7 +88,7 @@ describe("Tier A: UTF-8, GB18030 and marked UTF-16 read to the bit as before (#4
     ]) {
       const bytes = new TextEncoder().encode(text);
       expect(readText(bytes), text).toEqual({
-        text: decodeAsMain(bytes),
+        text: decodeDefaultOrder(bytes),
         unsure: false,
         encoding: "utf-8",
       });
@@ -96,7 +96,7 @@ describe("Tier A: UTF-8, GB18030 and marked UTF-16 read to the bit as before (#4
   });
 });
 
-describe("T3: literal cases and Guards G1, G2, G3 (#4032)", () => {
+describe("Literal cases and damaged-UTF-8, zero-byte and damaged-GBK handling (#4032)", () => {
   test.each([
     "推荐《となりのトトロ》。",
     "我们公司かわいい",
@@ -104,38 +104,38 @@ describe("T3: literal cases and Guards G1, G2, G3 (#4032)", () => {
     "詔鹡h",
     "谢伟の打印纸",
     "胶带面积：252の",
-  ])("Tier A GB18030 literal %s reads sure with previous default text", (text) => {
+  ])("strict GB18030 literal %s reads sure with previous default text", (text) => {
     const bytes = encode("gb18030", text);
     expect(readText(bytes)).toEqual({
-      text: decodeAsMain(bytes),
+      text: decodeDefaultOrder(bytes),
       unsure: false,
       encoding: "gb18030",
     });
   });
 
-  test("Tier A keeps backspaces in Status: ok\\b\\bOK done", () => {
+  test("strict UTF-8 keeps backspaces in Status: ok\\b\\bOK done", () => {
     const text = "Status: ok\u0008\u0008OK done";
     const bytes = new TextEncoder().encode(text);
     expect(readText(bytes)).toEqual({
-      text: decodeAsMain(bytes),
+      text: decodeDefaultOrder(bytes),
       unsure: false,
       encoding: "utf-8",
     });
     expect(readText(bytes)?.text).toBe(text);
   });
 
-  test("Tier A keeps backspaces in N\\bNAME", () => {
+  test("strict UTF-8 keeps backspaces in N\\bNAME", () => {
     const text = "N\u0008NAME";
     const bytes = new TextEncoder().encode(text);
     expect(readText(bytes)).toEqual({
-      text: decodeAsMain(bytes),
+      text: decodeDefaultOrder(bytes),
       unsure: false,
       encoding: "utf-8",
     });
     expect(readText(bytes)?.text).toBe(text);
   });
 
-  test("G1: Budget with UTF-8 € and Latin-1 caf<E9> stays lossy UTF-8, flagged, never 1252 or sure", () => {
+  test("Budget with UTF-8 € and Latin-1 caf<E9> stays lossy UTF-8, flagged, never 1252 or sure", () => {
     const bytes = new Uint8Array([
       ...new TextEncoder().encode("Budget: 1,200 € total.\nSee you at the caf"),
       0xe9,
@@ -148,7 +148,7 @@ describe("T3: literal cases and Guards G1, G2, G3 (#4032)", () => {
     });
   });
 
-  test("G1 counter-cases: Windows-1251 Ukrainian (дії/події) and Russian (Её) still read as windows-1251", () => {
+  test("Windows-1251 Ukrainian (дії/події) and Russian (Её) still read as windows-1251", () => {
     const ukrainian =
       "Усі важливі події цього тижня зафіксовано у звіті відділу планування. Наступні дії команди узгоджено на нараді у понеділок вранці. Фінансовий звіт за перший квартал передано керівництву для перевірки. Документи щодо постачання обладнання зберігаються у спільному архіві. Оновлений графік роботи підрозділу набуває чинності з наступного місяця.\n";
     expect(readText(encode("windows-1251", ukrainian))).toEqual({
@@ -165,7 +165,7 @@ describe("T3: literal cases and Guards G1, G2, G3 (#4032)", () => {
     });
   });
 
-  test("G2: unmarked UTF-16LE 共25个字段。 decodes as that sentence, never GB18030", () => {
+  test("unmarked UTF-16LE 共25个字段。 decodes as that sentence, never GB18030", () => {
     const bytes = new Uint8Array([
       0x71, 0x51, 0x32, 0x00, 0x35, 0x00, 0x2a, 0x4e, 0x57, 0x5b, 0xb5, 0x6b, 0x02, 0x30,
     ]);
@@ -178,7 +178,7 @@ describe("T3: literal cases and Guards G1, G2, G3 (#4032)", () => {
     });
   });
 
-  test("G2: stray zero bytes in UTF-8 are stripped; non-UTF-8 non-UTF-16 with a zero byte is refused", () => {
+  test("stray zero bytes in UTF-8 are stripped; non-UTF-8 non-UTF-16 with a zero byte is refused", () => {
     const strayUtf8 = new TextEncoder().encode("Spring tides\u0000 happen at new moon.\n\u0000");
     expect(readText(strayUtf8)).toEqual({
       text: "Spring tides happen at new moon.\n",
@@ -191,7 +191,7 @@ describe("T3: literal cases and Guards G1, G2, G3 (#4032)", () => {
     expect(readText(latinWithZero)).toBeNull();
   });
 
-  test("G3: damaged GBK (cut last character or one bad byte) reads as GB18030 with U+FFFD, flagged, never single-byte", () => {
+  test("damaged GBK (cut last character or one bad byte) reads as GB18030 with U+FFFD, flagged, never single-byte", () => {
     const full = encode("gb18030", "第一季度港口费用为一百二十万元。\n明天下午三点开会。");
     const cut = full.subarray(0, full.length - 1);
     expect(readText(cut)).toEqual({
@@ -217,7 +217,7 @@ const FRENCH =
 const PORTUGUESE = "Produto;Descrição;Preço\nCafé;Grão torrado;12,50\n";
 const RUSSIAN = "Отчёт о продажах за третий квартал.\nВстреча назначена на понедельник.\n";
 
-describe("Tier B: non-UTF-8 files broken under the previous default read right (#4032)", () => {
+describe("Non-UTF-8 files broken under the previous default read right (#4032)", () => {
   test.each([
     ["Windows-1252 (French)", "windows-1252", FRENCH],
     ["Windows-1252 (Portuguese)", "windows-1252", PORTUGUESE],
@@ -247,13 +247,12 @@ describe("Tier B: non-UTF-8 files broken under the previous default read right (
     expect(readText(encode(encoding, text))).toEqual({ text, unsure: false, encoding });
   });
 
-  test("unmarked UTF-16LE and UTF-16BE (Latin and CJK with zero bytes)", () => {
+  test("unmarked UTF-16LE and UTF-16BE (sure only when holding ASCII/space/digit/line-end zero bytes)", () => {
     for (const text of [
       ENGLISH.replace(/\r\n/g, "\n"),
       MIXED,
-      "会议纪要第三季度销售报告",
-      // 销 and 最 are U+9500 and U+6700: zero bytes on the other side.
-      "本季度公司整体销售额同比增长百分之十二，其中华东地区贡献最大。",
+      "会议纪要第三季度销售报告\n",
+      "本季度公司整体销售额同比增长百分之十二，其中华东地区贡献最大。\n",
     ]) {
       expect(readText(utf16(text, "le", false))).toEqual({
         text,
@@ -263,6 +262,22 @@ describe("Tier B: non-UTF-8 files broken under the previous default read right (
       expect(readText(utf16(text, "be", false))).toEqual({
         text,
         unsure: false,
+        encoding: "utf-16be",
+      });
+    }
+    // Without ASCII/space/digit/line-end zero bytes, unmarked UTF-16 is never sure.
+    for (const text of [
+      "会议纪要第三季度销售报告",
+      "本季度公司整体销售额同比增长百分之十二，其中华东地区贡献最大。",
+    ]) {
+      expect(readText(utf16(text, "le", false))).toEqual({
+        text,
+        unsure: true,
+        encoding: "utf-16le",
+      });
+      expect(readText(utf16(text, "be", false))).toEqual({
+        text,
+        unsure: true,
         encoding: "utf-16be",
       });
     }
@@ -284,7 +299,7 @@ describe("Tier B: non-UTF-8 files broken under the previous default read right (
       const bytes = encode(encoding, text);
       const read = readText(bytes);
       expect(read, text).not.toBeNull();
-      if (read && read.text !== text && read.text !== decodeAsMain(bytes)) {
+      if (read && read.text !== text && read.text !== decodeDefaultOrder(bytes)) {
         expect(read.unsure, text).toBe(true);
       }
     }
@@ -302,7 +317,7 @@ describe("Tier B: non-UTF-8 files broken under the previous default read right (
   test("decodeDocumentText decodes with the recorded label, or as the previous default when null", () => {
     const frenchBytes = encode("windows-1252", FRENCH);
     expect(decodeDocumentText(frenchBytes, "windows-1252")).toBe(FRENCH);
-    expect(decodeDocumentText(frenchBytes, null)).toBe(decodeAsMain(frenchBytes));
+    expect(decodeDocumentText(frenchBytes, null)).toBe(decodeDefaultOrder(frenchBytes));
     expect(decodeDocumentText(frenchBytes, undefined)).toBe(FRENCH);
   });
 
@@ -358,7 +373,7 @@ describe("T4: every remaining threshold constant is pinned by a boundary test (#
       ...encode("windows-1252", "café thé "),
     ]);
     expect(readText(at50)).toEqual({
-      text: decodeAsMain(at50),
+      text: decodeDefaultOrder(at50),
       unsure: true,
       encoding: "utf-8",
     });
@@ -432,12 +447,27 @@ describe("T4: every remaining threshold constant is pinned by a boundary test (#
     });
   });
 
-  test("MIN_NON_ASCII_SINGLE (1): symbol-only non-ASCII byte with 0 letters stays lossy UTF-8", () => {
+  test("MIN_NON_ASCII_SINGLE (1): symbol-only non-ASCII byte with low score stays unsure; English curly quotes/dash/ellipsis is sure", () => {
     const symbolOnly = new Uint8Array([0xa9, 0x20, 0x41, 0x0a]);
     expect(readText(symbolOnly)).toEqual({
-      text: "\ufffd A\n",
+      text: "© A\n",
       unsure: true,
-      encoding: "utf-8",
+      encoding: "windows-1252",
+    });
+    const englishQuotes = "“Hello,” she said — ‘not yet…’\n";
+    expect(readText(encode("windows-1252", englishQuotes))).toEqual({
+      text: englishQuotes,
+      unsure: false,
+      encoding: "windows-1252",
+    });
+  });
+
+  test("SINGLE_NON_LATIN_MIN_WORDS (3): 2 Cyrillic words stay unsure; 3 Cyrillic words of 3+ letters can be sure", () => {
+    expect(readText(encode("windows-1251", "Встреча завтра\n"))?.unsure).toBe(true);
+    expect(readText(encode("windows-1251", "Встреча назначена на понедельник утром.\n"))).toEqual({
+      text: "Встреча назначена на понедельник утром.\n",
+      unsure: false,
+      encoding: "windows-1251",
     });
   });
 
@@ -469,7 +499,7 @@ describe("T4: every remaining threshold constant is pinned by a boundary test (#
     expect(read?.unsure).toBe(true);
   });
 
-  test("SINGLE_COMPETING_LATIN_MIN_BEYOND (4): competing Latin reading with fewer than 4 non-ASCII letters is flagged", () => {
+  test("SINGLE_COMPETING_LATIN_MIN_BEYOND (4): competing Latin reading with fewer than 4 non-ASCII chars is flagged", () => {
     const read = readText(
       encode("windows-1252", "La riunione della banca si tiene lunedi mattina in città, caffè.\n"),
     );
@@ -478,5 +508,85 @@ describe("T4: every remaining threshold constant is pinned by a boundary test (#
       unsure: true,
       encoding: "windows-1252",
     });
+  });
+});
+
+describe("Review regression literals: F1, F3, F4, F5c (#4032)", () => {
+  test("F1: non-zero-byte files with multiple control codes are never refused as binary", () => {
+    const hiveRow = new Uint8Array([
+      0x31, 0x01, 0x4a, 0x6f, 0x73, 0xe9, 0x02, 0x41, 0x6e, 0x61, 0x01, 0x4d, 0x61, 0x64, 0x72,
+      0x69, 0x64, 0x0a, 0x32, 0x01, 0x4c, 0x75, 0x69, 0x73, 0x02, 0x45, 0x76, 0x61, 0x01, 0x53,
+      0x65, 0x76, 0x69, 0x6c, 0x6c, 0x61, 0x0a,
+    ]);
+    const hive30 = new Uint8Array(hiveRow.length * 15);
+    for (let i = 0; i < 15; i++) hive30.set(hiveRow, i * hiveRow.length);
+    const termBody =
+      Array.from({ length: 40 }, (_, i) => `\x1b[32m[ok]\x1b[0m step ${i + 1} done\r\n`).join("") +
+      "\x08".repeat(16);
+    const termLog = new Uint8Array([...new TextEncoder().encode(termBody), 0xff, 0x0a]);
+
+    for (const bytes of [hiveRow, hive30, termLog]) {
+      const read = readText(bytes);
+      expect(read).not.toBeNull();
+      expect(read?.unsure).toBe(true);
+      expect(read?.text).toBe(decodeDefaultOrder(bytes));
+      expect(decodeDocumentText(bytes, read?.encoding)).toBe(read?.text);
+    }
+  });
+
+  test("F3(iii): named damaged-ASCII, short high-byte and non-zero UTF-16 junk inputs are never sure", () => {
+    const mustNotBeSure: [string, Uint8Array][] = [
+      ["Fridaž (1252)", encode("windows-1252", "Meeting on Fridaž afternoon.\n")],
+      ["Fridaž bare (1252)", encode("windows-1252", "Fridaž")],
+      ["duÿ (1252)", encode("windows-1252", "Payment duÿ on Monday.\n")],
+      ["duÿ bare (1252)", encode("windows-1252", "duÿ")],
+      ["Tßtal … ¸ (1252)", encode("windows-1252", "Tßtal … ¸\n")],
+      ["c8 ff 92 eb ec", new Uint8Array([0xc8, 0xff, 0x92, 0xeb, 0xec])],
+      ["e0 ec c3 e6 d6", new Uint8Array([0xe0, 0xec, 0xc3, 0xe6, 0xd6])],
+      ["ec e5 e0 cd ef", new Uint8Array([0xec, 0xe5, 0xe0, 0xcd, 0xef])],
+      [
+        "ac 25 54 68 45 5c d8 71 66 5a 64 57",
+        new Uint8Array([0xac, 0x25, 0x54, 0x68, 0x45, 0x5c, 0xd8, 0x71, 0x66, 0x5a, 0x64, 0x57]),
+      ],
+      ["non-zero UTF-16 CJK", utf16("第一季度港口费用", "le", false)],
+      ["non-zero UTF-16 CJK BE", utf16("第一季度港口费用", "be", false)],
+      ["lone closing quote in ASCII", encode("windows-1252", "Please review th” report.\n")],
+      ["lone trailing em-dash in ASCII", encode("windows-1252", "Check the amount— today.\n")],
+      ["lone guillemet in ASCII", encode("windows-1252", "Pleas» confirm receipt.\n")],
+    ];
+    for (const [label, bytes] of mustNotBeSure) {
+      const read = readText(bytes);
+      expect(read, label).not.toBeNull();
+      expect(read?.unsure, label).toBe(true);
+    }
+  });
+
+  test("F4: stray zero byte inside a UTF-8 character gives identical text in readText and viewer", () => {
+    const bytes = new Uint8Array([
+      0x63, 0x61, 0x66, 0xc3, 0x00, 0xa9, 0x20, 0x61, 0x75, 0x20, 0x6c, 0x61, 0x69, 0x74, 0x0a,
+    ]);
+    const read = readText(bytes);
+    expect(read).toEqual({
+      text: "café au lait\n",
+      unsure: false,
+      encoding: "utf-8",
+    });
+    expect(decodeDocumentText(bytes, read?.encoding)).toBe("café au lait\n");
+    expect(decodeWithEncoding(bytes, "utf-8")).toBe("café au lait\n");
+  });
+
+  test("F5(c): tied single-byte readings pick windows-1252 first (unsure), never lossy UTF-8", () => {
+    const tied = encode("windows-1252", "koñ\n");
+    const read = readText(tied);
+    expect(read).toEqual({
+      text: "koñ\n",
+      unsure: true,
+      encoding: "windows-1252",
+    });
+    // French 40-letter text with à/é/ô reads cleanly as windows-1252 (never U+FFFD).
+    const french = "Le café est fermé le dimanche.\nMerci, à bientôt.\n";
+    const readFrench = readText(encode("windows-1252", french));
+    expect(readFrench?.text).toBe(french);
+    expect(readFrench?.encoding).toBe("windows-1252");
   });
 });

@@ -8,7 +8,13 @@
  * a Markdown file. Pure: the worker indexes with it and the viewer shows what
  * it made.
  */
-import { decodeAsMain, decodeWithEncoding, type ReadText, readDecoded, readText } from "../decode";
+import {
+  decodeDefaultOrder,
+  decodeWithEncoding,
+  type ReadText,
+  readDecoded,
+  readText,
+} from "../decode";
 import { ExtractionError } from "./errors";
 import { decodeHtmlEntities } from "./htmlEntities";
 
@@ -160,7 +166,7 @@ export function readHtml(
   bytes: Uint8Array,
   textEncoding?: string | null,
   documentId?: string,
-): { markdown: string; unsure: boolean; encoding: string } {
+): { markdown: string; unsure: boolean; damaged: boolean; encoding: string } {
   if (bytes.byteLength > MAX_HTML_BYTES) {
     throw new ExtractionError("too-large", "Too large to open (limit 64 MB).");
   }
@@ -171,6 +177,7 @@ export function readHtml(
   return {
     markdown: htmlTextToMarkdown(source.text),
     unsure: source.unsure,
+    damaged: source.unsure && source.text.includes("\ufffd"),
     encoding: source.encoding,
   };
 }
@@ -255,7 +262,7 @@ function decodeHtml(
     }
   }
   if (textEncoding === null) {
-    const text = decodeAsMain(bytes);
+    const text = decodeDefaultOrder(bytes);
     return text === null ? null : { text, unsure: false, encoding: "utf-8" };
   }
   return readText(bytes);

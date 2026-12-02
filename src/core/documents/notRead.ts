@@ -1,4 +1,4 @@
-import { noTextReason } from "../../shared/unreadFiles";
+import { encodingDisplayName, noTextReason } from "../../shared/unreadFiles";
 import type { Document, DocumentKind, UnreadFile, UnreadParts } from "../api";
 
 const fmt = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -75,6 +75,10 @@ function otherPartsLine(parts: UnreadParts): string | null {
   if (parts.characters) {
     sentences.push(
       "Some characters may be misread: the file's text encoding couldn't be told for sure.",
+    );
+  } else if (parts.encoding) {
+    sentences.push(
+      `Read as ${encodingDisplayName(parts.encoding)}; the file's text encoding couldn't be told for sure.`,
     );
   }
   for (const [names, where] of [

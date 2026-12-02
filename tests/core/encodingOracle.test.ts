@@ -1,13 +1,13 @@
 /**
- * T1 & T2 oracle checks for the two-tier text decoder (#4032):
+ * Oracle checks for the text decoder (#4032):
  *
  * The previous default decoder is copied here verbatim (not imported from `src`) so no edit inside
  * `src/core/documents/decode.ts` can hide a divergence. Whenever that oracle takes a strict branch
  * (BOM UTF-16, strict UTF-8, or strict GB18030 with no zero byte), `readText` must match its text
- * to the bit with `unsure: false` (Tier A by construction).
+ * to the bit with `unsure: false`.
  */
 import { describe, expect, test } from "vitest";
-import { readText } from "../../src/core/documents/decode";
+import { decodeDocumentText, readText } from "../../src/core/documents/decode";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
 import {
   controlDelimited,
@@ -164,8 +164,8 @@ function randomAndMixedInputs(count: number, seed: number): Uint8Array[] {
   return inputs;
 }
 
-describe("Two-tier oracle invariant T1 & Tier B sure inventory T2 (#4032)", () => {
-  test("T1: every strict oracle input matches to the bit with unsure: false, and T2 lists every Tier B sure reading", () => {
+describe("Strict default oracle invariant and rival sure inventory (#4032)", () => {
+  test("every strict oracle input matches to the bit with unsure: false, and viewer matches Passages everywhere", () => {
     const before = readRightBefore(2000);
     const corpusInputs: Uint8Array[] = [
       ...utf8B1Corpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
@@ -199,11 +199,18 @@ describe("Two-tier oracle invariant T1 & Tier B sure inventory T2 (#4032)", () =
     const t2Corpora = new Map<string, number>();
     const t2Random = new Map<string, number>();
     const unexpectedSure: string[] = [];
+    let viewerMismatches = 0;
 
     for (let idx = 0; idx < corpusInputs.length; idx++) {
       const bytes = corpusInputs[idx] as Uint8Array;
       const oracle = previousDefaultOracle(bytes);
       const read = readText(bytes);
+      if (read !== null && decodeDocumentText(bytes, read.encoding) !== read.text) {
+        viewerMismatches++;
+      }
+      if (!bytes.includes(0) && read === null) {
+        unexpectedSure.push(`non-zero input refused at index ${idx}`);
+      }
       if (oracle.strict) {
         strictChecked++;
         if (
@@ -218,25 +225,30 @@ describe("Two-tier oracle invariant T1 & Tier B sure inventory T2 (#4032)", () =
         t2Total.set(read.encoding, (t2Total.get(read.encoding) ?? 0) + 1);
         const bucket = idx < corpusCount ? t2Corpora : t2Random;
         bucket.set(read.encoding, (bucket.get(read.encoding) ?? 0) + 1);
-        // Guard G2: zero-byte inputs may only be sure as unmarked UTF-16 or stray-zero strict UTF-8.
+        // Zero-byte inputs may only be sure as unmarked UTF-16 or stray-zero strict UTF-8.
         if (bytes.includes(0) && read.encoding !== "utf-8" && !read.encoding.startsWith("utf-16")) {
           unexpectedSure.push(`zero-byte sure as ${read.encoding}`);
         }
-        // Guard G3: damaged GB18030 is never sure in Tier B.
+        // Non-zero-byte inputs are never sure as unmarked UTF-16.
+        if (!bytes.includes(0) && read.encoding.startsWith("utf-16")) {
+          unexpectedSure.push(`non-zero input sure as ${read.encoding}`);
+        }
+        // Damaged GB18030 is never sure.
         if (read.encoding === "gb18030") {
-          unexpectedSure.push("Tier B gb18030 marked sure");
+          unexpectedSure.push("non-strict gb18030 marked sure");
         }
       }
     }
 
     const fmt = (m: Map<string, number>) => JSON.stringify(Object.fromEntries([...m].sort()));
     console.log(
-      `T1 total=${corpusInputs.length} (corpora=${corpusCount}, random=${T1_RANDOM_COUNT}, seed=${T1_SEED}), strictChecked=${strictChecked}, tierADiffs=${tierADiffs}`,
+      `T1 total=${corpusInputs.length} (corpora=${corpusCount}, random=${T1_RANDOM_COUNT}, seed=${T1_SEED}), strictChecked=${strictChecked}, tierADiffs=${tierADiffs}, viewerMismatches=${viewerMismatches}`,
     );
     console.log(`T2 total=${fmt(t2Total)}`);
     console.log(`T2 corpora=${fmt(t2Corpora)} random=${fmt(t2Random)}`);
     expect(strictChecked).toBeGreaterThan(100_000);
     expect(tierADiffs).toBe(0);
+    expect(viewerMismatches).toBe(0);
     expect(unexpectedSure).toEqual([]);
   });
 });

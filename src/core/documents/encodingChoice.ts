@@ -1,10 +1,10 @@
 /**
- * Tier B encoding choice for text files that neither BOM UTF-16, strict UTF-8 nor strict GB18030
- * decoded cleanly without zero bytes (#4032). Pure, with no Node imports: processing and the
- * Document viewer share it.
+ * Encoding choice for text files that neither BOM UTF-16, strict UTF-8 nor strict GB18030 decoded
+ * cleanly without zero bytes (#4032). Pure, with no Node imports: processing and the Document
+ * viewer share it.
  *
- * When no rival clears its evidence and margin thresholds, the reading every release before this
- * one gave (lossy UTF-8, flagged) stays untouched.
+ * When no rival clears its evidence and margin thresholds, the reading stays unsure or falls back
+ * to lossy UTF-8 for damaged UTF-8.
  */
 import {
   isDamagedGb18030,
@@ -47,10 +47,26 @@ export const SINGLE_COMPETING_SURE_SCORE = 50;
 export const SINGLE_COMPETING_MARGIN = 25;
 export const SINGLE_COMPETING_MIN_LETTERS = 24;
 export const SINGLE_COMPETING_LATIN_MIN_BEYOND = 4;
+export const SINGLE_NON_LATIN_MIN_WORDS = 3;
 
 /**
- * Unmarked CJK UTF-16 on even-length bytes holding zero bytes (for example `"共25个字段。"` or
- * CJK containing U+xx00 characters), scored only between UTF-16LE and UTF-16BE.
+ * Whether decoded UTF-16 text contains an ASCII space, tab, line end, digit or printable letter
+ * (whose UTF-16 code unit holds a zero high byte).
+ */
+function hasUtf16AsciiZero(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 0x09 || code === 0x0a || code === 0x0d || (code >= 0x20 && code <= 0x7e)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Unmarked CJK UTF-16 on even-length bytes holding zero bytes (for example `"共25个字段。"`),
+ * scored only between UTF-16LE and UTF-16BE. Marked sure only when the decoded sample holds the
+ * zero bytes UTF-16 writes for spaces, digits, line ends or ASCII letters.
  */
 export function chooseUtf16WithoutMark(bytes: Uint8Array): EncodingChoice | null {
   if (bytes.length < UTF16_MIN_CJK * 2 || bytes.length % 2 !== 0) return null;
@@ -64,13 +80,13 @@ export function chooseUtf16WithoutMark(bytes: Uint8Array): EncodingChoice | null
   const lead = readings[1] ? best.likelihood - readings[1].likelihood : best.bits;
   const minLead = Math.min(best.bits, lead);
   if (minLead < REPLACE_MARGIN_BITS) return null;
-  const sure = minLead >= SURE_MARGIN_BITS;
+  const sure = minLead >= SURE_MARGIN_BITS && hasUtf16AsciiZero(best.sample);
   return full
     ? { encoding: best.encoding, text: best.sample, sure }
     : { encoding: best.encoding, text: null, sure, strict: true };
 }
 
-/** Decides a Tier B encoding for non-zero bytes without decoding large files more than once. */
+/** Decides an encoding for non-zero bytes without decoding large files more than once. */
 export function chooseEncoding(
   bytes: Uint8Array,
   options: { rejected?: ReadonlySet<string>; allowSingleSure?: boolean } = {},
@@ -88,7 +104,7 @@ export function chooseEncoding(
     (reading) => !rejected?.has(reading.encoding),
   );
 
-  // Unmarked UTF-16 without zero-byte rhythm never beats a fitting single-byte reading.
+  // Unmarked UTF-16 without zero bytes never beats a fitting single-byte reading and is never sure.
   const eligibleMultibyte =
     fitting.length > 0
       ? multibyte.filter((reading) => !reading.encoding.startsWith("utf-16"))
@@ -97,6 +113,7 @@ export function chooseEncoding(
   const sortedMb = [...eligibleMultibyte].sort((a, b) => b.likelihood - a.likelihood);
   const bestMb = sortedMb[0];
 
+  // Stable sort preserves SINGLE_BYTE tie-breaking order (windows-1252 first).
   const sortedSingle = [...fitting].sort((a, b) => b.score - a.score);
   const bestSingle = sortedSingle[0];
   const secondSingle = sortedSingle[1];
@@ -123,14 +140,19 @@ export function chooseEncoding(
       );
     const minLead = Math.min(bestMb.bits, leadOverRivals);
     if (minLead >= REPLACE_MARGIN_BITS) {
-      const sure = bestMb.hasFullWidth && !singleCanContestMb && minLead >= SURE_MARGIN_BITS;
+      // A file of only non-zero bytes is never sure as unmarked UTF-16.
+      const sure =
+        !bestMb.encoding.startsWith("utf-16") &&
+        bestMb.hasFullWidth &&
+        !singleCanContestMb &&
+        minLead >= SURE_MARGIN_BITS;
       return full
         ? { encoding: bestMb.encoding, text: bestMb.sample, sure }
         : { encoding: bestMb.encoding, text: null, sure, strict: true };
     }
   }
 
-  // Guard G3: a damaged GBK file reads as lossy GB18030 with U+FFFD, flagged; never single-byte.
+  // A damaged GBK file reads as lossy GB18030 with U+FFFD, flagged, rather than single-byte.
   if (!rejected?.has("gb18030") && isDamagedGb18030(sample)) {
     return { encoding: "gb18030", text: null, sure: false };
   }
@@ -138,21 +160,22 @@ export function chooseEncoding(
   if (bestSingle !== undefined && bestSingle.beyond >= MIN_NON_ASCII_SINGLE) {
     const lone = fitting.length === 1;
     const margin = secondSingle ? bestSingle.score - secondSingle.score : bestSingle.score;
-    if (lone || margin > 0) {
-      const singleLeads = lone
-        ? bestSingle.score >= SINGLE_LONE_SURE_SCORE
-        : bestSingle.score >= SINGLE_COMPETING_SURE_SCORE &&
-          enoughCompetingSingle(bestSingle) &&
-          margin >= SINGLE_COMPETING_MARGIN;
-      const mbRivalStrong = eligibleMultibyte.some(
-        (reading) => reading.hasFullWidth && reading.bits >= REPLACE_MARGIN_BITS,
-      );
-      return {
-        encoding: bestSingle.encoding,
-        text: full ? bestSingle.sample : null,
-        sure: allowSingleSure && singleLeads && !mbRivalStrong,
-      };
-    }
+    const isNonLatin = bestSingle.encoding in NON_LATIN_SCRIPT_OF;
+    const enoughNonLatinWords = !isNonLatin || bestSingle.longWords >= SINGLE_NON_LATIN_MIN_WORDS;
+    const singleLeads = lone
+      ? enoughNonLatinWords && bestSingle.loneScore >= SINGLE_LONE_SURE_SCORE
+      : enoughNonLatinWords &&
+        bestSingle.score >= SINGLE_COMPETING_SURE_SCORE &&
+        enoughCompetingSingle(bestSingle) &&
+        margin >= SINGLE_COMPETING_MARGIN;
+    const mbRivalStrong = eligibleMultibyte.some(
+      (reading) => reading.hasFullWidth && reading.bits >= REPLACE_MARGIN_BITS,
+    );
+    return {
+      encoding: bestSingle.encoding,
+      text: full ? bestSingle.sample : null,
+      sure: allowSingleSure && singleLeads && !mbRivalStrong,
+    };
   }
 
   return fallbackLossyUtf8();

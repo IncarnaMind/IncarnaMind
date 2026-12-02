@@ -112,7 +112,7 @@ function UnreadFileRow({ file }: { file: UnreadFile }) {
             {t("unread.file.reason", {
               reason:
                 file.reason === "parts" && file.parts
-                  ? unreadPartsText(file.parts, t, { linked: file.linked, utf8: file.utf8 })
+                  ? unreadPartsText(file.parts, t, { linked: file.linked })
                   : lockedPdf
                     ? t("unread.reason.passwordPdf")
                     : t(UNREAD_REASON_KEYS[file.reason], { extension: file.extension ?? "" }),

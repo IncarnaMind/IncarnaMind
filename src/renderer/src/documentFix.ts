@@ -3,6 +3,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { olderOfficeStep } from "../../shared/skippedFiles";
 import {
   CONTENT_KIND_NAMES,
+  encodingDisplayName,
   failureExtension,
   isOlderOffice,
   noTextReason,
@@ -58,14 +59,22 @@ export function documentFix(doc: Document): DocumentFix | null {
     };
   }
   if (doc.status !== "failed" && doc.status !== "queued" && doc.status !== "extracting") {
-    if (!doc.unreadParts?.characters) return null;
-    const reason: MessageKey =
-      doc.textEncoding === "utf-8"
-        ? "library.fix.charactersUtf8"
-        : doc.linkedFolderId != null
-          ? "library.fix.charactersLinked"
-          : "library.fix.characters";
-    return { reason, open: false, retry: null };
+    if (doc.unreadParts?.characters) {
+      const reason: MessageKey =
+        doc.linkedFolderId != null ? "library.fix.charactersLinked" : "library.fix.characters";
+      return { reason, open: false, retry: null };
+    }
+    if (doc.unreadParts?.encoding) {
+      const reason: MessageKey =
+        doc.linkedFolderId != null ? "library.fix.encodingLinked" : "library.fix.encoding";
+      return {
+        reason,
+        params: { encoding: encodingDisplayName(doc.unreadParts.encoding) },
+        open: false,
+        retry: null,
+      };
+    }
+    return null;
   }
   if (doc.status !== "failed" || !doc.failure) return null;
   switch (doc.failure.reason) {

@@ -221,18 +221,52 @@ describe("An odd file's fix says what it is and what to do (#4032)", () => {
       "Some characters couldn’t be read: save it as UTF-8",
     );
     expect(zh("library.fix.charactersLinked")).toBe("有些字符未能读取：请另存为 UTF-8 编码");
-    const utf8Unsure = doc({
+    const utf8Damaged = doc({
       kind: "text",
       linkedFolderId: null,
       textEncoding: "utf-8",
       unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], characters: true },
     });
-    expect(documentFix(utf8Unsure)).toEqual({
-      reason: "library.fix.charactersUtf8",
+    expect(documentFix(utf8Damaged)).toEqual({
+      reason: "library.fix.characters",
       open: false,
       retry: null,
     });
-    expect(en("library.fix.charactersUtf8")).toBe("Some characters couldn’t be read");
-    expect(zh("library.fix.charactersUtf8")).toBe("有些字符未能读取");
+    const guessedAdded = doc({
+      kind: "text",
+      linkedFolderId: null,
+      textEncoding: "windows-1252",
+      unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], encoding: "windows-1252" },
+    });
+    expect(documentFix(guessedAdded)).toEqual({
+      reason: "library.fix.encoding",
+      params: { encoding: "Windows-1252" },
+      open: false,
+      retry: null,
+    });
+    expect(en("library.fix.encoding", { encoding: "Windows-1252" })).toBe(
+      "Read as Windows-1252 — if the letters look wrong, save it as UTF-8 and add it again",
+    );
+    expect(zh("library.fix.encoding", { encoding: "Windows-1252" })).toBe(
+      "已按 Windows-1252 读取，如果文字显示有误，请另存为 UTF-8 编码，然后重新添加",
+    );
+    const guessedLinked = doc({
+      kind: "text",
+      linkedFolderId: "linked-folder-1",
+      textEncoding: "windows-1251",
+      unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [], encoding: "windows-1251" },
+    });
+    expect(documentFix(guessedLinked)).toEqual({
+      reason: "library.fix.encodingLinked",
+      params: { encoding: "Windows-1251" },
+      open: false,
+      retry: null,
+    });
+    expect(en("library.fix.encodingLinked", { encoding: "Windows-1251" })).toBe(
+      "Read as Windows-1251 — if the letters look wrong, save it as UTF-8",
+    );
+    expect(zh("library.fix.encodingLinked", { encoding: "Windows-1251" })).toBe(
+      "已按 Windows-1251 读取，如果文字显示有误，请另存为 UTF-8 编码",
+    );
   });
 });

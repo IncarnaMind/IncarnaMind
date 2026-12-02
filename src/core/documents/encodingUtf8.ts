@@ -7,7 +7,7 @@
 export const SAMPLE_BYTES = 64 * 1024;
 const CONTEXT_BYTES = 256;
 
-/** Share of high bytes in valid UTF-8 multi-byte sequences at or above which Tier B keeps lossy UTF-8. */
+/** Share of high bytes in valid UTF-8 sequences at or above which non-strict bytes keep lossy UTF-8. */
 export const UTF8_DAMAGED_TEXT_SHARE = 0.5;
 /** Single-byte rivals are sure only strictly below this valid-UTF-8 high-byte share. */
 export const UTF8_SINGLE_SURE_MAX_SHARE = 0.05;
@@ -55,15 +55,16 @@ export const isDamageCode = (code: number): boolean =>
 
 /**
  * Fraction of non-ASCII bytes (`>= 0x80`) in `sample` that sit inside well-formed UTF-8 multi-byte
- * sequences (excluding C1 controls, surrogates, and damage code points). Measured by bytes, not
- * characters, so one damaged byte beside valid UTF-8 keeps the reading as lossy UTF-8 while stray
- * accidental 2- or 3-byte sequences inside a long Windows-1251 document stay below the sure bound.
+ * sequences (excluding C1 controls, surrogates, and damage code points). Accidental 2-byte pairs
+ * embedded inside a run dominated by invalid UTF-8 high bytes (as in Thai Windows-874 or
+ * Ukrainian Windows-1251) are not counted as valid UTF-8, while real damaged UTF-8 words still
+ * count every valid character.
  */
 export function utf8HighByteShare(sample: Uint8Array, whole: boolean): number {
-  let validBytes = 0;
-  let totalHighBytes = 0;
-  let i = 0;
   const limit = whole ? sample.length : Math.max(0, sample.length - 3);
+  // 0 = ASCII, 1 = invalid high byte, 2 = valid 2-byte UTF-8, 3 = valid 3- or 4-byte UTF-8.
+  const kind = new Uint8Array(limit);
+  let i = 0;
   while (i < limit) {
     const b0 = sample[i] as number;
     if (b0 < 0x80) {
@@ -75,8 +76,8 @@ export function utf8HighByteShare(sample: Uint8Array, whole: boolean): number {
       if ((b1 & 0xc0) === 0x80) {
         const cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
         if (cp >= 0xa0) {
-          validBytes += 2;
-          totalHighBytes += 2;
+          kind[i] = 2;
+          if (i + 1 < limit) kind[i + 1] = 2;
           i += 2;
           continue;
         }
@@ -88,8 +89,9 @@ export function utf8HighByteShare(sample: Uint8Array, whole: boolean): number {
       if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80) {
         const cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
         if (cp >= 0x800 && !(cp >= 0xd800 && cp <= 0xdfff) && !isDamageCode(cp)) {
-          validBytes += 3;
-          totalHighBytes += 3;
+          kind[i] = 3;
+          if (i + 1 < limit) kind[i + 1] = 3;
+          if (i + 2 < limit) kind[i + 2] = 3;
           i += 3;
           continue;
         }
@@ -102,15 +104,45 @@ export function utf8HighByteShare(sample: Uint8Array, whole: boolean): number {
       if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80 && (b3 & 0xc0) === 0x80) {
         const cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
         if (cp >= 0x10000 && cp <= 0x10ffff && !isDamageCode(cp)) {
-          validBytes += 4;
-          totalHighBytes += 4;
+          kind[i] = 3;
+          if (i + 1 < limit) kind[i + 1] = 3;
+          if (i + 2 < limit) kind[i + 2] = 3;
+          if (i + 3 < limit) kind[i + 3] = 3;
           i += 4;
           continue;
         }
       }
     }
-    totalHighBytes++;
+    kind[i] = 1;
     i++;
+  }
+
+  let validBytes = 0;
+  let totalHighBytes = 0;
+  let pos = 0;
+  while (pos < limit) {
+    if (kind[pos] === 0) {
+      pos++;
+      continue;
+    }
+    let end = pos;
+    let runInvalid = 0;
+    let runValid2 = 0;
+    let runValid34 = 0;
+    while (end < limit && kind[end] !== 0) {
+      const k = kind[end] as number;
+      if (k === 1) runInvalid++;
+      else if (k === 2) runValid2++;
+      else runValid34++;
+      end++;
+    }
+    const runLen = end - pos;
+    totalHighBytes += runLen;
+    validBytes += runValid34;
+    if (runInvalid === 0 || (runValid2 + runValid34) * 4 >= runLen * 3) {
+      validBytes += runValid2;
+    }
+    pos = end;
   }
   return totalHighBytes === 0 ? 0 : validBytes / totalHighBytes;
 }

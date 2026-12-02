@@ -28,18 +28,35 @@ export interface ReadText {
 }
 
 /**
- * Decodes a TXT, Markdown or CSV file in two tiers (#4032):
+ * Whether `bytes` decodes cleanly in the strict default branches (BOM UTF-16, strict UTF-8, or
+ * strict GB18030) with no zero byte. Returns the matched encoding, or null otherwise.
+ */
+export function strictTextEncoding(
+  bytes: Uint8Array,
+): "utf-16le" | "utf-16be" | "utf-8" | "gb18030" | null {
+  const bom = byteOrderMark(bytes);
+  if (bom) {
+    const text = new TextDecoder(bom).decode(bytes);
+    return text.includes("\u0000") ? null : bom;
+  }
+  for (const candidate of ["utf-8", "gb18030"] as const) {
+    const text = strictly(candidate, bytes);
+    if (text !== null) {
+      return text.includes("\u0000") ? null : candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Decodes a TXT, Markdown or CSV file (#4032):
  *
- * Tier A — the strict branches every release before this one took (BOM UTF-16, strict UTF-8,
- * strict GB18030) whenever the decoded text holds no zero byte: returns the reading every release
- * before this one gave to the bit, sure, with no sampling, scoring, binary test or byte stripping.
+ * First tries BOM UTF-16, strict UTF-8 and strict GB18030 whenever the decoded text holds no zero
+ * byte, returning that text directly and sure with no sampling or scoring.
  *
- * Tier B — everything else (bytes the earlier decoder showed with U+FFFD or refused on a zero
- * byte): unmarked UTF-16, strict UTF-8 with stray zero bytes stripped, binary rejection, damaged
- * UTF-8 and damaged GBK guards, and rival encoding scoring.
- *
- * A flag (`unsure: true`) has only two sources: bytes the chosen reading could not decode, or a
- * Tier B rival that did not reach its sure bound.
+ * Otherwise handles bytes with zero bytes (unmarked UTF-16, stray-zero strict UTF-8, or binary
+ * refusal) and non-zero bytes (damaged UTF-8, damaged GBK, rival multibyte/single-byte encodings,
+ * or lossy UTF-8). A file with no zero byte is never refused as binary.
  */
 export function readText(bytes: Uint8Array): ReadText | null {
   const bom = byteOrderMark(bytes);
@@ -60,8 +77,8 @@ export function readText(bytes: Uint8Array): ReadText | null {
     }
   }
 
-  // Tier B: Guard G2 — bytes holding a zero byte are read as unmarked UTF-16 when that decodes
-  // the whole file, else as strict UTF-8 without stray zero bytes, else refused.
+  // Bytes holding a zero byte: unmarked UTF-16, else strict UTF-8 with stray zero bytes stripped,
+  // else refused as binary data.
   if (bytes.includes(0)) {
     const unmarked = utf16WithoutMark(bytes);
     if (unmarked) {
@@ -84,19 +101,22 @@ export function readText(bytes: Uint8Array): ReadText | null {
     if (isBinary(bytes)) return null;
     const stripped = stripZeroBytes(bytes);
     if (stripped.length === 0) return null;
-    const utf8 = strictly("utf-8", stripped);
-    if (utf8 !== null) {
-      return { text: normalizeLineEndings(utf8), unsure: false, encoding: "utf-8" };
-    }
+    const utf8 = tryDecodeStrict(bytes, "utf-8", true);
+    if (utf8 !== null) return utf8;
     return null;
   }
 
-  // Tier B: Guard G1 — damaged UTF-8 measured by share of high bytes in valid UTF-8 sequences
-  // (damaged GBK whose bytes happen to pair into 2-byte UTF-8 ranges stays with G3).
+  // A file with no zero byte is never refused as binary; heavy control bytes only keep rival
+  // encodings from replacing lossy UTF-8.
+  if (isBinary(bytes)) {
+    return decodeAndNormalize(bytes, "utf-8", false);
+  }
+
+  // Damaged UTF-8 measured by share of high bytes in valid UTF-8 sequences; damaged GBK whose
+  // bytes happen to pair into 2-byte UTF-8 ranges stays with GB18030 below.
   const { sample, whole } = sampleWindow(bytes);
   const utf8Share = utf8HighByteShare(sample, whole);
   if (utf8Share >= UTF8_DAMAGED_TEXT_SHARE && !isDamagedGb18030(sample)) {
-    if (isBinary(bytes)) return null;
     return decodeAndNormalize(bytes, "utf-8", false);
   }
   const allowSingleSure = utf8Share < UTF8_SINGLE_SURE_MAX_SHARE;
@@ -108,9 +128,11 @@ export function readText(bytes: Uint8Array): ReadText | null {
       allowSingleSure,
     });
     const utf16 = choice.encoding.startsWith("utf-16");
-    if (!utf16 && isBinary(bytes)) return null;
     if (choice.text !== null) {
-      if (utf16 && hasBinaryCharacters(choice.text)) return null;
+      if (utf16 && hasBinaryCharacters(choice.text)) {
+        rejected.add(choice.encoding);
+        continue;
+      }
       return readDecoded(choice.text, choice.sure, choice.encoding);
     }
     if (choice.strict) {
@@ -119,11 +141,17 @@ export function readText(bytes: Uint8Array): ReadText | null {
         rejected.add(choice.encoding);
         continue;
       }
-      if (utf16 && hasBinaryCharacters(result.text)) return null;
+      if (utf16 && hasBinaryCharacters(result.text)) {
+        rejected.add(choice.encoding);
+        continue;
+      }
       return result;
     }
     const result = decodeAndNormalize(bytes, choice.encoding, choice.sure);
-    if (utf16 && hasBinaryCharacters(result.text)) return null;
+    if (utf16 && hasBinaryCharacters(result.text)) {
+      rejected.add(choice.encoding);
+      continue;
+    }
     return result;
   }
 }
@@ -132,11 +160,11 @@ export function readText(bytes: Uint8Array): ReadText | null {
 export const decodeText = (bytes: Uint8Array): string | null => readText(bytes)?.text ?? null;
 
 /**
- * Decodes bytes with the reading every release before this one gave: UTF-16 by its byte-order
- * mark, else strict UTF-8, else strict GB18030, else lossy UTF-8; null if any zero byte appears.
- * Used by the viewer when a stored Document has `text_encoding = NULL`.
+ * Decodes bytes in default order: UTF-16 by its byte-order mark, else strict UTF-8, else strict
+ * GB18030, else lossy UTF-8; null if any zero byte appears. Used by the viewer when a stored
+ * Document has `text_encoding = NULL`.
  */
-export function decodeAsMain(bytes: Uint8Array): string | null {
+export function decodeDefaultOrder(bytes: Uint8Array): string | null {
   const encoding = byteOrderMark(bytes);
   let text: string | undefined;
   if (encoding) {
@@ -156,9 +184,10 @@ export function decodeAsMain(bytes: Uint8Array): string | null {
 }
 
 /**
- * Decodes bytes using a recorded `documents.text_encoding` label, matching `readDecoded`.
- * Logs with `documentId` if the stored label cannot be decoded on this platform before falling
- * back to detection (AGENTS.md rule 6).
+ * Decodes bytes using a recorded `documents.text_encoding` label, sharing `decodeAndNormalize`
+ * with `readText` so Passages and the viewer always agree (including stray zero bytes inside
+ * UTF-8 sequences). Logs with `documentId` if the stored label cannot be decoded on this platform
+ * before falling back to detection (AGENTS.md rule 6).
  */
 export function decodeWithEncoding(
   bytes: Uint8Array,
@@ -178,8 +207,8 @@ export function decodeWithEncoding(
 
 /**
  * Viewer decoder for a stored Document (#4032):
- * - `null`: read before `text_encoding` existed (or stored Passages kept on upgrade) -> the reading
- *   every release before this one gave.
+ * - `null`: no recorded encoding -> decode in default order (BOM UTF-16, strict UTF-8, strict
+ *   GB18030, else lossy UTF-8).
  * - `string`: decode with the exact encoding label recorded when its Passages were built.
  * - `undefined`: no recorded Document -> auto-detect via `decodeText`.
  */
@@ -188,7 +217,7 @@ export function decodeDocumentText(
   textEncoding: string | null | undefined,
   documentId?: string,
 ): string | null {
-  if (textEncoding === null) return decodeAsMain(bytes);
+  if (textEncoding === null) return decodeDefaultOrder(bytes);
   if (typeof textEncoding === "string") return decodeWithEncoding(bytes, textEncoding, documentId);
   return decodeText(bytes);
 }
@@ -269,8 +298,9 @@ function stripZeroBytes(bytes: Uint8Array): Uint8Array {
 }
 
 /**
- * Decodes and normalises large Tier B files in 2 MB streaming chunks so CRLF normalisation never
- * doubles the whole string (#4032). Single-pass when `fatal` is true.
+ * Decodes and normalises files in 2 MB streaming chunks so CRLF normalisation never doubles the
+ * whole string (#4032). Strips stray zero bytes before UTF-8 decoding so Passages and the viewer
+ * produce identical text even when a zero byte sits inside a multi-byte UTF-8 character.
  */
 const DECODE_CHUNK_BYTES = 2 * 1024 * 1024;
 export function decodeAndNormalize(
@@ -279,16 +309,17 @@ export function decodeAndNormalize(
   sure: boolean,
   fatal = false,
 ): ReadText {
-  if (bytes.length <= DECODE_CHUNK_BYTES) {
-    return readDecoded(new TextDecoder(encoding, { fatal }).decode(bytes), sure, encoding);
+  const input = encoding === "utf-8" && bytes.includes(0) ? stripZeroBytes(bytes) : bytes;
+  if (input.length <= DECODE_CHUNK_BYTES) {
+    return readDecoded(new TextDecoder(encoding, { fatal }).decode(input), sure, encoding);
   }
   const decoder = new TextDecoder(encoding, { fatal });
   let text = "";
   let pendingCr = false;
-  for (let offset = 0; offset < bytes.length; offset += DECODE_CHUNK_BYTES) {
-    const end = Math.min(bytes.length, offset + DECODE_CHUNK_BYTES);
-    const last = end === bytes.length;
-    let chunk = decoder.decode(bytes.subarray(offset, end), { stream: !last });
+  for (let offset = 0; offset < input.length; offset += DECODE_CHUNK_BYTES) {
+    const end = Math.min(input.length, offset + DECODE_CHUNK_BYTES);
+    const last = end === input.length;
+    let chunk = decoder.decode(input.subarray(offset, end), { stream: !last });
     if (pendingCr) {
       if (chunk.startsWith("\n")) chunk = chunk.slice(1);
       pendingCr = false;

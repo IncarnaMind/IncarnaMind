@@ -13,6 +13,7 @@ import type { Anchor, TextUnit, UnitTable } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
 import type { DocumentKind, UnreadParts } from "../api";
 import { isRecord } from "../errors";
+import { strictTextEncoding } from "./decode";
 import { ExtractionError, readUnits } from "./formats";
 import { extractCsv } from "./formats/csv";
 import { extractDocx } from "./formats/docx";
@@ -129,6 +130,63 @@ export interface ExtractedText {
  * `readHiddenSheets`: a workbook's hidden and very hidden sheets are read too,
  * when the User asked for them (#740).
  */
+/**
+ * Whether `bytes` has no non-ASCII bytes outside the ISO 32000 4-byte binary header comment
+ * (`%PDF-d.d\n%<4+ high bytes>`), which can coincide with two valid GB18030 byte pairs.
+ */
+function hasOnlyPdfBinaryHeader(bytes: Uint8Array): boolean {
+  let at = 0;
+  while (at < bytes.length) {
+    const b = bytes[at] as number;
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) at++;
+    else break;
+  }
+  // %PDF-d.d
+  if (
+    at + 8 >= bytes.length ||
+    bytes[at] !== 0x25 ||
+    bytes[at + 1] !== 0x50 ||
+    bytes[at + 2] !== 0x44 ||
+    bytes[at + 3] !== 0x46 ||
+    bytes[at + 4] !== 0x2d
+  ) {
+    return false;
+  }
+  at += 5;
+  const isDigit = (b: number | undefined) => b !== undefined && b >= 0x30 && b <= 0x39;
+  if (!isDigit(bytes[at]) || bytes[at + 1] !== 0x2e || !isDigit(bytes[at + 2])) return false;
+  at += 3;
+  if (bytes[at] === 0x0d) at++;
+  if (bytes[at] !== 0x0a) return false;
+  at++;
+  if (bytes[at] !== 0x25) return false;
+  at++;
+  let highInHeader = 0;
+  while (at < bytes.length && bytes[at] !== 0x0a && bytes[at] !== 0x0d) {
+    if ((bytes[at] as number) >= 0x80) highInHeader++;
+    at++;
+  }
+  if (highInHeader < 4) return false;
+  for (let i = at; i < bytes.length; i++) {
+    if ((bytes[i] as number) >= 0x80) return false;
+  }
+  return true;
+}
+
+function isTextKind(kind: DocumentKind): boolean {
+  return kind === "text" || kind === "markdown" || kind === "csv" || kind === "html";
+}
+
+function textReadingIssue(
+  unsure: boolean,
+  damaged: boolean,
+  encoding: string | null,
+): Pick<UnreadParts, "characters" | "encoding"> {
+  if (!unsure) return {};
+  if (damaged) return { characters: true };
+  return encoding ? { encoding } : { characters: true };
+}
+
 export async function extractText(
   kind: DocumentKind,
   bytes: Uint8Array,
@@ -137,7 +195,13 @@ export async function extractText(
   readPicture: ((src: string) => Promise<Uint8Array>) | null = null,
   readHiddenSheets = false,
 ): Promise<ExtractedText> {
-  refuseMisnamed(kind, bytes);
+  const strict = isTextKind(kind) ? strictTextEncoding(bytes) : null;
+  const skipSniff =
+    strict === "utf-16le" ||
+    strict === "utf-16be" ||
+    strict === "utf-8" ||
+    (strict === "gb18030" && !hasOnlyPdfBinaryHeader(bytes));
+  if (!skipSniff) refuseMisnamed(kind, bytes);
   if (kind === "pdf") return extractPdf(bytes, reading, password);
   if (kind === "image") return extractImage(bytes, reading);
   if (kind === "web" && reading && readPicture) {
@@ -154,8 +218,8 @@ export async function extractText(
     return { pageCount: null, units, unread: null, parts: unreadPartsOf(workbook), unreadable };
   }
   if (kind === "csv") {
-    const { units, workbook, unsure, encoding } = extractCsv(bytes);
-    const parts = partsWith(unreadPartsOf(workbook), unsure ? { characters: true } : {});
+    const { units, workbook, unsure, damaged, encoding } = extractCsv(bytes);
+    const parts = partsWith(unreadPartsOf(workbook), textReadingIssue(unsure, damaged, encoding));
     return { pageCount: null, units, unread: null, parts, textEncoding: encoding };
   }
   if (kind === "docx") {
@@ -172,12 +236,12 @@ export async function extractText(
     const { units, unreadable } = await extractPptx(bytes);
     return { pageCount: null, units, unread: null, parts: null, unreadable };
   }
-  const { units, unsure, encoding } = await readUnits(kind, bytes);
+  const { units, unsure, damaged, encoding } = await readUnits(kind, bytes);
   return {
     pageCount: null,
     units,
     unread: null,
-    parts: partsWith(null, unsure ? { characters: true } : {}),
+    parts: partsWith(null, textReadingIssue(unsure, damaged, encoding)),
     textEncoding: encoding,
   };
 }
@@ -188,13 +252,14 @@ export async function extractText(
  */
 function partsWith(
   parts: UnreadParts | null,
-  more: Pick<UnreadParts, "characters" | "attachments" | "embedded">,
+  more: Pick<UnreadParts, "characters" | "encoding" | "attachments" | "embedded">,
 ): UnreadParts | null {
-  const { characters, attachments = [], embedded = [] } = more;
-  if (!characters && attachments.length === 0 && embedded.length === 0) return parts;
+  const { characters, encoding, attachments = [], embedded = [] } = more;
+  if (!characters && !encoding && attachments.length === 0 && embedded.length === 0) return parts;
   return {
     ...(parts ?? { hiddenSheets: [], rowsCut: [], sheetsNotRead: [] }),
     ...(characters && { characters }),
+    ...(encoding && { encoding }),
     ...(attachments.length > 0 && { attachments }),
     ...(embedded.length > 0 && { embedded }),
   };

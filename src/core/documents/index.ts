@@ -1399,11 +1399,12 @@ export function createDocuments(options: DocumentsOptions) {
       indexName(row.id, row.name);
       // The same bytes read again into other text whose encoding couldn't be told for sure
       // (#4032): the text an earlier version read stays, as a User may have cited it; only a
-      // sure reading replaces it. The characters line says the text may be wrong.
+      // sure reading replaces it. The kept Passages hold the earlier lossy reading, so mark
+      // `characters: true` rather than the unused guessed encoding.
       const keptReading =
         result.outcome === "ready" &&
         result.contentHash === row.content_hash &&
-        result.parts?.characters === true &&
+        (result.parts?.characters === true || result.parts?.encoding !== undefined) &&
         !samePassages(row.id, result.passages)
           ? indexedStatus(row)
           : null;
@@ -1423,11 +1424,27 @@ export function createDocuments(options: DocumentsOptions) {
       }
       const at = now();
       if (keptReading !== null && result.outcome === "ready") {
+        const keptParts = result.parts
+          ? {
+              hiddenSheets: result.parts.hiddenSheets,
+              rowsCut: result.parts.rowsCut,
+              sheetsNotRead: result.parts.sheetsNotRead,
+              characters: true as const,
+              ...(result.parts.attachments && { attachments: result.parts.attachments }),
+              ...(result.parts.embedded && { embedded: result.parts.embedded }),
+            }
+          : null;
         db.run(
           `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
              unread_parts = ?, processing_version = ?, updated_at = ?
            WHERE id = ?`,
-          [keptReading, JSON.stringify(result.parts), BigInt(PROCESSING_VERSION), at, row.id],
+          [
+            keptReading,
+            keptParts ? JSON.stringify(keptParts) : null,
+            BigInt(PROCESSING_VERSION),
+            at,
+            row.id,
+          ],
         );
         return { status: keptReading, replaced: false };
       }
@@ -1443,29 +1460,40 @@ export function createDocuments(options: DocumentsOptions) {
         );
         return { status, replaced: false };
       }
-      if (result.outcome === "crashed" || result.outcome === "failed") {
+      if (
+        result.outcome === "crashed" ||
+        result.outcome === "failed" ||
+        result.outcome === "no-text"
+      ) {
         const kept = indexedStatus(row);
-        // The same bytes an older pipeline read as text, now refused as binary data by their
-        // bytes (#4032): its Passages are that data's characters, not a last good version.
-        const misread =
-          result.outcome === "failed" &&
-          (result.reason === "binary" ||
-            (result.reason === "misnamed" && result.binary === true)) &&
-          result.contentHash === row.content_hash;
-        if (kept !== null && !misread) {
-          // Its content hash, Passages, pages and vectors are the last good version's still.
-          db.run(
-            `UPDATE documents SET status = ?, failure_reason = ?, failure_message = ?, updated_at = ?
-             WHERE id = ?`,
-            [
-              kept,
-              result.outcome === "failed" ? storedFailureReason(result) : "processing-error",
-              result.message,
-              at,
-              row.id,
-            ],
-          );
-          return { status: kept, replaced: false };
+        if (kept !== null) {
+          // On an upgrade of the exact same bytes, a ready Document never becomes failed or
+          // drops its Passages; advance its version so the upgrade does not repeat.
+          const sameBytes = result.outcome !== "crashed" && result.contentHash === row.content_hash;
+          if (sameBytes) {
+            db.run(
+              `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
+                 processing_version = ?, updated_at = ?
+               WHERE id = ?`,
+              [kept, BigInt(PROCESSING_VERSION), at, row.id],
+            );
+            return { status: kept, replaced: false };
+          }
+          if (result.outcome !== "no-text") {
+            // Its content hash, Passages, pages and vectors are the last good version's still.
+            db.run(
+              `UPDATE documents SET status = ?, failure_reason = ?, failure_message = ?, updated_at = ?
+               WHERE id = ?`,
+              [
+                kept,
+                result.outcome === "failed" ? storedFailureReason(result) : "processing-error",
+                result.message,
+                at,
+                row.id,
+              ],
+            );
+            return { status: kept, replaced: false };
+          }
         }
       }
       // The same version processed again into the same Passages (a PDF whose short pages

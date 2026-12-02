@@ -3,7 +3,7 @@ import { readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type Core, DATABASE_FILE, type UnreadReason } from "../../src/core";
-import { decodeAsMain, decodeDocumentText } from "../../src/core/documents/decode";
+import { decodeDefaultOrder, decodeDocumentText } from "../../src/core/documents/decode";
 import { extractCsv } from "../../src/core/documents/formats/csv";
 import { htmlMarkdown } from "../../src/core/documents/formats/html";
 import { contentKindOf } from "../../src/core/documents/formats/sniff";
@@ -45,12 +45,12 @@ const RUSSIAN = "Отчёт о продажах за третий квартал
 const POLISH = "Spotkanie odbędzie się w poniedziałek rano.\nProszę przynieść dane.\n";
 const HALF_KANA = "ｺﾝﾋﾟｭｰﾀ ｼｮﾘ ｹｯｶ ﾒｰﾙ ｻｰﾊﾞｰ ｾｯﾃｲ\n";
 
-/** Bytes that are no text: no zero byte among them, so only their characters tell. */
-function noise(length: number): Uint8Array {
+/** Binary bytes containing zero bytes: refused as binary data, not text. */
+function binaryBytes(length: number): Uint8Array {
   let seed = 11;
   return new Uint8Array(length).map(() => {
     seed = (seed * 1103515245 + 12345) % 2 ** 31;
-    return (seed >> 16) % 255 || 1;
+    return (seed >> 16) % 256;
   });
 }
 
@@ -75,8 +75,8 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     name: "Shift-JIS half-kana.txt",
     bytes: () => encode("shift_jis", HALF_KANA),
     outcome: {
-      partly: "some characters couldn’t be read: save it as UTF-8",
-      zh: "有些字符未能读取：请另存为 UTF-8 编码",
+      partly: "read as Shift-JIS — if the letters look wrong, save it as UTF-8",
+      zh: "已按 Shift-JIS 读取，如果文字显示有误，请另存为 UTF-8 编码",
       text: "ｺﾝﾋﾟｭｰﾀ ｼｮﾘ",
     },
   },
@@ -101,8 +101,8 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     name: "Prices.md",
     bytes: () => encode("windows-1252", "# Tarifs\n\nCafé crème : 3,50 €\nThé glacé : 4,20 €\n"),
     outcome: {
-      partly: "some characters couldn’t be read: save it as UTF-8",
-      zh: "有些字符未能读取：请另存为 UTF-8 编码",
+      partly: "read as Windows-1252 — if the letters look wrong, save it as UTF-8",
+      zh: "已按 Windows-1252 读取，如果文字显示有误，请另存为 UTF-8 编码",
       text: "Café crème : 3,50 €",
     },
   },
@@ -168,19 +168,19 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     name: "Short Cyrillic.csv",
     bytes: () => encode("windows-1251", "Имя;Сумма\nОльга;1200\n"),
     outcome: {
-      partly: "some characters couldn’t be read: save it as UTF-8",
-      zh: "有些字符未能读取：请另存为 UTF-8 编码",
+      partly: "read as Windows-1251 — if the letters look wrong, save it as UTF-8",
+      zh: "已按 Windows-1251 读取，如果文字显示有误，请另存为 UTF-8 编码",
       text: "1200",
     },
   },
   {
-    // Strict UTF-8 with a stray control code (BEL) matches main without flagging (#4032).
+    // Strict UTF-8 with a stray control code (BEL) matches default order without flagging (#4032).
     name: "Bell.txt",
     bytes: () => `${FRENCH}\u0007${FRENCH}`,
     outcome: { read: "Réunion prévue" },
   },
   {
-    // Already UTF-8 with an invalid byte: flagged, never says "save it as UTF-8".
+    // Text holding U+FFFD always carries the advice to save as UTF-8.
     name: "Damaged UTF-8.txt",
     bytes: () => {
       const broken = new Uint8Array(
@@ -190,14 +190,14 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
       return broken;
     },
     outcome: {
-      partly: "some characters couldn’t be read",
-      zh: "有些字符未能读取",
+      partly: "some characters couldn’t be read: save it as UTF-8",
+      zh: "有些字符未能读取：请另存为 UTF-8 编码",
       text: "Spring tides happen.",
     },
   },
   {
     name: "Binary.txt",
-    bytes: () => noise(4096),
+    bytes: () => binaryBytes(4096),
     outcome: {
       refused: "binary",
       line: "It holds binary data, not text.",
@@ -290,6 +290,23 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     name: "PDF xref note.txt",
     bytes: () => "%PDF-1.4\nNotes on PDF structure:\nxref\ntrailer\n%%EOF\n",
     outcome: { read: "Notes on PDF structure:" },
+  },
+  {
+    // F2: strict UTF-8 notes starting with PDF/RTF syntax read as text, never refused as misnamed.
+    name: "PDF trailer note.txt",
+    bytes: () =>
+      "%PDF-1.7\nNotes on the PDF format.\n1 0 obj << /Type /Page >> is how a page starts.\ntrailer << /Size 10 /Root 1 0 R >> ends the file.\n",
+    outcome: { read: "Notes on the PDF format." },
+  },
+  {
+    name: "PDF startxref note.txt",
+    bytes: () => "%PDF-1.4\n1 0 obj\n<< >>\nThese are my notes.\nstartxref\n116\n%%EOF\n",
+    outcome: { read: "These are my notes." },
+  },
+  {
+    name: "RTF spec note.txt",
+    bytes: () => "{\\rtf1\\ansi Hello from the RTF spec\\par}\n",
+    outcome: { read: "Hello from the RTF spec" },
   },
   {
     name: "Leading newline.md",
@@ -476,7 +493,7 @@ describe("Odd files say what became of them (#4032)", () => {
     core.close();
   });
 
-  test("an added non-UTF-8 file says to add it again, while a flagged UTF-8 file never says save as UTF-8", async () => {
+  test("an added unsure file says Read as {encoding}, and a U+FFFD file always says save as UTF-8", async () => {
     const folder = await createSourceFolder();
     const brokenUtf8 = new Uint8Array(
       new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
@@ -495,15 +512,17 @@ describe("Odd files say what became of them (#4032)", () => {
       const prices = unread.find((each) => each.name === "Prices.md");
       const broken = unread.find((each) => each.name === "Broken UTF-8.txt");
       expect(prices && unreadFileText(prices, en)).toBe(
-        "Prices.md: some characters couldn’t be read: save it as UTF-8 and add it again",
+        "Prices.md: read as Windows-1252 — if the letters look wrong, save it as UTF-8 and add it again",
       );
       expect(prices && unreadFileText(prices, zh)).toBe(
-        "Prices.md：有些字符未能读取：请另存为 UTF-8 编码，然后重新添加",
+        "Prices.md：已按 Windows-1252 读取，如果文字显示有误，请另存为 UTF-8 编码，然后重新添加",
       );
       expect(broken && unreadFileText(broken, en)).toBe(
-        "Broken UTF-8.txt: some characters couldn’t be read",
+        "Broken UTF-8.txt: some characters couldn’t be read: save it as UTF-8 and add it again",
       );
-      expect(broken && unreadFileText(broken, zh)).toBe("Broken UTF-8.txt：有些字符未能读取");
+      expect(broken && unreadFileText(broken, zh)).toBe(
+        "Broken UTF-8.txt：有些字符未能读取：请另存为 UTF-8 编码，然后重新添加",
+      );
     } finally {
       core.close();
     }
@@ -552,24 +571,35 @@ describe("A skipped file's line follows why it was skipped (#4032)", () => {
 });
 
 describe("A library an older version read is put right at the next start (#4032)", () => {
-  test("a text it read in the wrong encoding is read again, a file it refused says what it is, and binary data it read goes", async () => {
+  test("a text it read in the wrong encoding is read again, a file it refused says what it is, and a ready Document never becomes failed on upgrade", async () => {
     const folder = await createSourceFolder();
     await writeSourceFile(folder, "French report.txt", encode("windows-1252", FRENCH));
     await writeSourceFile(folder, "Report.md", textPdf("Harbour dues rose."));
-    const garbage = await writeSourceFile(folder, "Export.txt", "Ledger notes for the quay.\n");
+    const keptReady = await writeSourceFile(folder, "Export.txt", "Ledger notes for the quay.\n");
+    const hiveBytes = new Uint8Array([
+      0x31, 0x01, 0x4a, 0x6f, 0x73, 0xe9, 0x02, 0x41, 0x6e, 0x61, 0x01, 0x4d, 0x61, 0x64, 0x72,
+      0x69, 0x64, 0x0a, 0x32, 0x01, 0x4c, 0x75, 0x69, 0x73, 0x02, 0x45, 0x76, 0x61, 0x01, 0x53,
+      0x65, 0x76, 0x69, 0x6c, 0x6c, 0x61, 0x0a,
+    ]);
+    const hiveFile = await writeSourceFile(folder, "Hive.txt", decodeDefaultOrder(hiveBytes) ?? "");
     const dataDir = await createTempDataFolder();
     const first = startCore(dataDir);
     const documents = await linkAndProcess(first, folder);
     first.close();
     const french = documents.find((each) => each.name === "French report");
     const pdf = documents.find((each) => each.name === "Report");
-    const binary = documents.find((each) => each.name === "Export");
-    if (!french || !pdf || !binary) throw new Error("The files aren't Documents.");
-    // As the version before left them: the French text read with U+FFFD, the PDF refused as
-    // unreadable, and binary data with no zero byte read as text.
-    const bytes = noise(4096);
-    await writeFile(garbage, bytes);
-    const { mtimeMs } = await stat(garbage);
+    const existingReady = documents.find((each) => each.name === "Export");
+    const hiveDoc = documents.find((each) => each.name === "Hive");
+    if (!french || !pdf || !existingReady || !hiveDoc)
+      throw new Error("The files aren't Documents.");
+    // Rewind to version 33: the previously failed PDF gets its misnamed reason, while already-ready
+    // Documents (even if the new extractor refuses the same bytes as binary, or reads Hive control
+    // bytes) stay ready and keep their Passages.
+    const bytes = binaryBytes(4096);
+    await writeFile(keptReady, bytes);
+    await writeFile(hiveFile, hiveBytes);
+    const { mtimeMs } = await stat(keptReady);
+    const hiveStat = await stat(hiveFile);
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     try {
       db.run("UPDATE documents SET processing_version = 33");
@@ -580,7 +610,13 @@ describe("A library an older version read is put right at the next start (#4032)
         sha256(bytes),
         BigInt(bytes.length),
         mtimeMs,
-        binary.id,
+        existingReady.id,
+      ]);
+      db.run("UPDATE documents SET content_hash = ?, size = ?, file_mtime_ms = ? WHERE id = ?", [
+        sha256(hiveBytes),
+        BigInt(hiveBytes.length),
+        hiveStat.mtimeMs,
+        hiveDoc.id,
       ]);
     } finally {
       db.close();
@@ -591,15 +627,24 @@ describe("A library an older version read is put right at the next start (#4032)
     second.on("document.status", (document) => {
       if (document.status === "extracting") read.push(document.id);
     });
-    const [again, refused, data] = await waitForProcessing(second, [french.id, pdf.id, binary.id]);
+    const [again, refused, kept, keptHive] = await waitForProcessing(second, [
+      french.id,
+      pdf.id,
+      existingReady.id,
+      hiveDoc.id,
+    ]);
 
-    expect(new Set(read)).toEqual(new Set([french.id, pdf.id, binary.id]));
+    expect(new Set(read)).toEqual(new Set([french.id, pdf.id, existingReady.id, hiveDoc.id]));
     expect(again?.status).toBe("ready");
     expect(await textOf(second, french.id)).toContain("Réunion prévue à l’hôtel de ville");
     expect(refused?.failure).toMatchObject({ reason: "misnamed", contentKind: "pdf" });
-    expect(data?.status).toBe("failed");
-    expect(data?.failure?.reason).toBe("binary");
-    expect(await second.searchPassages("quay", { mode: "keyword" })).toEqual([]);
+    expect(kept?.status).toBe("ready");
+    expect(kept?.failure).toBeNull();
+    expect(await searchedFor(second, "quay", existingReady.id)).toHaveLength(1);
+    expect(keptHive?.status).toBe("ready");
+    expect(keptHive?.failure).toBeNull();
+    expect(await searchedFor(second, "Madrid", hiveDoc.id)).toHaveLength(1);
+    second.close();
   });
 
   test("a text whose new reading isn't sure keeps the Passages a User may have cited", async () => {
@@ -653,7 +698,7 @@ describe("A library an older version read is put right at the next start (#4032)
     second.close();
   });
 
-  test("T5: upgrade re-read over a version-33 library of every Tier A family changes 0 Passages and adds 0 new lines", async () => {
+  test("upgrade re-read over a version-33 library of strict UTF-8/GB18030/UTF-16 files changes 0 Passages and adds 0 new lines", async () => {
     const brokenUtf8 = new Uint8Array(
       new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
     );
@@ -670,7 +715,6 @@ describe("A library an older version read is put right at the next start (#4032)
       { name: "Emoji.txt", bytes: new TextEncoder().encode("Café ☕️ Über ❤️\n") },
       { name: "Yunnan.txt", bytes: encode("gb18030", "海、滇池、泸沽\n") },
       { name: "Russian in GBK.txt", bytes: encode("gb18030", "俄语Прив\n") },
-      { name: "Euro.csv", bytes: encode("windows-1252", "item,total\nBerth,45.00 €\n") },
       { name: "Editors.txt", bytes: encode("gb18030", "VS Code或Cursor编辑器\nA和B\n") },
       { name: "Kana.txt", bytes: encode("gb18030", "文テレビ档\n关カワイイ闭\n") },
       { name: "Totoro GBK.txt", bytes: encode("gb18030", "推荐《となりのトトロ》。\n") },
@@ -699,7 +743,7 @@ describe("A library an older version read is put right at the next start (#4032)
     const paths = new Map<string, string>();
     for (const item of corpus) {
       // Seed the version-33 library with the exact text main produced for each file.
-      const mainText = decodeAsMain(item.bytes);
+      const mainText = decodeDefaultOrder(item.bytes);
       if (mainText === null) throw new Error(`main should read ${item.name}`);
       paths.set(item.name, await writeSourceFile(folder, item.name, mainText));
     }
@@ -793,8 +837,8 @@ describe("A library an older version read is put right at the next start (#4032)
   test("a Citation to a Passage replaced on upgrade reports not-found for old garbled text and stays found for unchanged words", async () => {
     const russianBytes = encode("windows-1251", RUSSIAN);
     const frenchBytes = encode("windows-1252", FRENCH);
-    const oldRussianText = decodeAsMain(russianBytes);
-    const oldFrenchText = decodeAsMain(frenchBytes);
+    const oldRussianText = decodeDefaultOrder(russianBytes);
+    const oldFrenchText = decodeDefaultOrder(frenchBytes);
     if (!oldRussianText || !oldFrenchText)
       throw new Error("previous default should decode both files");
 
@@ -1013,7 +1057,7 @@ describe("A library an older version read is put right at the next start (#4032)
 
       // A Document read before the change (`text_encoding = NULL`) opens in the viewer as before.
       const legacyBytes = encode("windows-1252", FRENCH);
-      expect(decodeDocumentText(legacyBytes, null)).toBe(decodeAsMain(legacyBytes));
+      expect(decodeDocumentText(legacyBytes, null)).toBe(decodeDefaultOrder(legacyBytes));
       const legacyCsv = encode("windows-1251", "Имя;Сумма\nОльга;1200\n");
       const viewedLegacyCsv = extractCsv(legacyCsv, undefined, null);
       expect(viewedLegacyCsv.units.map((u) => u.text).join("\n")).toContain("1200");

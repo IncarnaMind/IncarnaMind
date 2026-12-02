@@ -37,7 +37,7 @@ export async function extractUnits(
 export async function readUnits(
   kind: Exclude<DocumentKind, "pdf" | "image">,
   bytes: Uint8Array,
-): Promise<{ units: TextUnit[]; unsure: boolean; encoding: string | null }> {
+): Promise<{ units: TextUnit[]; unsure: boolean; damaged: boolean; encoding: string | null }> {
   switch (kind) {
     case "text":
     case "markdown":
@@ -53,24 +53,47 @@ export async function readUnits(
         kind === "text"
           ? lineUnits(read.text)
           : markdownUnits(read.text, { literal: kind === "rtf" || kind === "html" });
+      const damaged =
+        "damaged" in read ? read.damaged : read.unsure && read.text.includes("\ufffd");
       return {
         units: units.map(({ start: _start, end: _end, ...unit }) => unit),
         unsure: read.unsure,
+        damaged,
         encoding: read.encoding,
       };
     }
     case "docx":
-      return { units: (await extractDocx(bytes)).units, unsure: false, encoding: null };
+      return {
+        units: (await extractDocx(bytes)).units,
+        unsure: false,
+        damaged: false,
+        encoding: null,
+      };
     case "pptx":
-      return { units: (await extractPptx(bytes)).units, unsure: false, encoding: null };
+      return {
+        units: (await extractPptx(bytes)).units,
+        unsure: false,
+        damaged: false,
+        encoding: null,
+      };
     case "xlsx":
-      return { units: (await extractXlsx(bytes)).units, unsure: false, encoding: null };
+      return {
+        units: (await extractXlsx(bytes)).units,
+        unsure: false,
+        damaged: false,
+        encoding: null,
+      };
     case "csv": {
-      const { units, unsure, encoding } = extractCsv(bytes);
-      return { units, unsure, encoding };
+      const { units, unsure, damaged, encoding } = extractCsv(bytes);
+      return { units, unsure, damaged, encoding };
     }
     case "web":
-      return { units: webUnits(new TextDecoder().decode(bytes)), unsure: false, encoding: null };
+      return {
+        units: webUnits(new TextDecoder().decode(bytes)),
+        unsure: false,
+        damaged: false,
+        encoding: null,
+      };
     case "transcript": {
       const read = readText(bytes);
       if (read === null) {
@@ -79,6 +102,7 @@ export async function readUnits(
       return {
         units: transcriptUnits(readVtt(read.text)),
         unsure: read.unsure,
+        damaged: read.unsure && read.text.includes("\ufffd"),
         encoding: read.encoding,
       };
     }
@@ -89,8 +113,9 @@ export async function readUnits(
 function convertedText(
   kind: "rtf" | "html",
   bytes: Uint8Array,
-): { text: string; unsure: boolean; encoding: string | null } {
-  if (kind === "rtf") return { text: rtfMarkdown(bytes), unsure: false, encoding: null };
-  const { markdown, unsure, encoding } = readHtml(bytes);
-  return { text: markdown, unsure, encoding };
+): { text: string; unsure: boolean; damaged: boolean; encoding: string | null } {
+  if (kind === "rtf")
+    return { text: rtfMarkdown(bytes), unsure: false, damaged: false, encoding: null };
+  const { markdown, unsure, damaged, encoding } = readHtml(bytes);
+  return { text: markdown, unsure, damaged, encoding };
 }
