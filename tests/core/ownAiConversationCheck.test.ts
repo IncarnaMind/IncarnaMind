@@ -863,7 +863,8 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       expect(final?.reply).toBe("Recovered compacted Passage and finished.");
       expect(firstHow).toContain("read_passages");
       expect(firstHow).toContain("stay valid");
-      expect(secondNext).toContain("read_passages");
+      // The compaction/read_passages line is sent once on the first hand-over, not in every batch.
+      expect(secondNext).not.toContain("read_passages");
       expect(reusedRef).toMatch(/^P\d+$/);
       // No Passage handed in batch 1 was resent in batch 2.
       const batch1Set = new Set(batch1PassageIds);
@@ -876,20 +877,107 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
     }
   });
 
-  it("keeps Check button packing unchanged (FIRST_DRAW, per-batch refs, no session compaction note)", async () => {
+  it("forgets handed Passages on compaction so later batches re-send them while read_passages still resolves earlier refs", async () => {
+    let batch1PassageIds: string[] = [];
+    let batch2PassageIds: string[] = [];
+    let batch1FirstRef = "";
+    let batch1FirstId = "";
+    let rereadAfterCompactionId = "";
+    const { adapter } = runner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const memory = new Map<string, DrawnPassage>();
+      const first = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      batch1PassageIds = (first.passages ?? []).map((p) => p.passageId);
+      batch1FirstRef = first.passages?.[0]?.ref ?? "";
+      batch1FirstId = first.passages?.[0]?.passageId ?? "";
+      for (const p of first.passages ?? []) memory.set(p.ref, p);
+
+      // Program reports context compaction before the next batch is drawn.
+      request.progress?.({ kind: "compacting" });
+      request.progress?.({ kind: "compacted" });
+
+      const reported1 = await reportBatch(
+        agent,
+        mindId,
+        first.task,
+        first.sentences,
+        first.passages,
+        memory,
+      );
+      batch2PassageIds = (reported1.passages ?? []).map((p) => p.passageId);
+
+      // Earlier ref still resolves through read_passages after compaction.
+      const reread = structured<{ passages: { passageId: string; text: string }[] }>(
+        await agent.callTool({ name: "read_passages", arguments: { passageId: batch1FirstRef } }),
+      );
+      rereadAfterCompactionId = reread.passages[0]?.passageId ?? "";
+
+      let task = reported1.task ?? "";
+      let sentences = reported1.sentences ?? [];
+      let passages = reported1.passages;
+      while (sentences.length > 0) {
+        const next = await reportBatch(agent, mindId, task, sentences, passages, memory);
+        task = next.task ?? "";
+        sentences = next.sentences ?? [];
+        passages = next.passages;
+      }
+      return { kind: "finished", reply: "Re-sent after compaction." };
+    });
+
+    const { core, mindId, ended, counts, cleanup } = await setupNote(adapter, {
+      sentenceCount: 75,
+      client: "claude-code",
+    });
+    try {
+      await core.askInNote({ mindId, words: "Check this Note." });
+      const final = await ended(1);
+      expect(final?.state).toBe("landed");
+      expect(final?.reply).toBe("Re-sent after compaction.");
+      // After compaction, batch 2 re-sent Passages that batch 1 had already sent.
+      const batch1Set = new Set(batch1PassageIds);
+      expect(batch2PassageIds.some((id) => batch1Set.has(id))).toBe(true);
+      expect(rereadAfterCompactionId).toBe(batch1FirstId);
+      const view = await counts();
+      expect(view.supported).toBe(75);
+      expect(view.notChecked).toBe(0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("keeps Check button packing unchanged (FIRST_DRAW, per-batch refs, 1200-char clip, no session note)", async () => {
     let firstCount = 0;
     let firstHow = "";
     let secondNext = "";
     let batch1FirstRef = "";
     let batch2FirstRef = "";
+    let btnPassageText = "";
+    let convPassageText = "";
+    const longParagraph = [
+      "Harbour crossing 1 carried 10,001 passengers in 2025.",
+      ...Array.from(
+        { length: 28 },
+        (_, i) =>
+          `Additional harbour operations note number ${i + 1} recorded steady tidal clearance along the outer berth.`,
+      ),
+      "Harbour crossing 2 carried 10,002 passengers in 2025.",
+    ].join(" ");
     const { adapter } = runner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const isCheckButton = request.prompt.includes("The User pressed Check");
       const first = structured<DrawnTaskResult>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
+      if (!isCheckButton) {
+        convPassageText = first.passages?.[0]?.text ?? "";
+        return { kind: "finished", reply: "Saw whole Passage." };
+      }
       firstCount = first.sentences.length;
       firstHow = first.how ?? "";
       batch1FirstRef = first.passages?.[0]?.ref ?? "";
+      btnPassageText = first.passages?.[0]?.text ?? "";
       let task = first.task;
       let sentences = first.sentences;
       let passages = first.passages;
@@ -908,11 +996,14 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       return { kind: "finished", reply: "Check button done." };
     });
 
-    const { core, mindId, checkEnds, counts, cleanup } = await setupNote(adapter, {
+    const { core, mindId, checkEnds, ended, counts, cleanup } = await setupNote(adapter, {
       sentenceCount: 15,
       client: "claude-code",
+      extraReportLines: [longParagraph],
     });
     try {
+      await core.askInNote({ mindId, words: "Check this Note." });
+      await ended(1);
       const started = await core.checkWithOwnAi(mindId);
       expect(started.kind).toBe("started");
       await expect.poll(() => checkEnds.length, { timeout: 15_000 }).toBe(1);
@@ -922,6 +1013,9 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       expect(secondNext).not.toContain("compacted");
       expect(batch1FirstRef).toBe("P1");
       expect(batch2FirstRef).toBe("P1");
+      // Conversation sends the whole Passage (no ellipsis clip); Check button keeps its 1,200-char clip.
+      expect(convPassageText).not.toContain("…");
+      expect(btnPassageText).toContain("…");
       const view = await counts();
       expect(view.supported).toBe(15);
       expect(view.notChecked).toBe(0);

@@ -68,6 +68,7 @@ import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
+import { createConversationSessions } from "./sessionState";
 
 /**
  * A control character in a model's name, which reaches the agent's command line as `--model`: on
@@ -577,6 +578,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const { db } = options;
   /** Active runs, keyed by conversationId: at most one run per conversation at a time. */
   const running = new Map<string, Running>();
+  const sessions = createConversationSessions();
   let checkRunSeq = 0;
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
@@ -974,6 +976,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           kept.delete(id);
         held.delete(id);
         lastEnded.delete(id);
+        sessions.delete(id);
       }
       for (const id of deletedIds) await purged(id);
       return deletedIds;
@@ -1866,6 +1869,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (step.kind === "compacting" || step.kind === "compacted") {
         compacting = step.kind === "compacting";
+        sessions.compacted(conversation.id);
         if (current) {
           current.doing = compacting
             ? { kind: "compacting" }
@@ -2255,10 +2259,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         tellWorking();
       }
     };
+    let { session_id: sessionId } = conversation;
+    const renewId = () => {
+      sessionId = options.newId();
+      db.run("UPDATE own_ai_conversations SET session_id = ?, updated_at = ? WHERE id = ?", [
+        sessionId,
+        options.now(),
+        conversation.id,
+      ]);
+    };
+    if (unbegun) renewId();
+    const willResume = !unbegun && hasEarlierTurns(conversation.id, turnId);
+    let session = sessions.begin(conversation.id, willResume);
     // Only this run's own calls and changes: another run of the connection, or the User's own
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
       checkRunPrefix,
+      sessionPassages: () => session.handedPassages,
       calling: () => {
         const of = current ?? latest;
         calls += 1;
@@ -2369,24 +2386,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
 
     let end: OwnAiEnd;
-    let { session_id: sessionId } = conversation;
-    const renewId = () => {
-      sessionId = options.newId();
-      db.run("UPDATE own_ai_conversations SET session_id = ?, updated_at = ? WHERE id = ?", [
-        sessionId,
-        options.now(),
-        conversation.id,
-      ]);
-    };
-    if (unbegun) renewId();
     let listening: ReturnType<typeof setInterval> | undefined;
     try {
       listening = listen();
-      end = await runOnce(!unbegun && hasEarlierTurns(conversation.id, turnId), sessionId);
+      end = await runOnce(willResume, sessionId);
       if (end.kind === "finished" && !signal.aborted) begun();
       if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
         fresh = true;
+        session = sessions.restart(conversation.id);
         renewId();
         end = await runOnce(false, sessionId);
       }

@@ -9107,8 +9107,6 @@ export const en = {
     "Some sentences of task {task} still have no result: hand them to report_check again with task {task}. A supported or contradicted result needs a Citation from cite or from its passage, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
   "agents.check.more":
     "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
-  "agents.check.more.session":
-    "More sentences of the note follow, with their task and any new passages: earlier passage refs stay valid, and read_passages with passageId set to a ref gives one back if earlier context was compacted. Judge them the same way and hand them to report_check with this task.",
   "agents.check.notInTask":
     "Nothing of this report was kept: task {task} didn’t give sentence {sentences}. A sentence’s number is its own in the whole check: report each sentence with the task that gave it ({tasks}).",
   "agents.check.notYourTask":

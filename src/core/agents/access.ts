@@ -259,6 +259,7 @@ import {
   safeSlice,
   sizesAdded,
 } from "./resultBound";
+import { createHandedPassages, type HandedPassages } from "./sessionState";
 import {
   addCoveredRange,
   buildSheetFramingPlan,
@@ -1190,11 +1191,6 @@ const NEXT_DRAW = 10;
  * `fitted` and the Tool result bound.
  */
 const CONVERSATION_DRAW = 60;
-/**
- * Passages up to this length are sent whole on first send in a conversation check so later
- * sentences referencing another line of the same Passage never re-window and resend it (#4057).
- */
-const CONVERSATION_WHOLE_PASSAGE_CHARS = 2400;
 /** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
 const SEARCHED_PASSAGES = 3;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
@@ -4745,7 +4741,7 @@ export function createAgentAccess(
     terms: readonly string[],
     cited: boolean,
     quote?: string,
-    wholeMaxChars?: number,
+    whole = false,
   ): AgentPassage => {
     const citeIn = (sentence: string | null) =>
       sentence && !deps.notCited(passage.passageId)
@@ -4754,7 +4750,6 @@ export function createAgentAccess(
     const quoted = quote === undefined ? null : citeIn(quote);
     const citation = quoted?.check === "found" ? quoted : citeIn(bestSentence(passage.text, terms));
     const found = citation?.check === "found" ? citation : null;
-    const whole = wholeMaxChars !== undefined && passage.text.length <= wholeMaxChars;
     const window = whole
       ? { start: 0, end: passage.text.length }
       : excerptWindow(passage.text, found?.quote ?? null);
@@ -4786,19 +4781,17 @@ export function createAgentAccess(
     };
   };
 
-  interface SessionPassages {
-    readonly refByKey: Map<string, string>;
-    readonly passageByRef: Map<string, string>;
-    nextRef: number;
-  }
-  const sessionPassages: SessionPassages = {
-    refByKey: new Map(),
-    passageByRef: new Map(),
-    nextRef: 1,
-  };
+  const fallbackHandedPassages = createHandedPassages();
+  const handedPassagesOf = (): HandedPassages =>
+    grant?.kind === "conversation"
+      ? (grant.sessionPassages?.() ?? fallbackHandedPassages)
+      : fallbackHandedPassages;
   interface PreparedPassage {
     passage: AgentPassage;
-    sessionKey: string;
+    /** Whole-Passage session key, or null when clipped for exceeding the Tool result bound (#4057). */
+    sessionKey: string | null;
+    /** Lazy clipped fallback when a single sentence plus this whole Passage exceeds the bound. */
+    clip?: () => AgentPassage;
   }
 
   /**
@@ -4810,7 +4803,7 @@ export function createAgentAccess(
   const withPassages = async (
     mindId: string,
     task: CheckTask,
-    wholeMaxChars?: number,
+    wholeBound?: ResultBound,
   ): Promise<
     {
       sentence: AgentCheckSentence;
@@ -4856,12 +4849,22 @@ export function createAgentAccess(
       terms: readonly string[],
       quote?: string,
     ): PreparedPassage => {
-      const passage = asResult(pairing, source, terms, true, quote, wholeMaxChars);
-      const whole = wholeMaxChars !== undefined && source.text.length <= wholeMaxChars;
-      const sessionKey = whole
-        ? `whole\u0000${source.passageId}\u0000${source.contentHash}`
-        : `clip\u0000${source.passageId}\u0000${source.contentHash}\u0000${passage.text}`;
-      return { passage, sessionKey };
+      if (!wholeBound) {
+        return { passage: asResult(pairing, source, terms, true, quote, false), sessionKey: null };
+      }
+      const whole = asResult(pairing, source, terms, true, quote, true);
+      if (resultFitsBound({ ref: "P999", ...whole }, wholeBound)) {
+        return {
+          passage: whole,
+          sessionKey: `whole\u0000${source.passageId}\u0000${source.contentHash}`,
+          clip: () => asResult(pairing, source, terms, true, quote, false),
+        };
+      }
+      // Longer than one batch's bound allows whole: send a clip and never count it as handed (#4057).
+      return {
+        passage: asResult(pairing, source, terms, true, quote, false),
+        sessionKey: null,
+      };
     };
     const ofCitations = task.sentences.map((_, at) => {
       const quotes = (task.drawn?.cited[at] ?? []).flatMap((quote) => {
@@ -4915,31 +4918,45 @@ export function createAgentAccess(
     frameById: ReadonlyMap<number, AgentCheckFrame>,
     allowEmpty = false,
     fits: (value: object) => boolean = resultFits,
-    session?: SessionPassages,
+    session?: HandedPassages,
   ) => {
-    const keyOf = (entry: PreparedPassage) =>
-      session ? entry.sessionKey : `${entry.passage.passageId}\u0000${entry.passage.text}`;
+    const batchKeyOf = (entry: PreparedPassage) =>
+      session
+        ? (entry.sessionKey ?? `clip\u0000${entry.passage.passageId}\u0000${entry.passage.text}`)
+        : `${entry.passage.passageId}\u0000${entry.passage.text}`;
     const baseRef = session ? session.nextRef : 1;
     const refs = new Map<string, string>();
     const passages: AgentCheckPassage[] = [];
-    const committed: { key: string; ref: string; passageId: string }[] = [];
+    const committed: { key: string | null; ref: string; passageId: string }[] = [];
     const sentences: AgentCheckSentence[] = [];
     const frames: AgentCheckFrame[] = [];
     const sentFrames = new Set<number>();
     const tooLong: number[] = [];
     let consumed = 0;
     for (const { sentence, passages: read, cites } of found) {
-      const added: { key: string; item: AgentCheckPassage }[] = [];
+      const added: {
+        batchKey: string;
+        sessionKey: string | null;
+        item: AgentCheckPassage;
+        clip?: () => AgentPassage;
+      }[] = [];
       const named: string[] = [];
       const refOf = new Map<AgentPassage, string>();
       for (const entry of read) {
-        const key = keyOf(entry);
+        const batchKey = batchKeyOf(entry);
         const known =
-          session?.refByKey.get(key) ??
-          refs.get(key) ??
-          added.find((each) => each.key === key)?.item.ref;
+          (entry.sessionKey !== null ? session?.refByKey.get(entry.sessionKey) : undefined) ??
+          refs.get(batchKey) ??
+          added.find((each) => each.batchKey === batchKey)?.item.ref;
         const ref = known ?? `P${baseRef + refs.size + added.length}`;
-        if (!known) added.push({ key, item: { ref, ...entry.passage } });
+        if (!known) {
+          added.push({
+            batchKey,
+            sessionKey: entry.sessionKey,
+            item: { ref, ...entry.passage },
+            clip: entry.clip,
+          });
+        }
         if (!named.includes(ref)) named.push(ref);
         refOf.set(entry.passage, ref);
       }
@@ -4973,6 +4990,39 @@ export function createAgentAccess(
         break;
       }
       if (sentences.length === 0) {
+        // When a single sentence plus a whole Passage overflows the bound, clip that Passage and
+        // never count it as handed (#4057), before falling back to dropping Passages (#3946).
+        if (
+          session &&
+          !fits(
+            build(
+              [given],
+              added.map((each) => each.item),
+              withFrame,
+            ),
+          )
+        ) {
+          for (let i = added.length - 1; i >= 0; i--) {
+            const candidate = added[i];
+            if (!candidate?.clip || candidate.sessionKey === null) continue;
+            const clipped = candidate.clip();
+            candidate.item = { ref: candidate.item.ref, ...clipped };
+            candidate.sessionKey = null;
+            candidate.batchKey = `clip\u0000${clipped.passageId}\u0000${clipped.text}`;
+            candidate.clip = undefined;
+            if (
+              fits(
+                build(
+                  [given],
+                  added.map((each) => each.item),
+                  withFrame,
+                ),
+              )
+            ) {
+              break;
+            }
+          }
+        }
         // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
         while (
           added.length > 0 &&
@@ -5010,9 +5060,13 @@ export function createAgentAccess(
         frames.push(nextFrame);
       }
       for (const each of added) {
-        refs.set(each.key, each.item.ref);
+        refs.set(each.batchKey, each.item.ref);
         passages.push(each.item);
-        committed.push({ key: each.key, ref: each.item.ref, passageId: each.item.passageId });
+        committed.push({
+          key: each.sessionKey,
+          ref: each.item.ref,
+          passageId: each.item.passageId,
+        });
       }
     }
     return {
@@ -5228,7 +5282,7 @@ export function createAgentAccess(
     howOf?: (framed: boolean, rows: boolean) => string,
     most?: number,
     onTask?: (task: string) => void,
-    session?: SessionPassages,
+    session?: HandedPassages,
   ): Promise<Judged<DrawnTask>> => {
     const take = (count: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
@@ -5302,11 +5356,7 @@ export function createAgentAccess(
       onTask?.(task);
       let read: Awaited<ReturnType<typeof withPassages>>;
       try {
-        read = await withPassages(
-          mindId,
-          drawn.value,
-          session ? CONVERSATION_WHOLE_PASSAGE_CHARS : undefined,
-        );
+        read = await withPassages(mindId, drawn.value, session ? bound : undefined);
       } catch (error) {
         // A draw that can't be sent leaves its sentences to another run (#3946).
         deps.giveBack(task, share);
@@ -5384,7 +5434,7 @@ export function createAgentAccess(
       if (fit.sentences.length > 0) {
         if (session && fit.committed.length > 0) {
           for (const entry of fit.committed) {
-            session.refByKey.set(entry.key, entry.ref);
+            if (entry.key !== null) session.refByKey.set(entry.key, entry.ref);
             session.passageByRef.set(entry.ref, entry.passageId);
           }
           session.nextRef += fit.committed.length;
@@ -7516,7 +7566,7 @@ export function createAgentAccess(
           const reach = new Set(scopeOf(pairing, undefined));
           const refPassageId =
             typeof input?.passageId === "string"
-              ? sessionPassages.passageByRef.get(input.passageId)
+              ? handedPassagesOf().passageByRef.get(input.passageId)
               : undefined;
           const requestedPassageId = refPassageId ?? input?.passageId;
           const cited =
@@ -10847,7 +10897,7 @@ export function createAgentAccess(
               (framed, rows) => howToJudge(mind.folderId, true, framed, rows, oncePerSession),
               oncePerSession ? CONVERSATION_DRAW : undefined,
               shareTask,
-              oncePerSession ? sessionPassages : undefined,
+              oncePerSession ? handedPassagesOf() : undefined,
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
@@ -11742,7 +11792,7 @@ export function createAgentAccess(
             next:
               joinLeft(
                 baseReport.next ?? undefined,
-                t(oncePerSession ? "agents.check.more.session" : "agents.check.more"),
+                t("agents.check.more"),
                 part.sheetsNext !== undefined
                   ? t("agents.check.sheetsMore", { from: part.sheetsNext })
                   : undefined,
@@ -11777,7 +11827,7 @@ export function createAgentAccess(
                   if (grant?.kind === "check") grant.onShareTask?.(drawnTask);
                   else if (grant?.kind === "conversation") hears?.onShareTask?.(mind.id, drawnTask);
                 },
-                oncePerSession ? sessionPassages : undefined,
+                oncePerSession ? handedPassagesOf() : undefined,
               );
             } catch (error) {
               if (error instanceof StoppedCall) throw error;
