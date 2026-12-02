@@ -97,6 +97,7 @@ import { repeatedLength, withoutOverlap } from "../answers/documentText";
 import {
   type AgentActivity,
   type AgentCitationShown,
+  type AgentHandedFileInfo,
   type AgentNoteChange,
   type AgentOpened,
   type AgentSavedFile,
@@ -834,6 +835,7 @@ export interface AgentCheckFrame {
 export interface AgentCheckSentence {
   n: number;
   text: string;
+  grouped?: string;
   frame?: number;
   cell?: string;
   row?: string;
@@ -2387,6 +2389,8 @@ interface Done<T> {
   summary?: string;
   /** The file it saved in the Output location, for the step a Note's conversation shows (#3751). */
   saved?: AgentSavedFile;
+  /** The file it handed over to the Library, for the step a Note's conversation shows (#3653). */
+  handed?: AgentHandedFileInfo;
   /** Bounded Document names and total count for a multi-Document read step (#3977). */
   readBatch?: NoteReadBatch;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
@@ -3025,6 +3029,7 @@ export function createAgentAccess(
       rest: Partial<AgentActivity>,
       requestId?: string,
       saved?: AgentSavedFile,
+      handed?: AgentHandedFileInfo,
       readBatch?: NoteReadBatch,
     ) => {
       const activity = {
@@ -3047,6 +3052,7 @@ export function createAgentAccess(
       const heard = {
         ...activity,
         ...(saved && { saved }),
+        ...(handed && { handed }),
         ...(readBatch && { readBatch }),
       };
       if (hears) hears.called(heard);
@@ -3087,6 +3093,7 @@ export function createAgentAccess(
         },
         done.requestId,
         done.saved,
+        done.handed,
         done.readBatch,
       );
       return bounded;
@@ -5279,7 +5286,7 @@ export function createAgentAccess(
     build: (part: DrawnPart) => object,
     allowEmpty = false,
     includeUnchangedSheets = false,
-    howOf?: (framed: boolean, rows: boolean) => string,
+    howOf?: (framed: boolean, rows: boolean, sheets: boolean) => string,
     most?: number,
     onTask?: (task: string) => void,
     session?: HandedPassages,
@@ -5350,7 +5357,11 @@ export function createAgentAccess(
           : undefined;
       const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
       const sentSheetFraming = sentSheets ? sheetFraming : undefined;
-      const how = howOf?.(drawn.value.framed === true, rowsAsked(sentSheets, sentSheetFraming));
+      const how = howOf?.(
+        drawn.value.framed === true,
+        rowsAsked(sentSheets, sentSheetFraming),
+        (sentSheets?.length ?? 0) > 0,
+      );
       heldTasks.set(mindId, task);
       tasksGiven.push(task);
       onTask?.(task);
@@ -6146,12 +6157,20 @@ export function createAgentAccess(
     citation: Citation | null;
     changed: boolean;
     document: string | null;
+    documentId: string | null;
   } => {
     const looked = passageCites.resolve(pairing.id, handle, index, (id, place) =>
       passageSnapshot(pairing, inScope, id, place),
     );
     if (looked.status === "unknown") {
-      return { status: "unknown", passage: null, citation: null, changed: false, document: null };
+      return {
+        status: "unknown",
+        passage: null,
+        citation: null,
+        changed: false,
+        document: null,
+        documentId: null,
+      };
     }
     const changedResult = (place: PassagePlace | undefined) => {
       if (place && inScope.has(place.documentId)) {
@@ -6162,6 +6181,7 @@ export function createAgentAccess(
           citation: null,
           changed: true,
           document,
+          documentId: place.documentId,
         };
       }
       return {
@@ -6170,6 +6190,7 @@ export function createAgentAccess(
         citation: null,
         changed: false,
         document: null,
+        documentId: null,
       };
     };
     if (looked.status === "changed") return changedResult(looked.place);
@@ -6182,6 +6203,7 @@ export function createAgentAccess(
         citation: null,
         changed: false,
         document: null,
+        documentId: null,
       };
     }
     const citation = deps.citing.citeQuote(found.passageId, looked.quote);
@@ -6192,6 +6214,7 @@ export function createAgentAccess(
         citation: null,
         changed: false,
         document: null,
+        documentId: null,
       };
     }
     const status =
@@ -6202,6 +6225,7 @@ export function createAgentAccess(
       citation,
       changed: found.contentHash !== looked.contentHash,
       document: found.documentName,
+      documentId: found.documentId,
     };
   };
 
@@ -6876,6 +6900,7 @@ export function createAgentAccess(
     deps,
     t,
     call,
+    notStopped,
     reached: (pairing) => reachedFolders(deps, pairing),
     again: () => deps.admit(pairingId),
     documentsIn: (pairing) => new Set(scopeOf(pairing, undefined)),
@@ -8055,20 +8080,42 @@ export function createAgentAccess(
             : null;
           const targetDocumentId = replacement?.id ?? citation.documentId;
           if (usable(inScope, targetDocumentId)) {
+            const documentName =
+              replacement?.name ??
+              liveById.get(targetDocumentId)?.name ??
+              citation.documentName ??
+              saved.documentName;
+            const quote = citation.quote || saved.quote;
+            if (quote.trim() === "") {
+              const check = citation.check === "cant-check" ? "cant-check" : "not-found";
+              const liveHash = liveById.get(targetDocumentId)?.contentHash ?? null;
+              return {
+                report: {
+                  cite: citeTag(token),
+                  check,
+                  document: documentName,
+                  location: null,
+                  quote: null,
+                  changed: liveHash !== null && liveHash !== citation.contentHash,
+                },
+                citation: {
+                  ...citation,
+                  documentId: targetDocumentId,
+                  documentName,
+                  check,
+                  checkReason: citation.checkReason ?? null,
+                },
+              };
+            }
             const now = deps.recheck({
               documentId: targetDocumentId,
-              quote: citation.quote ?? saved.quote,
+              quote,
               pageFrom: citation.pageFrom,
               pageTo: citation.pageTo,
               location: citation.location,
             });
             const check =
               now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
-            const documentName =
-              replacement?.name ??
-              liveById.get(targetDocumentId)?.name ??
-              citation.documentName ??
-              saved.documentName;
             const liveCitation: Citation =
               check === "found" && now.contentHash !== null
                 ? {
@@ -8211,7 +8258,7 @@ export function createAgentAccess(
           return keepUnconfirmed(
             {
               passageId: "",
-              documentId: "",
+              documentId: resolved.documentId ?? "",
               documentName: docName,
               contentHash: "",
               pageFrom: null,
@@ -10878,7 +10925,15 @@ export function createAgentAccess(
               passages: part.passages,
               left: part.left,
               how: withSheetNotes(
-                part.how ?? howToJudge(mind.folderId, true, false, false, oncePerSession),
+                part.how ??
+                  howToJudge(
+                    mind.folderId,
+                    true,
+                    false,
+                    false,
+                    (part.sheets?.length ?? 0) > 0,
+                    oncePerSession,
+                  ),
                 part.sheetsNext,
                 part.sheetNotes,
               ),
@@ -10894,7 +10949,8 @@ export function createAgentAccess(
               buildDrawn,
               false,
               true,
-              (framed, rows) => howToJudge(mind.folderId, true, framed, rows, oncePerSession),
+              (framed, rows, sheets) =>
+                howToJudge(mind.folderId, true, framed, rows, sheets, oncePerSession),
               oncePerSession ? CONVERSATION_DRAW : undefined,
               shareTask,
               oncePerSession ? handedPassagesOf() : undefined,
@@ -10972,6 +11028,7 @@ export function createAgentAccess(
               false,
               framed === true,
               rowsAsked(sheets, sheetFraming),
+              (sheets?.length ?? 0) > 0,
             );
             const tooLongText = (count: number) =>
               count > 0

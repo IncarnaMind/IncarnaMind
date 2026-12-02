@@ -2947,4 +2947,95 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(landed.marked).toBe(1);
     expect(landJudged).toHaveBeenCalledTimes(1);
   });
+
+  // protects=citationsNow never calls deps.recheck on an empty-quote saved Citation (such as one persisted for a changed Passage), keeping it not-found while in reach, hidden while live outside reach, and cant-check/document-removed once deleted (#4040); fails_when=a permissive recheck flips an empty-quote changed Citation to found or leaks its Document name outside reach
+  it("never rechecks an empty-quote changed-Passage saved Citation into found and enforces reach (#4040)", async () => {
+    const passageCites = createPassageCiteRegistry();
+    const tidePassage = passageOf("tides", "tides");
+    let currentPassage = tidePassage;
+    let folderDocs = ["tides"];
+    let liveDocs = [{ id: "tides", name: "Tides", contentHash: tidePassage.contentHash }];
+    const recheck = vi.fn(() => ({
+      check: "found" as const,
+      checkReason: null,
+      passageId: currentPassage.passageId,
+      contentHash: currentPassage.contentHash,
+      pageFrom: currentPassage.pageFrom,
+      pageTo: currentPassage.pageTo,
+      location: null,
+    }));
+
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        passageCites,
+        documentsIn: () => folderDocs,
+        liveDocuments: () => liveDocs,
+        documentsNamed: (ids) =>
+          ids.flatMap((id) => {
+            const live = liveDocs.find((each) => each.id === id);
+            return live ? [{ id: live.id, name: live.name, kind: "markdown" }] : [];
+          }),
+        search: async () => [currentPassage],
+        passage: (id) => (id === currentPassage.passageId ? currentPassage : null),
+        passagesBetween: (docId) => (docId === "tides" ? [currentPassage] : []),
+        recheck,
+      },
+    );
+
+    const found = await access.search({ query: "tides", cited: true });
+    const handle = found.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+    expect(handle).not.toBe("");
+
+    // Change the Passage before persisting the reply.
+    currentPassage = {
+      ...tidePassage,
+      contentHash: "h-tides-v2",
+      text: "Completely rewritten tides passage.",
+    };
+    liveDocs = [{ id: "tides", name: "Tides", contentHash: "h-tides-v2" }];
+
+    const persisted = access.persistReplyCitations(`Spring tides rose ${handle}.`);
+    expect(persisted.citations).toHaveLength(1);
+    const saved = persisted.citations[0];
+    if (!saved) throw new Error("Expected saved citation.");
+    expect(saved.citation).toMatchObject({
+      documentId: "tides",
+      documentName: "Tides",
+      quote: "",
+      check: "not-found",
+      checkReason: null,
+    });
+    const stored = new Map([[saved.token, saved]]);
+
+    // In reach: keeps not-found and shows Document name without calling deps.recheck.
+    const inReach = access.citationsNow([saved.token], stored);
+    expect(recheck).not.toHaveBeenCalled();
+    expect(inReach[0]).toMatchObject({
+      report: { check: "not-found", document: "Tides", quote: null, changed: true },
+      citation: { documentId: "tides", documentName: "Tides", check: "not-found", quote: "" },
+    });
+
+    // Live outside reach: hidden (unknown / null citation).
+    folderDocs = [];
+    const outsideReach = access.citationsNow([saved.token], stored);
+    expect(outsideReach[0]).toMatchObject({
+      report: { check: "unknown", document: null, quote: null },
+      citation: null,
+    });
+
+    // Deleted: shows Document name as cant-check / document-removed.
+    liveDocs = [];
+    const deleted = access.citationsNow([saved.token], stored);
+    expect(deleted[0]).toMatchObject({
+      report: { check: "cant-check", document: "Tides" },
+      citation: {
+        documentId: "tides",
+        documentName: "Tides",
+        check: "cant-check",
+        checkReason: "document-removed",
+      },
+    });
+    expect(recheck).not.toHaveBeenCalled();
+  });
 });

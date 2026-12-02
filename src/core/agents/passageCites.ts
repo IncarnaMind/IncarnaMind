@@ -332,9 +332,6 @@ export function createPassageCiteRegistry(options?: {
       ([k]) => !pendingInserts.has(k) && !pendingDeletes.has(k),
     );
     const deletes = [...pendingDeletes.values()];
-    pendingInserts.clear();
-    pendingTouches.clear();
-    pendingDeletes.clear();
 
     storage.db.transaction(() => {
       for (const entry of inserts) {
@@ -342,7 +339,17 @@ export function createPassageCiteRegistry(options?: {
           `INSERT INTO agent_passage_handles (
              id, pairing_id, handle, passage_id, content_hash, text_hash,
              document_id, position, transcript_before, last_used, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(pairing_id, handle) DO UPDATE SET
+             passage_id = excluded.passage_id,
+             content_hash = excluded.content_hash,
+             text_hash = excluded.text_hash,
+             document_id = excluded.document_id,
+             position = excluded.position,
+             transcript_before = excluded.transcript_before,
+             last_used = excluded.last_used,
+             updated_at = excluded.updated_at,
+             deleted_at = NULL`,
           [
             storage.newId(),
             entry.pairingId,
@@ -377,6 +384,10 @@ export function createPassageCiteRegistry(options?: {
       }
       for (const pairingId of deletedPairings) pruneTombstones(pairingId);
     });
+
+    pendingInserts.clear();
+    pendingTouches.clear();
+    pendingDeletes.clear();
   };
 
   const keyOf = (passageId: string, contentHash: string, textHash: string) =>

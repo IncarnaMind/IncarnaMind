@@ -36,6 +36,7 @@ import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
+import { madeKind, madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, keptLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
@@ -45,9 +46,6 @@ import { SavedFileCard } from "./SavedFileCard";
 import { FailedStepsList, GroupedStepsList, ReadLabel, StepLine } from "./StepRows";
 
 type Translate = ReturnType<typeof useT>;
-
-/** The Tools whose steps make or change a Note the User may open. */
-const MAKES = new Set(["create_mind", "propose_changes", "save_as_word"]);
 
 /** "claude-sonnet-5-5" as people say it: "Sonnet 5.5". */
 export const shortModel = (id: string): string => {
@@ -456,7 +454,7 @@ function Turn({
   const groupedFinished = groupNoteSteps(steps);
   const failedSteps = failedStepsOf(finishedSteps);
   const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
-  const made = finishedSteps.filter((step) => madeKind(step) !== null);
+  const made = madeStepsOf(finishedSteps);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle = (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle;
@@ -939,14 +937,6 @@ function NotSent({
   );
 }
 
-const madeKind = (step: NoteStep): "note" | "changed" | "file" | null => {
-  if (step.kind !== "call" || !MAKES.has(step.tool) || step.done === false) return null;
-  if (step.tool === "create_mind") return "note";
-  if (step.tool === "propose_changes" && step.mindId && step.waiting) return "changed";
-  if (step.tool === "save_as_word" && step.file) return "file";
-  return null;
-};
-
 /** What a reply made or changed, other than the Note in front, a card each. */
 function MadeCards({ steps }: { steps: readonly NoteStep[] }) {
   if (steps.length === 0) return null;
@@ -967,6 +957,7 @@ function MadeCard({ step }: { step: NoteStep }) {
   const minds = useAppStore((state) => state.minds);
   if (step.kind !== "call" || !kind) return null;
   if (kind === "file") return step.file ? <SavedFileCard file={step.file} /> : null;
+  if (kind === "handed") return step.handed ? <SavedFileCard handed={step.handed} /> : null;
   const mindId =
     step.mindId ?? minds.find((each) => kind === "note" && each.title === step.summary)?.id;
   const live = mindId ? minds.find((each) => each.id === mindId) : undefined;

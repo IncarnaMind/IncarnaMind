@@ -70,6 +70,7 @@ export const AGENT_STARTED: Partial<Record<AgentToolName, MessageKey>> = {
   propose_changes: "noteAsk.doing.propose_changes.any",
   create_mind: "noteAsk.doing.create_mind.any",
   save_as_word: "noteAsk.doing.save_as_word.any",
+  hand_over_file: "noteAsk.doing.hand_over_file.any",
 };
 
 /** What the conversation step list says of each IncarnaMind Tool once it is done. */
@@ -109,6 +110,7 @@ const AGENT_DID_ANY: Partial<Record<AgentToolName, MessageKey>> = {
   propose_changes: "noteAsk.did.propose_changes.any",
   create_mind: "noteAsk.did.create_mind.any",
   save_as_word: "noteAsk.did.save_as_word.any",
+  hand_over_file: "noteAsk.did.hand_over_file.any",
 };
 
 const AGENT_FAILED_NAMED: Partial<Record<AgentToolName, MessageKey>> = {
@@ -118,6 +120,7 @@ const AGENT_FAILED_NAMED: Partial<Record<AgentToolName, MessageKey>> = {
   propose_changes: "noteColumn.failed.propose_changes",
   create_mind: "noteColumn.failed.create_mind",
   save_as_word: "noteColumn.failed.save_as_word",
+  hand_over_file: "noteColumn.failed.hand_over_file",
 };
 
 const AGENT_FAILED_ANY: Partial<Record<AgentToolName, MessageKey>> = {
@@ -127,6 +130,7 @@ const AGENT_FAILED_ANY: Partial<Record<AgentToolName, MessageKey>> = {
   propose_changes: "noteColumn.failed.propose_changes.any",
   create_mind: "noteColumn.failed.create_mind.any",
   save_as_word: "noteColumn.failed.save_as_word.any",
+  hand_over_file: "noteColumn.failed.hand_over_file.any",
   calculate: "noteColumn.failed.run_analysis",
   run_analysis: "noteColumn.failed.run_analysis",
   publish_canvas: "noteColumn.failed.publish_canvas",

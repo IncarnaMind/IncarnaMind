@@ -66,6 +66,7 @@ import { LANGUAGE_NAMES } from "../language";
 import type { Database } from "../storage";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
+import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { createConversationSessions } from "./sessionState";
@@ -1419,6 +1420,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         finalizeUnkept: options.finalizeUnkept,
         log: options.log,
       });
+    const callStop = new AbortController();
+    const callSignal = AbortSignal.any([signal, callStop.signal]);
     // The request its AI works on now: the first, then each sent meanwhile as its AI takes it; none
     // between a request's end and the taking of the next (#3765). Widened with `as`, as this and
     // `lastEnd` change in the callbacks below, which the compiler's narrowing doesn't follow.
@@ -1600,6 +1603,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const one = (summary: string | null) => (summary !== null ? { summary } : null);
       if (tool === "search") return one(typeof input.query === "string" ? input.query : null);
       if (tool === "create_mind") return one(typeof input.title === "string" ? input.title : null);
+      if (tool === "hand_over_file" && typeof input.path === "string") {
+        return one(handedTitleOf(input.path) || null);
+      }
       if (tool === "read_mind" || tool === "propose_changes") {
         return one(input.mindId === mindId ? options.titleOf(mindId) : null);
       }
@@ -2146,6 +2152,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     lost ??= options.heldBack(pairing, mindId);
     if (lost || signal.aborted) {
       over = true;
+      callStop.abort();
       running.delete(conversation.id);
       const next = carried(lost === null);
       unsent();
@@ -2237,6 +2244,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(other && call.outcome === "done" && { mindId: other }),
           ...(other && call.tool === "propose_changes" && call.count && { waiting: call.count }),
           ...(call.saved && call.outcome === "done" && { file: call.saved }),
+          ...(call.handed && call.outcome === "done" && { handed: call.handed }),
         });
       }
       let checkAdvanced = false;
@@ -2286,6 +2294,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           // Applied in the Note while a request works on it: never between one's end and the next.
           asked: (change) => of.applied.push(change),
           stopped: () => signal.aborted || over,
+          signal: callSignal,
           unshared: () => lost === "access",
           applies: () => !windowless.has(of.turnId),
           checkShare: (targetMindId, create) => of.checks.share(targetMindId, create),
@@ -2400,6 +2409,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     } finally {
       over = true;
+      callStop.abort();
       clearInterval(listening);
       offReach();
       if (pending !== null) clearTimeout(pending);
