@@ -117,6 +117,7 @@ import {
   NO_READING_REASONS,
   visibleQuoteFallback,
   type WallGate,
+  withheldDocumentLabel,
 } from "./wallGate";
 
 export type TextOrigin = "user" | "ai" | "other";
@@ -265,6 +266,8 @@ export interface RecordSources {
   keptInside?: ((documentId: string) => string | null) | null;
   /** Whether any kept-inside Folder exists outside this Mind, even if currently empty (#4050). */
   hasWall?: boolean;
+  /** Shared `WallGate` created once by `createCheckRecord.build` and reused across all sections (#4050). */
+  gate?: WallGate;
 }
 
 interface Run {
@@ -334,10 +337,7 @@ interface PassageCandidate {
 }
 
 const withheldDocument = (folder: string, t: RecordSources["t"]): RecordDocument => ({
-  name:
-    folder.trim() !== ""
-      ? t("citation.reason.kept-inside", { folder })
-      : t("checkRecord.keptInsideUnnamed"),
+  name: withheldDocumentLabel(folder, t),
   file: null,
   deleted: false,
   size: null,
@@ -719,7 +719,7 @@ export function readRecord(sources: RecordSources): {
   notChecked: number;
 } {
   const { fragment, documents, folderId, model } = sources;
-  const gate = createWallGate(sources);
+  const gate = sources.gate ?? createWallGate(sources);
   const scope = fragment.doc ? mindScopeOf(fragment.doc) : null;
   const versions = versionsWithLibrary(documents, sources.libraryVersion);
   const footing = noteFooting(fragment, { versions, folderId, scope });

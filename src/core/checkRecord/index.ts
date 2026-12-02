@@ -33,6 +33,12 @@ import { renderCsv } from "./csv";
 import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
 import { type CitationItem, type RecordCiteItem, readRecord, type SentenceItem } from "./read";
+import {
+  createWallGate,
+  gateFigureScheduleRow,
+  type RecordFigureRow,
+  withheldDocumentLabel,
+} from "./wallGate";
 
 export interface CheckRecordDependencies {
   /** Throws `NotFoundError` unless the Mind exists. */
@@ -82,7 +88,7 @@ export interface CheckRecord {
   sentences: SentenceItem[];
   citations: CitationItem[];
   recordCites: RecordCiteItem[];
-  figures: readonly FigureScheduleRow[];
+  figures: readonly RecordFigureRow[];
   /** The live Documents, so a figure's Citation of a Transcript names its Speaker as now (#138). */
   documents: readonly LiveDocument[];
   language: Language;
@@ -110,7 +116,18 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
     const mind = deps.mind(mindId);
     const language = deps.language();
     const providers = await deps.providers();
+    const documents = deps.documents();
     const t = translatorFor(language);
+    const keptInside = deps.keptInside
+      ? (documentId: string) => deps.keptInside?.(mind.id, documentId) ?? null
+      : null;
+    const hasWall = deps.hasWall ? deps.hasWall(mind.id) : undefined;
+    const gate = createWallGate({
+      documents,
+      reach,
+      keptInside,
+      ...(hasWall !== undefined && { hasWall }),
+    });
     const resolvedLibraryVersion =
       reach === null ? (libraryVersion ?? deps.libraryVersion?.(mind.id) ?? null) : libraryVersion;
     const { sentences, citations, recordCites, unread, notChecked } = deps.read(
@@ -119,7 +136,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         const record = readRecord({
           fragment,
           language,
-          documents: deps.documents(),
+          documents,
           kept: deps.keptCitationTexts(),
           folderId: mind.folderId,
           title: mindName(mind),
@@ -132,14 +149,19 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
           personId: deps.personId(),
           reach,
           libraryVersion: resolvedLibraryVersion,
-          keptInside: deps.keptInside
-            ? (documentId) => deps.keptInside?.(mind.id, documentId) ?? null
-            : null,
-          ...(deps.hasWall && { hasWall: deps.hasWall(mind.id) }),
+          keptInside,
+          ...(hasWall !== undefined && { hasWall }),
+          gate,
+        });
+        const rawUnread = fragment.doc ? checkUnreadOf(fragment.doc, record.requests) : [];
+        const gatedUnread = rawUnread.filter((file) => {
+          if (!file.documentId) return !gate.hasWall;
+          const outcome = gate.checkId(file.documentId);
+          return outcome.walledFolder === null && !outcome.outsideReach && !outcome.goneUnderWall;
         });
         return {
           ...record,
-          unread: fragment.doc ? checkUnreadOf(fragment.doc, record.requests) : [],
+          unread: gatedUnread,
         };
       },
     );
@@ -151,7 +173,16 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       const looked = checkedScope(check.scope);
       const names = looked
         ? SCOPE_KINDS.flatMap((kind) =>
-            scopeIds(looked, kind).map((id) => deps.scopeItemName(kind, id) ?? t(GONE[kind])),
+            scopeIds(looked, kind).flatMap((id) => {
+              if (kind === "document") {
+                const outcome = gate.checkId(id);
+                if (outcome.walledFolder !== null) {
+                  return reach === null ? [withheldDocumentLabel(outcome.walledFolder, t)] : [];
+                }
+                if (outcome.outsideReach || outcome.goneUnderWall) return [];
+              }
+              return [deps.scopeItemName(kind, id) ?? t(GONE[kind])];
+            }),
           )
         : [t("checkRecord.summary.allDocuments")];
       for (const name of names) searched.add(name);
@@ -163,6 +194,8 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       );
       for (const label of labels) models.set(label, (models.get(label) ?? 0) + 1);
     }
+
+    const figures = deps.figures(mind.id).map((row) => gateFigureScheduleRow(row, gate, reach, t));
 
     return {
       mind: mindName(mind) || t("mind.untitled"),
@@ -180,8 +213,8 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       sentences,
       citations,
       recordCites,
-      figures: deps.figures(mind.id),
-      documents: deps.documents(),
+      figures,
+      documents,
       language,
       notChecked,
     };

@@ -35,7 +35,10 @@ import {
   createFirstReading,
   type DecisionReader,
 } from "../../src/core/answers/checks/decisionFirst";
+import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
+import { createCheckRecord } from "../../src/core/checkRecord";
+import { renderRecordHtml } from "../../src/core/checkRecord/html";
 import { translatorFor } from "../../src/core/checkRecord/labels";
 import { readRecord } from "../../src/core/checkRecord/read";
 import { createWallGate, NO_READING_REASONS } from "../../src/core/checkRecord/wallGate";
@@ -176,7 +179,7 @@ function csvReaderFields(csv: string): string {
   return out.join("\n");
 }
 
-/** Extracts only the reader-facing detail fields from a check-record PDF HTML, excluding Checked-by timestamps and SHA-256 hashes. */
+/** Extracts only the reader-facing detail fields and Figure schedule source/status cells from a check-record PDF HTML, excluding Checked-by timestamps and SHA-256 hashes. */
 function htmlReaderFields(html: string): string {
   const out: string[] = [];
   const detailRe =
@@ -191,6 +194,21 @@ function htmlReaderFields(html: string): string {
         .replace(/<[^>]+>/g, ""),
     ).trim();
     if (cleaned !== "") out.push(cleaned);
+  }
+  const figuresTableRe =
+    /<table class="record-figures">[\s\S]*?<tbody>([\s\S]*?)<\/tbody><\/table>/g;
+  for (const tableMatch of html.matchAll(figuresTableRe)) {
+    const tbody = tableMatch[1] ?? "";
+    for (const rowMatch of tbody.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) {
+      const cells = [...(rowMatch[1] ?? "").matchAll(/<td>([\s\S]*?)<\/td>/g)];
+      // Skip col 0 (row number) and col 1 (Note's own figure/place); include source value, Document & place, difference, status/reason, and person.
+      for (const cellMatch of cells.slice(2)) {
+        const cleaned = unescapeHtml((cellMatch[1] ?? "").replace(/<[^>]+>/g, " "))
+          .replace(/\s+/g, " ")
+          .trim();
+        if (cleaned !== "" && cleaned !== "—") out.push(cleaned);
+      }
+    }
   }
   return out.join("\n");
 }
@@ -10223,8 +10241,317 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         },
       ]);
       expect(nonExemptReads).toBeNull();
+
+      // Mixed turn: an exempt step alongside a non-exempt step still flips the conversation unknown.
+      const mixedReads = await runWithSteps([
+        {
+          kind: "own",
+          id: "c3",
+          action: { kind: "other", value: "ToolSearch" },
+          state: "going",
+          conversationOnly: true,
+        },
+        {
+          kind: "own",
+          id: "c3",
+          action: { kind: "other", value: "ToolSearch" },
+          state: "done",
+          conversationOnly: true,
+        },
+        {
+          kind: "own",
+          id: "c4",
+          action: { kind: "command", value: "ls" },
+          state: "going",
+        },
+        {
+          kind: "own",
+          id: "c4",
+          action: { kind: "command", value: "ls" },
+          state: "done",
+        },
+      ]);
+      expect(mixedReads).toBeNull();
     } finally {
       db.close();
+    }
+  });
+
+  test("withholds walled and out-of-reach Figure schedule sources in PDF check records while keeping Note figure, verdict, and unwalled rows", async () => {
+    const dataDir = await createTempDataFolder();
+    const out = await createTempDataFolder();
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(checkingModel({}), { printer });
+    await core.setOutputLocation(out);
+    try {
+      const secretFolder = await core.createLibraryGroup({ name: "Secret", description: "" });
+      const publicFolder = await core.createLibraryGroup({ name: "Public", description: "" });
+      const noteFolder = await core.createLibraryGroup({ name: "Client Memo", description: "" });
+
+      const secretPdfPath = join(dataDir, "Secret Ledger.pdf");
+      await writeFile(secretPdfPath, buildPdf([{ lines: ["Revenue £991."] }]));
+      const publicPdfPath = join(dataDir, "Public Memo.pdf");
+      await writeFile(
+        publicPdfPath,
+        buildPdf([{ lines: ["Overview page."] }, { lines: ["Operating costs £50."] }]),
+      );
+      const [secretDoc, publicDoc] = await addAndProcess(core, [secretPdfPath, publicPdfPath]);
+      if (!secretDoc || !publicDoc) throw new Error("Expected documents");
+      await core.assignDocumentGroup(secretDoc.id, secretFolder.id);
+      await core.assignDocumentGroup(publicDoc.id, publicFolder.id);
+
+      const mind = await core.createMind({ title: "Figure Wall Memo", folderId: noteFolder.id });
+      const client = await connectToMind(core, mind.id);
+      try {
+        const sWalled = "Revenue was £100.";
+        const sPublic = "Operating costs were £50.";
+        writeMind(client, [
+          {
+            type: "paragraph",
+            attrs: { id: randomUUID() },
+            content: [{ type: "text", text: sWalled }],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: randomUUID() },
+            content: [{ type: "text", text: sPublic }],
+          },
+        ]);
+        await client.settled();
+
+        const occurrences = figuresInMind(client.blocks);
+        const revOcc = occurrences.find((occ) => occ.reading.chars === "£100");
+        const headOcc = occurrences.find((occ) => occ.reading.chars === "£50");
+        if (!revOcc || !headOcc) throw new Error("Expected both figure occurrences");
+
+        const secretNum = readFigures("Revenue £991.")[0];
+        const publicNum = readFigures("Operating costs £50.")[0];
+        if (!secretNum || !publicNum) throw new Error("Expected parsed source figures");
+
+        const secretCite = {
+          passageId: "p-secret-1",
+          documentId: secretDoc.id,
+          documentName: secretDoc.name,
+          contentHash: secretDoc.contentHash,
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+          quote: "Revenue £991.",
+          check: "found" as const,
+          checkReason: null,
+        };
+        const publicCite = {
+          passageId: "p-public-2",
+          documentId: publicDoc.id,
+          documentName: publicDoc.name,
+          contentHash: publicDoc.contentHash,
+          pageFrom: 2,
+          pageTo: 2,
+          location: null,
+          quote: "Operating costs £50.",
+          check: "found" as const,
+          checkReason: null,
+        };
+
+        const toInput = (
+          name: string,
+          label: string,
+          fig: NonNullable<ReturnType<typeof readFigures>[number]>,
+          citation: typeof secretCite,
+        ) => ({
+          name,
+          label,
+          citation,
+          number: {
+            chars: fig.chars,
+            at: fig.start,
+            value: fig.value,
+            scale: fig.scale,
+            scaleWord: fig.scaleWord,
+            unit: fig.unit,
+            decimals: fig.decimals,
+            approximate: fig.approximate,
+            reading: null,
+          },
+          cell: null,
+          unitStatement: null,
+        });
+
+        const revBase: ClaimCheckAttributes = {
+          id: randomUUID(),
+          request: randomUUID(),
+          action: "check-against-documents",
+          state: "contradicted",
+          reason: null,
+          detail: null,
+          providerId: null,
+          modelId: "claude-sonnet",
+          text: sWalled,
+          evidence: secretCite,
+          says: "Secret Ledger reports revenue of £991.",
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: noteFolder.id, widened: true },
+          versions: [{ documentId: secretDoc.id, contentHash: secretDoc.contentHash }],
+          excluded: [],
+          checkedAt: CHECKED,
+        };
+        const revAttrs: ClaimCheckAttributes = {
+          ...revBase,
+          figures: [
+            {
+              ...revBase,
+              ...emptyFigureFinding(revOcc),
+              source: secretCite,
+              sourceInput: toInput("revenue", "Revenue", secretNum, secretCite),
+              difference: 100 - 991,
+            },
+          ],
+          remainder: null,
+        };
+
+        const headBase: ClaimCheckAttributes = {
+          id: randomUUID(),
+          request: randomUUID(),
+          action: "check-against-documents",
+          state: "supported",
+          reason: null,
+          detail: null,
+          providerId: null,
+          modelId: "claude-sonnet",
+          text: sPublic,
+          evidence: publicCite,
+          says: null,
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: noteFolder.id, widened: true },
+          versions: [{ documentId: publicDoc.id, contentHash: publicDoc.contentHash }],
+          excluded: [],
+          checkedAt: CHECKED,
+        };
+        const headAttrs: ClaimCheckAttributes = {
+          ...headBase,
+          figures: [
+            {
+              ...headBase,
+              ...emptyFigureFinding(headOcc),
+              source: publicCite,
+              sourceInput: toInput("costs", "Operating costs", publicNum, publicCite),
+              difference: 0,
+            },
+          ],
+          remainder: null,
+        };
+
+        client.doc.transact(() => {
+          const p0 = client.blocks.get(0);
+          const p1 = client.blocks.get(1);
+          if (p0 instanceof Y.XmlElement) {
+            const t0 = p0.get(0);
+            if (t0 instanceof Y.XmlText) t0.format(0, t0.length, { claimCheck: revAttrs });
+          }
+          if (p1 instanceof Y.XmlElement) {
+            const t1 = p1.get(0);
+            if (t1 instanceof Y.XmlText) t1.format(0, t1.length, { claimCheck: headAttrs });
+          }
+        });
+        await client.settled();
+
+        // 1. Before walling Secret: both rows appear with their source values and Document names.
+        const savedBefore = await core.saveCheckRecord(mind.id);
+        expect(savedBefore.status).toBe("saved");
+        const htmlBefore = printed.at(-1)?.body ?? "";
+        expect(htmlBefore).toContain('<table class="record-figures">');
+        expect(htmlReaderFields(htmlBefore)).toContain("£991");
+        expect(htmlReaderFields(htmlBefore)).toContain(secretDoc.name);
+        expect(htmlReaderFields(htmlBefore)).toContain(publicDoc.name);
+
+        // 2. Wall Secret Folder: end-to-end saveCheckRecord withholds source value, Document,
+        // location, difference, and reason while keeping the Note's own figure (£100), verdict,
+        // and unwalled Public Memo row unchanged.
+        await core.updateLibraryGroup(secretFolder.id, {
+          name: secretFolder.name,
+          description: secretFolder.description,
+          keepInside: true,
+        });
+        const savedWalled = await core.saveCheckRecord(mind.id);
+        expect(savedWalled.status).toBe("saved");
+        const htmlWalled = printed.at(-1)?.body ?? "";
+        const figuresWalled =
+          htmlWalled.match(/<table class="record-figures">[\s\S]*?<\/table>/)?.[0] ?? "";
+        expect(figuresWalled).not.toBe("");
+        expect(htmlReaderFields(htmlWalled)).not.toContain("991");
+        expect(htmlReaderFields(htmlWalled)).not.toContain("Secret Ledger");
+        expect(htmlReaderFields(htmlWalled)).not.toContain("891");
+        expect(htmlReaderFields(htmlWalled)).not.toContain(en["claim.why.contradicted"]);
+        expect(figuresWalled).not.toContain("991");
+        expect(figuresWalled).not.toContain("Secret Ledger");
+        expect(figuresWalled).not.toContain("p. 1");
+        expect(figuresWalled).not.toContain("891");
+        expect(figuresWalled).not.toContain(en["claim.why.contradicted"]);
+        // Note's own figure, verdict, and the same withheld-Folder wording other rows use stay.
+        expect(figuresWalled).toContain("£100");
+        expect(figuresWalled).toContain(en["figures.filter.look"]);
+        expect(figuresWalled).toContain("Kept inside Secret");
+        // Unwalled row beside it is unchanged.
+        expect(figuresWalled).toContain(publicDoc.name);
+        expect(figuresWalled).toContain("p. 2");
+        expect(figuresWalled).toContain("£50");
+        expect(figuresWalled).toContain(en["claim.state.supported"]);
+
+        // 3. With a reader's reach (only Public Memo in reach, even without a Folder wall):
+        // source value, Document, location, difference, reason, and Folder name are all withheld.
+        await core.updateLibraryGroup(secretFolder.id, {
+          name: secretFolder.name,
+          description: secretFolder.description,
+          keepInside: false,
+        });
+        const docsNow = await core.listDocuments();
+        const scheduleNow = await core.getFigureSchedule(mind.id);
+        const recordMaker = createCheckRecord({
+          mind: () => mind,
+          read: (_id, look) => look(client.blocks),
+          providers: async () => [],
+          documents: () => docsNow,
+          keptCitationTexts: () => [],
+          readableQuote: (attrs) => attrs.quote ?? null,
+          scopeItemName: () => null,
+          localMode: () => false,
+          language: () => "en",
+          printer: null,
+          paper: () => "a4",
+          now: () => NOW,
+          figures: () => scheduleNow.rows,
+          personId: () => null,
+        });
+        const reached = await recordMaker.build(mind.id, new Set([publicDoc.id]));
+        const htmlReach = renderRecordHtml(reached);
+        const figuresReach =
+          htmlReach.match(/<table class="record-figures">[\s\S]*?<\/table>/)?.[0] ?? "";
+        expect(figuresReach).not.toBe("");
+        expect(htmlReaderFields(htmlReach)).not.toContain("991");
+        expect(htmlReaderFields(htmlReach)).not.toContain("Secret Ledger");
+        expect(htmlReaderFields(htmlReach)).not.toContain("891");
+        expect(htmlReaderFields(htmlReach)).not.toContain("Secret");
+        expect(figuresReach).not.toContain("991");
+        expect(figuresReach).not.toContain("Secret Ledger");
+        expect(figuresReach).not.toContain("p. 1");
+        expect(figuresReach).not.toContain("891");
+        expect(figuresReach).not.toContain(en["claim.why.contradicted"]);
+        expect(figuresReach).toContain("£100");
+        expect(figuresReach).toContain(en["figures.filter.look"]);
+        expect(figuresReach).toContain(publicDoc.name);
+        expect(figuresReach).toContain("p. 2");
+        expect(figuresReach).toContain(en["claim.state.supported"]);
+      } finally {
+        client.doc.destroy();
+      }
+    } finally {
+      await core.close();
     }
   });
 });

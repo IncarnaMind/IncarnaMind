@@ -441,8 +441,15 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       });
   };
 
+  const itemKey = (item: Record<string, unknown>) => {
+    const id = text(item.id);
+    const type = text(item.type);
+    return id !== "" ? `${type}\u0000${id}` : "";
+  };
+
   const itemStarted = (item: Record<string, unknown>) => {
     const id = text(item.id);
+    const key = itemKey(item);
     if (item.type === "userMessage") {
       const client = text(item.clientId);
       if (client === "") return;
@@ -469,7 +476,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "mcpToolCall" && item.server === SERVER) {
-      if (id !== "") startedItems.add(id);
+      if (key !== "") startedItems.add(key);
       going.set(id, performance.now());
       const name = text(item.tool);
       progress?.({ kind: "tool", name });
@@ -477,7 +484,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "subAgentActivity") {
-      if (id !== "") startedItems.add(id);
+      if (key !== "") startedItems.add(key);
       progress?.({ kind: "outside" });
       const subId = text(item.agentThreadId) || id;
       if (subId !== "") {
@@ -487,7 +494,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       }
       return;
     }
-    if (id !== "") startedItems.add(id);
+    if (key !== "") startedItems.add(key);
     if (item.type === "commandExecution" && id !== "") {
       openCommands.add(id);
     }
@@ -506,7 +513,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
 
   const itemCompleted = (item: Record<string, unknown>) => {
     const id = text(item.id);
-    const wasStarted = id !== "" && startedItems.delete(id);
+    const key = itemKey(item);
+    const wasStarted = key !== "" && startedItems.delete(key);
     if (item.type === "userMessage") return;
     if (item.type === "agentMessage") {
       written.delete(id);

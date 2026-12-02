@@ -268,6 +268,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     value.readBeyondEvidence.every((id): id is string => typeof id === "string" && id !== "")
       ? [...new Set(value.readBeyondEvidence.filter((id) => !isLibraryDocumentId(id)))]
       : undefined;
+  const detailDocumentId = text(value.detailDocumentId);
   const check: ClaimCheckAttributes = {
     id,
     request: text(value.request) ?? "",
@@ -275,9 +276,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     state,
     reason: CLAIM_CHECK_FAILURES.find((each) => each === value.reason) ?? null,
     detail: text(value.detail),
-    ...(text(value.detailDocumentId) !== null && {
-      detailDocumentId: text(value.detailDocumentId) as string,
-    }),
+    ...(detailDocumentId !== null && { detailDocumentId }),
     providerId: text(value.providerId),
     modelId: text(value.modelId),
     text: text(value.text) ?? "",

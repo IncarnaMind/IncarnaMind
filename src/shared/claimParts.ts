@@ -1025,6 +1025,7 @@ export function readClaimParts(
       (each.remainder != null && !remainder)
     )
       return null;
+    const detailDocumentId = text(each.detailDocumentId);
     parts.push({
       ...plan,
       ...(each.readDocuments !== undefined && {
@@ -1046,9 +1047,7 @@ export function readClaimParts(
       ...(workedOut && { workedOut }),
       reason,
       detail: text(each.detail),
-      ...(text(each.detailDocumentId) !== null && {
-        detailDocumentId: text(each.detailDocumentId) as string,
-      }),
+      ...(detailDocumentId !== null && { detailDocumentId }),
       versions,
       excluded,
       citedCaseUnchecked: each.citedCaseUnchecked,

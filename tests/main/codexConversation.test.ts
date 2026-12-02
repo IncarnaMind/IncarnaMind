@@ -1085,5 +1085,35 @@ rl.on("line", (line) => {
     expect(compExemptSteps.some((step) => step.kind === "own" || step.kind === "outside")).toBe(
       false,
     );
+
+    // Same item id reused across types: an unfinished exempt `plan` item never masks a later
+    // completion-only `commandExecution` item carrying the same id.
+    const sameIdSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: { item: { type: "plan", id: "reused-1", text: "1. look" } },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "reused-1",
+            command: "/bin/sh -lc 'cat secret.txt'",
+            status: "completed",
+            exitCode: 0,
+          },
+        },
+      },
+    ]);
+    expect(
+      sameIdSteps.some(
+        (step) =>
+          step.kind === "own" &&
+          step.id === "reused-1" &&
+          step.state === "done" &&
+          step.action.kind === "command",
+      ),
+    ).toBe(true);
   });
 });

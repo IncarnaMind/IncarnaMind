@@ -3914,10 +3914,10 @@ export const zhCN = {
   "privacy.screen.sendsPicture": "问题需要看图时，还可能发送一张画面。",
   "privacy.screen.stop": "停止会议录音后，截取的画面和识别出的文字会被删除。",
   "privacy.screen.body": "只在本机读取你选择的窗口。",
-  "privacy.ownAiSteps.title": "自有 AI 的步骤",
-  "privacy.ownAiSteps.body": "IncarnaMind 只看到自有 AI 在步骤里做的事。",
+  "privacy.ownAiSteps.title": "你自己的 AI 的步骤",
+  "privacy.ownAiSteps.body": "IncarnaMind 只看到你自己的 AI 在步骤里做的事。",
   "privacy.ownAiSteps.body.details":
-    "在笔记的对话里，自有 AI 是否读过 IncarnaMind 之外的内容，取决于它在步骤里做的事。你的固有配置在没有步骤的情况下交给它的文字（指令文件及其引入的文件、钩子和它自己的记忆），IncarnaMind 看不到，也不会因此把对话标为未知。",
+    "在笔记的对话里，你自己的 AI 是否读过 IncarnaMind 之外的内容，取决于它在步骤里做的事——它自己的计划和查找工具步骤不算。你的设置在没有步骤的情况下交给它的文字（指令文件及其引入的文件、钩子和它自己的记忆），IncarnaMind 看不到，也不会因此隐藏核对原因。",
   "privacy.aiUse.title": "AI 使用记录",
   "privacy.aiUse.body": "记录 AI 写了什么、核对了什么。",
   "privacy.aiUse.private":

@@ -1871,7 +1871,7 @@ export type OwnAiProgress =
       id: string;
       action: NoteAction;
       state: "going" | "done" | "failed" | "refused";
-      /** True when the program's own settings exempt this tool as reading nothing outside the conversation (#4050). */
+      /** True when IncarnaMind's per-program exempt list treats this tool as reading nothing outside the conversation (#4050). */
       conversationOnly?: true;
     }
   /** The agent's own permission mode, as it names it at its start and as it changes. */
