@@ -55,6 +55,7 @@ import {
   recordCiteNote,
   type SelectedSentence,
   wordsOf,
+  workbookCellsOfCheck,
 } from "./sentences";
 import { createTableCache, type TableCache, tableClaim, type WorkbookCells } from "./verifyTables";
 
@@ -70,22 +71,8 @@ const NO_FOOTING: NoteFooting = new Map();
 export const isPerCellWorkbook = (verification: Verification | null): boolean =>
   verification?.workbook?.typedBlocks !== undefined && verification.workbook.cells !== undefined;
 
-export function workbookCellsOf(
-  verification: Verification | null,
-  tableCache?: TableCache,
-): WorkbookCells | undefined {
-  const workbook = verification?.workbook;
-  if (!workbook) return undefined;
-  const cached = tableCache?.workbooks.get(workbook);
-  if (cached) return cached;
-  const built: WorkbookCells = {
-    formulas: new Set(workbook.formulaBlocks),
-    typed: workbook.typedBlocks ? new Set(workbook.typedBlocks) : null,
-    ...(workbook.cells && { cells: workbook.cells }),
-  };
-  tableCache?.workbooks.set(workbook, built);
-  return built;
-}
+export const workbookCellsOf = (verification: Verification | null): WorkbookCells | undefined =>
+  verification?.workbook ? workbookCellsOfCheck(verification.workbook) : undefined;
 
 function rootFragment(element: Y.XmlElement): Y.XmlFragment | null {
   let at: unknown = element.parent;
@@ -258,7 +245,7 @@ export function deckSaidOf(
   const slide = slideOf(sentence, verification);
   const held = slide === null ? undefined : verification?.slides?.[String(slide)];
   if (slide === null || held === undefined) return undefined;
-  const row = tableClaim(sentence, workbookCellsOf(verification, tableCache), tableCache);
+  const row = tableClaim(sentence, workbookCellsOf(verification), tableCache);
   const said = row === null || row === "not-a-claim" ? checkText(sentence) : row;
   return { ...said, context: held, onSlide: slide };
 }
@@ -311,7 +298,7 @@ export function sheetSaidOf(
         .sort(([a], [b]) => Number(a) - Number(b))
         .map(([, text]) => text)
     : [];
-  const row = tableClaim(sentence, workbookCellsOf(verification, tableCache), tableCache);
+  const row = tableClaim(sentence, workbookCellsOf(verification), tableCache);
   if (row === "not-a-claim") return undefined;
   const said = row ?? checkText(sentence);
   const sheetContext = [held, ...otherFraming].join("\n\n");
@@ -327,7 +314,7 @@ export function claimOf(
   tableCache?: TableCache,
   framingSheets?: Readonly<Record<string, string>>,
 ): (ReturnType<typeof checkText> & { onSlide?: number; onSheet?: number }) | undefined {
-  const row = tableClaim(sentence, workbookCellsOf(verification, tableCache), tableCache);
+  const row = tableClaim(sentence, workbookCellsOf(verification), tableCache);
   if (row === "not-a-claim") return undefined;
   return (
     deckSaidOf(sentence, verification, tableCache) ??
@@ -381,7 +368,7 @@ export function standsOn(
     );
     if (item) return { claim: item.claim, context: item.basisHash };
   }
-  const workbook = workbookCellsOf(verification, tableCache);
+  const workbook = workbookCellsOf(verification);
   const row = tableClaim(sentence, workbook, tableCache);
   const said = saidOf(sentence, verification, undefined, tableCache);
   if (said.onSlide !== undefined || said.onSheet !== undefined) return said;
@@ -483,7 +470,7 @@ export function fileCheckLines(
 ): (SelectedSentence & { said: string })[] {
   const doc = blocks.doc;
   if (!doc) return [];
-  const workbook = workbookCellsOf(verification, tableCache);
+  const workbook = workbookCellsOf(verification);
   return (sentences ?? everySentence(blocks, { headings: true })).flatMap((sentence) => {
     if (!isVerifiedBlock(doc, verification, sentence.blockId)) return [];
     const row = tableClaim(sentence, workbook, tableCache);

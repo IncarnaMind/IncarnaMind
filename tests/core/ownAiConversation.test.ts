@@ -8112,7 +8112,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash])),
           await core.libraryListsVersion(noteId),
         );
-        return claimSpans(readMind(view.client)).map((span) => ({
+        return claimSpans(readMind(view.client), null).map((span) => ({
           text: span.sentence.text,
           check: span.check,
           shown: claimCheckShown(span.check, {

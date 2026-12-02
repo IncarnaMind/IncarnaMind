@@ -416,7 +416,9 @@ function setLevel(client: MindClient, words: string, level: number) {
 
 /** Each checked sentence's stored check, by its words. */
 const storedChecks = (client: MindClient) =>
-  new Map(claimSpans(readMind(client)).map((span) => [span.sentence.text.trim(), span.check]));
+  new Map(
+    claimSpans(readMind(client), null).map((span) => [span.sentence.text.trim(), span.check]),
+  );
 
 /** Rewrites every check in the Note, as a build that keeps other attributes writes it. */
 function rewriteChecks(

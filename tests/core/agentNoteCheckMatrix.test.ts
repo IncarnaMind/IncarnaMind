@@ -225,7 +225,7 @@ async function setupFixture(
     const versions = new Map(
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
     );
-    return claimSpans(readMind(mindClient)).map((span) => ({
+    return claimSpans(readMind(mindClient), null).map((span) => ({
       text: span.sentence.text,
       state: claimCheckShown(span.check, {
         footing: "not-yet-known",

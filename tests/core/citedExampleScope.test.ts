@@ -246,7 +246,7 @@ function cards(client: MindClient, language: Language) {
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(language, key, params);
   return new Map(
-    claimSpans(readMind(client)).map(({ sentence, check }) => [
+    claimSpans(readMind(client), null).map(({ sentence, check }) => [
       sentence.text,
       {
         state: check.state,

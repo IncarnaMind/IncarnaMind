@@ -328,9 +328,9 @@ export function PartQuote({
     id !== null &&
     editor.isEditable &&
     noteDocOf(editor) !== null &&
-    partCitationOwner(editor.state.doc, id) !== null;
+    partCitationOwner(editor.state, id) !== null;
   const signOff = id
-    ? citationSignOff(records, editor.state.doc, id, citation, versions, personId)
+    ? citationSignOff(records, editor.state, id, citation, versions, personId)
     : null;
   const toggle = () => {
     const signer = currentSigner();

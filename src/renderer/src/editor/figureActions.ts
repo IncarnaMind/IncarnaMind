@@ -20,7 +20,7 @@ import { languageNow, translateNow } from "../i18n";
 import type { WordsInLine } from "../lineNames";
 import { useAppStore } from "../store";
 import { type Undoable, useUndo } from "../undo";
-import { type ClaimSpan, claimSpans, paragraphPlaces } from "./claimChecks";
+import { type ClaimSpan, claimSpansIn, paragraphPlaces } from "./claimChecks";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
 import { type FigurePlace, figurePlace, writeSentenceCheck } from "./figurePlaces";
 import { setTableRoles } from "./figureTableRoles";
@@ -156,7 +156,7 @@ export function keepFigureViews(
 ): FigureEdit | null {
   requireCurrent(note, schedule);
   const chosen = new Set(ids);
-  const spans = claimSpans(note.state.doc);
+  const spans = claimSpansIn(note.state);
   const tr = note.state.tr;
   const seen = new Set<string>();
   for (const row of schedule.rows.filter((row) => chosen.has(row.id))) {

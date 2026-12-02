@@ -167,7 +167,7 @@ async function write(core: Core, folderId: string) {
 /** Each mark's parts as words, kinds and results, and its sentence's result. */
 async function marksOf(client: MindClient) {
   await client.settled();
-  return claimSpans(readMind(client)).map(({ check }) => ({
+  return claimSpans(readMind(client), null).map(({ check }) => ({
     state: check.state,
     parts: check.parts?.map((part) => ({
       text: check.text.slice(part.span.start, part.span.end),
