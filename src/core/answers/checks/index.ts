@@ -1953,9 +1953,20 @@ export function createChecks(options: ChecksOptions) {
       agentLibraryVersion?: string | null,
       share?: CheckShare,
       runKey?: string,
+      sessionReadIds?: readonly string[] | null,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion, share, runKey),
+        judgedOutside.land(
+          mindId,
+          reach,
+          agent,
+          task,
+          judged,
+          agentLibraryVersion,
+          share,
+          runKey,
+          sessionReadIds,
+        ),
       ),
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),

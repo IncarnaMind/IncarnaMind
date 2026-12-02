@@ -73,4 +73,22 @@ describe("A check's line of working adds up over its quotes' numbers", () => {
   ] as const)("%s: %s", (line, adds) => {
     expect(workingAddsUp(line, quotes)).toBe(adds);
   });
+
+  // protects=#4050: a power of ten is exempt from standing in a shown quote only as a factor or divisor (a change of scale); an added or subtracted power of ten needs its own shown quote; fails_when="412 + 100 = 512" passes with only 412 quoted, or scale-factor multiplication/division fails.
+  test("exempts a power of ten only as a factor or divisor, never as an addend or subtrahend (#4050)", () => {
+    const only412 = ["Port A logged 412 sailings in spring."];
+    const onlyScale = ["Average was 4.12 thousand sailings."];
+    const bothQuoted = [
+      "Port A logged 412 sailings in spring.",
+      "A supplementary run added 100 sailings.",
+    ];
+    expect(workingAddsUp("412 + 100 = 512", only412)).toBe(false);
+    expect(workingAddsUp("100 + 412 = 512", only412)).toBe(false);
+    expect(workingAddsUp("412 − 100 = 312", only412)).toBe(false);
+    expect(workingAddsUp("412 + 1 = 413", only412)).toBe(false);
+    expect(workingAddsUp("4.12 × 100 = 412", onlyScale)).toBe(true);
+    expect(workingAddsUp("100 × 4.12 = 412", onlyScale)).toBe(true);
+    expect(workingAddsUp("412 ÷ 100 = 4.12", only412)).toBe(true);
+    expect(workingAddsUp("412 + 100 = 512", bothQuoted)).toBe(true);
+  });
 });

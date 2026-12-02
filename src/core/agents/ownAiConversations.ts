@@ -569,6 +569,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const { db } = options;
   /** Active runs, keyed by conversationId: at most one run per conversation at a time. */
   const running = new Map<string, Running>();
+  /**
+   * Document ids shown through our Tools per conversation in this app lifetime (#4050). Absent for
+   * a resumed conversation from an earlier app session, which marks earlier reads as unknown.
+   */
+  const conversationReads = new Map<string, Set<string>>();
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
   /** By turn, until it ends: the window that asked, while it is open (#3901). */
@@ -965,6 +970,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           kept.delete(id);
         held.delete(id);
         lastEnded.delete(id);
+        conversationReads.delete(id);
       }
       for (const id of deletedIds) await purged(id);
       return deletedIds;
@@ -2147,6 +2153,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       tellWorking();
     };
+    let { session_id: sessionId } = conversation;
+    const renewId = () => {
+      sessionId = options.newId();
+      db.run("UPDATE own_ai_conversations SET session_id = ?, updated_at = ? WHERE id = ?", [
+        sessionId,
+        options.now(),
+        conversation.id,
+      ]);
+    };
+    if (unbegun) renewId();
+    const willResume = !unbegun && hasEarlierTurns(conversation.id, turnId);
+    let earlierReadsUnknown = willResume && !conversationReads.has(conversation.id);
+    if (!willResume) conversationReads.set(conversation.id, new Set());
     // Only this run's own calls and changes: another run of the connection, or the User's own
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
@@ -2178,6 +2197,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         };
       },
       called: (call) => heardCall(current ?? latest, call),
+      noteDocumentsRead: (ids) => {
+        const seen = conversationReads.get(conversation.id);
+        if (seen) for (const id of ids) seen.add(id);
+      },
+      sessionReads: () =>
+        earlierReadsUnknown ? null : [...(conversationReads.get(conversation.id) ?? [])],
     });
     // Every window hears it started: one that sends another meanwhile sends it into this run.
     if (current) tell(event(current, { state: "working" }));
@@ -2257,24 +2282,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
 
     let end: OwnAiEnd;
-    let { session_id: sessionId } = conversation;
-    const renewId = () => {
-      sessionId = options.newId();
-      db.run("UPDATE own_ai_conversations SET session_id = ?, updated_at = ? WHERE id = ?", [
-        sessionId,
-        options.now(),
-        conversation.id,
-      ]);
-    };
-    if (unbegun) renewId();
     let listening: ReturnType<typeof setInterval> | undefined;
     try {
       listening = listen();
-      end = await runOnce(!unbegun && hasEarlierTurns(conversation.id, turnId), sessionId);
+      end = await runOnce(willResume, sessionId);
       if (end.kind === "finished" && !signal.aborted) begun();
       if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
         fresh = true;
+        earlierReadsUnknown = false;
+        conversationReads.set(conversation.id, new Set());
         renewId();
         end = await runOnce(false, sessionId);
       }

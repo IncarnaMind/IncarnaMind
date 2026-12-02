@@ -11,6 +11,7 @@ import {
   type ClaimCheckAttributes,
   type Document,
   GENERATED_MARK,
+  MIND_CHECK_READ_FIELD,
   PROPOSAL_ATTRIBUTE,
   type RecordCiteResult,
 } from "../../src/core";
@@ -23,8 +24,9 @@ import { translatorFor } from "../../src/core/checkRecord/labels";
 import { readRecord } from "../../src/core/checkRecord/read";
 import { setProposal } from "../../src/core/proposals/write";
 import { resolveCapabilities } from "../../src/core/providers/capabilities";
-import { pageBlocks } from "../../src/shared/answerBlocks";
+import { pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
+import { checkReadOf } from "../../src/shared/checkRead";
 import { checkWithParts, partWithResult, pendingPart } from "../../src/shared/claimParts";
 import { emptyFigureFinding } from "../../src/shared/figureChecks";
 import { readFigures } from "../../src/shared/figures";
@@ -5991,11 +5993,6 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
 
     const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
     const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
-    const walledFolder = await core.createLibraryGroup({
-      name: "Private Folder",
-      description: "",
-      keepInside: true,
-    });
     await core.assignDocumentGroup(openA.id, openFolder.id);
     await core.assignDocumentGroup(ledgerB.id, openFolder.id);
 
@@ -6036,9 +6033,45 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       const client = await connectToMind(core, mindId);
       const legacyCiteSentence = "Older citation claim without stored batch docs";
       const legacyVerdict = "OLDER-CITATION-VERDICT-888 from unknown batch.";
-      const answerBlocks = pageBlocks(judged);
+      const legacyFromAnswerSentence = "Older carried answer claim without readBeyondEvidence.";
+      const legacyFromAnswerReason = "OLDER-CARRIED-ANSWER-777 from unknown batch.";
+      // Write through real withAnswerChecks (the Add-to-Note path) so sentence marks carry batch verdictDocuments too.
+      const carriedBlocks = withAnswerChecks(pageBlocks(judged), judged, null);
       writeMind(client, [
-        ...answerBlocks,
+        ...carriedBlocks,
+        paragraph(
+          randomUUID(),
+          text(legacyFromAnswerSentence, {
+            type: "claimCheck",
+            attrs: {
+              id: randomUUID(),
+              request: "",
+              action: "check-against-documents",
+              state: "unsupported",
+              reason: null,
+              detail: null,
+              providerId: judged.model?.providerId ?? null,
+              modelId: judged.model?.modelId ?? null,
+              text: legacyFromAnswerSentence,
+              evidence: null,
+              says: legacyFromAnswerReason,
+              unsupported: {
+                reason: legacyFromAnswerReason,
+                covered: null,
+                uncovered: null,
+                found: true,
+              },
+              calculation: null,
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+              scope: { folderId: openFolder.id, widened: false },
+              versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+              excluded: [],
+              checkedAt: CHECKED,
+              fromAnswer: "older-answer-id",
+            },
+          }),
+        ),
         paragraph(
           randomUUID(),
           text(legacyCiteSentence),
@@ -6079,14 +6112,15 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         return { csvText, rows, htmlText, cmJson: JSON.stringify(cm.structuredContent) };
       };
 
-      // 1. Everything open and no walled Folder has Documents: all Citation verdicts and Document names show.
+      // 1. No walled Folder exists yet: carried sentence mark, Citation rows, and older marks all show.
       const openOut = await readAll();
       expect(openOut.csvText).toContain(leakingBatchVerdict);
       expect(openOut.csvText).toContain("Ledger B");
       expect(openOut.csvText).toContain(legacyVerdict);
+      expect(openOut.csvText).toContain(legacyFromAnswerReason);
 
-      // 2. Move Ledger B out of agent reach (non-walled): User still sees everything;
-      //    agent's readRecord withholds B's Document, sentence 1's cross-batch verdict, and legacy verdict.
+      // 2. Move Ledger B out of agent reach (non-walled): agent readRecord withholds B's Document,
+      //    the carried sentence mark's batch-peer reason, Citation 1's cross-batch verdict, and both older marks.
       await core.assignDocumentGroup(ledgerB.id, otherFolder.id);
       const agentReachRecord = readRecord({
         fragment: client.blocks,
@@ -6102,6 +6136,12 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         reach: new Set([openA.id]),
         keptInside: () => null,
       });
+      const agentSent1 = agentReachRecord.sentences.find((s) => s.text.includes("500 sailings"));
+      const agentLegacySent = agentReachRecord.sentences.find((s) =>
+        s.text.includes("Older carried answer claim"),
+      );
+      expect(agentSent1?.says).toBe(quoteA);
+      expect(agentLegacySent?.says).toBeNull();
       const agentCiteRows = agentReachRecord.citations;
       const agentCite1 = agentCiteRows.find(
         (c) => c.evidence?.name === "Open A" && c.text.includes("500"),
@@ -6113,15 +6153,34 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(agentCite2?.says).toBeNull();
       expect(agentLegacy?.says).toBeNull();
 
-      // 3. Move Ledger B behind a wall: CSV, PDF, check_mind and agent readRecord ALL withhold
-      //    Ledger B's Document name, quote, cross-batch verdict, and older Citation's verdict.
+      // 3. Create walled Folder and move Ledger B behind it: CSV (both Sentence and Citation rows),
+      //    PDF, and check_mind ALL withhold Ledger B, 991, cross-batch verdict, and both older marks.
+      const walledFolder = await core.createLibraryGroup({
+        name: "Private Folder",
+        description: "",
+        keepInside: true,
+      });
       await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
       const walledOut = await readAll();
-      for (const secret of ["991 sailings", "Ledger B", leakingBatchVerdict, legacyVerdict]) {
+      for (const secret of [
+        "991 sailings",
+        "Ledger B",
+        leakingBatchVerdict,
+        legacyVerdict,
+        legacyFromAnswerReason,
+      ]) {
         expect(walledOut.csvText).not.toContain(secret);
         expect(walledOut.htmlText).not.toContain(secret);
         expect(walledOut.cmJson).not.toContain(secret);
       }
+      const sent1Row = walledOut.rows.find(
+        (r) => r.Kind === "Sentence" && r.Sentence?.includes("500 sailings"),
+      );
+      const legacyFromAnswerRow = walledOut.rows.find(
+        (r) => r.Kind === "Sentence" && r.Sentence?.includes("Older carried answer claim"),
+      );
+      expect(sent1Row?.["What it says"]).toBe(quoteA);
+      expect(legacyFromAnswerRow?.["What it says"]).toBe("");
       const citRows = walledOut.rows.filter((r) => r.Kind === "Citation");
       const cit1Row = citRows.find((r) => r.Sentence?.includes("500 sailings"));
       const cit2Row = citRows.find((r) => r.Sentence?.includes("Private berth"));
@@ -6140,8 +6199,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     }
   });
 
-  // protects=a connected AI's reported explanation (judgedOutside.land) is shown only to readers who may see everything the reporting AI could reach at the time, and withheld otherwise (with Contradicted falling back strictly to the visible quote), and an older outside mark with no stored reach is withheld whenever a wall or reach restriction exists (#4050); fails_when=a connected AI's explanation leaks to a narrower agent or past a Folder wall in CSV, PDF or check_mind.
-  test("gates a connected AI's reported explanation on what the reporting AI could reach at the time (#4050)", async () => {
+  // protects=a connected AI's reported explanation is gated on the Document ids it read or was handed through our Tools in that session (ids only, no hashes) rather than its whole reach: unread walled Documents never withhold an Open-A reason, read walled/out-of-reach Documents withhold the reason (Contradicted -> visible quote only), older/unknown-session marks take the safe side, and fixed no-reading lines (too-long) stay shown to every reader (#4050); fails_when=a connected AI's session-read Document leaks, unread walled Documents falsely withhold, hashes are stored in checkRead, or too-long is blanked under a wall.
+  test("gates a connected AI's reported explanation on session-read Document ids (not whole reach) and keeps fixed no-reading lines (#4050)", async () => {
     const { printed, printer } = fakePrinter();
     const { core } = await startAgentsCore(checkingModel({}), { printer });
     const out = await createTempDataFolder();
@@ -6159,16 +6218,11 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
 
     const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
     const folderB = await core.createLibraryGroup({ name: "Folder B", description: "" });
-    const walledFolder = await core.createLibraryGroup({
-      name: "Private Folder",
-      description: "",
-      keepInside: true,
-    });
     await core.assignDocumentGroup(openA.id, folderA.id);
     await core.assignDocumentGroup(ledgerB.id, folderB.id);
     await core.setAgentsEnabled(true);
 
-    // Agent reaches BOTH Folder A and Folder B when it reports its check.
+    // Wide Agent reaches BOTH Folder A and Folder B.
     const pair1 = await core.connectAgent({
       name: "Wide Agent",
       client: "claude-code",
@@ -6177,41 +6231,41 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     });
     const wideAgent = await connectLegacyAgent(pair1.launch);
     try {
+      const sOpenOnly = "Port A logged 450 sailings in spring.";
       const sContra = "Port A logged 500 sailings in spring.";
       const sOver = "Port A doubled its spring sailings.";
       const sOldOutside = "Port A tripled its spring sailings.";
+      const sTooLong = "Port A logged an overly long sentence that could not be checked.";
       const created = (await wideAgent.callTool({
         name: "create_mind",
         arguments: {
-          title: "Outside AI reach wall",
+          title: "Outside AI session-read wall",
           folderId: folderA.id,
-          markdown: `${sContra}\n\n${sOver}`,
+          markdown: `${sOpenOnly}\n\n${sContra}\n\n${sOver}`,
         },
       })) as { structuredContent?: { mindId?: string } };
       const mindId = created.structuredContent?.mindId;
       if (!mindId) throw new Error("Expected mindId");
 
-      // Wide Agent checks the Note through real check_mind_yourself + cite + report_check,
-      // citing ONLY Open A while writing Ledger B's 991 in its explanations.
-      const taskRes = (await wideAgent.callTool({
+      // Step A: Wide Agent searches ONLY Open A (never reads Ledger B) and reports sOpenOnly.
+      const taskRes1 = (await wideAgent.callTool({
         name: "check_mind_yourself",
         arguments: { mindId },
       })) as {
         isError?: boolean;
         structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
       };
-      expect(taskRes.isError ?? false).toBe(false);
-      const task = taskRes.structuredContent?.task;
-      const sents = taskRes.structuredContent?.sentences ?? [];
-      const nContra = sents.find((s) => s.text === sContra)?.n;
-      const nOver = sents.find((s) => s.text === sOver)?.n;
-      if (!task || !nContra || !nOver) throw new Error("Expected task and sentence numbers");
+      expect(taskRes1.isError ?? false).toBe(false);
+      const task1 = taskRes1.structuredContent?.task;
+      const sents1 = taskRes1.structuredContent?.sentences ?? [];
+      const nOpenOnly = sents1.find((s) => s.text === sOpenOnly)?.n;
+      if (!task1 || !nOpenOnly) throw new Error("Expected task1 and nOpenOnly");
 
-      const searchRes = (await wideAgent.callTool({
+      const searchA = (await wideAgent.callTool({
         name: "search",
-        arguments: { query: "Port A logged 412 sailings" },
+        arguments: { query: "Port A logged 412 sailings", folderIds: [folderA.id] },
       })) as { structuredContent?: { passages?: { passageId?: string }[] } };
-      const passageIdA = searchRes.structuredContent?.passages?.[0]?.passageId;
+      const passageIdA = searchA.structuredContent?.passages?.[0]?.passageId;
       if (!passageIdA) throw new Error("Expected passageId for Open A");
       const citeRes = (await wideAgent.callTool({
         name: "cite",
@@ -6220,11 +6274,49 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
       if (!citeTokenA) throw new Error("Expected cite token for Open A");
 
-      const reportRes = (await wideAgent.callTool({
+      const openOnlyReason = "Open A alone puts spring sailings at 412, not 450.";
+      const report1 = (await wideAgent.callTool({
         name: "report_check",
         arguments: {
           mindId,
-          task,
+          task: task1,
+          results: [
+            {
+              n: nOpenOnly,
+              verdict: "contradicted",
+              cites: [citeTokenA],
+              explanation: openOnlyReason,
+            },
+          ],
+        },
+      })) as { isError?: boolean; structuredContent?: { marked?: number } };
+      expect(report1.isError ?? false).toBe(false);
+      expect(report1.structuredContent?.marked).toBe(1);
+
+      // Step B: Now Wide Agent ALSO reads Ledger B in this session, then reports sContra & sOver
+      // citing ONLY Open A while smuggling Ledger B's 991 into its explanations.
+      await wideAgent.callTool({
+        name: "search",
+        arguments: { query: "Private harbour logged 991 sailings", folderIds: [folderB.id] },
+      });
+      const taskRes2 = (await wideAgent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId },
+      })) as {
+        isError?: boolean;
+        structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
+      };
+      const task2 = taskRes2.structuredContent?.task;
+      const sents2 = taskRes2.structuredContent?.sentences ?? [];
+      const nContra = sents2.find((s) => s.text === sContra)?.n;
+      const nOver = sents2.find((s) => s.text === sOver)?.n;
+      if (!task2 || !nContra || !nOver) throw new Error("Expected task2 and sentence numbers");
+
+      const report2 = (await wideAgent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId,
+          task: task2,
           results: [
             {
               n: nContra,
@@ -6241,61 +6333,96 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           ],
         },
       })) as { isError?: boolean; structuredContent?: { marked?: number } };
-      expect(reportRes.isError ?? false).toBe(false);
-      expect(reportRes.structuredContent?.marked).toBe(2);
+      expect(report2.isError ?? false).toBe(false);
+      expect(report2.structuredContent?.marked).toBe(2);
 
-      // Also append an older outside-reported mark with NO stored reach entry to verify safe side.
+      // Verify MIND_CHECK_READ_FIELD stores Document ids ONLY (zero content hashes) and
+      // report1 recorded ONLY Open A (not unread Ledger B), while report2 recorded Open A + Ledger B.
       const client = await connectToMind(core, mindId);
       const existingMarks = markedSentences(client.blocks);
-      expect(existingMarks.length).toBe(2);
-      const oldOutsideExplanation = "OLDER-OUTSIDE-EXPLANATION-666 from unrecorded reach.";
+      const mark1 = existingMarks.find((m) => m.check.text === sOpenOnly);
+      const mark2 = existingMarks.find((m) => m.check.text === sContra);
+      expect(checkReadOf(client.doc, mark1?.check.request ?? "")).toEqual([openA.id]);
+      expect(checkReadOf(client.doc, mark2?.check.request ?? "")).toEqual(
+        [openA.id, ledgerB.id].sort(),
+      );
+      const rawReadMap = JSON.stringify(client.doc.getMap(MIND_CHECK_READ_FIELD).toJSON());
+      expect(rawReadMap).not.toContain(openA.contentHash);
+      expect(rawReadMap).not.toContain(ledgerB.contentHash);
+
+      // Append (a) an older outside mark with NO stored checkRead entry (safe side) and
+      // (b) a fixed no-reading `too-long` outside mark (must show to every reader).
+      const oldOutsideExplanation = "OLDER-OUTSIDE-EXPLANATION-666 from unrecorded session.";
       client.doc.transact(() => {
-        const p = new Y.XmlElement("paragraph");
-        p.setAttribute("id", randomUUID());
-        const t = new Y.XmlText(sOldOutside);
-        t.format(0, sOldOutside.length, {
-          claimCheck: {
-            id: randomUUID(),
-            request: randomUUID(),
-            action: "check-against-documents",
-            state: "unsupported",
-            reason: null,
-            detail: null,
-            providerId: null,
-            modelId: "Legacy Agent",
-            text: sOldOutside,
-            evidence: null,
-            says: null,
-            unsupported: {
-              word: "overstated",
-              reason: oldOutsideExplanation,
-              covered: null,
-              uncovered: null,
-              quoted: {
-                passageId: passageIdA,
-                documentId: openA.id,
-                documentName: openA.name,
-                contentHash: openA.contentHash,
-                pageFrom: 1,
-                pageTo: 1,
-                location: null,
-                quote: quoteA,
-                check: "found",
-                checkReason: null,
-              },
+        const addOutsideMark = (sentence: string, attrs: ClaimCheckAttributes) => {
+          const p = new Y.XmlElement("paragraph");
+          p.setAttribute("id", randomUUID());
+          const t = new Y.XmlText(sentence);
+          t.format(0, sentence.length, { claimCheck: attrs });
+          p.insert(0, [t]);
+          client.blocks.insert(client.blocks.length, [p]);
+        };
+        addOutsideMark(sOldOutside, {
+          id: randomUUID(),
+          request: randomUUID(),
+          action: "check-against-documents",
+          state: "unsupported",
+          reason: null,
+          detail: null,
+          providerId: null,
+          modelId: "Legacy Agent",
+          text: sOldOutside,
+          evidence: null,
+          says: null,
+          unsupported: {
+            word: "overstated",
+            reason: oldOutsideExplanation,
+            covered: null,
+            uncovered: null,
+            quoted: {
+              passageId: passageIdA,
+              documentId: openA.id,
+              documentName: openA.name,
+              contentHash: openA.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: quoteA,
+              check: "found",
+              checkReason: null,
             },
-            calculation: null,
-            citedCaseUnchecked: false,
-            citedCaseFound: false,
-            scope: { folderId: folderA.id, widened: false },
-            versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
-            excluded: [],
-            checkedAt: CHECKED,
-            outside: true,
           },
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: folderA.id, widened: false },
+          versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+          excluded: [],
+          checkedAt: CHECKED,
+          outside: true,
         });
-        p.insert(0, [t]);
-        client.blocks.insert(client.blocks.length, [p]);
+        addOutsideMark(sTooLong, {
+          id: randomUUID(),
+          request: randomUUID(),
+          action: "check-against-documents",
+          state: "not-checked",
+          reason: "too-long",
+          detail: null,
+          providerId: null,
+          modelId: "Wide Agent",
+          text: sTooLong,
+          evidence: null,
+          says: null,
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: folderA.id, widened: false },
+          versions: [],
+          excluded: [],
+          checkedAt: CHECKED,
+          outside: true,
+        });
       });
       await client.settled();
 
@@ -6325,21 +6452,23 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         };
       };
 
-      // 1. Before narrowing or walling: User and Wide Agent (Folder A + Folder B) see everything
-      //    the reporting AI could reach (including 991 and the older outside explanation).
+      // 1. Before any wall or narrowing: User and Wide Agent see everything (including 991, older mark, too-long).
       const beforeWall = await readAll();
+      expect(beforeWall.csvText).toContain(openOnlyReason);
       expect(beforeWall.csvText).toContain("991");
-      expect(beforeWall.htmlText).toContain("991");
       expect(beforeWall.csvText).toContain(oldOutsideExplanation);
+      expect(beforeWall.csvText).toContain("Too long to check in one piece.");
       expect(beforeWall.cmJson).toContain("991");
       expect(beforeWall.cmJson).toContain(oldOutsideExplanation);
 
-      // 2. Narrow the agent's Folders to Folder A only (no longer reaches Folder B):
-      //    User CSV/PDF still see 991, while check_mind withholds 991, Ledger B and the older outside explanation.
+      // 2. Narrow agent to Folder A only: check_mind KEEPS sOpenOnly's reason (never read Ledger B!)
+      //    while withholding sContra/sOver's 991 and the older outside explanation; too-long stays shown.
       await core.updateAgent(pair1.pairing.id, { folderIds: [folderA.id] });
       const afterNarrow = await readAll();
       expect(afterNarrow.csvText).toContain("991");
-      expect(afterNarrow.htmlText).toContain("991");
+      expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sOpenOnly)?.says).toBe(
+        openOnlyReason,
+      );
       for (const secret of ["991", "Ledger B", oldOutsideExplanation]) {
         expect(afterNarrow.cmJson).not.toContain(secret);
       }
@@ -6347,8 +6476,14 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sOver)?.says).toBeNull();
       expect(afterNarrow.cm?.claims?.find((c) => c.sentence === sOldOutside)?.says).toBeNull();
 
-      // 3. Move Ledger B into walled Private Folder (and restore agent folders to Folder A + B):
-      //    User CSV/PDF AND check_mind ALL withhold 991, Ledger B and the older outside explanation.
+      // 3. Create walled Folder and move Ledger B into it:
+      //    sOpenOnly STILL shows its full reason (never read Ledger B!), too-long STILL shows its
+      //    fixed line, while sContra (visible quote only), sOver, and sOldOutside ALL withhold 991 & old text.
+      const walledFolder = await core.createLibraryGroup({
+        name: "Private Folder",
+        description: "",
+        keepInside: true,
+      });
       await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
       const afterWall = await readAll();
       for (const secret of ["991", "Ledger B", oldOutsideExplanation]) {
@@ -6356,6 +6491,16 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         expect(afterWall.htmlText).not.toContain(secret);
         expect(afterWall.cmJson).not.toContain(secret);
       }
+      expect(
+        afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOpenOnly)?.[
+          "What it says"
+        ],
+      ).toBe(openOnlyReason);
+      expect(
+        afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sTooLong)?.[
+          "What it says"
+        ],
+      ).toBe("Too long to check in one piece.");
       expect(
         afterWall.rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.[
           "What it says"
@@ -6373,6 +6518,340 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(afterWall.cmJson).not.toContain("Private Folder");
     } finally {
       await wideAgent.close();
+    }
+  });
+
+  // protects=#4050 item 3: readRecord memoizes keptInside per Document id and computes readerSeesAllDocuments once per record, keeping 300 marks across 1,000 Documents with a walled Folder fast and bounded; fails_when=keptInside is called repeatedly per mark or readRecord slows past its bound.
+  test("memoizes keptInside across 300 marks and 1,000 Documents within bound (#4050)", async () => {
+    const setup = await setUp();
+    const { core, client, localModel, tides } = setup;
+    const docs: Document[] = [
+      tides,
+      ...Array.from({ length: 999 }, (_, i) => ({
+        ...tides,
+        id: `doc-${i + 1}`,
+        name: `Document ${i + 1}`,
+        contentHash: `hash-${i + 1}`,
+      })),
+    ];
+    const walledId = "doc-500";
+    const readIds = Array.from({ length: 120 }, (_, i) => `doc-${i + 1}`);
+    const paragraphs = Array.from({ length: 300 }, (_, i) => {
+      const sentence = `Sentence ${i + 1} reports ${100 + i} sailings.`;
+      return paragraph(
+        randomUUID(),
+        text(sentence, {
+          type: "claimCheck",
+          attrs: checked(tides, sentence, "contradicted", localModel, {
+            request: "shared-outside-req",
+            outside: true,
+            providerId: null,
+            says: `Document says ${200 + i} sailings.`,
+            versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+          }),
+        }),
+      );
+    });
+    writeMind(client, paragraphs);
+    client.doc.transact(() => {
+      const map = client.doc.getMap(MIND_CHECK_READ_FIELD);
+      map.set("set:shared-outside-req", readIds);
+      map.set("req:shared-outside-req", "set:shared-outside-req");
+    });
+    await client.settled();
+
+    let keptInsideCalls = 0;
+    const t0 = performance.now();
+    const record = readRecord({
+      fragment: client.blocks,
+      language: "en",
+      documents: docs,
+      kept: [],
+      folderId: null,
+      title: "Speed bound",
+      t: translatorFor("en"),
+      model: () => null,
+      readQuote: (attrs) => attrs.quote ?? null,
+      personId: null,
+      keptInside: (id) => {
+        keptInsideCalls += 1;
+        return id === walledId ? "Private Folder" : null;
+      },
+      hasWall: true,
+    });
+    const elapsedMs = performance.now() - t0;
+
+    expect(record.sentences).toHaveLength(300);
+    // At most one keptInside call per unique Document id touched (never 300 * 120 = 36,000).
+    expect(keptInsideCalls).toBeLessThanOrEqual(docs.length);
+    expect(elapsedMs).toBeLessThan(2000);
+    // Because none of the 120 read ids is walledId, every sentence's reason stays visible.
+    expect(record.sentences[0]?.says).toBe("Document says 200 sailings.");
+    void core;
+  });
+
+  // protects=#4050 item 4: for a reader with a wall, any stored Document id resolving to no live Document (deleted or re-imported with edited content) is unknown and closed across both extra read ids and cited Passages, while a reader with no wall is untouched; fails_when=deleting a Document opens a walled figure under a wall, or breaks deleted-Document display when no wall exists.
+  test("closes gone Documents under a wall across read ids and cited Passages while leaving readers without a wall untouched (#4050)", async () => {
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(checkingModel({}), { printer });
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing provider");
+    const localModel = { providerId: provider.id, modelId: "local-model" };
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const sources = await createTempDataFolder();
+    const quoteA = "Port A logged 412 sailings in spring.";
+    const quoteB = "Private harbour logged 991 sailings in spring.";
+    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+    const fileB = await writeSourceFile(sources, "Ledger B.md", `# Ledger B\n\n${quoteB}`);
+    const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
+    if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
+
+    const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
+    await core.assignDocumentGroup(openA.id, openFolder.id);
+    const mind = await core.createMind({ title: "Gone document wall", folderId: openFolder.id });
+    const client = await connectToMind(core, mind.id);
+
+    const sExtraGone = "Port A logged 500 sailings in spring.";
+    const sCitedGone = "Harbour B logged 1,000 sailings in spring.";
+    const sCiteRowGone = "Citation row pointing to the removed source.";
+    writeMind(client, [
+      paragraph(
+        randomUUID(),
+        text(sExtraGone, {
+          type: "claimCheck",
+          attrs: checked(openA, sExtraGone, "contradicted", localModel, {
+            scope: { folderId: openFolder.id, widened: false },
+            evidence: {
+              passageId: "p-open-a",
+              documentId: openA.id,
+              documentName: openA.name,
+              contentHash: openA.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: quoteA,
+              check: "found",
+              checkReason: null,
+            },
+            says: "Open A says 412 while deleted Ledger B says 991.",
+            versions: [
+              { documentId: openA.id, contentHash: openA.contentHash },
+              { documentId: ledgerB.id, contentHash: ledgerB.contentHash },
+            ],
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(sCitedGone, {
+          type: "claimCheck",
+          attrs: checked(ledgerB, sCitedGone, "contradicted", localModel, {
+            scope: { folderId: openFolder.id, widened: false },
+            evidence: {
+              passageId: "p-ledger-b",
+              documentId: ledgerB.id,
+              documentName: ledgerB.name,
+              contentHash: ledgerB.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: quoteB,
+              check: "found",
+              checkReason: null,
+            },
+            says: "Ledger B states 991 sailings.",
+            versions: [{ documentId: ledgerB.id, contentHash: ledgerB.contentHash }],
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(sCiteRowGone),
+        {
+          type: "citation",
+          attrs: {
+            passageId: "p-ledger-b",
+            documentId: ledgerB.id,
+            documentName: ledgerB.name,
+            contentHash: ledgerB.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            quote: quoteB,
+            check: "contradicted",
+            checkReason: null,
+            verdict: "Ledger B says 991 sailings.",
+            verdictDocuments: [ledgerB.id],
+          },
+        },
+        text("."),
+      ),
+    ]);
+    await client.settled();
+
+    // Delete Ledger B completely (no live Document matches its id or contentHash).
+    await core.deleteDocument(ledgerB.id);
+
+    // 1. Reader with NO wall (zero kept-inside Folders): untouched — deleted Ledger B's kept quote & reasons still show.
+    const savedNoWall = await core.saveCheckRecord(mind.id);
+    if (savedNoWall.status !== "saved") throw new Error("Expected saved without wall");
+    const csvNoWall = readFileSync(
+      join(out, `${savedNoWall.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+      "utf8",
+    );
+    expect(csvNoWall).toContain("991");
+    expect(csvNoWall).toContain("Ledger B");
+
+    // 2. Reader WITH a wall (even an empty kept-inside Folder): gone Ledger B is unknown -> CLOSED
+    //    across extra read versions, cited Passages, and Citation rows (both CSV and PDF).
+    await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    const savedWithWall = await core.saveCheckRecord(mind.id);
+    if (savedWithWall.status !== "saved") throw new Error("Expected saved with wall");
+    const csvWithWall = readFileSync(
+      join(out, `${savedWithWall.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+      "utf8",
+    );
+    const htmlWithWall = printed.at(-1)?.body ?? "";
+    expect(csvWithWall).not.toContain("991");
+    expect(htmlWithWall).not.toContain("991");
+    expect(csvWithWall).not.toContain("Ledger B");
+    expect(htmlWithWall).not.toContain("Ledger B");
+    // Extra-read sentence still falls back to its live, visible Open A quote only.
+    const wallRows = recordRows(csvWithWall);
+    expect(
+      wallRows.find((r) => r.Kind === "Sentence" && r.Sentence === sExtraGone)?.["What it says"],
+    ).toBe(quoteA);
+    expect(
+      wallRows.find((r) => r.Kind === "Sentence" && r.Sentence === sCitedGone)?.["What it says"],
+    ).toBe("");
+    expect(
+      wallRows.find((r) => r.Kind === "Citation" && r.Sentence?.includes("Citation row"))?.[
+        "What it says"
+      ],
+    ).toBe("");
+  });
+
+  // protects=#4050: an older multi-part or single-part Citation with an empty/old documentId whose contentHash resolves to a live Document in an outside agent's reach keeps its Document name and explanation in check_mind; fails_when=access.ts checks raw documentId before contentHash resolution.
+  test("resolves older Citations with missing documentId via contentHash in check_mind Part mapper (#4050)", async () => {
+    const { core } = await startAgentsCore(checkingModel({}));
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing provider");
+    const localModel = { providerId: provider.id, modelId: "local-model" };
+    const sources = await createTempDataFolder();
+    const quoteA = "Port A logged 412 sailings in spring.";
+    const fileA = await writeSourceFile(sources, "Open A.txt", quoteA);
+    const [openA] = await addAndProcess(core, [fileA]);
+    if (!openA) throw new Error("Expected Open A");
+
+    const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
+    const folderB = await core.createLibraryGroup({ name: "Folder B", description: "" });
+    await core.assignDocumentGroup(openA.id, folderA.id);
+    await core.setAgentsEnabled(true);
+    const pair = await core.connectAgent({
+      name: "Agent",
+      client: "claude-code",
+      folderIds: [folderA.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(pair.launch);
+    try {
+      const created = (await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Older hash cite", folderId: folderA.id, markdown: "Seed." },
+      })) as { structuredContent?: { mindId?: string } };
+      const mindId = created.structuredContent?.mindId;
+      if (!mindId) throw new Error("Expected mindId");
+      const client = await connectToMind(core, mindId);
+      const sentence = "Port A opened early and kept the southern berth open.";
+      const part1Text = "Port A opened early";
+      const part2Text = "kept the southern berth open";
+      const legacyCiteA = {
+        passageId: "old-p-a",
+        documentId: null as unknown as string,
+        documentName: "Open A",
+        contentHash: openA.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote: quoteA,
+        check: "found" as const,
+        checkReason: null,
+      };
+      writeMind(client, [
+        paragraph(
+          randomUUID(),
+          text(sentence, {
+            type: "claimCheck",
+            attrs: checked(openA, sentence, "unsupported", localModel, {
+              scope: { folderId: folderA.id, widened: false },
+              evidence: null,
+              says: null,
+              unsupported: {
+                word: "overstated",
+                reason: "Open A states 412 sailings, not early opening.",
+                covered: null,
+                uncovered: null,
+                found: true,
+              },
+              versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+              parts: [
+                {
+                  ...pendingPart({ span: { start: 0, end: part1Text.length }, kind: "fact" }),
+                  verdict: "unsupported",
+                  evidence: [legacyCiteA],
+                  unsupported: {
+                    word: "overstated",
+                    reason: "Open A states 412 sailings, not early opening.",
+                    covered: null,
+                    uncovered: null,
+                    found: true,
+                  },
+                  versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+                },
+                {
+                  ...pendingPart({
+                    span: { start: sentence.indexOf(part2Text), end: sentence.length - 1 },
+                    kind: "fact",
+                  }),
+                  verdict: "supported",
+                  evidence: [legacyCiteA],
+                  versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+                },
+              ],
+            }),
+          }),
+        ),
+      ]);
+      await client.settled();
+
+      const inReach = (await agent.callTool({ name: "check_mind", arguments: { mindId } })) as {
+        isError?: boolean;
+        structuredContent?: {
+          claims?: { parts?: { document: string | null; says: string | null }[] }[];
+        };
+      };
+      expect(inReach.isError ?? false).toBe(false);
+      expect(inReach.structuredContent?.claims?.[0]?.parts?.[0]).toMatchObject({
+        document: "Open A",
+        says: "Open A states 412 sailings, not early opening.",
+      });
+
+      // Move Open A out of reach: now check_mind withholds both document and says.
+      await core.assignDocumentGroup(openA.id, folderB.id);
+      const outOfReach = (await agent.callTool({ name: "check_mind", arguments: { mindId } })) as {
+        isError?: boolean;
+        structuredContent?: {
+          claims?: { parts?: { document: string | null; says: string | null }[] }[];
+        };
+      };
+      expect(outOfReach.isError ?? false).toBe(false);
+      expect(JSON.stringify(outOfReach.structuredContent)).not.toContain("412 sailings");
+    } finally {
+      await agent.close();
     }
   });
 });

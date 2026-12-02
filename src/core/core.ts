@@ -2101,6 +2101,7 @@ export function createCore(adapters: CoreAdapters): Core {
     walledDocuments,
     deletedWall,
     walledFolderName,
+    hasWallOutside,
     turnWall,
     walledFolder,
     mayRecheckIn,
@@ -3843,6 +3844,7 @@ export function createCore(adapters: CoreAdapters): Core {
     personId: () => settings.get().user.personId,
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+    hasWall: (mindId) => hasWallOutside(mindId),
   });
   const verificationOfNote = (mindId: string) =>
     content.read(mindId, (blocks) => (blocks.doc ? verificationOf(blocks.doc) : null));
@@ -7452,7 +7454,17 @@ export function createCore(adapters: CoreAdapters): Core {
       checkSheets: (mindId, documentIds, libVersion) =>
         checks.checkSheetsOutside(mindId, documentIds, libVersion),
       sheetDelivery: checks.sheetDeliveryOutside,
-      landJudged: (mindId, documentIds, agent, task, judged, libVersion, share, runKey) =>
+      landJudged: (
+        mindId,
+        documentIds,
+        agent,
+        task,
+        judged,
+        libVersion,
+        share,
+        runKey,
+        sessionReadIds,
+      ) =>
         checks.landJudgedOutside(
           mindId,
           documentIds,
@@ -7462,6 +7474,7 @@ export function createCore(adapters: CoreAdapters): Core {
           libVersion,
           share,
           runKey,
+          sessionReadIds,
         ),
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),

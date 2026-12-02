@@ -258,9 +258,22 @@ export function workingAddsUp(line: string, quotes: readonly string[]): boolean 
       numbers.map((token, index) => ({ name: `n${index}`, value: token.value })),
     );
     if (!worked.ok || typeof worked.value !== "number" || !part.some(sign)) continue;
-    const quoted = numbers.every(
-      (token) =>
-        powerOfTen(token.value) ||
+    const isRatioToPercent =
+      /[%％]/.test(line.slice(equals + 1)) &&
+      part.some((token) => token.kind === "sign" && token.text === "/");
+    const isScaleFactorOrDivisor = (index: number) => {
+      const prev = part[index - 1];
+      const next = part[index + 1];
+      return (
+        (prev?.kind === "sign" && (prev.text === "*" || prev.text === "/")) ||
+        (next?.kind === "sign" && next.text === "*")
+      );
+    };
+    const quoted = part.every(
+      (token, index) =>
+        token.kind !== "number" ||
+        (powerOfTen(token.value) && isScaleFactorOrDivisor(index)) ||
+        (token.value === 1 && isRatioToPercent) ||
         quotes.some((quote) => locate(token.value, quote)?.inCharacters === false),
     );
     return quoted && shownCarries(result.chars, worked.value);

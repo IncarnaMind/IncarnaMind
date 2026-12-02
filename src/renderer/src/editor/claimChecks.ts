@@ -83,6 +83,7 @@ const ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
   "kept",
   "read",
   "fromAnswer",
+  "readBeyondEvidence",
   "citedOnly",
   "outside",
   "judgedWith",
@@ -116,6 +117,7 @@ export const ClaimCheck = Mark.create({
           default:
             name === "remainder" ||
             name === "fromAnswer" ||
+            name === "readBeyondEvidence" ||
             name === "citedOnly" ||
             name === "outside" ||
             name === "judgedWith" ||

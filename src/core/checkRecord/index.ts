@@ -59,6 +59,8 @@ export interface CheckRecordDependencies {
   libraryVersion?(mindId: string): string;
   /** The walled Folder that keeps a Document inside it, seen from the Mind; null when it may read it. */
   keptInside?(mindId: string, documentId: string): string | null;
+  /** Whether any kept-inside Folder exists outside this Mind (even if currently empty) (#4050). */
+  hasWall?(mindId: string): boolean;
 }
 
 const GONE: Record<ScopeKind, MessageKey> = {
@@ -133,6 +135,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
           keptInside: deps.keptInside
             ? (documentId) => deps.keptInside?.(mind.id, documentId) ?? null
             : null,
+          ...(deps.hasWall && { hasWall: deps.hasWall(mind.id) }),
         });
         return {
           ...record,

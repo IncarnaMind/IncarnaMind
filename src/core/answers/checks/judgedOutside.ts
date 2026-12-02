@@ -7,7 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
-import { recordCheckReach } from "../../../shared/checkReach";
+import { recordCheckRead } from "../../../shared/checkRead";
 import { type ChangeProblem, changeProblem, givenChange } from "../../../shared/claimChange";
 import { restsOn } from "../../../shared/claimChecks";
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
@@ -15,7 +15,6 @@ import { emptyFigureFinding } from "../../../shared/figureChecks";
 import {
   GRANT_LIBRARY_FACTS,
   isLibraryCitation,
-  isLibraryDocumentId,
   LIBRARY_FACTS,
   versionsWithLibrary,
 } from "../../../shared/libraryFacts";
@@ -1630,6 +1629,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       agentLibraryVersion?: string | null,
       share?: CheckShare,
       runKey?: string,
+      sessionReadIds?: readonly string[] | null,
     ): Judged<LandedCheck> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
@@ -2275,20 +2275,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           runPrevInvalid?.delete(item.id);
         }
 
-        if (marked > 0 && blocks.doc) {
-          const docVersions = options.documentVersions();
-          const reachVersions: CheckedVersion[] = [...reach]
-            .filter((id) => id !== "" && !isLibraryDocumentId(id))
-            .map((documentId) => ({
-              documentId,
-              contentHash: docVersions.get(documentId) ?? "",
-            }));
+        if (marked > 0 && blocks.doc && sessionReadIds != null) {
           const liveOutsideRequests = new Set(
             markedSentences(blocks)
               .filter(({ check }) => check.outside === true && check.providerId === null)
               .map(({ check }) => check.request),
           );
-          recordCheckReach(blocks.doc, request, reachVersions, liveOutsideRequests);
+          recordCheckRead(blocks.doc, request, sessionReadIds, liveOutsideRequests);
         }
 
         if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);

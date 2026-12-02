@@ -1258,11 +1258,12 @@ export const MIND_BLOCK_TIMES_FIELD = "blockTimes";
 export const MIND_CHECK_UNREAD_FIELD = "checkUnread";
 
 /**
- * The name of the Y.Map, beside a Mind's Blocks, that keeps the Document versions a connected AI
- * could reach when it reported check marks (`ClaimCheckAttributes.outside === true` with
- * `providerId === null`), keyed by `ClaimCheckAttributes.request` (#4050).
+ * The name of the Y.Map, beside a Mind's Blocks, that keeps the Document ids a connected AI was
+ * handed or read through our Tools in that session up to reporting check marks
+ * (`ClaimCheckAttributes.outside === true` with `providerId === null`), keyed by
+ * `ClaimCheckAttributes.request` (#4050). Ids only, no hashes, interned per unique set.
  */
-export const MIND_CHECK_REACH_FIELD = "checkReach";
+export const MIND_CHECK_READ_FIELD = "checkRead";
 
 /**
  * A Question's Search scope (CONTEXT.md): the Folders, Tags and individual
@@ -8730,6 +8731,12 @@ export interface ClaimCheckBasis {
   read?: WholeRead;
   /** The Answer a carried check came from (#2313); absent for a check the Note ran itself. */
   fromAnswer?: string;
+  /**
+   * Extra Document ids read when a carried check (`fromAnswer`) wrote its verdict, beyond
+   * `versions` (#4050). An empty array confirms the batch read set was tracked with no extra ids;
+   * absent on older carried marks written before batch read tracking.
+   */
+  readBeyondEvidence?: string[];
   /**
    * A carried check whose judgement read only the sentence's Citations (#2809): its card names
    * them, never a scope the check didn't search.

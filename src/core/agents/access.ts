@@ -49,7 +49,12 @@ import type { PartVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
 import { gap, unitsOf } from "../../shared/i18n/join";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
-import { LIBRARY_FACTS, libraryRow, sourceWords } from "../../shared/libraryFacts";
+import {
+  isLibraryDocumentId,
+  LIBRARY_FACTS,
+  libraryRow,
+  sourceWords,
+} from "../../shared/libraryFacts";
 import { isListedMind } from "../../shared/listedMinds";
 import { mindName } from "../../shared/naming";
 import type { CheckRow } from "../../shared/noteHealth";
@@ -1571,6 +1576,7 @@ export interface AgentAccessDeps {
     libraryVersion?: string | null,
     share?: CheckShare,
     runKey?: string,
+    sessionReadIds?: readonly string[] | null,
   ): Judged<LandedCheck>;
   /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
   finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
@@ -2988,6 +2994,22 @@ export function createAgentAccess(
     "publish_canvas",
     "update_canvas",
   ]);
+  /** Tools that show Document text or Passages to a connected AI, tracked per session (#4050). */
+  const DOCUMENT_READING_TOOLS: ReadonlySet<AgentToolName> = new Set([
+    "search",
+    "read_passages",
+    "cite",
+    "show_citation",
+    "check_citations",
+    "check_mind_yourself",
+    "report_check",
+    "run_analysis",
+    "ask",
+    "check_mind",
+    "read_mind",
+  ]);
+  /** Non-Library Document ids shown through reading Tools on this connection up to now (#4050). */
+  const sessionReadIds = new Set<string>();
   async function call<T>(
     tool: AgentToolName,
     summary: string,
@@ -3050,11 +3072,19 @@ export function createAgentAccess(
       const bounded = RAW_BEFORE_TELL.has(tool)
         ? done.result
         : (fitResult(done.result as object, done.bound) as T);
+      const uniqueDocIds = [...new Set(done.documentIds)];
+      if (DOCUMENT_READING_TOOLS.has(tool) && uniqueDocIds.length > 0) {
+        const nonLib = uniqueDocIds.filter((id) => id !== "" && !isLibraryDocumentId(id));
+        for (const id of nonLib) sessionReadIds.add(id);
+        if (grant?.kind === "conversation" && nonLib.length > 0) {
+          grant.noteDocumentsRead?.(nonLib);
+        }
+      }
       record(
         "done",
         {
           count: done.count,
-          documentIds: [...new Set(done.documentIds)],
+          documentIds: uniqueDocIds,
           effects: done.effects ?? effects,
           ...(done.summary !== undefined && { summary: clip(done.summary, SUMMARY_CHARS) }),
         },
@@ -6945,6 +6975,7 @@ export function createAgentAccess(
       libVersion = nowLib;
       record = await deps.checkRecord(mindId, inScope, libVersion);
     }
+    const liveDocs = deps.liveDocuments();
     const read = new Set<string>();
     // A mark the User's wider or whole-Library check left says what Documents beyond the agent's Folders hold.
     const beyond = (item: (typeof record.sentences)[number]) =>
@@ -7017,10 +7048,19 @@ export function createAgentAccess(
               document: sourceWords(partJudgedOn.location.source, t, language),
             };
           }
-          if (!partJudgedOn || !part.evidence || !inScope.has(partJudgedOn.documentId)) {
+          const resolvedPartDocId =
+            (part.judgedOn ? liveDocumentOf(part.judgedOn, liveDocs)?.id : undefined) ??
+            partJudgedOn?.documentId ??
+            "";
+          if (
+            !partJudgedOn ||
+            !part.evidence ||
+            resolvedPartDocId === "" ||
+            !inScope.has(resolvedPartDocId)
+          ) {
             return { word: part.word, says: null, document: null };
           }
-          read.add(partJudgedOn.documentId);
+          read.add(resolvedPartDocId);
           return {
             word: part.word,
             says: part.supported || part.says === null ? null : clip(part.says, EXPLANATION_CHARS),
@@ -7052,17 +7092,31 @@ export function createAgentAccess(
         };
       }
       // What a Document outside the pairing's Folders says stays there.
-      if (!passage || !judgedOn || !passage.evidence || !inScope.has(judgedOn.documentId)) {
+      const resolvedDocId =
+        (passage?.judgedOn ? liveDocumentOf(passage.judgedOn, liveDocs)?.id : undefined) ??
+        judgedOn?.documentId ??
+        "";
+      if (
+        !passage ||
+        !judgedOn ||
+        !passage.evidence ||
+        resolvedDocId === "" ||
+        !inScope.has(resolvedDocId)
+      ) {
         return { ...claim, ...unsaid };
       }
-      read.add(judgedOn.documentId);
+      read.add(resolvedDocId);
+      const resolvedJudgedOn =
+        judgedOn.documentId === resolvedDocId
+          ? judgedOn
+          : { ...judgedOn, documentId: resolvedDocId };
       const { quote } = passage.evidence;
       const found =
         quote !== null &&
-        judgedOn.quote !== "" &&
-        judgedOn.passageId !== "" &&
-        !deps.notCited(judgedOn.passageId) &&
-        deps.recheck(judgedOn).check === "found";
+        resolvedJudgedOn.quote !== "" &&
+        resolvedJudgedOn.passageId !== "" &&
+        !deps.notCited(resolvedJudgedOn.passageId) &&
+        deps.recheck(resolvedJudgedOn).check === "found";
       return {
         ...claim,
         says: passage.says === null ? null : clip(passage.says, EXPLANATION_CHARS),
@@ -11108,6 +11162,23 @@ export function createAgentAccess(
               };
             }
           }
+          const reportDocIds = [
+            ...[...resolvedCites.values()].flatMap((each) =>
+              each.kind === "found" ? [each.citation.documentId] : [],
+            ),
+            ...worked,
+          ];
+          const convReads = grant?.kind === "conversation" ? grant.sessionReads?.() : undefined;
+          const reportedReadIds: string[] | null =
+            convReads === null
+              ? null
+              : [
+                  ...new Set(
+                    [...(convReads ?? []), ...sessionReadIds, ...reportDocIds].filter(
+                      (id) => id !== "" && !isLibraryDocumentId(id),
+                    ),
+                  ),
+                ];
           const landed = deps.landJudged(
             mind.id,
             inScope,
@@ -11117,6 +11188,7 @@ export function createAgentAccess(
             libraryVersionOf(pairing, scopeMindId),
             share,
             reportRunKey,
+            reportedReadIds,
           );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
