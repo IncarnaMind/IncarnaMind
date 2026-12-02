@@ -1344,6 +1344,7 @@ export function createOwnAi({
           }
         }
         if (event.type === "content_block_start" && block.type === "tool_use" && ours(block.name)) {
+          tellThought(null);
           const name = String(block.name).slice(`mcp__${SERVER}__`.length);
           const id = typeof block.id === "string" ? block.id : "";
           writing.set(index, {
@@ -1356,6 +1357,7 @@ export function createOwnAi({
           });
           progress?.({ kind: "tool", name });
         } else if (event.type === "content_block_start" && block.type === "text") {
+          tellThought(null);
           written = "";
         } else if (event.type === "content_block_start" && block.type === "thinking") {
           tellThought(null);

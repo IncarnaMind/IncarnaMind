@@ -2080,6 +2080,60 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-thought-before-tool") {
+    const root = currentSession;
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Planning first." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 40));
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: " Still planning before proposing changes." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 20));
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-propose-thought",
+        title: "incarnamind_note_propose_changes",
+        kind: "other",
+        status: "pending",
+        name: "incarnamind_note_propose_changes",
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 1150));
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-propose-thought",
+        title: "incarnamind_note_propose_changes",
+        kind: "other",
+        status: "in_progress",
+        rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Summary." }] },
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-propose-thought",
+        status: "completed",
+        rawOutput: { output: "ok" },
+      },
+      root,
+    );
+    sendText("Done.", root);
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-helper-quiet-write") {
     const childId = "ses_child_qwrite";
     sendUpdate({

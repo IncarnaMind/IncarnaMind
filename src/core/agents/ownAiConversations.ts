@@ -1948,10 +1948,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         now.doing = { kind: "said", text: "" };
         now.calledSince = false;
       } else if (step.kind === "tool") {
-        // A Tool's name the stream gives as the call starts, and what it reads once its input is
-        // written whole; what else it names comes as IncarnaMind runs it.
+        // A Tool's name the stream gives as the call starts, what it reads once its input is
+        // written whole, and `done` when the agent's own stream reports the call finished; what else
+        // it names comes as IncarnaMind runs it.
         if (!isAgentTool(step.name)) return;
-        if (!step.input) doingCall(now, step.name, "");
+        if (step.done) {
+          if (!now.activeCalls.some((each) => each.tool === step.name)) {
+            now.pendingSummaries.get(step.name)?.shift();
+          }
+          now.doing = remainingDoing(now);
+        } else if (!step.input) doingCall(now, step.name, "");
         else {
           const named = namedIn(step.name, step.input);
           if (named === null) return;

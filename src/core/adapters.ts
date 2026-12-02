@@ -1846,8 +1846,8 @@ export type OwnAiProgress =
   | { kind: "compacting" }
   | { kind: "compacted" }
   | { kind: "said"; text: string }
-  /** A call of IncarnaMind's server as it starts, and its input once it is written whole. */
-  | { kind: "tool"; name: string; input?: Record<string, unknown> }
+  /** A call of IncarnaMind's server as it starts, its input once written whole, or its end (`done`). */
+  | { kind: "tool"; name: string; input?: Record<string, unknown>; done?: true }
   /**
    * The AI thinks. `text`: the summary of its thinking so far, in its own words, where the agent
    * gives one (#3677); "" as a new stretch of thinking begins.

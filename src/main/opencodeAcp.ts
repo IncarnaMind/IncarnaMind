@@ -524,13 +524,21 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       cancelAndEnd();
     };
 
-    const tellThought = (saying: string | null) => {
+    const clearThoughtTimer = () => {
       if (thoughtLater !== null) clearTimeout(thoughtLater);
       thoughtLater = null;
+    };
+    const tellThought = (saying: string | null) => {
+      clearThoughtTimer();
       if (saying === null || saying === "" || saying === thoughtTold) return;
       thoughtAt = performance.now();
       thoughtTold = saying;
       progress?.({ kind: "thinking", text: saying });
+    };
+    const flushThought = () => {
+      tellThought(thought.trim() || null);
+      thought = "";
+      thoughtTold = "";
     };
 
     // A question of OpenCode's, kept while it waits on the User: it counts until it is let go (#3955).
@@ -900,6 +908,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     };
 
     const handleToolUpdate = (update: Record<string, unknown>, isChild: boolean) => {
+      if (!isChild) flushThought();
       if (!isChild && partText !== "") resetPart = true;
       const callId = text(update.toolCallId);
       if (callId === "" || finished.has(callId)) return;
@@ -931,6 +940,8 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
           // counts here, as a told one did (#3955).
           if (!inputTold) kept.called(object(merged.rawInput));
+          const directTool = !isChild ? directOurOpenCodeTool(merged, SERVER) : null;
+          if (directTool !== null) progress?.({ kind: "tool", name: directTool, done: true });
         } else {
           const action = actionOfOpenCodeTool(merged, places, steering, SERVER);
           if (action) {
@@ -1005,6 +1016,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       };
       if (kind === "agent_message_chunk") {
         if (childSession) return;
+        flushThought();
         const content = object(update.content);
         if (content.type !== "text" || typeof content.text !== "string") return;
         const substantive = content.text.trim() !== "";

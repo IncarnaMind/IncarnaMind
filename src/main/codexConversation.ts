@@ -445,6 +445,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "agentMessage") {
+      tellThought(null);
       written.set(id, "");
       return;
     }
@@ -457,11 +458,13 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "contextCompaction") {
+      tellThought(null);
       compacting = performance.now();
       progress?.({ kind: "compacting" });
       return;
     }
     if (item.type === "mcpToolCall" && item.server === SERVER) {
+      tellThought(null);
       going.set(id, performance.now());
       const name = text(item.tool);
       progress?.({ kind: "tool", name });
@@ -524,6 +527,11 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     }
     going.delete(id);
     fileItems.delete(id);
+    if (item.type === "mcpToolCall" && item.server === SERVER) {
+      const name = text(item.tool);
+      if (name !== "") progress?.({ kind: "tool", name, done: true });
+      return;
+    }
     const action = ownSteps.get(id);
     if (!action) return;
     ownSteps.delete(id);

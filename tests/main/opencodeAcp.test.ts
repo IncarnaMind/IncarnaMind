@@ -1437,7 +1437,9 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(run.steps.filter((step) => step.kind === "tool")).toEqual([
       { kind: "tool", name: "read_passages" },
       { kind: "tool", name: "read_passages", input: { documentId: "doc-1", cited: true } },
+      { kind: "tool", name: "read_passages", done: true },
       { kind: "tool", name: "list_minds" },
+      { kind: "tool", name: "list_minds", done: true },
     ]);
     expect(run.steps.filter((step) => step.kind === "own")).toEqual([]);
   });
@@ -1836,5 +1838,25 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("conv-helper-open-tool-stall");
     const openTool = converse({ settleMs: 60, opencodeStepMs: 80, stallMs: 220 });
     expect(await openTool.ended).toEqual({ kind: "failed", reason: "stalled" });
+  });
+
+  // protects=starting a Tool cancels any pending throttled thinking timer so a stale thinking event never overwrites Writing the change, and completing a direct IncarnaMind Tool emits done:true (#4046); fails_when=a throttled thought fires after tool_call starts or completed omits done:true
+  it("cancels pending thought timer on tool_call and emits done:true when direct IncarnaMind tool completes (#4046)", async () => {
+    await mode("conv-thought-before-tool");
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Done." });
+    const toolStartIdx = run.steps.findIndex(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && !step.done,
+    );
+    expect(toolStartIdx).toBeGreaterThan(-1);
+    const thinkingAfterTool = run.steps
+      .slice(toolStartIdx + 1)
+      .filter((step) => step.kind === "thinking");
+    expect(thinkingAfterTool).toEqual([]);
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "propose_changes",
+      done: true,
+    });
   });
 });

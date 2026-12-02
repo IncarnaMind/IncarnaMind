@@ -1513,6 +1513,47 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(turn2Working.at(-1)?.doing).toEqual({ kind: "thinking" });
   });
 
+  // protects=when a stream tool input arrives after a fast MCP call has already ended and its stream completion (`done: true`) follows, doing switches immediately back to thinking and the stale queued summary is dropped (#4046); fails_when=doing stays stuck naming the already-finished Tool or leaks its queued summary to a later call
+  it("clears a late stream tool summary when stream completion follows a fast MCP call (#4046)", async () => {
+    let reportDocId = "";
+    let northDocId = "";
+    const run = runner(async (agent, request) => {
+      await agent.callTool({ name: "read_passages", arguments: { documentId: northDocId } });
+      // Stream input arrives after MCP already finished, followed by stream completion (`done: true`).
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: northDocId },
+      });
+      request.progress?.({ kind: "tool", name: "read_passages", done: true });
+      await pause(300);
+      await agent.callTool({ name: "read_passages", arguments: { documentId: reportDocId } });
+      await pause(300);
+      return { kind: "finished", reply: "Both done." };
+    });
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(run.adapter);
+    const [north] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "North Pier.md",
+        "# North Pier\n\nNorth pier ran 900 trips.\n",
+      ),
+    ]);
+    if (!north) throw new Error("Expected North Pier Document");
+    await core.assignDocumentGroup(north.id, harbourId);
+    reportDocId = reportId;
+    northDocId = north.id;
+
+    await core.askInNote({ mindId, words: "read both" });
+    await ended(1);
+
+    const working = turns.filter((turn) => turn.state === "working");
+    const afterFirstRead = working.filter((turn) => turn.steps.length === 1);
+    expect(afterFirstRead.at(-1)?.doing).toEqual({ kind: "thinking" });
+    const afterSecondRead = working.filter((turn) => turn.steps.length === 2);
+    expect(afterSecondRead.at(-1)?.doing).toEqual({ kind: "thinking" });
+  });
+
   // protects=a request asks Claude Code's sign-in before each run: signed out, nothing starts and the line says so at once, which a run ending as signed out takes twice as long to say (#3677); fails_when=a signed-out request starts a run first, or the sign-in is asked once and then taken as given
   it("asks the sign-in before each request, and starts nothing while signed out", async () => {
     let status: OwnAiStatus = { kind: "signed-out" };
