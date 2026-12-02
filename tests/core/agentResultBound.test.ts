@@ -802,26 +802,26 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           arguments: {
             mindId: refMind.id,
             version: refVer,
-            changes: [{ paragraph: "¶0+", text: "a".repeat(20_001) }],
+            changes: [{ paragraph: "¶0+", text: "a".repeat(100_001) }],
           },
         }),
       );
-      expect(refTooLong).toContain("¶+");
-      expect(refTooLong).toContain("50");
-      const refTooMany = refusalText(
+      expect(refTooLong).toContain("100000");
+      expect(refTooLong).toContain("version");
+      const refTooLongSplit = refusalText(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
             mindId: refMind.id,
             version: refVer,
-            changes: Array.from({ length: 51 }, (_, i) => ({
-              paragraph: i === 0 ? "¶0+" : "¶+",
-              text: `Line ${i}`,
-            })),
+            changes: [
+              { paragraph: "¶0+", text: "a".repeat(60_000) },
+              { paragraph: "¶+", text: "b".repeat(40_001) },
+            ],
           },
         }),
       );
-      expect(refTooMany).toContain("version");
+      expect(refTooLongSplit).toContain("version");
 
       // 6. read_mind (60,000-char Note plain & named; also record ZH page count & elapsed ms)
       const sentence =
@@ -842,14 +842,23 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         let pages = 0;
         const startedAt = Date.now();
         while (offset !== null) {
-          const part: { markdown: string; nextOffset: number | null; left?: string } = structured(
+          const part: {
+            markdown: string;
+            nextOffset: number | null;
+            nextFrom?: string;
+            left?: string;
+          } = structured(
             await call(
               "read_mind",
               { mindId: longMindId, offset, ...(named && { named: true }) },
               named ? "read_mind(60k,named)" : "read_mind(60k)",
             ),
           );
-          if (part.nextOffset !== null) expect(part.left).toContain(String(part.nextOffset));
+          if (part.nextOffset !== null) {
+            expect(part.left).toContain(
+              named && part.nextFrom ? part.nextFrom : String(part.nextOffset),
+            );
+          }
           read += part.markdown;
           offset = part.nextOffset;
           pages++;
@@ -1452,8 +1461,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(secondWrite.lastParagraph).toBe("¶3");
       expect(secondWrite.uncited).toEqual([]);
 
-      // Unknown / malformed / first-¶+ paragraph refusals each say the last name (¶3)
-      for (const bad of ["¶+", "¶99", "¶end"]) {
+      for (const bad of ["¶99", "¶end"]) {
         const refused = await agent.callTool({
           name: "propose_changes",
           arguments: {
@@ -2547,8 +2555,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     const proposeDesc =
       tools.tools.find((each) => each.name === "propose_changes")?.description ?? "";
     const createDesc = tools.tools.find((each) => each.name === "create_mind")?.description ?? "";
-    expect(proposeDesc).toContain("50");
-    expect(proposeDesc).toContain("20,000");
+    expect(proposeDesc).toContain("100,000");
     expect(createDesc).toContain("100,000");
 
     // Search paging with from/nextFrom never skips clipped passages.
@@ -3178,7 +3185,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         expect(
           firstPageChars,
           `${cfg.language} named=${named} page 1 chars`,
-        ).toBeGreaterThanOrEqual(cfg.minPageChars);
+        ).toBeGreaterThanOrEqual(named ? Math.min(cfg.minPageChars, half) : cfg.minPageChars);
         // Plain read_mind includes `# <full title>` in markdown so the full Note name stays readable across pages.
         if (!named) {
           expect(joined).toContain(cfg.longTitle.slice(0, 40));

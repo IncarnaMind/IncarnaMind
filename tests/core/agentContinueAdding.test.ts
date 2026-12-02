@@ -105,14 +105,24 @@ describe("an agent writing a Note in several calls (#3970)", () => {
     ]);
   }, 120_000);
 
-  // protects=¶+ goes on only from this agent's own last change on the version it returned; fails_when=a ¶+ on a version the agent read, or after the User changed the Note, lands somewhere the agent never chose
-  it("still refuses ¶+ first on a version the agent only read, or after the Note changed", async () => {
+  // protects=¶+ first on a version only read appends at the end and says where it landed, while ¶+ after the User changed the Note is still refused (#4033); fails_when=¶+ after a fresh read is refused, or lands after a User edit without reading again
+  it("appends at the end on a version only read, and still refuses after the User changed the Note", async () => {
     const { agent, mindId, client } = await start([note("Opening words."), note("Sources.")]);
     const read = await propose(agent, mindId, await versionOf(agent, mindId), [
       { paragraph: "¶+", text: "Pellin carried 61,020." },
     ]);
-    expect(read.isError).toBe(true);
-    expect(read.content?.[0]?.text).toContain("¶+ adds after the change before it");
+    expect(read.isError ?? false, read.content?.[0]?.text).toBe(false);
+    const readContent = read.structuredContent as
+      | { wrote?: string; placed?: string; lastParagraph?: string }
+      | undefined;
+    expect(readContent?.wrote).toBe("¶3");
+    expect(readContent?.placed).toMatch(/end.*read/i);
+    await client.settled();
+    expect(lines(readMind(client).toJSON())).toEqual([
+      "Opening words.",
+      "Sources.",
+      "Pellin carried 61,020.",
+    ]);
 
     const first = await propose(agent, mindId, await versionOf(agent, mindId), [
       { paragraph: "¶1+", text: "Larkmoor carried 84,871 passengers." },
@@ -121,10 +131,10 @@ describe("an agent writing a Note in several calls (#3970)", () => {
     writeMind(client, [note("Opening words."), note("Larkmoor carried 84,871."), note("Sources.")]);
     await client.settled();
     const after = await propose(agent, mindId, first.structuredContent?.version ?? "", [
-      { paragraph: "¶+", text: "Pellin carried 61,020." },
+      { paragraph: "¶+", text: "Orrin carried 12,404." },
     ]);
     expect(after.isError).toBe(true);
     await client.settled();
-    expect(lines(readMind(client).toJSON())).not.toContain("Pellin carried 61,020.");
+    expect(lines(readMind(client).toJSON())).not.toContain("Orrin carried 12,404.");
   }, 120_000);
 });
