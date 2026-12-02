@@ -338,6 +338,74 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
     }
   }, 180_000);
 
+  // protects=a report that gives one sentence twice lands the first of its results, and the facts on the page its result hands on count that sentence as holding this check's result, whichever came first; a check of every sentence again begun after the next plain page keeps its own result for a sentence over a late report of that page giving it twice; fails_when=the facts leave out a sentence holding this check's result, or a late report giving a sentence twice replaces the later check's result for it
+  it.each([
+    ["not found", "nothing to check"],
+    ["nothing to check", "not found"],
+  ])(
+    "counts a sentence a report gives twice by its first result (%s, then %s)",
+    async (firstVerdict, secondVerdict) => {
+      const note = Array.from({ length: 80 }, (_, at) => longSentence(at + 1));
+      const { core, agent, mindId, states } = await library(note);
+      try {
+        const twice = (given: Page) => {
+          const [one] = given.sentences ?? [];
+          if (!one) throw new Error("The page is empty.");
+          return [
+            { n: one.n, verdict: firstVerdict },
+            { n: one.n, verdict: secondVerdict },
+            ...all(given, "not found").filter(({ n }) => n !== one.n),
+          ];
+        };
+        const plain = await page(agent, "check_mind_yourself", { mindId });
+        const handed = await page(agent, "report_check", {
+          mindId,
+          task: plain.task,
+          results: twice(plain),
+        });
+        const numbers = (plain.sentences ?? []).map(({ n }) => n);
+        expect(handed.next ?? "").toContain(
+          translate("en", "agents.check.holds.other", {
+            count: numbers.length,
+            sentences: translate("en", "agents.check.holdsOfTask", {
+              numbers: numberRuns(numbers),
+              task: plain.task ?? "",
+            }),
+          }),
+        );
+        const [one] = plain.sentences ?? [];
+        expect((await states()).get(one?.text ?? "")).toBe(
+          firstVerdict === "not found" ? "unsupported" : undefined,
+        );
+
+        const passed = new Set<string>();
+        let pass = await page(agent, "check_mind_yourself", { mindId, again: true });
+        while (!(handed.sentences ?? []).every(({ text }) => passed.has(text))) {
+          if ((pass.sentences ?? []).length === 0) throw new Error("The pass ended early.");
+          for (const { text } of pass.sentences ?? []) passed.add(text);
+          pass = await page(agent, "report_check", {
+            mindId,
+            task: pass.task,
+            results: all(pass, "own view"),
+          });
+        }
+        const late = await page(agent, "report_check", {
+          mindId,
+          task: handed.task,
+          results: twice(handed),
+        });
+        expect(late.marked).toBe(0);
+        expect(late.next ?? "").toContain(againStands((handed.sentences ?? []).map(({ n }) => n)));
+        const after = await states();
+        for (const { text } of handed.sentences ?? []) expect(after.get(text)).toBe("own-view");
+      } finally {
+        await agent.close();
+        await core.close();
+      }
+    },
+    180_000,
+  );
+
   // protects=a report of a plain page that comes in after a check of every sentence again over the same sentences is done keeps its result for a sentence whose result from that check the User took off since, and says only of the others that their result stands; fails_when=the report's result for that sentence isn't kept, or the report says that sentence's result from the check of every sentence again stands
   it("keeps a late plain report's result for a sentence whose result the User took off after the check of every sentence again", async () => {
     const note = Array.from({ length: 120 }, (_, at) => longSentence(at + 1));

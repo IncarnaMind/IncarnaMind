@@ -1054,6 +1054,10 @@ interface Redo {
   why: ReadonlyMap<string, "unreported" | "unconfirmed">;
   /** By sentence id, what the working or run the report gave for it got wrong. */
   problems: ReadonlyMap<string, readonly string[]>;
+  /** By sentence id, the Documents whose cited Passage changed since it was read (#4040). */
+  changedCites: ReadonlyMap<string, readonly string[]>;
+  /** The sentences whose Citations aren't known, by id (#4040). */
+  unknownCites: ReadonlySet<string>;
 }
 
 /** Code to run over a sheet's or CSV file's rows, or the Library's lists, as `run_analysis` takes it. */
@@ -4356,6 +4360,47 @@ export function createAgentAccess(
       deps.language(),
     );
 
+  /**
+   * What a report is told of the sentences it left unmarked for their Citations, by their numbers
+   * on the page it holds (#4040): a Passage that changed since it was read, by its Documents' names,
+   * and handles that aren't known.
+   */
+  const citeLines = (
+    changed: readonly { n: number; documents: readonly string[] }[],
+    unknown: readonly number[],
+  ): string[] => {
+    const docs = [...new Set(changed.flatMap((each) => each.documents))];
+    return [
+      ...(changed.length > 0
+        ? [
+            t(
+              changed.length === 1 ? "agents.check.changedCites.one" : "agents.check.changedCites",
+              {
+                sentences: unitsOf(
+                  changed.map((each) => String(each.n)),
+                  deps.language(),
+                ),
+                documents:
+                  docs.length > 0
+                    ? namesSaid(docs)
+                    : t("agents.check.changedCites.fallbackDocument"),
+              },
+            ),
+          ]
+        : []),
+      ...(unknown.length > 0
+        ? [
+            t(
+              unknown.length === 1 ? "agents.check.unknownCites.one" : "agents.check.unknownCites",
+              {
+                sentences: unitsOf(unknown.map(String), deps.language()),
+              },
+            ),
+          ]
+        : []),
+    ];
+  };
+
   /** What a part of a plan says to a call whose `cited` is not the plan's (#3970). */
   const handlesSaid = (cited: boolean) =>
     t(cited ? "agents.read.handles.with" : "agents.read.handles.without");
@@ -5431,7 +5476,7 @@ export function createAgentAccess(
       true,
       runKey,
     );
-    return sentences.ok ? sentences.value.sentences : null;
+    return sentences.ok ? sentences.value : null;
   };
   /**
    * Whether a result a check `landed` stands as its own: its sentence is in the Note as it was
@@ -5447,12 +5492,15 @@ export function createAgentAccess(
     const open = new Set(toJudge.map(sentenceIdOf));
     return (id) => {
       const result = landed.get(id);
-      return result !== undefined && !open.has(id) && (now.get(id) ?? null) === result;
+      return result !== undefined && now.has(id) && !open.has(id) && now.get(id) === result;
     };
   };
-  /** The result each of a Note's `sentences` holds now, by the sentence's id. */
-  const resultsNow = (sentences: CheckTask["sentences"]) =>
-    new Map(sentences.map((each) => [sentenceIdOf(each), each.result ?? null]));
+  /** The result each sentence in the Note holds now, by its id: none for one no check judges. */
+  const resultsNow = ({ sentences, skippedIds = [] }: CheckTask) =>
+    new Map<string, string | null>([
+      ...skippedIds.map((id) => [id, null] as const),
+      ...sentences.map((each) => [sentenceIdOf(each), each.result ?? null] as const),
+    ]);
   /** "1–34, 40": each run of following numbers as its first and last. */
   const numberRuns = (numbers: readonly number[]): string => {
     const sorted = [...new Set(numbers)].sort((a, b) => a - b);
@@ -5597,22 +5645,38 @@ export function createAgentAccess(
     unreported: readonly number[],
     unconfirmed: readonly number[],
     workings: readonly { n: number; problem: string }[],
+    cites: {
+      changed: readonly { n: number; documents: readonly string[] }[];
+      unknown: readonly number[];
+    },
   ): Redo => {
     const why = new Map<string, "unreported" | "unconfirmed">();
     for (const n of unreported) {
       const id = byNumber?.get(n);
       if (id !== undefined) why.set(id, "unreported");
     }
-    for (const n of unconfirmed) {
+    // A result left unmarked for its cites was given, not left out: IncarnaMind couldn't take it.
+    for (const n of [...unconfirmed, ...cites.changed.map((each) => each.n), ...cites.unknown]) {
       const id = byNumber?.get(n);
       if (id !== undefined) why.set(id, "unconfirmed");
     }
+    const changedCites = new Map<string, readonly string[]>();
+    for (const { n, documents } of cites.changed) {
+      const id = byNumber?.get(n);
+      if (id !== undefined) changedCites.set(id, documents);
+    }
+    const unknownCites = new Set(
+      cites.unknown.flatMap((n) => {
+        const id = byNumber?.get(n);
+        return id === undefined ? [] : [id];
+      }),
+    );
     const problems = new Map<string, string[]>();
     for (const { n, problem } of workings) {
       const id = byNumber?.get(n);
       if (id !== undefined && why.has(id)) problems.set(id, [...(problems.get(id) ?? []), problem]);
     }
-    return { why, problems };
+    return { why, problems, changedCites, unknownCites };
   };
   const sentenceIdOf = (each: {
     n: number;
@@ -5893,7 +5957,7 @@ export function createAgentAccess(
     const now = inNote ? resultsNow(inNote) : null;
     // A check of every sentence again leaves out of its pages what it judged, even a sentence whose
     // result the User took off since: whether a result stands is read from the Note.
-    const toJudge = now ? (every ? read(false) : pendingSentences) : null;
+    const toJudge = now ? (every ? (read(false)?.sentences ?? null) : pendingSentences) : null;
     const standsIn = (subject: DirectCheck): ((id: string) => boolean) | null =>
       now && toJudge ? standsAmong(now, toJudge, subject.landed) : null;
     const overStands = lead && lead !== check ? standsIn(lead) : null;
@@ -5903,10 +5967,15 @@ export function createAgentAccess(
     const checkStands =
       way === "handed" || (way === "call" && lead === check) ? standsIn(check) : null;
     const held = checkStands ? heldIn(check.tasks, check.landed.keys(), checkStands) : [];
+    const skippedNow = new Set(inNote?.skippedIds ?? []);
+    // A sentence left with nothing to check by another's result is neither given again nor held.
     const total = new Set([
       ...[...check.tasks.values()]
         .flatMap((numbers) => [...numbers.values()])
-        .filter((id) => now?.has(id) !== false || check.landed.get(id) === null),
+        .filter(
+          (id) =>
+            now === null || (now.has(id) && (!skippedNow.has(id) || check.landed.get(id) === null)),
+        ),
       ...pendingSentences.map(sentenceIdOf),
     ]).size;
     const factsOf = (list: readonly { n: number }[]) =>
@@ -6008,6 +6077,13 @@ export function createAgentAccess(
             "agents.check.redoUnconfirmed.one",
             "agents.check.redoUnconfirmed.other",
           ]),
+          ...citeLines(
+            list.flatMap((each) => {
+              const documents = redo.changedCites.get(sentenceIdOf(each));
+              return documents ? [{ n: each.n, documents }] : [];
+            }),
+            list.flatMap((each) => (redo.unknownCites.has(sentenceIdOf(each)) ? [each.n] : [])),
+          ),
           ...list.flatMap((each) =>
             (redo.problems.get(sentenceIdOf(each)) ?? []).map((problem) => `${each.n}: ${problem}`),
           ),
@@ -7945,7 +8021,13 @@ export function createAgentAccess(
   const checkEnd = (record: AgentCheckRecord): CheckEnd => {
     const look = record.sentences.flatMap((item, at) =>
       toldRow(item) === "look"
-        ? [{ n: at + 1, words: firstWords(item.text), result: CLAIM_RESULTS[item.result] }]
+        ? [
+            {
+              n: at + 1,
+              words: firstWords(item.text),
+              result: item.verdictWord ?? CLAIM_RESULTS[item.result],
+            },
+          ]
         : [],
     );
     return {
@@ -12015,7 +12097,7 @@ export function createAgentAccess(
               ? sentencesNow(pairing, mind.id, true, scopeMindId, reportRunKey)
               : null;
           const toJudge = inNote
-            ? sentencesNow(pairing, mind.id, false, scopeMindId, reportRunKey)
+            ? (sentencesNow(pairing, mind.id, false, scopeMindId, reportRunKey)?.sentences ?? null)
             : null;
           const now = inNote ? resultsNow(inNote) : null;
           const passHolds = new Set(
@@ -12098,7 +12180,11 @@ export function createAgentAccess(
               ...(explainIn?.sentences ?? []),
               ...evidenceUnkept.filter((each) => !each.ended).map((each) => each.n),
             ]);
+            // A number given twice keeps its first result, as landing does.
+            const seen = new Set<number>();
             for (const each of judged) {
+              if (seen.has(each.n)) continue;
+              seen.add(each.n);
               const id = byNumber.get(each.n);
               if (id === undefined || notStanding.has(each.n)) continue;
               const result = each.verdict === "nothing-to-check" ? null : results.get(id);
@@ -12201,6 +12287,8 @@ export function createAgentAccess(
               ...(!ended ? quotedHeld([{ n, text }]) : []),
             ];
           });
+          const changedOf = (ns: readonly number[]) =>
+            ns.map((n) => ({ n, documents: changedDocsByN.get(n) ?? [] }));
           // A page handed with this report says itself which sentences to report again (#3948).
           const linesOf = (sayAgain: boolean): string[] => [
             ...evidenceLines,
@@ -12275,38 +12363,8 @@ export function createAgentAccess(
                   ),
                 ]
               : []),
-            ...(changedCites.length > 0
-              ? [
-                  (() => {
-                    const docs = [
-                      ...new Set(changedCites.flatMap((n) => changedDocsByN.get(n) ?? [])),
-                    ];
-                    const documents =
-                      docs.length > 0
-                        ? namesSaid(docs)
-                        : t("agents.check.changedCites.fallbackDocument");
-                    return t(
-                      changedCites.length === 1
-                        ? "agents.check.changedCites.one"
-                        : "agents.check.changedCites",
-                      {
-                        sentences: unitsOf(changedCites.map(String), deps.language()),
-                        documents,
-                      },
-                    );
-                  })(),
-                ]
-              : []),
-            ...(unknownCites.length > 0
-              ? [
-                  t(
-                    unknownCites.length === 1
-                      ? "agents.check.unknownCites.one"
-                      : "agents.check.unknownCites",
-                    { sentences: unitsOf(unknownCites.map(String), deps.language()) },
-                  ),
-                ]
-              : []),
+            // The page a report's result hands on says these by its own numbers (#4040).
+            ...(sayAgain ? citeLines(changedOf(changedCites), unknownCites) : []),
             ...(again && sayAgain
               ? [
                   share
@@ -12490,15 +12548,11 @@ export function createAgentAccess(
             explainIn !== null || changed.length > 0 || evidenceUnkept.some((each) => !each.ended);
           let page: DirectPage<AgentReported> | null = null;
           if (!share && !asksFirst && morePending && !againUntracked) {
-            // A result left unmarked for its cites was given, not left out: IncarnaMind couldn't take
-            // it, and the lines above say why (#4040).
             const redo = again
-              ? redoOf(
-                  byNumber,
-                  unreported,
-                  [...unconfirmed, ...unknownCites, ...changedCites],
-                  workings,
-                )
+              ? redoOf(byNumber, unreported, unconfirmed, workings, {
+                  changed: changedOf(changedCites),
+                  unknown: unknownCites,
+                })
               : undefined;
             const redoReport = again ? reportOf(linesOf(false)) : baseReport;
             try {

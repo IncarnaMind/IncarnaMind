@@ -592,6 +592,67 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
     }
   }, 120_000);
 
+  // protects=the facts a chat check's page leads with count a result only while its sentence is in the Note as it was judged: a sentence found nothing to check that the User then deletes, or edits, is no longer counted, nor among the check's sentences; fails_when=either sentence is still counted as holding this check's result, or the check's sentences are more than the Note holds
+  it("stops counting a sentence found nothing to check once the User deletes or edits it", async () => {
+    const note = PIERS.slice(0, 80);
+    const { core, agent, mindId } = await library(note);
+    try {
+      const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+      const [gone, edited, ...rest] = first.sentences ?? [];
+      if (!gone || !edited || rest.length === 0) throw new Error("The first page is short.");
+      const handed = (
+        await page(agent, "report_check", {
+          mindId,
+          task: first.task,
+          results: [
+            { n: gone.n, verdict: "nothing to check" },
+            { n: edited.n, verdict: "nothing to check" },
+            ...rest.map(({ n }) => ({ n, verdict: "not found" })),
+          ],
+        })
+      ).given;
+      const client = await connectToMind(core, mindId);
+      editMind(client, (blocks) =>
+        blocks.flatMap((block) => {
+          const text = block.content?.[0]?.text;
+          if (text === gone.text) return [];
+          return text === edited.text
+            ? [
+                {
+                  ...block,
+                  content: [
+                    { type: "text", text: edited.text.replace("handled", "still handled") },
+                  ],
+                },
+              ]
+            : [block];
+        }),
+      );
+      await client.settled();
+      const next = (await report(agent, mindId, handed)).given;
+      const handedNumbers = (handed.sentences ?? []).map(({ n }) => n);
+      expect(next.next).toContain(
+        translate("en", "agents.check.holds.other", {
+          count: rest.length + handedNumbers.length,
+          sentences: [
+            translate("en", "agents.check.holdsOfTask", {
+              numbers: numberRuns(rest.map(({ n }) => n)),
+              task: first.task ?? "",
+            }),
+            translate("en", "agents.check.holdsOfTask", {
+              numbers: numberRuns(handedNumbers),
+              task: handed.task ?? "",
+            }),
+          ].join("; "),
+        }),
+      );
+      expect(next.next).toContain(nextLine(next, note.length - 1));
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
   // protects=a report that names sentences of its task a report of this check already landed, as a late report from another chat of a page redrawn smaller for it, says they were already reported in this check, and keeps "not in this check" for numbers its task never held; fails_when=such sentences are said not to be in this check, or numbers the task never held are said already reported
   it("says sentences a report of this check already landed were already reported", async () => {
     const note = PIERS.slice(0, 120);
@@ -1288,6 +1349,51 @@ describe("a check started in IncarnaMind gives each run its rules with every dra
       }
       const numbers = facts.flatMap(({ given }) => (given.sentences ?? []).map(({ n }) => n));
       expect(Math.min(...numbers)).toBeGreaterThan(1);
+    } finally {
+      await core.close();
+    }
+  }, 180_000);
+
+  // protects=what a run holds, as the page a call mid-run is given says, leaves out a sentence the run landed a result for that the User deleted since (#3946); fails_when=that page still counts the deleted sentence as a result the run holds
+  it("leaves out of what a run holds a sentence the User deleted after its result landed", async () => {
+    let opened: Awaited<ReturnType<typeof written>> | undefined;
+    let first: Page | undefined;
+    let called: Page | undefined;
+    const run = runner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const drawn = (await page(agent, "check_mind_yourself", { mindId })).given;
+      if (first) {
+        await report(agent, mindId, drawn);
+        return { kind: "finished", reply: "" };
+      }
+      first = drawn;
+      const [gone] = first.sentences ?? [];
+      if (!gone || !opened) throw new Error("The run's first part is empty.");
+      await report(agent, mindId, first);
+      const client = await connectToMind(opened.core, mindId);
+      editMind(client, (blocks) =>
+        blocks.filter((block) => block.content?.[0]?.text !== gone.text),
+      );
+      await client.settled();
+      called = (await page(agent, "check_mind_yourself", { mindId })).given;
+      return { kind: "finished", reply: "" };
+    });
+    opened = await written(run.adapter, LINES, { log: LOG });
+    const { core, mindId, ended } = opened;
+    try {
+      await core.checkWithOwnAi(mindId);
+      await ended();
+      const kept = (first?.sentences ?? []).slice(1).map(({ n }) => n);
+      expect(kept.length).toBeGreaterThan(1);
+      expect(called?.how).toContain(
+        translate("en", "agents.check.holds.other", {
+          count: kept.length,
+          sentences: translate("en", "agents.check.holdsOfTask", {
+            numbers: numberRuns(kept),
+            task: first?.task ?? "",
+          }),
+        }),
+      );
     } finally {
       await core.close();
     }

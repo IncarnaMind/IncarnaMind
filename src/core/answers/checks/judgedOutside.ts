@@ -175,6 +175,8 @@ export interface CheckTask {
     /** Read with `peek`: the id of the result the sentence holds now, which a later one replaces. */
     result?: string;
   }[];
+  /** Read with `peek`: the Note's sentences no check judges, such as one found nothing to check, by id. */
+  skippedIds?: string[];
   /** True when any open sentence carries structural framing in `frames` (#3973). */
   framed?: boolean;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
@@ -1045,10 +1047,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   ): Line[] => lines.filter(isPending(blocks, skipped, reader, resolvedBasis));
 
   /**
-   * Forgets each result a shared check landed whose sentence no longer carries it, or that `reader`
-   * reads as needing a re-check, and lets it be drawn again (#3946): a sentence's line counts the
-   * earlier copies of its words in its paragraph, so deleting a copy, or adding one before it,
-   * gives another copy a judged copy's line.
+   * Forgets each result a shared check landed whose sentence is no longer in the Note, and each
+   * whose sentence no longer carries it, or that `reader` reads as needing a re-check, and lets
+   * that one be drawn again (#3946): a sentence's line counts the earlier copies of its words in
+   * its paragraph, so deleting a copy, or adding one before it, gives another copy a judged copy's
+   * line.
    */
   const unlandMoved = (
     share: CheckShare,
@@ -1059,6 +1062,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     resolvedBasis?: ResolvedWorkbookBasis,
   ) => {
     if (share.landed.size === 0) return;
+    const inNote = new Set(lines.map(lineId));
+    for (const id of share.landed) if (!inNote.has(id)) share.landed.delete(id);
     const carriedBy = marksCarried(blocks);
     const reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
     for (const line of lines) {
@@ -1405,6 +1410,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             task,
             ...(frames.length > 0 && { frames }),
             sentences: givenSentences,
+            ...(peek && {
+              skippedIds: lines
+                .filter((line) => isLineSkipped(line, skipped, resolvedBasis))
+                .map(lineId),
+            }),
             ...(framed && { framed: true }),
             ...(sheets.length > 0 && { sheets }),
             ...(framingSheets.length > 0 && { framingSheets }),

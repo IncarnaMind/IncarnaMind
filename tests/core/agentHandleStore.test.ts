@@ -5,12 +5,14 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
 import { CITATION_NODE, type Core, DATABASE_FILE } from "../../src/core";
 import {
   createPassageCiteRegistry,
   MAX_ENTRIES_PER_PAIRING,
 } from "../../src/core/agents/passageCites";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
+import { everySentence } from "../../src/core/answers/checks/sentences";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
@@ -78,6 +80,8 @@ interface ReportedOut {
   unconfirmed: number[];
   unreported: number[];
   next: string | null;
+  how?: string;
+  sentences?: { n: number; text: string }[];
 }
 
 interface CheckCitationsOut {
@@ -355,9 +359,10 @@ describe("persistent sentence Citation handles (#4040)", () => {
       }),
     );
     expect(changedReport).toMatchObject({ marked: 0, unconfirmed: [], unreported: [1] });
-    expect(changedReport.next).toContain("“Tides”");
-    expect(changedReport.next).toContain("changed");
-    expect(changedReport.next).toContain("cited: true");
+    // The page its result hands on gives the sentence again, and says why by its number there.
+    expect(changedReport.how).toContain("“Tides”");
+    expect(changedReport.how).toContain("changed");
+    expect(changedReport.how).toContain("cited: true");
     expect(await readMarks(core4, changedMind.mindId)).toHaveLength(0);
 
     const showErr = refusal(
@@ -595,8 +600,13 @@ describe("persistent sentence Citation handles (#4040)", () => {
       unconfirmed: [4, 5],
       unreported: [3],
     });
-    expect(reported.next).toContain("Sentence 3");
-    expect(reported.next).toContain("search or read_passages with cited: true");
+    const handedA = reported.sentences?.find(
+      (each) => each.text === "Agent A's handle must never work for Agent B.",
+    );
+    expect(reported.how).toContain(
+      translate("en", "agents.check.unknownCites.one", { sentences: String(handedA?.n) }),
+    );
+    expect(reported.next).not.toContain("wasn’t marked");
 
     const landed = await readMarks(core, noteMade.mindId);
     expect(landed.map((each) => [each.check.state, each.check.reason])).toEqual([
@@ -648,10 +658,10 @@ describe("persistent sentence Citation handles (#4040)", () => {
         },
       }),
     );
-    expect(zhReport.next).toContain("所给引用不在记录中");
-    expect(zhReport.next).toContain("search 或 read_passages");
-    expect(zhReport.next).toContain("“Tides”");
-    expect(zhReport.next).toContain("cited: true");
+    expect(zhReport.how).toContain("所给引用不在记录中");
+    expect(zhReport.how).toContain("search 或 read_passages");
+    expect(zhReport.how).toContain("“Tides”");
+    expect(zhReport.how).toContain("cited: true");
     expect(translate("en", "claim.reason.no-quote")).toBe(
       "Verdict hidden: the model gave no quote.",
     );
@@ -749,8 +759,8 @@ describe("persistent sentence Citation handles (#4040)", () => {
         }),
       );
       expect(reported).toMatchObject({ marked: 0, unconfirmed: [], unreported: [1] });
-      expect(reported.next).toContain("“Ships”");
-      expect(reported.next).toContain("changed");
+      expect(reported.how).toContain("“Ships”");
+      expect(reported.how).toContain("changed");
       expect(await readMarks(core2, made.mindId)).toHaveLength(0);
     } finally {
       spy.mockRestore();
@@ -837,8 +847,9 @@ describe("persistent sentence Citation handles (#4040)", () => {
           }),
         );
         expect(reported).toMatchObject({ marked: 0, unconfirmed: [], unreported: [1] });
-        expect(reported.next).toContain("Sentence 1");
-        expect(reported.next).toContain("search or read_passages with cited: true");
+        expect(reported.how).toContain("Sentence 1");
+        expect(reported.how).toContain("search or read_passages with cited: true");
+        expect(reported.how).not.toContain("no quote cited with this sentence gives it");
         expect(reported.next).not.toContain("no quote cited with this sentence gives it");
         expect(await readMarks(core, made.mindId)).toHaveLength(0);
 
@@ -1005,7 +1016,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
         }),
       );
       expect(reported).toMatchObject({ marked: 1, unconfirmed: [], unreported: [1] });
-      expect(reported.next).toContain(
+      expect(reported.how).toContain(
         translate("en", "agents.check.unknownCites.one", { sentences: "1" }),
       );
       const marks = await readMarks(core2, made.mindId);
@@ -1018,8 +1029,8 @@ describe("persistent sentence Citation handles (#4040)", () => {
     }
   });
 
-  // protects=a report of a page handed in report_check's result says, in the answer that hands the next page, that a result whose cites aren't known and one whose Passage changed weren't marked, in #4040's words and by Document name, and the next page gives those two sentences first as results IncarnaMind couldn't take (#3948); fails_when=either line is missing from that answer, either sentence is marked, or the page says the report gave them no result
-  it("says unknown and changed cites in the answer that hands a check's next page", async () => {
+  // protects=a sentence a report left unmarked for an unknown cite or a Passage changed since it was read is named, with #4040's words and by Document name, by its number on the page the report's result hands on, where it comes first as a result IncarnaMind couldn't take: on a middle page, on a re-report after the Note changed, and on the last page (#3948); fails_when=the line names the sentence by its number on the page reported, either sentence is marked, or the page says the report gave it no result
+  it("names unknown and changed cites by their numbers on the page a report's result hands on", async () => {
     const dataDir = await createTempDataFolder();
     const sources = await createSourceFolder();
     const core = await startCore(dataDir, {
@@ -1044,9 +1055,9 @@ describe("persistent sentence Citation handles (#4040)", () => {
       );
       const springHandle = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
       expect(springHandle).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
-      // Sentences of about 380 characters, so the Note takes more than one page.
+      // Sentences of about 380 characters, so the Note takes several pages.
       const note = Array.from(
-        { length: 70 },
+        { length: 170 },
         (_, at) =>
           `Station ${at + 1} logged ${at * 7 + 3} high tides in March while the keeper noted ${"the gauge, the wind and the swell on the outer bar ".repeat(5)}on day ${at + 1}.`,
       );
@@ -1056,22 +1067,67 @@ describe("persistent sentence Citation handles (#4040)", () => {
           arguments: { title: "Station log", folderId: coast.id, markdown: note.join("\n\n") },
         }),
       );
+      type Page = ReportedOut & CheckTaskOut & { how?: string; more?: string };
+      const reportOf = async (
+        page: CheckTaskOut,
+        cites: ReadonlyMap<number, string> = new Map(),
+      ): Promise<Page> =>
+        structured<Page>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: created.mindId,
+              task: page.task,
+              results: page.sentences.map(({ n }) => {
+                const cite = cites.get(n);
+                return cite === undefined
+                  ? { n, verdict: "not found" }
+                  : { n, verdict: "supported", cites: [cite] };
+              }),
+            },
+          }),
+        );
+      const changedLine = (n: number) =>
+        translate("en", "agents.check.changedCites.one", {
+          sentences: String(n),
+          documents: "“Tides”",
+        });
+      const unknownLine = (n: number) =>
+        translate("en", "agents.check.unknownCites.one", { sentences: String(n) });
+      const markedTexts = async () =>
+        new Set((await readMarks(core, created.mindId)).map((each) => each.sentence.text));
+      // Whatever the report's numbers were, the handed page gives these sentences first, as 1 and
+      // on, and says so in its own numbers only.
+      const expectFirst = async (answer: Page, texts: readonly string[], lines: string[]) => {
+        expect(answer.sentences.slice(0, texts.length).map(({ text }) => text)).toEqual(texts);
+        for (const line of lines) expect(answer.how).toContain(line);
+        expect(answer.next ?? "").not.toContain("wasn’t marked");
+        expect(answer.how).toContain(
+          translate(
+            "en",
+            texts.length === 1
+              ? "agents.check.redoUnconfirmed.one"
+              : "agents.check.redoUnconfirmed.other",
+            { sentences: texts.map((_, at) => String(at + 1)).join(", ") },
+          ),
+        );
+        expect(answer.how).not.toContain("gave it no result");
+        expect(answer.how).not.toContain("gave them no result");
+        const marked = await markedTexts();
+        for (const text of texts) expect(marked.has(text)).toBe(false);
+      };
+
       const first = structured<CheckTaskOut>(
         await agent.callTool({
           name: "check_mind_yourself",
           arguments: { mindId: created.mindId },
         }),
       );
-      const notFound = (page: CheckTaskOut) =>
-        page.sentences.map(({ n }) => ({ n, verdict: "not found" }));
-      const second = structured<ReportedOut & CheckTaskOut>(
-        await agent.callTool({
-          name: "report_check",
-          arguments: { mindId: created.mindId, task: first.task, results: notFound(first) },
-        }),
-      );
-      const [changedOne, unknownOne, ...rest] = second.sentences;
-      if (!changedOne || !unknownOne || rest.length === 0) throw new Error("No second page.");
+      const middle = await reportOf(first);
+      const changedOne = middle.sentences[3];
+      const unknownOne = middle.sentences[5];
+      if (!changedOne || !unknownOne || middle.sentences.length < 8) throw new Error("Short page.");
+      expect([changedOne.n, unknownOne.n]).toEqual([4, 6]);
 
       await writeFile(filePath, TIDES_UPDATED, "utf8");
       await core.reconcileDocuments();
@@ -1080,47 +1136,69 @@ describe("persistent sentence Citation handles (#4040)", () => {
         expect(updated?.status).toBe("ready");
         expect(updated?.contentHash).not.toBe(doc.contentHash);
       });
-      const third = structured<ReportedOut & CheckTaskOut & { how?: string }>(
+      const afterMiddle = await reportOf(
+        middle,
+        new Map([
+          [changedOne.n, springHandle],
+          [unknownOne.n, "[cite:made-up]"],
+        ]),
+      );
+      await expectFirst(
+        afterMiddle,
+        [changedOne.text, unknownOne.text],
+        [changedLine(1), unknownLine(2)],
+      );
+
+      // The Note changes under the next page: its report is refused, and a call draws it again.
+      const edited = await reportOf(afterMiddle);
+      const target = edited.sentences[0];
+      if (!target) throw new Error("No page after the middle one.");
+      const client = await connectToMind(core, created.mindId);
+      client.doc.transact(() => {
+        const [found] = everySentence(client.doc.getXmlFragment("blocks"), {
+          headings: true,
+        }).filter((each) => each.text === target.text);
+        const text = found?.element.toArray()[0];
+        if (!(text instanceof Y.XmlText)) throw new Error("Sentence text missing.");
+        text.insert(0, "Later, ");
+      });
+      await client.settled();
+      client.doc.destroy();
+      const refused = await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: created.mindId,
+          task: edited.task,
+          results: edited.sentences.map(({ n }) => ({ n, verdict: "not found" })),
+        },
+      });
+      expect(refusal(refused)).toContain("The note changed");
+      const again = structured<CheckTaskOut>(
         await agent.callTool({
-          name: "report_check",
-          arguments: {
-            mindId: created.mindId,
-            task: second.task,
-            results: [
-              { n: changedOne.n, verdict: "supported", cites: [springHandle] },
-              { n: unknownOne.n, verdict: "contradicted", cites: ["[cite:made-up]"] },
-              ...rest.map(({ n }) => ({ n, verdict: "not found" })),
-            ],
-          },
+          name: "check_mind_yourself",
+          arguments: { mindId: created.mindId },
         }),
       );
-      expect(third.next).toContain(
-        translate("en", "agents.check.changedCites.one", {
-          sentences: String(changedOne.n),
-          documents: "“Tides”",
-        }),
+      const afterRefusal = again.sentences[2];
+      if (!afterRefusal || again.sentences.length < 4) throw new Error("Short page.");
+      const afterRefusalAnswer = await reportOf(
+        again,
+        new Map([[afterRefusal.n, "[cite:made-up]"]]),
       );
-      expect(third.next).toContain(
-        translate("en", "agents.check.unknownCites.one", { sentences: String(unknownOne.n) }),
-      );
-      expect(third.sentences.slice(0, 2).map(({ text }) => text)).toEqual([
-        changedOne.text,
-        unknownOne.text,
-      ]);
-      const numbers = third.sentences.slice(0, 2).map(({ n }) => n);
-      expect(third.how).toContain(
-        translate("en", "agents.check.redoUnconfirmed.other", { sentences: numbers.join(", ") }),
-      );
-      expect(third.how).not.toContain("gave them no result");
-      expect(third.how).not.toContain("gave it no result");
-      const marked = new Set(
-        (await readMarks(core, created.mindId)).map((each) => each.sentence.text),
-      );
-      expect(marked.has(changedOne.text)).toBe(false);
-      expect(marked.has(unknownOne.text)).toBe(false);
+      await expectFirst(afterRefusalAnswer, [afterRefusal.text], [unknownLine(1)]);
+
+      // Through to the last page, whose result hands on a page of the one sentence left open.
+      let page = afterRefusalAnswer;
+      while (page.more !== undefined) page = await reportOf(page);
+      const last = page.sentences[page.sentences.length - 1];
+      if (!last || page.sentences.length < 3) throw new Error("Short last page.");
+      expect(last.n).toBeGreaterThan(2);
+      const lastAnswer = await reportOf(page, new Map([[last.n, "[cite:made-up]"]]));
+      expect(lastAnswer.sentences.map(({ text }) => text)).toEqual([last.text]);
+      await expectFirst(lastAnswer, [last.text], [unknownLine(1)]);
       await agent.close();
     } finally {
       await core.close();
     }
-  }, 120_000);
+  }, 180_000);
 });

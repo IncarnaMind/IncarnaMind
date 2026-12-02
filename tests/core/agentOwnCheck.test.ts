@@ -259,7 +259,7 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     expect(again.how).toContain("report_check");
     const neap = again.sentences.find((each) => each.text === NEAP)?.n;
     const penguins = again.sentences.find((each) => each.text === PENGUINS)?.n;
-    const rechecked = structured<Reported>(
+    const rechecked = structured<Reported & { how?: string; sentences?: Task["sentences"] }>(
       await report(agent, mindId, again.task, [
         { n: neap, verdict: "contradicted", cites: [largest] },
         { n: penguins, verdict: "supported", cites: ["[cite:made-up]"] },
@@ -267,7 +267,11 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     );
     expect(rechecked).toMatchObject({ marked: 1, unconfirmed: [] });
     expect(rechecked.unreported).toContain(penguins);
-    expect(rechecked.next).toContain("cited: true");
+    // The page its result hands on gives that sentence first, and says why by its number there.
+    const handedPenguins = rechecked.sentences?.find((each) => each.text === PENGUINS)?.n;
+    expect(rechecked.how).toContain(
+      translate("en", "agents.check.unknownCites.one", { sentences: String(handedPenguins) }),
+    );
     expect((await marks(core, mindId, coast.id)).map((each) => [each.text, each.state])).toEqual([
       [SPRING, "supported"],
       [NEAP, "contradicted"],
@@ -291,9 +295,10 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     expect(reported.how).toContain(
       translate("en", "agents.check.redoUnconfirmed.other", { sentences: "1, 2" }),
     );
-    expect(reported.next).toContain(
+    expect(reported.how).toContain(
       translate("en", "agents.check.unknownCites.one", { sentences: "2" }),
     );
+    expect(reported.next).not.toContain("wasn’t marked");
     expect((await marks(core, mindId, coast.id)).map((each) => [each.text, each.state])).toEqual([
       [SPRING, "not-checked"],
     ]);
@@ -301,6 +306,43 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     const again = await task(agent, mindId);
     expect(again.sentences.map((each) => each.text)).toEqual([SPRING, NEAP, PENGUINS, SOURCES]);
     expect(again.task).toBe(given.task);
+  });
+
+  // protects=the sentences a check's end lists for a look carry the verdict the User's page and check_mind_yourself show (#4013); fails_when=an overstated or partly supported sentence is listed as unsupported when the check ends
+  it("lists an overstated or partly supported sentence by that verdict when the check ends, as check_mind_yourself does", async () => {
+    const { agent, mindId } = await paired();
+    const given = await task(agent, mindId);
+    const twice = await cited(agent, "Spring tides happen twice a month");
+    const largest = await cited(agent, "The range of a spring tide is the largest of the month.");
+    const ended = structured<Reported & { toLook?: { n: number; result: string }[] }>(
+      await report(agent, mindId, given.task, [
+        { n: 1, verdict: "overstated", cites: [twice], explanation: "Twice a month in all." },
+        {
+          n: 2,
+          verdict: "partly supported",
+          cites: [largest],
+          explanation: "Spring tides have it.",
+        },
+        { n: 3, verdict: "not found" },
+        { n: 4, verdict: "nothing to check" },
+      ]),
+    );
+    const claims =
+      structured<{ checked?: { claims: { sentence: string; result: string }[] } }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      ).checked?.claims ?? [];
+    expect(claims.map(({ sentence, result }) => [sentence, result])).toEqual(
+      expect.arrayContaining([
+        [SPRING, "overstated"],
+        [NEAP, "partly-supported"],
+        [PENGUINS, "not-found"],
+      ]),
+    );
+    expect(ended.toLook?.map(({ n, result }) => [n, result])).toEqual([
+      [1, "overstated"],
+      [2, "partly-supported"],
+      [3, "not-found"],
+    ]);
   });
 
   // protects=a figure in a table is judged as what its row and column say it is; fails_when=a cell reaches the agent as a bare number
