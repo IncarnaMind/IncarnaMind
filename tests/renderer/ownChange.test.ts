@@ -36,12 +36,18 @@ import { INLINE_NODE } from "../../src/shared/sentences";
  * are refused, and the card leads with asking the AI instead.
  */
 
-const { recordAiUse, saveCheckpoint } = vi.hoisted(() => ({
+const { recordAiUse, recordUsage, saveCheckpoint } = vi.hoisted(() => ({
   recordAiUse: vi.fn(() => Promise.resolve([])),
+  recordUsage: vi.fn(() => Promise.resolve()),
   saveCheckpoint: vi.fn(() => Promise.resolve(undefined)),
 }));
 vi.mock("../../src/renderer/src/core", () => ({
-  core: { recordAiUse, saveCheckpoint, checkSentences: () => Promise.resolve({ kind: "checked" }) },
+  core: {
+    recordAiUse,
+    saveCheckpoint,
+    recordUsage,
+    checkSentences: () => Promise.resolve({ kind: "checked" }),
+  },
 }));
 const edits = vi.hoisted(() => ({ pending: {} as Record<string, unknown> }));
 vi.mock("../../src/renderer/src/editWithAi", () => ({
@@ -208,6 +214,7 @@ const errors = () => useNotices.getState().errors.map((each) => each.message);
 
 beforeEach(() => {
   recordAiUse.mockClear();
+  recordUsage.mockClear();
   saveCheckpoint.mockClear();
   edits.pending = {};
   useChecks.setState({ running: {} });
@@ -226,6 +233,10 @@ describe("Accept writes the change and keeps every Citation and figure where it 
     expect(acceptChange(editor, MIND, doc, claim(editor), false)).toBe(true);
 
     expect(saveCheckpoint).toHaveBeenCalledWith(MIND, "accept");
+    expect(recordUsage).toHaveBeenCalledWith({
+      event: "check_fix_applied",
+      fields: { way: "check_change" },
+    });
     expect(claim(editor).sentence.text).toBe(text.replace(replace, written));
     expect(claim(editor).shown.state).toBe("needs-recheck");
   });
@@ -363,6 +374,7 @@ describe("a change that can't be written is never offered", () => {
       expect(editor.state.doc.toJSON()).toEqual(before);
       expect(errors()).toEqual(["claim.change.inside"]);
       expect(saveCheckpoint).not.toHaveBeenCalled();
+      expect(recordUsage).not.toHaveBeenCalled();
     },
   );
 

@@ -75,7 +75,7 @@ export type WordMade =
 
 /** Where the file was saved for the User, or why it couldn't be, in plain words. */
 export type WordSaved =
-  | { kind: "saved"; file: AgentSavedFile }
+  | { kind: "saved"; file: AgentSavedFile; alreadySaved?: boolean }
   | { kind: "not-saved"; why: string };
 
 export interface AgentWordFilesDeps {
@@ -334,8 +334,9 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
       asks: boolean,
     ): Promise<WordSaved> {
       try {
+        const existing = await deps.outputs.alreadySaved(fileName, data);
         const file =
-          (await deps.outputs.alreadySaved(fileName, data)) ??
+          existing ??
           (await deps.outputs.save({
             name: fileName,
             data,
@@ -343,7 +344,11 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
             fromFolder,
             ...(!asks && { unasked: true }),
           }));
-        return { kind: "saved", file: { path: file.path, name: file.name } };
+        return {
+          kind: "saved",
+          file: { path: file.path, name: file.name },
+          alreadySaved: existing !== null,
+        };
       } catch (error) {
         const couldnt = (reason: string) => deps.say("export.failed.save", { reason });
         if (error instanceof FileWriteUnansweredError) {

@@ -1299,6 +1299,7 @@ export function proposalRequestOf(doc: Y.Doc, request: string): ProposalRequest 
             isText(record.instruction) && { instruction: record.instruction }),
           ...(record.held === true && { held: true as const }),
           ...(record.staging === true && { staging: true as const }),
+          ...(record.fixAsk === true && { fixAsk: true as const }),
         }
       : null;
   }

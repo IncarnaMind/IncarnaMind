@@ -20,6 +20,7 @@ import {
   type NoteReadBatch,
   type NoteSelectionBlock,
 } from "../api";
+import type { CheckReportUsage } from "../ownAiUsage";
 
 export { ASKED_CHECK_MS };
 
@@ -120,6 +121,8 @@ export interface ConversationRun extends ConversationHears {
     selection: readonly SelectedInBlock[] | null;
     words: string;
     folder: string | null;
+    /** True when the active request came from "Ask your AI to fix" on a check result (#4048). */
+    fixAsk?: true;
   };
 }
 
@@ -169,7 +172,12 @@ export interface CallHears {
 export type RunCall = Pick<
   AgentActivity,
   "tool" | "summary" | "outcome" | "problem" | "count" | "effects" | "documentIds"
-> & { saved?: AgentSavedFile; handed?: AgentHandedFileInfo; readBatch?: NoteReadBatch };
+> & {
+  saved?: AgentSavedFile;
+  checkReport?: CheckReportUsage;
+  handed?: AgentHandedFileInfo;
+  readBatch?: NoteReadBatch;
+};
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */
 export type AskedInFront = NoteChangeApplied;
