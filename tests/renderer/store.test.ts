@@ -1934,6 +1934,51 @@ describe("loading keeps a list the core pushed after reading it", () => {
       ["mine", undefined],
     ]);
   });
+
+  test("a failing connected-agents read reports the problem once and still opens Home (#1741)", async () => {
+    const { useNotices } = await import("../../src/renderer/src/notices");
+    for (const notice of useNotices.getState().errors) {
+      useNotices.getState().dismissError(notice.id);
+    }
+    sessionStorage.clear();
+    const homeLayout = {
+      groups: [
+        {
+          id: "g1",
+          activeTabId: "t-home",
+          tabs: [{ id: "t-home", item: { kind: "home" as const }, pinned: false }],
+        },
+      ],
+      focusedGroupId: "g1",
+    };
+    useAppStore.setState({ layout: null, status: { kind: "loading" } });
+    method("getSettings").mockResolvedValue({
+      device: { openedBefore: true, gettingStarted: { askedOwn: false }, work: [] },
+    });
+    method("listConnectors").mockResolvedValue([]);
+    method("listFolders").mockResolvedValue([]);
+    method("listDocuments").mockResolvedValue([]);
+    method("getLayout").mockResolvedValue({ groups: [], focusedGroupId: null });
+    method("changeLayout").mockResolvedValue(homeLayout);
+    method("listAgentsToAsk").mockRejectedValue(new Error("Agent pairings could not be read."));
+
+    try {
+      await useAppStore.getState().load();
+
+      expect(useAppStore.getState().status).toEqual({ kind: "ready" });
+      expect(method("changeLayout")).toHaveBeenCalledWith(
+        "main",
+        expect.objectContaining({ type: "open", item: { kind: "home" } }),
+      );
+      expect(useAppStore.getState().layout?.groups[0]?.tabs[0]?.item).toEqual({ kind: "home" });
+      expect(useNotices.getState().errors).toHaveLength(1);
+    } finally {
+      for (const notice of useNotices.getState().errors) {
+        useNotices.getState().dismissError(notice.id);
+      }
+      useAppStore.setState({ layout: null });
+    }
+  });
 });
 
 describe("an undo line keeps only what it shows", () => {

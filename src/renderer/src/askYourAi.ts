@@ -87,8 +87,12 @@ const readRunsHere = (): Promise<readonly string[]> => {
 
 /** Seeds all connected agents at window startup without waiting on `ownAiRunsHere` (#1741). */
 export async function loadConnectedAgents(): Promise<void> {
-  const agents = await core.listAgentsToAsk(null);
-  if (Array.isArray(agents)) putAgents("", agents);
+  try {
+    const agents = await core.listAgentsToAsk(null);
+    if (Array.isArray(agents)) putAgents("", agents);
+  } catch (error) {
+    useAppStore.getState().reportError(error);
+  }
 }
 
 /** Starts reading which command-line AIs run here in the background without blocking startup. */
