@@ -720,7 +720,8 @@ describe("a press where Details was pressed", () => {
         expect(details(shown)).toBe("true");
         scrolled.length = 0;
 
-        // Narrow the toolbar so the answers split and Details unmounts and remounts.
+        // Narrow the toolbar so the answers split: Details stays mounted in the scrolling upper
+        // body above the pinned answers row (#3942), and refocus still restores focus without scrolling.
         toolbarWidth = 360;
         currentActive = document.body;
         await act(async () => {
@@ -728,7 +729,7 @@ describe("a press where Details was pressed", () => {
         });
         expect(toolbar.hasAttribute("data-split")).toBe(true);
         const after = part(shown, "own-ask-covers-more");
-        expect(after).not.toBe(before);
+        expect(after).toBe(before);
         expect(currentActive).toBe(after);
         expect(scrolled).toEqual([]);
 

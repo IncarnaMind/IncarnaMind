@@ -4379,6 +4379,46 @@
     padding: 0;
     box-shadow: none;
   }
+  /*
+   * Everything above the answers row (AI's line, command box, Details): scrolls with a fade at its
+   * cut whenever the card hits its box's height limit, while the answers stay at the foot (#3942).
+   */
+  .own-ask-body-frame {
+    position: relative;
+    border-radius: 7px 7px 0 0;
+    &::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      bottom: 0;
+      height: 24px;
+      background: linear-gradient(transparent, var(--color-sheet));
+      pointer-events: none;
+      opacity: 0;
+    }
+    &[data-more-below]::after {
+      opacity: 1;
+    }
+  }
+  .own-ask-body {
+    border-radius: 7px 7px 0 0;
+    &[data-capped] {
+      overflow-x: hidden;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scroll-padding-bottom: 24px;
+    }
+  }
+  .own-ask-covers-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 0 16px 8px 32px;
+    &[data-separated] {
+      padding-top: 8px;
+      border-top: 1px solid var(--color-rule);
+    }
+  }
   .own-ask-card .approval-title {
     align-items: flex-start;
   }
@@ -4393,6 +4433,9 @@
   }
   .own-ask-card .own-ask-details {
     gap: 8px;
+    &:has(+ .own-ask-covers-box) {
+      padding-bottom: 8px;
+    }
   }
   .own-ask-value {
     width: 100%;
@@ -4576,6 +4619,7 @@
     user-select: text;
   }
   .own-ask-card .own-ask-actions {
+    flex: none;
     flex-direction: column;
     /* One line, so the answers are as wide as the card, not as their one row would be. */
     flex-wrap: nowrap;
@@ -4583,15 +4627,9 @@
     gap: 8px;
     min-width: 0;
     padding: 10px 16px 12px 32px;
-    /*
-     * Out of sight and out of reach while what the card would do is out of view (#3942); what a
-     * lasting answer grants, once opened, still reads, the line after what it covers (#3988).
-     */
+    /* Out of sight and out of reach while what the card would do is out of view (#3942). */
     &[data-unseen] {
       visibility: hidden;
-      & .own-ask-granted {
-        visibility: visible;
-      }
     }
   }
   /*
@@ -4652,14 +4690,11 @@
     & .approval-button--primary {
       padding-inline: 12px;
     }
-    /* Deny and Allow once on the row, each lasting answer and what it covers under it (#3988). */
+    /* Deny and Allow once on the row, each lasting answer under it (#3988). */
     &[data-split] {
       flex-wrap: wrap;
-      & > [data-lasting],
-      & > .own-ask-covers {
-        flex: 1 1 100%;
-      }
       & > [data-lasting] {
+        flex: 1 1 100%;
         height: auto;
         min-height: 32px;
         padding-block: 6px;
@@ -4677,6 +4712,58 @@
         padding-block: 6px;
         white-space: normal;
         text-wrap: pretty;
+      }
+    }
+  }
+  @media (max-height: 320px) {
+    .note-ask-foot:has(.note-ask) {
+      padding-block: 2px 6px;
+    }
+    .note-ask-panel-head {
+      height: 28px;
+      padding-top: 2px;
+    }
+    .note-ask-panel-body:has(.own-ask-card) {
+      --scroll-head: 4px;
+      --scroll-foot: 4px;
+    }
+    .note-ask-box:has(.own-ask-card) {
+      & .note-ask-top {
+        padding-top: 4px;
+      }
+      & .note-ask-row {
+        padding-top: 4px;
+      }
+      & .note-ask-input-text {
+        min-height: 28px;
+        padding: 4px 0;
+      }
+      & .note-ask-under {
+        padding-bottom: 4px;
+      }
+    }
+    .own-ask-card .approval-head {
+      padding-block: 6px 4px;
+    }
+    .own-ask-card .own-ask-details {
+      padding-block: 4px 6px;
+    }
+    .own-ask-card .own-ask-actions {
+      padding-block: 6px 8px;
+    }
+  }
+  @container own-ask (width < 190px) {
+    .own-ask-body .approval-head,
+    .own-ask-body .own-ask-details,
+    .approval-actions.own-ask-actions {
+      padding-inline: 8px;
+    }
+    .own-ask-answers {
+      gap: 4px;
+      & .approval-button,
+      & .approval-button--primary,
+      & .approval-button--ghost {
+        padding-inline: 6px;
       }
     }
   }
@@ -10807,6 +10894,14 @@
     /* No margin to hang the footnotes' numbers in. */
     .footnote-area-row {
       margin-left: 0;
+    }
+  }
+  @container mind (width < 240px) {
+    .mind-measure:has(.own-ask-card) {
+      margin-inline: 8px;
+      & .note-ask-panel-body {
+        padding-inline: 6px;
+      }
     }
   }
 
