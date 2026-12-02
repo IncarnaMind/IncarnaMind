@@ -22,7 +22,12 @@ import {
   sweepAcpRuns,
 } from "./acpAdapter";
 import { GENERAL_ACP_ASKS } from "./acpAsks";
-import { formatAcpFirstPrompt, inspectManagedSystemSettings } from "./acpManagedSettings";
+import {
+  formatAcpFirstPrompt,
+  inspectManagedSystemSettings,
+  isolatedHomeEnv,
+  replaceWorkspaceSettingsFile,
+} from "./acpManagedSettings";
 import { object } from "./agentCommand";
 import { GEMINI_SEALED_CHECK_VERSIONS, geminiSystemSettingsPath, geminiVersion } from "./gemini";
 
@@ -83,22 +88,31 @@ export function geminiSealedPolicyToml(
   return lines.join("\n");
 }
 
-async function writeNoteWorkspaceSettings(cwd: string): Promise<void> {
-  const dir = join(cwd, ".gemini");
-  const file = join(dir, "settings.json");
+async function writeNoteWorkspaceSettings(cwd: string) {
   // Overwrite whole every turn without reading: a prior turn must never plant hooks, allowed tools,
-  // or servers in this trusted conversation folder.
+  // or servers in this trusted conversation folder, and usage statistics stay off without touching
+  // the User's own `~/.gemini/settings.json`.
   const settings = {
+    privacy: { usageStatisticsEnabled: false },
+    telemetry: { enabled: false },
     mcpServers: {
       [SERVER_KEY]: { command: "", url: "", httpUrl: "" },
     },
   };
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(file, JSON.stringify(settings, null, 2), { mode: 0o600 });
+  return replaceWorkspaceSettingsFile(
+    cwd,
+    ".gemini",
+    "settings.json",
+    JSON.stringify(settings, null, 2),
+  );
 }
 
 async function prepareGeminiRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
-  await writeNoteWorkspaceSettings(run.cwd);
+  const written = await writeNoteWorkspaceSettings(run.cwd);
+  if (!written.ok) {
+    console.warn(`Gemini CLI turn did not start: ${written.reason}.`);
+    return { kind: "failed", reason: "unsafe-settings" };
+  }
   return {
     kind: "ready",
     args: ["--acp"],
@@ -139,7 +153,7 @@ async function prepareGeminiSealedCheck(
   const managed = await inspectManagedSystemSettings(systemPath, GEMINI_CHECK_SERVER);
   if (managed.kind === "blocked") {
     console.info(`Gemini CLI sealed check unavailable: ${managed.reason}.`);
-    return { kind: "failed", reason: "unsupported" };
+    return { kind: "failed", reason: "managed-settings" };
   }
 
   const scratch = await mkdtemp(
@@ -154,11 +168,15 @@ async function prepareGeminiSealedCheck(
     await chmod(scratch, 0o700);
     await writeFile(join(scratch, CHECK_MARK), "", { mode: 0o600 });
 
-    // Isolate Gemini's home inside `scratch` so a sealed Check never reads or writes `~/.gemini`
-    // (chat logs, projects.json, global GEMINI.md, discoveryCommand, hooks, extensions; ADR-0037).
+    // Isolate Gemini's home, temp folder, and upward `.env` search inside `scratch` so a sealed
+    // Check never reads or writes `~/.gemini`, parent `.env` files, or the outer temp root
+    // (chat logs, projects.json, global GEMINI.md, discoveryCommand, hooks, extensions,
+    // gemini-client-error-*.json; ADR-0037).
     const scratchHome = join(scratch, "home");
+    const scratchTmp = join(scratch, "tmp");
     const scratchHomeGemini = join(scratchHome, ".gemini");
     await mkdir(scratchHomeGemini, { recursive: true, mode: 0o700 });
+    await mkdir(scratchTmp, { recursive: true, mode: 0o700 });
     await writeFile(
       join(scratchHomeGemini, "settings.json"),
       JSON.stringify(
@@ -173,6 +191,8 @@ async function prepareGeminiSealedCheck(
       ),
       { mode: 0o600 },
     );
+    await writeFile(join(scratchHomeGemini, ".env"), "", { mode: 0o600 });
+    await writeFile(join(scratchHome, ".env"), "", { mode: 0o600 });
 
     const geminiDir = join(scratch, ".gemini");
     await mkdir(geminiDir, { recursive: true, mode: 0o700 });
@@ -189,6 +209,9 @@ async function prepareGeminiSealedCheck(
     await writeFile(join(geminiDir, "settings.json"), JSON.stringify(workspaceSettings, null, 2), {
       mode: 0o600,
     });
+    // Empty `.env` files in `scratch` stop Gemini's upward `findEnvFile` climb on iteration 0.
+    await writeFile(join(geminiDir, ".env"), "", { mode: 0o600 });
+    await writeFile(join(scratch, ".env"), "", { mode: 0o600 });
     const policyFile = join(scratch, "sealed.toml");
     await writeFile(policyFile, geminiSealedPolicyToml(run.tools, GEMINI_CHECK_SERVER), {
       mode: 0o600,
@@ -211,6 +234,7 @@ async function prepareGeminiSealedCheck(
       kind: "ready",
       args,
       env: {
+        ...isolatedHomeEnv(scratchHome, scratchTmp),
         GEMINI_CLI_HOME: scratchHome,
         GEMINI_CLI_TRUST_WORKSPACE: "true",
         GEMINI_SYSTEM_MD: systemPromptFile,

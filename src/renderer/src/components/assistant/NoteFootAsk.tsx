@@ -1,4 +1,4 @@
-import { isCommandLineProgram } from "../../../../core/agents/clientDefinitions";
+import { asksOutsideNote } from "../../../../core/agents/clientDefinitions";
 import {
   type AgentPairing,
   ALL_SHARED_ID,
@@ -50,7 +50,7 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   const openSettings = useAppStore((state) => state.openSettings);
   if (pill) {
     const first = pill.agents[0];
-    const elsewhere = first !== undefined && isCommandLineProgram(first.client);
+    const elsewhere = first !== undefined && asksOutsideNote(first.client);
     return (
       <div data-testid="note-foot-ask" data-mind-id={mindId} className="mind-measure note-foot-ask">
         {elsewhere && (

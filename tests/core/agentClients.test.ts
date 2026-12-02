@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentLaunch } from "../../src/core";
 import {
   AGENT_CLIENT_DEFINITIONS,
+  asksOutsideNote,
   clientDefinition,
   clientWaitsForToolsListed,
   codexTable,
@@ -445,5 +446,19 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(isCommandLineProgram("workbuddy")).toBe(false);
     expect(isCommandLineProgram("codex")).toBe(false);
     expect(isCommandLineProgram("other")).toBe(false);
+
+    // Ask-elsewhere line is decided by whether a non-chat client runs in a Note, never by CLI-ness alone.
+    expect(asksOutsideNote("claude-code")).toBe(false);
+    expect(asksOutsideNote("codex")).toBe(false);
+    expect(asksOutsideNote("opencode")).toBe(false);
+    expect(asksOutsideNote("gemini-cli")).toBe(false);
+    expect(asksOutsideNote("qwen-code")).toBe(false);
+    expect(asksOutsideNote("claude-desktop")).toBe(false);
+    expect(asksOutsideNote("workbuddy")).toBe(false);
+    expect(asksOutsideNote("other")).toBe(false);
+    expect(asksOutsideNote(null)).toBe(false);
+    expect(asksOutsideNote("kimi-code")).toBe(true);
+    expect(asksOutsideNote("cursor")).toBe(true);
+    expect(asksOutsideNote("cline")).toBe(true);
   });
 });

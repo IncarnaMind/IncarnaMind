@@ -9820,9 +9820,11 @@ export const en = {
   "agents.connect.opencodeServers":
     "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
   "agents.connect.background.gemini":
-    "Note requests run Gemini CLI in the note’s conversation; background checks use your Gemini API key.",
+    "Note requests run Gemini CLI in the note’s conversation; ask for a check there, or set a Gemini API key for background checks.",
   "agents.connect.background.qwen":
-    "Note requests run Qwen Code in the note’s conversation; background checks run on checked versions only.",
+    "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks.",
+  "agents.connect.background.managedSettings":
+    "Settings on this computer limit {agent} to note conversations; ask for a check in the note’s conversation.",
   "agents.connect.details": "Details",
   "agents.connect.fileChange": "IncarnaMind adds these lines to {path}:",
   "agents.connect.backup":
@@ -9934,6 +9936,8 @@ export const en = {
   "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "agents.ownCheck.problem.signed-out.other":
     "{agent} isn’t signed in on this computer. Sign in to {agent}, then Check again.",
+  "agents.ownCheck.problem.signed-out.apiKey":
+    "{agent} has no API key for background checks here. Ask for a check in this note’s conversation.",
   "agents.ownCheck.problem.too-old":
     "{agent} {found} is too old: update to {lowest} or later, then Check again.",
   "agents.ownCheck.problem.no-answer":
@@ -9982,13 +9986,17 @@ export const en = {
     "{agent} stopped before finishing. Open the check in {agent}.",
   "agents.ownCheck.problem.service":
     "{agent} stopped before finishing. Check your sign-in and usage in {agent}.",
+  "agents.ownCheck.problem.service.apiKey":
+    "{agent} stopped before finishing. Ask for a check in this note’s conversation, or try again.",
   // A check that kept more than a run may, or one that stopped after some of its marks landed (#3955).
   "agents.ownCheck.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one check, so the check stopped. Try again.",
   "agents.ownCheck.problem.tools-unavailable":
     "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was checked. Try again.",
   "agents.ownCheck.problem.check-unsupported":
-    "This version of {agent} can’t run background checks. Open the check in {agent}.",
+    "This version of {agent} can’t run background checks here. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.managed-settings":
+    "Settings on this computer limit {agent} to note conversations. Ask for a check in this note’s conversation.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
@@ -10217,6 +10225,8 @@ export const en = {
   "noteColumn.delete.title": "Delete “{name}” permanently?",
   "noteColumn.delete.body":
     "Its requests and replies go from IncarnaMind and from {agent}. This can’t be undone.",
+  "noteColumn.delete.body.localOnly":
+    "IncarnaMind removes its copy of this conversation; {agent} keeps its own record. This can’t be undone.",
   "noteColumn.changed.one": "Changed 1 paragraph",
   "noteColumn.changed.other": "Changed {count} paragraphs",
   "noteColumn.historyCommand": "Conversation history",
@@ -10423,6 +10433,8 @@ export const en = {
     "This version of {agent} can’t work in a note. Update it, then send it again.",
   "noteAsk.problem.bad-config":
     "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON.",
+  "noteAsk.problem.unsafe-settings":
+    "{agent} didn’t start: a settings file in this conversation’s folder is a link or couldn’t be replaced safely.",
   "noteAsk.problem.folder":
     "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
   "noteAsk.problem.unmoved":

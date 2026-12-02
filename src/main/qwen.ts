@@ -5,10 +5,12 @@
  * tool list has been verified (`--safe-mode` ignores `--core-tools`, so unknown future versions
  * fall back to Note conversations only and never run an unverified denylist).
  */
-import { homedir } from "node:os";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
 import { probeAcp } from "./acpAdapter";
+import { isolatedHomeEnv, parseWholeSemver } from "./acpManagedSettings";
 import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
 
@@ -140,8 +142,6 @@ export async function findQwen(command = "qwen"): Promise<string | null> {
   return (await isRunnableFile(local, process.platform)) ? local : null;
 }
 
-const FULL_SEMVER = /\b(\d+\.\d+\.\d+(?:[-+][^\s]+)?)\b/;
-
 export type QwenVersionResult =
   | { kind: "ok"; version: string }
   | { kind: "absent" }
@@ -154,30 +154,72 @@ export async function qwenVersion(path: string, signal?: AbortSignal): Promise<Q
     ...(signal && { signal }),
   });
   if (result.kind === "absent") return { kind: "absent" };
-  const found = result.kind === "exited" ? FULL_SEMVER.exec(result.stdout)?.[1] : undefined;
-  if (result.kind !== "exited" || result.code !== 0 || !found) {
-    return { kind: "unsupported", ...(found !== undefined && { found }) };
+  if (result.kind !== "exited" || result.code !== 0) {
+    return { kind: "unsupported" };
   }
-  const core = found.split(/[-+]/)[0] ?? found;
-  if (older(core, LOWEST_QWEN)) {
-    return { kind: "too-old", found, lowest: LOWEST_QWEN };
+  const parsed = parseWholeSemver(result.stdout);
+  if (!parsed) {
+    const raw = result.stdout.trim();
+    return { kind: "unsupported", ...(raw !== "" && { found: raw }) };
   }
-  return { kind: "ok", version: found };
+  if (older(parsed.core, LOWEST_QWEN)) {
+    return { kind: "too-old", found: parsed.version, lowest: LOWEST_QWEN };
+  }
+  return { kind: "ok", version: parsed.version };
 }
 
-/** Verifies `qwen --acp` answers ACP v1 `initialize` with no model call and no session opened. */
-export function probeQwenAcp(
+/**
+ * Verifies `qwen --acp` answers ACP v1 `initialize` with no model call, no session opened,
+ * usage statistics and catalog refreshes disabled, and zero writes to the User's own `~/.qwen`.
+ */
+export async function probeQwenAcp(
   path: string,
   signal?: AbortSignal,
   notedProcesses?: string,
+  scratchRoot?: string,
 ): Promise<boolean> {
-  return probeAcp({
-    agent: "Qwen Code",
-    path,
-    args: ["--acp"],
-    ...(signal && { signal }),
-    ...(notedProcesses && { notedProcesses }),
-  });
+  const scratch = await mkdtemp(join(scratchRoot ?? tmpdir(), `incarnamind-qwen-probe-`));
+  try {
+    await chmod(scratch, 0o700);
+    const probeHome = join(scratch, "home");
+    const probeTmp = join(scratch, "tmp");
+    const qwenDir = join(probeHome, ".qwen");
+    await mkdir(qwenDir, { recursive: true, mode: 0o700 });
+    await mkdir(probeTmp, { recursive: true, mode: 0o700 });
+    await writeFile(
+      join(qwenDir, "settings.json"),
+      JSON.stringify(
+        {
+          privacy: { usageStatisticsEnabled: false },
+          telemetry: { enabled: false },
+          general: { disableAutoUpdate: true },
+          model: { catalogRefresh: false },
+        },
+        null,
+        2,
+      ),
+      { mode: 0o600 },
+    );
+    await writeFile(join(qwenDir, ".env"), "", { mode: 0o600 });
+    await writeFile(join(probeHome, ".env"), "", { mode: 0o600 });
+    return await probeAcp({
+      agent: "Qwen Code",
+      path,
+      args: ["--acp"],
+      cwd: probeHome,
+      env: {
+        ...isolatedHomeEnv(probeHome, probeTmp),
+        QWEN_HOME: qwenDir,
+        QWEN_USAGE_STATISTICS_ENABLED: "false",
+        QWEN_TELEMETRY_ENABLED: "false",
+        QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: "true",
+      },
+      ...(signal && { signal }),
+      ...(notedProcesses && { notedProcesses }),
+    });
+  } finally {
+    await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  }
 }
 
 /** Whether Qwen Code on this computer can run Note conversations over ACP v1. */
@@ -185,6 +227,7 @@ export async function qwenStatus(
   path: string,
   signal?: AbortSignal,
   notedProcesses?: string,
+  scratchRoot?: string,
 ): Promise<{ status: OwnAiStatus; version?: string }> {
   const version = await qwenVersion(path, signal);
   if (version.kind === "absent") return { status: { kind: "missing" } };
@@ -197,7 +240,7 @@ export async function qwenStatus(
     );
     return { status: { kind: "unsupported" } };
   }
-  if (!(await probeQwenAcp(path, signal, notedProcesses))) {
+  if (!(await probeQwenAcp(path, signal, notedProcesses, scratchRoot))) {
     console.info(`Qwen Code ${version.version} has no working ACP server here.`);
     return { status: { kind: "unsupported" } };
   }

@@ -24,6 +24,7 @@ import type { AgentLaunch } from "../api";
 import { isRecord } from "../errors";
 import {
   AGENT_CLIENT_DEFINITIONS,
+  asksOutsideNote,
   type ClientDefinition,
   claudeCodeCommand,
   clientWaitsForToolsListed,
@@ -45,6 +46,7 @@ import { SKILL_NAME } from "./skill";
 
 export {
   AGENT_CLIENT_DEFINITIONS,
+  asksOutsideNote,
   type ClientDefinition,
   claudeCodeCommand,
   clientWaitsForToolsListed,

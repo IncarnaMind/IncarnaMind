@@ -13396,6 +13396,8 @@ export interface AgentClient {
   noteConversation?: boolean;
   /** True when `noteConversation` is supported and the command itself is installed on this computer. */
   noteConversationReady?: boolean;
+  /** Managed system settings on this computer block sealed background Checks (Note conversations only; #4049). */
+  sealedCheckBlocked?: "managed-settings";
   /** Where the User gets this command-line AI when it isn't installed on this computer. */
   installUrl?: string;
 }
@@ -13636,6 +13638,8 @@ export type OwnAiCheckProblem =
   | "tools-unavailable"
   /** This version of the agent doesn't run sealed background checks here (Note conversations still work; #4049). */
   | "check-unsupported"
+  /** Managed system settings on this computer limit this program to Note conversations only (#4049). */
+  | "managed-settings"
   | "failed";
 
 /**
@@ -13786,7 +13790,12 @@ export interface NoteRequestInput {
 export type NoteTurnProblem =
   | Exclude<
       OwnAiCheckProblem,
-      "reading" | "partly-checked" | "changed" | "evidence-unkept" | "check-unsupported"
+      | "reading"
+      | "partly-checked"
+      | "changed"
+      | "evidence-unkept"
+      | "check-unsupported"
+      | "managed-settings"
     >
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
@@ -13797,6 +13806,8 @@ export type NoteTurnProblem =
   | "background-stopped"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
+  /** A workspace settings folder or file inside the conversation folder was a link or couldn't be replaced safely (#4049). */
+  | "unsafe-settings"
   /** The conversation's folder couldn't be made (#3959). */
   | "folder"
   /** What the data folder kept of the conversation couldn't be moved out of it, or not yet (#3959). */
@@ -13840,6 +13851,8 @@ export interface NoteConversationSummary {
   id: string;
   pairingId: string;
   agent: string;
+  /** The program this conversation runs on (e.g. `gemini-cli`, `qwen-code`), when known (#4049). */
+  client?: AgentClientId;
   /** User-chosen title, or null to show `firstRequest`. */
   title: string | null;
   /** Words of the first request in the conversation. */

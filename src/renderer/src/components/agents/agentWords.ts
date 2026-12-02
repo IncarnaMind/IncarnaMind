@@ -111,7 +111,13 @@ export function setupWords(client: AgentClient, t: Translate): string {
 }
 
 /** What an agent is, in a line under its name. */
-export function kindWords(client: Pick<AgentClient, "id" | "chat">, t: Translate): string {
+export function kindWords(
+  client: Pick<AgentClient, "id" | "chat" | "name" | "sealedCheckBlocked">,
+  t: Translate,
+): string {
+  if (client.sealedCheckBlocked === "managed-settings") {
+    return t("agents.connect.background.managedSettings", { agent: clientInSentence(client, t) });
+  }
   if (client.id === "other") return t("agents.kind.other");
   if (client.id === "codex") return t("agents.kind.codex");
   return t(client.chat ? "agents.kind.chat" : "agents.kind.code");

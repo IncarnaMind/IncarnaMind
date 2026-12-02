@@ -171,7 +171,9 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
   // A run stopped for what it showed or on an unverified check version opens the check in the agent's app, as its line says (#3639, #4049).
   const byLink =
     background &&
-    ["outside", "unreadable", "check-unsupported"].includes(asked.asked.problem?.problem ?? "");
+    ["outside", "unreadable", "check-unsupported", "managed-settings"].includes(
+      asked.asked.problem?.problem ?? "",
+    );
   const signedOut =
     background && asked.asked.problem?.problem === "signed-out" && agent.client === "claude-code";
   // An agent that can run it in the background does so again; any other is asked by its link.

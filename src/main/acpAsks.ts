@@ -144,12 +144,17 @@ function titleConfirmsTool(title: string, tool: string, server: string): boolean
 
 /**
  * Extracts our IncarnaMind Tool name when `toolCall` directly invokes `server`. Checks structured
- * Gemini `_meta["gemini-cli"].mcp` and explicit tool names first. For Gemini's single-underscore
- * `mcp_<server>_<tool>` `toolCallId` fallback (which omits `_meta` on auto-approved updates), also
- * requires `title` to confirm the exact unprefixed tool name so a foreign server such as
- * `<server>_read` with tool `passages` can never match `<server>` + `read_passages`.
+ * Gemini `_meta["gemini-cli"].mcp`, explicit tool names, and unambiguous double-underscore
+ * `mcp__<server>__<tool>` call ids first. When `allowSingleUnderscoreCallId` is true (progress
+ * updates where Gemini omits `_meta` after auto-approval), also accepts Gemini's single-underscore
+ * `mcp_<server>_<tool>` `toolCallId` on `kind: "other"` calls only when `title` confirms the exact
+ * unprefixed tool name. Never matches from `title` alone.
  */
-export function directOurAcpTool(toolCall: Record<string, unknown>, server: string): string | null {
+export function directOurAcpTool(
+  toolCall: Record<string, unknown>,
+  server: string,
+  options: { allowSingleUnderscoreCallId?: boolean } = {},
+): string | null {
   const geminiMcp = object(object(object(toolCall._meta)["gemini-cli"]).mcp);
   if (text(geminiMcp.server_name) !== "" || text(geminiMcp.tool_name) !== "") {
     const tool = text(geminiMcp.tool_name);
@@ -171,8 +176,14 @@ export function directOurAcpTool(toolCall: Record<string, unknown>, server: stri
       return tool;
     }
   }
+  const kind = text(toolCall.kind);
   const singlePrefix = `mcp_${server}_`;
-  if (callId.startsWith(singlePrefix) && title !== "") {
+  if (
+    options.allowSingleUnderscoreCallId !== false &&
+    (kind === "" || kind === "other") &&
+    callId.startsWith(singlePrefix) &&
+    title !== ""
+  ) {
     const rest = callId.slice(singlePrefix.length);
     const match = rest.includes("__")
       ? CALL_ID_DOUBLE_UNDERSCORE.exec(rest)
@@ -187,18 +198,16 @@ export function directOurAcpTool(toolCall: Record<string, unknown>, server: stri
       return tool;
     }
   }
-  if (title !== "") {
-    const match = /^([a-z][a-z0-9_]*)\s*\(([^)]+?)\s+MCP Server\)$/i.exec(title);
-    if (match?.[1] && match[2]?.trim() === server && KNOWN_AGENT_TOOLS.has(match[1])) {
-      return match[1];
-    }
-  }
   return null;
 }
 
-/** Whether `toolCall` directly names a known Tool on our server (`server`). */
+/**
+ * Whether a permission ask directly names a known Tool on our server (`server`). Requires
+ * structured `_meta`, explicit `name`, or unambiguous double-underscore `mcp__<server>__<tool>`:
+ * permission asks never fall back to Gemini's single-underscore `toolCallId` or bare `title`.
+ */
 export function isDirectOurAcpServer(toolCall: Record<string, unknown>, server: string): boolean {
-  return directOurAcpTool(toolCall, server) !== null;
+  return directOurAcpTool(toolCall, server, { allowSingleUnderscoreCallId: false }) !== null;
 }
 
 function locationPathsOf(toolCall: Record<string, unknown>): string[] {

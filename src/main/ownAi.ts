@@ -23,6 +23,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../core/adapters";
+import { inspectManagedSystemSettings } from "./acpManagedSettings";
 import {
   endLeftRuns,
   OutputTooLargeError,
@@ -56,8 +57,13 @@ import {
   realFolder,
   removeEmpty,
 } from "./conversationsFolder";
-import { findGemini, geminiStatus, geminiVersion } from "./gemini";
-import { runGeminiConversation, runGeminiSealedCheck, sweepGeminiRuns } from "./geminiAcp";
+import { findGemini, geminiStatus, geminiSystemSettingsPath, geminiVersion } from "./gemini";
+import {
+  GEMINI_CHECK_SERVER,
+  runGeminiConversation,
+  runGeminiSealedCheck,
+  sweepGeminiRuns,
+} from "./geminiAcp";
 import { keptBytes, told } from "./keptBytes";
 import {
   findOpenCode,
@@ -76,8 +82,8 @@ import {
   opencodeDataOf,
   opencodeDbOf,
 } from "./ownPlaces";
-import { findQwen, qwenStatus, qwenVersion } from "./qwen";
-import { runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
+import { findQwen, qwenStatus, qwenSystemSettingsPath, qwenVersion } from "./qwen";
+import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
 import { quotingNow, sayingNow, writingNow } from "./streamedInput";
 
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
@@ -1373,6 +1379,26 @@ export function createOwnAi({
       return handled && ok;
     },
 
+    async sealedCheckBlocked(client) {
+      if (client === "gemini-cli") {
+        const environment = await processes.environment();
+        const checked = await inspectManagedSystemSettings(
+          geminiSystemSettingsPath(environment),
+          GEMINI_CHECK_SERVER,
+        );
+        return checked.kind === "blocked" ? "managed-settings" : null;
+      }
+      if (client === "qwen-code") {
+        const environment = await processes.environment();
+        const checked = await inspectManagedSystemSettings(
+          qwenSystemSettingsPath(environment),
+          QWEN_SERVER,
+        );
+        return checked.kind === "blocked" ? "managed-settings" : null;
+      }
+      return null;
+    },
+
     async status(client): Promise<OwnAiStatus> {
       if (client === "codex") {
         const path = await codex();
@@ -1394,7 +1420,7 @@ export function createOwnAi({
         if (path === null) return { kind: "missing" };
         const identity = await identityOf(path);
         if (identity !== null && geminiPassed?.identity === identity) return { kind: "ready" };
-        const checked = await geminiStatus(path, undefined, noted);
+        const checked = await geminiStatus(path, undefined, noted, acpScratchRoot);
         if (checked.status.kind === "ready" && identity !== null && checked.version) {
           geminiPassed = { identity, version: checked.version };
         }
@@ -1405,7 +1431,7 @@ export function createOwnAi({
         if (path === null) return { kind: "missing" };
         const identity = await identityOf(path);
         if (identity !== null && qwenPassed?.identity === identity) return { kind: "ready" };
-        const checked = await qwenStatus(path, undefined, noted);
+        const checked = await qwenStatus(path, undefined, noted, acpScratchRoot);
         if (checked.status.kind === "ready" && identity !== null && checked.version) {
           qwenPassed = { identity, version: checked.version };
         }

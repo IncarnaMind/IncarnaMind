@@ -272,12 +272,20 @@ export function ConnectManyFields({
       )}
       {geminiCli && (
         <p data-testid="connect-many-background-gemini" className={dialogTextClass}>
-          {t("agents.connect.background.gemini")}
+          {geminiCli.sealedCheckBlocked === "managed-settings"
+            ? t("agents.connect.background.managedSettings", {
+                agent: clientInSentence(geminiCli, t),
+              })
+            : t("agents.connect.background.gemini")}
         </p>
       )}
       {qwenCode && (
         <p data-testid="connect-many-background-qwen" className={dialogTextClass}>
-          {t("agents.connect.background.qwen")}
+          {qwenCode.sealedCheckBlocked === "managed-settings"
+            ? t("agents.connect.background.managedSettings", {
+                agent: clientInSentence(qwenCode, t),
+              })
+            : t("agents.connect.background.qwen")}
         </p>
       )}
       <p className={dialogTextClass}>{t("agents.connectAll.eachOwn")}</p>

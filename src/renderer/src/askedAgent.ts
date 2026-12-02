@@ -432,6 +432,38 @@ const WORKING = {
 } as const;
 
 /**
+ * Translation key for a background check problem, accounting for per-client sign-in vs. API-key
+ * wording (Gemini CLI and Qwen Code never prompt to sign in; ADR-0026, ADR-0037) and counts.
+ */
+export function ownCheckProblemKey(
+  problem: NonNullable<AgentAsked["problem"]>["problem"],
+  client: string | null,
+  options: { background?: boolean; count?: number } = {},
+) {
+  const { background = true, count } = options;
+  const sealedApiKeyClient = client === "gemini-cli" || client === "qwen-code";
+  if (problem === "signed-out") {
+    if (sealedApiKeyClient) return "agents.ownCheck.problem.signed-out.apiKey" as const;
+    if (client !== "claude-code") return "agents.ownCheck.problem.signed-out.other" as const;
+  }
+  if (problem === "service" && sealedApiKeyClient) {
+    return "agents.ownCheck.problem.service.apiKey" as const;
+  }
+  if (problem === "timeout" && !background) return "agents.asked.problem.timeout" as const;
+  if ((problem === "evidence-unkept" || problem === "partly-checked") && count === 1) {
+    return `agents.ownCheck.problem.${problem}.one` as const;
+  }
+  if (
+    (problem === "evidence-unkept" || problem === "partly-checked") &&
+    count !== undefined &&
+    count > 1
+  ) {
+    return `agents.ownCheck.problem.${problem}.many` as const;
+  }
+  return `agents.ownCheck.problem.${problem}` as const;
+}
+
+/**
  * What was asked of the User's own AI about this Note or Document, and what it says now: `words`
  * for a line, `short` for the check badge, which shares its row with the Ask pill; null for nothing,
  * and for an Organize whose Suggestions landed, which the Library's top says from them.
@@ -446,18 +478,10 @@ export function useAskedAgent(
   const agent = runnerName(now);
   const problem = now.problem?.problem ?? "failed";
   const count = now.problem?.count;
-  const problemKey =
-    problem === "signed-out" && now.agent.client !== "claude-code"
-      ? "agents.ownCheck.problem.signed-out.other"
-      : problem === "timeout" && !now.background
-        ? "agents.asked.problem.timeout"
-        : (problem === "evidence-unkept" || problem === "partly-checked") && count === 1
-          ? (`agents.ownCheck.problem.${problem}.one` as const)
-          : (problem === "evidence-unkept" || problem === "partly-checked") &&
-              count !== undefined &&
-              count > 1
-            ? (`agents.ownCheck.problem.${problem}.many` as const)
-            : (`agents.ownCheck.problem.${problem}` as const);
+  const problemKey = ownCheckProblemKey(problem, now.agent.client, {
+    background: now.background,
+    ...(count !== undefined && { count }),
+  });
   const why =
     now.state === "failed"
       ? t(problemKey, {

@@ -1740,6 +1740,7 @@ export interface AcpProbeOptions {
   agent: string;
   path: string;
   args: readonly string[];
+  cwd?: string;
   env?: Record<string, string>;
   signal?: AbortSignal;
   notedProcesses?: string;
@@ -1757,7 +1758,7 @@ export async function probeAcp(options: AcpProbeOptions): Promise<boolean> {
   let child: Awaited<ReturnType<typeof processes.spawn>>;
   try {
     child = await processes.spawn(options.path, [...options.args], {
-      cwd: tmpdir(),
+      cwd: options.cwd ?? tmpdir(),
       ...(options.env && { env: options.env }),
       processGroup: true,
     });

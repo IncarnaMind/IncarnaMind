@@ -96,6 +96,7 @@ const CONSENT_FACTS = [
   // That Gemini CLI and Qwen Code run in the note's conversation and under sealed background checks (#4049).
   "agents.connect.background.gemini",
   "agents.connect.background.qwen",
+  "agents.connect.background.managedSettings",
   // One-press Claude Code install disclosure, browser sign-in security fact, and plan fallback (#3638).
   "agents.install.disclosure",
   "agents.install.settings.detail",

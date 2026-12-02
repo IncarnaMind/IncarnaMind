@@ -73,6 +73,8 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   compaction: "compaction",
   unsupported: "failed",
   "check-unsupported": "check-unsupported",
+  "managed-settings": "managed-settings",
+  "unsafe-settings": "failed",
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
@@ -284,7 +286,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       const start = await launch(runner, target, pairing, client);
       if (
         start.kind === "problem" &&
-        start.problem === "check-unsupported" &&
+        (start.problem === "check-unsupported" || start.problem === "managed-settings") &&
         pairingId === undefined
       ) {
         checkUnsupported ??= start;

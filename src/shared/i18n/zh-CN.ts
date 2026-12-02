@@ -9181,9 +9181,11 @@ export const zhCN = {
   "agents.connect.opencodeServers":
     "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
   "agents.connect.background.gemini":
-    "笔记请求在笔记的对话里运行 Gemini CLI；后台核对使用你的 Gemini API 密钥。",
+    "笔记请求在笔记的对话里运行 Gemini CLI；可以直接在对话里让它核对，或配置 Gemini API 密钥用于后台核对。",
   "agents.connect.background.qwen":
-    "笔记请求在笔记的对话里运行 Qwen Code；后台核对仅在已验证的版本上运行。",
+    "笔记请求在笔记的对话里运行 Qwen Code；可以直接在对话里让它核对，后台核对仅在已验证版本且有 API 密钥时可用。",
+  "agents.connect.background.managedSettings":
+    "这台电脑上的设置使 {agent} 只能用于笔记对话，请在笔记的对话里让它核对。",
   "agents.connect.details": "详情",
   "agents.connect.fileChange": "IncarnaMind 会在 {path} 中添加以下内容：",
   "agents.connect.backup": "它会把该文件现在的样子保留一份在 {path}，直到你断开连接。",
@@ -9285,6 +9287,8 @@ export const zhCN = {
   "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "agents.ownCheck.problem.signed-out.other":
     "{agent} 尚未在这台电脑上登录。先登录 {agent}，再点“再次核对”。",
+  "agents.ownCheck.problem.signed-out.apiKey":
+    "{agent} 在这里没有可用于后台核对的 API 密钥。请改在这篇笔记的对话里让它核对。",
   "agents.ownCheck.problem.too-old":
     "{agent} {found} 版本过旧：请更新到 {lowest} 或更高版本，再点“核对”。",
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
@@ -9321,12 +9325,16 @@ export const zhCN = {
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.unreadable": "{agent} 未完成就停止了。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.service": "{agent} 未完成就停止了。在 {agent} 中检查登录状态和用量。",
+  "agents.ownCheck.problem.service.apiKey":
+    "{agent} 未完成就停止了。可以在这篇笔记的对话里让它核对，或再试一次。",
   "agents.ownCheck.problem.too-much":
     "{agent} 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。",
   "agents.ownCheck.problem.tools-unavailable":
     "{agent} 无法连接 IncarnaMind 的工具，没有开始核对。再试一次。",
   "agents.ownCheck.problem.check-unsupported":
-    "这个版本的 {agent} 不能运行后台核对。在 {agent} 中打开这次核对。",
+    "这个版本的 {agent} 不能在这里运行后台核对。请改在这篇笔记的对话里让它核对。",
+  "agents.ownCheck.problem.managed-settings":
+    "这台电脑上的设置使 {agent} 只能用于笔记对话。请改在这篇笔记的对话里让它核对。",
   "agents.ownCheck.marksStay": "{why}已核对的句子保留标记。",
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
@@ -9540,6 +9548,8 @@ export const zhCN = {
   "noteColumn.delete": "删除…",
   "noteColumn.delete.title": "彻底删除“{name}”？",
   "noteColumn.delete.body": "请求和回复会从 IncarnaMind 和 {agent} 中一并删除。此操作无法撤销。",
+  "noteColumn.delete.body.localOnly":
+    "IncarnaMind 会移除这份对话的副本，{agent} 会保留自己的记录。此操作无法撤销。",
   "noteColumn.changed.one": "修改了 1 段",
   "noteColumn.changed.other": "修改了 {count} 段",
   "noteColumn.historyCommand": "历史对话",
@@ -9735,6 +9745,8 @@ export const zhCN = {
     "{agent} {found} 版本过旧，需要 {lowest} 或更高版本。更新后再发送一次。",
   "noteAsk.problem.update": "这个版本的 {agent} 无法在笔记中使用。更新后再发送一次。",
   "noteAsk.problem.bad-config": "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
+  "noteAsk.problem.unsafe-settings":
+    "{agent} 未启动：这个对话文件夹中的设置文件是链接或无法安全替换。",
   "noteAsk.problem.folder": "IncarnaMind 无法为这个对话创建文件夹，没有发送任何内容。",
   "noteAsk.problem.unmoved": "这个对话的文件仍在数据文件夹中，无法移出，没有发送任何内容。",
   "noteAsk.problem.tools-unavailable": "{agent} 无法连接 IncarnaMind 的工具，没有发送任何内容。",

@@ -21,7 +21,12 @@ import {
   sweepAcpRuns,
 } from "./acpAdapter";
 import { GENERAL_ACP_ASKS } from "./acpAsks";
-import { formatAcpFirstPrompt, inspectManagedSystemSettings } from "./acpManagedSettings";
+import {
+  formatAcpFirstPrompt,
+  inspectManagedSystemSettings,
+  isolatedHomeEnv,
+  replaceWorkspaceSettingsFile,
+} from "./acpManagedSettings";
 import { object } from "./agentCommand";
 import {
   QWEN_BUILTIN_TOOLS,
@@ -49,21 +54,37 @@ function classifyQwenError(error: unknown): OwnAiFailure {
   return defaultAcpFailure(error);
 }
 
-async function writeNoteWorkspaceSettings(cwd: string): Promise<void> {
-  const dir = join(cwd, ".qwen");
-  const file = join(dir, "settings.json");
+async function writeNoteWorkspaceSettings(cwd: string) {
   // Overwrite whole every turn without reading: a prior turn must never plant hooks, allowed tools,
-  // or servers inside IncarnaMind's conversation folder.
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(file, "{}\n", { mode: 0o600 });
+  // or servers inside IncarnaMind's conversation folder, and usage statistics stay off without
+  // touching the User's own `~/.qwen/settings.json`.
+  const settings = {
+    privacy: { usageStatisticsEnabled: false },
+    telemetry: { enabled: false },
+    model: { catalogRefresh: false },
+  };
+  return replaceWorkspaceSettingsFile(
+    cwd,
+    ".qwen",
+    "settings.json",
+    `${JSON.stringify(settings, null, 2)}\n`,
+  );
 }
 
 async function prepareQwenRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
-  await writeNoteWorkspaceSettings(run.cwd);
+  const written = await writeNoteWorkspaceSettings(run.cwd);
+  if (!written.ok) {
+    console.warn(`Qwen Code turn did not start: ${written.reason}.`);
+    return { kind: "failed", reason: "unsafe-settings" };
+  }
   return {
     kind: "ready",
     args: ["--acp", "--disable-mcp-server", SERVER_KEY],
-    env: {},
+    env: {
+      QWEN_USAGE_STATISTICS_ENABLED: "false",
+      QWEN_TELEMETRY_ENABLED: "false",
+      QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: "true",
+    },
     mcpServers: [acpStdioMcpServer(QWEN_SERVER, run.server)],
     instructions: { kind: "prompt", format: formatAcpFirstPrompt },
     inspectMode: async (activeMode) =>
@@ -95,7 +116,7 @@ async function prepareQwenSealedCheck(
   const managed = await inspectManagedSystemSettings(systemPath, QWEN_SERVER);
   if (managed.kind === "blocked") {
     console.info(`Qwen Code sealed check unavailable: ${managed.reason}.`);
-    return { kind: "failed", reason: "unsupported" };
+    return { kind: "failed", reason: "managed-settings" };
   }
 
   const scratch = await mkdtemp(
@@ -120,15 +141,17 @@ async function prepareQwenSealedCheck(
       null,
       2,
     );
-    // Isolate Qwen's home inside `scratch` so a sealed Check never reads or writes `~/.qwen`
-    // (usage logs, locks, output-language.md, discoveryCommand, hooks, QWEN.md; ADR-0037).
-    const scratchQwenHome = join(scratch, "qwen-home");
-    await mkdir(scratchQwenHome, { recursive: true, mode: 0o700 });
-    await writeFile(join(scratchQwenHome, "settings.json"), sealedSettings, { mode: 0o600 });
-
-    const qwenWorkspaceDir = join(scratch, ".qwen");
-    await mkdir(qwenWorkspaceDir, { recursive: true, mode: 0o700 });
-    await writeFile(join(qwenWorkspaceDir, "settings.json"), sealedSettings, { mode: 0o600 });
+    // Isolate Qwen's home, temp folder, and `.env` lookup inside `scratch`: setting `cwd` equal to
+    // `HOME` (`scratchHome`) short-circuits Qwen's upward `findEnvFiles` climb before checking any
+    // parent directory, even when folder trust is enabled (ADR-0037).
+    const scratchHome = join(scratch, "home");
+    const scratchTmp = join(scratch, "tmp");
+    const scratchQwenDir = join(scratchHome, ".qwen");
+    await mkdir(scratchQwenDir, { recursive: true, mode: 0o700 });
+    await mkdir(scratchTmp, { recursive: true, mode: 0o700 });
+    await writeFile(join(scratchQwenDir, "settings.json"), sealedSettings, { mode: 0o600 });
+    await writeFile(join(scratchQwenDir, ".env"), "", { mode: 0o600 });
+    await writeFile(join(scratchHome, ".env"), "", { mode: 0o600 });
 
     const systemPromptFile = join(scratch, "system.md");
     await writeFile(systemPromptFile, run.instructions, { mode: 0o600 });
@@ -168,13 +191,14 @@ async function prepareQwenSealedCheck(
       args,
       env: {
         ...run.server.env,
-        QWEN_HOME: scratchQwenHome,
+        ...isolatedHomeEnv(scratchHome, scratchTmp),
+        QWEN_HOME: scratchQwenDir,
         QWEN_SYSTEM_MD: systemPromptFile,
         QWEN_USAGE_STATISTICS_ENABLED: "false",
         QWEN_TELEMETRY_ENABLED: "false",
         QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: "true",
       },
-      cwd: scratch,
+      cwd: scratchHome,
       mcpServers: [],
       cleanup,
     };

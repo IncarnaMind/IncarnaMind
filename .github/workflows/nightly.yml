@@ -227,11 +227,38 @@ jobs:
         env:
           INCARNAMIND_TEST_PYTHON_ENGINE: required
 
+  # Real-binary ACP isolation checks for Gemini CLI 0.71.1 and Qwen Code 0.29.1 against localhost
+  # model stubs under macOS Seatbelt: no API keys, no external provider calls (#4049, ADR-0037).
+  acp-real-macos:
+    name: Real Gemini CLI & Qwen Code ACP checks (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Install pinned Gemini CLI and Qwen Code packages into temp folder
+        run: |
+          mkdir -p "$RUNNER_TEMP/cli-harnesses"
+          npm install --prefix "$RUNNER_TEMP/cli-harnesses" --no-save --ignore-scripts \
+            @google/gemini-cli@0.71.1 \
+            @qwen-code/qwen-code@0.29.1
+      - name: Run real-binary ACP isolation and telemetry tests
+        run: npx vitest run tests/main/geminiQwenAcp.test.ts
+        env:
+          INCARNAMIND_GEMINI_PACKAGE: ${{ runner.temp }}/cli-harnesses/node_modules/@google/gemini-cli
+          INCARNAMIND_QWEN_PACKAGE: ${{ runner.temp }}/cli-harnesses/node_modules/@qwen-code/qwen-code
+
   # Keeps one issue, "Nightly is red", true to this night (scripts/nightlyIssue.ts), and closes it
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, packaged-linux, lifecycle-windows, run-code-linux]
+    needs: [ci, packaged-macos, packaged-windows, packaged-linux, lifecycle-windows, run-code-linux, acp-real-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

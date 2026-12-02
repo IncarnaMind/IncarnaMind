@@ -150,12 +150,16 @@ export function ConnectAgentFields({
       )}
       {client.id === "gemini-cli" && (
         <p data-testid="connect-agent-background" className={dialogTextClass}>
-          {t("agents.connect.background.gemini")}
+          {client.sealedCheckBlocked === "managed-settings"
+            ? t("agents.connect.background.managedSettings", { agent })
+            : t("agents.connect.background.gemini")}
         </p>
       )}
       {client.id === "qwen-code" && (
         <p data-testid="connect-agent-background" className={dialogTextClass}>
-          {t("agents.connect.background.qwen")}
+          {client.sealedCheckBlocked === "managed-settings"
+            ? t("agents.connect.background.managedSettings", { agent })
+            : t("agents.connect.background.qwen")}
         </p>
       )}
       {client.id === "other" && (
