@@ -125,6 +125,24 @@ async function card(
 const textOf = (element: HTMLElement, id: string) =>
   element.querySelector(`[data-testid="${id}"]`)?.textContent ?? null;
 
+const button = (shown: HTMLElement, answer: string) => {
+  const found = shown.querySelector<HTMLElement>(`[data-testid="own-ask-${answer}"]`);
+  if (!found) throw new Error(`No ${answer}`);
+  return found;
+};
+const send = async (target: HTMLElement, type: string, fields: Record<string, unknown> = {}) => {
+  const event = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), fields);
+  await act(async () => {
+    target.dispatchEvent(event);
+  });
+  return event;
+};
+const key = (target: HTMLElement, type: string, name: string, repeat = false) =>
+  send(target, type, { key: name, repeat });
+/** A click as a press gives it, counting one press, or as a key gives it, counting none. */
+const pressed = (target: HTMLElement) => send(target, "click", { detail: 1 });
+const keyed = (target: HTMLElement) => send(target, "click", { detail: 0 });
+
 /** A command as Claude Code asks to run it, through the main process as the card gets it. */
 function asked(command: string, description?: string): NoteAction {
   const action = actionOf("Bash", { command, ...(description && { description }) }, places);
@@ -355,27 +373,7 @@ describe("a press across the wait", () => {
     expect(shown.querySelector("[data-answers-wait]")).not.toBeNull();
     return shown;
   }
-  const button = (shown: HTMLElement, answer: string) => {
-    const found = shown.querySelector<HTMLElement>(`[data-testid="own-ask-${answer}"]`);
-    if (!found) throw new Error(`No ${answer}`);
-    return found;
-  };
-  const send = async (target: HTMLElement, type: string, fields: Record<string, unknown> = {}) => {
-    const event = Object.assign(
-      new window.Event(type, { bubbles: true, cancelable: true }),
-      fields,
-    );
-    await act(async () => {
-      target.dispatchEvent(event);
-    });
-    return event;
-  };
-  const key = (target: HTMLElement, type: string, name: string, repeat = false) =>
-    send(target, type, { key: name, repeat });
   const elapse = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
-  /** A click as a press gives it, counting one press, or as a key gives it, counting none. */
-  const pressed = (target: HTMLElement) => send(target, "click", { detail: 1 });
-  const keyed = (target: HTMLElement) => send(target, "click", { detail: 0 });
 
   // protects=a press, by pointer or touch, that began while a card's answers took none never answers when it ends after, for every answer of every kind of card, and a fresh press after does; fails_when=a press that came down in the card's first moments, before it could be read, answers it as it lifts
   test.each(cases)("%s, %s: by a press", async (_kind, answer, action) => {
@@ -473,6 +471,76 @@ describe("a card whose fit fails", () => {
     } finally {
       fitFails.now = false;
       quiet.mockRestore();
+    }
+  });
+
+  // protects=Enter or Space on an answer of the plain card that its box cuts only brings it into view, held it answers nothing, and a fresh press then answers; one drawn whole in the box's foot, where the plain card draws no fade, answers at the first press (#3942); fails_when=a key answers an answer scrolled out of sight, or the foot alone keeps a key from an answer drawn whole
+  it("answers by a key only an answer it shows whole", async () => {
+    vi.useFakeTimers();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const styleOf = globalThis.getComputedStyle;
+    fitFails.now = true;
+    try {
+      const shown = await card(
+        asked("python3 late.py", "Count the late crossings"),
+        "Claude Code",
+        {},
+        "conversation-1",
+      );
+      expect(shown.querySelector('[data-testid="own-ask-card"][data-plain]')).not.toBeNull();
+      await act(async () => vi.advanceTimersByTime(1000));
+      // The card in a box 200 px high, its edge at 200 in the window, with a foot of 16 px.
+      vi.stubGlobal("getComputedStyle", (element: Element) =>
+        element === shown ? { overflowY: "auto", paddingBottom: "16px" } : {},
+      );
+      Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
+      Object.defineProperties(shown, { clientTop: { value: 0 }, clientHeight: { value: 200 } });
+      shown.getBoundingClientRect = () => ({ top: 0, bottom: 200 }) as DOMRect;
+      const actions = shown.querySelector<HTMLElement>(".own-ask-actions");
+      if (!actions) throw new Error("No answers");
+      actions.scrollIntoView = () => undefined;
+      const tops: Record<string, number> = { once: 190, deny: 172 };
+      const brought: string[] = [];
+      for (const answer of ["once", "deny"]) {
+        const at = button(shown, answer);
+        at.getBoundingClientRect = () =>
+          ({ top: tops[answer] ?? 0, bottom: (tops[answer] ?? 0) + 28 }) as DOMRect;
+        at.scrollIntoView = () => {
+          tops[answer] = 150;
+          brought.push(answer);
+        };
+      }
+      // Allow once 18 px past the edge: Enter, then held, brings it into view and answers nothing.
+      const once = button(shown, "once");
+      expect((await key(once, "keydown", "Enter")).defaultPrevented).toBe(true);
+      await keyed(once);
+      expect((await key(once, "keydown", "Enter", true)).defaultPrevented).toBe(true);
+      await keyed(once);
+      await key(once, "keyup", "Enter");
+      expect([brought, answered]).toEqual([["once"], []]);
+      expect((await key(once, "keydown", "Enter")).defaultPrevented).toBe(false);
+      await keyed(once);
+      expect(answered).toEqual(["once"]);
+      // Deny wholly in the foot, its bottom at the edge: drawn whole, Space answers it.
+      const deny = button(shown, "deny");
+      expect((await key(deny, "keydown", " ")).defaultPrevented).toBe(false);
+      await key(deny, "keyup", " ");
+      await keyed(deny);
+      expect([brought, answered]).toEqual([["once"], ["once", "deny"]]);
+      // Its last 4 px past the edge: Space only brings it into view.
+      tops.deny = 176;
+      expect((await key(deny, "keydown", " ")).defaultPrevented).toBe(true);
+      await key(deny, "keyup", " ");
+      await keyed(deny);
+      expect([brought, answered]).toEqual([
+        ["once", "deny"],
+        ["once", "deny"],
+      ]);
+    } finally {
+      fitFails.now = false;
+      quiet.mockRestore();
+      vi.stubGlobal("getComputedStyle", styleOf);
+      Reflect.deleteProperty(window, "innerHeight");
     }
   });
 });

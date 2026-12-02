@@ -133,7 +133,12 @@ describe("an agent given all of the User's Documents and Notes", () => {
     const { core, add, folder, note, connect } = await fresh();
     const { agent, pairing } = await connect("Claude Code", [ALL_SHARED_ID], true);
     expect(pairing.folderIds).toEqual([ALL_SHARED_ID]);
-    expect(await search(agent)).toEqual({ passages: [], page: 1, more: false });
+    expect(await search(agent)).toEqual({
+      passages: [],
+      page: 1,
+      more: false,
+      note: translate("en", "agents.search.emptyScope"),
+    });
 
     const tides = await add("Tides");
     const coast = await folder("Coast");
@@ -342,6 +347,8 @@ describe("the line that says the User has more than the agent was given (#3544)"
       passages: [],
       page: 1,
       more: false,
+      matched: { passages: 0, documents: 0 },
+      unmatched: ["zebra", "crossing"],
       notShared: NOT_SHARED,
     });
     expect(structured<Listed>(results[2]).notShared).toBe(NOT_SHARED);

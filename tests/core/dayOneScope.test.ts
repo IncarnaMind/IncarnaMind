@@ -135,7 +135,7 @@ describe("“every Document” is the examples until the User has one, then thei
     const versions = new Map(
       (await core.listDocuments()).map((document: Document) => [document.id, document.contentHash]),
     );
-    const [span] = claimSpans(readMind(client));
+    const [span] = claimSpans(readMind(client), null);
     if (!span) throw new Error("The sentence has no check.");
     expect(
       claimCheckShown(span.check, {
@@ -310,7 +310,7 @@ describe("“every Document” is the examples until the User has one, then thei
     const versions = new Map(
       (await core.listDocuments()).map((document: Document) => [document.id, document.contentHash]),
     );
-    const [span] = claimSpans(readMind(client));
+    const [span] = claimSpans(readMind(client), null);
     if (!span) throw new Error("The sentence has no check.");
     expect(
       claimCheckShown(span.check, {

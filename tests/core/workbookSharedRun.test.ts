@@ -179,13 +179,14 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
     const book = new WorkbookBuilder();
     const sheet = book.sheet("Plan").text("A1", "Item").text("B1", "Amount");
     const docLines = ["# Report"];
-    for (let i = 1; i <= 6; i++) {
+    for (let i = 1; i <= 12; i++) {
       sheet.text(`A${i + 1}`, `Line ${i}`).number(`B${i + 1}`, 100 + i);
       docLines.push(`Line ${i} is ${100 + i}.`);
     }
-    // Undrawn own-sheet framing row at Row 8 (items 14 & 15): editing it keeps Draw 2's sentences
-    // (items 4..13) identical in text & said (so sentencesOf passes) while changing their basisHash!
-    sheet.text("A8", "Note").text("B8", "Excludes one-off items");
+    // Undrawn own-sheet framing row at Row 14 (item 14, its label no item, #3506): editing it keeps
+    // Draw 2's sentences (items 4..13) identical in text & said (so sentencesOf passes) while
+    // changing their basisHash!
+    sheet.text("A14", "Note").text("B14", "Excludes one-off items");
 
     let editNote = async () => undefined;
     let draw2Numbers: number[] = [];
@@ -198,11 +199,11 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
         const mindId = mindIdOf(request);
         const first = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
         const passages1 = new Map((first.given.passages ?? []).map((p) => [p.ref, p.text]));
-        // Draw 1: sheet heading "Plan" (1), Plan!A2 (2), Plan!B2 (3).
+        // Draw 1: sheet heading "Plan" (1), Plan!B2 (2), Plan!B3 (3).
         expect(first.given.sentences?.map((s) => s.n)).toEqual([1, 2, 3]);
         expect(first.given.sheets?.join("\n")).toContain("Excludes one-off items");
 
-        // Report Draw 1 -> returns Draw 2 with 10 cells (n = 4..13, leaving Row 8 undrawn).
+        // Report Draw 1 -> returns Draw 2 with 10 cells (n = 4..13, leaving Row 14 undrawn).
         const after1 = await callWorkbookTool(agent, "report_check", {
           mindId,
           task: first.given.task,
@@ -214,7 +215,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
         draw2Numbers = (after1.given.sentences ?? []).map((s) => s.n);
         expect(draw2Numbers).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 
-        // Edit undrawn own-sheet framing row Plan!B8 before Draw 2 reports ONLY n = 12 & 13
+        // Edit undrawn own-sheet framing row Plan!B14 before Draw 2 reports ONLY n = 12 & 13
         // (both > sentences.length = 10, so buggy sentences[each.n - 1] would find undefined for both!).
         await editNote();
 
@@ -367,8 +368,9 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
 
       const reach = new Set([doc.id]);
       const share = newCheckShare();
-      // Draws Budget heading + Budget!A2/B2 + Actual heading + Actual!A2/B2 (leaving Actual!A3/B3 undrawn).
-      const drawn = judgedOutside.task(mindId, reach, false, null, { share, most: 6 });
+      // Draws Budget heading + Budget!B2 + Actual heading + Actual!B2, leaving Actual!C2 undrawn (the
+      // row labels are no items, #3506).
+      const drawn = judgedOutside.task(mindId, reach, false, null, { share, most: 4 });
       expect(drawn.ok).toBe(true);
       if (!drawn.ok) throw new Error(drawn.reason);
       const budgetB2 = drawn.value.sentences.find((s) => s.cell === "Budget!B2");
@@ -380,7 +382,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       }
 
       // Transfer Actual!B2 to another task in share.held, then edit undrawn row-qualifier Actual!C2 (2026 -> 2027):
-      // all 6 drawn sentences keep their exact text & said (so sentencesOf passes), Actual!B2's row-level
+      // all 4 drawn sentences keep their exact text & said (so sentencesOf passes), Actual!B2's row-level
       // basisHash changes while Budget!B2 (on another figure sheet) stays completely intact.
       for (const [line, holder] of share.held) {
         if (holder === drawn.value.task && line.includes("\u0000101\u0000")) {
@@ -431,12 +433,16 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       .sheet("Plan")
       .text("A1", "Item")
       .text("B1", "Amount")
+      .text("C1", "Status")
       .text("A2", "Alpha")
       .number("B2", 110)
+      .text("C2", "Signed")
       .text("A3", "Beta")
       .number("B3", 220)
+      .text("C3", "Draft")
       .text("A4", "Gamma")
-      .number("B4", 330);
+      .number("B4", 330)
+      .text("C4", "Final");
 
     let updateDocA = async () => undefined;
     const drawnCells: string[][] = [];
@@ -491,19 +497,20 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       await env.core.checkWithOwnAi(env.mindId);
       expect((await env.ended())[0]).toMatchObject({ outcome: "landed", problem: null });
 
-      // Draw 1: "Plan", A2, B2 -> DocA changes -> Draw 2: A3, B3, A4, B4 -> Draw 3: ONLY B2 (re-checked once,
-      // NOT "Plan"/A2/A3/A4 which were skipped as nothing-to-check!) -> second DocA change -> Draw 4: [].
+      // Draw 1: "Plan", B2, C2 -> DocA changes -> Draw 2: B3, C3, B4, C4 -> Draw 3: ONLY B2 (re-checked
+      // once, NOT "Plan"/C2/C3/C4 which were skipped as nothing-to-check!) -> second DocA change -> Draw 4: [].
+      // The row labels are no items (#3506).
       expect(drawnCells).toEqual([
-        ["Plan", "Plan!A2", "Plan!B2"],
-        ["Plan!A3", "Plan!B3", "Plan!A4", "Plan!B4"],
+        ["Plan", "Plan!B2", "Plan!C2"],
+        ["Plan!B3", "Plan!C3", "Plan!B4", "Plan!C4"],
         ["Plan!B2"],
         [],
       ]);
 
-      // Sheet heading + 3 label cells were skipped and stayed in share.landed -> progress reached 7/7.
+      // Sheet heading + 3 status cells were skipped and stayed in share.landed -> progress reached 7/7.
       expect(env.progress.at(-1)).toMatchObject({ mindId: env.mindId, done: 7, total: 7 });
       await env.client.settled();
-      const spans = claimSpans(readMind(env.client));
+      const spans = claimSpans(readMind(env.client), null);
       expect(spans.map((s) => s.sentence.text)).toEqual(["110", "220", "330"]);
       const saved = readMindCheck(env.client.doc.getMap(MIND_SETTINGS_FIELD));
       const cellSkips = (saved?.skipped ?? []).filter((k) => parseWorkbookSkipKey(k) !== null);
@@ -681,7 +688,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       });
       await env.client.settled();
       // 24 numeric cells (12 Budget + 12 Actual) marked supported; 25 non-numeric label/cover cells skipped.
-      const spans = claimSpans(readMind(env.client));
+      const spans = claimSpans(readMind(env.client), null);
       expect(spans).toHaveLength(24);
       expect(spans.every((s) => s.check.state === "supported")).toBe(true);
     } finally {
@@ -949,10 +956,13 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       .sheet("PL")
       .text("A1", "Item")
       .text("B1", "Amount")
+      .text("C1", "Prior")
       .text("A2", "Item 2")
       .number("B2", 102)
+      .number("C2", 92)
       .text("A3", "Item 3")
       .number("B3", 103);
+    // Run A draws PL, PL!B2 and PL!C2, so PL!B3 falls to Run B; the row labels are no items (#3506).
     for (let r = 4; r <= 330; r++) {
       pl.text(`A${r}`, `Note ${r}: Disclosure ${r} ${"p".repeat(100)}`);
     }
@@ -1248,7 +1258,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       expect(runBSheetsNext).toBeDefined();
       expect(runASheetsNext).not.toBe(runBSheetsNext);
       await env.client.settled();
-      const spans = claimSpans(readMind(env.client));
+      const spans = claimSpans(readMind(env.client), null);
       expect(spans.map((s) => s.sentence.text)).toEqual(["102", "103"]);
       expect(spans.every((s) => s.check.state === "supported")).toBe(true);
     } finally {
@@ -1264,7 +1274,9 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       .text("A1", "Item")
       .text("B1", "Amount")
       .text("A2", "Revenue")
-      .number("B2", 100);
+      .number("B2", 100)
+      .text("A3", "Costs")
+      .number("B3", 40);
     const bs = book
       .sheet("BS")
       .text("A1", "Item")
@@ -1323,12 +1335,13 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
           return { kind: "finished", reply: "" };
         }
 
-        // Run 0 draws Task 1 (PL heading + PL!A2 + PL!B2 = exact FIRST_DRAW of 3).
+        // Run 0 draws Task 1 (PL heading + PL!B2 + PL!B3 = exact FIRST_DRAW of 3; the row labels are
+        // no items, #3506).
         const t1 = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
         expect((t1.given.sentences ?? []).map((s) => s.cell ?? s.text)).toEqual([
           "PL",
-          "PL!A2",
           "PL!B2",
+          "PL!B3",
         ]);
         // Read ALL of Task 1's in-cap sheetsNext parts (stops at Task 1 autoEnd, omitting BS tail past 96 KB!).
         let t1Cursor = t1.given.sheetsNext;

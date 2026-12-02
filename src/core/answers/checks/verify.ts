@@ -86,7 +86,7 @@ import { claimsAmong } from "./findClaims";
 import type { NotAskedReason } from "./mindCheck";
 import { recordOpinions } from "./opinions";
 import type { CheckRuns } from "./runCheck";
-import { earlierOf, runChecks } from "./runChecks";
+import { earlierOf, runChecks, settleUnfinishedCheck } from "./runChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
 import {
   fileCheckLines,
@@ -737,21 +737,26 @@ export function createVerify(options: VerifyOptions) {
     });
     if (queued.length === 0) return { kind: "nothing" };
 
-    const { checked, stop } = await runChecks(options, {
-      mindId,
-      requestId,
-      queued,
-      scope: check.scope,
-      prepared: ready.prepared,
-      ...(reach !== null && { outside: true }),
-      thirdParty: [{ via: "read", source: "checked-document" }],
-      signal,
-    });
-    if (signal.aborted) {
-      options.settleStopped(mindId, requestId);
-      return { kind: "cancelled" };
+    let runFailure: unknown = null;
+    try {
+      const { checked, stop } = await runChecks(options, {
+        mindId,
+        requestId,
+        queued,
+        scope: check.scope,
+        prepared: ready.prepared,
+        ...(reach !== null && { outside: true }),
+        thirdParty: [{ via: "read", source: "checked-document" }],
+        signal,
+      });
+      if (signal.aborted) return { kind: "cancelled" };
+      return { kind: "checked", claims: queued.length, checked, stop };
+    } catch (error) {
+      runFailure = error;
+      throw error;
+    } finally {
+      settleUnfinishedCheck(() => options.settleStopped(mindId, requestId), mindId, runFailure);
     }
-    return { kind: "checked", claims: queued.length, checked, stop };
   }
 
   /**

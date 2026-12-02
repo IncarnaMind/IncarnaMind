@@ -217,15 +217,28 @@ export const LIBRARY_REBUILD = `      // Rebuild the full Y↔PM mapping so rela
 /** The rebuild, keeping the node of each block a change left as it was (`KEEPING_BLOCKS`). */
 export const PATCHED_REBUILD = `      // Rebuild the full Y↔PM mapping so relative cursor positions resolve against
       // current node sizes after structural changes (e.g. drag-and-drop block moves).
-      const held = new Map(this.type.toArray().map((t) => [t, this.mapping.get(t)]));
-      this.mapping.clear();
-      const fragmentContent = this._keepingBlocks(held, (t) =>
-        createNodeIfNotExists(
-          /** @type {Y.XmlElement | Y.XmlHook} */ (t),
-          this.prosemirrorView.state.schema,
-          this
-        )
-      );
+      // An in-place change inside blocks already cleared every touched type and its ancestors from
+      // this.mapping above: untouched blocks keep their nodes without rebuilding the whole Note (#3943).
+      let fragmentContent;
+      if (events.some((e) => e.target === this.type)) {
+        const held = new Map(this.type.toArray().map((t) => [t, this.mapping.get(t)]));
+        this.mapping.clear();
+        fragmentContent = this._keepingBlocks(held, (t) =>
+          createNodeIfNotExists(
+            /** @type {Y.XmlElement | Y.XmlHook} */ (t),
+            this.prosemirrorView.state.schema,
+            this
+          )
+        );
+      } else {
+        fragmentContent = this.type.toArray().map((t) =>
+          createNodeIfNotExists(
+            /** @type {Y.XmlElement | Y.XmlHook} */ (t),
+            this.prosemirrorView.state.schema,
+            this
+          )
+        ).filter((n) => n !== null);
+      }
 `;
 
 /** The library's whole rebuild when a view of the Note starts, the same in both builds. */

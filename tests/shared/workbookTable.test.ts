@@ -80,8 +80,9 @@ describe("workbookTable shared rules (#3920)", () => {
     expect(isWorkbookClaimCell(findings, 0, undefined, "Finding")).toBe(true);
     expect(isWorkbookClaimCell(findings, 1, undefined, "Source")).toBe(true);
 
+    // A label of its row's figures only labels it (#3506): each figure's claim carries it.
     const mixed = [textCell("Revenue"), typedCell("100"), formulaCell("110")];
-    expect(isWorkbookClaimCell(mixed, 0, undefined, "Item")).toBe(true);
+    expect(isWorkbookClaimCell(mixed, 0, undefined, "Item")).toBe(false);
     expect(isWorkbookClaimCell(mixed, 1, undefined, "Base")).toBe(true);
     expect(isWorkbookClaimCell(mixed, 2, undefined, "Adjusted")).toBe(true);
 
@@ -99,7 +100,7 @@ describe("workbookTable shared rules (#3920)", () => {
       formulaCell("500"),
       textCell("Approved by the board"),
     ];
-    expect(isWorkbookClaimCell(totalWithNote, 0, undefined, "Item")).toBe(true);
+    expect(isWorkbookClaimCell(totalWithNote, 0, undefined, "Item")).toBe(false);
     expect(isWorkbookClaimCell(totalWithNote, 1, undefined, "Amount")).toBe(false);
     expect(isWorkbookClaimCell(totalWithNote, 2, undefined, "Sign-off")).toBe(true);
 
@@ -277,25 +278,26 @@ describe("workbookTable shared rules (#3920)", () => {
     };
     const initialTables = makeTables("£ thousands", "Prepared by");
     const firstPass = resolveWorkbookBasis(initialTables, sheets, new Set());
-    const a2Hash = firstPass.items.get(workbookItemKey("a2", 0, "Units"))?.basisHash ?? "";
+    // Row labels only label their rows (#3506): no items, so nothing of theirs is skipped.
+    for (const [blockId, text] of [
+      ["a2", "Units"],
+      ["a3", "Prepared by"],
+      ["a4", "Revenue"],
+    ] as const)
+      expect(firstPass.items.has(workbookItemKey(blockId, 0, text))).toBe(false);
     const b2Hash = firstPass.items.get(workbookItemKey("b2", 0, "£ thousands"))?.basisHash ?? "";
     const withUnitRowSkipped = resolveWorkbookBasis(
       initialTables,
       sheets,
-      new Set([workbookSkipKey("a2", 0, a2Hash), workbookSkipKey("b2", 0, b2Hash)]),
+      new Set([workbookSkipKey("b2", 0, b2Hash)]),
     );
-    expect(withUnitRowSkipped.isSkipped("a2", 0, "Units")).toBe(true);
     expect(withUnitRowSkipped.isSkipped("b2", 0, "£ thousands")).toBe(true);
 
     const b3Key =
       withUnitRowSkipped.items.get(workbookItemKey("b3", 0, "Finance team"))?.skipKey ?? "";
     const revBefore =
       withUnitRowSkipped.items.get(workbookItemKey("b4", 0, "100"))?.basisHash ?? "";
-    const allSkips = new Set([
-      workbookSkipKey("a2", 0, a2Hash),
-      workbookSkipKey("b2", 0, b2Hash),
-      b3Key,
-    ]);
+    const allSkips = new Set([workbookSkipKey("b2", 0, b2Hash), b3Key]);
     const steady = resolveWorkbookBasis(initialTables, sheets, allSkips);
     expect(steady.isSkipped("b3", 0, "Finance team")).toBe(true);
     expect(steady.items.get(workbookItemKey("b4", 0, "100"))?.basisHash).toBe(revBefore);
@@ -308,7 +310,7 @@ describe("workbookTable shared rules (#3920)", () => {
       allSkips,
     );
     expect(afterLabelEdit.isSkipped("b3", 0, "Finance team")).toBe(false);
-    expect(afterLabelEdit.isSkipped("a2", 0, "Units")).toBe(false);
+    expect(afterLabelEdit.isSkipped("b2", 0, "£ thousands")).toBe(false);
 
     // Blocker 4: editing "£ thousands" -> "£ millions" withdraws Row 2 skips AND invalidates B4!
     const afterUnitEdit = resolveWorkbookBasis(
@@ -316,7 +318,6 @@ describe("workbookTable shared rules (#3920)", () => {
       sheets,
       allSkips,
     );
-    expect(afterUnitEdit.isSkipped("a2", 0, "Units")).toBe(false);
     expect(afterUnitEdit.isSkipped("b2", 0, "£ millions")).toBe(false);
     expect(afterUnitEdit.items.get(workbookItemKey("b4", 0, "100"))?.basisHash).not.toBe(revBefore);
   });
@@ -463,27 +464,19 @@ describe("workbookTable shared rules (#3920)", () => {
         ],
       },
     ];
-    // Call 1 skips Row 2 (A2, B2) and A3, and marks B3.
+    // Call 1 skips Row 2's unit (B2) and marks B3; the rows' labels are no items (#3506).
     const pass1 = resolveWorkbookBasis(tables, undefined, new Set());
-    const call1Skips = [
-      pass1.items.get(workbookItemKey("a2", 0, "Units"))?.skipKey ?? "",
-      pass1.items.get(workbookItemKey("b2", 0, "£ thousands"))?.skipKey ?? "",
-      pass1.items.get(workbookItemKey("a3", 0, "Revenue"))?.skipKey ?? "",
-    ];
+    const call1Skips = [pass1.items.get(workbookItemKey("b2", 0, "£ thousands"))?.skipKey ?? ""];
     const b3HashCall1 = pass1.items.get(workbookItemKey("b3", 0, "100"))?.basisHash ?? "";
 
-    // Call 2 skips Row 4 (A4, B4) — must NOT collapse Call 1's skips or change B3's basisHash!
+    // Call 2 skips Row 4 (B4) — must NOT collapse Call 1's skips or change B3's basisHash!
     const afterCall1 = resolveWorkbookBasis(tables, undefined, new Set(call1Skips));
     const call2Skips = [
       ...call1Skips,
-      afterCall1.items.get(workbookItemKey("a4", 0, "Prepared by"))?.skipKey ?? "",
       afterCall1.items.get(workbookItemKey("b4", 0, "Finance team"))?.skipKey ?? "",
     ];
     const afterCall2 = resolveWorkbookBasis(tables, undefined, new Set(call2Skips));
-    expect(afterCall2.isSkipped("a2", 0, "Units")).toBe(true);
     expect(afterCall2.isSkipped("b2", 0, "£ thousands")).toBe(true);
-    expect(afterCall2.isSkipped("a3", 0, "Revenue")).toBe(true);
-    expect(afterCall2.isSkipped("a4", 0, "Prepared by")).toBe(true);
     expect(afterCall2.isSkipped("b4", 0, "Finance team")).toBe(true);
     expect(afterCall2.items.get(workbookItemKey("b3", 0, "100"))?.basisHash).toBe(b3HashCall1);
   });

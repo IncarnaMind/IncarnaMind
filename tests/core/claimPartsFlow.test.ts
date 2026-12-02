@@ -74,7 +74,7 @@ for (const example of CASES)
       await setup.client.settled();
       await setup.check();
       await setup.client.settled();
-      const before = claimSpans(readMind(setup.client))[0]?.check;
+      const before = claimSpans(readMind(setup.client), null)[0]?.check;
       const id = before?.parts?.[0]?.evidence[0]?.id;
       expect(typeof id).toBe("string");
       const sortsBefore = setup.sorts.length;
@@ -89,7 +89,7 @@ for (const example of CASES)
       await setup.client.settled();
       await setup.check();
       await setup.client.settled();
-      const after = claimSpans(readMind(setup.client))[0]?.check;
+      const after = claimSpans(readMind(setup.client), null)[0]?.check;
       expect(setup.sorts.length).toBeGreaterThan(sortsBefore);
       expect(after?.state).toBe("supported");
       expect(after?.parts?.[0]?.span).toEqual({ start: 0, end: example.reworded.length });
@@ -103,7 +103,7 @@ for (const example of CASES)
       await setup.client.settled();
       await setup.check();
       await setup.client.settled();
-      const ids = claimSpans(readMind(setup.client)).map(
+      const ids = claimSpans(readMind(setup.client), null).map(
         (span) => span.check.parts?.[0]?.evidence[0]?.id,
       );
       expect(ids).toHaveLength(2);
@@ -112,11 +112,13 @@ for (const example of CASES)
       await setup.check();
       await setup.client.settled();
       expect(
-        claimSpans(readMind(setup.client)).map((span) => span.check.parts?.[0]?.evidence[0]?.id),
+        claimSpans(readMind(setup.client), null).map(
+          (span) => span.check.parts?.[0]?.evidence[0]?.id,
+        ),
       ).toEqual(ids);
       const reopened = await connectToMind(setup.core, setup.mind.id);
       expect(
-        claimSpans(readMind(reopened)).map((span) => span.check.parts?.[0]?.evidence[0]?.id),
+        claimSpans(readMind(reopened), null).map((span) => span.check.parts?.[0]?.evidence[0]?.id),
       ).toEqual(ids);
     });
 
@@ -126,7 +128,7 @@ for (const example of CASES)
       await setup.client.settled();
       expect(await setup.check()).toMatchObject({ kind: "checked", sentences: 0 });
       await setup.client.settled();
-      expect(claimSpans(readMind(setup.client))).toHaveLength(0);
+      expect(claimSpans(readMind(setup.client), null)).toHaveLength(0);
       expect(readOpinionSentences(setup.client.doc).map((entry) => entry.occurrence)).toEqual([
         0, 1,
       ]);
@@ -146,7 +148,7 @@ for (const example of CASES)
       await setup.client.settled();
       await setup.check();
       await setup.client.settled();
-      expect(claimSpans(readMind(setup.client))[0]?.check.state).toBe("supported");
+      expect(claimSpans(readMind(setup.client), null)[0]?.check.state).toBe("supported");
       expect(opinionsIn(readMind(setup.client), setup.client.doc)).toHaveLength(0);
     });
 
@@ -156,7 +158,7 @@ for (const example of CASES)
       await setup.client.settled();
       await setup.check();
       await setup.client.settled();
-      expect(claimSpans(readMind(setup.client))).toHaveLength(1);
+      expect(claimSpans(readMind(setup.client), null)).toHaveLength(1);
       editMind(setup.client, (blocks) =>
         blocks.map((block) => ({
           ...block,
@@ -166,10 +168,10 @@ for (const example of CASES)
         })),
       );
       await setup.client.settled();
-      expect(claimSpans(readMind(setup.client))).toHaveLength(1);
+      expect(claimSpans(readMind(setup.client), null)).toHaveLength(1);
       await setup.check();
       await setup.client.settled();
-      expect(claimSpans(readMind(setup.client))).toHaveLength(0);
+      expect(claimSpans(readMind(setup.client), null)).toHaveLength(0);
       expect(opinionsIn(readMind(setup.client), setup.client.doc)).toHaveLength(1);
     });
 
@@ -199,7 +201,7 @@ for (const example of CASES)
         checked: 1,
       });
       await client.settled();
-      expect(claimSpans(readMind(client))[0]?.check.state).toBe("supported");
+      expect(claimSpans(readMind(client), null)[0]?.check.state).toBe("supported");
       expect(opinionsIn(readMind(client), client.doc)).toHaveLength(0);
       expect(setup.sorts).toHaveLength(2);
       await setup.core.verifyClaims(input());

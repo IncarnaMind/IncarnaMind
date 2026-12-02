@@ -192,7 +192,7 @@ async function budgetMind(budget: Budget, model: ReturnType<typeof scriptedModel
 
 /** Each check's mark in the Mind, by its cell's words. */
 const marksIn = (client: MindClient) =>
-  claimSpans(readMind(client)).map((span) => [
+  claimSpans(readMind(client), null).map((span) => [
     span.sentence.text.replaceAll(INLINE_NODE, "").trim(),
     span.check.state,
   ]);
@@ -483,7 +483,7 @@ describe("Check this Mind on the User's own numeric table", () => {
     expect(promptOf(wrong)).toContain("Quantity");
     expect(promptOf(wrong)).toContain("Glass beads | 0.075 | 3");
     // Its result lands on the cell as its own.
-    const landed = claimSpans(readMind(client)).find((span) => span.sentence.text === "3");
+    const landed = claimSpans(readMind(client), null).find((span) => span.sentence.text === "3");
     expect(landed?.check.state).toBe("contradicted");
   });
 });

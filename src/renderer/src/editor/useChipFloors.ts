@@ -11,7 +11,12 @@ let measuring: CanvasRenderingContext2D | null = null;
  * characters of Chinese as wide as six of English. The list itself keeps what its items keep, so
  * the row can tell when they no longer fit (`useRowGivesWay`).
  */
-export function useChipFloors(list: RefObject<HTMLElement | null>, active: boolean): void {
+export function useChipFloors(
+  list: RefObject<HTMLElement | null>,
+  active: boolean,
+  layoutKey?: string,
+): void {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `layoutKey` re-measures chip floors whenever chips or labels change without thrashing layout on unrelated parent renders (#3943).
   useLayoutEffect(() => {
     const element = list.current;
     if (!active || !element) return;
@@ -73,5 +78,5 @@ export function useChipFloors(list: RefObject<HTMLElement | null>, active: boole
     const gap = Number.parseFloat(getComputedStyle(element).columnGap) || 0;
     const total = floors.reduce((sum, floor) => sum + floor, 0);
     element.style.minWidth = `${Math.ceil(total + gap * Math.max(0, items.length - 1))}px`;
-  });
+  }, [list, active, layoutKey]);
 }

@@ -76,7 +76,7 @@ export function sortedCells(calls: readonly SortCall[], cells: ReadonlySet<strin
 
 /** What each check made of a sentence whose words are among `words`, such as a row's label. */
 export const checksOn = (client: Pick<MindClient, "blocks">, words: ReadonlySet<string>) =>
-  claimSpans(readMind(client))
+  claimSpans(readMind(client), null)
     .filter((span) => words.has(span.sentence.text.trim()))
     .map((span) => ({
       text: span.sentence.text.trim(),

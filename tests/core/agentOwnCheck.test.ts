@@ -167,7 +167,7 @@ async function marks(
   const client = await connectToMind(core, mindId);
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     text: span.sentence.text,
     state: claimCheckShown(span.check, {
       footing: "not-yet-known",
@@ -263,24 +263,24 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     expect(again.how).toContain("report_check");
     const neap = again.sentences.find((each) => each.text === NEAP)?.n;
     const penguins = again.sentences.find((each) => each.text === PENGUINS)?.n;
-    // A result handed back again is held to what a first one is: Supported only on a quote found.
-    expect(
-      structured<Reported>(
-        await report(agent, mindId, again.task, [
-          { n: neap, verdict: "contradicted", cites: [largest] },
-          { n: penguins, verdict: "supported", cites: ["[cite:made-up]"] },
-        ]),
-      ),
-    ).toMatchObject({ marked: 2, unconfirmed: [penguins] });
+    const rechecked = structured<Reported>(
+      await report(agent, mindId, again.task, [
+        { n: neap, verdict: "contradicted", cites: [largest] },
+        { n: penguins, verdict: "supported", cites: ["[cite:made-up]"] },
+      ]),
+    );
+    expect(rechecked).toMatchObject({ marked: 1, unconfirmed: [] });
+    expect(rechecked.unreported).toContain(penguins);
+    expect(rechecked.next).toContain("cited: true");
     expect((await marks(core, mindId, coast.id)).map((each) => [each.text, each.state])).toEqual([
       [SPRING, "supported"],
       [NEAP, "contradicted"],
-      [PENGUINS, "not-checked"],
+      [PENGUINS, "unsupported"],
     ]);
   });
 
   // protects=a ✓ in the User's Note always rests on words that are in their Document; fails_when=an agent's supported with no Citation, or with one it made up, is marked Supported
-  it("marks Not checked a supported or contradicted result with no Citation it can confirm, and gives it out again", async () => {
+  it("marks Not checked a supported result with no cite, leaves unknown cites unmarked, and gives both out again", async () => {
     const { core, agent, mindId, coast } = await paired();
     const given = await task(agent, mindId);
 
@@ -290,11 +290,11 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
         { n: 2, verdict: "contradicted", cites: ["[cite:made-up]"], explanation: "Not so." },
       ]),
     );
-    expect(reported).toMatchObject({ marked: 2, unconfirmed: [1, 2], unreported: [3, 4] });
+    expect(reported).toMatchObject({ marked: 1, unconfirmed: [1], unreported: [2, 3, 4] });
     expect(reported.next).toContain("check_mind_yourself");
+    expect(reported.next).toContain("search or read_passages with cited: true");
     expect((await marks(core, mindId, coast.id)).map((each) => [each.text, each.state])).toEqual([
       [SPRING, "not-checked"],
-      [NEAP, "not-checked"],
     ]);
 
     const again = await task(agent, mindId);
@@ -541,7 +541,7 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     const quoted = async () => {
       const client = await connectToMind(core, mindId);
       await client.settled();
-      return claimSpans(readMind(client)).map(({ sentence, check }) => ({
+      return claimSpans(readMind(client), null).map(({ sentence, check }) => ({
         text: sentence.text,
         quotes: check.parts?.flatMap((part) => [
           ...(part.unsupported?.word === "own-view" && part.unsupported.quoted
@@ -710,7 +710,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     expect(await check("supported")).toMatchObject({ marked: 1, unreported: [] });
     await client.settled();
     expect(
-      claimSpans(readMind(client)).map((span) => [
+      claimSpans(readMind(client), null).map((span) => [
         span.sentence.text.trim(),
         claimCheckShown(span.check, {
           footing: "not-yet-known",
@@ -983,7 +983,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     const client = await connectToMind(core, mindId);
     await client.settled();
     const checks = new Map(
-      claimSpans(readMind(client)).map((span) => [span.sentence.text, span.check]),
+      claimSpans(readMind(client), null).map((span) => [span.sentence.text, span.check]),
     );
     expect(checks.get(NEAP)?.state).toBe("contradicted");
     expect(checks.get(NEAP)?.change).toEqual({ replace: "Neap tides", with: "Spring tides" });
@@ -1046,7 +1046,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     ]);
     const client = await connectToMind(core, mindId);
     await client.settled();
-    for (const span of claimSpans(readMind(client))) expect(span.check.change).toBeUndefined();
+    for (const span of claimSpans(readMind(client), null))
+      expect(span.check.change).toBeUndefined();
   });
 
   // protects=when report_check refuses a change because replace isn't in sentence n once (e.g. an agent passes Document numbers as sentence numbers), next quotes each refused sentence's held text in EN and ZH (never for takes-none or same) so the wrong sentence number is immediately identifiable, and 11 long refused sentences clip at 200 chars and stay inside DEFAULT_RESULT_BOUND (#3973); fails_when=changeNotOnce omits held sentence text, leaks beyond 200 chars, or overflows the result bound.
@@ -1281,7 +1282,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash])),
         await core.libraryListsVersion(mindId),
       );
-      return claimSpans(readMind(client)).map((span) => ({
+      return claimSpans(readMind(client), null).map((span) => ({
         text: span.sentence.text,
         change: span.check.change,
         shown: claimCheckShown(span.check, {
@@ -1398,6 +1399,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           folderId: folder.id,
           scope: null,
           judgedNow: new Map(Object.entries(lines)),
+          workbook: verificationOf(client.doc)?.workbook ?? null,
         }).claims;
       };
       return { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf };
@@ -1537,40 +1539,32 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const given = await task(agent, mindId);
       expect(given.sentences).toMatchObject([
         { n: 1, text: "Merged" },
-        { n: 2, text: "Margin", cell: "Merged!A2", column: "Metric" },
-        { n: 3, text: "42%", cell: "Merged!B2", row: "Margin", column: "2026" },
-        { n: 4, text: "Tax rate", cell: "Merged!A3", column: "Metric" },
-        { n: 5, text: "25%", cell: "Merged!B3", row: "Tax rate", column: "2026" },
-        { n: 6, text: "Tax note", cell: "Merged!A4", column: "Metric" },
-        { n: 7, text: "Standard", cell: "Merged!C4", row: "Tax note", column: "2027" },
-        { n: 8, text: "Gross profit", cell: "Merged!A5", column: "Metric" },
-        { n: 9, text: "500", cell: "Merged!C5", row: "Gross profit", column: "2027" },
+        { n: 2, text: "42%", cell: "Merged!B2", row: "Margin", column: "2026" },
+        { n: 3, text: "25%", cell: "Merged!B3", row: "Tax rate", column: "2026" },
+        { n: 4, text: "Standard", cell: "Merged!C4", row: "Tax note", column: "2027" },
+        { n: 5, text: "500", cell: "Merged!C5", row: "Gross profit", column: "2027" },
       ]);
 
       const reported = structured<Reported>(
         await report(agent, mindId, given.task, [
           { n: 1, verdict: "nothing to check" },
-          { n: 2, verdict: "nothing to check" },
           {
-            n: 3,
+            n: 2,
             verdict: "contradicted",
             cites: [await citeQuote("Margin 40%", "Margin is 40%.")],
             explanation: "Margin is 40%.",
             change: { replace: "42%", with: "40%" },
           },
-          { n: 4, verdict: "nothing to check" },
           {
-            n: 5,
+            n: 3,
             verdict: "contradicted",
             cites: [await citeQuote("Tax rate 21%", "Tax rate is 21%.")],
             explanation: "Tax rate is 21%.",
             change: { replace: "25%", with: "21%" },
           },
-          { n: 6, verdict: "nothing to check" },
-          { n: 7, verdict: "nothing to check" },
-          { n: 8, verdict: "nothing to check" },
+          { n: 4, verdict: "nothing to check" },
           {
-            n: 9,
+            n: 5,
             verdict: "contradicted",
             cites: [await citeQuote("Gross profit 550", "Gross profit is 550.")],
             explanation: "Gross profit is 550.",
@@ -1764,16 +1758,15 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const given = await task(agent, mindId);
       expect(given.sentences).toMatchObject([
         { n: 1, text: "Terms" },
-        { n: 2, text: "Break clause", cell: "Terms!A2", column: "Topic" },
         {
-          n: 3,
+          n: 2,
           text: "Internal draft",
           cell: "Terms!B2",
           row: "Break clause",
           column: "Reference",
         },
         {
-          n: 4,
+          n: 3,
           text: "Either party may terminate on written notice.",
           cell: "Terms!C2",
           row: "Break clause",
@@ -1789,9 +1782,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         await report(agent, mindId, given.task, [
           { n: 1, verdict: "nothing to check" },
           { n: 2, verdict: "nothing to check" },
-          { n: 3, verdict: "nothing to check" },
           {
-            n: 4,
+            n: 3,
             verdict: "contradicted",
             cites: [leaseCite],
             explanation: "Only the tenant may terminate.",
@@ -2156,16 +2148,15 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const given = await task(agent, mindId);
       expect(given.sentences).toMatchObject([
         { n: 1, text: "Terms" },
-        { n: 2, text: "Payment terms", cell: "Terms!A2", column: "Topic" },
         {
-          n: 3,
+          n: 2,
           text: "Clause 12 applies.",
           cell: "Terms!B2",
           row: "Payment terms",
           column: "Summary",
         },
         {
-          n: 4,
+          n: 3,
           text: "Payment is due in 30 days.",
           cell: "Terms!B2",
           row: "Payment terms",
@@ -2178,10 +2169,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         await report(agent, mindId, given.task, [
           { n: 1, verdict: "nothing to check" },
           { n: 2, verdict: "nothing to check" },
-          { n: 3, verdict: "nothing to check" },
         ]),
       );
-      expect(partial.unreported).toEqual([4]);
+      expect(partial.unreported).toEqual([3]);
 
       const remaining = await task(agent, mindId);
       expect(remaining.sentences).toMatchObject([
@@ -2235,7 +2225,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       if (!fresh.ok) throw new Error(`Not verified: ${fresh.reason}`);
       await askCheck(fresh.mind.id);
       const freshTask = await task(agent, fresh.mind.id);
-      const a2Fresh = freshTask.sentences.find((each) => each.cell === "Vert!A2");
+      expect(freshTask.sentences.some((each) => each.cell === "Vert!A2")).toBe(false);
       const b2Fresh = freshTask.sentences.find((each) => each.cell === "Vert!B2");
       const c2Fresh = freshTask.sentences.find((each) => each.cell === "Vert!C2");
       const b3Fresh = freshTask.sentences.find(
@@ -2244,9 +2234,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const c3Fresh = freshTask.sentences.find(
         (each) => each.text === "300" && each.column === "2027",
       );
-      expect(b3Fresh).toMatchObject({ n: 5, text: "200", cell: "Vert!B3", column: "2026" });
-      expect(c3Fresh).toMatchObject({ n: 6, text: "300", cell: "Vert!C3", column: "2027" });
-      if (!a2Fresh || !b2Fresh || !c2Fresh || !b3Fresh || !c3Fresh) {
+      expect(b3Fresh).toMatchObject({ n: 4, text: "200", cell: "Vert!B3", column: "2026" });
+      expect(c3Fresh).toMatchObject({ n: 5, text: "300", cell: "Vert!C3", column: "2027" });
+      if (!b2Fresh || !c2Fresh || !b3Fresh || !c3Fresh) {
         throw new Error("Expected Vert cells missing.");
       }
       const schedCite = await citeQuote(
@@ -2256,7 +2246,6 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const freshDone = structured<Reported>(
         await report(agent, fresh.mind.id, freshTask.task, [
           { n: 1, verdict: "nothing to check" },
-          { n: a2Fresh.n, verdict: "nothing to check" },
           { n: b2Fresh.n, verdict: "supported", cites: [schedCite] },
           { n: c2Fresh.n, verdict: "supported", cites: [schedCite] },
           { n: b3Fresh.n, verdict: "supported", cites: [schedCite] },
@@ -2331,7 +2320,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(wbTask.sheets?.join("\n")).toContain(
         "Preliminary working schedule for internal committee review",
       );
-      // Every non-empty cell emits (including col A) while covered merge cells (B3, B4:G4, C8) do not.
+      // Every non-empty cell emits (including col A) but a row label of two words or fewer (Note,
+      // Classification, #3506), while covered merge cells (B3, B4:G4, C8) do not.
       expect(wbTask.sentences).toMatchObject([
         { n: 1, text: "Schedule" },
         {
@@ -2368,17 +2358,15 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           cell: "Schedule!A4",
           column: "Topic",
         },
-        { n: 8, text: "Note", cell: "Schedule!A5", column: "Topic" },
         {
-          n: 9,
+          n: 8,
           text: "This note explains the internal drafting status and makes no claim about the Documents.",
           cell: "Schedule!B5",
           row: "Note",
           column: "Label",
         },
-        { n: 10, text: "Classification", cell: "Schedule!A8", column: "Topic" },
         {
-          n: 11,
+          n: 9,
           text: "Internal working label",
           cell: "Schedule!B8",
           row: "Classification",
@@ -2405,8 +2393,6 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           { n: 7, verdict: "nothing to check" },
           { n: 8, verdict: "nothing to check" },
           { n: 9, verdict: "nothing to check" },
-          { n: 10, verdict: "nothing to check" },
-          { n: 11, verdict: "nothing to check" },
         ]),
       );
       expect(reported).toMatchObject({ marked: 3, unreported: [], next: null });
@@ -2467,13 +2453,12 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const partialFresh = structured<Reported>(
         await report(agent, fresh.mind.id, freshTask.task, [
           { n: 1, verdict: "nothing to check" },
-          { n: 2, verdict: "nothing to check" },
+          { n: 2, verdict: "supported", cites: [schedCite] },
           { n: 3, verdict: "supported", cites: [schedCite] },
           { n: 4, verdict: "supported", cites: [schedCite] },
-          { n: 5, verdict: "supported", cites: [schedCite] },
         ]),
       );
-      expect(partialFresh.unreported).toEqual([6]);
+      expect(partialFresh.unreported).toEqual([5]);
 
       const freshClient = await connectToMind(core, fresh.mind.id);
       const freshClaims = await shownClaimsOf(fresh.mind.id, freshClient);
@@ -2521,9 +2506,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const given = await task(agent, mindId);
       expect(given.sentences).toMatchObject([
         { n: 1, text: "Annual revenue summary" },
-        { n: 2, text: "Overview", cell: "Annual revenue summary!A2", column: "Topic" },
         {
-          n: 3,
+          n: 2,
           text: "Annual revenue summary",
           cell: "Annual revenue summary!B2",
           row: "Overview",
@@ -2532,12 +2516,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       ]);
       // Skip ONLY the sheet heading ("Annual revenue summary"), leaving table cell B2 unchecked.
       const partial = structured<Reported>(
-        await report(agent, mindId, given.task, [
-          { n: 1, verdict: "nothing to check" },
-          { n: 2, verdict: "nothing to check" },
-        ]),
+        await report(agent, mindId, given.task, [{ n: 1, verdict: "nothing to check" }]),
       );
-      expect(partial.unreported).toEqual([3]);
+      expect(partial.unreported).toEqual([2]);
 
       const client = await connectToMind(core, mindId);
       const claims = await shownClaimsOf(mindId, client);
@@ -2903,11 +2884,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       );
       expect(liveRecheck.sheets?.join("\n")).toContain("Units!2: Revenue | 110 | £m");
       expect(liveRecheck.sheets?.join("\n")).not.toContain("Units!2: Revenue | 110 | £k");
-      expect(liveRecheck.sentences.map((each) => each.cell)).toEqual([
-        "Units!A2",
-        "Units!B2",
-        "Units!C2",
-      ]);
+      expect(liveRecheck.sentences.map((each) => each.cell)).toEqual(["Units!B2", "Units!C2"]);
 
       // 2) Edit skipped numeric year Units!A3 (2025 -> 2026) -> invalidates Units!B3 AND re-enables Units!A3!
       // 3) Rename indented row label Units!B4 (Cost of sales -> Other income) -> invalidates Units!C4!
@@ -2982,14 +2959,11 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
       expect(afterEditTask.sentences.map((each) => each.cell)).toEqual([
-        "Units!A2",
         "Units!B2",
         "Units!C2",
         "Units!A3",
         "Units!B3",
-        "Units!B4",
         "Units!C4",
-        "Budget!A2",
         "Budget!B2",
       ]);
       expect(afterEditTask.sheets?.join("\n")).toContain("Units!3: 2026 | 110");
@@ -3266,7 +3240,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         const prep = await task(agent, mindId);
         const b2Prep = prep.sentences.find((each) => each.cell === "S!B2");
         if (!b2Prep) throw new Error("S!B2 missing.");
-        // Skip title, A2 ("Revenue"), and C2 ("£k") so the next task hands out ONLY S!B2.
+        // Skip title and C2 ("£k") so the next task hands out ONLY S!B2.
         await report(
           agent,
           mindId,
@@ -3302,11 +3276,10 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         // NO mark on B2 and NO Accept offered!
         expect(await shownClaimsOf(mindId, client)).toEqual([]);
 
-        // Next task draws BOTH B2 ("120") and edited C2 ("£m") (plus non-numeric A2 whose row sibling changed)!
+        // Next task draws BOTH B2 ("120") and edited C2 ("£m"); A2 only labels its row (#3506).
         await askCheck(mindId);
         const nextTask = await task(agent, mindId);
         expect(nextTask.sentences.map((each) => [each.cell, each.text])).toEqual([
-          ["S!A2", "Revenue"],
           ["S!B2", "120"],
           ["S!C2", "£m"],
         ]);
@@ -3335,7 +3308,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           editRef: "S!A2",
           editTo: "All figures in £m",
           targetCell: "S!B3",
-          skipRefs: ["S!A2", "S!A3"],
+          skipRefs: ["S!A2"],
         },
         {
           name: "two-cell-unit-row",
@@ -3352,7 +3325,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           editRef: "S!B2",
           editTo: "£ millions",
           targetCell: "S!B3",
-          skipRefs: ["S!A2", "S!B2", "S!A3"],
+          skipRefs: ["S!B2"],
         },
         {
           name: "row-label",
@@ -3367,7 +3340,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           editRef: "S!A2",
           editTo: "Cost of sales",
           targetCell: "S!B2",
-          skipRefs: ["S!A2"],
+          skipRefs: [],
         },
         {
           name: "column-header",
@@ -3382,7 +3355,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           editRef: "S!B1",
           editTo: "2026",
           targetCell: "S!B2",
-          skipRefs: ["S!A2"],
+          skipRefs: [],
         },
       ];
 
@@ -3671,9 +3644,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mindId);
       const afterTask = await task(agent, mindId);
       expect(afterTask.sentences).toMatchObject([
-        { n: 1, text: "Approved by", cell: "Signoff!A2", column: "Role" },
         {
-          n: 2,
+          n: 1,
           text: "Finance team",
           cell: "Signoff!B2",
           row: "Approved by",
@@ -3957,48 +3929,39 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         if (!found) throw new Error(`Missing ${ref}`);
         return found;
       };
-      const a2 = byCell("Summary!A2");
+      // Each row's label only labels it (#3506): Units, Revenue, Prepared by and Source are no items.
+      for (const label of ["A2", "A3", "A4", "A45"])
+        expect(t1.sentences.some((each) => each.cell === `Summary!${label}`)).toBe(false);
       const b2 = byCell("Summary!B2");
-      const a3 = byCell("Summary!A3");
       const b3 = byCell("Summary!B3");
-      const a4 = byCell("Summary!A4");
       const b4 = byCell("Summary!B4");
-      const a45 = byCell("Summary!A45");
       const b45 = byCell("Summary!B45");
 
-      // Call 1: skip title, Row 2 (Units | £ thousands), and A3 (Revenue); mark B3 (100) supported.
+      // Call 1: skip title and Row 2 (Units | £ thousands); mark B3 (100) supported.
       const r1 = structured<Reported>(
         await report(agent, mindId, t1.task, [
           { n: 1, verdict: "nothing to check" },
-          { n: a2.n, verdict: "nothing to check" },
           { n: b2.n, verdict: "nothing to check" },
-          { n: a3.n, verdict: "nothing to check" },
           { n: b3.n, verdict: "supported", cites: [revCite] },
         ]),
       );
       expect(r1.marked).toBe(1);
-      expect(r1.unreported).toEqual([a4.n, b4.n, a45.n, b45.n]);
+      expect(r1.unreported).toEqual([b4.n, b45.n]);
 
       const client = await connectToMind(core, mindId);
       expect(
         (await shownClaimsOf(mindId, client)).map((c) => [c.sentence.text, c.shown.state]),
       ).toEqual([["100", "supported"]]);
 
-      // Call 2 (P0-1a): skip Row 4 (Prepared by | Finance team) -> Row 2 skips, A3 skip, and B3 MUST stand!
-      await report(agent, mindId, t1.task, [
-        { n: a4.n, verdict: "nothing to check" },
-        { n: b4.n, verdict: "nothing to check" },
-      ]);
+      // Call 2 (P0-1a): skip Row 4 (Prepared by | Finance team) -> Row 2's skip and B3 MUST stand!
+      await report(agent, mindId, t1.task, [{ n: b4.n, verdict: "nothing to check" }]);
       expect(
         (await shownClaimsOf(mindId, client)).map((c) => [c.sentence.text, c.shown.state]),
       ).toEqual([["100", "supported"]]);
 
       // Call 3 (P0-1b): skip bottom-of-sheet Row 45 (Source | Annual Report) -> everything above stands!
       const r3 = structured<Reported>(
-        await report(agent, mindId, t1.task, [
-          { n: a45.n, verdict: "nothing to check" },
-          { n: b45.n, verdict: "nothing to check" },
-        ]),
+        await report(agent, mindId, t1.task, [{ n: b45.n, verdict: "nothing to check" }]),
       );
       expect(r3).toMatchObject({ marked: 0, unreported: [], next: null });
       expect(
@@ -4034,21 +3997,18 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mindId);
 
       const task1 = await task(agent, mindId);
-      const a2 = task1.sentences.find((each) => each.cell === "S!A2");
       const b2 = task1.sentences.find((each) => each.cell === "S!B2");
-      const a3 = task1.sentences.find((each) => each.cell === "S!A3");
       const b3 = task1.sentences.find((each) => each.cell === "S!B3");
-      if (!a2 || !b2 || !a3 || !b3) throw new Error("Expected cells missing.");
+      if (!b2 || !b3) throw new Error("Expected cells missing.");
 
       await report(agent, mindId, task1.task, [
         { n: 1, verdict: "nothing to check" },
-        { n: a2.n, verdict: "nothing to check" },
         { n: b2.n, verdict: "supported", cites: [cite] },
       ]);
 
-      // Hand out Task 2 containing ONLY Row 3 (A3, B3); B2 is NOT in Task 2's sentences or activeSkippedItems.
+      // Hand out Task 2 containing ONLY Row 3's B3; B2 is NOT in Task 2's sentences or activeSkippedItems.
       const task2 = await task(agent, mindId);
-      expect(task2.sentences.map((each) => each.cell)).toEqual(["S!A3", "S!B3"]);
+      expect(task2.sentences.map((each) => each.cell)).toEqual(["S!B3"]);
 
       // Concurrent Task 1 turns B2 into nothing-to-check (unmarked!), then User edits B2 (50 -> 60).
       await report(agent, mindId, task1.task, [{ n: b2.n, verdict: "nothing to check" }]);
@@ -4067,9 +4027,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(
         refusal(
           await report(agent, mindId, task2.task, [
-            { n: 1, verdict: "nothing to check" },
             {
-              n: 2,
+              n: 1,
               verdict: "contradicted",
               cites: [cite],
               explanation: "Revenue is 90.",
@@ -4098,12 +4057,10 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mind2);
 
       const mTask1 = await task(agent, mind2);
-      const mA2 = mTask1.sentences.find((each) => each.cell === "S!A2");
       const mB2 = mTask1.sentences.find((each) => each.cell === "S!B2");
-      if (!mA2 || !mB2) throw new Error("Missing marked cells.");
+      if (!mB2) throw new Error("Missing marked cells.");
       await report(agent, mind2, mTask1.task, [
         { n: 1, verdict: "nothing to check" },
-        { n: mA2.n, verdict: "nothing to check" },
         {
           n: mB2.n,
           verdict: "contradicted",
@@ -4113,7 +4070,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         },
       ]);
       const mTask2 = await task(agent, mind2);
-      expect(mTask2.sentences.map((each) => each.cell)).toEqual(["S!A3", "S!B3"]);
+      expect(mTask2.sentences.map((each) => each.cell)).toEqual(["S!B3"]);
 
       // User accepts marked Row 2 B2 (50 -> 60, keeping its claimCheck mark in place).
       const client2 = await connectToMind(core, mind2);
@@ -4132,9 +4089,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
 
       const landed2 = structured<Reported>(
         await report(agent, mind2, mTask2.task, [
-          { n: 1, verdict: "nothing to check" },
           {
-            n: 2,
+            n: 1,
             verdict: "contradicted",
             cites: [cite],
             explanation: "Revenue is 90.",
@@ -4465,8 +4421,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           verification: verification ?? null,
           citationCheck: (attributes) => citationState(attributes, docs, []).check,
         });
-        // 4 labels + 4 short symbols (✓, —, ✗, —) = 8 unchecked items.
-        expect(health.toCheck).toHaveLength(8);
+        // 4 short symbols (✓, —, ✗, —) unchecked; their labels only label their rows (#3506).
+        expect(health.toCheck).toHaveLength(4);
         const record = readRecord({
           fragment: client.doc.getXmlFragment("blocks"),
           language: "en",
@@ -4479,7 +4435,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           readQuote: (attrs) => attrs.quote ?? null,
           personId: null,
         });
-        expect(record.notChecked).toBe(8);
+        expect(record.notChecked).toBe(4);
       }
 
       // P2-1: Year 1 | Year 2 | Year 3 projection columns stay independent when Year 1 is accepted!

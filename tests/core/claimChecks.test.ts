@@ -136,7 +136,7 @@ const whole = (block: { attrs: { id: string } }, length: number) => ({
 async function shownChecks(core: Core, client: MindClient, folderId: string | null = null) {
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     check: span.check,
     sentence: span.sentence.text,
     shown: claimCheckShown(span.check, {
@@ -237,6 +237,41 @@ describe("Check against Documents", () => {
       evidence: { quote: "Harbours publish the times of high water every year." },
     });
     expect(unsupported).toMatchObject({ evidence: null, says: null });
+  });
+
+  test("settles remaining checking marks when writing a check outcome fails", async () => {
+    const clock = manualClock("2026-10-12T09:00:00.000Z");
+    let failOutcome = true;
+    const { core, client, check } = await mindWith(
+      [SUPPORTED, CONTRADICTED, UNSUPPORTED],
+      checkingModel(PLANS),
+      [],
+      {
+        now: () => {
+          const stack = new Error().stack ?? "";
+          if (failOutcome && stack.includes("onOutcome") && !stack.includes("recordCheck")) {
+            failOutcome = false;
+            throw new Error("mark write failed");
+          }
+          return clock.now();
+        },
+      },
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(check()).rejects.toThrow("mark write failed");
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    const checks = await shownChecks(core, client);
+    expect(checks).toHaveLength(3);
+    expect(checks.every((each) => each.check.state !== "checking")).toBe(true);
+    expect(checks.map((each) => [each.sentence, each.shown])).toEqual([
+      [SUPPORTED, { state: "not-checked", reason: "stopped" }],
+      [CONTRADICTED, { state: "contradicted" }],
+      [UNSUPPORTED, { state: "unsupported" }],
+    ]);
   });
 
   test("a sentence only part selected is checked whole, and the others aren't", async () => {
@@ -2078,7 +2113,7 @@ describe("Stated units check (#3806)", () => {
     await ownClient.settled();
     await ownCore.checkMind({ requestId: "req-own", mindId: ownMind.id, mode: "all" });
     await ownClient.settled();
-    const ownCheck = claimSpans(readMind(ownClient))[0]?.check;
+    const ownCheck = claimSpans(readMind(ownClient), null)[0]?.check;
     ownCore.close();
 
     expect(ownCheck).toMatchObject({
@@ -2366,7 +2401,7 @@ describe("Stated Sign lowering and no-model behaviour (#2578)", () => {
         kind: "not-ready",
         readiness: { ready: false, reason: "no-provider" },
       });
-      expect(claimSpans(readMind(client))).toEqual([]);
+      expect(claimSpans(readMind(client), null)).toEqual([]);
 
       await expect(core.checkClaim({ claim })).rejects.toSatisfy(
         (error: unknown) =>
