@@ -901,7 +901,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
               results: page.sentences.map((s) => ({
                 n: s.n,
                 verdict: testUnconfirmed && s.n === 1 ? "supported" : "not found",
-                cites: testUnconfirmed && s.n === 1 ? ["[cite:bad00000]"] : [],
+                cites: [],
               })),
             },
             "report_check(200)",
@@ -2936,7 +2936,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     await agent.close();
   });
 
-  // Small items: 1) again: true tracks sentences by sentence identity so deleting a sentence above never skips a shifted sentence; 2) boundary-length sentences (15,250–15,260 EN chars) never yield an empty sentences:[] page first.
+  // Small items: 1) again: true tracks sentences by sentence identity so deleting a sentence above never skips a shifted sentence; 2) boundary-length sentences (15,250–15,260 EN chars) never yield an empty sentences:[] page first, other than the rules alone, after which the next call gives the sentence.
   it("tracks again:true by sentence identity across deletions and never returns an empty part at boundary sentence lengths", {
     timeout: 180_000,
   }, async () => {
@@ -3049,8 +3049,17 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         arguments: { mindId: bNote.mindId },
       });
       expectWithinBound(res, `boundary:${len}`);
-      const page = structured<{ sentences: { n: number; text: string }[] }>(res);
-      expect(page.sentences.length, `len=${len} must not return empty page`).toBeGreaterThan(0);
+      const page = structured<{ sentences: { n: number; text: string }[]; more?: string }>(res);
+      // A sentence too long to come beside the rules comes on the next call, after them (#3948).
+      const alone = page.sentences.length === 0 && page.more?.includes("too long to come with");
+      const next = alone
+        ? await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: bNote.mindId } })
+        : res;
+      if (alone) expectWithinBound(next, `boundary:${len}:next`);
+      const given = structured<{ sentences: { n: number; text: string }[] }>(next);
+      expect(given.sentences[0]?.text, `len=${len} must not return empty page`).toBe(
+        boundarySentence,
+      );
     }
 
     await agent.close();
@@ -3886,7 +3895,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         expect(combined).toContain(marker);
       }
       if (named) {
-        expect(tableName).toMatch(/^¶\d+✓?$/);
+        expect(tableName).toMatch(/^¶\d+✓? \(table, \d+ rows\)$/);
         expect(pagesNamed).toEqual(pagesNamed.map(() => tableName));
       }
       await agent.close();
@@ -3969,7 +3978,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       const firstLines = opening.split("\n");
       const headerAt = firstLines.findIndex((line) => line.startsWith("|"));
       expect(headerAt).toBeGreaterThan(0);
-      expect(firstLines[headerAt - 1]).toMatch(/^¶\d+✓?$/);
+      expect(firstLines[headerAt - 1]).toMatch(/^¶\d+✓? \(table, \d+ rows\)$/);
       const repeated = firstLines.slice(headerAt - 1, headerAt + 2);
       const ofRows = rest.filter((page) => page.includes("\n|"));
       expect(ofRows.length).toBeGreaterThanOrEqual(2);

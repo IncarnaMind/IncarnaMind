@@ -57,7 +57,7 @@
         }
       ],
       "left": 12,
-      "how": "#f5a09831382ffb14 (17466)"
+      "how": "#1be6104198cc5070 (16964)"
     }
   },
   {
@@ -69,8 +69,9 @@
       "marked": 3,
       "unconfirmed": [],
       "unreported": [],
-      "next": "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
+      "next": "#0c5b67fdb434297d (718)",
       "task": "<task2>",
+      "how": "#d764b5af808486de (17043)",
       "sentences": [
         {
           "n": 4,
@@ -210,7 +211,7 @@
           "passageId": "<passageId3>",
           "documentId": "<id4>",
           "document": "潮汐",
-          "location": "line 1",
+          "location": "line 3",
           "text": "<cite69> 大潮每月出现两次，在新月和满月的时候。\n<cite70> 小潮的潮差最小，约为一米。\n<cite71> 港口的潮位站建于1953年。\n<cite72> 潮汐是由月球和太阳的引力\n<cite73> 共同作用形成的。"
         }
       ],
@@ -593,8 +594,9 @@
       "marked": 10,
       "unconfirmed": [],
       "unreported": [],
-      "next": "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
+      "next": "#9e9b93436a428ab4 (741)",
       "task": "<task3>",
+      "how": "#d764b5af808486de (17043)",
       "sentences": [
         {
           "n": 14,
@@ -3980,15 +3982,6 @@
           "document": "Harbour",
           "location": "line 1",
           "text": null
-        },
-        {
-          "passageId": "<passageId2>",
-          "quote": "The keeper said “the tide turns at noon” and rang the bell.",
-          "check": "found",
-          "cite": "<cite76>",
-          "document": "Harbour",
-          "location": "line 1",
-          "text": null
         }
       ]
     }
@@ -4043,7 +4036,7 @@
           "passageId": "<passageId2>",
           "quote": "Ferry times:9:30,11:00 and 14:30.",
           "check": "found",
-          "cite": "<cite77>",
+          "cite": "<cite76>",
           "document": "Harbour",
           "location": "line 2",
           "text": null
@@ -4064,15 +4057,6 @@
           "quote": "Tickets cost １２ dollars (cash only).",
           "check": "found",
           "cite": "<cite59>",
-          "document": "Harbour",
-          "location": "line 3",
-          "text": null
-        },
-        {
-          "passageId": "<passageId2>",
-          "quote": "Tickets cost １２ dollars (cash only).",
-          "check": "found",
-          "cite": "<cite78>",
           "document": "Harbour",
           "location": "line 3",
           "text": null
@@ -4101,7 +4085,7 @@
           "passageId": "<passageId2>",
           "quote": "The breakwater shelters the inner harbour from storms.",
           "check": "found",
-          "cite": "<cite79>",
+          "cite": "<cite77>",
           "document": "Harbour",
           "location": "line 4",
           "text": null
@@ -4122,15 +4106,6 @@
           "quote": "The pilots meet every ship at the outside buoy before dawn.",
           "check": "found",
           "cite": "<cite61>",
-          "document": "Harbour",
-          "location": "lines 5–6",
-          "text": null
-        },
-        {
-          "passageId": "<passageId2>",
-          "quote": "The pilots meet every ship at the outside buoy before dawn.",
-          "check": "found",
-          "cite": "<cite80>",
           "document": "Harbour",
           "location": "lines 5–6",
           "text": null
@@ -4159,7 +4134,7 @@
           "passageId": "<passageId2>",
           "quote": "The tide gauge at the north pier records the sea level every six minutes.",
           "check": "found",
-          "cite": "<cite81>",
+          "cite": "<cite78>",
           "document": "Harbour",
           "location": "lines 7–8",
           "text": null
@@ -4183,15 +4158,6 @@
           "document": "Harbour",
           "location": "lines 10–11",
           "text": null
-        },
-        {
-          "passageId": "<passageId2>",
-          "quote": "The harbour has an international crew in summer.",
-          "check": "found",
-          "cite": "<cite82>",
-          "document": "Harbour",
-          "location": "lines 10–11",
-          "text": null
         }
       ]
     }
@@ -4209,15 +4175,6 @@
           "quote": "Gulls follow the fishing boats home.",
           "check": "found",
           "cite": "<cite64>",
-          "document": "Harbour",
-          "location": "line 9",
-          "text": null
-        },
-        {
-          "passageId": "<passageId2>",
-          "quote": "Gulls follow the fishing boats home.",
-          "check": "found",
-          "cite": "<cite83>",
           "document": "Harbour",
           "location": "line 9",
           "text": null
@@ -4270,15 +4227,6 @@
           "document": "Harbour",
           "location": "lines 1–50",
           "text": "#31c8aa1dd9c82ff1 (1201)"
-        },
-        {
-          "passageId": "<passageId2>",
-          "quote": "Whales visit the harbour every spring.",
-          "check": "not-found",
-          "cite": null,
-          "document": "Harbour",
-          "location": "lines 1–56",
-          "text": "#fc4275720da5c3cf (1201)"
         }
       ]
     }
@@ -4348,15 +4296,6 @@
           "document": "Harbour",
           "location": "lines 1–56",
           "text": "#fc4275720da5c3cf (1201)"
-        },
-        {
-          "passageId": "<passageId1>",
-          "quote": "港口的潮位站建于１９５３年。",
-          "check": "not-found",
-          "cite": null,
-          "document": "Harbour",
-          "location": "lines 1–50",
-          "text": "#31c8aa1dd9c82ff1 (1201)"
         }
       ]
     }

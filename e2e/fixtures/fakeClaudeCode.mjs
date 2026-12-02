@@ -83,6 +83,7 @@
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
+  copyFileSync,
   existsSync,
   readFileSync,
   renameSync,
@@ -451,6 +452,39 @@ async function run(message) {
     );
     return;
   }
+  if (inNote && mode === "reply-table") {
+    await use("read_mind", { mindId, named: true });
+    const found = await use("search", { query: "ship calls", cited: true });
+    const firstDoc = found?.passages?.[0]?.documentId;
+    if (firstDoc) await use("read_passages", { documentId: firstDoc, cited: true });
+    await agent.close();
+    end(
+      chinese
+        ? [
+            "2025 年港口共记录 1,240 艘次靠泊，07:40 班次因货运厢车装船耗时较长而多次晚点。",
+            "",
+            "| 码头 | 班次 | 计划发船 | 实际发船 | 主要原因 |",
+            "| --- | --- | --- | --- | --- |",
+            "| 隼湾北码头 | 07:40 | 07:40 | 07:55 | 单坡道货运装车排队 |",
+            "| 隼湾南码头 | 09:15 | 09:15 | 09:18 | 雾天引航速度限制 |",
+            "| 红石港外泊位 | 11:30 | 11:30 | 11:32 | 潮汐窗口切换 |",
+            "",
+            "如需将这份对照表写入笔记，告诉我即可。",
+          ].join("\n")
+        : [
+            "In 2025 the harbour recorded 1,240 ship calls, with the 07:40 crossing running late most weeks while freight vans load on the single ramp.",
+            "",
+            "| Terminal | Crossing | Scheduled | Actual | Primary delay cause |",
+            "| --- | --- | --- | --- | --- |",
+            "| Kestrel North Quay | 07:40 | 07:40 | 07:55 | Single ramp freight van queue |",
+            "| Kestrel South Quay | 09:15 | 09:15 | 09:18 | Fog pilotage speed limit |",
+            "| Redstone Outer Berth | 11:30 | 11:30 | 11:32 | Tide window handover |",
+            "",
+            "Say if you want this summary table written into the note.",
+          ].join("\n"),
+    );
+    return;
+  }
   if (inNote && (mode === "cited-reply-server" || mode === "silent-server")) {
     const task = { task_id: "b1", run_id: "r1", task_type: "local_bash" };
     const input = { command: "python3 -m http.server 8761", run_in_background: true };
@@ -793,6 +827,24 @@ async function run(message) {
         subtype: "success",
         is_error: false,
         result: readOr(`${modeFile}.reply`, "") || "I saved your note as a Word file.",
+      });
+      return;
+    }
+    if (mode === "hand-over-cards") {
+      // Runs save_as_word and/or hand_over_file from the conversation's own folder (#3653, #3963).
+      const plan = JSON.parse(readOr(`${modeFile}.handover.json`, "{}"));
+      if (plan.word) await use("save_as_word", { mindId });
+      for (const item of plan.files ?? []) {
+        const dest = join(process.cwd(), item.name);
+        copyFileSync(item.source, dest);
+        await use("hand_over_file", { path: dest });
+      }
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: readOr(`${modeFile}.reply`, "") || "Done.",
       });
       return;
     }

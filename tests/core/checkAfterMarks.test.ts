@@ -86,6 +86,10 @@ const refusal = (result: unknown): string => {
   return content?.[0]?.text ?? "";
 };
 
+// An own check's AI connects and reads the Tool list before it runs (#3970): on a loaded runner
+// its end comes after expect.poll's default second.
+const UNTIL_CHECK_ENDS = { timeout: 15_000 };
+
 function makeTwentySheetWorkbook() {
   const sheets = Array.from({ length: 20 }, (_, i) => {
     const n = String(i + 1).padStart(2, "0");
@@ -435,7 +439,7 @@ describe("Check integrity after marks (#3961)", () => {
 
     const started = await core.checkWithOwnAi(mind.id);
     expect(started.kind).toBe("started");
-    await expect.poll(() => ends.length).toBeGreaterThan(0);
+    await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
     expect(ends[0]).toEqual({
       mindId: mind.id,
       pairingId: claude.pairing.id,
@@ -446,7 +450,7 @@ describe("Check integrity after marks (#3961)", () => {
     await client.settled();
     const doc = readMind(client);
     const versions = new Map((await core.listDocuments()).map((d) => [d.id, d.contentHash]));
-    const states = claimSpans(doc).map((span) => [
+    const states = claimSpans(doc, null).map((span) => [
       span.sentence.text,
       claimCheckShown(span.check, {
         footing: "not-yet-known",
@@ -671,13 +675,13 @@ describe("Check integrity after marks (#3961)", () => {
     const ends: OwnAiCheckEnd[] = [];
     core.on("agents.ownCheck", (end) => ends.push(end));
     await core.checkWithOwnAi(mind.id);
-    await expect.poll(() => ends.length).toBeGreaterThan(0);
+    await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
     expect(ends[0]?.outcome).toBe("landed");
 
     await client.settled();
     const doc = readMind(client);
     expect(() => doc.check()).not.toThrow();
-    expect(claimSpans(doc)).toHaveLength(4);
+    expect(claimSpans(doc, null)).toHaveLength(4);
 
     const codeRuns: string[] = [];
     doc.descendants((node) => {
@@ -961,8 +965,7 @@ describe("Check integrity after marks (#3961)", () => {
       const ends: OwnAiCheckEnd[] = [];
       abandoned.core.on("agents.ownCheck", (end) => ends.push(end));
       await abandoned.core.checkWithOwnAi(mind.id);
-      // Eight runs, each its own connection, take about a second here.
-      await expect.poll(() => ends.length, { timeout: 15_000 }).toBeGreaterThan(0);
+      await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
 
       expect(ends[0]).toEqual({
         mindId: mind.id,
@@ -1206,7 +1209,7 @@ describe("Check integrity after marks (#3961)", () => {
 
     // Initial check of 12 sentences lands cleanly.
     await core.checkWithOwnAi(mind.id);
-    await expect.poll(() => ends.length).toBe(1);
+    await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBe(1);
     expect(ends[0]?.outcome).toBe("landed");
     await client.settled();
 
@@ -1245,7 +1248,7 @@ describe("Check integrity after marks (#3961)", () => {
 
     // Check sentence 13: must land on the first try with ZERO refusals, while sentence 12's evidence stays retained (normalized 1..5).
     await core.checkWithOwnAi(mind.id);
-    await expect.poll(() => ends.length).toBe(2);
+    await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBe(2);
     expect(refusalsSeen).toBe(0);
     expect(ends[1]?.outcome).toBe("landed");
     expect(ends[1]?.problem).toBeNull();
@@ -1346,7 +1349,7 @@ describe("Check integrity after marks (#3961)", () => {
     // Re-checking with again: true heals sentence 12 to valid pageFrom <= pageTo.
     checkAgainMode = true;
     await core.checkWithOwnAi(mind.id);
-    await expect.poll(() => ends.length).toBe(3);
+    await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBe(3);
     expect(ends[2]?.outcome).toBe("landed");
     await client.settled();
     const healed12 = markedSentences(client.blocks).find((m) => m.check.text === "Fact 12 is 111.");
@@ -1538,7 +1541,7 @@ describe("Check integrity after marks (#3961)", () => {
     const ends: OwnAiCheckEnd[] = [];
     core.on("agents.ownCheck", (end) => ends.push(end));
     await core.checkWithOwnAi(mind.id);
-    await expect.poll(() => ends.length).toBeGreaterThan(0);
+    await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
 
     expect(reportAttempts).toBe(2);
     expect(errors[1]).toContain(translate("en", "agents.problem.repeated"));
@@ -1551,7 +1554,7 @@ describe("Check integrity after marks (#3961)", () => {
 
     await client.settled();
     const pmDoc = readMind(client);
-    expect(claimSpans(pmDoc)).toHaveLength(0);
+    expect(claimSpans(pmDoc, null)).toHaveLength(0);
     const claimState = claimsOf(pmDoc, {
       footing: "not-yet-known",
       versions: new Map([[doc.id, doc.contentHash]]),
@@ -1663,7 +1666,7 @@ describe("Check integrity after marks (#3961)", () => {
     const ends: OwnAiCheckEnd[] = [];
     core.on("agents.ownCheck", (end) => ends.push(end));
     await core.checkWithOwnAi(mind.id);
-    await expect.poll(() => ends.length).toBeGreaterThan(0);
+    await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
 
     expect(secondBatchAttempts).toBe(2);
     expect(ends[0]).toEqual({
@@ -1676,7 +1679,7 @@ describe("Check integrity after marks (#3961)", () => {
 
     await client.settled();
     const pmDoc = readMind(client);
-    expect(claimSpans(pmDoc)).toHaveLength(1);
+    expect(claimSpans(pmDoc, null)).toHaveLength(1);
     const claimState = claimsOf(pmDoc, {
       footing: "not-yet-known",
       versions: new Map([[doc.id, doc.contentHash]]),
@@ -1966,7 +1969,7 @@ describe("Check integrity after marks (#3961)", () => {
     const ends: OwnAiCheckEnd[] = [];
     core.on("agents.ownCheck", (end) => ends.push(end));
     await core.checkWithOwnAi(mind.id);
-    await expect.poll(() => ends.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
 
     expect(runnerIndex).toBeGreaterThanOrEqual(2);
     expect(runner1Attempts).toBe(2);
@@ -2864,7 +2867,7 @@ describe("Check integrity after marks (#3961)", () => {
     const ends: OwnAiCheckEnd[] = [];
     core.on("agents.ownCheck", (end) => ends.push(end));
     await core.checkWithOwnAi(mind.id);
-    await expect.poll(() => ends.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
 
     // Recovery run started after the initial 2 runs and judged all 17 non-refused sentences
     // (Worker 2's 3 leftovers + 14 undrawn), leaving only Worker 1's refused 3-sentence batch.
@@ -2989,7 +2992,7 @@ describe("Check integrity after marks (#3961)", () => {
     const ends: OwnAiCheckEnd[] = [];
     core.on("agents.ownCheck", (end) => ends.push(end));
     await core.checkWithOwnAi(mind.id);
-    await expect.poll(() => ends.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
 
     expect(run1Aborted).toBe(true);
     expect(run2Aborted).toBe(false);
@@ -3782,7 +3785,7 @@ describe("Check integrity after marks (#3961)", () => {
       const ends: OwnAiCheckEnd[] = [];
       core.on("agents.ownCheck", (end) => ends.push(end));
       await core.checkWithOwnAi(mind.id);
-      await expect.poll(() => ends.length).toBeGreaterThan(0);
+      await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
       await client.settled();
 
       const marks = markedSentences(client.blocks);
@@ -3871,7 +3874,7 @@ describe("Check integrity after marks (#3961)", () => {
         const ends: OwnAiCheckEnd[] = [];
         core.on("agents.ownCheck", (end) => ends.push(end));
         await core.checkWithOwnAi(mindId);
-        await expect.poll(() => ends.length).toBeGreaterThan(0);
+        await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
         await client.settled();
         expect(markedSentences(client.blocks)).toEqual([]);
 
@@ -4032,7 +4035,7 @@ describe("Check integrity after marks (#3961)", () => {
 
       // Now let Run B proceed: its own token must still work and finish the remaining sentences.
       releaseRunB();
-      await expect.poll(() => ends.length).toBeGreaterThan(0);
+      await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
       expect(runBMarked).toBe(12);
       expect(ends[0]).toEqual(
         expect.objectContaining({ mindId: mind.id, outcome: "landed", problem: null }),
@@ -4324,7 +4327,7 @@ describe("Check integrity after marks (#3961)", () => {
       const ends: OwnAiCheckEnd[] = [];
       core.on("agents.ownCheck", (end) => ends.push(end));
       await core.checkWithOwnAi(mind.id);
-      await expect.poll(() => ends.length).toBeGreaterThan(0);
+      await expect.poll(() => ends.length, UNTIL_CHECK_ENDS).toBeGreaterThan(0);
 
       expect(ends[0]).toEqual({
         mindId: mind.id,

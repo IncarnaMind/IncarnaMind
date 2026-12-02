@@ -18,7 +18,7 @@ import type { PagePart } from "../../documents/extract";
 import { findTables, scannedRows, type TableGrid } from "../../documents/tables";
 import type { NodeJSON } from "../blocks";
 import { type DocumentPage, paragraphsOf } from "./claims";
-import { type SelectedSentence, wordsOf } from "./sentences";
+import { paragraphOf, rowCellsOf, type SelectedSentence, wordsOf } from "./sentences";
 
 /** A Block the PDF's text makes, with the page of each of its rows (one for a paragraph). */
 export interface DocumentBlock {
@@ -144,29 +144,6 @@ export interface WorkbookCells {
   cells?: Readonly<Record<string, string>>;
 }
 
-const paragraphOf = (cell: unknown): Y.XmlElement | null => {
-  const paragraph = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
-  return paragraph instanceof Y.XmlElement ? paragraph : null;
-};
-
-const isIn = (cell: unknown, ids: ReadonlySet<string> | null | undefined): boolean => {
-  const id = ids && paragraphOf(cell)?.getAttribute(BLOCK_ID_ATTRIBUTE);
-  return typeof id === "string" && ids?.has(id) === true;
-};
-
-const rowCellsOf = (row: Y.XmlElement, workbook?: WorkbookCells): WorkbookRowCell[] =>
-  row.toArray().map((each) => {
-    const isFormula = isIn(each, workbook?.formulas);
-    const isTyped = isIn(each, workbook?.typed);
-    const left = workbook?.typed === null && isFormula;
-    const paragraph = left ? null : paragraphOf(each);
-    return {
-      text: paragraph ? wordsOf(paragraph).trim() : "",
-      isFormula,
-      isTyped,
-    };
-  });
-
 /** A row's cells as its claim reads them: each as the Note shows it, but in a Note checked before #3412, a formula's result left out. */
 const cellsOf = (row: Y.XmlElement, workbook?: WorkbookCells) =>
   rowCellsOf(row, workbook).map((each) => each.text);
@@ -175,7 +152,7 @@ const isSection = isWorkbookSectionRow;
 
 interface CachedRow {
   cells: unknown[];
-  rowCells: WorkbookRowCell[];
+  rowCells: readonly WorkbookRowCell[];
   fullRow: string;
 }
 
@@ -194,11 +171,10 @@ interface CachedTable {
  */
 export interface TableCache {
   tables: Map<Y.XmlElement, CachedTable>;
-  workbooks: Map<object, WorkbookCells>;
 }
 
 export function createTableCache(): TableCache {
-  return { tables: new Map(), workbooks: new Map() };
+  return { tables: new Map() };
 }
 
 interface FoundTable {
@@ -247,17 +223,7 @@ function cachedRowOf(table: CachedTable, row: Y.XmlElement, workbook?: WorkbookC
   const existing = table.rowData.get(row);
   if (existing) return existing;
   const cells = row.toArray();
-  const rowCells = cells.map((each) => {
-    const isFormula = isIn(each, workbook?.formulas);
-    const isTyped = isIn(each, workbook?.typed);
-    const left = workbook?.typed === null && isFormula;
-    const paragraph = left ? null : paragraphOf(each);
-    return {
-      text: paragraph ? wordsOf(paragraph).trim() : "",
-      isFormula,
-      isTyped,
-    };
-  });
+  const rowCells = rowCellsOf(row, workbook);
   const fullLabel = rowCells[0]?.text ?? "";
   const fullValues = rowCells.flatMap((each, col) => {
     if (each.text === "" || (fullLabel && col === 0)) return [];

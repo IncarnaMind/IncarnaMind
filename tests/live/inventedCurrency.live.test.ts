@@ -147,7 +147,7 @@ async function roundsOf(pair: Pair) {
       mode: "all",
     });
     await client.settled();
-    const [span] = claimSpans(readMind(client));
+    const [span] = claimSpans(readMind(client), null);
     const bare = await core.checkClaim({ claim: pair.claim });
     rounds.push({
       note: {

@@ -70,7 +70,7 @@ async function checked(example: (typeof CASES)[number], wording: Wording) {
   await client.settled();
   await core.checkMind({ requestId: crypto.randomUUID(), mindId: mind.id, mode: "all" });
   await client.settled();
-  return claimSpans(readMind(client)).map((span) => span.check.state);
+  return claimSpans(readMind(client), null).map((span) => span.check.state);
 }
 
 describe.each(CASES)("a sorting reply with words around its JSON, in $language", (example) => {
@@ -186,6 +186,8 @@ describe("the sentence is checked again after an edit, still read from a reply w
     await core.checkMind({ requestId: crypto.randomUUID(), mindId: mind.id, mode: "all" });
     await client.settled();
 
-    expect(claimSpans(readMind(client)).map((span) => span.check.state)).toEqual(["supported"]);
+    expect(claimSpans(readMind(client), null).map((span) => span.check.state)).toEqual([
+      "supported",
+    ]);
   });
 });

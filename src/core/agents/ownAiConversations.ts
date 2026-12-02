@@ -62,10 +62,20 @@ import {
 } from "../api";
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { LANGUAGE_NAMES } from "../language";
+import {
+  type CheckVerdictTracker,
+  checkRunFields,
+  conversationRequestOutcome,
+  createCheckVerdictTracker,
+} from "../ownAiUsage";
 import type { Database } from "../storage";
+import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from "../usageEvents";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
+import { isNoteConversationClient } from "./clients";
+import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
+import { ONE_READ_TOKENS } from "./readParts";
 
 /**
  * A control character in a model's name, which reaches the agent's command line as `--model`: on
@@ -220,6 +230,12 @@ export interface OwnAiConversationsOptions {
   checksWritten?(): boolean;
   newId(): string;
   now(): string;
+  /** Whether usage data is being collected right now, checked at start and finish (#4048). */
+  usageEnabled?(): boolean;
+  /** Called when a Note conversation turn ends, for `ai_request_ended` usage data (#4048). */
+  onTurnEnded?(fields: UsageEventFields<"ai_request_ended">): void;
+  /** Called when a check run inside a Note conversation finishes, for `check_run` usage data (#4048). */
+  onCheckRun?(fields: UsageEventFields<"check_run">): void;
   lifetime: AbortSignal;
   log: Logger;
   /** How long a run may send nothing before the line says so; QUIET_MS by default. */
@@ -383,9 +399,7 @@ const toCheckDoc = (raw: Uint8Array | null | undefined): Uint8Array | null =>
 
 /** The command-line AI a pairing runs in the background, a Note's conversation with it. */
 const clientOf = (pairing: AgentPairing): OwnAiClient | null =>
-  pairing.client === "claude-code" || pairing.client === "codex" || pairing.client === "opencode"
-    ? pairing.client
-    : null;
+  isNoteConversationClient(pairing.client) ? pairing.client : null;
 
 const canRun = (pairing: AgentPairing) => clientOf(pairing) !== null;
 
@@ -471,30 +485,63 @@ function meetingLines(meeting: OwnAiLiveMeeting | null): string[] {
 }
 
 /**
- * The Note's Folder and the parts its Documents' whole text is read in, so a request that needs
- * all of it reads every part in its first turn, with no listing before (#3970). One line whatever
- * the Folder holds: never its Documents' names.
+ * A Folder whose whole text is estimated at less than this is read whole whatever the request
+ * (#3970): two or three short reports are.
+ */
+const SMALL_FOLDER_TOKENS = 20_000;
+
+/** `tokens` to two figures, as a line says them: 117,533 is "120,000". */
+function aboutTokens(tokens: number): string {
+  const step = 10 ** Math.max(2, Math.floor(Math.log10(Math.max(tokens, 1))) - 1);
+  return (Math.max(1, Math.round(tokens / step)) * step).toLocaleString("en-US");
+}
+
+/**
+ * The Note's Folder, how large its Documents' whole text is and the parts it is read in, so the
+ * agent can choose between a search, reading a part at a named place, reading every part in its
+ * first turn, or reading a few parts at a time when the whole is more than one read holds (#3970).
+ * One line whatever the Folder holds or the request asks: never its Documents' names. Each way
+ * names folderId so read_passages runs without listing the Folder first.
  */
 function folderLines(folder: AgentNoteFolderParts | null): string[] {
   if (folder === null) return [];
   const count = `${folder.documents} Document${folder.documents === 1 ? "" : "s"}`;
   const holds =
     folder.name === ""
-      ? `It is in no Folder, as ${count} ${folder.documents === 1 ? "is" : "are"} (folderId: ${folder.folderId}).`
-      : `Its Folder “${folder.name}” (folderId: ${folder.folderId}) holds ${count}.`;
+      ? `It is in no Folder, as ${count} ${folder.documents === 1 ? "is" : "are"} (folderId: ${folder.folderId})`
+      : `Its Folder “${folder.name}” (folderId: ${folder.folderId}) holds ${count}`;
   const unread = folder.unread === undefined ? "" : ` ${folder.unread}`;
-  if (folder.parts === undefined) {
+  const { whole } = folder;
+  if (whole === undefined) {
     return folder.tooMuch
-      ? [`${holds} They are too much to count into parts here: search them.${unread}`]
+      ? [`${holds}. They are too much to count into parts here: search them.${unread}`]
       : unread === ""
         ? []
-        : [`${holds}${unread}`];
+        : [`${holds}.${unread}`];
+  }
+  const size = `${folder.documents === 1 ? "its" : "their"} whole text is about ${aboutTokens(whole.tokens)} tokens in ${whole.parts === 1 ? "one part" : `${whole.parts} parts`}`;
+  const read =
+    whole.plan === undefined
+      ? "read_passages with folderId, part 1 and cited: true, no list_minds first"
+      : `ask read_passages with folderId and plan ${whole.plan} for parts 1 to ${whole.parts} at once, no list_minds first`;
+  const place =
+    folder.documents === 1
+      ? "for a place in it (its start or its end), read that part"
+      : "for a place in one of them (its start or its end), read the part that holds it";
+  if (whole.tokens < SMALL_FOLDER_TOKENS) {
+    return [`${holds}; ${size}, small enough to read whole for any request: ${read}.${unread}`];
+  }
+  if (whole.tokens >= ONE_READ_TOKENS && whole.plan !== undefined) {
+    const all = folder.documents === 1 ? "all of it, read its" : "all of them, read their";
+    return [
+      `${holds}; ${size}, likely more than can be read in one go. To look up a fact, search; ${place}; for a request over ${all} parts in order with read_passages, folderId and plan ${whole.plan}, a few at a time, no list_minds first, and say in the answer which parts were not read.${unread}`,
+    ];
   }
   const parts =
-    folder.plan === undefined
+    whole.plan === undefined
       ? "in one part: read_passages with folderId, part 1 and cited: true"
-      : `in ${folder.parts} parts with plan ${folder.plan}: ask read_passages for parts 1 to ${folder.parts} at once with that plan, no list_minds first`;
-  return [`${holds} When the request needs their whole text, it comes ${parts}.${unread}`];
+      : `in ${whole.parts} parts with plan ${whole.plan}: ask read_passages for parts 1 to ${whole.parts} at once with that plan, no list_minds first`;
+  return [`${holds}. When the request needs their whole text, it comes ${parts}.${unread}`];
 }
 
 /**
@@ -784,6 +831,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     turn: { conversationId: string; mindId: string; pairingId: string; turnId: string },
     outcome: Pick<NoteTurnEvent, "state" | "problem">,
     rest: Partial<Omit<NoteTurnEvent, "state" | "problem">> = {},
+    usage?: {
+      program: AiProgram;
+      startedAt: string;
+      wroteNote: boolean;
+      madeNote: boolean;
+      carriedCitations: boolean;
+    },
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
@@ -850,6 +904,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       lastEnded.set(turn.conversationId, told);
       options.turned(told);
       options.changed?.(turn.conversationId);
+      if (usage) {
+        const endState =
+          outcome.state === "failed"
+            ? "failed"
+            : outcome.state === "stopped"
+              ? "stopped"
+              : "landed";
+        const elapsedMs = Math.max(0, Date.parse(options.now()) - Date.parse(usage.startedAt));
+        options.onTurnEnded?.({
+          where: "note_conversation",
+          program: usage.program,
+          outcome: conversationRequestOutcome(endState, outcome.problem),
+          duration: durationBand(elapsedMs),
+          wrote_note: usage.wroteNote,
+          made_note: usage.madeNote,
+          carried_citations: usage.carriedCitations || citations.length > 0,
+        });
+      }
       return told;
     } catch (error) {
       options.log.warn("agents.ownAiConversation.endFailed", {
@@ -1029,6 +1101,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
     const intoRunning = input.intoRunning === true;
+    if (input.fixAsk !== undefined && typeof input.fixAsk !== "boolean") {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    const fixAsk = input.fixAsk === true;
     if (input.mode !== undefined && !(NOTE_MODES as readonly string[]).includes(input.mode)) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
@@ -1075,6 +1151,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           words: request,
           pairing,
           model,
+          ...(fixAsk && { fixAsk: true as const }),
           editors: new Set(),
         },
       ]);
@@ -1271,6 +1348,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       caret,
       selection,
       model,
+      ...(fixAsk && { fixAsk: true as const }),
     });
     if (stopped.signal.aborted) run.stop.abort();
     options.changed?.(conversation.id);
@@ -1288,9 +1366,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     caret: string;
     selection: SelectedInBlock[] | null;
     model: string | undefined;
+    fixAsk?: true;
   }): Running {
     const { mindId, pairing, conversation } = first;
     const stop = new AbortController();
+    const startedAt = options.now();
+    let initialTracked = options.usageEnabled?.() ?? true;
     const live: Live = {
       turnId: () => first.turnId,
       questions: () => [],
@@ -1300,6 +1381,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       told: () => undefined,
       unsent: () => false,
       checkDocSaved: () => undefined,
+      usage: () => ({
+        startedAt,
+        wroteNote: false,
+        madeNote: false,
+        carriedCitations: false,
+        tracked: initialTracked,
+      }),
+      clearUsage: () => {
+        initialTracked = false;
+      },
     };
     const ended = converse({ ...first, stop, live }).catch((error: unknown) => {
       // Whatever went wrong, the request doesn't stay working: the User can send it again, and
@@ -1312,9 +1403,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const heldDropped = !running.has(conversation.id) && heldUnsent(conversation.id);
       const openId = live.turnId();
       if (openId !== null) {
+        const snapshot = live.usage();
         endTurn(
           { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: openId },
           { state: "failed", problem: "failed" },
+          {},
+          snapshot.tracked && (options.usageEnabled?.() ?? true)
+            ? {
+                program: aiProgramOf(pairing.client),
+                startedAt: snapshot.startedAt,
+                wroteNote: snapshot.wroteNote,
+                madeNote: snapshot.madeNote,
+                carriedCitations: snapshot.carriedCitations,
+              }
+            : undefined,
         );
       } else if (dropped || heldDropped) {
         toldHeld(conversation.id);
@@ -1366,6 +1468,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       caret: "",
       selection: null,
       model: message.model,
+      ...(message.fixAsk && { fixAsk: true as const }),
     });
     return true;
   }
@@ -1392,6 +1495,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     caret: string;
     selection: SelectedInBlock[] | null;
     model: string | undefined;
+    fixAsk?: true;
     stop: AbortController;
     live: Live;
   }): Promise<void> {
@@ -1399,14 +1503,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // `ask` runs only a pairing it has a client for.
     const client = clientOf(pairing) ?? "claude-code";
     const signal = AbortSignal.any([options.lifetime, stop.signal]);
+    const callStop = new AbortController();
+    const callSignal = AbortSignal.any([signal, callStop.signal]);
     // The request its AI works on now: the first, then each sent meanwhile as its AI takes it; none
     // between a request's end and the taking of the next (#3765). Widened with `as`, as this and
     // `lastEnd` change in the callbacks below, which the compiler's narrowing doesn't follow.
-    let latest = taking(turnId, options.now());
+    const initial = turn.live.usage();
+    let latest = taking(turnId, initial.startedAt, initial.tracked);
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; the end
     // of the last request ended, told again while those wait for the next to be taken.
-    const sent: { turnId: string; prompt: string; words: string }[] = [];
+    const sent: { turnId: string; prompt: string; words: string; fixAsk?: true }[] = [];
     let send: ((id: string, prompt: string) => void) | null = null;
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
     // request its AI works on, which `take` moves on to one sent meanwhile, about the whole Note.
@@ -1415,6 +1522,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       selection: turn.selection,
       words: turn.request,
       folder: null,
+      ...(turn.fixAsk && { fixAsk: true as const }),
     };
     let lastEnd = null as NoteTurnEvent | null;
     let lost: NoteTurnProblem | null = null;
@@ -1580,6 +1688,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const one = (summary: string | null) => (summary !== null ? { summary } : null);
       if (tool === "search") return one(typeof input.query === "string" ? input.query : null);
       if (tool === "create_mind") return one(typeof input.title === "string" ? input.title : null);
+      if (tool === "hand_over_file" && typeof input.path === "string") {
+        return one(handedTitleOf(input.path) || null);
+      }
       if (tool === "read_mind" || tool === "propose_changes") {
         return one(input.mindId === mindId ? options.titleOf(mindId) : null);
       }
@@ -1713,11 +1824,41 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(endedAtAsk && outcome.state === "landed" && { endedAtAsk: true }),
         ...(newest !== undefined && reply !== "" && { newest: newest.trim() }),
       });
+      const sendUsage = of.usageTracked && (options.usageEnabled?.() ?? true);
       const ended = endTurn(
         { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: of.turnId },
         outcome,
         told,
+        sendUsage
+          ? {
+              program: aiProgramOf(pairing.client),
+              startedAt: of.startedAt,
+              wroteNote: of.wroteNote || of.applied.length > 0 || of.waiting.size > 0,
+              madeNote: of.made.length > 0,
+              carriedCitations: of.wroteCitations,
+            }
+          : undefined,
       );
+      if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
+        const endedAt = Date.parse(options.now());
+        for (const entry of of.checks.values()) {
+          options.onCheckRun?.(
+            checkRunFields({
+              startedBy: "conversation",
+              program: aiProgramOf(pairing.client),
+              outcome:
+                outcome.state === "stopped"
+                  ? "stopped"
+                  : entry.hadReport && outcome.state === "landed"
+                    ? "done"
+                    : "failed",
+              durationMs: endedAt - entry.startedAt,
+              verdicts: entry.verdicts.summary(),
+            }),
+          );
+        }
+      }
+      of.checks.clear();
       lastEnd = ended ?? told;
     };
     // Requests whose AI took a later one while a call of theirs still ran, and their ends.
@@ -1748,8 +1889,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (taken) {
         front.selection = null;
         front.words = taken.words;
+        if (taken.fixAsk) front.fixAsk = true;
+        else delete front.fixAsk;
       }
-      latest = taking(id, options.now());
+      latest = taking(id, options.now(), options.usageEnabled?.() ?? true);
       current = latest;
       try {
         db.run(
@@ -1818,9 +1961,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             caret: "",
             selection: null,
             model: turn.model,
+            ...(first.fixAsk && { fixAsk: true as const }),
           });
         })();
-      for (const each of going ? next : rest) carrying.live.send(each.turnId, each.words);
+      for (const each of going ? next : rest)
+        carrying.live.send(each.turnId, each.words, each.fixAsk);
     };
     const progress = (step: OwnAiProgress) => {
       if (!over && BEGUN[step.kind]) begun();
@@ -2109,7 +2254,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       waiting.give(answer);
     };
-    turn.live.send = (id, words) => {
+    turn.live.send = (id, words, fixAsk) => {
       // About the whole Note, as the record keeps it: the selection was the first request's.
       const prompt = promptOf(
         options.titleOf(mindId),
@@ -2121,7 +2266,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
       );
-      sent.push({ turnId: id, prompt, words });
+      sent.push({ turnId: id, prompt, words, ...(fixAsk && { fixAsk: true as const }) });
       send?.(id, prompt);
       turn.live.told();
     };
@@ -2144,6 +2289,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (over || !lastEnd || lastEnd.turnId !== id) return;
       lastEnd = { ...lastEnd, checkDoc: new Uint8Array(bytes) };
     };
+    turn.live.usage = () => {
+      const of = current ?? latest;
+      return {
+        startedAt: of.startedAt,
+        wroteNote: of.wroteNote || of.applied.length > 0 || of.waiting.size > 0,
+        madeNote: of.made.length > 0,
+        carriedCitations: of.wroteCitations,
+        tracked: of.usageTracked,
+      };
+    };
+    turn.live.clearUsage = () => {
+      latest.usageTracked = false;
+      latest.checks.clear();
+      if (current) {
+        current.usageTracked = false;
+        current.checks.clear();
+      }
+      for (const of of closingLater) {
+        of.usageTracked = false;
+        of.checks.clear();
+      }
+    };
     // A file it hands over is taken only from the conversation's own folder (#3653).
     let folder: string | null = null;
     try {
@@ -2158,12 +2325,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     lost ??= options.heldBack(pairing, mindId);
     if (lost || signal.aborted) {
       over = true;
+      callStop.abort();
       running.delete(conversation.id);
       const next = carried(lost === null);
       unsent();
       endTurn(
         { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId },
         lost ? { state: "failed", problem: lost } : { state: "stopped", problem: null },
+        {},
+        latest.usageTracked && (options.usageEnabled?.() ?? true)
+          ? {
+              program: aiProgramOf(pairing.client),
+              startedAt: latest.startedAt,
+              wroteNote: false,
+              madeNote: false,
+              carriedCitations: false,
+            }
+          : undefined,
       );
       handOn(next);
       return;
@@ -2177,6 +2355,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (call.outcome === "done" && call.effects.some((each) => each.action === "write"))
         of.wrote = true;
       if (call.outcome === "done" && call.tool === "create_mind") {
+        if ((call.documentIds?.length ?? 0) > 0) of.wroteCitations = true;
         const wrote = call.effects.find(
           (each) => each.action === "write" && each.scope.kind === "mind",
         );
@@ -2185,6 +2364,56 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           of.made.push({ mindId: createdId, title: call.summary });
           touchNote(conversation.id, createdId, call.summary, options.now());
           options.changed?.(conversation.id);
+        }
+      }
+      if (call.outcome === "done" && call.tool === "propose_changes") {
+        of.wroteNote = true;
+        if ((call.documentIds?.length ?? 0) > 0) of.wroteCitations = true;
+      }
+      if (
+        call.outcome === "done" &&
+        call.tool === "check_mind_yourself" &&
+        (call.count ?? 0) > 0 &&
+        of.usageTracked &&
+        (options.usageEnabled?.() ?? true)
+      ) {
+        const target = call.effects.find(({ scope }) => scope.kind === "mind")?.scope;
+        const checkedId = target?.kind === "mind" && target.mindId !== "" ? target.mindId : null;
+        if (checkedId !== null && !of.checks.has(checkedId)) {
+          of.checks.set(checkedId, {
+            startedAt: Date.parse(options.now()),
+            verdicts: createCheckVerdictTracker(),
+            hadReport: false,
+          });
+        }
+      }
+      if (
+        call.outcome === "done" &&
+        call.tool === "report_check" &&
+        call.checkReport &&
+        of.usageTracked &&
+        (options.usageEnabled?.() ?? true)
+      ) {
+        const { mindId: checkedId, verdicts, finished, unkept } = call.checkReport;
+        const entry = of.checks.get(checkedId);
+        if (entry) {
+          entry.hadReport = true;
+          entry.verdicts.record(verdicts);
+          if (finished) {
+            if (unkept > 0) entry.verdicts.addUnkept(unkept);
+            of.checks.delete(checkedId);
+            if (!options.lifetime.aborted) {
+              options.onCheckRun?.(
+                checkRunFields({
+                  startedBy: "conversation",
+                  program: aiProgramOf(pairing.client),
+                  outcome: "done",
+                  durationMs: Date.parse(options.now()) - entry.startedAt,
+                  verdicts: entry.verdicts.summary(),
+                }),
+              );
+            }
+          }
         }
       }
       if (call.outcome === "done" && call.tool === "propose_changes" && call.count) {
@@ -2249,6 +2478,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(other && call.outcome === "done" && { mindId: other }),
           ...(other && call.tool === "propose_changes" && call.count && { waiting: call.count }),
           ...(call.saved && call.outcome === "done" && { file: call.saved }),
+          ...(call.handed && call.outcome === "done" && { handed: call.handed }),
         });
       }
       tellWorking();
@@ -2282,6 +2512,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           // Applied in the Note while a request works on it: never between one's end and the next.
           asked: (change) => of.applied.push(change),
           stopped: () => signal.aborted || over,
+          signal: callSignal,
           unshared: () => lost === "access",
           applies: () => !windowless.has(of.turnId),
           called: (call) => heardCall(of, call),
@@ -2404,6 +2635,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     } finally {
       over = true;
+      callStop.abort();
       clearInterval(listening);
       offReach();
       if (pending !== null) clearTimeout(pending);
@@ -2675,7 +2907,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const run = running.get(conversationId);
       if (run) {
         unhold(conversationId, turnId);
-        run.live.send(message.turnId, message.words);
+        run.live.send(message.turnId, message.words, message.fixAsk);
       } else if (!startHeld(conversationId, message))
         throw new TranslatableError({ key: "error.noteAsk.heldNotSent" });
     },
@@ -3158,6 +3390,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         )
         .map((row) => row.pairing_id);
     },
+
+    clearUsage(): void {
+      for (const run of running.values()) run.live.clearUsage();
+    },
   };
 }
 
@@ -3183,13 +3419,23 @@ interface Live {
   questions(): NoteQuestion[];
   answer(questionId: string, answer: NoteAnswer): void;
   now(): NoteTurnEvent | null;
-  send(turnId: string, words: string): void;
+  send(turnId: string, words: string, fixAsk?: true): void;
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
   unsent(): boolean;
   /** Updates a settled reply's cached `checkDoc` while the conversation's run is still live. */
   checkDocSaved(turnId: string, bytes: Uint8Array): void;
+  /** Usage-tracking state for the currently active turn, used if the run throws unexpectedly. */
+  usage(): {
+    startedAt: string;
+    wroteNote: boolean;
+    madeNote: boolean;
+    carriedCitations: boolean;
+    tracked: boolean;
+  };
+  /** Drops usage-data tracking for any in-flight turns and checks in this run. */
+  clearUsage(): void;
 }
 
 /**
@@ -3203,6 +3449,7 @@ interface Held {
   words: string;
   pairing: AgentPairing;
   model: string | undefined;
+  fixAsk?: true;
   /** The windows its editor is open in, by their own id: it isn't sent until each closes. */
   editors: Set<string>;
   /** It couldn't be kept as never sent: it goes only when the User sends it. */
@@ -3245,9 +3492,17 @@ interface Taken {
   closing: (() => void) | null;
   /** The changes it applied in the Note asked from, by their request ids. */
   own: Set<string>;
+  /** Whether usage data was enabled when this turn started and stayed enabled (#4048). */
+  usageTracked: boolean;
+  /** Whether `propose_changes` succeeded during this turn (#4048). */
+  wroteNote: boolean;
+  /** Whether `propose_changes` or `create_mind` carried verified Citations (#4048). */
+  wroteCitations: boolean;
+  /** Checks run via `check_mind_yourself` + `report_check` in this turn, keyed by Note id (#4048). */
+  checks: Map<string, { startedAt: number; verdicts: CheckVerdictTracker; hadReport: boolean }>;
 }
 
-const taking = (turnId: string, startedAt: string): Taken => ({
+const taking = (turnId: string, startedAt: string, usageTracked: boolean): Taken => ({
   turnId,
   startedAt,
   doing: null,
@@ -3268,6 +3523,10 @@ const taking = (turnId: string, startedAt: string): Taken => ({
   pendingSummaries: new Map(),
   closing: null,
   own: new Set(),
+  usageTracked,
+  wroteNote: false,
+  wroteCitations: false,
+  checks: new Map(),
 });
 
 /**

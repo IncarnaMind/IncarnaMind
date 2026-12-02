@@ -6,7 +6,7 @@
  * still finds every such sentence.
  */
 
-import { normaliseText } from "../../shared/text";
+import { normaliseText, rawForms } from "../../shared/text";
 
 /** The most phrases one search takes. */
 export const MAX_PHRASES = 8;
@@ -22,6 +22,7 @@ const MAX_GAP = 4;
 /** A word, a number with its separators (84,871 or 79.6), or one Chinese or Japanese character. */
 const WORD =
   /\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{N}])+(?:[.,'’](?:(?!\p{Script=Han})[\p{L}\p{N}])+)*/gu;
+const HAN_CHARACTER = /^\p{Script=Han}$/u;
 /** Words a phrase needn't find in a sentence. */
 const STOP_WORDS = new Set(
   (
@@ -61,23 +62,44 @@ export interface Phrase {
   words: readonly string[];
 }
 
+/** What one search takes of the phrases it is given (#4033). */
+export interface TakenPhrases {
+  /** The phrases it looks for, in order. */
+  phrases: Phrase[];
+  /** How many of the given phrases it looks for whole, from the first. */
+  whole: number;
+  /** Whether it looks for the first sentences of the next given phrase, which alone has more. */
+  inPart: boolean;
+}
+
 /**
  * The phrases a search looks for: each given phrase taken apart at its sentence ends, every part
- * once; a part with no word to find is left out.
+ * once; a part with no word to find is left out. It takes the given phrases whole and in order, at
+ * most `MAX_PHRASES` of them and `MAX_PHRASE_PARTS` parts, or the first parts of one that alone
+ * has more; the rest wait for another call. `textOf` is asked only of those it reaches.
  */
-export function phrasesFrom(given: readonly string[]): Phrase[] {
+export function phrasesFrom<T>(given: readonly T[], textOf: (each: T) => string): TakenPhrases {
   const phrases = new Map<string, Phrase>();
-  for (const each of given) {
-    for (const part of each.split(PHRASE_ENDS)) {
+  let whole = 0;
+  for (const each of given.slice(0, MAX_PHRASES)) {
+    const parts = new Map<string, Phrase>();
+    for (const part of textOf(each).split(PHRASE_ENDS)) {
       const text = part.replace(TRAILING, "").trim();
       const all = wordsOf(text);
       const words = all.filter((word) => !STOP_WORDS.has(word));
       const kept = words.length > 0 ? words : all;
-      if (kept.length === 0 || phrases.has(kept.join(" "))) continue;
-      phrases.set(kept.join(" "), { text, plain: matchable(text), words: kept });
+      const key = kept.join(" ");
+      if (kept.length === 0 || phrases.has(key) || parts.has(key)) continue;
+      parts.set(key, { text, plain: matchable(text), words: kept });
     }
+    if (phrases.size + parts.size > MAX_PHRASE_PARTS) {
+      if (phrases.size > 0) break;
+      return { phrases: [...parts.values()].slice(0, MAX_PHRASE_PARTS), whole, inPart: true };
+    }
+    for (const [key, part] of parts) phrases.set(key, part);
+    whole += 1;
   }
-  return [...phrases.values()];
+  return { phrases: [...phrases.values()], whole, inPart: false };
 }
 
 /** Whether `words` hold each of `phrase` in order, at most `MAX_GAP` others between two of them. */
@@ -101,6 +123,19 @@ function heldInOrder(words: readonly string[], phrase: readonly string[]): boole
     reached = next;
   }
   return true;
+}
+
+/** Each Chinese character a phrase's sentences must hold, as the forms text may give it in. */
+export function rawCharactersOf(phrase: Phrase): readonly (readonly string[])[] {
+  return [...new Set(phrase.words.filter((word) => HAN_CHARACTER.test(word)))].map(rawForms);
+}
+
+/**
+ * Whether a Passage's own text could hold a phrase of these characters (`rawCharactersOf`), before
+ * it is normalised: most of a scan of Chinese was normalising Passages that can't (#3989).
+ */
+export function mayHoldRaw(text: string, characters: readonly (readonly string[])[]): boolean {
+  return characters.every((forms) => forms.some((form) => text.includes(form)));
 }
 
 /** The words of a Passage, for `mayHold`. */

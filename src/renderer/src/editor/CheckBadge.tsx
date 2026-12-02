@@ -635,8 +635,10 @@ function BadgeFrame({
   const from = useCheckCardFrom((state) => state.byPlace[place]);
   const anchor = from?.isConnected ? from : home;
   // From the button at the Note's top right (#3677) the card opens down, hanging from its top
-  // edge; from the line above the Note's input it opens up, hanging from its foot.
-  const fromTop = anchor !== null && anchor.getBoundingClientRect().top < window.innerHeight / 2;
+  // edge; from the line above the Note's input it opens up, hanging from its foot. Only read while
+  // the card is open so background updates never force layout (#3943).
+  const fromTop =
+    open && anchor !== null && anchor.getBoundingClientRect().top < window.innerHeight / 2;
   // The card takes its first paint's height, so what lands later never moves what is above it;
   // content beyond that room scrolls, and the next open fits the result (#2313).
   const [heldHeight, setHeldHeight] = useState<number | null>(null);

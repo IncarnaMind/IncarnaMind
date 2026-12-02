@@ -963,7 +963,8 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     await client.settled();
     await vi.waitFor(() =>
       expect(
-        claimSpans(readMind(client)).find((span) => span.sentence.text === SOUTH)?.check.state,
+        claimSpans(readMind(client), null).find((span) => span.sentence.text === SOUTH)?.check
+          .state,
       ).toBe("contradicted"),
     );
     client.doc.transact(() => keepAsOwnView(client.blocks, SOUTH));
@@ -1505,7 +1506,7 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     const marks = async (mindId: string | null) => {
       const client = await connectToMind(core, mindId ?? "");
       await client.settled();
-      return claimSpans(readMind(client))
+      return claimSpans(readMind(client), null)
         .filter((span) => span.sentence.text === "42")
         .map((span) => span.check.state);
     };

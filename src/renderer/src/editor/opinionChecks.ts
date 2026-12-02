@@ -1,7 +1,8 @@
 import type { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { useEffect, useState } from "react";
 import type * as Y from "yjs";
+import { MIND_SETTINGS_FIELD } from "../../../core/api";
 import {
   checkSentences,
   setCheckCardOpen,
@@ -34,19 +35,24 @@ const sameOpinions = (a: readonly OpinionCheck[], b: readonly OpinionCheck[]) =>
 export function useOpinionChecks(editor: Editor, doc: Y.Doc): readonly OpinionCheck[] {
   const [opinions, setOpinions] = useState(() => opinionChecks(editor, doc));
   useEffect(() => {
-    // Each keystroke runs this twice, from the editor and from Yjs: an unchanged list keeps its
-    // array, so the cards and the badge that read it don't render again.
     const update = () => {
       if (editor.isDestroyed) return;
       const next = opinionChecks(editor, doc);
       setOpinions((previous) => (sameOpinions(previous, next) ? previous : next));
     };
+    const onTransaction = ({ transaction }: { transaction: Transaction }) => {
+      if (transaction.docChanged) update();
+    };
+    const settings = doc.getMap(MIND_SETTINGS_FIELD);
+    const onSettings = (event: Y.YMapEvent<unknown>) => {
+      if (event.keysChanged.has("opinionSentences")) update();
+    };
     update();
-    editor.on("transaction", update);
-    doc.on("afterTransaction", update);
+    editor.on("transaction", onTransaction);
+    settings.observe(onSettings);
     return () => {
-      editor.off("transaction", update);
-      doc.off("afterTransaction", update);
+      editor.off("transaction", onTransaction);
+      settings.unobserve(onSettings);
     };
   }, [editor, doc]);
   return opinions;
@@ -107,7 +113,7 @@ export function checkOpinion(
     ),
   );
   setCheckCardOpen(place, false);
-  setOpenClaim(place, current.id);
+  setOpenClaim(place, current.id, { automatic: true });
   setClaimFocus(place, current.id);
   void checkSentences(editor, mindId, doc, "check-against-documents", {
     ranges: [current.range],

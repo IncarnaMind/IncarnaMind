@@ -80,6 +80,26 @@ export function useFixingSentence(mindId: string, checkId: string): string | nul
 }
 
 /**
+ * Every sentence currently being fixed in `mindId`'s conversation, keyed by check id, or null when
+ * none is running: read once by `MarginChecks` rather than per check mark (#3943).
+ */
+export function useFixingByMind(mindId: string): ReadonlyMap<string, string> | null {
+  const fixes = useFixing((state) => state.byMind[mindId]);
+  const asksState = useNoteAsks((state) => (fixes && fixes.length > 0 ? state : null));
+  if (!fixes || fixes.length === 0 || !asksState) return null;
+  let found: Map<string, string> | null = null;
+  for (const fixing of fixes) {
+    const agent = fixingAgent(asksState, fixing);
+    if (!agent) continue;
+    found ??= new Map();
+    for (const id of fixing.checkIds) {
+      if (!found.has(id)) found.set(id, agent);
+    }
+  }
+  return found;
+}
+
+/**
  * Sends `asked` through the Note's conversation, as its input's Send does: a request held behind
  * one running opens the conversation, where it shows as sent. `byLink`: the hand-off, for an agent
  * that can't run it here after all. Whether it went.
@@ -115,6 +135,7 @@ export function askToFix(
     words: fixRequestWords(sentences, mindTextLanguageOf(state)),
     quote: "",
     selection: null,
+    fixAsk: true,
   };
   const checkIds = sentences.flatMap((each) => (each.checkId ? [each.checkId] : []));
   // Each fix keeps its sentences' marks until its own request ends; those that ended go.

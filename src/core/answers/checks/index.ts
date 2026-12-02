@@ -145,6 +145,7 @@ import {
   checkText,
   citedQuoteOf,
   everySentence,
+  hasCheckingMark,
   markedSentences,
   markSentence,
   marksASourceName,
@@ -248,10 +249,12 @@ export interface ChecksOptions
   language(): Language;
   /** What a check reads of the Library as it runs, as text that differs whenever that does. */
   libraryState(): string;
-  content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> &
+    Partial<Pick<MindContent, "cachedStateHolds">>;
   /** Note conversation replies checked through the same outside-agent checker (#3889). */
   replyTarget?: {
-    content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+    content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> &
+      Partial<Pick<MindContent, "cachedStateHolds">>;
     scopeMindId(turnId: string): string | null;
   };
   /** What contradiction watch needs besides (#112). */
@@ -267,6 +270,10 @@ export interface ChecksOptions
   waiting?(id: string, until: number | null): void;
   /** Emitted when a Note Check starts or finishes so every open window shows it with Stop (#3937). */
   onRunning?(event: NoteCheckRunningEvent): void;
+  /** Whether usage data is being collected right now, checked at start and finish (#4048). */
+  usageEnabled?: MindCheckOptions["usageEnabled"];
+  /** Called when a User-started button `checkMind` finishes, for `check_run` usage data (#4048). */
+  onCheckRun?: MindCheckOptions["onCheckRun"];
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
   /** The Mind's current title (empty when untitled), used to omit matching headings (#3973). */
@@ -1582,6 +1589,7 @@ export function createChecks(options: ChecksOptions) {
 
   const mindCheck = createMindCheck({
     ...options,
+    lifetime: options.closed,
     log: options.watch.log,
     documentVersions: options.watch.documentVersions,
     searched,
@@ -1924,9 +1932,10 @@ export function createChecks(options: ChecksOptions) {
       draw?: { share: CheckShare; most: number },
       peek = false,
       runKey?: string,
+      apart?: string,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, peek, runKey),
+        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, peek, runKey, apart),
       ),
     checkSheetsOutside: (
       mindId: string,
@@ -2201,13 +2210,16 @@ export function createChecks(options: ChecksOptions) {
 
     /** Marks "stopped" the sentences a request that is no longer running left "checking", e.g. after a crash. */
     settleStale(mindId: string): void {
+      if (content.cachedStateHolds?.(mindId, "checking") === false) return;
       const live = new Set(
         [...running].filter(([, run]) => run.mindId === mindId).map(([id]) => id),
       );
       const stale = content.read(mindId, (blocks) =>
-        markedSentences(blocks).filter(
-          ({ check }) => check.state === "checking" && !live.has(check.request),
-        ),
+        hasCheckingMark(blocks)
+          ? markedSentences(blocks).filter(
+              ({ check }) => check.state === "checking" && !live.has(check.request),
+            )
+          : [],
       );
       if (stale.length === 0) return;
       const ids = stale.map(({ check }) => check.id);
@@ -2215,6 +2227,9 @@ export function createChecks(options: ChecksOptions) {
         for (const id of ids) updateCheck(blocks, id, stopped);
       });
     },
+
+    /** Drops usage-data tracking for any in-flight Note checks when usage data is turned off. */
+    clearUsage: () => mindCheck.clearUsage(),
 
     /** Stops every request, as IncarnaMind quits: their sentences not checked yet say "stopped". */
     stopAll(): void {

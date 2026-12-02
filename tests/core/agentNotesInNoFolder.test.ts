@@ -145,7 +145,7 @@ async function marks(core: Core, mindId: string) {
   const client = await connectToMind(core, mindId);
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     text: span.sentence.text,
     state: claimCheckShown(span.check, {
       footing: "not-yet-known",
@@ -218,7 +218,11 @@ describe("an agent given Not in a Folder writes and checks its own Note there (#
         },
       }),
     );
-    expect(reported).toMatchObject({ marked: 2, next: null });
+    expect(reported).toMatchObject({
+      marked: 2,
+      next: translate("en", "agents.check.counted"),
+      counts: { supported: 0, canBeCited: 1, needLook: 1, notChecked: 0 },
+    });
     expect(await marks(core, made.mindId)).toEqual([
       { text: SPRING, state: "supported", by: ["Codex"] },
       { text: NEAP, state: "contradicted", by: ["Codex"] },

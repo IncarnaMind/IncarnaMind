@@ -220,7 +220,7 @@ async function checkedAsNote(
   const elapsedMs = Date.now() - started;
   const requests = resetRequests();
 
-  const check = claimSpans(readMind(mind))[0]?.check;
+  const check = claimSpans(readMind(mind), null)[0]?.check;
   const opinions = readOpinionSentences(mind.doc);
   const evidence = [
     check?.evidence ?? null,

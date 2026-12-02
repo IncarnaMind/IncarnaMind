@@ -361,6 +361,77 @@ function keyedInPlace(event: FocusEvent<HTMLElement>) {
   if (event.currentTarget.matches(":focus-visible")) inPlace(event.currentTarget);
 }
 
+/**
+ * Where a box brings what it holds into view, in the window: below its top and above its foot, the
+ * padding at its end (its scroll padding, styles.css) and, while more of a card is below, the solid
+ * foot of the card's fade.
+ */
+function shownIn(scroller: HTMLElement) {
+  const start = scroller.getBoundingClientRect().top + scroller.clientTop;
+  const foot = Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0;
+  const edge = Math.min(start + scroller.clientHeight, window.innerHeight);
+  return {
+    top: Math.max(start, 0),
+    bottom: Math.min(edge, start + scroller.clientHeight - foot),
+    edge,
+  };
+}
+
+type Span = { top: number; bottom: number };
+
+/** How far past its box's edge a card reaches before it fades there, in px. */
+const MORE_BELOW = 1;
+
+/** Marks a card that reaches past its box's `edge`, where its fade shows (styles.css). */
+function markMoreBelow(card: HTMLElement, edge: number) {
+  card.toggleAttribute("data-more-below", card.getBoundingClientRect().bottom > edge + MORE_BELOW);
+}
+
+/** Whether `most` px of `part`, or all of a shorter one, shows in `band`, or as much as it holds. */
+function showsIn(part: Span, band: Span, most = Number.POSITIVE_INFINITY) {
+  return (
+    Math.min(part.bottom, band.bottom) - Math.max(part.top, band.top) >=
+    Math.min(part.bottom - part.top, most, band.bottom - band.top) - 1
+  );
+}
+
+/**
+ * Where a card's part can be seen in the window: in its box down to the box's edge, or, while the
+ * card's fade is drawn, above the fade's solid foot.
+ */
+function seenIn(scroller: HTMLElement, card: Element | null): Span {
+  const band = shownIn(scroller);
+  return card?.hasAttribute("data-more-below") ? band : { top: band.top, bottom: band.edge };
+}
+
+/**
+ * Whether Enter or Space on `part`, an answer or a Details link, only brings it into view: one not
+ * wholly seen, past its box's edge or top or under the solid foot of the card's fade, is never
+ * pressed unseen (#3942). A later press acts on it.
+ */
+function keyedOutOfView(event: KeyboardEvent<HTMLElement>, part: HTMLElement) {
+  if (event.key !== "Enter" && event.key !== " ") return false;
+  const scroller = scrollerOf(part);
+  const band = scroller && seenIn(scroller, part.closest(".own-ask-card"));
+  if (!band || showsIn(part.getBoundingClientRect(), band)) return false;
+  event.preventDefault();
+  inPlace(part);
+  return true;
+}
+
+/** What gave a click: one a key gives has no count of presses. */
+const clickedBy = (event: MouseEvent<HTMLElement>) => (event.detail === 0 ? "key" : "pointer");
+
+/**
+ * Whether Enter or Space on an answer answers nothing: one that only brings it into view, one held,
+ * or one pressed while the answers take none.
+ */
+function keyHeldBack(event: KeyboardEvent<HTMLElement>, answer: HTMLElement, waiting: boolean) {
+  const held = keyedOutOfView(event, answer) || waiting || event.repeat;
+  if (held) event.preventDefault();
+  return held;
+}
+
 /** Part of a command's text as drawn, from the top of the text. */
 interface Drawn {
   top: number;
@@ -753,6 +824,7 @@ function useFit(
   named: RefObject<HTMLElement | null>,
   answers: RefObject<HTMLElement | null>,
   key: string,
+  settled: RefObject<() => void>,
 ) {
   const [fit, setFit] = useState<{ room: number | null; tight: Tight }>({ room: null, tight: 0 });
   const [seen, setSeen] = useState({ shown: true, reachable: true, short: false });
@@ -859,11 +931,8 @@ function useFit(
       says = Math.min(3, Math.max(0, lines));
     }
     const frame = scroller.getBoundingClientRect();
-    const top = Math.max(frame.top + scroller.clientTop, 0);
-    const bottom = Math.min(
-      frame.top + scroller.clientTop + scroller.clientHeight,
-      window.innerHeight,
-    );
+    const band = shownIn(scroller);
+    const { top, bottom, edge } = band;
     const thing = shown?.getBoundingClientRect();
     const parts = [
       ...(thing
@@ -881,10 +950,8 @@ function useFit(
      * box shorter than that, as much as it holds.
      */
     const shows = (by: number) =>
-      parts.some(
-        (part) =>
-          Math.min(part.bottom - by, bottom) - Math.max(part.top - by, top) >=
-          Math.min(part.bottom - part.top, 2 * line + 6, bottom - top) - 1,
+      parts.some((part) =>
+        showsIn({ top: part.top - by, bottom: part.bottom - by }, band, 2 * line + 6),
       );
     // The answers with all that is read before one is pressed: what a lasting one covers, its
     // Details link and its Details text once open (#3988).
@@ -940,7 +1007,8 @@ function useFit(
       .join(" ");
     const pass = passes.current;
     if (pass.outside !== outside) Object.assign(pass, { outside, count: 0 });
-    if (room !== fit.room || tight !== fit.tight || says !== said) pass.count += 1;
+    const changed = room !== fit.room || tight !== fit.tight || says !== said;
+    if (changed) pass.count += 1;
     if (pass.count <= FIT_PASSES) {
       setFit((was) => (was.room === room && was.tight === tight ? was : { room, tight }));
       setSaid(says);
@@ -972,8 +1040,14 @@ function useFit(
         ? was
         : next,
     );
-    // More of it below, a scroll away: its foot fades, as the box of the thing itself does.
-    element.toggleAttribute("data-more-below", element.getBoundingClientRect().bottom > bottom + 1);
+    // More of it below, a scroll away: its foot fades, as the box of the thing itself does, down
+    // through the box's own foot to its edge, which a sticky fade alone stops short of.
+    setStyle(element, "--own-ask-foot", `${foot}px`);
+    markMoreBelow(element, edge);
+    // The box's room is settled for this render: what depends on it is measured now, before it is
+    // drawn. A frame later, the box of the thing itself would show taller without its line count,
+    // its second line read there, then given up (#3942).
+    if (!changed || pass.count > FIT_PASSES) settled.current();
   };
   // After each change of the card: a line shown or gone, or a step given up, moves what it needs.
   useLayoutEffect(() => measure.current());
@@ -992,7 +1066,29 @@ function useFit(
     const ends = ["wheel", "pointerdown", "touchstart", "keydown", "resize"] as const;
     for (const kind of ends)
       window.addEventListener(kind, release, { capture: true, passive: true });
-    const observer = new ResizeObserver(measureNow);
+    // Moved in its box by what is above it, with no scroll and no change of size (at the top of the
+    // box nothing anchors the scroll): its fade comes or goes as it comes to reach past the line
+    // `MORE_BELOW` px past the box's edge, or stops. Its foot only meeting the line, where it
+    // doesn't fade, counts as touching it: the second threshold is the least part of it past it.
+    // The line is placed from the box's top, so again whenever the box's height changes.
+    let crossing: IntersectionObserver | null = null;
+    let watched = Number.NaN;
+    const watch = () => {
+      if (scroller.clientHeight === watched) return;
+      watched = scroller.clientHeight;
+      crossing?.disconnect();
+      crossing = new IntersectionObserver(() => markMoreBelow(element, shownIn(scroller).edge), {
+        root: scroller,
+        rootMargin: `${-(watched + MORE_BELOW)}px 0px 100% 0px`,
+        threshold: [0, 1e-9],
+      });
+      crossing.observe(element);
+    };
+    watch();
+    const observer = new ResizeObserver(() => {
+      watch();
+      measureNow();
+    });
     observer.observe(scroller);
     observer.observe(element);
     scroller.addEventListener("scroll", scrolled, { passive: true });
@@ -1002,6 +1098,7 @@ function useFit(
     return () => {
       for (const kind of ends) window.removeEventListener(kind, release, { capture: true });
       observer.disconnect();
+      crossing?.disconnect();
       scroller.removeEventListener("scroll", scrolled);
       element.removeEventListener("scroll", measureNow, { capture: true });
       window.removeEventListener("resize", measureNow);
@@ -1124,8 +1221,9 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
     ),
   );
   const waiting = useAnswersWait(question.id, card, toolbar);
-  // A press that began while the answers took none never answers when it ends after.
-  const early = useRef(false);
+  // As on the fitted card: a press, or a key held, that began while the answers took none never
+  // answers when it ends after, nor does a key that brought an answer into view.
+  const early = useRef({ pointer: false, key: false });
   return (
     <fieldset
       ref={card}
@@ -1166,7 +1264,14 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
           data-testid="own-ask-answers"
           data-stacked
           onPointerDownCapture={() => {
-            early.current = waiting;
+            early.current.pointer = waiting;
+          }}
+          onKeyDownCapture={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            const pressed = event.target;
+            if (pressed instanceof HTMLElement && pressed.parentElement === event.currentTarget) {
+              early.current.key = keyHeldBack(event, pressed, waiting);
+            }
           }}
           className="own-ask-answers"
         >
@@ -1179,8 +1284,8 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
                 data-testid={`own-ask-${kind}`}
                 tabIndex={read ? 0 : -1}
                 aria-disabled={waiting || undefined}
-                onClick={() => {
-                  if (waiting || early.current) return;
+                onClick={(event) => {
+                  if (waiting || early.current[clickedBy(event)]) return;
                   focusNoteAsk(mindId, card.current);
                   if (conversationId) void answerInNote(conversationId, question.id, kind);
                 }}
@@ -1249,6 +1354,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
       namedLine.current,
     ),
   );
+  const settledCut = useRef(() => {});
   const fit = useFit(
     read,
     command,
@@ -1260,6 +1366,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     namedLine,
     actions,
     `${question.id}\u0000${open}\u0000${change}\u0000${language}`,
+    settledCut,
   );
   const lastingGone = fit.tight >= 2;
   const isLasting = (kind: NoteAnswer) => kind === "suggested" || kind === "request";
@@ -1291,6 +1398,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     [mindId],
   );
   const cut = useCut(shownBox, `${question.id}\u0000${open}`);
+  settledCut.current = cut.measure;
   const isCut = open && (cut.above || cut.below);
   const linesId = useId();
   // On one row Deny comes first and Allow once last, as the app's approval cards put them; one under
@@ -1341,9 +1449,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     return () => document.removeEventListener("mousedown", pressed, true);
   }, []);
   const answer = (chosen: NoteAnswer, event: MouseEvent<HTMLButtonElement>) => {
-    // A click a key gives has no count of presses.
-    const by = event.detail === 0 ? "key" : "pointer";
-    if (waiting || early.current[by] || spot.holds(event)) return;
+    if (waiting || early.current[clickedBy(event)] || spot.holds(event)) return;
     const first = firstPress.current;
     if (event.detail > 1 && !(first instanceof Node && event.currentTarget.contains(first))) return;
     focusNoteAsk(mindId, card.current);
@@ -1682,9 +1788,8 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
             // Details sits among the answers when they are split or one under another: it never waits.
-            if (![...buttons.current.values()].some((each) => each === event.target)) return;
-            early.current.key = waiting || event.repeat;
-            if (early.current.key) event.preventDefault();
+            const pressed = [...buttons.current.values()].find((each) => each === event.target);
+            if (pressed) early.current.key = keyHeldBack(event, pressed, waiting);
           }}
           onKeyDown={move}
           // Coming back to the answers always lands on Deny, never on the last one pointed at.
@@ -1739,6 +1844,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         {/* Or under every answer, as `opensAbove` says. */}
         {!above && (stacked || split) && answers.map(grantsText)}
       </div>
+      <div aria-hidden="true" className="own-ask-fade-foot" />
     </fieldset>
   );
 }
@@ -1785,6 +1891,12 @@ function Covers({
               aria-expanded={open}
               data-other={t(open ? "ownAsk.covers.details" : "ownAsk.covers.hide")}
               onFocus={onFocus}
+              onKeyDown={(event) => {
+                // Held, it toggles once.
+                if (event.repeat && (event.key === "Enter" || event.key === " ")) {
+                  event.preventDefault();
+                } else keyedOutOfView(event, event.currentTarget);
+              }}
               onClick={toggle}
               className="own-ask-link"
             >

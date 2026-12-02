@@ -59,6 +59,8 @@ interface Reported {
   unconfirmed: number[];
   unreported: number[];
   next: string | null;
+  /** The next page's lead, which names the sentences to report again and why. */
+  how?: string;
 }
 
 function structured<T>(result: unknown): T {
@@ -229,7 +231,7 @@ async function marks(
   const client = await connectToMind(core, mindId);
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     text: span.sentence.text,
     state: claimCheckShown(span.check, {
       footing: "not-yet-known",
@@ -344,8 +346,8 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
       }),
     );
     expect(reported).toMatchObject({ marked: 0, unconfirmed: [2, 3] });
-    expect(reported.next).toMatch(/2: the formula gives 2,000,000/);
-    expect(reported.next).toMatch(/3: spring: 1,520,000 isn't in its quote, which has 1,250,000/);
+    expect(reported.how).toMatch(/2: the formula gives 2,000,000/);
+    expect(reported.how).toMatch(/3: spring: 1,520,000 isn't in its quote, which has 1,250,000/);
     const states = (await marks(core, mindId, coast.id)).map((each) => each.state);
     expect(states).not.toContain("supported");
     expect(states).not.toContain("contradicted");
@@ -594,7 +596,7 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
       }),
     );
     expect(reported).toMatchObject({ unconfirmed: [1, 2], unreported: [3] });
-    expect(reported.next).toMatch(/own working file/);
+    expect(reported.how).toMatch(/own working file/);
     const states = (await marks(core, mindId, coast.id)).map((each) => each.state);
     expect(states).not.toContain("supported");
     expect(states).not.toContain("contradicted");
@@ -839,8 +841,8 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
       }),
     );
     expect(reported).toMatchObject({ marked: 3, unconfirmed: [n(WHAT_IF), n(ZH_WHAT_IF)] });
-    expect(reported.next).toMatch(/1\.03 is written into the expression, and no quote gives it/);
-    expect(reported.next).toMatch(/1\.1 is written into the expression/);
+    expect(reported.how).toMatch(/1\.03 is written into the expression, and no quote gives it/);
+    expect(reported.how).toMatch(/1\.1 is written into the expression/);
     const shown = async () =>
       Object.fromEntries(
         (await marks(core, mindId, coast.id)).map((each) => [
@@ -925,7 +927,7 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
       ),
     ).toMatchObject({
       unconfirmed: [1],
-      next: expect.stringMatching(/1: the run's code writes 1\.03 itself, and no quote cited/),
+      how: expect.stringMatching(/1: the run's code writes 1\.03 itself, and no quote cited/),
     });
     expect(
       (await marks(grown.core, grown.mindId, grown.coast.id)).map((each) => each.state),

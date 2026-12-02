@@ -594,6 +594,47 @@ const answerableAt = (card: Locator) =>
     return found;
   });
 
+/**
+ * The scrolls of the box a command's card is in at which each of `parts` shows whole at full
+ * colour: below the box's top fade once it is scrolled, and above the card's own fade, its solid
+ * foot and the 24 px over it, while more of the card is below (styles.css). "command" is its
+ * first two lines.
+ */
+const wholeAt = (card: Locator, parts: readonly string[]) =>
+  card.evaluate(async (node, names) => {
+    let view: HTMLElement | null = node.parentElement;
+    while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
+    const value = node.querySelector('[data-testid="own-ask-value"]');
+    if (!view || !value) return [];
+    const line = Number.parseFloat(getComputedStyle(value).lineHeight);
+    const pad = Number.parseFloat(getComputedStyle(value).paddingTop);
+    const foot = Number.parseFloat(getComputedStyle(view).paddingBottom);
+    const placeOf = (name: string) => {
+      if (name !== "command")
+        return node.querySelector(`[data-testid="${name}"]`)?.getBoundingClientRect();
+      const { top } = value.getBoundingClientRect();
+      return { top: top + pad, bottom: top + pad + 2 * line };
+    };
+    const found: number[] = [];
+    const most = view.scrollHeight - view.clientHeight;
+    for (let at = 0; at <= most + 3; at += 3) {
+      view.scrollTop = Math.min(at, most);
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const frame = view.getBoundingClientRect();
+      const top =
+        frame.top + view.clientTop + (getComputedStyle(view).maskImage !== "none" ? 20 : 0);
+      const edge = frame.top + view.clientTop + view.clientHeight - foot;
+      const bottom = node.hasAttribute("data-more-below") ? edge - 24 : edge;
+      const whole = names.every((name) => {
+        const at = placeOf(name);
+        return at !== undefined && at.top >= top - 0.5 && at.bottom <= bottom + 0.5;
+      });
+      if (whole) found.push(Math.round(view.scrollTop));
+    }
+    view.scrollTop = 0;
+    return found;
+  }, parts);
+
 /** The steps of the AI's own in the conversation, as they read, once at least one shows. */
 async function stepsIn(scope: Locator): Promise<string[]> {
   await expect(scope.getByTestId("own-step").first()).toBeVisible();
@@ -2168,15 +2209,17 @@ test("a lasting answer's Details open in a small window at 125%, folded and open
       const drawn = await answersDrawn(card);
       expect([...at, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([...at, []]);
       await expect(card.getByTestId("own-ask-value")).toHaveText(COMMAND);
-      expect([...at, (await answerableAt(card)).length > 0]).toEqual([...at, true]);
+      // What runs with every answer, and the link that hides Details with every answer, each at one
+      // scroll: in English the link is a short scroll past the command's first two lines.
+      const offered = await card
+        .locator('[data-testid="own-ask-answers"] .approval-button:not([hidden])')
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid") ?? ""));
+      const withCommand = await wholeAt(card, ["command", ...offered]);
+      const withLink = await wholeAt(card, ["own-ask-covers-more", ...offered]);
+      expect([...at, withCommand.length > 0, withLink.length > 0]).toEqual([...at, true, true]);
       expect([...at, await answersWithoutWhatRuns(window, card)]).toEqual([...at, []]);
       await expect(card.getByTestId("own-ask-grants")).toBeVisible();
-      await toAnswerable(card);
-      // There, the link that hides Details is drawn with them.
-      expect([...at, await centreDrawn(card.getByTestId("own-ask-covers-more"))]).toEqual([
-        ...at,
-        true,
-      ]);
+      await scrolledTo(card, withCommand[0] ?? 0);
       await pointAndClick(window, card.getByTestId(`own-ask-${pressed}`));
       await ended(window, mindId, before);
       expect([...at, await lastAnswer()]).toEqual([...at, pressed === "deny" ? "deny" : "allow"]);
@@ -2855,6 +2898,681 @@ test("in a view too short to show the command and its answers together, at 100% 
       await pushNoteTop(window, 0);
     }
     await zoomTo(app, window, 1, 560);
+  } finally {
+    await app.close();
+  }
+});
+
+/**
+ * How strongly what is drawn shows in a band of the window, in CSS pixels at the page's zoom: on
+ * each pixel row, the most a pixel between `from` and `to` across differs from the pixel at `blank`
+ * on that row, the card's own background there (#3942).
+ */
+function inkOf(
+  app: ElectronApplication,
+  band: { top: number; bottom: number; from: number; to: number; blank: number },
+): Promise<number> {
+  return app.evaluate(async ({ BrowserWindow }, at) => {
+    const [win] = BrowserWindow.getAllWindows();
+    if (!win) throw new Error("The app has no window.");
+    const image = await win.webContents.capturePage();
+    const { width } = image.getSize();
+    const bitmap = image.toBitmap();
+    // The picture's pixels per CSS pixel: per window point, times the page's zoom.
+    const by = (width / win.getContentBounds().width) * win.webContents.getZoomFactor();
+    const pixel = (x: number, y: number, channel: number) =>
+      bitmap[(y * width + x) * 4 + channel] ?? 0;
+    let most = 0;
+    for (let y = Math.ceil(at.top * by); y < Math.floor(at.bottom * by); y++) {
+      const blank = Math.round(at.blank * by);
+      for (let x = Math.ceil(at.from * by); x < Math.floor(at.to * by); x++) {
+        for (const channel of [0, 1, 2]) {
+          most = Math.max(most, Math.abs(pixel(x, y, channel) - pixel(blank, y, channel)));
+        }
+      }
+    }
+    return most;
+  }, band);
+}
+
+/**
+ * Scrolls the box a card is in to `to` (its end past its last scroll; "here" leaves it), and says
+ * where its edges, the card's sides, Allow once and the first line of its heading are, and whether
+ * the card says more of it is below.
+ */
+const scrolledTo = (card: Locator, to: number | "end" | "here") =>
+  card.evaluate(async (node, where) => {
+    let view: HTMLElement | null = node.parentElement;
+    while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) {
+      view = view.parentElement;
+    }
+    const once = node.querySelector('[data-testid="own-ask-once"]');
+    const title = node.querySelector<HTMLElement>(".own-ask-headline");
+    if (!view || !once || !title) throw new Error("The card has no box, Allow once or heading.");
+    const most = view.scrollHeight - view.clientHeight;
+    if (where !== "here") {
+      view.scrollTop = where === "end" ? most : Math.max(0, Math.min(where, most));
+    }
+    await new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    const frame = view.getBoundingClientRect();
+    const card = node.getBoundingClientRect();
+    const button = once.getBoundingClientRect();
+    const heading = title.getBoundingClientRect();
+    const line = Number.parseFloat(getComputedStyle(title).lineHeight);
+    return {
+      scroll: view.scrollTop,
+      most,
+      top: frame.top + view.clientTop,
+      bottom: frame.top + view.clientTop + view.clientHeight,
+      left: card.left,
+      right: card.right,
+      once: { top: button.top, bottom: button.bottom, left: button.left, right: button.right },
+      line: {
+        top: heading.top,
+        bottom: heading.top + line,
+        left: heading.left,
+        right: heading.right,
+      },
+      below: node.hasAttribute("data-more-below"),
+    };
+  }, to);
+
+/** Back to 100%, the window's size as it is. */
+const unzoomed = (app: ElectronApplication) =>
+  app.evaluate(({ BrowserWindow }) => {
+    for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+  });
+
+/**
+ * Asks for a command, has the box it shows in cut it, checks that what is cut at its foot, and at
+ * its top where the box fades there (`fadesTop`), is under a fade in light and dark, and that the
+ * foot takes no press, then denies it.
+ */
+async function edgesChecked(
+  app: ElectronApplication,
+  window: Page,
+  place: string,
+  mindId: string,
+  cutShort: (card: Locator) => Promise<void>,
+  fadesTop: boolean,
+) {
+  const before = (await outcomesOf(window, mindId)).length;
+  const card = await ask(window, "ask-command", "Count the late crossings");
+  await expect(card).not.toHaveAttribute("data-answers-wait");
+  await cutShort(card);
+  for (const scheme of ["light", "dark"] as const) {
+    await window.emulateMedia({ colorScheme: scheme });
+    const where = [place, await window.evaluate(() => document.documentElement.lang), scheme];
+    const blankOf = (at: { left: number }) => at.left + 4;
+    // How strongly each shows in view: Allow once at the box's end, the heading well under its top.
+    const end = await scrolledTo(card, "end");
+    await expect(card).not.toHaveAttribute("data-answers-wait");
+    const once = await inkOf(app, {
+      ...end.once,
+      from: end.once.left + 2,
+      to: end.once.right - 2,
+      blank: blankOf(end),
+    });
+    const start = await scrolledTo(card, 0);
+    const shown = await scrolledTo(card, start.scroll + start.line.top - (start.top + 40));
+    const line = await inkOf(app, {
+      ...shown.line,
+      from: shown.line.left + 8,
+      to: shown.line.right - 8,
+      blank: blankOf(shown),
+    });
+    expect([...where, once > 60, line > 60]).toEqual([...where, true, true]);
+    // Allow once cut by the box's foot, its top 6px above the edge: there, under the fade.
+    const cut = await scrolledTo(card, end.scroll - (end.bottom - 6 - end.once.top));
+    expect([...where, cut.below, cut.once.top < cut.bottom]).toEqual([...where, true, true]);
+    const foot = await inkOf(app, {
+      top: cut.bottom - 6,
+      bottom: cut.bottom,
+      from: cut.once.left + 2,
+      to: cut.once.right - 2,
+      blank: blankOf(cut),
+    });
+    expect([...where, "foot", Math.round((foot / once) * 100) / 100 < 0.5]).toEqual([
+      ...where,
+      "foot",
+      true,
+    ]);
+    if (!fadesTop) continue;
+    // The heading's first line cut by the box's top, its middle 2px under the edge.
+    const high = await scrolledTo(
+      card,
+      start.scroll + (start.line.top + start.line.bottom) / 2 - (start.top + 2),
+    );
+    const head = await inkOf(app, {
+      top: high.top,
+      bottom: high.top + 6,
+      from: high.line.left + 8,
+      to: high.line.right - 8,
+      blank: blankOf(high),
+    });
+    expect([...where, "top", Math.round((head / line) * 100) / 100 < 0.5]).toEqual([
+      ...where,
+      "top",
+      true,
+    ]);
+  }
+  await window.emulateMedia({ colorScheme: "light" });
+  await pressesChecked(window, card, place);
+  await ended(window, mindId, before);
+  return keysChecked(window, mindId, place, cutShort);
+}
+
+/**
+ * Whether all of a card's `testId` is above the solid foot of the card's fade and below the top of
+ * the box it is in, drawn where a press lands on it.
+ */
+async function wholeShown(window: Page, card: Locator, testId: string) {
+  const foot = await footOf(card);
+  const shown = await scrolledTo(card, "here");
+  const at = await rectIn(card, testId);
+  const hit = await window.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.dataset.testid ?? null,
+    { x: (at.left + at.right) / 2, y: (at.top + at.bottom) / 2 },
+  );
+  return at.top >= shown.top - 1 && at.bottom <= shown.bottom - foot + 1 && hit === testId;
+}
+
+/**
+ * `key` pressed, or held, on a card's `testId`, which has the focus, once `cut` has scrolled it out
+ * of view: the card still asks, `unchanged` says what it said before, and the part comes wholly
+ * into view, still with the focus.
+ */
+async function keyedUnseen(
+  window: Page,
+  card: Locator,
+  where: string[],
+  testId: string,
+  key: "Enter" | "Space",
+  held: boolean,
+  cut: () => Promise<unknown>,
+  unchanged: () => Promise<unknown>,
+) {
+  const said = [...where, testId, key, held ? "held" : "pressed"];
+  await cut();
+  const was = await unchanged();
+  await expect(card.getByTestId(testId)).toBeFocused();
+  await expect(card).not.toHaveAttribute("data-answers-wait");
+  await window.keyboard.down(key);
+  for (let repeat = 0; held && repeat < 3; repeat += 1) await window.keyboard.down(key);
+  await window.keyboard.up(key);
+  await window.waitForTimeout(600);
+  expect([...said, "still asking", await card.isVisible(), await unchanged()]).toEqual([
+    ...said,
+    "still asking",
+    true,
+    was,
+  ]);
+  await expect
+    .poll(async () => [...said, await wholeShown(window, card, testId)])
+    .toEqual([...said, true]);
+  await expect(card.getByTestId(testId)).toBeFocused();
+}
+
+/** Shift+Tab from the Note's input to Deny, then the arrows along the answers to Allow once. */
+async function keyedToOnce(window: Page, card: Locator) {
+  const once = card.getByTestId("own-ask-once");
+  await inNote(window, "note-ask-input").focus();
+  await window.keyboard.press("Shift+Tab");
+  await expect(card.getByTestId("own-ask-deny")).toBeFocused();
+  for (let step = 0; step < 4; step += 1) {
+    if (await once.evaluate((node) => node === document.activeElement)) break;
+    await window.keyboard.press("ArrowRight");
+  }
+  await expect(once).toBeFocused();
+}
+
+/**
+ * A card asked and cut as `cutShort` cuts it, Allow once reached from the Note's input by Shift+Tab
+ * and the arrows, then scrolled under the solid foot of the card's fade, where none of it shows:
+ * Enter or Space there, pressed or held, only brings it into view; so do they on a Details link,
+ * where the card has one, which says. Then, wholly in view, a fresh Enter answers. `opened`, the
+ * card's Details are opened before it is cut, which keeps its lasting answer, and the keys are
+ * tried on Allow once with them open; it says false where the card has no Details to open.
+ */
+async function keysChecked(
+  window: Page,
+  mindId: string,
+  place: string,
+  cutShort: (card: Locator) => Promise<void>,
+  opened = false,
+) {
+  const before = (await outcomesOf(window, mindId)).length;
+  const card = await ask(window, "ask-command", "Count the late crossings");
+  await expect(card).not.toHaveAttribute("data-answers-wait");
+  const link = card.getByTestId("own-ask-covers-more");
+  if (opened) {
+    if (!(await link.isVisible())) {
+      await pointAndClick(window, card.getByTestId("own-ask-deny"));
+      await ended(window, mindId, before);
+      return false;
+    }
+    await link.focus();
+    await window.keyboard.press("Enter");
+    await expect(link).toHaveAttribute("aria-expanded", "true");
+    await expect(card).not.toHaveAttribute("data-answers-wait");
+  }
+  await cutShort(card);
+  if (opened) await expect(link).toHaveAttribute("aria-expanded", "true");
+  const where = [
+    place,
+    await window.evaluate(() => document.documentElement.lang),
+    ...(opened ? ["Details open"] : []),
+  ];
+  const foot = await footOf(card);
+  const once = card.getByTestId("own-ask-once");
+  await scrolledTo(card, "end");
+  // Open Details drawn after the answers come between them and the Note's input.
+  if (opened) await once.focus();
+  else await keyedToOnce(window, card);
+  await expect(once).toBeFocused();
+  // Its top 2 px inside the solid foot, the rest of it past the edge: a whole pixel on Linux.
+  const underFoot = async (testId: string) => {
+    const cut = await placedAbove(card, testId, foot - 2);
+    const at = await rectIn(card, testId);
+    expect([...where, testId, cut.below, at.top > cut.bottom - foot]).toEqual([
+      ...where,
+      testId,
+      true,
+      true,
+    ]);
+  };
+  for (const key of ["Enter", "Space"] as const) {
+    for (const held of [false, true]) {
+      const cut = () => underFoot("own-ask-once");
+      await keyedUnseen(window, card, where, "own-ask-once", key, held, cut, heardCount);
+    }
+  }
+  const details = await link.isVisible();
+  if (details && !opened) {
+    const open = () => link.getAttribute("aria-expanded");
+    await link.focus();
+    for (const key of ["Enter", "Space"] as const) {
+      for (const held of [false, true]) {
+        const cut = () => underFoot("own-ask-covers-more");
+        await keyedUnseen(window, card, where, "own-ask-covers-more", key, held, cut, open);
+      }
+    }
+    // Wholly in view, it opens and shuts on the first press each time.
+    await window.keyboard.press("Enter");
+    await expect(link).toHaveAttribute("aria-expanded", "true");
+    await window.keyboard.press("Enter");
+    await expect(link).toHaveAttribute("aria-expanded", "false");
+    await once.focus();
+    await expect(card).not.toHaveAttribute("data-answers-wait");
+  }
+  // Wholly in view, the first Enter answers.
+  await expect
+    .poll(async () => [...where, await wholeShown(window, card, "own-ask-once")])
+    .toEqual([...where, true]);
+  await window.keyboard.press("Enter");
+  await ended(window, mindId, before);
+  expect([...where, await lastAnswer()]).toEqual([...where, "allow"]);
+  return details;
+}
+
+const rectIn = (card: Locator, testId: string) =>
+  card.getByTestId(testId).evaluate((node) => node.getBoundingClientRect().toJSON() as DOMRect);
+
+/** Scrolls the box a card is in so the top of its `testId` is `above` px over the box's edge. */
+async function placedAbove(card: Locator, testId: string, above: number) {
+  const end = await scrolledTo(card, "end");
+  const { top } = await rectIn(card, testId);
+  return scrolledTo(card, end.scroll - (end.bottom - above - top));
+}
+
+/** The width of the foot of the box a card is in, which the card's fade runs through. */
+const footOf = (card: Locator) =>
+  card.evaluate((node) =>
+    Number.parseFloat(getComputedStyle(node).getPropertyValue("--own-ask-foot")),
+  );
+
+/**
+ * Each answer in turn under the solid foot of the card's fade, the band by the box's edge where it
+ * is hidden whole: a press there answers nothing and scrolls nothing; the wheel there scrolls the
+ * box; Tab to one there brings it out where a press reaches it. Then Deny, its top a few pixels
+ * into the fade above that band, where it still shows, answers when pressed there.
+ */
+async function pressesChecked(window: Page, card: Locator, place: string) {
+  const where = [place, await window.evaluate(() => document.documentElement.lang)];
+  const foot = await footOf(card);
+  expect([...where, foot >= 12]).toEqual([...where, true]);
+  const rectOf = (testId: string) => rectIn(card, testId);
+  const placed = (testId: string, above: number) => placedAbove(card, testId, above);
+  const answers = await card
+    .locator('[data-testid="own-ask-answers"] > button:not([hidden])')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid") ?? ""));
+  answers.sort((one, other) => Number(other === "own-ask-once") - Number(one === "own-ask-once"));
+  for (const testId of answers) {
+    const cut = await placed(testId, foot / 2);
+    const answer = await rectOf(testId);
+    const under = answer.top > cut.bottom - foot && answer.top < cut.bottom;
+    expect([...where, testId, cut.below, under]).toEqual([...where, testId, true, true]);
+    await window.mouse.move((answer.left + answer.right) / 2, (answer.top + cut.bottom) / 2);
+    await window.mouse.down();
+    await window.mouse.up();
+    await window.waitForTimeout(800);
+    const asking = await card.isVisible();
+    expect([...where, testId, "pressed under the band, still asking", asking]).toEqual([
+      ...where,
+      testId,
+      "pressed under the band, still asking",
+      true,
+    ]);
+    const after = await scrolledTo(card, "here");
+    expect([...where, testId, "scrolled by", after.scroll - cut.scroll]).toEqual([
+      ...where,
+      testId,
+      "scrolled by",
+      0,
+    ]);
+  }
+  const [first = "own-ask-deny"] = answers;
+  const wheeled = await placed(first, foot / 2);
+  const { left, right } = await rectOf(first);
+  await window.mouse.move((left + right) / 2, wheeled.bottom - foot / 2);
+  await window.mouse.wheel(0, -40);
+  await expect
+    .poll(async () => [...where, (await scrolledTo(card, "here")).scroll < wheeled.scroll - 10])
+    .toEqual([...where, true]);
+  // Tab from what comes before the answers to the one it reaches, under the band.
+  await placed("own-ask-deny", foot / 2);
+  const reachable = await card
+    .locator('[data-testid="own-ask-answers"] > button[tabindex="0"]')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid") ?? ""));
+  expect([...where, "Tab reaches an answer", reachable.length > 0]).toEqual([
+    ...where,
+    "Tab reaches an answer",
+    true,
+  ]);
+  for (const reached of reachable) {
+    await placed(reached, foot / 2);
+    await card.getByTestId(reached).evaluate((target: HTMLElement) => {
+      const tabbable = [...document.querySelectorAll<HTMLElement>("*")].filter(
+        (node) => node.tabIndex >= 0 && node.checkVisibility({ visibilityProperty: true }),
+      );
+      const before = tabbable[tabbable.indexOf(target) - 1];
+      if (!before) throw new Error("Nothing comes before the answer to Tab from.");
+      before.focus({ preventScroll: true });
+    });
+    await window.keyboard.press("Tab");
+    await expect(card.getByTestId(reached)).toBeFocused();
+    await expect
+      .poll(async () => {
+        const shown = await scrolledTo(card, "here");
+        const answer = await rectOf(reached);
+        const x = (answer.left + answer.right) / 2;
+        const y = (answer.top + answer.bottom) / 2;
+        const hit = await window.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.dataset.testid ?? null,
+          { x, y },
+        );
+        return [...where, answer.bottom <= shown.bottom + 0.5, hit];
+      })
+      .toEqual([...where, true, reached]);
+  }
+  // Its top 8 px into the fade above the band: drawn there, faded, and taking a press.
+  const shown = await placed("own-ask-deny", foot + 8);
+  const deny = await rectOf("own-ask-deny");
+  await window.mouse.move((deny.left + deny.right) / 2, deny.top + 4);
+  await window.mouse.down();
+  await window.mouse.up();
+  expect([...where, deny.top < shown.bottom - foot]).toEqual([...where, true]);
+}
+
+test("where the folded box over the Note cuts a card at its foot, what is cut is under a fade right to the box's edge, at 100% and 125%, light and dark, in English and Chinese: no part of an answer shows in full colour in the last pixels before the edge, and none hidden there takes a press", async () => {
+  test.setTimeout(600_000);
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    const opened: boolean[] = [];
+    for (const language of ["en", "zh-CN"] as const) {
+      // The language first: on Linux the menu bar it names can change the window's height.
+      await setLanguage(window, language);
+      await unzoomed(app);
+      await setWindowSize(app, window, 900, 560);
+      for (const factor of [1, 1.25]) {
+        await zoomTo(app, window, factor, 560);
+        // A box shorter than the card, the Note's top pushed down until the card scrolls in it.
+        const cutShort = async (card: Locator) => {
+          for (const by of [0, 60, 120, 180, 240]) {
+            await pushNoteTop(window, by);
+            if ((await scrolledTo(card, 0)).most >= 60) return;
+          }
+        };
+        await edgesChecked(app, window, `at ${factor}`, mindId, cutShort, false);
+        // Asked into the box at its full height, where the card has room for its Details.
+        await pushNoteTop(window, 0);
+        opened.push(await keysChecked(window, mindId, `at ${factor}`, cutShort, true));
+        await pushNoteTop(window, 0);
+      }
+    }
+    // Allow once was among what the keys were pressed on with the card's Details open.
+    expect(opened).toContain(true);
+    await zoomTo(app, window, 1, 560);
+  } finally {
+    await app.close();
+  }
+});
+
+test("where the window's column cuts a card, below the request before it, what is cut at its foot or its top is under a fade right to the column's edge, at 100% and 125%, light and dark, in English and Chinese, and no answer hidden at its foot takes a press", async () => {
+  test.setTimeout(600_000);
+  const { app, window } = await launched();
+  try {
+    const { mindId, column } = await conversationInColumn(app, window);
+    const details: boolean[] = [];
+    const opened: boolean[] = [];
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      await unzoomed(app);
+      // Wide enough that the column still fits beside the Note at 125%.
+      await setWindowSize(app, window, 1800, 560);
+      for (const factor of [1, 1.25]) {
+        await zoomTo(app, window, factor, 560);
+        const cutShort = async (card: Locator) => {
+          await expect(column.getByTestId("own-ask-card")).toBeVisible();
+          expect((await scrolledTo(card, 0)).most).toBeGreaterThanOrEqual(60);
+        };
+        details.push(await edgesChecked(app, window, `at ${factor}`, mindId, cutShort, true));
+        opened.push(await keysChecked(window, mindId, `at ${factor}`, cutShort, true));
+      }
+    }
+    // A Details link was among what the keys were pressed on, and Allow once with it open.
+    expect([details, opened]).toEqual([
+      expect.arrayContaining([true]),
+      expect.arrayContaining([true]),
+    ]);
+    await zoomTo(app, window, 1, 560);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a card in the window's column, at its top, that what is above it moves so it no longer reaches past the column's edge, with no scroll and no change of size, stops fading there at once, and fades again when moved back; moved in two steps, first to end within a pixel past the edge, where it doesn't fade, then further, it fades at the second, and back the same way it stops fading at the first", async () => {
+  const { app, window } = await launched();
+  try {
+    const { mindId } = await conversationInColumn(app, window);
+    await setWindowSize(app, window, 1800, 560);
+    const before = (await outcomesOf(window, mindId)).length;
+    const card = await ask(window, "ask-command", "Count the late crossings");
+    await expect(card).not.toHaveAttribute("data-answers-wait");
+    // At the column's top, where nothing anchors the scroll, the card reaching past its edge.
+    const top = await scrolledTo(card, 0);
+    expect([top.most >= 60, top.below]).toEqual([true, true]);
+    // What is above the card folded away, the turns before its own and what its own shows before
+    // it, as one settling would shrink: the card now ends above the edge, the column not scrolled.
+    const folded = await card.evaluate((node) => {
+      let count = 0;
+      for (let from: Element | null = node; from && !from.matches(".note-column-body"); ) {
+        for (let at = from.previousElementSibling; at; at = at.previousElementSibling) {
+          if (!(at instanceof HTMLElement)) continue;
+          at.style.display = "none";
+          at.dataset.folded = "";
+          count += 1;
+        }
+        from = from.parentElement;
+      }
+      return count;
+    });
+    expect(folded).toBeGreaterThan(0);
+    await expect(card).not.toHaveAttribute("data-more-below");
+    const shrunk = await scrolledTo(card, "here");
+    expect([shrunk.scroll, shrunk.bottom > shrunk.once.bottom]).toEqual([0, true]);
+    // Moved down by a block above it, to end `past` px past the column's edge.
+    const movedTo = (past: number) =>
+      card.evaluate(async (node, to) => {
+        const view = node.closest<HTMLElement>(".note-column-body");
+        if (!view) throw new Error("The card is not in the column.");
+        let block = node.previousElementSibling;
+        if (!(block instanceof HTMLElement) || !("moves" in block.dataset)) {
+          block = document.createElement("div");
+          node.before(block);
+        }
+        if (!(block instanceof HTMLElement)) throw new Error("No block above the card.");
+        block.dataset.moves = "";
+        const edge = () => view.getBoundingClientRect().top + view.clientTop + view.clientHeight;
+        const height = block.getBoundingClientRect().height;
+        block.style.height = `${height + edge() + to - node.getBoundingClientRect().bottom}px`;
+        await new Promise((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+        );
+        return [
+          Math.round((node.getBoundingClientRect().bottom - edge()) * 10) / 10,
+          view.scrollTop,
+        ];
+      }, past);
+    for (const [past, fades] of [
+      [0.5, false],
+      [10, true],
+      [0.5, false],
+      [-5, false],
+    ] as const) {
+      expect(await movedTo(past)).toEqual([past, 0]);
+      await expect
+        .poll(() => card.evaluate((node) => [node.hasAttribute("data-more-below")]))
+        .toEqual([fades]);
+    }
+    await card.evaluate((node) => node.parentElement?.querySelector("[data-moves]")?.remove());
+    // Back, it reaches past the edge again, and fades there.
+    await window.evaluate(() => {
+      for (const each of document.querySelectorAll<HTMLElement>("[data-folded]")) {
+        each.style.removeProperty("display");
+        delete each.dataset.folded;
+      }
+    });
+    await expect(card).toHaveAttribute("data-more-below", "");
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
+  } finally {
+    await app.close();
+  }
+});
+
+/** Scrolls the box a card is in so the card ends `past` px past the box's edge, as near as it can. */
+async function endedPast(card: Locator, past: number) {
+  const now = await scrolledTo(card, "here");
+  const foot = await card.evaluate((node) => node.getBoundingClientRect().bottom);
+  return scrolledTo(card, now.scroll + foot - (now.bottom + past));
+}
+
+/**
+ * Scrolls the box a card is in so the card ends `past` px past the box's edge, and says where it
+ * ends, once checked that the card draws no fade there and that all of its `testId` is drawn in the
+ * box, where a press at its middle lands on it.
+ */
+async function edgeShown(window: Page, card: Locator, testId: string, past: number) {
+  const at = await endedPast(card, past);
+  const foot = await card.evaluate((node) => node.getBoundingClientRect().bottom);
+  const part = await rectIn(card, testId);
+  const hit = await window.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.dataset.testid ?? null,
+    { x: (part.left + part.right) / 2, y: (part.top + part.bottom) / 2 },
+  );
+  const ends = Math.round((foot - at.bottom) * 100) / 100;
+  const where = [testId, `the card ${ends} px past the edge`];
+  expect([
+    ...where,
+    at.below,
+    ends >= -2.5 && ends <= 1,
+    part.top >= at.top && part.bottom <= at.bottom,
+    hit,
+  ]).toEqual([...where, false, true, true, testId]);
+  return where;
+}
+
+test("in the window's column, a card ending from 2 px above the column's edge to 1 px past it, where it draws no fade, takes the first Enter on what it shows whole by the edge: Allow once, at 125%, answers, and its Details link, the card's last row at 100%, opens; 3 px past the edge, where it fades, the first Enter on either, under the fade's solid foot, only brings it into view", async () => {
+  test.setTimeout(600_000);
+  const { app, window } = await launched();
+  try {
+    const { mindId, column } = await conversationInColumn(app, window);
+    await setWindowSize(app, window, 1800, 560);
+    // From 2 px above the column's edge to within a pixel past it, where it draws no fade: at 125%
+    // a scroll moves by 0.8 px.
+    const PAST = [-2, -1, 0, 0.6];
+    const asked = async () => {
+      const card = await ask(window, "ask-command", "Count the late crossings");
+      await expect(column.getByTestId("own-ask-card")).toBeVisible();
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      await scrolledTo(card, "end");
+      return card;
+    };
+    /** Scrolls the card 3 px past the edge, its `testId` partly under the fade's solid foot. */
+    const faded = (card: Locator, testId: string) => async () => {
+      const foot = await footOf(card);
+      const at = await endedPast(card, 3);
+      const part = await rectIn(card, testId);
+      expect([testId, at.below, part.bottom > at.bottom - foot]).toEqual([testId, true, true]);
+    };
+    await zoomTo(app, window, 1.25, 560);
+    for (const past of PAST) {
+      const before = (await outcomesOf(window, mindId)).length;
+      const card = await asked();
+      await keyedToOnce(window, card);
+      const where = await edgeShown(window, card, "own-ask-once", past);
+      await window.keyboard.press("Enter");
+      await ended(window, mindId, before);
+      expect([...where, await lastAnswer()]).toEqual([...where, "allow"]);
+    }
+    let before = (await outcomesOf(window, mindId)).length;
+    let card = await asked();
+    await keyedToOnce(window, card);
+    const once = faded(card, "own-ask-once");
+    await keyedUnseen(window, card, ["125%"], "own-ask-once", "Enter", false, once, heardCount);
+    await window.keyboard.press("Enter");
+    await ended(window, mindId, before);
+    expect(await lastAnswer()).toBe("allow");
+
+    await zoomTo(app, window, 1, 560);
+    before = (await outcomesOf(window, mindId)).length;
+    card = await asked();
+    const link = card.getByTestId("own-ask-covers-more");
+    const open = () => link.getAttribute("aria-expanded");
+    for (const past of PAST) {
+      await scrolledTo(card, "end");
+      await link.focus();
+      const where = await edgeShown(window, card, "own-ask-covers-more", past);
+      await window.keyboard.press("Enter");
+      await expect.poll(async () => [...where, await open()]).toEqual([...where, "true"]);
+      // Shut again where the press keeps it. Not by scrolling it to the middle: that moves the
+      // window's own boxes too where the column can't, and the column's top goes out of the window.
+      await window.keyboard.press("Enter");
+      await expect.poll(async () => [...where, await open()]).toEqual([...where, "false"]);
+    }
+    await scrolledTo(card, "end");
+    await link.focus();
+    const details = faded(card, "own-ask-covers-more");
+    await keyedUnseen(window, card, ["100%"], "own-ask-covers-more", "Enter", false, details, open);
+    await window.keyboard.press("Enter");
+    await expect(link).toHaveAttribute("aria-expanded", "true");
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
   } finally {
     await app.close();
   }
