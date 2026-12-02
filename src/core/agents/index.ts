@@ -80,7 +80,7 @@ import {
   replyTargetId,
 } from "./askedChecks";
 import { createAgentCitations } from "./citations";
-import { AGENT_CLIENT_DEFINITIONS, clientDefinition } from "./clients";
+import { clientDefinition, NOTE_CONVERSATION_CLIENTS } from "./clients";
 import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
@@ -121,9 +121,7 @@ export const HOSTED_FLOW_SENDS: readonly DataKind[] = [
 ];
 
 /** The agents IncarnaMind can start in the background, by the client their pairing was set up for. */
-export const HOSTED_CLIENTS: readonly string[] = AGENT_CLIENT_DEFINITIONS.filter(
-  (client) => client.noteConversation === true,
-).map((client) => client.id);
+export const HOSTED_CLIENTS: readonly string[] = NOTE_CONVERSATION_CLIENTS;
 
 /** Agents whose connect sheet agrees to running them in the background at connect time. */
 const HOSTED_ON_CONNECT: readonly string[] = ["claude-code", "codex"];

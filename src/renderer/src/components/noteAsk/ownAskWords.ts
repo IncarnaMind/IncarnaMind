@@ -220,7 +220,7 @@ export function doingOf(
   return t(key, { summary: doing.summary, agent: ask.agent });
 }
 
-const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
+const STEERED: Partial<Record<NonNullable<NoteAction["steers"]>, string>> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
@@ -231,7 +231,7 @@ const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
  * whose file it is, which may not be the AI asking.
  */
 export const steersWords = (t: Translate, agent: NonNullable<NoteAction["steers"]>): string =>
-  t("ownAsk.steers", { agent: STEERED[agent] });
+  t("ownAsk.steers", { agent: STEERED[agent] ?? agent });
 
 /** Text cut to about `most` characters, its start kept. */
 const cut = (text: string, most: number) =>

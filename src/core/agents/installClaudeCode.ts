@@ -14,8 +14,9 @@ const INSTALLER_SERVICE: ExternalService = {
 
 const INSTALL_FLOW_SENDS = ["installer-request"] as const;
 
-/** Clients whose presence means the User already has a command-line AI on this computer. */
-const CLI_CLIENT_IDS = new Set(["claude-code", "opencode"]);
+/** Whether any command-line AI ready for Note conversations is already installed here. */
+const hasCliAgent = (clients: readonly AgentClient[]) =>
+  clients.some((client) => client.noteConversationReady === true);
 
 export interface ClaudeCodeInstallControllerOptions {
   installer: ClaudeCodeInstaller | undefined;
@@ -148,14 +149,13 @@ export function createClaudeCodeInstallController(options: ClaudeCodeInstallCont
         return {
           supported: false,
           installed: false,
-          cliAgentPresent: clients.some((c) => CLI_CLIENT_IDS.has(c.id) && c.installed),
+          cliAgentPresent: hasCliAgent(clients),
           directory: "~/.local/bin",
         };
       }
       const binary = await installer.findBinary();
       const installed = binary !== null;
-      const cliAgentPresent =
-        installed || clients.some((c) => CLI_CLIENT_IDS.has(c.id) && c.installed);
+      const cliAgentPresent = installed || hasCliAgent(clients);
       return {
         supported: true,
         installed,

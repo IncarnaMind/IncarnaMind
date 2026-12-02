@@ -61,6 +61,7 @@ import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../
 import type { Database } from "../storage";
 import type { AgentNoteFolderParts } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
+import { isNoteConversationClient } from "./clients";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 
 /**
@@ -383,9 +384,7 @@ const toCheckDoc = (raw: Uint8Array | null | undefined): Uint8Array | null =>
 
 /** The command-line AI a pairing runs in the background, a Note's conversation with it. */
 const clientOf = (pairing: AgentPairing): OwnAiClient | null =>
-  pairing.client === "claude-code" || pairing.client === "codex" || pairing.client === "opencode"
-    ? pairing.client
-    : null;
+  isNoteConversationClient(pairing.client) ? pairing.client : null;
 
 const canRun = (pairing: AgentPairing) => clientOf(pairing) !== null;
 

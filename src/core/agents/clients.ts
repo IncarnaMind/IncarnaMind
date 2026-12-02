@@ -111,7 +111,7 @@ export interface PromptLink {
 
 const SHARED_SKILLS = [".agents", "skills"] as const;
 
-export const AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] = [
+const CLIENT_DEFINITIONS = [
   {
     id: "claude-desktop",
     name: "Claude",
@@ -529,7 +529,29 @@ export const AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] = [
     ],
   },
   { id: "other", name: "", setup: "manual" },
-];
+] as const satisfies readonly ClientDefinition[];
+
+export const AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] = CLIENT_DEFINITIONS;
+
+/** Command-line AIs IncarnaMind runs directly for a Note's conversation, from their definitions. */
+export type NoteConversationClientId = Extract<
+  (typeof CLIENT_DEFINITIONS)[number],
+  { readonly noteConversation: true }
+>["id"];
+
+/** Every client whose definition enables direct Note conversations, in catalog order. */
+export const NOTE_CONVERSATION_CLIENTS: readonly NoteConversationClientId[] =
+  CLIENT_DEFINITIONS.flatMap((client) =>
+    "noteConversation" in client && client.noteConversation === true ? [client.id] : [],
+  );
+
+const NOTE_CONVERSATION_CLIENT_SET: ReadonlySet<string> = new Set(NOTE_CONVERSATION_CLIENTS);
+
+/** Whether `client` is a command-line AI whose definition enables direct Note conversations. */
+export const isNoteConversationClient = (
+  client: string | null | undefined,
+): client is NoteConversationClientId =>
+  typeof client === "string" && NOTE_CONVERSATION_CLIENT_SET.has(client);
 
 /** The settings files IncarnaMind wrote for a pairing's agent, if it writes any. */
 export function settingsFilesFor(client: string | null): readonly SettingsFile[] {

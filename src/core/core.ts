@@ -89,6 +89,7 @@ import {
 import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
+import { NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import {
@@ -10692,9 +10693,10 @@ export function createCore(adapters: CoreAdapters): Core {
     ownAiRunsHere: async () => {
       const runner = adapters.ownAi;
       if (!runner) return [];
-      const clients = ["claude-code", "codex", "opencode"] as const;
-      const here = await Promise.all(clients.map((client) => runner.installed(client)));
-      return clients.filter((_, at) => here[at]);
+      const here = await Promise.all(
+        NOTE_CONVERSATION_CLIENTS.map((client) => runner.installed(client)),
+      );
+      return NOTE_CONVERSATION_CLIENTS.filter((_, at) => here[at]);
     },
     frontAgent: (pairingId) => agentAsk.front(pairingId),
     editDeck: (input) => writingDeck(deckSittings.edit(input)),

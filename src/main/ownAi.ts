@@ -1030,9 +1030,14 @@ export function createOwnAi({
     choosesModes: (client) => client === "claude-code",
 
     async installed(client) {
-      if (client === "codex") return (await codex()) !== null;
-      if (client === "opencode") return (await opencode()) !== null;
-      return command !== null && (await resolveCommand(command)) !== null;
+      switch (client) {
+        case "codex":
+          return (await codex()) !== null;
+        case "opencode":
+          return (await opencode()) !== null;
+        case "claude-code":
+          return command !== null && (await resolveCommand(command)) !== null;
+      }
     },
 
     async folder(key) {
@@ -1125,6 +1130,8 @@ export function createOwnAi({
         }
         return checked.status;
       }
+      const claude: "claude-code" = client;
+      void claude;
       if (command === null) return { kind: "missing" };
       const executable = (await resolveCommand(command)) ?? command;
       const identity = await identityOf(executable);
@@ -1148,6 +1155,8 @@ export function createOwnAi({
     async run(request) {
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
+      const claude: "claude-code" = request.client;
+      void claude;
       if (command === null) return { kind: "failed", reason: "other" };
       const { conversation } = request;
       const ready = conversation ? await folderReady(conversation.key) : undefined;
