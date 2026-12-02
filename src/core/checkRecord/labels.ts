@@ -1,10 +1,11 @@
 import { SENTENCE_RESULT_LABELS } from "../../shared/claimChecks";
+import type { HeadVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import type { CitationCheck, RecordCiteResult, SignOffNow } from "../api";
 import type { ModelDescription, ModelPlace } from "../chatModelNames";
 import type { Language } from "../language";
-import type { RecordCiteItem, RecordItem, TextOrigin } from "./read";
+import type { PartCheck, RecordCiteItem, RecordItem, TextOrigin } from "./read";
 import { recordCiteTranslatorFor } from "./strings";
 
 export type Translator = (key: MessageKey, params?: MessageParams) => string;
@@ -25,12 +26,27 @@ const CITATION_RESULTS: Readonly<Record<CitationCheck | "gone", MessageKey>> = {
   checking: "aiStatement.citations.checking",
 };
 
-/** A result's words are the AI use statement's, so one result has one name. */
+const HEAD_WORDS: Readonly<Record<HeadVerdictWord, MessageKey>> = {
+  overstated: "claim.why.overstated",
+  "partly-supported": "claim.why.partly-supported",
+  "units-may-differ": "claim.why.unitsMayDiffer",
+};
+
+/** A result's words match the card's own verdict words, from existing strings. */
 export function resultKey(item: RecordItem): MessageKey {
-  return item.kind === "sentence"
-    ? SENTENCE_RESULT_LABELS[item.result]
-    : CITATION_RESULTS[item.result];
+  if (item.kind === "sentence") {
+    if (item.verdictWord) return HEAD_WORDS[item.verdictWord];
+    return SENTENCE_RESULT_LABELS[item.result];
+  }
+  return CITATION_RESULTS[item.result];
 }
+
+/**
+ * What the check record prints under "What it says": a supported sentence keeps only its verdict
+ * and Passage, never an explanation, even on older marks that stored one.
+ */
+export const shownSays = (item: RecordItem): string | null =>
+  item.kind === "sentence" && item.result === "supported" ? null : item.says;
 
 export function recordCiteResultLabel(
   outcome: RecordCiteResult["outcome"],
@@ -59,8 +75,10 @@ export const ORIGIN_LABELS: Readonly<Record<TextOrigin, MessageKey>> = {
   other: "checkRecord.origin.other",
 };
 
-export const KIND_LABELS: Readonly<Record<RecordItem["kind"], MessageKey>> = {
+export const KIND_LABELS: Readonly<Record<RecordItem["kind"] | "part" | "passage", MessageKey>> = {
   sentence: "checkRecord.kind.sentence",
+  part: "checkRecord.kind.part",
+  passage: "checkRecord.kind.passage",
   citation: "checkRecord.kind.citation",
 };
 
@@ -91,6 +109,17 @@ export function checkedBy(
   return model
     ? { name: model.name, place: placeText(model.place, t) }
     : { name: t("checkRecord.notRecorded"), place: null };
+}
+
+export function partCheckerOf(
+  check: PartCheck | null,
+  t: Translator,
+): { name: string; place: string | null; at: string | null } | null {
+  if (!check) return null;
+  const { model, at } = check;
+  return model
+    ? { name: model.name, place: placeText(model.place, t), at }
+    : { name: t("checkRecord.notRecorded"), place: null, at };
 }
 
 /**

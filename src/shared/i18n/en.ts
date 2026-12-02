@@ -5606,6 +5606,8 @@ export const en = {
   "checkRecord.models.one": "{model}, 1 sentence check",
   "checkRecord.models.other": "{model}, {count} sentence checks",
   "checkRecord.kind.sentence": "Sentence",
+  "checkRecord.kind.part": "Part",
+  "checkRecord.kind.passage": "Passage",
   "checkRecord.kind.citation": "Citation",
   "checkRecord.sentences.heading": "Sentences checked against the Documents ({count})",
   "checkRecord.sentences.none": "No sentence has been checked.",
@@ -5630,6 +5632,8 @@ export const en = {
   "checkRecord.column.service": "Service",
   "checkRecord.column.checked": "Checked (UTC)",
   "checkRecord.column.person": "Checked by a person",
+  "checkRecord.column.sentenceNumber": "Sentence number",
+  "checkRecord.keptInsideUnnamed": "Kept inside its Folder",
   "checkRecord.person": "{name} · {time}",
   "checkRecord.notInNote": "Not in this note now",
   "checkRecord.person.changed": "{name} · {time} · changed since",
@@ -9057,6 +9061,7 @@ export const en = {
     "Sentence {n} wasn’t marked because {cite} couldn’t be kept; cite that passage again with cite or run_analysis, then report sentence {n} again.",
   "agents.check.evidenceUnkept.ended":
     "Sentence {n} was marked not checked because {cite} couldn’t be kept; continue with any remaining sentences.",
+  "agents.check.reasonKeptInside": "The reason is kept inside a Folder this agent doesn’t reach.",
   "agents.check.unknownSentence.one": "Sentence {sentences} is not in this check.",
   "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
   "agents.check.nextDrawFailed":

@@ -5315,6 +5315,8 @@ export const zhCN = {
   "checkRecord.models.one": "{model}，1 次句子核对",
   "checkRecord.models.other": "{model}，{count} 次句子核对",
   "checkRecord.kind.sentence": "句子",
+  "checkRecord.kind.part": "部分",
+  "checkRecord.kind.passage": "段落",
   "checkRecord.kind.citation": "引用",
   "checkRecord.sentences.heading": "对照文档核对的句子（{count}）",
   "checkRecord.sentences.none": "还没有核对过任何句子。",
@@ -5339,6 +5341,8 @@ export const zhCN = {
   "checkRecord.column.service": "服务",
   "checkRecord.column.checked": "核对时间（UTC）",
   "checkRecord.column.person": "人工核对",
+  "checkRecord.column.sentenceNumber": "句子序号",
+  "checkRecord.keptInsideUnnamed": "仅在所在文件夹内使用",
   "checkRecord.person": "{name} · {time}",
   "checkRecord.notInNote": "当前笔记中没有",
   "checkRecord.person.changed": "{name} · {time} · 核对后已改动",
@@ -8470,6 +8474,7 @@ export const zhCN = {
     "第 {n} 句尚未标记，因为{cite}无法保留；请用 cite 或 run_analysis 重新引用该段落，再重新交回第 {n} 句。",
   "agents.check.evidenceUnkept.ended":
     "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
+  "agents.check.reasonKeptInside": "原因保存在未与这个智能体共享的文件夹内。",
   "agents.check.unknownSentence.one": "第 {sentences} 句不在这次核对中。",
   "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
   "agents.check.nextDrawFailed":

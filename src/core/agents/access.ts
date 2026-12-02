@@ -45,6 +45,7 @@ import {
   withShownName,
 } from "../../shared/citations";
 import { CHANGE_CHARS, givenChange } from "../../shared/claimChange";
+import type { PartVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
 import { gap, unitsOf } from "../../shared/i18n/join";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
@@ -728,6 +729,13 @@ export interface AgentCheckYourselfInput extends AgentCheckMindInput {
   task?: string;
 }
 
+/** One part of a multi-part checked claim, strictly inside the agent's reach. */
+export interface AgentCheckedClaimPart {
+  word: PartVerdictWord;
+  says: string | null;
+  document: string | null;
+}
+
 /** A claim of a checked Note that needs a look, isn't checked or can be cited. */
 export interface AgentCheckedClaim {
   sentence: string;
@@ -738,6 +746,9 @@ export interface AgentCheckedClaim {
     | "supported"
     | "citation-not-found"
     | "unsupported"
+    | "overstated"
+    | "partly-supported"
+    | "units-may-differ"
     | "contradicted"
     | "not-found"
     | "not-checked"
@@ -748,7 +759,7 @@ export interface AgentCheckedClaim {
    * or "beyond-reach": the User had it checked against Documents this agent may not read.
    */
   reason: string | null;
-  /** What the Document says, in the check's words; null when it gave none. */
+  /** What the Document says, in the check's words; null when it gave none or only parts carry reasons. */
   says: string | null;
   /** The Passage it was judged on: its Document, Location and quote; null when none backs it. */
   document: string | null;
@@ -756,6 +767,8 @@ export interface AgentCheckedClaim {
   quote: string | null;
   /** A token to cite that quote by, when it is found in its Document now. */
   cite: string | null;
+  /** Per-part verdict, reason and Document when the sentence was judged in parts, inside reach. */
+  parts?: AgentCheckedClaimPart[];
 }
 
 /** A Note's results, counted as its page counts them. */
@@ -6786,18 +6799,70 @@ export function createAgentAccess(
       const sentence = clip(item.text, READY_QUOTE_CHARS);
       const { group } = item;
       if (beyond(item)) {
-        return { sentence, group, result: "not-checked", reason: "beyond-reach", ...unsaid };
+        return {
+          sentence,
+          group,
+          result: "not-checked",
+          reason: "beyond-reach",
+          ...unsaid,
+          ...(item.walledReason && { says: item.says ?? t("agents.check.reasonKeptInside") }),
+        };
       }
       // What the page calls Supported, not yet cited reads Supported here, not as the Not checked, found elsewhere it is stored as.
       const claim = {
         sentence,
         group,
-        result: group === "canBeCited" ? ("supported" as const) : CLAIM_RESULTS[item.result],
+        result:
+          group === "canBeCited"
+            ? ("supported" as const)
+            : (item.verdictWord ?? CLAIM_RESULTS[item.result]),
         reason: group === "canBeCited" ? null : item.reason,
       };
       // A sentence whose check no longer stands (including after a grant or Library change) keeps no prior explanation or evidence.
       if (group === "notChecked") {
+        if (item.walledReason) {
+          return {
+            ...claim,
+            result: "not-checked",
+            reason: "beyond-reach",
+            ...unsaid,
+            says: item.says ?? t("agents.check.reasonKeptInside"),
+          };
+        }
         return { ...claim, ...unsaid };
+      }
+      // A sentence judged in parts keeps nothing at the head and lists each part's word, reason and Document inside reach.
+      if (group === "needLook" && item.parts && item.parts.length > 0) {
+        const language = deps.language();
+        const parts = item.parts.map((part): AgentCheckedClaimPart => {
+          const partJudgedOn = part.judgedOn ? citationOf(part.judgedOn) : null;
+          if (partJudgedOn?.documentId === LIBRARY_FACTS && part.evidence) {
+            if (
+              libVersion === null ||
+              partJudgedOn.contentHash !== libVersion ||
+              partJudgedOn.location?.kind !== "library" ||
+              partJudgedOn.location.source.kind !== "scope"
+            ) {
+              return { word: part.word, says: null, document: null };
+            }
+            return {
+              word: part.word,
+              says:
+                part.supported || part.says === null ? null : clip(part.says, EXPLANATION_CHARS),
+              document: sourceWords(partJudgedOn.location.source, t, language),
+            };
+          }
+          if (!partJudgedOn || !part.evidence || !inScope.has(partJudgedOn.documentId)) {
+            return { word: part.word, says: null, document: null };
+          }
+          read.add(partJudgedOn.documentId);
+          return {
+            word: part.word,
+            says: part.supported || part.says === null ? null : clip(part.says, EXPLANATION_CHARS),
+            document: part.evidence.name,
+          };
+        });
+        return { ...claim, ...unsaid, parts };
       }
       // A sentence that can be cited is given the Passage an Add would cite, not the one it rests on.
       const passage = group === "canBeCited" ? item.toCite : item;
