@@ -304,6 +304,113 @@ describe("only the job's own words", () => {
     expect(nothing.gaps).toEqual([{ what: "The nightly's jobs", why: "none of them ran" }]);
     const named = nightFromJobs(run, [], new Map(), { ci: { result: "failure" } });
     expect(named.red).toEqual(["ci: the job failed"]);
+
+    const bothSilent = nightFromJobs(
+      run,
+      [
+        {
+          id: 6,
+          name: "Packaged app (macOS)",
+          conclusion: "failure",
+          steps: [
+            { name: "Build the packaged app", conclusion: "failure" },
+            { name: "The sweep and the OS sandbox (macOS)", conclusion: "failure" },
+          ],
+        },
+      ],
+      new Map(),
+    );
+    expect(bothSilent.red).toEqual([
+      "Packaged app (macOS): Build the packaged app",
+      "Packaged app (macOS): The sweep and the OS sandbox (macOS)",
+    ]);
+
+    const mixedCrash = nightFromJobs(
+      run,
+      [
+        {
+          id: 7,
+          name: "Packaged app (macOS)",
+          conclusion: "failure",
+          steps: [
+            { name: "Exercise the packaged app's real engines", conclusion: "failure" },
+            { name: "The sweep and the OS sandbox (macOS)", conclusion: "failure" },
+          ],
+        },
+      ],
+      new Map([
+        [
+          7,
+          [
+            "  1 failed",
+            "    e2e/packaged/transcription.packaged.ts:223:7 › a speaker handoff gets two turns",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    expect(mixedCrash.red).toEqual([
+      "e2e/packaged/transcription.packaged.ts › a speaker handoff gets two turns",
+      "Packaged app (macOS): The sweep and the OS sandbox (macOS)",
+    ]);
+
+    const bothNamed = nightFromJobs(
+      run,
+      [
+        {
+          id: 8,
+          name: "Packaged app (macOS)",
+          conclusion: "failure",
+          steps: [
+            { name: "Exercise the packaged app's real engines", conclusion: "failure" },
+            { name: "The sweep and the OS sandbox (macOS)", conclusion: "failure" },
+          ],
+        },
+      ],
+      new Map([
+        [
+          8,
+          [
+            "  1 failed",
+            "    e2e/packaged/transcription.packaged.ts:223:7 › a speaker handoff gets two turns",
+            "  19 passed (7.9m)",
+            " FAIL tests/main/sandbox.test.ts > blocks outside reads",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    expect(bothNamed.red).toEqual([
+      "e2e/packaged/transcription.packaged.ts › a speaker handoff gets two turns",
+      "tests/main/sandbox.test.ts › blocks outside reads",
+    ]);
+
+    const adjacent = nightFromJobs(
+      run,
+      [
+        {
+          id: 9,
+          name: "Packaged app (macOS)",
+          conclusion: "failure",
+          steps: [
+            { name: "Exercise the packaged app's real engines", conclusion: "failure" },
+            { name: "The sweep and the OS sandbox (macOS)", conclusion: "failure" },
+          ],
+        },
+      ],
+      new Map([
+        [
+          9,
+          [
+            "  1 failed",
+            "    e2e/packaged/transcription.packaged.ts:223:7 › a speaker handoff gets two turns",
+            " FAIL tests/main/sandbox.test.ts > blocks outside reads",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    expect(adjacent.red).toEqual([
+      "e2e/packaged/transcription.packaged.ts › a speaker handoff gets two turns",
+      "tests/main/sandbox.test.ts › blocks outside reads",
+    ]);
   });
 
   // protects=the real-model workflow's status is trusted when it speaks, and a job that failed or was cancelled with no word in it is never green; fails_when=a missing or empty status reads as a pass, or a night with no credit reads as red; no_claim=none.
@@ -474,6 +581,20 @@ describe("the workflows' report jobs", () => {
     expect(report).toMatch(/^ {6}issues: write$/m);
     expect(report).not.toContain("secrets.");
     expect(report).toContain("github.token");
+  });
+
+  // protects=Nightly keeps macOS packaged and sandbox checks on one macOS runner so Nightly doesn't contend for two, while running the sandbox step even when an earlier packaged step fails and sizing the job timeout for both (#1741)
+  test("nightly.yml runs the macOS sweep and sandbox inside packaged-macos even after an earlier failure", () => {
+    const nightly = workflows.find((each) => each.file === "nightly.yml")?.text ?? "";
+    const jobs = jobsOf(nightly);
+    expect(jobs.has("run-code-macos")).toBe(false);
+    const mac = jobs.get("packaged-macos") ?? "";
+    expect(mac).toMatch(/^ {4}runs-on: macos-latest$/m);
+    expect(mac).toMatch(/^ {4}timeout-minutes: 65$/m);
+    expect(mac).toContain("- name: The sweep and the OS sandbox (macOS)");
+    expect(mac).toMatch(
+      /- name: The sweep and the OS sandbox \(macOS\)\n {8}id: sandbox\n {8}if: \$\{\{ !cancelled\(\) \}\}/,
+    );
   });
 });
 

@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import type { CoreBridge, MeetingTranscript } from "../src/core/api";
+import { ALL_SHARED_ID, type CoreBridge, type MeetingTranscript } from "../src/core/api";
+import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import {
   closeSettings,
   createDataFolder,
@@ -429,5 +430,151 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect.poll(async () => (await mindsOf(window)).length).toBe(1);
     expect(await meetings(window)).toEqual([]);
     await app.close();
+  });
+}
+
+for (const scenario of [
+  {
+    name: "with no AI on the machine",
+    ownAi: undefined,
+    connect: "none" as const,
+    expectedRuns: [] as string[],
+    expectedFoot: "no-ai" as const,
+  },
+  {
+    name: "with an AI on the machine, not connected",
+    ownAi: process.execPath,
+    connect: "none" as const,
+    expectedRuns: ["claude-code"],
+    expectedFoot: "no-ai" as const,
+  },
+  {
+    name: "with an AI on the machine and connected to this Note",
+    ownAi: process.execPath,
+    connect: "all" as const,
+    expectedRuns: ["claude-code"],
+    expectedFoot: "note-ask" as const,
+  },
+  {
+    name: "with an AI on the machine connected only to another Folder",
+    ownAi: process.execPath,
+    connect: "other-folder" as const,
+    expectedRuns: ["claude-code"],
+    expectedFoot: "no-ai" as const,
+  },
+]) {
+  test(`MeetingFoot keeps its exact position from frame 0 while ownAiRunsHere takes 500 ms (${scenario.name})`, async () => {
+    if (scenario.connect !== "none") {
+      test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
+    }
+    const { app, window } = await launchApp(dataDir, {
+      ...(scenario.ownAi && { ownAi: scenario.ownAi }),
+      extraEnv: { INCARNAMIND_TEST_OWN_AI_INSTALLED_MS: "500" },
+    });
+    try {
+      await setWindowSize(app, window, 1100, 900);
+      await dismissChatSetup(window);
+      if (scenario.connect !== "none") {
+        await window.evaluate(
+          async ({ mode, allShared }) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            await bridge.setAgentsEnabled(true);
+            const folderIds =
+              mode === "all"
+                ? [allShared]
+                : [(await bridge.createLibraryGroup({ name: "Other", description: "" })).id];
+            await bridge.connectAgent({
+              name: "Claude Code",
+              client: "claude-code",
+              folderIds,
+              propose: true,
+            });
+          },
+          { mode: scenario.connect, allShared: ALL_SHARED_ID },
+        );
+      }
+
+      // Sample MeetingFoot's box on every painted frame from its first appearance until a full
+      // 500 ms ownAiRunsHere round-trip has resolved after recording begins (#1741).
+      await window.evaluate(() => {
+        const boxes: { at: number; left: number; top: number; right: number; bottom: number }[] =
+          [];
+        const started = performance.now();
+        let active = true;
+        const globalState = globalThis as unknown as {
+          meetingFootBoxes: typeof boxes;
+          stopMeetingFootWatch: () => void;
+        };
+        globalState.meetingFootBoxes = boxes;
+        globalState.stopMeetingFootWatch = () => {
+          active = false;
+        };
+        const tick = () => {
+          const foot = document.querySelector('[data-testid="meeting-foot"]');
+          if (foot) {
+            const rect = foot.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              boxes.push({
+                at: Math.round(performance.now() - started),
+                left: Math.round(rect.left),
+                top: Math.round(rect.top),
+                right: Math.round(rect.right),
+                bottom: Math.round(rect.bottom),
+              });
+            }
+          }
+          if (active) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+
+      await pointAndClick(window, window.getByTestId("plus-menu"));
+      await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+      await expect(control(window)).toHaveAttribute("data-status", "recording");
+
+      const runsHere = await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.ownAiRunsHere(),
+      );
+      expect(runsHere).toEqual(scenario.expectedRuns);
+      if (scenario.expectedFoot === "note-ask") {
+        await expect(window.getByTestId("note-ask-input")).toBeVisible();
+      } else {
+        await expect(window.getByTestId("note-ask-no-ai")).toBeVisible();
+      }
+      await window.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+
+      const boxes = await window.evaluate(() => {
+        const globalState = globalThis as unknown as {
+          meetingFootBoxes: {
+            at: number;
+            left: number;
+            top: number;
+            right: number;
+            bottom: number;
+          }[];
+          stopMeetingFootWatch: () => void;
+        };
+        globalState.stopMeetingFootWatch();
+        return globalState.meetingFootBoxes;
+      });
+      expect(boxes.length, "MeetingFoot painted across multiple frames").toBeGreaterThan(2);
+      for (const edge of ["left", "top", "right", "bottom"] as const) {
+        const values = boxes.map((box) => box[edge]);
+        expect(
+          Math.max(...values) - Math.min(...values),
+          `${edge} shifted across frames: ${JSON.stringify(boxes)}`,
+        ).toBe(0);
+      }
+
+      const sheet = await openMeetingSheet(window);
+      await expect(sheet).toBeVisible();
+    } finally {
+      await app.close();
+    }
   });
 }

@@ -1,11 +1,30 @@
+import {
+  type AgentPairing,
+  ALL_SHARED_ID,
+  type LibraryGroup,
+  NOT_IN_A_FOLDER_ID,
+} from "../../../../core/api";
+import { foldersReached } from "../../agentFolders";
 import { useAgentsToAskRead, useNoModel, useReadAgentsToAsk } from "../../askYourAi";
 import { useT } from "../../i18n";
-import { useNoAiForNote, useOwnAiPillAt } from "../../ownAiPanel";
+import { useNoAiForNote, useOwnAiOnly, useOwnAiPillAt } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { noAiFor } from "../ExampleLine";
 import { ProblemLine } from "../ProblemLine";
 import { NoteCantReadLine } from "./NoteCantReadLine";
 import { OwnAiPill } from "./OwnAiPill";
+
+function anyReachesFolder(
+  connected: readonly AgentPairing[],
+  folderId: string | null,
+  groups: readonly LibraryGroup[],
+): boolean {
+  return connected.some((agent) =>
+    folderId === null
+      ? agent.folderIds.includes(ALL_SHARED_ID) || agent.folderIds.includes(NOT_IN_A_FOLDER_ID)
+      : foldersReached(groups, agent.folderIds).includes(folderId),
+  );
+}
 
 /**
  * A Note's foot, where its own input stands, when that input can't show for a User whose own AI
@@ -18,14 +37,37 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   const t = useT();
   const pill = useOwnAiPillAt(mindId);
   const noAi = useNoAiForNote(mindId);
+  const only = useOwnAiOnly();
   const noModel = useNoModel();
   useReadAgentsToAsk(null);
   const connected = useAgentsToAskRead(null);
+  const agents = useAgentsToAskRead(mindId);
+  const folderId = useAppStore(
+    (state) => state.minds.find((each) => each.id === mindId)?.folderId ?? null,
+  );
+  const folders = useAppStore((state) => state.library?.groups);
   const openSettings = useAppStore((state) => state.openSettings);
   if (pill) {
     return (
       <div data-testid="note-foot-ask" data-mind-id={mindId} className="mind-measure note-foot-ask">
         <OwnAiPill {...pill} />
+      </div>
+    );
+  }
+  // Keep one line of room while the "no AI" line's read is still in flight so the foot above it
+  // (such as a Meeting's control) never shifts under a pointer (#1741).
+  const keepRoom =
+    only === true &&
+    !example &&
+    (connected === null ||
+      (connected.length > 0 &&
+        agents === null &&
+        folders !== undefined &&
+        !anyReachesFolder(connected, folderId, folders)));
+  if (keepRoom) {
+    return (
+      <div aria-hidden="true" className="mind-measure note-foot-ask">
+        <span className="font-sans text-ui leading-5">&nbsp;</span>
       </div>
     );
   }

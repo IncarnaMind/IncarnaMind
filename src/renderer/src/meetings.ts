@@ -5,6 +5,7 @@ import type { AudioSource, Meeting, Settings, ShareableWindow } from "../../core
 import { meetingTimeAt } from "../../shared/blockTimes";
 import { isPartialMeetingFill } from "../../shared/meetingFill";
 import { mindName } from "../../shared/naming";
+import { preloadAgentsToAsk } from "./askYourAi";
 import { core, files } from "./core";
 import { errorMessage } from "./errors";
 import { translateNow } from "./i18n";
@@ -172,6 +173,7 @@ export const useMeetings = create<MeetingsState>()((set, get) => {
       }));
       useAppStore.setState({ bodyToFocus: memo.mindId });
       if (!emptyInFront) {
+        await preloadAgentsToAsk(memo.mindId);
         await useAppStore.getState().changeLayout({
           type: "open",
           item: { kind: "mind", mindId: memo.mindId },
@@ -235,6 +237,7 @@ export const useMeetings = create<MeetingsState>()((set, get) => {
         const folderId = folderInView(layout, minds);
         const meeting = await core.createMeeting(folderId ? { folderId } : undefined);
         created = meeting.id;
+        await preloadAgentsToAsk(meeting.mindId);
         await startMade(meeting, () =>
           // A tab of its own, as New Mind opens one: never in place of the Mind the User is in.
           useAppStore.getState().changeLayout({
