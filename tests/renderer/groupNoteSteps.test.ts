@@ -14,6 +14,7 @@ import {
 } from "../../src/renderer/src/components/noteAsk/groupNoteSteps";
 import { doingOf, failedCallText } from "../../src/renderer/src/components/noteAsk/ownAskWords";
 import { translate } from "../../src/shared/i18n";
+import { countUniqueReads } from "../../src/shared/noteRead";
 
 const readDoc = (documentId: string, summary: string, part?: number): NoteStep => ({
   kind: "call",
@@ -174,6 +175,62 @@ describe("groupNoteSteps (#3940)", () => {
     ]);
     expect(failedStepsOf(steps)).toEqual([unreadable, failedOwn]);
   });
+
+  // protects=entry keys use Document/Folder ids never localized text, so two different batches sharing the first two names stay distinct while two parts of one Folder merge and sum unique ids (#3977); fails_when=distinct batches collapse on localized text or Folder parts fail to merge
+  test("keys batches by ids and merges multi-part Folder reads by folderId", () => {
+    const batchA: NoteStep = {
+      kind: "call",
+      tool: "read_passages",
+      summary: "Meeting, Meeting and 1 more",
+      done: true,
+      documentIds: ["d1", "d2", "d3"],
+      readBatch: { names: ["Meeting", "Meeting"], total: 3 },
+    };
+    const batchB: NoteStep = {
+      kind: "call",
+      tool: "read_passages",
+      summary: "Meeting, Meeting and 1 more",
+      done: true,
+      documentIds: ["d4", "d5", "d6"],
+      readBatch: { names: ["Meeting", "Meeting"], total: 3 },
+    };
+    const groupedBatches = groupNoteSteps([batchA, batchB]);
+    expect(groupedBatches).toHaveLength(1);
+    const [batchRow] = groupedBatches;
+    expect(batchRow?.kind).toBe("reads");
+    if (batchRow?.kind === "reads") {
+      expect(batchRow.documents).toHaveLength(2);
+      expect(batchRow.documents[0]?.key).not.toBe(batchRow.documents[1]?.key);
+      expect(countUniqueReads(batchRow.documents)).toBe(6);
+    }
+
+    const folderPart1: NoteStep = {
+      kind: "call",
+      tool: "read_passages",
+      summary: "Harbour · 6 Documents",
+      done: true,
+      documentIds: ["h1", "h2", "h3", "h4", "h5", "h6"],
+      readBatch: { names: ["Doc 1", "Doc 2"], total: 6, folderId: "f-harbour", folder: "Harbour" },
+    };
+    const folderPart2: NoteStep = {
+      kind: "call",
+      tool: "read_passages",
+      summary: "Harbour · 6 Documents",
+      done: true,
+      documentIds: ["h6", "h7", "h8", "h9", "h10", "h11"],
+      readBatch: { names: ["Doc 6", "Doc 7"], total: 6, folderId: "f-harbour", folder: "Harbour" },
+    };
+    const groupedFolder = groupNoteSteps([folderPart1, folderPart2]);
+    expect(groupedFolder).toHaveLength(1);
+    const [folderRow] = groupedFolder;
+    expect(folderRow?.kind).toBe("reads");
+    if (folderRow?.kind === "reads") {
+      expect(folderRow.documents).toHaveLength(1);
+      expect(folderRow.documents[0]?.key).toBe("folder:f-harbour");
+      expect(folderRow.documents[0]?.readBatch?.total).toBe(11);
+      expect(countUniqueReads(folderRow.documents)).toBe(11);
+    }
+  });
 });
 
 describe("trailingReadRun and liveReadRun (#3940)", () => {
@@ -269,6 +326,46 @@ describe("localized step counts and failure wording (#3940)", () => {
           t,
         ),
       ).toBe(language === "en" ? "Reading 10 Documents" : "正在读 10 个文档");
+      // Single 40-Document batch keeps its bounded label even though count is 40; adding another Document switches to the total count.
+      const batch40 = { names: ["Doc 01", "Doc 02"], total: 40 } as const;
+      expect(
+        doingOf(
+          {
+            doing: {
+              kind: "call",
+              tool: "read_passages",
+              summary: "Doc 01, Doc 02 and 38 more",
+              count: 40,
+              readBatch: batch40,
+            },
+            quiet: false,
+            agent: "Claude Code",
+            documentsFound: 40,
+          },
+          t,
+        ),
+      ).toBe(
+        language === "en"
+          ? "Reading “Doc 01”, “Doc 02” and 38 more"
+          : "正在读“Doc 01”、“Doc 02”等 40 个文档",
+      );
+      expect(
+        doingOf(
+          {
+            doing: {
+              kind: "call",
+              tool: "read_passages",
+              summary: "Doc 01, Doc 02 and 38 more",
+              count: 41,
+              readBatch: batch40,
+            },
+            quiet: false,
+            agent: "Claude Code",
+            documentsFound: 41,
+          },
+          t,
+        ),
+      ).toBe(language === "en" ? "Reading 41 Documents" : "正在读 41 个文档");
       expect(t("noteColumn.readDocs", { count: 10 })).toBe(
         language === "en" ? "Read 10 Documents" : "读了 10 个文档",
       );

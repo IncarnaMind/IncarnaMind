@@ -655,7 +655,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
       expect(reported.unconfirmed).toEqual([]);
       const noteClient = await connectToMind(core, mindId);
       await noteClient.settled();
-      const spans = claimSpans(readMind(noteClient));
+      const spans = claimSpans(readMind(noteClient), null);
       expect(spans[0]?.check).toMatchObject({
         state: "not-checked",
         reason: "rows-cut",
@@ -915,7 +915,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
       expect(lateReported.unconfirmed).toEqual([]);
       const noteClient = await connectToMind(core, mindId);
       await noteClient.settled();
-      const lateSpan = claimSpans(readMind(noteClient))[0];
+      const lateSpan = claimSpans(readMind(noteClient), null)[0];
       expect(lateSpan?.check.state).toBe("supported");
       expect(lateSpan?.check.evidence?.pageFrom).toBeNull();
       expect(lateSpan?.check.evidence?.pageTo).toBeNull();

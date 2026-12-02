@@ -165,6 +165,11 @@ export interface NamedParagraph {
    */
   yours?: "added" | "changed" | "removed";
   /**
+   * The Block id of one this run replaced whole (`replacementOf`): this paragraph, the first of
+   * what took its place, reads under its name.
+   */
+  takes?: string;
+  /**
    * A cell's paragraph in a table, row or column this run takes out: the reading shows none of it,
    * so no change can name it (#3958).
    */
@@ -192,6 +197,11 @@ export interface NamedWords {
   yours?: string;
   /** In place of the words of a paragraph this run takes out, gone once its request ends. */
   yoursRemoved?: string;
+  /**
+   * After a table's name, on the line before its rows: that it is a table, of `rows` rows, so its
+   * name reads as no empty paragraph to write in (#4033).
+   */
+  table?(rows: number): string;
   /**
    * The title a tab of the Note (#3414) shows when it has none of its own, by its number from 1.
    * Absent: tabs aren't read.
@@ -313,6 +323,22 @@ function addingRequest(element: Y.XmlElement): string | null {
 function takenOutBy(element: Y.XmlElement, own: ReadonlySet<string> | undefined): boolean {
   const proposal = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
   return proposal?.kind === "delete" && own?.has(proposal.request) === true;
+}
+
+/**
+ * The Block one of `own`'s requests put in `element`'s place, taking it out whole as one change
+ * with the Blocks it added after it: the first of them, which reads under its name (#3970).
+ */
+function replacementOf(
+  element: Y.XmlElement,
+  own: ReadonlySet<string> | undefined,
+): Y.XmlElement | null {
+  const proposal = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
+  if (proposal?.kind !== "delete" || own?.has(proposal.request) !== true) return null;
+  const next = element.nextSibling;
+  if (!(next instanceof Y.XmlElement)) return null;
+  const added = readProposalAttribute(next.getAttribute(PROPOSAL_ATTRIBUTE));
+  return added?.kind === "insert" && added.id === proposal.id ? next : null;
 }
 
 const sizeOf = (element: Y.XmlElement) =>
@@ -545,6 +571,137 @@ function usersWordsIn(element: Y.XmlElement): NamedParagraph["users"] {
   return ai === 0 ? "wrote" : "changed";
 }
 
+/** A stretch of the names an agent read that a change moved, each by `by`; `to` null: to the last. */
+export interface MovedNames {
+  from: string;
+  to: string | null;
+  by: number;
+}
+
+/**
+ * How a change moved the names the agent read in `before` (#3970): what it added, a Block it
+ * replaced with several, or one it had added and took back. A paragraph it replaced reads as
+ * what took its place; one gone ends a stretch, so each says only what holds for every name in it.
+ */
+export function movedNames(
+  before: readonly Pick<NamedParagraph, "name" | "blockId">[],
+  after: readonly NamedParagraph[],
+): MovedNames[] {
+  const now = new Map<string, string>();
+  for (const paragraph of after) {
+    now.set(paragraph.blockId, paragraph.name);
+    if (paragraph.takes !== undefined) now.set(paragraph.takes, paragraph.name);
+  }
+  const numberOf = (name: string) => Number(name.slice(1));
+  const stretches: MovedNames[] = [];
+  let open: MovedNames | null = null;
+  for (const paragraph of before) {
+    const name = now.get(paragraph.blockId);
+    const by = name === undefined ? null : numberOf(name) - numberOf(paragraph.name);
+    if (open && by === open.by) {
+      open.to = paragraph.name;
+      continue;
+    }
+    if (open) stretches.push(open);
+    open = by === null || by === 0 ? null : { from: paragraph.name, to: paragraph.name, by };
+  }
+  if (open) stretches.push({ ...open, to: null });
+  return stretches;
+}
+
+/** How many of a table's rows its reading shows. */
+const rowsShown = (rows: readonly ReadRow[]) => rows.filter((row) => !row.hidden).length;
+
+export interface TakenOut {
+  /** Each table taken out, by its name as read, with how many rows it had. */
+  tables: { name: string; rows: number }[];
+  /** The other paragraphs taken out that the call didn't name, by their names as read. */
+  names: string[];
+}
+
+/**
+ * What a call took out that the agent can't tell from its own changes: a table, whose rows went
+ * with its name, and each other paragraph it read and didn't name that is no longer in the Note
+ * (#4033). A cell whose words a table sent whole still holds, in a row it moved, is no paragraph
+ * taken out, though the row's cells are new. `read` is the names as the agent holds them,
+ * `before` the Note the call was placed in, `named` the Blocks its changes name.
+ */
+export function takenOutBeyond(
+  read: readonly Pick<NamedParagraph, "name" | "blockId">[],
+  before: NamedNote,
+  named: ReadonlySet<string>,
+  after: NamedNote,
+): TakenOut {
+  const live = (note: NamedNote) =>
+    new Set(
+      note.paragraphs.flatMap((paragraph) =>
+        paragraph.yours === "removed" || paragraph.gone
+          ? []
+          : [paragraph.blockId, ...(paragraph.takes === undefined ? [] : [paragraph.takes])],
+      ),
+    );
+  const was = live(before);
+  const now = live(after);
+  const names = new Map(before.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]));
+  for (const paragraph of read) names.set(paragraph.blockId, paragraph.name);
+  const out = (blockId: string) => was.has(blockId) && !now.has(blockId);
+  const cellsOf = (note: NamedNote, table: ReadTable, keep: (blockId: string) => boolean) => {
+    const cells: { id: string; words: string }[] = [];
+    for (const row of table.rows) {
+      for (const cell of row.cells) {
+        cell.at.forEach((at, index) => {
+          const id = note.paragraphs[at]?.blockId;
+          if (id !== undefined && keep(id)) cells.push({ id, words: cell.parts[index] ?? "" });
+        });
+      }
+    }
+    return cells;
+  };
+  const written = new Map(
+    [...after.tables].map(([blockId, table]) => [
+      blockId,
+      cellsOf(after, table, (id) => !was.has(id)).map((cell) => cell.words),
+    ]),
+  );
+  const moved = new Set<string>();
+  for (const [blockId, table] of before.tables) {
+    const anew = written.get(blockId);
+    if (!anew) continue;
+    for (const { id, words } of cellsOf(before, table, out)) {
+      const at = words.trim() === "" ? -1 : anew.indexOf(words);
+      if (at < 0) continue;
+      anew.splice(at, 1);
+      moved.add(id);
+    }
+  }
+  const inTables = new Set<string>();
+  const tables: TakenOut["tables"] = [];
+  for (const [blockId, table] of before.tables) {
+    if (!out(blockId)) continue;
+    inTables.add(blockId);
+    for (const row of table.rows) {
+      for (const cell of row.cells) {
+        for (const at of cell.at) {
+          const id = before.paragraphs[at]?.blockId;
+          if (id !== undefined) inTables.add(id);
+        }
+      }
+    }
+    tables.push({ name: names.get(blockId) ?? "", rows: rowsShown(table.rows) });
+  }
+  return {
+    tables,
+    names: before.paragraphs.flatMap((paragraph) =>
+      out(paragraph.blockId) &&
+      !named.has(paragraph.blockId) &&
+      !inTables.has(paragraph.blockId) &&
+      !moved.has(paragraph.blockId)
+        ? [names.get(paragraph.blockId) ?? paragraph.name]
+        : [],
+    ),
+  };
+}
+
 /**
  * The Note's paragraphs and headings by name, at any depth, as `textBlocks` lists them: a
  * table's cells, a list's items and an Answer's paragraphs too. An empty one has no name, nor
@@ -576,13 +733,51 @@ export function namedNote(
   let titled = false;
   const first = blocks.get(0);
   const opening = first instanceof Y.XmlElement && first.nodeName === NOTE_TAB_NODE;
+  const top = blocks.get(opening ? 1 : 0);
+  const titleId =
+    top instanceof Y.XmlElement && top.nodeName === "heading"
+      ? top.getAttribute(BLOCK_ID_ATTRIBUTE)
+      : undefined;
   /** Each table met, with the place of its own name: none for one another's change adds. */
   const tableNames = new Map<Y.XmlElement, number | null>();
   const tableElements = new Map<string, Y.XmlElement>();
+  /** Blocks this run replaced whole: their names go to what took their place. */
+  const replaced = new Set<Y.XmlElement>();
+  /** The first Block put in each one's place, to the Block id it takes the name of. */
+  const takers = new Map<Y.XmlElement, string>();
+  /** Whether the loop below names anything in `replacement`, as it names an added Block. */
+  const takesAName = (replacement: Y.XmlElement) =>
+    (replacement.parent === blocks && visualLine(replacement) !== null) ||
+    textBlocksOf(replacement).some(({ element }) => {
+      for (let at: unknown = enclosingTable(element); at instanceof Y.XmlElement; at = at.parent) {
+        if (at === replacement) return true;
+      }
+      const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+      return typeof id === "string" && id !== "" && escapeOpening(onceIn?.(id) ?? "").trim() !== "";
+    });
+  // Put in the place of a Block that takes no name, such as code, a formula or a rule, the Block
+  // keeps its name, taken out, so a change by that name still lands in its place (#3970).
+  const replacing = (element: Y.XmlElement, blockId: string) => {
+    const replacement = onceIn === null ? null : replacementOf(element, own);
+    if (!replacement || !takesAName(replacement)) return false;
+    replaced.add(element);
+    takers.set(replacement, blockId);
+    return true;
+  };
+  const takesOf = (element: Y.XmlElement): { takes: string } | null => {
+    for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
+      const takes = takers.get(at);
+      if (takes === undefined) continue;
+      takers.delete(at);
+      return { takes };
+    }
+    return null;
+  };
   const nameTable = (table: Y.XmlElement) => {
     tableNames.set(table, null);
     const blockId = table.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (typeof blockId !== "string" || blockId === "" || seen.has(blockId)) return;
+    if (replacing(table, blockId)) return;
     const adding = addingRequest(table);
     const added = onceIn !== null && adding !== null && own?.has(adding) === true;
     if (adding !== null && !added) return;
@@ -603,15 +798,18 @@ export function namedNote(
         .map((row) => (row instanceof Y.XmlElement ? row.length : 0))
         .join(","),
       ...(added ? { yours: "added" as const } : taken && { yours: "removed" as const }),
+      ...takesOf(table),
     });
     places.push(topOf(table, tops));
   };
   for (const { element, visual } of namedBlocks(blocks)) {
     const inTable = visual === null ? enclosingTable(element) : null;
     if (inTable && !tableNames.has(inTable)) nameTable(inTable);
+    if (inTable && replaced.has(inTable)) continue;
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (typeof blockId !== "string" || blockId === "" || seen.has(blockId)) continue;
     seen.add(blockId);
+    if (replacing(element, blockId)) continue;
     const adding = addingRequest(element);
     const added = onceIn !== null && adding !== null && own?.has(adding) === true;
     if (adding !== null && !added) continue;
@@ -629,12 +827,14 @@ export function namedNote(
         content: visualContent(element),
         ...(added && { yours: "added" as const }),
         ...(taken && { yours: "removed" as const }),
+        ...takesOf(element),
       });
       places.push(topOf(element, tops));
       continue;
     }
     let held: NamedParagraph["held"] = null;
     let yours: NamedParagraph["yours"] = added ? "added" : undefined;
+    let emptied = false;
     let text = added ? (onceIn?.(blockId) ?? "") : "";
     if (!added) {
       const { from, to } = wholeOf(element, blockId);
@@ -645,7 +845,9 @@ export function namedNote(
         onceIn && held === "waiting" && onlyOwn(element, own) ? onceIn(blockId) : undefined;
       if (changed !== undefined) {
         held = null;
-        yours = changed === null ? "removed" : "changed";
+        // A table cell this run emptied stays in its table: it reads as taken out, under its name.
+        emptied = changed !== null && changed.trim() === "";
+        yours = changed === null || emptied ? "removed" : "changed";
       }
       text =
         changed ??
@@ -654,12 +856,14 @@ export function namedNote(
           : escapeNames(heldWords(element)));
     }
     text = escapeOpening(text);
-    if (text.trim() === "") continue;
+    if (text.trim() === "" && !emptied) continue;
+    const takes = takesOf(element);
+    // A heading put in the title's place is the title.
     const title =
       options.title === true &&
       paragraphs.length === 0 &&
       element.nodeName === "heading" &&
-      blocks.get(opening ? 1 : 0) === element;
+      (blocks.get(opening ? 1 : 0) === element || (takes !== null && takes.takes === titleId));
     titled ||= title;
     const namedParagraph: NamedParagraph = {
       name: title ? "¶0" : paragraphName(paragraphs.length - (titled ? 1 : 0)),
@@ -668,6 +872,7 @@ export function namedNote(
       held,
       users: options.users && !title ? usersWordsIn(element) : null,
       ...(yours && { yours }),
+      ...takes,
     };
     paragraphs.push(namedParagraph);
     byId.set(blockId, namedParagraph);
@@ -736,7 +941,11 @@ export function namedNote(
     if (head && at !== null) {
       tables.set(head.blockId, { at, rows: rendered.rows, merged: rendered.merged, labels });
     }
-    const text = [head && [named(head), status(head)].filter(Boolean).join(" "), rendered.text]
+    const what = rendered.text === "" ? undefined : words.table?.(rowsShown(rendered.rows));
+    const text = [
+      head && [named(head), status(head), what].filter(Boolean).join(" "),
+      rendered.text,
+    ]
       .filter(Boolean)
       .join("\n");
     if (text !== "") shown.push({ at: places[index] ?? 0, text });
@@ -838,18 +1047,31 @@ function settledIn(
     const users: string[] = [];
     const reach: string[] = [];
     let inline = 0;
+    // Words of one look read as one run, however the text is cut into runs: a mark the look leaves
+    // out, or the window writing the paragraph again, cuts or joins them (#4033).
+    let same: { text: string; look: string } | null = null;
+    const ended = () => {
+      if (same) words.push(same.text, same.look);
+      same = null;
+    };
     const read = (node: Y.XmlElement) => {
       for (const child of node.toArray()) {
         if (child instanceof Y.XmlText) {
           for (const run of child.toDelta() as Run[]) {
-            if (typeof run.insert !== "string") continue;
+            if (typeof run.insert !== "string" || run.insert === "") continue;
             const attributes = run.attributes ?? {};
-            words.push(run.insert, settledLook(attributes));
+            const look = settledLook(attributes);
+            if (same?.look === look) same.text += run.insert;
+            else {
+              ended();
+              same = { text: run.insert, look };
+            }
             if (whoseRun(attributes) === "user") users.push(run.insert);
           }
           continue;
         }
         if (!(child instanceof Y.XmlElement)) continue;
+        ended();
         inline += 1;
         if (child.nodeName === CITATION_NODE) {
           const attributes = child.getAttributes();
@@ -861,10 +1083,12 @@ function settledIn(
         const latex = child.getAttribute("latex");
         words.push(`<${child.nodeName}${typeof latex === "string" ? latex : ""}>`);
         read(child);
+        ended();
         words.push(`</${child.nodeName}>`);
       }
     };
     read(element);
+    ended();
     if (inline === 0 && words.join("").trim() === "") return;
     const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     const level = element.getAttribute("level");
@@ -901,7 +1125,10 @@ function settledIn(
           reach: cells.map((cell) => cell.reach).join(""),
         });
       } else {
-        visit(child, `${path}/${child.nodeName}:${proposalOf(child)}`, table);
+        const place = `${path}/${child.nodeName}:${proposalOf(child)}`;
+        // A row or cell with no words in it is read as one: added, it changes the version (#4033).
+        if (table) parts.push(place);
+        visit(child, place, table);
       }
     }
   };
@@ -1151,6 +1378,8 @@ export class ChangeRefused extends Error {
       | "agents.propose.visualKept"
       | "agents.propose.tableTwice"
       | "agents.propose.tableAndText"
+      | "agents.propose.tableWords"
+      | "agents.propose.tableWordsWithTable"
       | "agents.propose.tableMerged"
       | "agents.propose.tableWidth"
       | "agents.propose.tableHandle"
@@ -1575,25 +1804,34 @@ function addAfter(
     list.insert(pastAdded(list.toArray(), list.toArray().indexOf(item)), items);
     return;
   }
+  blocks.insert(wordsAfter(blocks, paragraph), proposedBlocks(nodes, options));
+}
+
+/**
+ * Where `addAfter` puts what is no item of the paragraph's list: after its top-level Block. `own`:
+ * the requests whose added Blocks are written in as the Note's own text by then.
+ */
+function wordsAfter(
+  blocks: Y.XmlFragment,
+  paragraph: Y.XmlElement,
+  own?: ReadonlySet<string>,
+): number {
   let top: Y.XmlElement = paragraph;
   while (top.parent instanceof Y.XmlElement) top = top.parent;
-  blocks.insert(
-    pastAdded(blocks.toArray(), blocks.toArray().indexOf(top)),
-    proposedBlocks(nodes, options),
-  );
+  return pastAdded(blocks.toArray(), blocks.toArray().indexOf(top), own);
 }
 
 /**
  * Where what is added after the Block at `at` goes: after the Blocks already waiting to be added
  * right after it, so a second addition after one paragraph comes after the first (#3747).
  */
-function pastAdded(siblings: readonly unknown[], at: number): number {
+function pastAdded(siblings: readonly unknown[], at: number, own?: ReadonlySet<string>): number {
   let next = at + 1;
   while (true) {
     const sibling = siblings[next];
     if (!(sibling instanceof Y.XmlElement)) return next;
-    if (readProposalAttribute(sibling.getAttribute(PROPOSAL_ATTRIBUTE))?.kind !== "insert")
-      return next;
+    const proposal = readProposalAttribute(sibling.getAttribute(PROPOSAL_ATTRIBUTE));
+    if (proposal?.kind !== "insert" || own?.has(proposal.request)) return next;
     next += 1;
   }
 }
@@ -2256,7 +2494,9 @@ function writeChanges(
     ...report,
   });
   for (const { selection, name, text, fresh } of rewrites) {
-    const written = proposeRewrite(selection, text, options.request, options.newId, fresh);
+    const written = proposeRewrite(selection, text, options.request, options.newId, fresh, {
+      oneForOne: true,
+    });
     if (refusalOf(written)) return refused({ ...written, at: name });
   }
 
@@ -2751,6 +2991,23 @@ function tableChangesIn(
   };
   const heading = (cells: readonly string[] | undefined, labels: readonly string[]) =>
     (cells ?? []).map((cell) => cellWords(cell, labels)).join("\u0000");
+  /**
+   * The name words added after land just before the table at `at`, a table by its name: none when
+   * they would land elsewhere, as after a list the table is inside or in the tab before its own.
+   */
+  const addBefore = (at: number): string | null => {
+    const previous = note.paragraphs[at - 1];
+    const element = previous && !previous.table ? elements.get(previous.blockId) : undefined;
+    const id = element && enclosingTable(element)?.getAttribute(BLOCK_ID_ATTRIBUTE);
+    const table = typeof id === "string" ? note.tables.get(id) : undefined;
+    const before = table ? note.paragraphs[table.at] : previous;
+    const anchor = before && elements.get(before.blockId);
+    const itself = elements.get(note.paragraphs[at]?.blockId ?? "");
+    const lands = anchor ? wordsAfter(blocks, anchor, own) : topIndex(blocks, note, elements);
+    return itself?.parent === blocks && blocks.toArray().indexOf(itself) === lands
+      ? `${before?.name ?? "¶0"}+`
+      : null;
+  };
   for (const change of changes) {
     const index = change.kind === "add" ? change.after : change.at;
     const paragraph = index === null ? undefined : note.paragraphs[index];
@@ -2847,7 +3104,16 @@ function tableChangesIn(
         rowsOfWidth(text, read.rows[0]?.cells.length ?? 0)
       ) {
         throw new ChangeRefused("agents.propose.table", name);
-      } else entry.asks.push({ kind: "whole", name, text: change.text });
+      } else if (paragraph.yours === "removed") {
+        entry.asks.push({ kind: "whole", name, text: change.text });
+      } else {
+        // Words alone sent to a table's name would take the place of all its rows (#4033).
+        const before = addBefore(read.at);
+        const rows = rowsShown(read.rows);
+        throw before === null
+          ? new ChangeRefused("agents.propose.tableWordsWithTable", name, null, { rows })
+          : new ChangeRefused("agents.propose.tableWords", name, null, { rows, before });
+      }
     } else if (found) {
       if (`${found.before}${found.after}`.trim() !== "") {
         throw new ChangeRefused("agents.propose.tableAndText", name);

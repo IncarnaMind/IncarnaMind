@@ -498,6 +498,18 @@ img {
   color: var(--ink-answer);
 }
 
+.record-parts {
+  margin: 4pt 0 3pt;
+  padding: 0;
+  list-style: none;
+}
+
+.record-part {
+  margin: 4pt 0 0;
+  padding-left: 6pt;
+  border-left: 1.5pt solid var(--rule-strong);
+}
+
 .record-label {
   color: var(--ink-meta);
 }

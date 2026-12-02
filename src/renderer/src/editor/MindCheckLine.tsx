@@ -119,14 +119,14 @@ export function MindUnchanged({ mindId }: { mindId: string }) {
   );
 }
 
+const NO_PROGRESS = { total: 0, done: 0 };
+
 export function useMindCheckProgress(editor: Editor, requestId: string | null) {
   return useEditorState({
     editor,
     selector: ({ editor: current }) => {
-      const mine =
-        requestId === null
-          ? []
-          : shownClaims(current.state).filter((each) => each.check.request === requestId);
+      if (requestId === null) return NO_PROGRESS;
+      const mine = shownClaims(current.state).filter((each) => each.check.request === requestId);
       return {
         total: mine.length,
         done: mine.filter((each) => each.shown.state !== "checking").length,

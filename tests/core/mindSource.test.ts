@@ -187,7 +187,7 @@ describe("Using a Mind as a source", () => {
       to: { blockId: "one", offset: CLAIM.length },
     });
     await client.settled();
-    const mark = claimSpans(readMind(client))[0];
+    const mark = claimSpans(readMind(client), null)[0];
     expect(mark?.check.state).not.toBe("supported");
     expect(mark?.check.excluded).toContainEqual(
       expect.objectContaining({ documentId: document.id, reason: "own-note" }),
@@ -462,7 +462,7 @@ describe("Using a Mind as a source", () => {
       to: { blockId: "two", offset: CLAIM.length },
     });
     await client.settled();
-    const mark = claimSpans(readMind(client))[0];
+    const mark = claimSpans(readMind(client), null)[0];
     expect(mark?.check.excluded).toContainEqual(
       expect.objectContaining({ documentId: snapshot.id, reason: "own-note" }),
     );
@@ -495,7 +495,7 @@ describe("Using a Mind as a source", () => {
       to: { blockId: "three", offset: CLAIM.length },
     });
     await client.settled();
-    const mark = claimSpans(readMind(client))[0];
+    const mark = claimSpans(readMind(client), null)[0];
     expect(mark?.check.excluded).toContainEqual(
       expect.objectContaining({ documentId: snapshot.id, reason: "own-note" }),
     );

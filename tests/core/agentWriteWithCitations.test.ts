@@ -696,22 +696,25 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     const otherPairing = registry.indexPassage("pairing-b", "passage-9", "hash-9", full);
     const second = registry.indexPassage("pairing-a", "passage-2", "hash-2", full);
     const third = registry.indexPassage("pairing-a", "passage-3", "hash-3", full);
-    expect(registry.lookup("pairing-a", first.handle, 1)).toBeNull();
-    expect(registry.lookup("pairing-a", second.handle, 1)?.quote).toBe(
-      "First sentence of the passage.",
-    );
-    expect(registry.lookup("pairing-a", third.handle, 1)?.quote).toBe(
-      "First sentence of the passage.",
-    );
-    expect(registry.lookup("pairing-b", otherPairing.handle, 1)?.quote).toBe(
-      "First sentence of the passage.",
-    );
+    expect(registry.resolve("pairing-a", first.handle, 1)).toEqual({ status: "unknown" });
+    expect(registry.resolve("pairing-a", second.handle, 1)).toMatchObject({
+      status: "ok",
+      quote: "First sentence of the passage.",
+    });
+    expect(registry.resolve("pairing-a", third.handle, 1)).toMatchObject({
+      status: "ok",
+      quote: "First sentence of the passage.",
+    });
+    expect(registry.resolve("pairing-b", otherPairing.handle, 1)).toMatchObject({
+      status: "ok",
+      quote: "First sentence of the passage.",
+    });
 
     const reindexed = registry.indexPassage("pairing-a", "passage-1", "hash-1", full);
     expect(reindexed.handle).not.toBe(first.handle);
 
     const restarted = createPassageCiteRegistry({ maxPerPairing: 2, runPrefix: "cd" });
-    expect(restarted.lookup("pairing-a", third.handle, 1)).toBeNull();
+    expect(restarted.resolve("pairing-a", third.handle, 1)).toEqual({ status: "unknown" });
 
     const suffixStart = full.indexOf("Second sentence");
     const suffix = formatCitedWindow(full, suffixStart, full.length, first);
@@ -730,8 +733,8 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       `[cite:${first.handle}.1] [0:00 Me] First sentence of the passage. [cite:${first.handle}.2] Second sentence has 42% growth.\n[cite:${first.handle}.3] [0:05 Them] 第三句是中文陈述。`,
     );
 
-    expect(registry.lookup("pairing-b", second.handle, 2)).toBeNull();
-    expect(registry.lookup("pairing-a", second.handle, 99)).toBeNull();
+    expect(registry.resolve("pairing-b", second.handle, 2)).toEqual({ status: "unknown" });
+    expect(registry.resolve("pairing-a", second.handle, 99)).toEqual({ status: "unknown" });
   });
 
   // protects=search/read_passages(cited:true) handles attach real Citations in create_mind, propose_changes, report_check, check_citations, show_citation, and reject stolen, revoked, deleted, changed, and working-file handles; fails_when=stale/revoked/deleted handles attach, leak text, or misreport out-of-reach handles
@@ -1016,7 +1019,9 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     );
     const report = created.citations.find((each) => each.cite === handle);
     expect(report?.check).toBe("not-found");
-    expect(report?.text).toBe(translate("en", "agents.propose.citationHandleChanged"));
+    expect(report?.text).toBe(
+      translate("en", "agents.propose.citationHandleChangedNamed", { document: "Harbour" }),
+    );
     const inspected = await inspectMind(core, created.mindId);
     expect(inspected.citations).toHaveLength(0);
     expect(inspected.text).not.toMatch(/\[cite:/);
@@ -1279,7 +1284,9 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     await agent.close();
     return { motions, handles, created, inspected, read };
   };
-  const CHANGED = translate("en", "agents.propose.citationHandleChanged");
+  const CHANGED = translate("en", "agents.propose.citationHandleChangedNamed", {
+    document: "Minutes",
+  });
 
   // protects=a handle read before a line was added at the top of a Document never attaches to the sentence of the same words that the shift put in its place, the verdict of the motion before (#3970); fails_when=Motion 004's "Carried." attaches as found to Motion 003's
   it("refuses a short sentence's handle once a line added above it moves the text", async () => {

@@ -254,7 +254,7 @@ async function checkSentence(
     .finally(() => checking.delete(sentence));
   const seconds = (performance.now() - started) / 1000;
   await client.settled();
-  const check = claimSpans(readMind(client)).find(
+  const check = claimSpans(readMind(client), null).find(
     (each) => each.sentence.text.trim() === sentence,
   )?.check;
   write({

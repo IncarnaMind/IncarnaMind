@@ -91,7 +91,7 @@ const request = (mindId: string, mode: CheckMindInput["mode"]): CheckMindInput =
 
 const checksIn = async (client: Awaited<ReturnType<typeof setUp>>["client"]) => {
   await client.settled();
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     sentence: span.sentence.text.trim(),
     id: span.check.id,
     state: span.check.state,

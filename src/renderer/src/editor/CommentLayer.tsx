@@ -100,7 +100,11 @@ export function useLiveComments(editor: Editor, doc: Y.Doc): MindComment[] {
   const [comments, setComments] = useState(() => commentsOf(doc));
   useEffect(() => {
     const map = doc.getMap(MIND_COMMENTS_FIELD);
-    const read = () => setComments(commentsOf(doc));
+    const read = () =>
+      setComments((prev) => {
+        const next = commentsOf(doc);
+        return prev.length === 0 && next.length === 0 ? prev : next;
+      });
     const changed = () => {
       read();
       if (!editor.isDestroyed) {
@@ -117,6 +121,8 @@ export function useLiveComments(editor: Editor, doc: Y.Doc): MindComment[] {
   }, [editor, doc]);
   return comments;
 }
+
+const EMPTY_COMMENT_PLACES = new Map<string, CommentPlace>();
 
 /** The mark's ids on the text the page shows now, the open tab's (#3414), and where each starts and ends. */
 function placesOf(editor: Editor): Map<string, CommentPlace> {
@@ -151,7 +157,7 @@ export function CommentLayer({
   const layer = useRef<HTMLDivElement>(null);
   const [placed, setPlaced] = useState<{ id: string; top: number }[]>([]);
   // Read each render: a text change moves a comment's words without changing the comment map.
-  const places = placesOf(editor);
+  const places = comments.length === 0 ? EMPTY_COMMENT_PLACES : placesOf(editor);
 
   // The comment being typed opens at its words, in `DraftComment`, at every width.
   const shown = comments.filter(

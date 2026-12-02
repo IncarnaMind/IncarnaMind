@@ -27,7 +27,7 @@ import { core } from "./core";
 import { citationsOf } from "./editor/alreadyCited";
 import { underReview } from "./editor/changePlacement";
 import { citationInsertionPoint } from "./editor/citationInsertion";
-import { claimSpans, placeInSentence, type ShownClaim, shownClaims } from "./editor/claimChecks";
+import { claimSpansIn, placeInSentence, type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
@@ -246,7 +246,7 @@ function apply(editor: Editor, mindId: string, doc: Y.Doc, plans: CorrectionPlan
     .catch((error: unknown) => useNotices.getState().showError(error));
   asOneStep(editor, () => editor.view.dispatch(tr));
   const corrected = plans.filter((plan) =>
-    claimSpans(editor.state.doc).some((span) => span.check.id === plan.claim.check.id),
+    claimSpansIn(editor.state).some((span) => span.check.id === plan.claim.check.id),
   );
   // One sentence at a time: a check of the next waits for the last to end, as a Mind checks one.
   const recheck = () => {

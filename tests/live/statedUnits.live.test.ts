@@ -860,7 +860,7 @@ async function newCore(language: Language) {
 /** The sentence's check as the Note keeps it. */
 function checkOf(client: MindClient, sentence: string): ClaimCheckAttributes | null {
   return (
-    claimSpans(readMind(client)).find((span) => span.sentence.text.trim() === sentence.trim())
+    claimSpans(readMind(client), null).find((span) => span.sentence.text.trim() === sentence.trim())
       ?.check ?? null
   );
 }

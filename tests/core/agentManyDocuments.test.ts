@@ -78,7 +78,8 @@ interface Listed {
     documents: number;
     parts?: number;
     plan?: string;
-    documentList: unknown[];
+    documentList: { id: string; name: string }[];
+    documentsAfter?: string;
     unread?: string;
   }[];
   left?: string;
@@ -422,10 +423,11 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
-  // protects=one search with a few phrases gives every Document's matching sentences, word for word, with handles, and names the phrases a Document lacks; fails_when=a Document is left out, a quote isn't the Document's own sentence, an absent phrase goes unsaid, or it takes a call per Document
+  // protects=one search with a few phrases gives every Document's matching sentences, word for word, with handles, and names the phrases a Document lacks; one holding none of them is counted, not listed (#3989); fails_when=a Document holding one is left out, a quote isn't the Document's own sentence, an absent phrase goes unsaid, it takes a call per Document, or a Document holding none fills the pages
   it.each([37, 67])("finds the same facts in %i Documents with one search", async (count) => {
     const { agent, folder, documents, byName } = await reports(count);
     const pages: Found[] = [];
+    const texts: string[] = [];
     let from: number | undefined = 0;
     while (from !== undefined) {
       const page: Called<Found> = await call<Found>(agent, "search", {
@@ -435,14 +437,18 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       });
       expectKeptWhole(page.text);
       pages.push(page.out);
+      texts.push(page.text);
       from = page.out.nextFrom;
     }
     expect(pages.length).toBeLessThanOrEqual(count > 40 ? 2 : 1);
     expect(pages.every((page) => page.unread === undefined)).toBe(true);
     const found = pages.flatMap((page) => page.documents);
+    const holding = documents.filter((each) => (byName.get(each.name)?.figures.length ?? 0) > 0);
+    expect(holding).toHaveLength(count - 1);
     expect(found.map((each) => each.documentId).sort()).toEqual(
-      documents.map((each) => each.id).sort(),
+      holding.map((each) => each.id).sort(),
     );
+    expect(texts.join("")).not.toContain(report(NO_FIGURES).name);
     expect(pages[0]?.phrases).toEqual([
       { phrase: PHRASES[0], documents: count - 1, without: 1 },
       { phrase: PHRASES[1], documents: count - 1, without: 1 },
@@ -457,13 +463,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       for (const sentence of entry.sentences ?? []) {
         expect(sentence.cite).toMatch(/^\[cite:[a-z0-9]{6}\.\d+\]$/);
       }
-      expect(entry.missing).toEqual(
-        written.figures.length === 3
-          ? undefined
-          : written.figures.length === 2
-            ? [PHRASES[2]]
-            : PHRASES,
-      );
+      expect(entry.missing).toEqual(written.figures.length === 3 ? undefined : [PHRASES[2]]);
     }
 
     // The handles write a Note's Citations in one call.
@@ -885,11 +885,11 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
-  // protects=a phrase search over 67 reports and a Meeting being recorded, shared as all Folders, pages on while someone speaks before every page, the Transcript sorting before the next page: no page is refused and each Document is told once (#3970); fails_when=each search reads the live Transcript again, its text changes, and every next page is refused while anyone talks
+  // protects=a phrase search over 67 reports and a Meeting being recorded, shared as all Folders, pages on while someone speaks before every page, the Transcript sorting before the next page and found through the keyword index as it grows: no page is refused and each Document is told once (#3970, #3989); fails_when=each search reads the live Transcript again, its text changes, and every next page is refused while anyone talks, or the index misses the words just said
   it("pages a phrase search on while a Meeting before the next page is being recorded", async () => {
     const said = Array.from(
       { length: 8 },
-      (_, at) => `We went through the ferry timetable, item ${at + 1}.`,
+      (_, at) => `The duty manager noted the ferry timetable, item ${at + 1}.`,
     );
     const { core, hear } = await startMeetingAgentsCore({ mine: said, theirs: said });
     const source = await createSourceFolder();
@@ -1020,15 +1020,13 @@ describe("writing from many Documents in few rounds (#3970)", () => {
         { phrase: parts[2], documents: count - 1, without: 1 },
         { phrase: parts[3], documents: count - 2, without: 2 },
       ]);
-      expect(all.found).toHaveLength(count);
+      expect(all.found).toHaveLength(count - 1);
       for (const entry of all.found) {
         const each = byName.get(entry.document);
         if (!each) throw new Error(`No report ${entry.document}.`);
         const quotes = (entry.sentences ?? []).map((sentence) => sentence.quote);
-        expect(quotes).toEqual(each.figures.length > 0 ? ["Key figures.", ...each.figures] : []);
-        expect(entry.missing).toEqual(
-          each.figures.length === 3 ? undefined : each.figures.length === 2 ? [parts[3]] : parts,
-        );
+        expect(quotes).toEqual(["Key figures.", ...each.figures]);
+        expect(entry.missing).toEqual(each.figures.length === 3 ? undefined : [parts[3]]);
       }
 
       const one = await searchAll(agent, {
@@ -1036,7 +1034,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
         folderIds: [folder.id],
       });
       expect(one.pages).toHaveLength(1);
-      expect(one.found).toHaveLength(count);
+      expect(one.found).toHaveLength(count - 1);
       for (const entry of one.found) {
         const figures = byName.get(entry.document)?.figures ?? [];
         expect((entry.sentences ?? []).map((sentence) => sentence.quote)).toEqual(
@@ -1302,7 +1300,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
-  // protects=a phrase no Document holds is said once, with what to send instead, never as missing from every Document; fails_when=the answer lists every Document as missing it, or says nothing of what to send
+  // protects=a phrase no Document holds is said once, with what to send instead, never as missing from every Document, and a Document holding none of the phrases is counted, not listed (#3989); fails_when=the answer lists every Document as missing it, says nothing of what to send, or lists a Document that holds nothing asked
   it("says once that no Document holds a phrase, and what to send instead", async () => {
     const { agent, folder } = await reports(67);
     const none = await searchAll(agent, {
@@ -1322,13 +1320,17 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       phrases: ["passengers in 2025", "harbour office planned"],
       folderIds: [folder.id],
     });
-    expect(some.found).toHaveLength(67);
-    expect(some.found.flatMap((each) => each.missing ?? [])).toEqual(["passengers in 2025"]);
+    expect(some.found).toHaveLength(66);
+    expect(some.pages[0]?.phrases).toEqual([
+      { phrase: "passengers in 2025", documents: 66, without: 1 },
+      { phrase: "harbour office planned", documents: 0, without: 67 },
+    ]);
+    expect(some.found.flatMap((each) => each.missing ?? [])).toEqual([]);
     expect(some.texts.join("").split("harbour office planned").length - 1).toBe(2);
     await agent.close();
   });
 
-  // protects=for each phrase the sentences that hold its words in a row are shown before those with words between, and Chinese is matched by characters with the same gap; fails_when=three sentences with figures between push out the one that says the phrase as written, or a Chinese phrase finds nothing for a figure between its characters
+  // protects=for each phrase the sentences that hold its words in a row are shown before those with words between, and Chinese is matched by characters with the same gap, a Document holding it not counted as one without (#3989); fails_when=three sentences with figures between push out the one that says the phrase as written, or a Chinese phrase finds nothing for a figure between its characters
   it("shows a phrase's own words first, and matches Chinese the same way", async () => {
     const agent = await inNoFolder({
       "Counts.md": [
@@ -1363,21 +1365,43 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     );
     expect(quotes.get("长湾报告")).toEqual(["长湾码头在 2025 年运送了 84,871 名旅客。"]);
     expect(quotes.get("北岭报告")).toEqual(["北岭码头在 2025 年共运送旅客 61,020 人次。"]);
-    expect(chinese.out.documents.find((each) => each.document === "南湾报告")?.missing).toEqual([
-      "码头在 2025 年运送旅客",
-    ]);
+    expect(chinese.out.documents.map((each) => each.document)).not.toContain("南湾报告");
     await agent.close();
   });
 
-  // protects=a listing of a Folder with more Documents than it names says how to reach the rest and offers no cursor, and read_passages refuses a mix of the one-Document and many-Document forms by saying what to send; fails_when=the model reads 50 of 67 names as a first page and calls list_minds with a Document's id as after, or a part is read from the wrong Documents
-  it("says how to reach a Folder's unlisted Documents, and what read_passages takes", async () => {
+  // protects=a listing of a Folder with more Documents than it names lists the rest by the Folder's documentsAfter, each once, with a count of what is left and a last page that says so, and refuses a Document's id as after by saying what to send (#3989); read_passages refuses a mix of the one-Document and many-Document forms by saying what to send; fails_when=a Folder's names past the first 50 can't be listed, one is listed twice or skipped, a Document's id as after lists something, or a part is read from the wrong Documents
+  it("lists a Folder's other Documents by its cursor, and says what read_passages takes", async () => {
     const { agent, folder, documents } = await reports(67);
     const listed = await call<Listed>(agent, "list_minds", {});
     const reports67 = listed.out.folders.find((each) => each.id === folder.id);
     expect(reports67?.documents).toBe(67);
     expect(reports67?.documentList.length).toBeLessThan(67);
-    expect(listed.out.left).toContain("list_minds lists no more of them");
-    expect(listed.out.left).not.toContain("after");
+    expect(listed.out.left).toContain("pass a Folder’s documentsAfter as after");
+    const names = [...(reports67?.documentList ?? [])];
+    let after = reports67?.documentsAfter;
+    let lastLeft = "";
+    while (after !== undefined) {
+      const next = await call<Listed>(agent, "list_minds", { after });
+      const entry = next.out.folders.find((each) => each.id === folder.id);
+      if (!entry) throw new Error("The next page has no entry for the Folder.");
+      expect(entry.documentList.length).toBeGreaterThan(0);
+      names.push(...entry.documentList);
+      if (entry.documentsAfter !== undefined) {
+        expect(next.out.left).toBe(
+          `${67 - names.length} more Documents in this Folder: pass its documentsAfter as after to list the next.`,
+        );
+      }
+      after = entry.documentsAfter;
+      lastLeft = next.out.left ?? "";
+    }
+    expect(lastLeft).toBe("That is the last of this Folder’s Documents.");
+    expect(names.map((each) => each.id).sort()).toEqual(documents.map((each) => each.id).sort());
+    const byId = await agent.callTool({
+      name: "list_minds",
+      arguments: { after: documents[0]?.id ?? "" },
+    });
+    expect(byId.isError).toBe(true);
+    expect(resultText(byId)).toContain("call list_minds without after");
 
     const first = documents[0];
     if (!first) throw new Error("No Document.");

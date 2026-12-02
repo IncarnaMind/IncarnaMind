@@ -21,8 +21,9 @@ import {
   type ClaimCheckPart,
   MAX_ASKED_SENTENCES,
 } from "../../core/api";
-import { checkedScope, namedReason, saysNotFound, workedOutOf } from "../../shared/claimChecks";
+import { checkedScope, saysNotFound } from "../../shared/claimChecks";
 import { keepCheckAsView } from "../../shared/claimParts";
+import { claimHeadStateKey } from "../../shared/claimReason";
 import { readFigures } from "../../shared/figures";
 import { figureNumber } from "../../shared/formula";
 import type { MessageKey } from "../../shared/i18n";
@@ -35,7 +36,6 @@ import { underReview } from "./editor/changePlacement";
 import {
   claimPlaces,
   firstReadingShown,
-  foundElsewhere,
   markOf,
   placeInSentence,
   type ShownClaim,
@@ -133,19 +133,12 @@ export const sentenceOf = (editor: Editor, claim: ShownClaim): string =>
 export const checkStateKey = (editor: Editor, claim: ShownClaim): MessageKey => {
   const leaning = firstReadingShown(claim);
   if (leaning) return `claim.state.likely.${leaning.verdict}`;
-  const named = claim.shown.state === "unsupported" ? namedReason(claim.check.unsupported) : null;
-  if (named && markOf(claim) === claim.shown.state) return `claim.state.${named}`;
-  return markOf(claim) !== claim.shown.state
-    ? "claim.state.recordCite"
-    : foundElsewhere(claim)
-      ? "claim.state.notYetCited"
-      : notFoundIn(editor, claim)
-        ? "claim.state.notFound"
-        : claim.shown.state === "unsupported" && claim.check.unsupported?.kind === "units"
-          ? "claim.state.unitsMayDiffer"
-          : claim.shown.state === "supported" && (claim.check.parts ?? []).some(workedOutOf)
-            ? "claim.state.workedOut"
-            : `claim.state.${claim.shown.state}`;
+  return claimHeadStateKey(
+    claim.shown,
+    claim.check,
+    citationsOf(editor.state, claim).length,
+    markOf(claim),
+  );
 };
 
 const ASKED: Partial<Record<MessageKey, AskVerdict>> = {

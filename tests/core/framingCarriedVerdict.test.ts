@@ -77,7 +77,7 @@ type Lease = Awaited<ReturnType<typeof leaseNote>>;
 
 /** The sentence's stored check. */
 function storedCheck(client: MindClient): ClaimCheckAttributes {
-  const [span] = claimSpans(readMind(client));
+  const [span] = claimSpans(readMind(client), null);
   if (!span) throw new Error("The sentence has no check.");
   return span.check;
 }

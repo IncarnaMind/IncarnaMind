@@ -183,7 +183,7 @@ describe("Verify a deck", () => {
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
     );
     expect(
-      claimSpans(readMind(client)).map((span) => [
+      claimSpans(readMind(client), null).map((span) => [
         span.sentence.text,
         claimCheckShown(span.check, {
           footing: "not-yet-known",
@@ -390,7 +390,7 @@ describe("Verify a deck", () => {
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
     );
     expect(
-      claimSpans(readMind(client)).map((span) => [
+      claimSpans(readMind(client), null).map((span) => [
         span.sentence.text,
         claimCheckShown(span.check, {
           footing: "not-yet-known",
@@ -440,7 +440,7 @@ describe("Verify a deck", () => {
     await core.verifyClaims(request(result.mind.id));
     await client.settled();
     expect(
-      claimSpans(readMind(client)).map((span) => [span.sentence.text, span.check.state]),
+      claimSpans(readMind(client), null).map((span) => [span.sentence.text, span.check.state]),
     ).toEqual([[TOTAL, "contradicted"]]);
   });
 

@@ -17,6 +17,7 @@ import {
 import {
   ClaimChecks,
   type ClaimContext,
+  claimChecksToken,
   claimNow,
   claimsOf,
   markKeyOf,
@@ -27,6 +28,7 @@ import {
 } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { readFigures } from "../../src/shared/figures";
+import type { WorkbookCheck } from "../../src/shared/verification";
 
 const schema = getSchema(noteExtensions());
 
@@ -365,5 +367,200 @@ describe("a Note's checks of figures as a change reaches them", () => {
       why: "edited",
     });
     expect(byId(shownClaims(view.state), "check-c")?.shown).toEqual({ state: "supported" });
+  });
+
+  // protects=incremental applyChangedBlocks matches fresh claimsOf, preserves claimChecksToken across position-only edits, invalidates it when a check's verdict changes, and skips redundant setClaimContext dispatches for equal-content version/judged maps (#3943); fails_when=position shifts invalidate checksToken, verdict changes keep stale checksToken, or equal-content maps trigger a full stateOf; no_claim=DOM painting.
+  test("incremental updates preserve checksToken on position-only edits and ignore equal-content context maps", () => {
+    const view = viewOf();
+    const initialVersions = new Map([["results", "results-v1"]]);
+    const ctx = { ...contexts(), versions: initialVersions, judgedNow: new Map() };
+    setClaimContext(view, ctx);
+
+    const stateAfterCtx = view.state;
+    // Equal-content new Map instances must be a no-op (same EditorState reference).
+    setClaimContext(view, {
+      ...ctx,
+      versions: new Map([["results", "results-v1"]]),
+      judgedNow: null,
+    });
+    expect(view.state).toBe(stateAfterCtx);
+
+    // Position-only edit in untouched paragraph b shifts check-c without changing checksToken.
+    const tokenBefore = claimChecksToken(view.state);
+    view.dispatch(view.state.tr.insertText("More notes. ", startOf(view.state.doc, "b")));
+    expect(claimChecksToken(view.state)).toBe(tokenBefore);
+    expect(shownClaims(view.state)).toEqual(afresh(view.state.doc, ctx));
+
+    // Editing inside checked sentence a flips it to needs-recheck and changes checksToken.
+    view.dispatch(
+      view.state.tr.insertText("nearly ", startOf(view.state.doc, "a") + "Revenue rose to ".length),
+    );
+    expect(claimChecksToken(view.state)).not.toBe(tokenBefore);
+    expect(shownClaims(view.state)).toEqual(afresh(view.state.doc, ctx));
+  });
+
+  // protects=a whole-document replace step (as remote Yjs check updates dispatch) keeps washes on unchanged blocks (#3943); fails_when=prev.decorations.map drops inline washes outside the changed block; no_claim=DOM painting.
+  test("whole-document replacement preserves washes on unchanged blocks", () => {
+    const view = viewOf();
+    const doc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          attrs: { id: "a" },
+          content: [
+            {
+              type: "text",
+              text: "Unchanged contradicted sentence.",
+              marks: [
+                {
+                  type: CLAIM_CHECK_MARK,
+                  attrs: {
+                    id: "check-a",
+                    request: "r1",
+                    action: "check-against-documents",
+                    state: "contradicted",
+                    text: "Unchanged contradicted sentence.",
+                    evidence: null,
+                    says: null,
+                    unsupported: null,
+                    calculation: null,
+                    reason: null,
+                    detail: null,
+                    providerId: null,
+                    modelId: null,
+                    citedCaseUnchecked: false,
+                    citedCaseFound: false,
+                    scope: { folderId: null, widened: false },
+                    versions: [],
+                    excluded: [],
+                    checkedAt: "2026-12-01T00:00:00.000Z",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "b" },
+          content: [{ type: "text", text: "Second paragraph." }],
+        },
+      ],
+    });
+    view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content));
+    const claimPlugin = view.state.plugins.find((p) =>
+      String((p as unknown as { key?: string }).key ?? "").startsWith("claimChecks$"),
+    );
+    const washes = () =>
+      (
+        claimPlugin?.props.decorations?.call(claimPlugin, view.state) as
+          | { find: () => unknown[] }
+          | undefined
+      )?.find() ?? [];
+    expect(washes().length).toBeGreaterThan(0);
+
+    // Dispatch a whole-document replace changing only paragraph b (as y-tiptap does for remote checks).
+    const updated = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        doc.child(0).toJSON(),
+        {
+          type: "paragraph",
+          attrs: { id: "b" },
+          content: [{ type: "text", text: "Second paragraph updated." }],
+        },
+      ],
+    });
+    view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, updated.content));
+    expect(washes().length).toBeGreaterThan(0);
+  });
+});
+
+describe("a workbook row's label as an edit elsewhere in its row reaches it", () => {
+  const cell = (type: string, id: string, text: string, marks?: JSONContent["marks"]) => ({
+    type,
+    content: [
+      {
+        type: "paragraph",
+        attrs: { id },
+        content: text === "" ? [] : [{ type: "text", text, ...(marks && { marks }) }],
+      },
+    ],
+  });
+  const BUDGET: JSONContent = {
+    type: "doc",
+    content: [
+      {
+        type: "table",
+        attrs: { id: "t" },
+        content: [
+          {
+            type: "tableRow",
+            content: [cell("tableHeader", "h1", "Item"), cell("tableHeader", "h2", "2026")],
+          },
+          {
+            type: "tableRow",
+            content: [
+              cell("tableCell", "a2", "Rent", [
+                { type: CLAIM_CHECK_MARK, attrs: check("label", "Rent", "budget") },
+              ]),
+              cell("tableCell", "b2", "14000"),
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const workbook: WorkbookCheck = {
+    sheet: "Budget",
+    range: null,
+    formulaBlocks: [],
+    typedBlocks: ["b2"],
+    cells: { a2: "Budget!A2", b2: "Budget!B2" },
+    checked: 0,
+    unchecked: 0,
+    differs: [],
+  };
+  /** Where the cell paragraph with `id` starts its text. */
+  const cellStartOf = (doc: ProseMirrorNode, id: string) => {
+    let found = -1;
+    doc.descendants((node, pos) => {
+      if (node.attrs.id === id) found = pos + 1;
+      return found < 0;
+    });
+    return found;
+  };
+
+  // protects=a mark an earlier check left on a row label is read again when an edit elsewhere in its row changes whether the cell labels it, as the Note read afresh reads it (#3506); fails_when=a label's old mark stays hidden once its row has no figure to label, or stays shown once the figure is typed back, until the label's own cell changes; no_claim=how a label is told from an item.
+  test("taking the row's figure away makes a label's old mark a check again, and typing it back takes it away", () => {
+    const editor = new Editor({
+      element: null,
+      extensions: [...noteExtensions(), ClaimChecks],
+      content: BUDGET,
+    });
+    onTestFinished(() => editor.destroy());
+    const view = {
+      state: EditorState.create({
+        doc: schema.nodeFromJSON(BUDGET),
+        plugins: editor.extensionManager.plugins,
+      }),
+      dispatch: (tr: Transaction) => {
+        view.state = view.state.apply(tr);
+      },
+    };
+    const context = { ...CONTEXT, workbook };
+    setClaimContext(view, context);
+    const shown = () => shownClaims(view.state).map((each) => each.check.id);
+    expect(shown()).toEqual([]);
+
+    const figure = cellStartOf(view.state.doc, "b2");
+    view.dispatch(view.state.tr.insertText(" ", figure, figure + "14000".length));
+    expect(shown()).toEqual(["label"]);
+    expect(shownClaims(view.state)).toEqual(afresh(view.state.doc, context));
+
+    view.dispatch(view.state.tr.insertText("14000", figure, figure + 1));
+    expect(shown()).toEqual([]);
+    expect(shownClaims(view.state)).toEqual(afresh(view.state.doc, context));
   });
 });

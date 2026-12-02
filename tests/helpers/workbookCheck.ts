@@ -6,7 +6,8 @@ import { structured } from "./handedFiles";
 
 /**
  * A workbook Note of `rows` rows of six cells whose check the User asked of Claude Code, and the
- * Citation of the source that supports each of its figures.
+ * Citation of the source that supports each of its figures; the core and Claude Code's pairing make
+ * other Notes beside it.
  */
 export async function workbookToCheck(rows: number) {
   const { core } = await startAgentsCore(checkingModel({}, []), undefined, { modelSetUp: false });
@@ -57,5 +58,5 @@ export async function workbookToCheck(rows: number) {
   if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
   const mindId = verified.mind.id;
   await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
-  return { agent, mindId, cite };
+  return { core, pairing, agent, mindId, cite };
 }

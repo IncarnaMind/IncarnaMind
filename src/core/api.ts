@@ -1,4 +1,5 @@
 import type { NodeJSON } from "../shared/blockJson";
+import type { NoteReadBatch } from "../shared/noteRead";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -3826,6 +3827,8 @@ export interface CheckDecisionStatus {
 export interface DeviceSettings {
   /** Width of the left sidebar, in CSS pixels. */
   sidebarWidth: number;
+  /** Width of a Note's conversation column, in CSS pixels (#4044). */
+  noteColumnWidth: number;
   /** The User hid the sidebar (the shortcut, the button, View menu, or dragging it shut). Its width is kept. */
   sidebarHidden: boolean;
   /** The User dismissed the sidebar's line saying the app runs without its sandbox (#1179). */
@@ -7966,6 +7969,7 @@ export type ClaimVerdict = "supported" | "unsupported" | "contradicted";
  * - "malformed": its reply held no verdict that could be read.
  * - "empty": its reply was empty.
  * - "no-evidence": it gave a verdict, but no quote the Citation check finds in the Passage it named.
+ * - "no-quote": it gave a verdict with no Citation or quote at all (#4040).
  * - "number-unquoted": no quote the check found gives a number of the sentence, and the model, which
  *   a check doesn't offer the calculation Tool, can't work it out from the Documents' numbers (#3022).
  * - "number-not-worked-out": no quote the check found gives a number of the sentence, and the model,
@@ -8037,6 +8041,7 @@ export type ClaimCheckFailure =
   | "malformed"
   | "empty"
   | "no-evidence"
+  | "no-quote"
   | "number-unquoted"
   | "number-not-worked-out"
   | "unread"
@@ -14160,6 +14165,8 @@ export interface NoteHeldEditInput {
   edit: NoteHeldEdit;
 }
 
+export type { NoteReadBatch };
+
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
@@ -14172,8 +14179,12 @@ export type NoteStep =
       kind: "call";
       tool: AgentToolName;
       summary: string;
-      /** The Document it read, for a read. */
+      /** Bounded names and total count for multi-Document or Folder reads (#3977). */
+      readBatch?: NoteReadBatch;
+      /** The Document it read, for a single-Document read. */
       documentId?: string;
+      /** Unique Document ids read, for multi-Document or Folder reads (#3977). */
+      documentIds?: readonly string[];
       /** How much of that Document it has read by now, in percent, when it isn't all of it. */
       part?: number;
       /** The Note it wrote or changed, other than the one in front. */
@@ -14231,7 +14242,14 @@ export interface NoteModels {
  * condensing its conversation so far, which it does without a word.
  */
 export type NoteDoing =
-  | { kind: "call"; tool: AgentToolName; summary: string; count: number }
+  | {
+      kind: "call";
+      tool: AgentToolName;
+      summary: string;
+      count: number;
+      documentIds?: readonly string[];
+      readBatch?: NoteReadBatch;
+    }
   /** A step with a tool of its own (#3653). */
   | { kind: "own"; action: NoteAction }
   | { kind: "said"; text: string }

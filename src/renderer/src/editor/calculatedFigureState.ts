@@ -3,6 +3,7 @@ import type * as Y from "yjs";
 import { type CalculatedFigureAttributes, MIND_FIGURE_RUNS_FIELD } from "../../../core/api";
 import { type CalculatedSources, calculatedSources } from "../../../shared/figureRuns";
 import { checkedByMe } from "../../../shared/signOffs";
+import { useFigureRows } from "../figureRows";
 import { useAppStore } from "../store";
 import { FigureRowsContext, MindIdContext } from "./mindContext";
 import {
@@ -49,7 +50,9 @@ export function useFigureSignOff(
   editable: boolean,
 ): { signOff: FigureMark | null; canSignOff: boolean; toggle(): void } {
   const mindId = useContext(MindIdContext);
-  const rows = useContext(FigureRowsContext);
+  const contextRows = useContext(FigureRowsContext);
+  const storeRows = useFigureRows((state) => (mindId ? (state.byMind[mindId] ?? null) : null));
+  const rows = contextRows ?? storeRows;
   const signOff = attributes ? calculatedFigureSignOff(rows, attributes.id) : null;
   const canSignOff = mindId !== null && editable && signOff !== null;
   const toggle = () => {
