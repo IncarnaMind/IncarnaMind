@@ -224,6 +224,7 @@ import {
   settledOf,
   type TakenOut,
   takenOutBeyond,
+  writtenByChange,
 } from "./proposals";
 import {
   MAX_PARTED_CHARS,
@@ -612,6 +613,10 @@ export interface AgentReadMindInput {
   offset?: number;
   /** Each paragraph after its name (¶1, ¶2…), each Citation as its token, to propose changes. */
   named?: boolean;
+  /** With `named`: paragraph name to start from (e.g. "¶12") (#4033). */
+  from?: string;
+  /** With `named`: inclusive last paragraph name to read (e.g. "¶30") (#4033). */
+  to?: string;
 }
 
 export interface AgentMindText {
@@ -619,13 +624,15 @@ export interface AgentMindText {
   title: string;
   folder: string;
   /**
-   * The Mind as Markdown, each Citation's footnote starting with its token; or, `named`, a
-   * paragraph to a line after its name, each Citation as its token.
+   * The Mind as Markdown, each Citation inline with its token and a mark to its source; or,
+   * `named`, a paragraph to a line after its name, each Citation as its token.
    */
   markdown: string;
   offset: number;
   /** Where the next part starts; null when this is the end. */
   nextOffset: number | null;
+  /** With `named`: the next paragraph name to pass as `from` when more follows (#4033). */
+  nextFrom?: string;
   /** When there is more (#3941): how much, and the call that reads on. */
   left?: string;
   /** With `named`: the Note as read, which `propose_changes` names its changes against. */
@@ -669,6 +676,10 @@ export interface AgentProposed extends AgentToldCitations {
   moved?: string;
   /** What the change took out beyond the names it gave: a table with its rows, or paragraphs (#4033). */
   removed?: string;
+  /** Paragraph names this call wrote, as stretches (e.g. "¶12 to ¶19") (#4033). */
+  wrote?: string;
+  /** Headings and tables this call wrote, in the named read's form, at most 12 (#4033). */
+  outline?: string[];
   /** The last paragraph's name in this version (e.g. "¶7"), or null when the Note has none (#3941). */
   lastParagraph: string | null;
   /** Sentences of the text with no Citation in them, each named by its paragraph, at most `MAX_UNCITED`. */
@@ -1120,10 +1131,10 @@ export const MIND_PAGE_CHARS = 20_000;
 const MAX_QUERY_CHARS = 1_000;
 const MAX_QUOTE_CHARS = 2_000;
 export const MAX_DRAFT_CHARS = 100_000;
-/** The most changes one `propose_changes` call makes. */
-export const MAX_CHANGES = 50;
-/** The longest text of one change, in characters. */
-export const MAX_CHANGE_CHARS = 20_000;
+/** The most changes one `propose_changes` call makes: bounded by the call's characters (#4033). */
+export const MAX_CHANGES = MAX_DRAFT_CHARS;
+/** The longest text of one `propose_changes` call, in characters (#4033). */
+export const MAX_CHANGE_CHARS = MAX_DRAFT_CHARS;
 /** The most versions of a Note a pairing was told that a change may still be built on. */
 const MAX_TOLD = 8;
 /** The longest name of a Note an agent writes. */
@@ -1219,7 +1230,7 @@ const rowsSaid = (rows: number, t: Say) =>
 const MAX_NAME_STRETCHES = 5;
 
 /** Names as stretches of names in a row, "¶4 to ¶9, ¶12", then how many paragraphs more. */
-function namesSaid(names: readonly string[], t: Say): string {
+function paragraphStretches(names: readonly string[], t: Say): string {
   const stretches: { from: string; to: string; count: number }[] = [];
   for (const name of names) {
     const last = stretches.at(-1);
@@ -1259,7 +1270,7 @@ function takenOutLine(taken: TakenOut, waits: boolean, t: Say): string | null {
           : one
             ? "agents.propose.alsoTookOut.one"
             : "agents.propose.alsoTookOut.other",
-        { count: taken.names.length, names: namesSaid(taken.names, t) },
+        { count: taken.names.length, names: paragraphStretches(taken.names, t) },
       ),
     );
   }
@@ -1931,27 +1942,21 @@ function marksBeforeTheirStop(text: string, mark: string): string {
 type AskedChange =
   | { kind: "rewrite"; name: string; n: number; text: string }
   | { kind: "remove"; name: string; n: number }
-  | { kind: "add"; name: string; n: number | null; text: string };
+  | { kind: "add"; name: string; n: number | null; end?: true; text: string };
 
-/** "¶3", "¶3+" or "¶+"; "¶3✓", as read_mind marks this run's own change, is ¶3. */
-const PARAGRAPH_NAME = /^¶(?:(\d{1,5})[✓✗]?(\+?)|\+)$/;
+/** "¶3", "¶3+", "¶+" or "¶end+"; "¶3✓", as read_mind marks this run's own change, is ¶3. */
+const PARAGRAPH_NAME = /^¶(?:(\d{1,5})[✓✗]?(\+?)|(end)\+|\+)$/;
 
 /** A message in the interface language. */
 type Say = (key: MessageKey, params?: MessageParams) => string;
 
-/** A change's text: words, at most `MAX_CHANGE_CHARS` of them. */
-function changeText(value: unknown, name: string, t: Say): string {
+/** A change's text: non-empty words without call markup, returning trimmed text and counted chars. */
+function changeText(value: unknown, name: string, t: Say): { text: string; chars: number } {
   if (typeof value !== "string" || value.trim() === "") {
     throw new AgentRefusedError("invalid", t("agents.propose.text", { name }));
   }
   refuseCallMarkup(value, "text", t);
-  if (value.length > MAX_CHANGE_CHARS + inlinePictureChars(value)) {
-    throw new AgentRefusedError(
-      "invalid",
-      t("agents.propose.textTooLong", { name, max: MAX_CHANGE_CHARS, changes: MAX_CHANGES }),
-    );
-  }
-  return value.trim();
+  return { text: value.trim(), chars: value.length - inlinePictureChars(value) };
 }
 
 /** Text that holds the call's own markup is a malformed call's, never words for the Note (#3476). */
@@ -1966,6 +1971,7 @@ function parseChanges(value: unknown, t: Say, lastName?: () => string | null): A
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHANGES) {
     throw new AgentRefusedError("invalid", t("agents.propose.list", { max: MAX_CHANGES }));
   }
+  let totalChars = 0;
   return value.map((entry): AskedChange => {
     const change = isRecord(entry) ? entry : {};
     const name = typeof change.paragraph === "string" ? change.paragraph.trim() : "";
@@ -1989,7 +1995,16 @@ function parseChanges(value: unknown, t: Say, lastName?: () => string | null): A
       }
       return { kind: "remove", name, n };
     }
-    const written = changeText(change.text, name, t);
+    const { text: written, chars } = changeText(change.text, name, t);
+    totalChars += chars;
+    if (totalChars > MAX_CHANGE_CHARS) {
+      throw new AgentRefusedError(
+        "invalid",
+        t("agents.propose.textTooLong", { max: MAX_CHANGE_CHARS }),
+      );
+    }
+    const isEnd = read[3] === "end";
+    if (isEnd) return { kind: "add", name, n: null, end: true, text: written };
     if (n === null || read[2] === "+") return { kind: "add", name, n, text: written };
     return { kind: "rewrite", name, n, text: written };
   });
@@ -2077,16 +2092,11 @@ function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): N
   const titled = note.paragraphs[0]?.name === "¶0";
   const count = note.paragraphs.length - (titled ? 1 : 0);
   const last = note.paragraphs.at(-1)?.name ?? null;
+  const endN = last !== null ? Number(last.slice(1)) : 0;
   const named = new Set<number>();
   let before: number | null = null;
   return asked.map((change): NamedChange => {
-    const n = change.n ?? before;
-    if (n === null) {
-      throw new AgentRefusedError(
-        "invalid",
-        last !== null ? t("agents.propose.firstAdd.after", { last }) : t("agents.propose.firstAdd"),
-      );
-    }
+    const n = change.kind === "add" && change.end ? endN : (change.n ?? before ?? endN);
     const at = note.paragraphs.findIndex((paragraph) => paragraph.name === `¶${n}`);
     if (at < 0) {
       // "¶0+" adds at the top, in a Note with no title as in one with nothing yet (#3747).
@@ -2274,28 +2284,81 @@ const MAX_SINCE_IDS = 50;
 /** The most of each name such a line shows. */
 const MAX_UNREAD_NAME = 100;
 
-/** Where a call that only adds put its last words: after `anchor`, or at the top when null. */
-interface Adds {
-  anchor: string | null;
+/** Where a call's last change landed, so a follow-up opening with `¶+` continues there (#4033). */
+interface ChangeEnd {
+  kind: NamedChange["kind"];
+  target: string | null;
+  predecessors: readonly string[];
   before: ReadonlySet<string>;
 }
 
-function addsOf(placed: readonly NamedChange[], note: NamedNote): Adds | null {
+/** Sentinel `endedAt` meaning the top of the Note (before the first paragraph, like `¶0+`). */
+const TOP_ENDED_AT = "";
+
+function changeEndOf(placed: readonly NamedChange[], note: NamedNote): ChangeEnd | null {
   const last = placed.at(-1);
-  if (last?.kind !== "add" || placed.some((change) => change.kind !== "add")) return null;
-  const anchor = last.after === null ? null : (note.paragraphs[last.after]?.blockId ?? null);
-  if (last.after !== null && anchor === null) return null;
-  return { anchor, before: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)) };
+  if (!last) return null;
+  const before = new Set(note.paragraphs.map((paragraph) => paragraph.blockId));
+  if (last.kind === "add") {
+    const target = last.after === null ? null : (note.paragraphs[last.after]?.blockId ?? null);
+    if (last.after !== null && target === null) return null;
+    const predecessors =
+      last.after === null
+        ? []
+        : note.paragraphs.slice(0, last.after + 1).map((paragraph) => paragraph.blockId);
+    return { kind: "add", target, predecessors, before };
+  }
+  const target = note.paragraphs[last.at]?.blockId ?? null;
+  const predecessors = note.paragraphs.slice(0, last.at).map((paragraph) => paragraph.blockId);
+  return { kind: last.kind, target, predecessors, before };
 }
 
-/** The Block a call that only adds ended on: the last of those it added after its last anchor. */
-function endOfAdded(adds: Adds, now: NamedNote): string | null {
+/** The Block a call's last change ended on (`TOP_ENDED_AT` when at the very start of the Note). */
+function resolveChangeEnd(end: ChangeEnd, now: NamedNote): string | null {
   const ids = now.paragraphs.map((paragraph) => paragraph.blockId);
-  const from = adds.anchor === null ? 0 : ids.indexOf(adds.anchor) + 1;
-  if (from === 0 && adds.anchor !== null) return null;
-  let ended: string | null = null;
+  const survivingPredecessor = (): string => {
+    for (let i = end.predecessors.length - 1; i >= 0; i--) {
+      const id = end.predecessors[i];
+      if (id !== undefined && ids.includes(id)) return id;
+    }
+    return TOP_ENDED_AT;
+  };
+  if (end.kind === "remove") return survivingPredecessor();
+  if (end.kind === "rewrite") {
+    if (end.target !== null) {
+      const idx = ids.indexOf(end.target);
+      if (idx >= 0) {
+        let ended = end.target;
+        for (const id of ids.slice(idx + 1)) {
+          if (end.before.has(id)) break;
+          ended = id;
+        }
+        return ended;
+      }
+    }
+    const prev = survivingPredecessor();
+    const from = prev === TOP_ENDED_AT ? 0 : ids.indexOf(prev) + 1;
+    let ended: string = prev;
+    for (const id of ids.slice(from)) {
+      if (end.before.has(id)) break;
+      ended = id;
+    }
+    return ended;
+  }
+  const from = end.target === null ? 0 : ids.indexOf(end.target) + 1;
+  if (from === 0 && end.target !== null) {
+    const prev = survivingPredecessor();
+    const altFrom = prev === TOP_ENDED_AT ? 0 : ids.indexOf(prev) + 1;
+    let ended: string = prev;
+    for (const id of ids.slice(altFrom)) {
+      if (end.before.has(id)) break;
+      ended = id;
+    }
+    return ended;
+  }
+  let ended: string | null = end.target ?? TOP_ENDED_AT;
   for (const id of ids.slice(from)) {
-    if (adds.before.has(id)) break;
+    if (end.before.has(id)) break;
     ended = id;
   }
   return ended;
@@ -5821,10 +5884,7 @@ export function createAgentAccess(
   const draftText = (value: unknown): string => {
     const draft = typeof value === "string" ? value : "";
     if (draft.length > MAX_DRAFT_CHARS + inlinePictureChars(draft)) {
-      throw new AgentRefusedError(
-        "invalid",
-        t("agents.create.tooLong", { max: MAX_DRAFT_CHARS, change: MAX_CHANGE_CHARS }),
-      );
+      throw new AgentRefusedError("invalid", t("agents.create.tooLong", { max: MAX_DRAFT_CHARS }));
     }
     const written = text(value, "markdown", MAX_DRAFT_CHARS + inlinePictureChars(draft));
     refuseCallMarkup(written, "markdown", t);
@@ -6143,6 +6203,168 @@ export function createAgentAccess(
   // A table's own name, and its status, on the line before its rows (#3958).
   const TABLE_NAME_LINE = /^¶\d+[✓✗]?(?: .*)?$/;
 
+  const NON_CJK_WORD = /(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}_]/u;
+
+  /**
+   * Moves `end` back if needed so a split never cuts a Citation/handle bracket, a `¶N` name, a
+   * word (when `avoidWord` is true), or a UTF-16 surrogate pair (#4033).
+   */
+  const safeInlineBreak = (
+    textValue: string,
+    floor: number,
+    end: number,
+    avoidWord = true,
+  ): number => {
+    let cut = end;
+    if (cut <= floor || cut >= textValue.length) return cut;
+    const open = textValue.lastIndexOf("[", cut - 1);
+    if (open > floor && cut - open <= 80) {
+      const closedBefore = textValue.indexOf("]", open);
+      if (closedBefore === -1 || closedBefore >= cut) {
+        const closedAfter = textValue.indexOf("]", cut);
+        if (closedAfter !== -1 && closedAfter - open <= 96) cut = open;
+      }
+    }
+    const pilcrow = textValue.lastIndexOf("¶", cut - 1);
+    if (pilcrow > floor && cut - pilcrow <= 16) {
+      const between = textValue.slice(pilcrow + 1, cut);
+      if (/^\d*[✓✗]?$/.test(between) && /^[\d✓✗ ]/.test(textValue[cut] ?? "")) {
+        cut = pilcrow;
+      }
+    }
+    if (
+      avoidWord &&
+      cut > floor &&
+      NON_CJK_WORD.test(textValue[cut - 1] ?? "") &&
+      NON_CJK_WORD.test(textValue[cut] ?? "")
+    ) {
+      let scan = cut - 1;
+      while (scan > floor && cut - scan <= 128 && NON_CJK_WORD.test(textValue[scan - 1] ?? "")) {
+        scan--;
+      }
+      if (scan > floor && cut - scan <= 128) cut = scan;
+    }
+    const code = textValue.charCodeAt(cut - 1);
+    if (cut > floor + 1 && code >= 0xd800 && code <= 0xdbff) cut -= 1;
+    return cut;
+  };
+
+  interface NamedUnit {
+    readonly start: number;
+    readonly end: number;
+    readonly minN: number | null;
+    readonly maxN: number | null;
+    readonly firstName: string | null;
+    readonly tableHeader: string | null;
+    readonly tableName: string | null;
+  }
+
+  const namedNumbersIn = (slice: string): number[] => {
+    const out: number[] = [];
+    for (const match of slice.matchAll(/(?:^|\|[ \t]*)¶(\d+)/gm)) {
+      if (match[1] !== undefined) out.push(Number(match[1]));
+    }
+    return out;
+  };
+
+  const namedUnitsOf = (markdown: string): NamedUnit[] => {
+    if (markdown === "") return [];
+    const units: NamedUnit[] = [];
+    let pos = 0;
+    while (pos < markdown.length) {
+      const nextGap = markdown.indexOf("\n\n", pos);
+      const blockEnd = nextGap === -1 ? markdown.length : nextGap;
+      const table = pipeTableAt(markdown, pos);
+      if (table !== null && table.start === pos) {
+        const headerNums = namedNumbersIn(markdown.slice(table.start, table.headerEnd));
+        if (table.headerEnd >= table.end) {
+          const minN = headerNums.length > 0 ? Math.min(...headerNums) : null;
+          const maxN = headerNums.length > 0 ? Math.max(...headerNums) : null;
+          units.push({
+            start: table.start,
+            end: table.end,
+            minN,
+            maxN,
+            firstName: minN === null ? null : `¶${minN}`,
+            tableHeader: null,
+            tableName: null,
+          });
+        } else {
+          let rowPos = table.headerEnd + 1;
+          let firstRow = true;
+          while (rowPos <= table.end) {
+            const nl = markdown.indexOf("\n", rowPos);
+            const rowEnd = nl === -1 || nl > table.end ? table.end : nl;
+            const rowNums = namedNumbersIn(markdown.slice(rowPos, rowEnd));
+            if (firstRow) {
+              const all = [...headerNums, ...rowNums];
+              const minN = all.length > 0 ? Math.min(...all) : null;
+              const maxN = all.length > 0 ? Math.max(...all) : null;
+              units.push({
+                start: table.start,
+                end: rowEnd,
+                minN,
+                maxN,
+                firstName: minN === null ? null : `¶${minN}`,
+                tableHeader: null,
+                tableName: null,
+              });
+              firstRow = false;
+            } else if (rowNums.length === 0 && units.length > 0) {
+              const prev = units[units.length - 1];
+              if (prev) units[units.length - 1] = { ...prev, end: rowEnd };
+            } else {
+              const minN = rowNums.length > 0 ? Math.min(...rowNums) : null;
+              const maxN = rowNums.length > 0 ? Math.max(...rowNums) : null;
+              units.push({
+                start: rowPos,
+                end: rowEnd,
+                minN,
+                maxN,
+                firstName: minN === null ? null : `¶${minN}`,
+                tableHeader: table.header,
+                tableName: table.name,
+              });
+            }
+            if (nl === -1 || nl >= table.end) break;
+            rowPos = nl + 1;
+          }
+        }
+      } else {
+        const found = /^¶(\d+)/.exec(markdown.slice(pos, blockEnd));
+        const n = found?.[1] === undefined ? null : Number(found[1]);
+        units.push({
+          start: pos,
+          end: blockEnd,
+          minN: n,
+          maxN: n,
+          firstName: n === null ? null : `¶${n}`,
+          tableHeader: null,
+          tableName: null,
+        });
+      }
+      if (nextGap === -1) break;
+      pos = nextGap + 2;
+    }
+    return units;
+  };
+
+  const parseParagraphName = (raw: unknown, field: "from" | "to"): number => {
+    if (typeof raw !== "string") {
+      throw new AgentRefusedError("invalid", t("agents.mind.paragraphName", { field }));
+    }
+    const trimmed = raw.trim();
+    const match = /^¶?(\d+)[✓✗]?$/.exec(trimmed);
+    if (!match?.[1] || trimmed.length > 24) {
+      throw new AgentRefusedError("invalid", t("agents.mind.paragraphName", { field }));
+    }
+    const value = Number(match[1]);
+    if (!Number.isSafeInteger(value)) {
+      throw new AgentRefusedError("invalid", t("agents.mind.paragraphName", { field }));
+    }
+    return value;
+  };
+
   const pipeTableAt = (
     markdown: string,
     pos: number,
@@ -6204,46 +6426,44 @@ export function createAgentAccess(
     const budget = Math.max(0, pageChars);
     let end = Math.min(markdown.length, bodyStart + budget);
     if (budget > 0 && end < markdown.length) {
-      // At a paragraph's end, if there is one in the last quarter of the page.
-      const paragraph = markdown.lastIndexOf("\n\n", end);
-      if (paragraph > bodyStart + (budget * 3) / 4) {
-        end = paragraph;
-      } else {
-        const endTable = pipeTableAt(markdown, end);
-        if (endTable !== null && end > endTable.start && end < endTable.end) {
-          const rowEnd = markdown.lastIndexOf("\n", end);
-          if (rowEnd <= endTable.headerEnd) {
-            const beforeTable =
-              endTable.start >= 2 && markdown.slice(endTable.start - 2, endTable.start) === "\n\n"
-                ? endTable.start - 2
-                : endTable.start;
-            if (beforeTable > bodyStart) {
-              end = beforeTable;
-            } else {
-              const firstRowEnd = markdown.indexOf("\n", endTable.headerEnd + 1);
-              const candidate = firstRowEnd === -1 ? markdown.length : firstRowEnd;
-              if (candidate - bodyStart <= budget) end = candidate;
-            }
-          } else if (rowEnd > bodyStart) {
-            end = rowEnd;
+      const contentStart = markdown.startsWith("\n\n", bodyStart) ? bodyStart + 2 : bodyStart;
+      const endTable = pipeTableAt(markdown, end);
+      if (endTable !== null && end > endTable.start && end < endTable.end) {
+        const rowEnd = markdown.lastIndexOf("\n", end);
+        if (rowEnd <= endTable.headerEnd) {
+          const beforeTable =
+            endTable.start >= 2 && markdown.slice(endTable.start - 2, endTable.start) === "\n\n"
+              ? endTable.start - 2
+              : endTable.start;
+          if (beforeTable > contentStart) {
+            end = beforeTable;
           } else {
-            const nextRowEnd = markdown.indexOf("\n", bodyStart);
-            const candidate = nextRowEnd === -1 ? markdown.length : nextRowEnd;
+            const firstRowEnd = markdown.indexOf("\n", endTable.headerEnd + 1);
+            const candidate = firstRowEnd === -1 ? markdown.length : firstRowEnd;
             if (candidate - bodyStart <= budget) end = candidate;
+          }
+        } else if (rowEnd > contentStart) {
+          end = rowEnd;
+        } else {
+          const nextRowEnd = markdown.indexOf("\n", bodyStart);
+          const candidate = nextRowEnd === -1 ? markdown.length : nextRowEnd;
+          if (candidate - bodyStart <= budget) end = candidate;
+        }
+      } else {
+        const paragraph = markdown.lastIndexOf("\n\n", end);
+        if (paragraph > contentStart) {
+          end = paragraph;
+        } else {
+          const lineEnd = markdown.lastIndexOf("\n", end);
+          if (lineEnd > contentStart) {
+            end = lineEnd;
+          } else {
+            end = safeInlineBreak(markdown, contentStart, end);
           }
         }
       }
-      // Never split a `¶N` paragraph name or a UTF-16 surrogate pair across pages.
       if (end < markdown.length && end > bodyStart) {
-        const pilcrow = markdown.lastIndexOf("¶", end - 1);
-        if (pilcrow > bodyStart && end - pilcrow <= 16) {
-          const between = markdown.slice(pilcrow + 1, end);
-          if (/^\d*[✓✗]?$/.test(between) && /^[\d✓✗ ]/.test(markdown[end] ?? "")) {
-            end = pilcrow;
-          }
-        }
-        const code = markdown.charCodeAt(end - 1);
-        if (end > bodyStart + 1 && code >= 0xd800 && code <= 0xdbff) end -= 1;
+        end = safeInlineBreak(markdown, bodyStart, end, false);
       }
     }
     const folder = deps.folders().find((each) => each.id === mind.folderId);
@@ -6284,6 +6504,244 @@ export function createAgentAccess(
       wrap(page(mind, markdown, offset, chars, false)),
     );
     return plain.result;
+  };
+
+  /**
+   * One page of a named Note over whole paragraph/table-row units (`slice`), ending strictly at
+   * a paragraph or table row whenever a single unit fits the bound (#4033).
+   */
+  const pageNamedSlice = (
+    mind: Mind,
+    base: Pick<AgentMindText, "mindId" | "title" | "folder" | "version" | "next">,
+    markdown: string,
+    slice: readonly NamedUnit[],
+    options: { offsetNote: string | null; toLabel: string | null },
+  ): AgentMindText | null => {
+    const first = slice[0];
+    if (!first) return { ...base, markdown: "", offset: 0, nextOffset: null };
+    const build = (take: number, repeatHeader: boolean): AgentMindText => {
+      const last = slice[take - 1] ?? first;
+      const repeated =
+        first.tableHeader === null
+          ? ""
+          : repeatHeader
+            ? first.tableHeader
+            : (first.tableName ?? "");
+      const prefix = repeated ? `${repeated}\n` : "";
+      const more = take < slice.length;
+      const nextUnit = more ? slice[take] : undefined;
+      const nextFrom = more
+        ? (slice.slice(take).find((each) => each.firstName !== null)?.firstName ?? undefined)
+        : undefined;
+      const nextOffset = more && nextUnit ? nextUnit.start : null;
+      const moreLine =
+        more && nextOffset !== null
+          ? options.toLabel !== null && nextFrom !== undefined
+            ? t("agents.mind.leftNamedTo", { from: nextFrom, to: options.toLabel })
+            : nextFrom !== undefined
+              ? t("agents.mind.leftNamed", {
+                  count: markdown.length - nextOffset,
+                  total: markdown.length,
+                  from: nextFrom,
+                })
+              : t("agents.mind.left", {
+                  count: markdown.length - nextOffset,
+                  total: markdown.length,
+                  offset: nextOffset,
+                })
+          : null;
+      const leftText = [options.offsetNote, moreLine].filter(Boolean).join(" ");
+      return {
+        ...base,
+        markdown: `${prefix}${markdown.slice(first.start, last.end)}`,
+        offset: first.start,
+        nextOffset,
+        ...(nextFrom !== undefined && { nextFrom }),
+        ...(leftText !== "" && { left: leftText }),
+      };
+    };
+    const fitCount = (repeatHeader: boolean): { count: number; result: AgentMindText } => {
+      const repeated =
+        first.tableHeader === null
+          ? ""
+          : repeatHeader
+            ? first.tableHeader
+            : (first.tableName ?? "");
+      const prefixLen = repeated ? repeated.length + 1 : 0;
+      let maxByChars = 0;
+      for (let k = 1; k <= slice.length; k++) {
+        const unit = slice[k - 1];
+        if (!unit || prefixLen + (unit.end - first.start) > MIND_PAGE_CHARS) break;
+        maxByChars = k;
+      }
+      if (maxByChars === 0) return { count: 0, result: build(1, repeatHeader) };
+      const fitted = fitWhile(maxByChars, (k) => build(k, repeatHeader));
+      return { count: fitted.count, result: fitted.result };
+    };
+    const withHeader = fitCount(true);
+    if (withHeader.count > 0 && resultFits(withHeader.result)) return withHeader.result;
+    if (first.tableHeader !== null) {
+      const nameOnly = fitCount(false);
+      if (nameOnly.count > 0 && resultFits(nameOnly.result)) return nameOnly.result;
+    }
+    return null;
+  };
+
+  const fittedNamedPage = (
+    mind: Mind,
+    note: NamedNote,
+    options: {
+      offset: number;
+      hasOffset: boolean;
+      from?: number;
+      to?: number;
+      next: string | null;
+    },
+  ): AgentMindText => {
+    const folder = deps.folders().find((each) => each.id === mind.folderId);
+    const base = {
+      mindId: mind.id,
+      title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
+      folder: clipLabel(folder?.name ?? ""),
+      version: note.version,
+      next: options.next,
+    };
+    const markdown = note.text;
+    const units = namedUnitsOf(markdown);
+    const firstParagraph = note.paragraphs[0];
+    const lastParagraph = note.paragraphs.at(-1);
+
+    const serveSlice = (
+      slice: readonly NamedUnit[],
+      offsetNote: string | null,
+      toLabel: string | null,
+    ): AgentMindText => {
+      const whole = pageNamedSlice(mind, base, markdown, slice, { offsetNote, toLabel });
+      if (whole !== null) return whole;
+      const first = slice[0];
+      const last = slice.at(-1);
+      const bounded = last ? markdown.slice(0, last.end) : markdown;
+      return fittedPage(mind, bounded, first?.start ?? 0, (part) => {
+        const leftText = [offsetNote, part.left].filter(Boolean).join(" ");
+        return {
+          ...part,
+          version: note.version,
+          next: options.next,
+          ...(leftText !== "" && { left: leftText }),
+        };
+      });
+    };
+
+    if (options.from !== undefined || options.to !== undefined) {
+      if (!firstParagraph || !lastParagraph || units.length === 0) {
+        if (options.from === 0 && options.to === undefined) {
+          return { ...base, markdown: "", offset: 0, nextOffset: null };
+        }
+        const asked = options.from !== undefined ? `¶${options.from}` : `¶${options.to}`;
+        throw new AgentRefusedError("invalid", t("agents.mind.emptyRange", { from: asked }));
+      }
+      const firstN = Number(firstParagraph.name.slice(1));
+      const lastN = Number(lastParagraph.name.slice(1));
+      const rawFrom = options.from ?? firstN;
+      const fromN = rawFrom === 0 && firstN === 1 ? 1 : rawFrom;
+      if (fromN > lastN) {
+        throw new AgentRefusedError(
+          "invalid",
+          t("agents.mind.fromOutOfRange", {
+            from: `¶${fromN}`,
+            first: firstParagraph.name,
+            last: lastParagraph.name,
+          }),
+        );
+      }
+      if (options.to !== undefined && options.to < fromN) {
+        throw new AgentRefusedError(
+          "invalid",
+          t("agents.mind.rangeOrder", { from: `¶${fromN}`, to: `¶${options.to}` }),
+        );
+      }
+      let toN = options.to !== undefined ? Math.min(options.to, lastN) : lastN;
+      if (options.to !== undefined) {
+        const toPara = note.paragraphs.find((each) => each.name === `¶${toN}`);
+        const table = toPara?.table ? note.tables.get(toPara.blockId) : undefined;
+        if (table) {
+          for (const row of table.rows) {
+            for (const cell of row.cells) {
+              for (const at of cell.at) {
+                const cellN = Number(note.paragraphs[at]?.name.slice(1));
+                if (Number.isFinite(cellN) && cellN > toN) toN = cellN;
+              }
+            }
+          }
+        }
+      }
+      let startIdx = units.findIndex((unit) => unit.maxN !== null && unit.maxN >= fromN);
+      if (startIdx === -1) startIdx = 0;
+      if (fromN === firstN && startIdx > 0 && units[0]?.minN === null) startIdx = 0;
+      let endIdx = units.length - 1;
+      for (let i = units.length - 1; i >= startIdx; i--) {
+        const minN = units[i]?.minN ?? null;
+        if (minN !== null && minN <= toN) {
+          endIdx = i;
+          break;
+        }
+      }
+      return serveSlice(
+        units.slice(startIdx, endIdx + 1),
+        null,
+        options.to !== undefined ? `¶${toN}` : null,
+      );
+    }
+
+    if (options.hasOffset && options.offset > 0) {
+      if (units.length === 0 || options.offset >= markdown.length) {
+        return {
+          ...base,
+          markdown: "",
+          offset: options.offset,
+          nextOffset: null,
+          ...(lastParagraph && {
+            left: t("agents.mind.offsetUsedEnd", {
+              offset: options.offset,
+              last: lastParagraph.name,
+            }),
+          }),
+        };
+      }
+      const unitIdx = units.findIndex((unit) => options.offset < unit.end);
+      const idx = unitIdx === -1 ? units.length - 1 : unitIdx;
+      const unit = units[idx];
+      if (!unit) return { ...base, markdown: "", offset: options.offset, nextOffset: null };
+      const holdingName =
+        unit.firstName ??
+        units.slice(idx).find((each) => each.firstName !== null)?.firstName ??
+        firstParagraph?.name ??
+        "¶0";
+      const offsetNote = t("agents.mind.offsetUsed", {
+        offset: options.offset,
+        paragraph: holdingName,
+      });
+      if (options.offset > unit.start) {
+        const whole = pageNamedSlice(mind, base, markdown, [unit], {
+          offsetNote,
+          toLabel: null,
+        });
+        if (whole === null) {
+          return fittedPage(mind, markdown, options.offset, (part) => ({
+            ...part,
+            version: note.version,
+            next: options.next,
+            left: [offsetNote, part.left].filter(Boolean).join(" "),
+          }));
+        }
+      }
+      return serveSlice(units.slice(idx), offsetNote, null);
+    }
+
+    if (units.length === 0) {
+      return { ...base, markdown: "", offset: 0, nextOffset: null };
+    }
+    return serveSlice(units, null, null);
   };
 
   /**
@@ -8925,6 +9383,15 @@ export function createAgentAccess(
         if (input?.named !== undefined && typeof input.named !== "boolean") {
           throw new AgentRefusedError("invalid", t("agents.mind.namedChoice"));
         }
+        const hasRange = input?.from !== undefined || input?.to !== undefined;
+        if (hasRange && input?.named !== true) {
+          throw new AgentRefusedError("invalid", t("agents.mind.rangeNeedsNamed"));
+        }
+        if (hasRange && input?.offset !== undefined && offset > 0) {
+          throw new AgentRefusedError("invalid", t("agents.mind.fromOrOffset"));
+        }
+        const from = input?.from !== undefined ? parseParagraphName(input.from, "from") : undefined;
+        const to = input?.to !== undefined ? parseParagraphName(input.to, "to") : undefined;
         const mind = mindInScope(pairing, id);
         const inScope = new Set(scopeOf(pairing, undefined));
         const live = deps.liveDocuments();
@@ -8932,7 +9399,7 @@ export function createAgentAccess(
         const own = wrote(pairing, mind.id);
         // Read in a later chat, its words alone don't say that none of them is checked (#3432).
         const left =
-          offset === 0 && own && isKnownKind(mind.kind)
+          offset === 0 && from === undefined && own && isKnownKind(mind.kind)
             ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
             : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
@@ -8950,11 +9417,13 @@ export function createAgentAccess(
           }));
           told(versionKey(pairing, mind.id), note, settled);
           return {
-            result: fittedPage(mind, note.text, offset, (part) => ({
-              ...part,
-              version: note.version,
+            result: fittedNamedPage(mind, note, {
+              offset,
+              hasOffset: input?.offset !== undefined,
+              from,
+              to,
               next,
-            })),
+            }),
             count: 1,
             documentIds: cited,
           };
@@ -9255,12 +9724,16 @@ export function createAgentAccess(
           );
           const titled = then.blocks.has(0);
           // A call that opens with ¶+ on the version its own last change here returned goes on
-          // after that change, as it would have in one call (#3970).
+          // after that change (or where it removed a paragraph); with no change made to this Note,
+          // placeChanges puts it at the end. ¶end+ always adds after the last paragraph (#3970, #4033).
           const goesOn =
             then.endedAt !== undefined && kept?.told.at(-1)?.version === version
-              ? now.get(then.endedAt)
+              ? then.endedAt === TOP_ENDED_AT
+                ? 0
+                : now.get(then.endedAt)
               : undefined;
           const changes = resolvedAsked.map((change, index) => {
+            if (change.kind === "add" && change.end) return change;
             if (change.n === null) {
               return index === 0 && goesOn !== undefined ? { ...change, n: goesOn } : change;
             }
@@ -9460,10 +9933,16 @@ export function createAgentAccess(
             aiUse,
             stateVector,
             readBefore: read,
+            beforeIds: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)),
+            rewrittenIds: new Set(
+              placed.flatMap((change) =>
+                change.kind === "rewrite" ? (note.paragraphs[change.at]?.blockId ?? []) : [],
+              ),
+            ),
             moved,
             holds,
             earlier,
-            adds: addsOf(placed, note),
+            adds: changeEndOf(placed, note),
             ...left,
             takenOut: takenOutBeyond(
               read,
@@ -9594,7 +10073,7 @@ export function createAgentAccess(
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
         told(key, written.now, written.settled, {
-          endedAt: applied && written.adds ? endOfAdded(written.adds, written.now) : null,
+          endedAt: applied && written.adds ? resolveChangeEnd(written.adds, written.now) : null,
         });
         // A Note the agent wrote, asked from at its foot, took the change already: the line counts it.
         const ownFront =
@@ -9640,6 +10119,13 @@ export function createAgentAccess(
         // land in another paragraph (#3970).
         const moved = movedLine(movedNames(written.readBefore, written.now.paragraphs), t);
         const removed = takenOutLine(written.takenOut, !applied, t);
+        const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
+        const wroteNames =
+          writtenInfo.names.length > 0 ? paragraphStretches(writtenInfo.names, t) : undefined;
+        const outline =
+          writtenInfo.outline.length > 0
+            ? writtenInfo.outline.map((entry) => clip(entry, 160))
+            : undefined;
         const paragraphByBlock = new Map(
           written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
         );
@@ -9689,6 +10175,8 @@ export function createAgentAccess(
               waitingInNote: written.waitingInNote,
               version: written.now.version,
               lastParagraph,
+              ...(wroteNames !== undefined && { wrote: wroteNames }),
+              ...(outline !== undefined && { outline }),
               ...told,
               // As the change's bar counts them, from what was written, each named by its paragraph.
               uncited,

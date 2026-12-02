@@ -1039,7 +1039,7 @@ interface NewToken {
   node?: InlineNode;
 }
 
-const MARKER = /\[\^(\d+)\]|\[(\d+)\]|\$([^$\n]+)\$|\n/g;
+const MARKER = /\[\^(\d+)\]|\[(\d+)\]|\$|\n/g;
 
 /**
  * One of the new text's paragraphs: its tokens, and the kind of Block it is
@@ -1257,12 +1257,27 @@ function newParagraphs(
         offset += word.length;
       }
     };
+    markers.lastIndex = 0;
     let at = 0;
-    for (const match of paragraph.matchAll(markers)) {
+    for (let match = markers.exec(paragraph); match !== null; match = markers.exec(paragraph)) {
       words(paragraph.slice(at, match.index), at);
       at = match.index + match[0].length;
-      const [, footnote, citation, formula, missing, figure] = match;
-      if (match[0] === "\n") {
+      const [, footnote, citation, missing, figure] = match;
+      if (match[0] === "$") {
+        const nl = paragraph.indexOf("\n", at);
+        const close = formulas.size > 0 ? paragraph.indexOf("$", at) : -1;
+        const formula = close > at && (nl === -1 || close < nl) ? paragraph.slice(at, close) : null;
+        if (formula !== null && formulas.has(formula)) {
+          tokens.push({
+            key: keyOf.math(formula),
+            node: { name: MATH, attributes: { latex: formula } },
+          });
+          at = close + 1;
+          markers.lastIndex = at;
+        } else {
+          words("$", match.index);
+        }
+      } else if (match[0] === "\n") {
         tokens.push({ key: keyOf.break(), node: { name: BREAK, attributes: {} } });
       } else if (missing !== undefined && marksLeft > 0) {
         marksLeft--;
@@ -1276,17 +1291,15 @@ function newParagraphs(
         else {
           notes.unmatchedMarkers++;
           // Spaces left where an unknown marker was are one.
-          if (/\s$/.test(paragraph.slice(0, match.index)) && /^\s/.test(paragraph.slice(at))) at++;
+          if (/\s$/.test(paragraph.slice(0, match.index)) && /^\s/.test(paragraph.slice(at))) {
+            at++;
+            markers.lastIndex = at;
+          }
         }
       } else if (figure !== undefined) {
         const node = figureNode(Number(figure));
         if (node) tokens.push(node);
         else notes.unmatchedMarkers++;
-      } else if (formula !== undefined && formulas.has(formula)) {
-        tokens.push({
-          key: keyOf.math(formula),
-          node: { name: MATH, attributes: { latex: formula } },
-        });
       } else {
         words(match[0], match.index);
       }

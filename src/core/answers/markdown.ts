@@ -683,7 +683,7 @@ function tokenize(source: string, open: boolean): Token[] {
           continue;
         }
         if (close < 0 && holdBack(i)) break;
-      } else if (run === 1 && !isWhitespace(next)) {
+      } else if (run === 1 && !isWhitespace(next) && !/\d/.test(next ?? "")) {
         const close = closingDollar(source, i + 1);
         if (close >= 0) {
           flush();
@@ -691,7 +691,7 @@ function tokenize(source: string, open: boolean): Token[] {
           i = close + 1;
           continue;
         }
-        if (!/\d/.test(next ?? "") && holdBack(i)) break;
+        if (holdBack(i)) break;
       } else if (run === 1 && next === undefined && open) {
         break;
       }

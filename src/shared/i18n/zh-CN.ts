@@ -8212,6 +8212,14 @@ export const zhCN = {
     "还有 {count} 句未附引用的句子没有列出：调用 read_mind（mindId 设为“{mindId}”）可读取笔记。",
   "agents.mind.left":
     "这不是整篇笔记：其 {total} 个字符中还有 {count} 个未读。请把 offset 设为 {offset} 接着读。",
+  "agents.mind.leftNamed":
+    "这不是整篇笔记：从 {from} 起还有 {count} 个字符（共 {total} 个）未读。请带 named: true，把 from 设为“{from}”接着读。",
+  "agents.mind.leftNamedTo":
+    "未读完所选范围：请带 named: true，把 from 设为“{from}”、to 设为“{to}”接着读。",
+  "agents.mind.offsetUsed":
+    "offset {offset} 是字符位置，已从所在段落 {paragraph} 开始读取：带 named: true 时，请用 from 和 to 传入段落名称。",
+  "agents.mind.offsetUsedEnd":
+    "offset {offset} 已超出笔记末尾（最后一段为 {last}）：带 named: true 时，请用 from 和 to 传入段落名称。",
   "agents.canvas.left":
     "这不是整个页面：其 {total} 个字符中还有 {count} 个未读。请把 offset 设为 {offset} 接着读。",
   "agents.request.left":
@@ -8237,7 +8245,7 @@ export const zhCN = {
   "agents.mind.afterUnknown":
     "列表中没有对应的分页游标：请先不带 after 调用 list_minds，再传入其提示中给出的游标。",
   "agents.create.tooLong":
-    "markdown 超过 {max} 个字符。请先用 create_mind 写入前 {max} 个字符，再用 propose_changes（¶+）添加其余部分，每处修改最多 {change} 个字符。",
+    "markdown 超过 {max} 个字符。请先用 create_mind 写入前 {max} 个字符，再用 propose_changes（¶+）添加其余部分，每次调用最多 {max} 个字符。",
   "agents.handOver.left.one":
     "为免结果过长，还有 1 项核对结果没有列出：调用 read_mind 并把 mindId 设为“{mindId}”可查看完整的核对笔记。",
   "agents.handOver.left.other":
@@ -8596,14 +8604,14 @@ export const zhCN = {
   "agents.propose.list":
     "列出 1 到 {max} 处修改。其余的请在下一次 propose_changes 调用中发送，基于这次返回的 version。",
   "agents.propose.name":
-    "“{name}”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加，用 ¶+ 在上一处修改之后添加。",
+    "“{name}”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加，用 ¶end+ 添加在末尾，或用 ¶+ 在上一处修改之后添加。",
   "agents.propose.name.last":
-    "“{name}”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加（这篇笔记的最后一段是 {last}），用 ¶+ 在上一处修改之后添加。",
+    "“{name}”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加（这篇笔记的最后一段是 {last}），用 ¶end+ 添加在末尾，或用 ¶+ 在上一处修改之后添加。",
   "agents.propose.removeChoice": "remove 必须是 true 或 false。",
   "agents.propose.removeOnly": "要删除 {name}，只给出 remove，不要给出文字。",
   "agents.propose.text": "给出 {name} 的文字。",
   "agents.propose.textTooLong":
-    "{name} 的文字超过 {max} 个字符。每处修改最多 {max} 个字符，其余的作为更多修改发送，每处用 ¶+ 接在前一处之后，每次调用最多 {changes} 处。",
+    "这次调用中的文字超过 {max} 个字符。每次调用最多发送 {max} 个字符，其余的请在下一次 propose_changes 调用中发送，基于这次返回的 version。",
   "agents.propose.version": "给出 read_mind 加 named 时返回的 version。",
   "agents.propose.outsideSelection":
     "它在笔记里等用户确认：改动超出了用户选中的文字。只改这些文字的修改单独调用一次，就会直接生效。",
@@ -8624,10 +8632,6 @@ export const zhCN = {
   "agents.propose.moved.one": "你读到的 {from} 段现在是 {now}。",
   "agents.propose.ownOutsideSelection":
     "{paragraph} 已有你在本次请求中对用户选中文字的修改，请求结束后写入笔记。超出这些文字的修改要等用户确认，不能替换它：只改选中的文字，单独调用一次。",
-  "agents.propose.firstAdd":
-    "¶+ 会添加在上一处修改之后，先写明一个段落；要写在笔记开头（空笔记也一样），请用 ¶0+。",
-  "agents.propose.firstAdd.after":
-    "¶+ 会添加在上一处修改之后，先写明一个段落（最后一段是 {last}，用 {last}+ 可接在末尾），或用 ¶0+ 写在笔记开头。",
   "agents.propose.firstWaiting": "首批段落已在等待确认。请等用户处理后再建议添加。",
   "agents.propose.noParagraphs": "笔记中没有 {name}：这篇笔记没有可命名的段落。请用 ¶0+ 写入。",
   "agents.propose.outOfRange": "笔记中没有 {name}：段落为 ¶1 到 ¶{count}。",
@@ -8734,6 +8738,12 @@ export const zhCN = {
   "agents.read.unchecked":
     "这篇笔记中有 {count} 句还没有核对结果：要告诉用户这些句子对不对，先用 check_mind_yourself 核对，它会给出这些句子。",
   "agents.mind.namedChoice": "named 必须是 true 或 false。",
+  "agents.mind.rangeNeedsNamed": "from 和 to 用来指定段落名称，请与 named: true 一起使用。",
+  "agents.mind.fromOrOffset": "from 和 offset 不能同时传入，请只用其中一个。",
+  "agents.mind.paragraphName": "{field} 必须是段落名称，例如 ¶12。",
+  "agents.mind.emptyRange": "这篇笔记是空的，没有可供从 {from} 开始读取的段落。",
+  "agents.mind.fromOutOfRange": "{from} 不在这篇笔记中：它的段落范围是 {first} 至 {last}。",
+  "agents.mind.rangeOrder": "from（{from}）在 to（{to}）之后。",
   "agents.settings.intro": "让你常用的 AI 工具读取你的文档。",
   "agents.settings.switch": "连接 AI 智能体",
   "agents.settings.switch.off": "已关闭：任何智能体都无法读取你的文档。",

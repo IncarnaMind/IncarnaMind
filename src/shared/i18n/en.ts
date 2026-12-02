@@ -8776,6 +8776,14 @@ export const en = {
     "{count} more uncited sentences weren’t listed: read_mind with mindId “{mindId}” reads the note.",
   "agents.mind.left":
     "Not the whole note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+  "agents.mind.leftNamed":
+    "Not the whole note: {count} of its {total} characters remain from {from}. Read on with named: true and from “{from}”.",
+  "agents.mind.leftNamedTo":
+    "Not the whole range: read on with named: true, from “{from}” and to “{to}”.",
+  "agents.mind.offsetUsed":
+    "offset {offset} is a character position, so this starts at {paragraph}: with named: true, pass paragraph names in from and to.",
+  "agents.mind.offsetUsedEnd":
+    "offset {offset} is past the end of the note ({last} is its last paragraph): with named: true, pass paragraph names in from and to.",
   "agents.canvas.left":
     "Not the whole Canvas: {count} of its {total} characters are still to read. Read on with offset {offset}.",
   "agents.request.left":
@@ -8802,7 +8810,7 @@ export const en = {
   "agents.mind.afterUnknown":
     "No page in this list matches that cursor: call list_minds without after, then pass the cursor its left line names.",
   "agents.create.tooLong":
-    "The markdown is longer than {max} characters. Write the first {max} with create_mind, then add the rest with propose_changes (¶+), {change} characters a change.",
+    "The markdown is longer than {max} characters. Write the first {max} with create_mind, then add the rest with propose_changes (¶+), up to {max} characters a call.",
   "agents.handOver.left.one":
     "One more item from the check isn’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check note.",
   "agents.handOver.left.other":
@@ -9205,14 +9213,14 @@ export const en = {
   "agents.propose.list":
     "List 1 to {max} changes. Send the rest in another propose_changes call, on the version this one returns.",
   "agents.propose.name":
-    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it, or ¶+ to add after the change before.",
+    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it, ¶end+ to add at the end, or ¶+ to add after the change before.",
   "agents.propose.name.last":
-    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it (the last in this note is {last}), or ¶+ to add after the change before.",
+    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it (the last in this note is {last}), ¶end+ to add at the end, or ¶+ to add after the change before.",
   "agents.propose.removeChoice": "remove must be true or false.",
   "agents.propose.removeOnly": "To take {name} out, give remove and no text.",
   "agents.propose.text": "Give the text for {name}.",
   "agents.propose.textTooLong":
-    "The text for {name} is longer than {max} characters. Send at most {max} characters a change and the rest as more changes, each ¶+ after the one before, up to {changes} changes a call.",
+    "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
   "agents.propose.version": "Give the version read_mind returned with named.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
@@ -9254,10 +9262,6 @@ export const en = {
   "agents.propose.moved.one": "The paragraph you read as {from} is now {now}.",
   "agents.propose.ownOutsideSelection":
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
-  "agents.propose.firstAdd":
-    "¶+ adds after the change before it: name a paragraph first, or write at the top of the note, as into an empty one, with ¶0+.",
-  "agents.propose.firstAdd.after":
-    "¶+ adds after the change before it: name a paragraph first (the last is {last}, so {last}+ adds at the end), or write at the top of the note with ¶0+.",
   "agents.propose.firstWaiting":
     "The first paragraphs are already waiting for review. Let the user review them before proposing more.",
   "agents.propose.noParagraphs":
@@ -9353,6 +9357,12 @@ export const en = {
   "agents.read.unchecked":
     "{count} sentences of this note hold no check result yet: to tell the User whether they are right, check them with check_mind_yourself, which gives them.",
   "agents.mind.namedChoice": "named must be true or false.",
+  "agents.mind.rangeNeedsNamed": "from and to name paragraphs, so pass named: true with them.",
+  "agents.mind.fromOrOffset": "Pass either from or offset, not both.",
+  "agents.mind.paragraphName": "{field} must be a paragraph name such as ¶12.",
+  "agents.mind.emptyRange": "This note is empty: it has no paragraphs to read from {from}.",
+  "agents.mind.fromOutOfRange": "{from} isn’t in this note: its paragraphs are {first} to {last}.",
+  "agents.mind.rangeOrder": "from ({from}) comes after to ({to}).",
   // Settings → AI → Your AI (#351, #3645): plain words for people who never edit a settings file.
   "agents.settings.intro": "Let the AI tool you use read your Documents.",
   "agents.settings.switch": "Connect AI agents",
