@@ -24,6 +24,8 @@ import type {
   ReplyCheckEnd,
 } from "../api";
 import { TranslatableError } from "../errors";
+import { checkRunFields, createCheckVerdictTracker } from "../ownAiUsage";
+import { aiProgramOf, type UsageEventFields } from "../usageEvents";
 import {
   CHECK_RUN_TOOLS,
   type CheckRefusalCause,
@@ -100,6 +102,7 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
+    stoppedFor?: CheckRun["stoppedFor"],
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
@@ -113,6 +116,7 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
+    stoppedFor?: CheckRun["stoppedFor"],
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
@@ -148,6 +152,12 @@ export interface OwnAiChecksOptions {
   progressed?(progress: OwnAiCheckProgress): void;
   replyEnded?(end: ReplyCheckEnd): void;
   titleOf(mindId: string): string;
+  /** Clock in milliseconds, for `check_run` duration bands (#4048); defaults to `Date.now`. */
+  clock?(): number;
+  /** Whether usage data is being collected right now, checked at start and finish (#4048). */
+  usageEnabled?(): boolean;
+  /** Called when a button-started check settles, for `check_run` usage data (#4048). */
+  onCheckRun?(fields: UsageEventFields<"check_run">): void;
   lifetime: AbortSignal;
   log: Logger;
 }
@@ -180,6 +190,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   >();
   /** A press still deciding how the check goes, by Note: a second press waits for its answer. */
   const pressing = new Map<string, Promise<OwnAiCheckStart>>();
+  const activeUsage = new Set<() => void>();
   let launched = 0;
 
   /**
@@ -312,6 +323,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const stop = new AbortController();
     const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
     const signal = AbortSignal.any([options.lifetime, stop.signal, deadline]);
+    const clock = options.clock ?? Date.now;
+    const startedAtMs = clock();
+    const verdicts = createCheckVerdictTracker();
+    let trackUsage = options.usageEnabled?.() ?? true;
+    const dropUsage = () => {
+      trackUsage = false;
+    };
+    if (trackUsage) activeUsage.add(dropUsage);
     let over = false;
     const stopped = () => signal.aborted || over;
     const at = new Date().toISOString();
@@ -370,6 +389,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         landed = true;
         // A report's count is the marks it made.
         if ((call.count ?? 0) > 0) marks = true;
+        if (call.checkReport) verdicts.record(call.checkReport.verdicts);
       }
       if (
         call.tool === "check_mind_yourself" &&
@@ -426,9 +446,16 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     };
     /** The check's own clock ran out, not the User's Stop or the app's quitting. */
     const outOfTime = () => deadline.aborted && !stop.signal.aborted && !options.lifetime.aborted;
+    const stoppedFor = () =>
+      lost === "access" || lost === "beyond-reach"
+        ? ("unshared" as const)
+        : !lost && outOfTime()
+          ? ("time-limit" as const)
+          : null;
 
     async function finish(): Promise<void> {
       over = true;
+      activeUsage.delete(dropUsage);
       offReach();
       await Promise.all([...runGrants].map(endGrant));
       runGrants.clear();
@@ -437,7 +464,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         !signal.aborted && !lost
           ? (options.finalizeUnkept?.(target.targetId, share, runPrefix) ?? 0)
           : 0;
-      if (unkept > 0) landed = true;
+      if (unkept > 0) {
+        landed = true;
+        verdicts.addUnkept(unkept);
+      }
       const now = progressOf();
       const remaining = now ? Math.max(0, now.total - now.done) : 0;
       const notChecked = remaining + unkept;
@@ -473,9 +503,31 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           told({ kind: "link" });
         } else {
           options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
+          if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
+            options.onCheckRun?.(
+              checkRunFields({
+                startedBy: "button",
+                program: aiProgramOf(pairing.client),
+                outcome: "failed",
+                durationMs: clock() - startedAtMs,
+                verdicts: verdicts.summary(),
+              }),
+            );
+          }
           told({ kind: "problem", pairing, problem: outcome.problem ?? "failed" });
         }
         return;
+      }
+      if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
+        options.onCheckRun?.(
+          checkRunFields({
+            startedBy: "button",
+            program: aiProgramOf(pairing.client),
+            outcome: outcome.outcome === "landed" ? "done" : outcome.outcome,
+            durationMs: clock() - startedAtMs,
+            verdicts: verdicts.summary(),
+          }),
+        );
       }
       if (outcome.outcome === "failed" || failed !== null) {
         options.log.warn("agents.ownCheckEnded", {
@@ -519,6 +571,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               called,
               onRunRepeated,
               runPrefix,
+              stoppedFor,
             )
           : options.checkGrant(
               pairing.id,
@@ -528,6 +581,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               called,
               onRunRepeated,
               runPrefix,
+              stoppedFor,
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
@@ -631,6 +685,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     },
     stopReply(turnId: string): void {
       running.get(replyTargetId(turnId))?.stop.abort();
+    },
+    clearUsage(): void {
+      for (const drop of activeUsage) drop();
+      activeUsage.clear();
     },
   };
 }

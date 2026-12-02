@@ -172,6 +172,7 @@ describe("an agent that may read Not in a Folder", () => {
         name: "",
         documents: 2,
         parts: 1,
+        tokens: expect.any(Number),
         documentList: [
           { id: ferry.id, name: ferry.name, kind: "markdown" },
           { id: tides.id, name: tides.name, kind: "markdown" },

@@ -160,8 +160,6 @@ export const QWEN_ACP_PROGRAM: AcpProgram = {
   agent: "Qwen Code",
   serverName: QWEN_SERVER,
   asks: GENERAL_ACP_ASKS,
-  resumeMethod: "session/load",
-  modelSetMethod: "session/set_config_option",
   defaultMode: "default",
   classifyError: classifyQwenError,
   prepareRun: prepareQwenRun,

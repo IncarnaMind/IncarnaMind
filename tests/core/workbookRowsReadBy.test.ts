@@ -504,18 +504,10 @@ describe("A workbook's figure, read by the rows without figures that apply to it
     await note.check({ rows: NARROWED });
 
     note.edit("Figures are budgets.", "Figures are forecasts.");
-    expect((await note.check({ rows: NARROWED })).asked.sort()).toEqual([
-      "Inputs!A3",
-      "Inputs!A6",
-      "Inputs!B3",
-    ]);
+    expect((await note.check({ rows: NARROWED })).asked.sort()).toEqual(["Inputs!A6", "Inputs!B3"]);
 
     note.edit("Costs exclude VAT.", "Costs include VAT.");
-    expect((await note.check({ rows: NARROWED })).asked.sort()).toEqual([
-      "Costs!A2",
-      "Costs!A4",
-      "Costs!B2",
-    ]);
+    expect((await note.check({ rows: NARROWED })).asked.sort()).toEqual(["Costs!A4", "Costs!B2"]);
   });
 
   // protects=a build before #3986 reads only a cell's whole-sheet skip, so it is kept beside the one by rows; fails_when=a cell skipped by the rows it was read by has no whole-sheet skip, and those builds ask it again
@@ -527,7 +519,7 @@ describe("A workbook's figure, read by the rows without figures that apply to it
       .map((skip) => ({ cell: `${skip.blockId}:${skip.sentenceIndex}`, byRows: !skip.basisHash }));
     const byRows = skips.filter((skip) => skip.byRows).map((skip) => skip.cell);
     const bySheet = skips.filter((skip) => !skip.byRows).map((skip) => skip.cell);
-    expect(byRows).toHaveLength(7);
+    expect(byRows).toHaveLength(3);
     expect(bySheet.sort()).toEqual(byRows.sort());
   });
 
@@ -535,7 +527,7 @@ describe("A workbook's figure, read by the rows without figures that apply to it
   test("the report's instruction asks rows beside the task, only when the sheets list rows", async () => {
     const asked = await (await workbookNote()).check();
     expect(asked.hows[0]).toContain(
-      'Then call `report_check` once, with the task given here, `rows` (for each row the line above `sheets` lists, "all" or the figures it applies to) and a result for every sentence: ',
+      'Then call `report_check` with the task given here, `rows` (for each row the line above `sheets` lists, "all" or the figures it applies to) and a result for every one of its sentences: ',
     );
     const none = await (
       await workbookNote((book) => {
@@ -549,7 +541,7 @@ describe("A workbook's figure, read by the rows without figures that apply to it
     ).check();
     expect(none.sheets[0]).not.toMatch(/^Rows without figures/);
     expect(none.hows[0]).toContain(
-      "Then call `report_check` once, with the task given here and a result for every sentence: ",
+      "Then call `report_check` with the task given here and a result for every one of its sentences: ",
     );
     expect(none.hows[0]).not.toContain("`rows`");
   });

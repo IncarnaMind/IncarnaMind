@@ -27,11 +27,12 @@ import { core } from "./core";
 import { citationsOf } from "./editor/alreadyCited";
 import { underReview } from "./editor/changePlacement";
 import { citationInsertionPoint } from "./editor/citationInsertion";
-import { claimSpans, placeInSentence, type ShownClaim, shownClaims } from "./editor/claimChecks";
+import { claimSpansIn, placeInSentence, type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { translateNow } from "./i18n";
 import { flushMindUpdates } from "./mindCopies";
 import { useNotices } from "./notices";
+import { recordUsage } from "./usage";
 
 /** One part's old words and the Document's wording for them. */
 interface Edit {
@@ -246,7 +247,7 @@ function apply(editor: Editor, mindId: string, doc: Y.Doc, plans: CorrectionPlan
     .catch((error: unknown) => useNotices.getState().showError(error));
   asOneStep(editor, () => editor.view.dispatch(tr));
   const corrected = plans.filter((plan) =>
-    claimSpans(editor.state.doc).some((span) => span.check.id === plan.claim.check.id),
+    claimSpansIn(editor.state).some((span) => span.check.id === plan.claim.check.id),
   );
   // One sentence at a time: a check of the next waits for the last to end, as a Mind checks one.
   const recheck = () => {
@@ -291,7 +292,10 @@ export function applyCorrection(
 ): boolean {
   if (!fixesFree(mindId)) return false;
   const plan = editor.isEditable ? planCorrection(editor.state, claim, span) : null;
-  if (plan && apply(editor, mindId, doc, [plan]) > 0) return true;
+  if (plan && apply(editor, mindId, doc, [plan]) > 0) {
+    recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+    return true;
+  }
   useNotices.getState().showError(new Error(translateNow("error.check.partChanged")));
   return false;
 }
@@ -304,6 +308,9 @@ export function correctContradictions(editor: Editor, mindId: string, doc: Y.Doc
     return plan ? [plan] : [];
   });
   const corrected = apply(editor, mindId, doc, plans);
+  for (let i = 0; i < corrected; i++) {
+    recordUsage({ event: "check_fix_applied", fields: { way: "in_app" } });
+  }
   if (plans.length > 0 && corrected === 0)
     useNotices.getState().showError(new Error(translateNow("error.check.partChanged")));
   return corrected;

@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task1>",
-      "how": "#9c986aae27f607c0 (16867)",
+      "how": "#a930f90b086e37a7 (16534)",
       "sentences": [
         {
           "n": 1,
@@ -32,7 +32,21 @@
       "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "counts": {
+        "supported": 0,
+        "needLook": 1,
+        "notChecked": 0,
+        "canBeCited": 1,
+        "ownViews": 0
+      },
+      "toLook": [
+        {
+          "n": 2,
+          "words": "The harbour wall is 12 metres high.",
+          "result": "not-found"
+        }
+      ]
     }
   },
   {
@@ -224,7 +238,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task2>",
-      "how": "#9c986aae27f607c0 (16867)",
+      "how": "#a930f90b086e37a7 (16534)",
       "sentences": [
         {
           "n": 1,
@@ -246,7 +260,15 @@
       "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": "#ecba2a1c07b00d15 (573)",
+      "task": "<task3>",
+      "how": "#6487d1b8cea8591d (16613)",
+      "sentences": [
+        {
+          "n": 3,
+          "text": "Neap tides rise 1 metre at the harbour."
+        }
+      ]
     }
   },
   {
@@ -438,7 +460,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task3>",
-      "how": "#9c986aae27f607c0 (16867)",
+      "how": "#bde6091819150f90 (17108)",
       "sentences": [
         {
           "n": 3,
@@ -456,7 +478,21 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.\nEvery result of this check stands, its earlier pages’ as much as its last: each was judged on sentences IncarnaMind gave, though they may no longer be in your context. Answer for the whole note.",
+      "counts": {
+        "supported": 0,
+        "needLook": 1,
+        "notChecked": 0,
+        "canBeCited": 2,
+        "ownViews": 0
+      },
+      "toLook": [
+        {
+          "n": 2,
+          "words": "The harbour wall is 12 metres high.",
+          "result": "not-found"
+        }
+      ]
     }
   },
   {

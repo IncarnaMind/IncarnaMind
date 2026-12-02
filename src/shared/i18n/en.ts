@@ -1615,6 +1615,7 @@ export const en = {
   "claim.reason.empty": "The model gave an empty reply.",
   "claim.reason.cut-short": "The model’s reply reached its length limit and was cut short.",
   "claim.reason.no-evidence": "Verdict hidden: the model’s quote isn’t in that Document.",
+  "claim.reason.no-quote": "Verdict hidden: the model gave no quote.",
   "claim.reason.number-unquoted":
     "Verdict hidden: no quote found gives this number, and this model can’t work it out from the Documents’ numbers. Compare it with your Document.",
   "claim.reason.number-not-worked-out":
@@ -4177,6 +4178,8 @@ export const en = {
   "usageData.card.decline": "Don’t send",
   "usageData.card.what": "What’s sent",
   "usageData.card.example": "For example:",
+  "usageData.example.ownAiCheck":
+    "Claude Code checked 6–20 sentences in 15–60 seconds: 6–20 supported, 1–5 contradicted",
   "usageData.example.question": "A Question was asked with a cloud model from Anthropic",
   "usageData.example.answer": "An Answer took 6 seconds and has 3 Citations, each quote found",
   "usageData.example.documents": "2 Documents were added: a PDF and a Word file",
@@ -5614,6 +5617,8 @@ export const en = {
   "checkRecord.models.one": "{model}, 1 sentence check",
   "checkRecord.models.other": "{model}, {count} sentence checks",
   "checkRecord.kind.sentence": "Sentence",
+  "checkRecord.kind.part": "Part",
+  "checkRecord.kind.passage": "Passage",
   "checkRecord.kind.citation": "Citation",
   "checkRecord.sentences.heading": "Sentences checked against the Documents ({count})",
   "checkRecord.sentences.none": "No sentence has been checked.",
@@ -5638,6 +5643,8 @@ export const en = {
   "checkRecord.column.service": "Service",
   "checkRecord.column.checked": "Checked (UTC)",
   "checkRecord.column.person": "Checked by a person",
+  "checkRecord.column.sentenceNumber": "Sentence number",
+  "checkRecord.keptInsideUnnamed": "Kept inside its Folder",
   "checkRecord.person": "{name} · {time}",
   "checkRecord.notInNote": "Not in this note now",
   "checkRecord.person.changed": "{name} · {time} · changed since",
@@ -8837,9 +8844,9 @@ export const en = {
   "agents.deck.proposeLeft.other":
     "{count} more warnings weren’t listed, to keep this answer short ({overflow} overflow, {unfound} unfound Citations): review the pending deck change in IncarnaMind or propose fewer slides at once.",
   "agents.search.left.one":
-    "1 more passage on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+    "1 more result on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
   "agents.search.left.other":
-    "{count} more passages on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+    "{count} more results on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
   "agents.search.clipped":
     "This passage was clipped to fit: call read_passages with passageId “{passageId}” to read it in parts.",
   "agents.search.phrasesTooMuch":
@@ -8848,10 +8855,22 @@ export const en = {
     "{count} more Documents to show: call search with the same phrases and from {from}.",
   "agents.search.phrasesClipped":
     "Not every sentence found in “{document}” fit: more counts the rest; longer phrases find fewer.",
+  "agents.search.phrasesUnsearched.one":
+    "Phrase {first} of the {given} given was not searched: one call searches {phrases} phrases, {sentences} sentences in all. Search it in another call.",
+  "agents.search.phrasesUnsearched.other":
+    "Phrases {first} to {last} of the {given} given were not searched: one call searches {phrases} phrases, {sentences} sentences in all. Search them in another call.",
+  "agents.search.phraseInPart":
+    "Only the first {sentences} sentences of phrase {phrase} were searched: one call searches {sentences} sentences in all. Search the rest of it in another call.",
   "agents.search.phrasesForgotten":
     "The pages before this one aren’t kept any more, as after many other searches: call search with the same phrases from 0 again.",
   "agents.search.phrasesNone":
     "No sentence in these Documents holds {phrases}: send fewer words, only those every such sentence shares, without the names and figures that change.",
+  "agents.search.emptyScope": "Nothing to search here: the Folders searched hold no Documents.",
+  "agents.search.pastEnd": "Page {page} is past the last page of results, page {last}.",
+  "agents.search.fromPastEnd.one":
+    "There is nothing from {from}: this search has 1 result, numbered from 0.",
+  "agents.search.fromPastEnd.other":
+    "There is nothing from {from}: this search has {count} results, numbered from 0.",
   "agents.search.stopped": "The search was stopped before it finished.",
   "agents.ask.left":
     "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
@@ -8868,7 +8887,12 @@ export const en = {
   "agents.write.refusedLeftCanvas.other":
     "{count} more refused items weren’t listed, to keep this answer short: read_canvas with canvasId “{canvasId}” reads the Canvas.",
   "agents.mind.listDocsTrimmed":
-    "Some Folders hold more Documents than are listed here, and list_minds lists no more of them: search with phrases, or read_passages by folderId, reaches them all.",
+    "Some Folders hold more Documents than are listed here: pass a Folder’s documentsAfter as after to list the next. search with phrases, or read_passages by folderId, reaches them all.",
+  "agents.mind.listDocsLeft.one":
+    "1 more Document in this Folder: pass its documentsAfter as after to list it.",
+  "agents.mind.listDocsLeft.other":
+    "{count} more Documents in this Folder: pass its documentsAfter as after to list the next.",
+  "agents.mind.listDocsEnd": "That is the last of this Folder’s Documents.",
   "agents.mind.listFoldersLeft.one":
     "1 more Folder didn’t fit in this list: list_minds with after “{after}” lists it.",
   "agents.mind.listFoldersLeft.other":
@@ -8890,13 +8914,27 @@ export const en = {
   "agents.check.claimsLeft.other":
     "{count} more checked claims didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.sentencesLeft.one":
-    "1 of {total} sentences remains: report these with report_check, then call check_mind_yourself again.",
+    "1 of {total} sentences remains: report these with report_check, whose result gives the next.",
   "agents.check.sentencesLeft.other":
-    "{count} of {total} sentences remain: report these with report_check, then call check_mind_yourself again.",
+    "{count} of {total} sentences remain: report these with report_check, whose result gives the next.",
   "agents.check.sentencesLeftAgain.one":
-    "1 of {total} sentences remains: report these with report_check, then call check_mind_yourself again with again: true.",
+    "1 of {total} sentences remains: report these with report_check, whose result gives the next. Call check_mind_yourself in this check only with again: true.",
   "agents.check.sentencesLeftAgain.other":
-    "{count} of {total} sentences remain: report these with report_check, then call check_mind_yourself again with again: true.",
+    "{count} of {total} sentences remain: report these with report_check, whose result gives the next. Call check_mind_yourself in this check only with again: true.",
+  "agents.check.rulesAlone":
+    "These are the rules to judge the note’s sentences by; its next sentence is too long to come with them. Call {call} for it.",
+  "agents.check.nextOnCall":
+    "The note’s next sentence is too long to come with this report. Call {call} for it.",
+  "agents.check.rulesRepeated":
+    "These rules are the same as before, repeated here so they are in front of you.",
+  "agents.check.redoUnreported.one":
+    "Sentence {sentences} comes first: your report gave it no result.",
+  "agents.check.redoUnreported.other":
+    "Sentences {sentences} come first: your report gave them no result.",
+  "agents.check.redoUnconfirmed.one":
+    "Sentence {sentences} comes first: IncarnaMind couldn’t take your report’s result for it. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
+  "agents.check.redoUnconfirmed.other":
+    "Sentences {sentences} come first: IncarnaMind couldn’t take your report’s results for them. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
   "agents.check.sentenceTooLong.one":
     "1 sentence was too long to check in one piece and was marked not checked.",
   "agents.check.sentenceTooLong.other":
@@ -8921,6 +8959,11 @@ export const en = {
     "Not the whole Document: its last passage of {total} is still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
   "agents.read.left.other":
     "Not the whole Document: {count} of its {total} passages are still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
+  "agents.list.noParts": "They are too much to count into parts here: search them.",
+  "agents.list.notCounted":
+    "Not counted in this listing: read_passages with folderId and part 1 counts it.",
+  "agents.list.reading":
+    "With parts and plan, read_passages reads a Folder’s whole text. To look up a fact, search; for a place in it (its start or its end), read that part; for a request over all of it, ask for every part at once, or from {tokens} tokens a few at a time and say in the answer which parts were not read.",
   "agents.read.partsTooMuch":
     "There is too much in these Documents to read whole: search them with phrases, or read fewer at once.",
   "agents.read.noSuchPart": "There is no part {part}: these Documents take {parts}.",
@@ -8943,10 +8986,22 @@ export const en = {
     "Not in this part: {names}, deleted, moved or no longer shared since the parts were counted.",
   "agents.read.goneAsked":
     "Deleted or no longer shared since these parts were counted: {names}. Read part 1 again with documentIds that leave them out, and no plan.",
+  "agents.read.goneAskedAll":
+    "Deleted or no longer shared since these parts were counted: {names}. Nothing asked for is left to read.",
   "agents.read.passageUnknown":
     "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
   "agents.read.partsOrOne":
-    "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
+    "from and passageId read on in one Document from a passage, and part reads a counted part: not both in one call. Send read_passages with documentId and from or passageId, or with folderId, documentIds or documentId and part.",
+  "agents.read.folderOrIds":
+    "folderId and documentIds each say what to read: send read_passages with one of them and part.",
+  "agents.read.oneOrMany":
+    "documentId names one Document, and folderId or documentIds names others with it: send read_passages with documentId and part to read that one, or with folderId or documentIds and part, and no documentId, to read them all.",
+  "agents.read.partOfWhat":
+    "part is a part of what folderId, documentIds or documentId names: send read_passages with one of them and part.",
+  "agents.read.notInPart":
+    "Part {part} of plan {plan} holds none of “{document}”: it is in {parts}.",
+  "agents.read.alone.other":
+    "Plan {plan} reads other Documents: this is part {part} of {parts} of “{document}”, by its own plan {own}. Read on with that plan.",
   "agents.read.unread": "Not read: “{document}” ({why}).",
   "agents.unread.line": "Read {read} of {total} Documents. Not read: {names}.",
   "agents.unread.group": "{names} ({why})",
@@ -8963,6 +9018,10 @@ export const en = {
     "Not the whole Document: the rest of it is in {parts} of plan {plan}, so read that before you write about it.",
   "agents.read.state.nextLater":
     "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}, so read both before you write about it.",
+  "agents.read.state.laterBeyond":
+    "Not the whole Document: the rest of it is in {parts} of plan {plan}. If you answer without them, say in the answer which parts you didn’t read.",
+  "agents.read.state.nextLaterBeyond":
+    "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}. If you answer without them, say in the answer what you didn’t read.",
   "agents.read.parts.one": "part {from}",
   "agents.read.parts.other": "parts {from} to {to}",
   "agents.problem.documentChanged":
@@ -9000,8 +9059,14 @@ export const en = {
     "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
   "agents.problem.changed":
     "This note changed after the agent read it. Read it again, then propose the changes again.",
+  "agents.problem.passageChanged":
+    "That passage in “{document}” changed since it was read. Read “{document}” again with cited: true.",
   "agents.problem.waiting":
     "{paragraph} already has changes waiting in IncarnaMind. Accept or reject them there first.",
+  "agents.problem.checkUnshared":
+    "This note, or a Document its check needs, isn’t shared with you in IncarnaMind, so this check stopped: this call wrote nothing, and what you reported before stands.",
+  "agents.problem.checkTimedOut":
+    "This check reached its time limit in IncarnaMind, so it stopped. The results you already reported stand, and nothing more is taken.",
   "agents.problem.stopped": "The User stopped this request in IncarnaMind, so nothing was written.",
   "agents.problem.noLongerShared":
     "This note is no longer shared with you in IncarnaMind, so this request stopped and nothing was written.",
@@ -9043,6 +9108,10 @@ export const en = {
   // An outside agent checks a note it wrote with its own model (#3342).
   "agents.check.taskChanged":
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
+  "agents.check.taskUnknown":
+    "IncarnaMind doesn’t hold this task now. Call check_mind_yourself for the sentences still to judge, with again: true if you were checking every sentence again, then report.",
+  "agents.check.againUntracked":
+    "IncarnaMind has no record of which sentences this check of every sentence again has judged, so it can’t say the check is done. Call check_mind_yourself with again: true to go on: it gives every sentence again.",
   "agents.check.framingChanged":
     "Context above sentences {sentences} changed before this report, so those results weren’t kept. Call check_mind_yourself again for them.",
   "agents.check.rowsNotRead":
@@ -9067,8 +9136,32 @@ export const en = {
     "Sentence {n} wasn’t marked because {cite} couldn’t be kept; cite that passage again with cite or run_analysis, then report sentence {n} again.",
   "agents.check.evidenceUnkept.ended":
     "Sentence {n} was marked not checked because {cite} couldn’t be kept; continue with any remaining sentences.",
+  "agents.check.reasonKeptInside": "The reason is kept inside a Folder this agent doesn’t reach.",
   "agents.check.unknownSentence.one": "Sentence {sentences} is not in this check.",
   "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
+  "agents.check.alreadyReported.one": "Sentence {sentences} was already reported in this check.",
+  "agents.check.alreadyReported": "Sentences {sentences} were already reported in this check.",
+  "agents.check.offLatestPage.one":
+    "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
+  "agents.check.offLatestPage":
+    "Sentences {sentences} are no longer on this task’s latest page, so their results weren’t kept: report them when a page gives them again.",
+  "agents.check.againStands.one":
+    "Sentence {sentences} has a result from the check of every sentence again, which began after this page was given: that result stands, and this report’s result for it wasn’t kept.",
+  "agents.check.againStands":
+    "Sentences {sentences} have results from the check of every sentence again, which began after this page was given: those results stand, and this report’s results for them weren’t kept.",
+  "agents.check.nextPageFailed":
+    "Your report landed, but the note’s next sentences couldn’t be given; call {call} to continue.",
+  "agents.check.unknownCites.one":
+    "Sentence {sentences} wasn’t marked because its Citations aren’t known. Call search or read_passages with cited: true for new handles, then report again.",
+  "agents.check.unknownCites":
+    "Sentences {sentences} weren’t marked because their Citations aren’t known. Call search or read_passages with cited: true for new handles, then report again.",
+  "agents.check.changedCites.one":
+    "Sentence {sentences} wasn’t marked because that passage in {documents} changed since it was read. Read {documents} again with cited: true, then report again.",
+  "agents.check.changedCites":
+    "Sentences {sentences} weren’t marked because those passages in {documents} changed since they were read. Read {documents} again with cited: true, then report again.",
+  "agents.check.changedCites.fallbackDocument": "that Document",
+  "agents.check.handleChanged":
+    "That passage in “{document}” changed since it was read; read “{document}” again with cited: true.",
   "agents.check.nextDrawFailed":
     "Your report landed, but searching Documents for the next sentences failed; call check_mind_yourself to continue.",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",
@@ -9093,9 +9186,42 @@ export const en = {
     "Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read every remaining part before judging.",
   "agents.check.sheetsDone":
     "All workbook sheet parts have been given; judge the sentences and call report_check.",
+  "agents.check.counted":
+    "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+  "agents.check.countedStands":
+    "Every result of this check stands, its earlier pages’ as much as its last: each was judged on sentences IncarnaMind gave, though they may no longer be in your context. Answer for the whole note.",
+  "agents.check.countedUnseen.one":
+    "This check is done: counts gives the note’s results as you may see them. The User checked 1 of its sentences against Documents you can’t read: counts has it as not checked, though the User’s page shows its result. Tell the User these numbers, and that their page shows that one’s result, not a count of your own.",
+  "agents.check.countedUnseen.other":
+    "This check is done: counts gives the note’s results as you may see them. The User checked {count} of its sentences against Documents you can’t read: counts has them as not checked, though the User’s page shows their results. Tell the User these numbers, and that their page shows those results, not a count of your own.",
+  "agents.check.holds.one": "IncarnaMind holds 1 result of this check, for sentence {sentences}.",
+  "agents.check.holds.other":
+    "IncarnaMind holds {count} results of this check, for sentences {sentences}.",
+  "agents.check.holdsOfTask": "{numbers} of task {task}",
+  "agents.check.holdsCountOfTask.one": "1 sentence of task {task}",
+  "agents.check.holdsCountOfTask.other": "{count} sentences of task {task}",
+  "agents.check.holdsCounted": "IncarnaMind holds {count} results of this check, for {sentences}.",
+  "agents.check.holdsOfTasks":
+    "IncarnaMind holds {count} results of this check, for sentences of {tasks} of its tasks.",
+  "agents.check.holdsGiven.one":
+    "IncarnaMind gave out that sentence in full in an earlier result of this check, which your program may since have cleared from view. If its result is supported or contradicted, it rests on a Citation whose quote IncarnaMind found in its Document, or on a run_analysis result or a working IncarnaMind confirmed. That result stands: don’t judge the sentence again or tell the User it is in doubt.",
+  "agents.check.holdsGiven.other":
+    "IncarnaMind gave out those sentences in full in earlier results of this check, which your program may since have cleared from view. Each of their results that is supported or contradicted rests on a Citation whose quote IncarnaMind found in its Document, or on a run_analysis result or a working IncarnaMind confirmed. Those results stand: don’t judge those sentences again or tell the User they are in doubt.",
+  "agents.check.nextOfCheck.one":
+    "Below is the next of this check’s {total} sentences, numbered {numbers} under its own task {task}.",
+  "agents.check.nextOfCheck.other":
+    "Below are the next {count} of this check’s {total} sentences, numbered {numbers} under their own task {task}.",
+  "agents.check.againOver.one":
+    "The check of this note in progress gave out 1 sentence under task {task} and holds its result, which stands. again: true, as in this call, judges every sentence again: it is for when the User asks for the note to be checked again. To carry on with the check in progress instead, call check_mind_yourself without again.",
+  "agents.check.againOver.other":
+    "The check of this note in progress gave out {given} sentences under task {task} and holds a result for {count} of them, which stand. again: true, as in this call, judges every sentence again: it is for when the User asks for the note to be checked again. To carry on with the check in progress instead, call check_mind_yourself without again.",
+  "agents.check.againOverTasks":
+    "The check of this note in progress gave out {given} sentences under {tasks} tasks, the last {task}, and holds a result for {count} of them, which stand. again: true, as in this call, judges every sentence again: it is for when the User asks for the note to be checked again. To carry on with the check in progress instead, call check_mind_yourself without again.",
   "agents.check.reportNothingLeft":
     "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
   "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
+  "agents.check.sheetsFromNotWorkbook":
+    "This note isn’t a workbook, so it has no sheet parts: sheetsFrom is only for a workbook note, with the sheetsNext a result gave. Call check_mind_yourself without sheetsFrom for this note’s sentences; each report_check result gives the next ones.",
   "agents.check.sheetsFromNoTask":
     "You don’t hold an active workbook check task for this note: call check_mind_yourself without sheetsFrom first.",
   "agents.check.sheetsTaskMismatch":
@@ -9242,6 +9368,8 @@ export const en = {
     "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
   "agents.propose.citationHandleChanged":
     "Not attached: the Document changed since it was read, and this sentence is no longer where it was. Read it again with cited: true.",
+  "agents.propose.citationHandleChangedNamed":
+    "Not attached: that passage in “{document}” changed since it was read. Read “{document}” again with cited: true.",
   "agents.propose.citationMalformed":
     "Not attached: malformed citation tag. Use a sentence handle from cited: true, [cite:passageId: exact quote], or a token from cite.",
   "agents.propose.citationTooManyFiles":
@@ -9813,6 +9941,11 @@ export const en = {
   "noteAsk.doing.list_minds": "Looking through your notes",
   "noteAsk.doing.search": "Searching your Documents for “{summary}”",
   "noteAsk.doing.read_passages": "Reading “{summary}”",
+  "noteAsk.doing.read_passages.two": "Reading “{first}” and “{second}”",
+  "noteAsk.doing.read_passages.more": "Reading “{first}”, “{second}” and {count} more",
+  "noteAsk.doing.read_passages.oneMore": "Reading “{first}” and {count} more",
+  "noteAsk.doing.read_passages.folder.one": "Reading “{folder}” · 1 Document",
+  "noteAsk.doing.read_passages.folder": "Reading “{folder}” · {total} Documents",
   "noteAsk.doing.cite": "Checking quotes",
   "noteAsk.doing.propose_changes": "Changing “{summary}”",
   "noteAsk.doing.create_mind": "Writing “{summary}”",
@@ -9826,7 +9959,7 @@ export const en = {
   "noteAsk.doing.report_check": "Saving check results",
   "noteAsk.doing.read_canvas": "Reading a page",
   "noteAsk.doing.read_request": "Reading your request",
-  "noteAsk.doing.hand_over_file": "Adding a file to your Library",
+  "noteAsk.doing.hand_over_file": "Adding “{summary}” to your Library",
   "noteAsk.doing.read_deck": "Reading the deck",
   "noteAsk.doing.propose_deck_changes": "Changing the deck",
   "noteAsk.doing.reply": "Writing reply",
@@ -9864,6 +9997,7 @@ export const en = {
   "noteAsk.doing.own.skill": "Using a skill",
   "noteAsk.showInNotes": "Show in notes",
   "noteAsk.doing.save_as_word.any": "Making a Word file",
+  "noteAsk.doing.hand_over_file.any": "Adding a file to your Library",
   "noteAsk.done.held.one": "1 change waits for you in this note.",
   "noteAsk.done.held.other": "{count} changes wait for you in this note.",
   "noteAsk.busy": "{agent} is still working on your last request. Stop it to ask something else.",
@@ -9884,7 +10018,14 @@ export const en = {
   "noteAsk.doing.cite.from": "Checking quotes from “{document}”",
   "noteColumn.readingDocs": "Reading {count} Documents",
   "noteColumn.readDocs": "Read {count} Documents",
+  "noteColumn.readDocs.one": "Read 1 Document",
   "noteColumn.readDoc.any": "Read a Document",
+  "noteColumn.readDoc.two": "{first}, {second}",
+  "noteColumn.readDoc.more": "{first}, {second} and {count} more",
+  "noteColumn.readDoc.oneMore": "{first} and {count} more",
+  "noteColumn.readDoc.count": "{count} Documents",
+  "noteColumn.readDoc.folder.one": "{folder} · 1 Document",
+  "noteColumn.readDoc.folder": "{folder} · {total} Documents",
   "noteColumn.failed.read_passages": "Couldn’t read “{summary}”",
   "noteColumn.failed.read_passages.any": "Couldn’t read a Document",
   "noteColumn.failed.read_mind": "Couldn’t read “{summary}”",
@@ -9897,6 +10038,8 @@ export const en = {
   "noteColumn.failed.create_mind.any": "Couldn’t create the note",
   "noteColumn.failed.save_as_word": "Couldn’t save “{summary}”",
   "noteColumn.failed.save_as_word.any": "Couldn’t save the Word file",
+  "noteColumn.failed.hand_over_file": "Couldn’t add “{summary}” to your Library",
+  "noteColumn.failed.hand_over_file.any": "Couldn’t add the file to your Library",
   "noteColumn.failed.run_analysis": "Couldn’t work out figures",
   "noteColumn.failed.publish_canvas": "Couldn’t make the page",
   "noteColumn.failed.read_canvas": "Couldn’t read the page",
@@ -9923,14 +10066,32 @@ export const en = {
   "noteColumn.stopped.nothing": "Stopped before it read anything.",
   "noteColumn.what.mindAnd": "“{mind}” and {count} Documents",
   "noteColumn.what.mindAndOne": "“{mind}” and “{document}”",
+  "noteColumn.what.mindAndOneDoc": "“{mind}” and 1 Document",
   "noteColumn.what.mind": "“{mind}”",
   "noteColumn.what.docs": "{count} Documents",
   "noteColumn.what.doc": "“{document}”",
+  "noteColumn.what.oneDoc": "1 Document",
   "noteColumn.made.note": "Note",
   "noteColumn.made.open": "Open",
+  "noteColumn.saved.openLabel": "Open “{title}”",
+  "noteColumn.saved.checkLabel": "Check “{title}”",
+  "noteColumn.saved.showLabel.mac": "Show “{title}” in Finder",
+  "noteColumn.saved.showLabel.other": "Show “{title}” in folder",
+  "noteColumn.saved.deleted": "Deleted from your Library.",
+  "noteColumn.saved.tooMany": "Not checked: more than {most} typed numbers.",
+  "noteColumn.saved.tooManyItems": "Not checked: more than {most} items to check.",
+  "noteColumn.saved.notChecked.local-mode":
+    "Not checked: “Keep everything on this computer” is on.",
+  "noteColumn.saved.notChecked.consent-needed":
+    "Not checked: your AI model’s service isn’t allowed yet.",
+  "noteColumn.saved.notChecked.no-documents":
+    "Not checked: this Folder has no Documents to check against.",
+  "noteColumn.saved.notChecked.failed": "Couldn’t check: {message}",
+  "noteColumn.saved.notChecked.cancelled": "Not checked: stopped before it finished.",
   "noteColumn.made.waiting.one": "1 change waits",
   "noteColumn.made.waiting.other": "{count} changes wait",
   "noteColumn.close": "Hide conversation",
+  "noteColumn.resize": "Resize the conversation: ← and → move it; double-click resets its width",
   "noteColumn.worked": "Worked for {seconds}s",
   "noteColumn.model": "Model for this note’s conversation",
   // Before a request here has named its model: the box names none.
@@ -10149,6 +10310,11 @@ export const en = {
   "noteAsk.did.list_minds": "Looked through your notes",
   "noteAsk.did.search": "Searched your Documents for “{summary}”",
   "noteAsk.did.read_passages": "Read “{summary}”",
+  "noteAsk.did.read_passages.two": "Read “{first}” and “{second}”",
+  "noteAsk.did.read_passages.more": "Read “{first}”, “{second}” and {count} more",
+  "noteAsk.did.read_passages.oneMore": "Read “{first}” and {count} more",
+  "noteAsk.did.read_passages.folder.one": "Read “{folder}” · 1 Document",
+  "noteAsk.did.read_passages.folder": "Read “{folder}” · {total} Documents",
   "noteAsk.did.cite": "Checked quotes",
   "noteAsk.did.propose_changes": "Changed “{summary}”",
   "noteAsk.did.create_mind": "Wrote “{summary}”",
@@ -10168,7 +10334,8 @@ export const en = {
   "noteAsk.did.report_check": "Saved check results",
   "noteAsk.did.read_canvas": "Read a page",
   "noteAsk.did.read_request": "Read your request",
-  "noteAsk.did.hand_over_file": "Added a file to your Library",
+  "noteAsk.did.hand_over_file": "Added “{summary}” to your Library",
+  "noteAsk.did.hand_over_file.any": "Added a file to your Library",
   "noteAsk.did.read_deck": "Read the deck",
   "noteAsk.did.propose_deck_changes": "Changed the deck",
   "noteAsk.did.other": "Used IncarnaMind",
@@ -10232,7 +10399,7 @@ export const en = {
   "noteAsk.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
   "noteAsk.problem.too-long":
-    "{agent} stopped: too many Documents for its model. Ask about fewer, or pick a model that reads more.",
+    "{agent} stopped: too much text for its model. Narrow what you ask, or pick a model that reads more.",
   "noteAsk.kept": "{why} What it did before that is kept.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "error.agent.meetingUnavailable": "This meeting transcript is unavailable.",

@@ -49,7 +49,7 @@ async function shown(core: Awaited<ReturnType<typeof started>>["core"], mindId: 
   const client = await connectToMind(core, mindId);
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => [
+  return claimSpans(readMind(client), null).map((span) => [
     span.sentence.text,
     claimCheckShown(span.check, {
       footing: "not-yet-known",

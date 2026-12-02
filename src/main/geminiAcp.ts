@@ -29,6 +29,7 @@ import {
   type AcpSealedCheckRun,
   acpStdioMcpServer,
   defaultAcpFailure,
+  missingAcpSession,
   runAcpConversation,
   runAcpSealedCheck,
   sweepAcpRuns,
@@ -57,6 +58,18 @@ function classifyGeminiError(error: unknown): OwnAiFailure {
     return "signed-out";
   }
   return defaultAcpFailure(error);
+}
+
+/**
+ * Gemini CLI 0.71.1 reports a missing session on `session/load` as `-32603 Internal error` with
+ * `data.details` naming `Invalid session identifier ... Searched for sessions`; other `-32603`
+ * internal errors must stay service failures.
+ */
+export function isMissingGeminiSession(error: unknown): boolean {
+  if (missingAcpSession(error)) return true;
+  const { code, data } = object(error);
+  const details = text(object(data).details);
+  return code === -32603 && /Invalid session identifier[\s\S]*Searched for sessions/i.test(details);
 }
 
 /**
@@ -227,10 +240,10 @@ export const GEMINI_ACP_PROGRAM: AcpProgram = {
   agent: "Gemini CLI",
   serverName: GEMINI_NOTE_SERVER,
   asks: GENERAL_ACP_ASKS,
-  resumeMethod: "session/load",
   modelSetMethod: "session/set_model",
   defaultMode: "default",
   classifyError: classifyGeminiError,
+  isMissingSession: isMissingGeminiSession,
   prepareRun: prepareGeminiRun,
 };
 

@@ -225,7 +225,7 @@ async function setupFixture(
     const versions = new Map(
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
     );
-    return claimSpans(readMind(mindClient)).map((span) => ({
+    return claimSpans(readMind(mindClient), null).map((span) => ({
       text: span.sentence.text,
       state: claimCheckShown(span.check, {
         footing: "not-yet-known",
@@ -313,6 +313,14 @@ function directAccess({
     noteTranscripts: () => [],
     refreshLiveTranscripts: () => undefined,
     search: async () => [],
+    searchPage: async () => ({
+      passages: [],
+      results: 0,
+      matchedPassages: 0,
+      matchedDocuments: 0,
+      unmatched: [],
+    }),
+    phraseDocuments: () => null,
     passage: () => null,
     passagesBetween: () => [],
     citationSource: () => null,
@@ -380,6 +388,7 @@ function directAccess({
         changesNotKept: [],
         explainIn: null,
         evidenceUnkept: [],
+        results: new Map(),
         changed: [],
       },
     }),

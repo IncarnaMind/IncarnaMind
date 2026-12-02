@@ -150,7 +150,7 @@ async function mindOf(core: Core, folderId: string | null, sentences: readonly s
 
 async function unreadOfChecks(client: MindClient): Promise<UnreadFile[]> {
   await client.settled();
-  const requests = claimSpans(readMind(client)).map((span) => span.check.request);
+  const requests = claimSpans(readMind(client), null).map((span) => span.check.request);
   return checkUnreadOf(client.doc, requests);
 }
 

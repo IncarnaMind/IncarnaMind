@@ -8,6 +8,7 @@ import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import {
@@ -134,7 +135,7 @@ function waitSettle(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Strict JSON-RPC 2.0 writer for ACP over newline-delimited stdio. */
-export function acpWriter<T>(stdin: Writable) {
+function acpWriter<T>(stdin: Writable) {
   let last = 0;
   const waiting = new Map<number, (message: Record<string, unknown>) => T | undefined>();
   const write = (message: Record<string, unknown>) => {
@@ -181,64 +182,65 @@ export function defaultAcpFailure(error: unknown): OwnAiFailure {
   return "service";
 }
 
-/** Whether an ACP JSON-RPC error means the session no longer exists (never `-32601` Method not found). */
+/** Whether an ACP JSON-RPC error means the session no longer exists (protocol code `-32002` only). */
 export function missingAcpSession(error: unknown): boolean {
-  const { code, message } = object(error);
-  if (code === -32601) return false;
-  if (code === -32002) return true;
-  return (
-    typeof message === "string" &&
-    /(?:session.*not found|not found.*session|no session|unknown session)/i.test(message)
-  );
+  return object(error).code === -32002;
 }
 
 export interface ParsedAcpConfig {
   models: OwnAiModel[];
   currentModel: string;
+  /** Advertised `configOptions` id whose category (or id) is `"model"`, or null if absent. */
+  modelConfigId: string | null;
   activeMode: string;
 }
 
-/** Reads models, current model and active mode from ACP `configOptions` or `models`/`modes`. */
+/** Reads models, current model, advertised model option id and active mode from ACP `configOptions` or `models`/`modes`. */
 export function acpConfigOf(
   result: Record<string, unknown>,
   defaultMode = "build",
 ): ParsedAcpConfig {
   const options = Array.isArray(result.configOptions) ? result.configOptions.map(object) : [];
   let currentModel = "";
+  let modelConfigId: string | null = null;
   const models: OwnAiModel[] = [];
   let activeMode = "";
-  for (const option of options) {
-    const id = text(option.id);
-    const category = text(option.category);
-    if (id === "model" || category === "model") {
-      currentModel = text(option.currentValue);
-      const list = Array.isArray(option.options) ? option.options : [];
-      const pushModel = (raw: unknown) => {
-        if (typeof raw === "string") {
-          if (raw !== "") {
-            models.push({ value: raw, resolvedModel: raw, displayName: raw, description: "" });
-          }
-          return;
+  const modelOption =
+    options.find((option) => text(option.category) === "model") ??
+    options.find((option) => text(option.id) === "model");
+  if (modelOption) {
+    modelConfigId = text(modelOption.id) || "model";
+    currentModel = text(modelOption.currentValue);
+    const list = Array.isArray(modelOption.options) ? modelOption.options : [];
+    const pushModel = (raw: unknown) => {
+      if (typeof raw === "string") {
+        if (raw !== "") {
+          models.push({ value: raw, resolvedModel: raw, displayName: raw, description: "" });
         }
-        const item = object(raw);
-        if (Array.isArray(item.options)) {
-          for (const nested of item.options) pushModel(nested);
-          return;
-        }
-        const value = text(item.value);
-        if (value === "") return;
-        models.push({
-          value,
-          resolvedModel: value,
-          displayName: text(item.name) || value,
-          description: text(item.description),
-        });
-      };
-      for (const raw of list) pushModel(raw);
-    } else if (id === "mode" || category === "mode") {
-      const value = text(option.currentValue);
-      if (value !== "") activeMode = value;
-    }
+        return;
+      }
+      const item = object(raw);
+      if (Array.isArray(item.options)) {
+        for (const nested of item.options) pushModel(nested);
+        return;
+      }
+      const value = text(item.value);
+      if (value === "") return;
+      models.push({
+        value,
+        resolvedModel: value,
+        displayName: text(item.name) || value,
+        description: text(item.description),
+      });
+    };
+    for (const raw of list) pushModel(raw);
+  }
+  const modeOption =
+    options.find((option) => text(option.category) === "mode") ??
+    options.find((option) => text(option.id) === "mode");
+  if (modeOption) {
+    const value = text(modeOption.currentValue);
+    if (value !== "") activeMode = value;
   }
   const sessionModels = object(result.models);
   if (currentModel === "") currentModel = text(sessionModels.currentModelId);
@@ -258,7 +260,7 @@ export function acpConfigOf(
   if (activeMode === "") {
     activeMode = text(object(result.modes).currentModeId) || defaultMode;
   }
-  return { models, currentModel, activeMode };
+  return { models, currentModel, modelConfigId, activeMode };
 }
 
 export interface AcpQuestion extends OwnAiAsk {
@@ -314,7 +316,6 @@ export interface AcpBackgroundTracker {
   open(): number;
   hasOpenHelper(): boolean;
   hasOpenShell(): boolean;
-  startedThisRequest(): boolean;
   isLive(): boolean;
   isQuietWaiting(): boolean;
   waitedOnBackground(): boolean;
@@ -344,7 +345,6 @@ const NOOP_BACKGROUND: AcpBackgroundTracker = {
   open: () => 0,
   hasOpenHelper: () => false,
   hasOpenShell: () => false,
-  startedThisRequest: () => false,
   isLive: () => false,
   isQuietWaiting: () => false,
   waitedOnBackground: () => false,
@@ -425,16 +425,16 @@ export interface AcpProgram<TRun extends AcpConversationRun = AcpConversationRun
   serverName: string;
   /** Tool-call and permission-card translation. */
   asks: AcpToolAsks;
-  /** ACP method used to resume an existing session (`session/resume` by default). */
+  /** Compatibility override when a program does not advertise its reconnect capability cleanly. */
   resumeMethod?: "session/resume" | "session/load";
-  /** ACP method used to switch models (`session/set_config_option` by default). */
+  /** Fallback ACP method for model selection when `configOptions` carries no model option. */
   modelSetMethod?: "session/set_config_option" | "session/set_model";
   /** Fallback mode id when the session reports none. */
   defaultMode?: string;
   /** Program-specific error classification (`defaultAcpFailure` by default). */
   classifyError?(error: unknown): OwnAiFailure;
-  /** Program-specific session config parser (`acpConfigOf` by default). */
-  parseConfig?(result: Record<string, unknown>): ParsedAcpConfig;
+  /** Program-specific missing-session check (`missingAcpSession` by default). */
+  isMissingSession?(error: unknown): boolean;
   /** Optional background helper / child-session update support. */
   background?: AcpBackgroundSupport;
   /** Builds spawn arguments, environment, MCP server list and optional scratch files. */
@@ -511,9 +511,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
   const failureOf = program.classifyError ?? defaultAcpFailure;
-  const parseConfig =
-    program.parseConfig ??
-    ((result: Record<string, unknown>) => acpConfigOf(result, program.defaultMode));
+  const isMissing = program.isMissingSession ?? missingAcpSession;
+  const parseConfig = (result: Record<string, unknown>) => acpConfigOf(result, program.defaultMode);
   const { own } = run;
   const kept = keptBytes(run.maxBytes);
   const progress = run.progress && told(kept, run.progress);
@@ -532,6 +531,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   // before keeping it (or kept for later purge when the program has no `session/delete`), so no
   // session is left untracked in the program's history.
   let pendingNewSession: string | null = null;
+  const keepingSession: { pending: Promise<void> | null } = { pending: null };
   let sessionNewRequestId: number | null = null;
   let stopListeningNewSession: (() => void) | null = null;
 
@@ -576,9 +576,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     );
     if (run.session === null && child.stdout) {
       let leftover = "";
+      const decoder = new StringDecoder("utf8");
       const onData = (chunk: Buffer | string) => {
         if (pendingNewSession !== null || sessionNewRequestId === null) return;
-        leftover += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        leftover += typeof chunk === "string" ? chunk : decoder.write(chunk);
         const lines = leftover.split("\n");
         leftover = lines.pop() ?? "";
         for (const line of lines) {
@@ -607,6 +608,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
     let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
     let sessionId: string | null = null;
+    let loadingSession = false;
     let version = run.version ?? "";
     let turning = false;
     let waitingForTools = false;
@@ -812,7 +814,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         timer.unref?.();
         signal.addEventListener("abort", onAbort, { once: true });
         writer.request("session/delete", { sessionId: id }, (deleted) => {
-          finish(deleted.error === undefined || missingAcpSession(deleted.error));
+          finish(deleted.error === undefined || isMissing(deleted.error));
           return undefined;
         });
       });
@@ -822,6 +824,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       openedId: string,
       activeMode: string,
       currentModel: string,
+      modelConfigId: string | null,
       hasModelSwitch: boolean,
     ) => {
       const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
@@ -880,13 +883,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
         // Persist the opened session ID before model switching so even a refused model selection
         // leaves the session tracked for cleanup on conversation delete.
+        const keep = run.kept(openedId);
+        keepingSession.pending = keep;
         try {
-          await run.kept(openedId);
+          await keep;
           pendingNewSession = null;
         } catch (error) {
           console.warn(`Could not keep the id of ${agent}'s session:`, error);
           failAsync({ kind: "failed", reason: "other" });
           return;
+        } finally {
+          if (keepingSession.pending === keep) keepingSession.pending = null;
         }
         if (setupSignal.aborted) return;
         const unaskedMode = await inspectPromise;
@@ -896,11 +903,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           return;
         }
         const wanted = run.model;
-        const setMethod = program.modelSetMethod ?? "session/set_config_option";
-        const setParams =
-          setMethod === "session/set_model"
-            ? { sessionId: openedId, modelId: wanted }
-            : { sessionId: openedId, configId: "model", value: wanted };
+        const useSetModel =
+          modelConfigId === null && program.modelSetMethod === "session/set_model";
+        const setMethod = useSetModel ? "session/set_model" : "session/set_config_option";
+        const setParams = useSetModel
+          ? { sessionId: openedId, modelId: wanted }
+          : { sessionId: openedId, configId: modelConfigId ?? "model", value: wanted };
         rpc.request(setMethod, setParams, (changed) => {
           if (changed.error !== undefined) {
             console.warn(`${agent} refused model selection:`, text(object(changed.error).message));
@@ -914,8 +922,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
 
     const onSessionOpened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
+      loadingSession = false;
       if (message.error !== undefined) {
-        if (run.session !== null && missingAcpSession(message.error)) {
+        if (run.session !== null && isMissing(message.error)) {
           return { kind: "failed", reason: "lost-conversation" };
         }
         console.warn(`${agent} couldn't open a session:`, text(object(message.error).message));
@@ -932,7 +941,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         progress?.({ kind: "models", models: parsed.models });
       }
       const needsSwitch = Boolean(run.model && run.model !== parsed.currentModel);
-      finishSetupAndPrompt(id, parsed.activeMode, parsed.currentModel, needsSwitch);
+      finishSetupAndPrompt(
+        id,
+        parsed.activeMode,
+        parsed.currentModel,
+        parsed.modelConfigId,
+        needsSwitch,
+      );
       return undefined;
     };
 
@@ -941,6 +956,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const writer = rpc;
       const from = text(params.sessionId);
       if (
+        loadingSession ||
         (!turning && !helpers.isLive()) ||
         (from !== "" && sessionId !== null && from !== sessionId)
       ) {
@@ -1111,8 +1127,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
 
     const handleSessionUpdate = (params: Record<string, unknown>) => {
-      // Ignore historical updates replayed while `session/load` is still settling.
-      if (sessionId === null) return;
+      // Ignore historical updates replayed while `session/load` is pending, or before any session opens.
+      if (loadingSession || sessionId === null) return;
       const from = text(params.sessionId);
       if (from !== "" && from !== sessionId) return;
       const update = object(params.update);
@@ -1163,7 +1179,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
 
     const handleChildUpdate = (params: Record<string, unknown>) => {
-      if (sessionId === null || text(params.rootSessionId) !== sessionId) return;
+      if (loadingSession || sessionId === null || text(params.rootSessionId) !== sessionId) return;
       const childId = text(params.childSessionId);
       const type = text(params.type);
       if (type === "status") {
@@ -1218,7 +1234,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       }
     };
 
-    const resumeMethod = program.resumeMethod ?? "session/resume";
     const childUpdateMethod = program.background?.childUpdateMethod;
 
     return await readJsonLines<OwnAiEnd>(child, {
@@ -1269,11 +1284,24 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
                 onSessionOpened,
               );
             } else {
-              if (resumeMethod === "session/load" && caps.loadSession === false) {
+              const sessionCaps = object(caps.sessionCapabilities);
+              const supportsResume =
+                sessionCaps.resume !== undefined &&
+                sessionCaps.resume !== null &&
+                sessionCaps.resume !== false;
+              const supportsLoad = caps.loadSession === true;
+              const reconnectMethod =
+                program.resumeMethod ??
+                (supportsResume ? "session/resume" : supportsLoad ? "session/load" : null);
+              if (reconnectMethod === null) {
+                console.warn(
+                  `${agent} advertises neither session/resume nor session/load; cannot continue the conversation.`,
+                );
                 return { kind: "failed", reason: "lost-conversation" };
               }
+              if (reconnectMethod === "session/load") loadingSession = true;
               writer.request(
-                resumeMethod,
+                reconnectMethod,
                 { sessionId: run.session, cwd: run.cwd, mcpServers: prepared.mcpServers },
                 onSessionOpened,
               );
@@ -1376,16 +1404,18 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       await waitSettle(150, childGone.signal);
     }
     stopListeningNewSession?.();
+    if (keepingSession.pending !== null) {
+      await waitBounded(
+        keepingSession.pending.then(
+          () => true,
+          () => false,
+        ),
+        DELETE_ON_FAIL_MS,
+        AbortSignal.timeout(DELETE_ON_FAIL_MS),
+      );
+    }
     if (pendingNewSession !== null) {
-      if (program.deleteSessions) {
-        await forgetUnkeptSession(program, run, pendingNewSession);
-      } else {
-        await run
-          .kept(pendingNewSession)
-          .catch((error: unknown) =>
-            console.warn(`Could not keep the id of ${agent}'s session:`, error),
-          );
-      }
+      await forgetUnkeptSession(program, run, pendingNewSession);
     }
     await prepared.cleanup?.();
   }
@@ -1402,19 +1432,20 @@ async function forgetUnkeptSession<TRun extends AcpConversationRun>(
   id: string,
 ): Promise<void> {
   const { agent, deleteSessions } = program;
-  if (!deleteSessions) return;
-  const deleted = await deleteSessions(
-    run.path,
-    [id],
-    run.cwd,
-    AbortSignal.timeout(DELETE_AFTER_MS),
-    run.processes,
-  ).catch((error: unknown) => {
-    console.warn(`Could not delete a ${agent} session the run never used:`, error);
-    return false;
-  });
-  if (deleted) return;
-  console.warn(`${agent} didn't delete a session the run never used; it is kept for later.`);
+  if (deleteSessions) {
+    const deleted = await deleteSessions(
+      run.path,
+      [id],
+      run.cwd,
+      AbortSignal.timeout(DELETE_AFTER_MS),
+      run.processes,
+    ).catch((error: unknown) => {
+      console.warn(`Could not delete the ${agent} session the run never used:`, error);
+      return false;
+    });
+    if (deleted) return;
+    console.warn(`${agent} didn't delete a session the run never used; it is kept for later.`);
+  }
   await run
     .kept(id)
     .catch((error: unknown) => console.warn(`Could not keep the id of ${agent}'s session:`, error));
@@ -1773,6 +1804,8 @@ export interface AcpDeleteOptions {
   notedProcesses?: string;
   /** Optional preflight (e.g. version floor) that must pass before spawning. */
   beforeDelete?(path: string, signal: AbortSignal): Promise<boolean>;
+  /** Program-specific missing-session check (`missingAcpSession` by default). */
+  isMissingSession?(error: unknown): boolean;
 }
 
 /**
@@ -1784,6 +1817,7 @@ export async function deleteAcpSessions(options: AcpDeleteOptions): Promise<bool
   if (options.beforeDelete && !(await options.beforeDelete(options.path, options.signal))) {
     return false;
   }
+  const isMissing = options.isMissingSession ?? missingAcpSession;
   const child = await processes.spawn(options.path, [...options.args], {
     cwd: options.cwd,
     ...(options.env && { env: options.env }),
@@ -1821,7 +1855,7 @@ export async function deleteAcpSessions(options: AcpDeleteOptions): Promise<bool
           }
           for (const sessionId of options.sessions) {
             writer.request("session/delete", { sessionId }, (deleted) =>
-              settled(deleted.error === undefined || missingAcpSession(deleted.error)),
+              settled(deleted.error === undefined || isMissing(deleted.error)),
             );
           }
           return undefined;

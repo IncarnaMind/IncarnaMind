@@ -1308,4 +1308,322 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       server.close();
     }
   }, 30_000);
+
+  it("exercises real Qwen Code 0.29.1 wire replies for missing session (-32002), advertised model config option, and handshake session/resume", async () => {
+    const pkgRoot = process.env.INCARNAMIND_QWEN_PACKAGE;
+    if (!pkgRoot || !existsSync(pkgRoot)) return;
+    const qwenBin = join(pkgRoot, "cli-entry.js");
+    if (!existsSync(qwenBin)) return;
+
+    const dir = await makeTempDir("incarnamind-qwen-bars-");
+    const home = join(dir, "home");
+    const cwd = join(dir, "conv");
+    await mkdir(home, { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    const wireLog = join(dir, "wire.jsonl");
+
+    let turn = 0;
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        if ((req.url ?? "").includes("chat/completions")) {
+          turn += 1;
+          const reply = turn === 1 ? "First Qwen turn." : "Second Qwen turn.";
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end(
+            `data: ${JSON.stringify({ id: `c${turn}`, object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+          );
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [] }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+
+    const goodMcp = await writeFakeCli(
+      dir,
+      "good-mcp.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "incarnamind-note", version: "1.0.0" } } }) + "\\n");
+        } else if (msg.method === "tools/list") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [] } }) + "\\n");
+        } else if (msg.id !== undefined) {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
+        }
+      });
+      `,
+    );
+
+    const wrappedQwen = await writeFakeCli(
+      dir,
+      "wrapped-qwen-bars.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const child = spawn(process.execPath, [${JSON.stringify(qwenBin)}, ...process.argv.slice(2)], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          HOME: ${JSON.stringify(home)},
+          OPENAI_API_KEY: "dummy-local-only",
+          OPENAI_BASE_URL: ${JSON.stringify(`http://127.0.0.1:${port}/v1`)},
+          OPENAI_MODEL: "deepseek-chat",
+        },
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        appendFileSync(${JSON.stringify(wireLog)}, "IN " + line + "\\n");
+        child.stdin.write(line + "\\n");
+      });
+      createInterface({ input: child.stdout }).on("line", (line) => {
+        appendFileSync(${JSON.stringify(wireLog)}, "OUT " + line + "\\n");
+        process.stdout.write(line + "\\n");
+      });
+      child.on("exit", (code, sig) => process.exit(code ?? (sig ? 1 : 0)));
+      `,
+    );
+
+    try {
+      // Bar 1: missing session returns protocol code -32002 -> lost-conversation.
+      const missing = await runQwenConversation({
+        path: wrappedQwen,
+        cwd,
+        server: { command: process.execPath, args: [goodMcp], env: {} },
+        instructions: "Note instructions.",
+        prompt: "Continue.",
+        session: "00000000-0000-4000-8000-000000000000",
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(25_000),
+        maxBytes: 2 * 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 20_000,
+      });
+      expect(missing).toEqual({ kind: "failed", reason: "lost-conversation" });
+
+      // Turn 1: opens session, advertises configOptions model option id ("model"), persists session id.
+      const kept: string[] = [];
+      const steps1: OwnAiProgress[] = [];
+      const first = await runQwenConversation({
+        path: wrappedQwen,
+        cwd,
+        server: { command: process.execPath, args: [goodMcp], env: {} },
+        instructions: "Note instructions.",
+        prompt: "Say hello.",
+        session: null,
+        listModels: true,
+        kept: async (id) => {
+          kept.push(id);
+        },
+        own: { ask: async () => "deny" },
+        progress: (step) => steps1.push(step),
+        signal: AbortSignal.timeout(25_000),
+        maxBytes: 2 * 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 20_000,
+      });
+      expect(first).toEqual({ kind: "finished", reply: "First Qwen turn." });
+      expect(kept).toHaveLength(1);
+      expect(steps1.some((step) => step.kind === "models" && step.models.length > 0)).toBe(true);
+
+      // Bar 3: reconnect uses advertised sessionCapabilities.resume -> session/resume (not session/load or session/new).
+      const second = await runQwenConversation({
+        path: wrappedQwen,
+        cwd,
+        server: { command: process.execPath, args: [goodMcp], env: {} },
+        instructions: "Note instructions.",
+        prompt: "Follow up.",
+        session: kept[0] as string,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(25_000),
+        maxBytes: 2 * 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 20_000,
+      });
+      expect(second).toEqual({ kind: "finished", reply: "Second Qwen turn." });
+
+      const wire = await readFile(wireLog, "utf8");
+      expect(wire).toContain('"code":-32002');
+      expect(wire).toContain('"method":"session/resume"');
+      expect(wire).not.toContain('"method":"session/load"');
+    } finally {
+      server.close();
+    }
+  }, 45_000);
+
+  it("exercises real Gemini CLI 0.71.1 wire replies (local stub, 0 Google calls) for missing session, model set, and handshake session/load replay suppression", async () => {
+    const pkgRoot = process.env.INCARNAMIND_GEMINI_PACKAGE;
+    if (!pkgRoot || !existsSync(pkgRoot)) return;
+    const geminiBin = join(pkgRoot, "bundle", "gemini.js");
+    if (!existsSync(geminiBin)) return;
+
+    const dir = await makeTempDir("incarnamind-gemini-bars-");
+    const home = join(dir, "home");
+    const cwd = join(dir, "conv");
+    await mkdir(join(home, ".gemini"), { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    await writeFile(
+      join(home, ".gemini", "settings.json"),
+      JSON.stringify({
+        security: { auth: { selectedType: "gemini-api-key" } },
+      }),
+    );
+    const wireLog = join(dir, "wire.jsonl");
+
+    let turn = 0;
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        if ((req.url ?? "").includes("streamGenerateContent")) {
+          turn += 1;
+          const reply = turn === 1 ? "First Gemini turn." : "Second Gemini turn.";
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end(
+            `data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: reply }] }, finishReason: "STOP" }] })}\n\n`,
+          );
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            candidates: [
+              { content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" },
+            ],
+          }),
+        );
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+
+    const goodMcp = await writeFakeCli(
+      dir,
+      "good-mcp.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "incarnamind", version: "1.0.0" } } }) + "\\n");
+        } else if (msg.method === "tools/list") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [] } }) + "\\n");
+        } else if (msg.id !== undefined) {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
+        }
+      });
+      `,
+    );
+
+    const wrappedGemini = await writeFakeCli(
+      dir,
+      "wrapped-gemini-bars.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const child = spawn(process.execPath, [${JSON.stringify(geminiBin)}, ...process.argv.slice(2)], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          HOME: ${JSON.stringify(home)},
+          GEMINI_API_KEY: "dummy-local-only",
+          GOOGLE_GEMINI_BASE_URL: ${JSON.stringify(`http://127.0.0.1:${port}`)},
+          GEMINI_CLI_SYSTEM_SETTINGS_PATH: ${JSON.stringify(join(dir, "absent-system-settings.json"))},
+        },
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        appendFileSync(${JSON.stringify(wireLog)}, "IN " + line + "\\n");
+        child.stdin.write(line + "\\n");
+      });
+      createInterface({ input: child.stdout }).on("line", (line) => {
+        appendFileSync(${JSON.stringify(wireLog)}, "OUT " + line + "\\n");
+        process.stdout.write(line + "\\n");
+      });
+      child.on("exit", (code, sig) => process.exit(code ?? (sig ? 1 : 0)));
+      `,
+    );
+
+    try {
+      // Bar 1: missing UUID returns Gemini's -32603 Invalid session identifier -> lost-conversation.
+      const missing = await runGeminiConversation({
+        path: wrappedGemini,
+        cwd,
+        server: { command: process.execPath, args: [goodMcp], env: {} },
+        instructions: "Note instructions.",
+        prompt: "Continue.",
+        session: "00000000-0000-4000-8000-000000000000",
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(25_000),
+        maxBytes: 2 * 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 20_000,
+      });
+      expect(missing).toEqual({ kind: "failed", reason: "lost-conversation" });
+
+      // Turn 1: selects gemini-2.5-pro via session/set_model and persists session id.
+      const kept: string[] = [];
+      const first = await runGeminiConversation({
+        path: wrappedGemini,
+        cwd,
+        server: { command: process.execPath, args: [goodMcp], env: {} },
+        instructions: "Note instructions.",
+        prompt: "Say hello.",
+        model: "gemini-2.5-pro",
+        session: null,
+        kept: async (id) => {
+          kept.push(id);
+        },
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(25_000),
+        maxBytes: 2 * 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 20_000,
+      });
+      expect(first).toEqual({ kind: "finished", reply: "First Gemini turn." });
+      expect(kept).toHaveLength(1);
+
+      // Bar 3: handshake advertises loadSession: true only -> uses session/load and suppresses replay.
+      const steps2: OwnAiProgress[] = [];
+      const second = await runGeminiConversation({
+        path: wrappedGemini,
+        cwd,
+        server: { command: process.execPath, args: [goodMcp], env: {} },
+        instructions: "Note instructions.",
+        prompt: "Follow up.",
+        session: kept[0] as string,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: (step) => steps2.push(step),
+        signal: AbortSignal.timeout(25_000),
+        maxBytes: 2 * 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 20_000,
+      });
+      expect(second).toEqual({ kind: "finished", reply: "Second Gemini turn." });
+      expect(
+        steps2.some((step) => step.kind === "said" && step.text.includes("First Gemini turn.")),
+      ).toBe(false);
+
+      const wire = await readFile(wireLog, "utf8");
+      expect(wire).toContain('"method":"session/load"');
+      expect(wire).not.toContain('"method":"session/resume"');
+      expect(wire).toContain('"method":"session/set_model"');
+    } finally {
+      server.close();
+    }
+  }, 45_000);
 });

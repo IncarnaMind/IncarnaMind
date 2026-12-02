@@ -418,7 +418,10 @@ const listed = (asked: readonly GenerateCall[], from = 0) =>
 
 /** Each mark's sentence and state, in the Note's order. */
 const marksIn = (setup: Setup) =>
-  claimSpans(readMind(setup.client)).map(({ sentence, check }) => [sentence.text, check.state]);
+  claimSpans(readMind(setup.client), null).map(({ sentence, check }) => [
+    sentence.text,
+    check.state,
+  ]);
 
 async function stateOf(setup: Setup) {
   return readNoteState({
@@ -605,7 +608,7 @@ describe.each(LANGUAGES)("a sentence that only names its source ($language)", (e
     const client = await connectToMind(setup.core, made.mindId);
     await client.settled();
     expect(
-      claimSpans(readMind(client)).map(({ sentence, check }) => [
+      claimSpans(readMind(client), null).map(({ sentence, check }) => [
         sentence.text.trim(),
         check.state,
       ]),

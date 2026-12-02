@@ -55,7 +55,7 @@ import { paragraph, table, tracked, wordFile } from "../helpers/word";
 async function shownChecks(core: Core, client: MindClient) {
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => [
+  return claimSpans(readMind(client), null).map((span) => [
     span.sentence.text,
     claimCheckShown(span.check, {
       footing: "not-yet-known",

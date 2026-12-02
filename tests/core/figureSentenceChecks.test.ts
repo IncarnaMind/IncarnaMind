@@ -108,7 +108,9 @@ test("the same Check survives the real Yjs/editor round trip on an atom with no 
   markSentence(block, 0, 1, check());
   expect(markedSentences(blocks)).toHaveLength(1);
   const editorDoc = yXmlFragmentToProseMirrorRootNode(blocks, schema);
-  expect(claimSpans(editorDoc)).toMatchObject([{ check: { id: "check", state: "unsupported" } }]);
+  expect(claimSpans(editorDoc, null)).toMatchObject([
+    { check: { id: "check", state: "unsupported" } },
+  ]);
   const copied = new Y.Doc();
   prosemirrorToYXmlFragment(editorDoc, copied.getXmlFragment(MIND_CONTENT_FIELD));
   expect(markedSentences(copied.getXmlFragment(MIND_CONTENT_FIELD))[0]?.check.id).toBe("check");

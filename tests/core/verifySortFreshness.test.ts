@@ -106,7 +106,7 @@ for (const example of CASES)
       expect(setup.tableSorts).toHaveLength(1);
       expect(setup.tableSorts[0]).toContain(setup.original);
       expect(setup.checked()).toEqual([setup.original]);
-      expect(claimSpans(readMind(setup.client)).map((span) => span.sentence.text)).toEqual([
+      expect(claimSpans(readMind(setup.client), null).map((span) => span.sentence.text)).toEqual([
         example.cash,
       ]);
     });
@@ -125,7 +125,7 @@ for (const example of CASES)
       expect(setup.tableSorts[1]).not.toContain(setup.original);
       expect(verificationOf(setup.client.doc)?.sortedText).not.toBe(before?.sortedText);
       expect(setup.checked()).toEqual([]);
-      expect(claimSpans(readMind(setup.client))).toEqual([]);
+      expect(claimSpans(readMind(setup.client), null)).toEqual([]);
     });
 
     test("an edit during sorting cancels that Verify without checking new words or retrying", async () => {
@@ -160,7 +160,7 @@ for (const example of CASES)
       expect(setup.tableSorts).toHaveLength(1);
       expect(setup.tableSorts[0]).toContain(setup.original);
       expect(setup.checked()).toEqual([]);
-      expect(claimSpans(readMind(setup.client))).toEqual([]);
+      expect(claimSpans(readMind(setup.client), null)).toEqual([]);
       expect(await setup.core.verifyClaims(setup.request())).toEqual({ kind: "nothing" });
       expect(setup.tableSorts).toHaveLength(2);
       expect(setup.tableSorts[1]).toContain(setup.edited);
@@ -179,6 +179,6 @@ for (const example of CASES)
       });
       await setup.client.settled();
       expect(setup.checked()).toEqual([]);
-      expect(claimSpans(readMind(setup.client))).toEqual([]);
+      expect(claimSpans(readMind(setup.client), null)).toEqual([]);
     });
   });

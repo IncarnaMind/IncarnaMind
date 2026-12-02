@@ -406,7 +406,7 @@ test("total roles are stored on real table rows and columns, then one Undo remov
   }
   editor.commands.undo();
   expect(editor.getJSON()).toEqual(before);
-  expect(claimSpans(editor.state.doc)).toEqual([]);
+  expect(claimSpans(editor.state.doc, null)).toEqual([]);
 });
 
 test("with the note not open in an editor, the schedule changes its copy, with an Undo of its own", async () => {

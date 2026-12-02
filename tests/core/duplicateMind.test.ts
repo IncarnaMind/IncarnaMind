@@ -161,7 +161,7 @@ describe("a Note duplicated from its menu", () => {
     await core.checkMind(request);
     await copyClient.settled();
 
-    const check = claimSpans(readMind(copyClient)).find(
+    const check = claimSpans(readMind(copyClient), null).find(
       (span) => span.sentence.text.trim() === LOAN,
     )?.check;
     expect(check).toMatchObject({ state: "contradicted", evidence: { quote: BANK } });

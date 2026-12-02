@@ -35,6 +35,13 @@ export interface PartSegment {
 /** The most Passage text one plan weighs: past it, a Folder is searched, not read whole. */
 export const MAX_PARTED_CHARS = 16_000_000;
 /**
+ * A whole text estimated at this many tokens or more is likely more than a model reads in one go
+ * beside the request, its program's own words and the answer, in a window of 200,000: its parts
+ * are read a few at a time, and an answer says which it went without (#3970). Ten long reports,
+ * about 120,000, were read whole in two parts on every model tried.
+ */
+export const ONE_READ_TOKENS = 140_000;
+/**
  * The most Passages one plan reads, fewer than a pairing keeps handles for, so each `[cite:…]`
  * a Folder's parts give still holds when the agent writes.
  */

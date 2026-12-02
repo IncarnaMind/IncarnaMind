@@ -9,8 +9,15 @@ import type {
   Document,
 } from "../../src/core";
 import { ChatNotReadyError } from "../../src/core";
+import { howToJudge } from "../../src/core/agents/ownCheck";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
-import { checkInstructions, citeReply, readVerdict } from "../../src/core/answers/checks/prompt";
+import {
+  checkInstructions,
+  citeReply,
+  judgingRules,
+  readVerdict,
+} from "../../src/core/answers/checks/prompt";
+import { sentenceBatchInstructions } from "../../src/core/answers/checks/sentenceBatch";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
 import { reasonText } from "../../src/renderer/src/cost";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -129,7 +136,7 @@ const whole = (block: { attrs: { id: string } }, length: number) => ({
 async function shownChecks(core: Core, client: MindClient, folderId: string | null = null) {
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     check: span.check,
     sentence: span.sentence.text,
     shown: claimCheckShown(span.check, {
@@ -2106,7 +2113,7 @@ describe("Stated units check (#3806)", () => {
     await ownClient.settled();
     await ownCore.checkMind({ requestId: "req-own", mindId: ownMind.id, mode: "all" });
     await ownClient.settled();
-    const ownCheck = claimSpans(readMind(ownClient))[0]?.check;
+    const ownCheck = claimSpans(readMind(ownClient), null)[0]?.check;
     ownCore.close();
 
     expect(ownCheck).toMatchObject({
@@ -2394,7 +2401,7 @@ describe("Stated Sign lowering and no-model behaviour (#2578)", () => {
         kind: "not-ready",
         readiness: { ready: false, reason: "no-provider" },
       });
-      expect(claimSpans(readMind(client))).toEqual([]);
+      expect(claimSpans(readMind(client), null)).toEqual([]);
 
       await expect(core.checkClaim({ claim })).rejects.toSatisfy(
         (error: unknown) =>
@@ -2639,5 +2646,47 @@ describe("Library field in check prompts and replies (#2525)", () => {
     expect(
       withoutCite.reply([{ verdict: "not found", units: "none", library: "unsettled" }], [1]),
     ).not.toContain("Library:");
+  });
+
+  test("shares the figure-comparison principle across every check path (#4038)", () => {
+    const plainHowVariants = [
+      howToJudge(null, false, false),
+      howToJudge("folder-1", false, false),
+      howToJudge(null, true, false),
+      howToJudge("folder-1", true, false),
+      howToJudge(null, false, true),
+      howToJudge(null, true, true),
+    ];
+    const sheetHowVariants = [
+      howToJudge(null, false, false, { sheets: true }),
+      howToJudge(null, true, false, { sheets: true }),
+      howToJudge(null, false, false, { sheets: true, rows: true }),
+      howToJudge(null, true, false, { sheets: true, rows: true }),
+      howToJudge("folder-1", true, true, { sheets: true, rows: true }),
+    ];
+    const shared = [
+      checkInstructions("tools", "en"),
+      checkInstructions("structured-output", "en"),
+      judgingRules(),
+      sentenceBatchInstructions("en"),
+      ...plainHowVariants,
+      ...sheetHowVariants,
+    ];
+    for (const instructions of shared) {
+      expect(instructions).toContain(
+        "When the sentence gives a figure the Document also states, read the two figure by figure, never a row at a glance",
+      );
+      expect(instructions).toContain(
+        "they must be the same amount at the precision the sentence writes it",
+      );
+    }
+    for (const how of plainHowVariants) {
+      expect(how).not.toContain("When `sheets` are included");
+      expect(how).not.toContain("when a numeric cell carries `grouped`");
+    }
+    for (const how of sheetHowVariants) {
+      expect(how).toContain("When `sheets` are included");
+      expect(how).toContain("when a numeric cell carries `grouped`");
+    }
   });
 });

@@ -53,14 +53,25 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 export const sweepOpenCodeRuns = (folder = tmpdir()): Promise<void> =>
   sweepAcpRuns(RUN_FOLDER_PREFIX, RUN_MARK, "OpenCode", folder);
 
-/** Whether an OpenCode ACP JSON-RPC error means the session no longer exists (never `-32601`). */
-export const missingOpenCodeSession = missingAcpSession;
-
 /** Classifies an OpenCode ACP JSON-RPC error into IncarnaMind's failure categories. */
 function classifyOpenCodeError(error: unknown): OwnAiFailure {
   const message = text(object(error).message);
   if (/catalognotready|no models are available/i.test(message)) return "signed-out";
   return defaultAcpFailure(error);
+}
+
+/**
+ * OpenCode-specific missing-session fallback (#4049): matches `-32002` or OpenCode's wording
+ * identifying the requested session as missing (such as `-32602 "Invalid params: session not found:
+ * ses_..."`), while never swallowing service errors like `"No session database connection is available"`.
+ */
+export function isMissingOpenCodeSession(error: unknown): boolean {
+  if (missingAcpSession(error)) return true;
+  const { code, message } = object(error);
+  if (code === -32601 || typeof message !== "string") return false;
+  return /(?:session(?:\s+\S+)?\s+not found|not found:\s*session|unknown session|\bno such session\b|\bno session\s+(?:found|for|with)\b|^no session$)/i.test(
+    message.trim(),
+  );
 }
 
 export interface OpenCodeConversation extends AcpConversationRun {
@@ -203,6 +214,7 @@ export function deleteOpenCodeSessions(
     ...(notedProcesses && { notedProcesses }),
     beforeDelete: async (binary, checkSignal) =>
       (await opencodeVersion(binary, checkSignal)).kind === "ok",
+    isMissingSession: isMissingOpenCodeSession,
   });
 }
 
@@ -212,6 +224,7 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
   serverName: SERVER,
   defaultMode: "build",
   classifyError: classifyOpenCodeError,
+  isMissingSession: isMissingOpenCodeSession,
   asks: {
     mergeToolCall: mergeOpenCodeToolCall,
     directOurTool: directOurOpenCodeTool,

@@ -83,7 +83,7 @@ test("a walled Note's record cites are read only within its wall", async () => {
   });
   await setup.client.settled();
 
-  const [check] = claimSpans(readMind(setup.client)).map((span) => span.check);
+  const [check] = claimSpans(readMind(setup.client), null).map((span) => span.check);
   expect(check?.recordCites).toMatchObject([
     { raw: "Smith Dep. 45:3", outcome: "supported", documentId: setup.smith.id },
     { raw: "Jones Dep. 45:3", outcome: "not-found" },
@@ -216,7 +216,7 @@ test("a sentence kept inside its wall stays so, its record cites read inside the
   });
   await setup.client.settled();
 
-  const [check] = claimSpans(readMind(setup.client)).map((span) => span.check);
+  const [check] = claimSpans(readMind(setup.client), null).map((span) => span.check);
   expect(check).toMatchObject({ state: "not-checked", reason: "kept-inside" });
   expect(check?.recordCites).toMatchObject([
     { raw: "Smith Dep. 45:3", documentId: setup.smith.id },
