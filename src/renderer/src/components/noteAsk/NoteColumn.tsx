@@ -4,6 +4,7 @@ import type { NoteQuestion, NoteStep, NoteTurn } from "../../../../core/api";
 import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
+import { countUniqueReads } from "../../../../shared/noteRead";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
@@ -41,7 +42,7 @@ import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
-import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
+import { FailedStepsList, GroupedStepsList, ReadLabel, StepLine } from "./StepRows";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -86,25 +87,29 @@ function stoppedOf(steps: readonly NoteStep[], t: Translate): string {
 
 /** What a run read, in words: the Note and the Documents; null when it read none. */
 function readOf(steps: readonly NoteStep[], t: Translate): string | null {
-  const mind = steps.find((step) => step.kind === "call" && step.tool === "read_mind");
-  const documents = [
-    ...new Set(
-      steps.flatMap((step) => (step.kind === "call" && step.documentId ? [step.summary] : [])),
-    ),
-  ];
-  const [only] = documents;
-  const named = mind?.kind === "call" ? mind.summary : null;
-  return named && documents.length > 1
-    ? t("noteColumn.what.mindAnd", { mind: named, count: documents.length })
-    : named && only
-      ? t("noteColumn.what.mindAndOne", { mind: named, document: only })
-      : named
-        ? t("noteColumn.what.mind", { mind: named })
-        : documents.length > 1
-          ? t("noteColumn.what.docs", { count: documents.length })
-          : only
-            ? t("noteColumn.what.doc", { document: only })
-            : null;
+  const mind = steps.find(
+    (step) => step.kind === "call" && step.tool === "read_mind" && step.done !== false,
+  );
+  const reads = steps.filter(
+    (step): step is Extract<NoteStep, { kind: "call" }> =>
+      step.kind === "call" && step.tool === "read_passages" && step.done !== false,
+  );
+  const count = countUniqueReads(reads);
+  const only =
+    count === 1
+      ? (reads
+          .map((step) => (step.readBatch ? (step.readBatch.names[0] ?? "") : step.summary.trim()))
+          .find((name) => name !== "") ?? null)
+      : null;
+  const named = mind?.kind === "call" && mind.summary.trim() !== "" ? mind.summary : null;
+  if (named && count > 1) return t("noteColumn.what.mindAnd", { mind: named, count });
+  if (named && only) return t("noteColumn.what.mindAndOne", { mind: named, document: only });
+  if (named && count === 1) return t("noteColumn.what.mindAndOneDoc", { mind: named });
+  if (named) return t("noteColumn.what.mind", { mind: named });
+  if (count > 1) return t("noteColumn.what.docs", { count });
+  if (only) return t("noteColumn.what.doc", { document: only });
+  if (count === 1) return t("noteColumn.what.oneDoc");
+  return null;
 }
 
 /**
@@ -1035,6 +1040,11 @@ function LiveSteps({
 
   const liveStepLabel = (): ReactNode => {
     if (liveRead !== null) {
+      if (liveRead.readBatch && liveRead.count <= liveRead.readBatch.total) {
+        return (
+          <ReadLabel batch={liveRead.readBatch} kind="doing" className="note-column-live-text" />
+        );
+      }
       return (
         <span className="note-column-live-text">
           {liveRead.count > 1

@@ -121,7 +121,7 @@ for (const example of cases)
 
       // The card: a row for each part and for each member of the quantified part, each with its
       // receipts, every one naming its Document and place.
-      const check = claimSpans(readMind(client))[0]?.check;
+      const check = claimSpans(readMind(client), null)[0]?.check;
       if (!check?.parts) throw new Error("The sentence kept no check.");
       expect(check.parts).toHaveLength(PARTS);
       expect(cardRows(check.parts)).toHaveLength(PARTS - 1 + MEMBERS);
@@ -192,10 +192,10 @@ for (const example of cases)
       if (!key) throw new Error("The sentence has no check.");
       client.doc.transact(() => text.format(0, text.length, { [key]: null }), "editor");
       await client.settled();
-      expect(claimSpans(readMind(client))).toHaveLength(0);
+      expect(claimSpans(readMind(client), null)).toHaveLength(0);
       undo.undo();
       await client.settled();
-      const restored = claimSpans(readMind(client))[0]?.check;
+      const restored = claimSpans(readMind(client), null)[0]?.check;
       expect(restored?.parts).toHaveLength(PARTS);
       expect(restored?.parts?.every((part) => part.evidence.length === RECEIPTS)).toBe(true);
       expect(restored?.parts?.[0]?.coverage?.members).toHaveLength(MEMBERS);
@@ -297,7 +297,7 @@ test("a check through the engine stores a bounded quote, and a re-check keeps it
     mode: "all",
   });
   await setup.client.settled();
-  const first = claimSpans(readMind(setup.client))[0]?.check;
+  const first = claimSpans(readMind(setup.client), null)[0]?.check;
   expect(first?.state).toBe("supported");
   expect(first?.evidence?.quote?.length).toBeLessThanOrEqual(CHECK_QUOTE_CHARS_AT_MOST);
   expect(first?.evidence?.quote?.startsWith(quote.slice(0, 20))).toBe(true);
@@ -312,5 +312,7 @@ test("a check through the engine stores a bounded quote, and a re-check keeps it
     mode: "all",
   });
   await setup.client.settled();
-  expect(claimSpans(readMind(setup.client))[0]?.check.parts?.[0]?.evidence[0]?.id).toBe(receiptId);
+  expect(claimSpans(readMind(setup.client), null)[0]?.check.parts?.[0]?.evidence[0]?.id).toBe(
+    receiptId,
+  );
 }, 60_000);

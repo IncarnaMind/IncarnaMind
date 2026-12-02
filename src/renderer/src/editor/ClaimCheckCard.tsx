@@ -1989,12 +1989,12 @@ export function ClaimCard({
     (id) =>
       editor.isEditable &&
       noteDocOf(editor) !== null &&
-      partCitationOwner(editor.state.doc, id) !== null,
+      partCitationOwner(editor.state, id) !== null,
   );
   const signs = signable.map((id) => {
-    const owner = partCitationOwner(editor.state.doc, id);
+    const owner = partCitationOwner(editor.state, id);
     return owner
-      ? citationSignOff(records, editor.state.doc, id, owner.citation, versions, personId)
+      ? citationSignOff(records, editor.state, id, owner.citation, versions, personId)
       : null;
   });
   const signedAll = signable.length > 0 && signs.every(checkedByMe);

@@ -3902,6 +3902,24 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .note-read-parts {
+    display: flex;
+    align-items: baseline;
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  .note-read-fixed {
+    flex: none;
+    white-space: pre;
+  }
+  .note-read-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
   .note-column-step-suffix {
     flex: none;
     margin-left: -6px;

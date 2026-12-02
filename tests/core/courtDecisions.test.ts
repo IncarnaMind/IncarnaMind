@@ -129,7 +129,7 @@ async function checkParagraph(
     to: { blockId: block.attrs.id, offset: body.length },
   });
   await client.settled();
-  return claimSpans(readMind(client)).map((span) => span.check);
+  return claimSpans(readMind(client), null).map((span) => span.check);
 }
 
 const summary = (checks: readonly ClaimCheckAttributes[]) =>

@@ -37,7 +37,7 @@ async function checked(
   await client.settled();
   await core.checkMind({ requestId: crypto.randomUUID(), mindId: mind.id, mode: "all" });
   await client.settled();
-  const marks = claimSpans(readMind(client)).map((span) => span.check);
+  const marks = claimSpans(readMind(client), null).map((span) => span.check);
   core.close();
   return { marks, runs: calls.filter(isCheckRun) };
 }
@@ -181,7 +181,7 @@ test("a sentence the check's model calls the writer's own view keeps a mark that
     mode: "all",
   });
   await client.settled();
-  const view = claimSpans(readMind(client)).find((span) => span.sentence.text === advice);
+  const view = claimSpans(readMind(client), null).find((span) => span.sentence.text === advice);
   core.close();
 
   expect(ran).toMatchObject({ kind: "checked", sentences: 2, checked: 2 });
@@ -209,7 +209,7 @@ test("a verdict worked out from the Documents keeps its line of working", async 
   await client.settled();
   await core.checkMind({ requestId: crypto.randomUUID(), mindId: mind.id, mode: "all" });
   await client.settled();
-  const [span] = claimSpans(readMind(client));
+  const [span] = claimSpans(readMind(client), null);
   core.close();
 
   expect(span?.check.state).toBe("supported");
@@ -264,7 +264,7 @@ test("a line of working shows only where its arithmetic adds up over its quotes'
   await core.checkMind({ requestId: crypto.randomUUID(), mindId: mind.id, mode: "all" });
   await client.settled();
   const worked = new Map(
-    claimSpans(readMind(client)).map((span) => [
+    claimSpans(readMind(client), null).map((span) => [
       span.sentence.text,
       span.check.parts?.[0]?.workedOut ?? null,
     ]),

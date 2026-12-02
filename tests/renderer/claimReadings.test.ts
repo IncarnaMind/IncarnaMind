@@ -28,6 +28,7 @@ import {
 } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { readFigures } from "../../src/shared/figures";
+import type { WorkbookCheck } from "../../src/shared/verification";
 
 const schema = getSchema(noteExtensions());
 
@@ -473,5 +474,93 @@ describe("a Note's checks of figures as a change reaches them", () => {
     });
     view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, updated.content));
     expect(washes().length).toBeGreaterThan(0);
+  });
+});
+
+describe("a workbook row's label as an edit elsewhere in its row reaches it", () => {
+  const cell = (type: string, id: string, text: string, marks?: JSONContent["marks"]) => ({
+    type,
+    content: [
+      {
+        type: "paragraph",
+        attrs: { id },
+        content: text === "" ? [] : [{ type: "text", text, ...(marks && { marks }) }],
+      },
+    ],
+  });
+  const BUDGET: JSONContent = {
+    type: "doc",
+    content: [
+      {
+        type: "table",
+        attrs: { id: "t" },
+        content: [
+          {
+            type: "tableRow",
+            content: [cell("tableHeader", "h1", "Item"), cell("tableHeader", "h2", "2026")],
+          },
+          {
+            type: "tableRow",
+            content: [
+              cell("tableCell", "a2", "Rent", [
+                { type: CLAIM_CHECK_MARK, attrs: check("label", "Rent", "budget") },
+              ]),
+              cell("tableCell", "b2", "14000"),
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const workbook: WorkbookCheck = {
+    sheet: "Budget",
+    range: null,
+    formulaBlocks: [],
+    typedBlocks: ["b2"],
+    cells: { a2: "Budget!A2", b2: "Budget!B2" },
+    checked: 0,
+    unchecked: 0,
+    differs: [],
+  };
+  /** Where the cell paragraph with `id` starts its text. */
+  const cellStartOf = (doc: ProseMirrorNode, id: string) => {
+    let found = -1;
+    doc.descendants((node, pos) => {
+      if (node.attrs.id === id) found = pos + 1;
+      return found < 0;
+    });
+    return found;
+  };
+
+  // protects=a mark an earlier check left on a row label is read again when an edit elsewhere in its row changes whether the cell labels it, as the Note read afresh reads it (#3506); fails_when=a label's old mark stays hidden once its row has no figure to label, or stays shown once the figure is typed back, until the label's own cell changes; no_claim=how a label is told from an item.
+  test("taking the row's figure away makes a label's old mark a check again, and typing it back takes it away", () => {
+    const editor = new Editor({
+      element: null,
+      extensions: [...noteExtensions(), ClaimChecks],
+      content: BUDGET,
+    });
+    onTestFinished(() => editor.destroy());
+    const view = {
+      state: EditorState.create({
+        doc: schema.nodeFromJSON(BUDGET),
+        plugins: editor.extensionManager.plugins,
+      }),
+      dispatch: (tr: Transaction) => {
+        view.state = view.state.apply(tr);
+      },
+    };
+    const context = { ...CONTEXT, workbook };
+    setClaimContext(view, context);
+    const shown = () => shownClaims(view.state).map((each) => each.check.id);
+    expect(shown()).toEqual([]);
+
+    const figure = cellStartOf(view.state.doc, "b2");
+    view.dispatch(view.state.tr.insertText(" ", figure, figure + "14000".length));
+    expect(shown()).toEqual(["label"]);
+    expect(shownClaims(view.state)).toEqual(afresh(view.state.doc, context));
+
+    view.dispatch(view.state.tr.insertText("14000", figure, figure + 1));
+    expect(shown()).toEqual([]);
+    expect(shownClaims(view.state)).toEqual(afresh(view.state.doc, context));
   });
 });

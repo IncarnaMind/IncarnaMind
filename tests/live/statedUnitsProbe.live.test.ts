@@ -555,7 +555,7 @@ const paragraph = (value: string): JSONContent => ({
 
 function checkOf(client: MindClient, sentence: string): ClaimCheckAttributes | null {
   return (
-    claimSpans(readMind(client)).find((span) => span.sentence.text.trim() === sentence.trim())
+    claimSpans(readMind(client), null).find((span) => span.sentence.text.trim() === sentence.trim())
       ?.check ?? null
   );
 }
