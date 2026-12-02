@@ -276,6 +276,77 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
     });
   });
 
+  // protects=the report that ends a check says its counts are the results this AI may see, and that the User's page shows the result of a sentence the User checked against Documents the AI can't read, which counts has as not checked (#3465); fails_when=the line says the counts are the page's while the page shows a result they count as not checked
+  it("says which results the counts leave out when the User checked a sentence against Documents the AI can't read", async () => {
+    const item = {
+      kind: "sentence" as const,
+      text: "Spring tides come twice a month.",
+      origin: "other" as const,
+      reason: null,
+      row: "supported" as const,
+      result: "supported" as const,
+      says: null,
+      evidence: null,
+      judgedOn: null,
+      toCite: null,
+    };
+    const checkedAt = { model: null, at: "2026-11-01T09:00:00.000Z" };
+    const scoped = (widened: boolean) => ({
+      ...item,
+      check: { ...checkedAt, scope: { folderId: "coast", widened } },
+      scope: { folderId: "coast", widened },
+    });
+    const landed = {
+      marked: 1,
+      unconfirmed: [],
+      unreported: [],
+      unknown: [],
+      changed: [],
+      changesNotKept: [],
+      explainIn: null,
+      evidenceUnkept: [],
+      results: new Map(),
+    };
+    const ending = (sentences: ReturnType<typeof scoped>[]) =>
+      accessChecking(
+        async () => CHECKED,
+        () => 0,
+        {
+          checkTask: (_mindId, _reach, _every, _version, _draw, peek) => ({
+            ok: true,
+            value: {
+              task: "t1",
+              sentences: peek ? [] : [{ n: 1, text: item.text, id: "s1" }],
+            },
+          }),
+          landJudged: () => ({ ok: true, value: landed }),
+          checkRecord: async () => ({ models: [], sentences }),
+        },
+      );
+    const reportOn = async (access: ReturnType<typeof ending>) => {
+      const { task } = await access.checkMindYourself({ mindId: "note" });
+      return access.reportCheck({
+        mindId: "note",
+        task,
+        results: [{ n: 1, verdict: "supported", cites: [] }],
+      });
+    };
+
+    const wider = await reportOn(ending([scoped(true), scoped(false)]));
+    expect(wider.counts).toEqual({
+      supported: 1,
+      needLook: 0,
+      notChecked: 1,
+      canBeCited: 0,
+      ownViews: 0,
+    });
+    expect(wider.next).toBe(translate("en", "agents.check.countedUnseen.one"));
+
+    const own = await reportOn(ending([scoped(false)]));
+    expect(own.counts).toMatchObject({ supported: 1, notChecked: 0 });
+    expect(own.next).toBe(translate("en", "agents.check.counted"));
+  });
+
   // protects=a sentence the check found to be the writer's own view is counted as one, never as supported and never as a claim that needs a look (#3322); fails_when=it is listed among the claims to fix or counted as supported
   it("counts the writer's own views apart, never as needing a look", async () => {
     const item = {
@@ -2655,6 +2726,7 @@ describe("an example the User asks their AI in (#3791)", () => {
             changesNotKept: [],
             explainIn: null,
             evidenceUnkept: [],
+            results: new Map(),
           },
         }),
         askedChecks: {
@@ -2751,6 +2823,7 @@ describe("an example the User asks their AI in (#3791)", () => {
         changesNotKept: [],
         explainIn: null,
         evidenceUnkept: [],
+        results: new Map(),
       },
     }));
     const noteA: Mind = {
@@ -2899,6 +2972,7 @@ describe("an example the User asks their AI in (#3791)", () => {
         changesNotKept: [],
         explainIn: null,
         evidenceUnkept: [],
+        results: new Map(),
       },
     }));
     const access = accessChecking(vi.fn(), undefined, {
