@@ -508,16 +508,7 @@ export function createAgentServer(
         from: z.number().optional(),
       }),
       outputSchema: z.object({
-        citations: z.array(
-          z.object({
-            cite: z.string(),
-            check: z.enum(["found", "not-found", "cant-check", "unknown"]),
-            document: z.string().nullable(),
-            location,
-            quote: z.string().nullable(),
-            changed: z.boolean(),
-          }),
-        ),
+        citations: z.array(writtenCitationOut),
         uncited: z.array(z.string()),
         forChat: z.string(),
         left,

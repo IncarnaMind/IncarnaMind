@@ -256,24 +256,24 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     expect(again.how).toContain("report_check");
     const neap = again.sentences.find((each) => each.text === NEAP)?.n;
     const penguins = again.sentences.find((each) => each.text === PENGUINS)?.n;
-    // A result handed back again is held to what a first one is: Supported only on a quote found.
-    expect(
-      structured<Reported>(
-        await report(agent, mindId, again.task, [
-          { n: neap, verdict: "contradicted", cites: [largest] },
-          { n: penguins, verdict: "supported", cites: ["[cite:made-up]"] },
-        ]),
-      ),
-    ).toMatchObject({ marked: 2, unconfirmed: [penguins] });
+    const rechecked = structured<Reported>(
+      await report(agent, mindId, again.task, [
+        { n: neap, verdict: "contradicted", cites: [largest] },
+        { n: penguins, verdict: "supported", cites: ["[cite:made-up]"] },
+      ]),
+    );
+    expect(rechecked).toMatchObject({ marked: 1, unconfirmed: [] });
+    expect(rechecked.unreported).toContain(penguins);
+    expect(rechecked.next).toContain("cited: true");
     expect((await marks(core, mindId, coast.id)).map((each) => [each.text, each.state])).toEqual([
       [SPRING, "supported"],
       [NEAP, "contradicted"],
-      [PENGUINS, "not-checked"],
+      [PENGUINS, "unsupported"],
     ]);
   });
 
   // protects=a ✓ in the User's Note always rests on words that are in their Document; fails_when=an agent's supported with no Citation, or with one it made up, is marked Supported
-  it("marks Not checked a supported or contradicted result with no Citation it can confirm, and gives it out again", async () => {
+  it("marks Not checked a supported result with no cite, leaves unknown cites unmarked, and gives both out again", async () => {
     const { core, agent, mindId, coast } = await paired();
     const given = await task(agent, mindId);
 
@@ -283,11 +283,11 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
         { n: 2, verdict: "contradicted", cites: ["[cite:made-up]"], explanation: "Not so." },
       ]),
     );
-    expect(reported).toMatchObject({ marked: 2, unconfirmed: [1, 2], unreported: [3, 4] });
+    expect(reported).toMatchObject({ marked: 1, unconfirmed: [1], unreported: [2, 3, 4] });
     expect(reported.next).toContain("check_mind_yourself");
+    expect(reported.next).toContain("search or read_passages with cited: true");
     expect((await marks(core, mindId, coast.id)).map((each) => [each.text, each.state])).toEqual([
       [SPRING, "not-checked"],
-      [NEAP, "not-checked"],
     ]);
 
     const again = await task(agent, mindId);

@@ -7918,6 +7918,7 @@ export type ClaimVerdict = "supported" | "unsupported" | "contradicted";
  * - "malformed": its reply held no verdict that could be read.
  * - "empty": its reply was empty.
  * - "no-evidence": it gave a verdict, but no quote the Citation check finds in the Passage it named.
+ * - "no-quote": it gave a verdict with no Citation or quote at all (#4040).
  * - "number-unquoted": no quote the check found gives a number of the sentence, and the model, which
  *   a check doesn't offer the calculation Tool, can't work it out from the Documents' numbers (#3022).
  * - "number-not-worked-out": no quote the check found gives a number of the sentence, and the model,
@@ -7989,6 +7990,7 @@ export type ClaimCheckFailure =
   | "malformed"
   | "empty"
   | "no-evidence"
+  | "no-quote"
   | "number-unquoted"
   | "number-not-worked-out"
   | "unread"

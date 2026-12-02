@@ -1615,6 +1615,7 @@ export const en = {
   "claim.reason.empty": "The model gave an empty reply.",
   "claim.reason.cut-short": "The model’s reply reached its length limit and was cut short.",
   "claim.reason.no-evidence": "Verdict hidden: the model’s quote isn’t in that Document.",
+  "claim.reason.no-quote": "Verdict hidden: the model gave no quote.",
   "claim.reason.number-unquoted":
     "Verdict hidden: no quote found gives this number, and this model can’t work it out from the Documents’ numbers. Compare it with your Document.",
   "claim.reason.number-not-worked-out":
@@ -8994,6 +8995,8 @@ export const en = {
     "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
   "agents.problem.changed":
     "This note changed after the agent read it. Read it again, then propose the changes again.",
+  "agents.problem.passageChanged":
+    "That passage in “{document}” changed since it was read. Read “{document}” again with cited: true.",
   "agents.problem.waiting":
     "{paragraph} already has changes waiting in IncarnaMind. Accept or reject them there first.",
   "agents.problem.stopped": "The User stopped this request in IncarnaMind, so nothing was written.",
@@ -9064,6 +9067,17 @@ export const en = {
   "agents.check.reasonKeptInside": "The reason is kept inside a Folder this agent doesn’t reach.",
   "agents.check.unknownSentence.one": "Sentence {sentences} is not in this check.",
   "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
+  "agents.check.unknownCites.one":
+    "Sentence {sentences} wasn’t marked because its Citations aren’t known. Call search or read_passages with cited: true for new handles, then report again.",
+  "agents.check.unknownCites":
+    "Sentences {sentences} weren’t marked because their Citations aren’t known. Call search or read_passages with cited: true for new handles, then report again.",
+  "agents.check.changedCites.one":
+    "Sentence {sentences} wasn’t marked because that passage in {documents} changed since it was read. Read {documents} again with cited: true, then report again.",
+  "agents.check.changedCites":
+    "Sentences {sentences} weren’t marked because those passages in {documents} changed since they were read. Read {documents} again with cited: true, then report again.",
+  "agents.check.changedCites.fallbackDocument": "that Document",
+  "agents.check.handleChanged":
+    "That passage in “{document}” changed since it was read; read “{document}” again with cited: true.",
   "agents.check.nextDrawFailed":
     "Your report landed, but searching Documents for the next sentences failed; call check_mind_yourself to continue.",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",
@@ -9237,6 +9251,8 @@ export const en = {
     "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
   "agents.propose.citationHandleChanged":
     "Not attached: the Document changed since it was read, and this sentence is no longer where it was. Read it again with cited: true.",
+  "agents.propose.citationHandleChangedNamed":
+    "Not attached: that passage in “{document}” changed since it was read. Read “{document}” again with cited: true.",
   "agents.propose.citationMalformed":
     "Not attached: malformed citation tag. Use a sentence handle from cited: true, [cite:passageId: exact quote], or a token from cite.",
   "agents.propose.citationTooManyFiles":
