@@ -23,6 +23,7 @@ import type {
 } from "../shared/openNoteEditor";
 import type { PrintDocument } from "../shared/printDocument";
 import type { AgentLauncher } from "./agents";
+import type { NoteConversationClientId } from "./agents/clients";
 import type { AnswerEngine } from "./answers/engine";
 import type {
   AgentLaunch,
@@ -1759,8 +1760,8 @@ export interface CoreAdapters {
   log?: Logger;
 }
 
-/** The command-line AIs IncarnaMind can start, by the client their pairing was set up for. */
-export type OwnAiClient = "claude-code" | "codex" | "opencode";
+/** The command-line AIs IncarnaMind can start, from their definitions (`noteConversation`). */
+export type OwnAiClient = NoteConversationClientId;
 
 /**
  * Whether the agent's command is on this computer, as its login shell finds it: missing, older than
