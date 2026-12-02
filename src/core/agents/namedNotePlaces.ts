@@ -859,7 +859,7 @@ export function fittedNamedPage(
     });
     const rangedUnits = units.slice(idx, endIdx + 1);
     if (options.offset > unit.start) {
-      const whole = pageNamedSlice(host, base, markdown, [unit], {
+      const whole = pageNamedSlice(host, base, markdown, rangedUnits, {
         offsetNote,
         toLabel,
       });
@@ -874,6 +874,7 @@ export function fittedNamedPage(
           toLabel,
         });
       }
+      return whole;
     }
     return serveSlice(rangedUnits, offsetNote, toLabel);
   }

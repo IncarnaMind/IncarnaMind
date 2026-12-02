@@ -3808,4 +3808,261 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     },
     180_000,
   );
+
+  // protects=following nextOffset through read_mind(named: true) always advances past a paragraph sized between the solo page budget and the budget with a continuation line, terminating and reproducing the whole Note without duplicating text across a mid-paragraph cut (#4064); fails_when=fittedNamedPage probes [unit] alone instead of rangedUnits and serveSlice falls back to pageOversizedUnit without fromPos, looping on the same nextOffset forever
+  it("offset paging advances past a paragraph that fits a page alone but not beside its continuation line, joining pages into the whole Note with no duplicate across a cut", async () => {
+    const { core, agent, folder } = await setup();
+    const tail1 = "Tail paragraph alpha confirming the walk moved past the boundary paragraph.";
+    const tail2 = "Tail paragraph omega closing the Note cleanly.";
+
+    // Binary-search the largest paragraph length (using 2-byte "é" runs so we hit the byte bound
+    // well below MIND_PAGE_CHARS) that fits a solo page even with offsetUsed; adding trailing
+    // paragraphs adds the continuation line (~140 bytes), placing it squarely in the bug window.
+    const makeBoundary = (n: number) => {
+      const words = Math.floor(n / 6);
+      const rem = n % 6;
+      return `BOUNDARY-START ${"ééééé ".repeat(words)}${"é".repeat(rem)} BOUNDARY-END`;
+    };
+    let lo = 15_000;
+    let hi = 18_500;
+    const solo = await core.createMind({ folderId: folder.id });
+    const soloClient = await connectToMind(core, solo.id);
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      writeMind(soloClient, [heading(1, "Boundary"), note(makeBoundary(mid))]);
+      await soloClient.settled();
+      const page = await readNamed(agent, solo.id, { offset: 30 });
+      if (page.nextOffset === null) lo = mid;
+      else hi = mid - 1;
+    }
+
+    // Back off 10 chars (~20 bytes) so solo fits even with a 5-digit offset in offsetUsed, while
+    // adding trailing paragraphs and their continuation line (~140 bytes) still overflows.
+    const boundaryText = makeBoundary(lo - 10);
+    writeMind(soloClient, [heading(1, "Boundary"), note(boundaryText)]);
+    await soloClient.settled();
+    expect((await readNamed(agent, solo.id, { offset: 15_000 })).nextOffset).toBeNull();
+
+    const withTail = await core.createMind({ folderId: folder.id });
+    const tailClient = await connectToMind(core, withTail.id);
+    writeMind(tailClient, [heading(1, "Boundary"), note(boundaryText), note(tail1), note(tail2)]);
+    await tailClient.settled();
+
+    const firstPage = await readNamed(agent, withTail.id);
+    expect(firstPage.nextOffset).not.toBeNull();
+
+    // Walk from 0 strictly by nextOffset until null.
+    const pages: ReadResult[] = [firstPage];
+    let asked = 0;
+    let next = firstPage.nextOffset;
+    while (next !== null) {
+      expect(next, `nextOffset must strictly advance past asked=${asked}`).toBeGreaterThan(asked);
+      expect(pages.length, "offset walk must terminate without looping").toBeLessThan(12);
+      asked = next;
+      const page = await readNamed(agent, withTail.id, { offset: asked });
+      pages.push(page);
+      next = page.nextOffset;
+    }
+    expect(pages.some((p) => p.nextOffset !== null && p.nextFrom === undefined)).toBe(true);
+    // Joining the mid-paragraph pages reproduces ¶1 verbatim with nothing duplicated across the cut.
+    const bodyPages = pages.map((p) => p.markdown);
+    const startIdx = bodyPages.findIndex((m) => m.includes("BOUNDARY-START"));
+    const midIdx = bodyPages.findIndex((m) => m.includes("BOUNDARY-END"));
+    expect(startIdx).toBeGreaterThanOrEqual(0);
+    expect(midIdx).toBeGreaterThan(startIdx);
+    const reassembledP1 = bodyPages
+      .slice(startIdx, midIdx + 1)
+      .join("")
+      .replace(/^# Boundary\n\n/, "");
+    const expectedP1 = `¶1 ${boundaryText}`;
+    expect(reassembledP1.slice(0, expectedP1.length)).toBe(expectedP1);
+    const fullJoined = bodyPages.join("\n\n");
+    expect(fullJoined).toContain("BOUNDARY-START");
+    expect(fullJoined).toContain("BOUNDARY-END");
+    expect(fullJoined).toContain(tail1);
+    expect(fullJoined).toContain(tail2);
+    expect(fullJoined.split("BOUNDARY-START").length - 1).toBe(1);
+    expect(fullJoined.split("BOUNDARY-END").length - 1).toBe(1);
+  });
+
+  // protects=every seeded Note walked by nextOffset through read_mind(named: true) — including paragraphs near the page budget, multi-row tables, and to: bounds — strictly advances and ends without looping (#4064); fails_when=any offset read returns a nextOffset <= the offset asked or fails to terminate
+  it("seeded property: walking named reads by nextOffset always advances and terminates across budget-edge paragraphs, tables, and to: bounds", async () => {
+    const rng = random(406401);
+    const randInt = (n: number) => Math.floor(rng.next() * n);
+    const bounds = [
+      { tokens: 350, bytes: 1_100 },
+      { tokens: 500, bytes: 1_500 },
+      { tokens: 700, bytes: 2_100 },
+    ] as const;
+
+    const makeText = (tag: string, targetBytes: number): string => {
+      const chunks: string[] = [`[${tag}:S]`];
+      let len = chunks[0]?.length ?? 0;
+      let idx = 0;
+      while (len + 20 < targetBytes) {
+        const piece = `${idx % 5 === 0 ? "éé" : "ab"}${idx} `;
+        chunks.push(piece);
+        len += Buffer.byteLength(piece, "utf8");
+        idx += 1;
+      }
+      chunks.push(`[${tag}:E]`);
+      return chunks.join("");
+    };
+
+    let seq = 0;
+    const makePara = (text: string): Y.XmlElement => {
+      const p = new Y.XmlElement("paragraph");
+      p.setAttribute(BLOCK_ID_ATTRIBUTE, `prop-${++seq}`);
+      p.insert(0, [new Y.XmlText(text)]);
+      return p;
+    };
+
+    const makeTable = (tag: string, rows: number, cellBytes: number): Y.XmlElement => {
+      const table = new Y.XmlElement("table");
+      table.setAttribute(BLOCK_ID_ATTRIBUTE, `prop-${++seq}`);
+      for (let r = 0; r <= rows; r++) {
+        const row = new Y.XmlElement("tableRow");
+        for (let c = 0; c < 2; c++) {
+          const cell = new Y.XmlElement(r === 0 ? "tableHeader" : "tableCell");
+          cell.push([
+            makePara(
+              r === 0
+                ? `Col ${c + 1} ${tag}`
+                : makeText(`${tag}r${r}c${c}`, Math.max(18, cellBytes)),
+            ),
+          ]);
+          row.push([cell]);
+        }
+        table.push([row]);
+      }
+      return table;
+    };
+
+    for (let trial = 0; trial < 36; trial++) {
+      const bound = bounds[trial % bounds.length] ?? bounds[0];
+      const doc = new Y.Doc();
+      const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const h = new Y.XmlElement("heading");
+      h.setAttribute(BLOCK_ID_ATTRIBUTE, `prop-${++seq}`);
+      h.setAttribute("level", "1");
+      h.insert(0, [new Y.XmlText(`Seeded ${trial}`)]);
+      fragment.push([h]);
+
+      const paraCount = 3 + randInt(5);
+      const tags: string[] = [];
+      for (let i = 0; i < paraCount; i++) {
+        const tag = `t${trial}p${i}`;
+        const kindRoll = randInt(10);
+        if (kindRoll < 2) {
+          const cellBytes = kindRoll === 0 ? Math.floor(bound.bytes * 0.25) : 40;
+          fragment.push([makeTable(tag, 2 + randInt(3), cellBytes)]);
+        } else {
+          const budgetTarget =
+            kindRoll < 6
+              ? bound.bytes - 550 + randInt(500)
+              : kindRoll < 8
+                ? bound.bytes + randInt(600)
+                : 40 + randInt(220);
+          fragment.push([makePara(makeText(tag, Math.max(24, budgetTarget)))]);
+          tags.push(tag);
+        }
+      }
+
+      const mind = {
+        id: `m-prop-${trial}`,
+        title: `Seeded ${trial}`,
+        autoTitle: "",
+        folderId: "coast",
+        kind: "note" as const,
+        createdAt: "2026-11-01T00:00:00.000Z",
+        updatedAt: "2026-11-01T00:00:00.000Z",
+      };
+
+      const access = accessAnswering(
+        { asked: false, reason: "not-ready" },
+        {
+          admit: (pairingId) => ({
+            id: pairingId,
+            name: "Claude Code",
+            folderIds: ["coast"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            propose: true,
+          }),
+          reachOf: (pairingId) => ({
+            id: pairingId,
+            name: "Claude Code",
+            folderIds: ["coast"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            propose: true,
+          }),
+          minds: () => [mind],
+          mindBlocks: (_id, look) => look(fragment),
+          editMind: (_id, change) => change(fragment),
+          resultBound: () => bound,
+        },
+        {
+          kind: "conversation",
+          tools: ["read_mind"],
+          front: { mindId: mind.id, words: "read", selection: null, folder: "coast" },
+        },
+      );
+
+      // Walk 1: full Note by nextOffset from 0.
+      const walkedPages: string[] = [];
+      let asked = 0;
+      let first = true;
+      let steps = 0;
+      for (;;) {
+        steps += 1;
+        expect(steps, `trial=${trial} full walk looped at offset=${asked}`).toBeLessThanOrEqual(80);
+        const page = await access.readMind({
+          mindId: mind.id,
+          named: true,
+          ...(first ? {} : { offset: asked }),
+        });
+        first = false;
+        walkedPages.push(page.markdown);
+        if (page.nextOffset === null) break;
+        expect(
+          page.nextOffset,
+          `trial=${trial} full walk nextOffset=${page.nextOffset} did not advance past asked=${asked}`,
+        ).toBeGreaterThan(asked);
+        asked = page.nextOffset;
+      }
+      const joined = walkedPages.join("\n");
+      for (const tag of tags) {
+        expect(joined, `trial=${trial} missing start of ${tag}`).toContain(`[${tag}:S]`);
+        expect(joined, `trial=${trial} missing end of ${tag}`).toContain(`[${tag}:E]`);
+      }
+
+      // Walk 2: bounded by a `to:` paragraph name, walking strictly by nextOffset from 0.
+      const toNum = 1 + randInt(Math.max(1, paraCount));
+      const toLabel = `¶${toNum}`;
+      asked = 0;
+      first = true;
+      steps = 0;
+      for (;;) {
+        steps += 1;
+        expect(
+          steps,
+          `trial=${trial} to=${toLabel} walk looped at offset=${asked}`,
+        ).toBeLessThanOrEqual(80);
+        const page = await access.readMind({
+          mindId: mind.id,
+          named: true,
+          to: toLabel,
+          ...(first ? {} : { offset: asked }),
+        });
+        first = false;
+        if (page.nextOffset === null) break;
+        expect(
+          page.nextOffset,
+          `trial=${trial} to=${toLabel} nextOffset=${page.nextOffset} did not advance past asked=${asked}`,
+        ).toBeGreaterThan(asked);
+        asked = page.nextOffset;
+      }
+
+      doc.destroy();
+    }
+  });
 });
