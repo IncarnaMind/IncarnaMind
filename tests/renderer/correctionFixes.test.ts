@@ -56,6 +56,7 @@ vi.mock("../../src/renderer/src/core", () => ({
   core: {
     recordAiUse,
     saveCheckpoint,
+    recordUsage: () => Promise.resolve(),
     checkSentences: (input: unknown) => {
       asked.checks.push(input);
       return Promise.resolve({ kind: "checked", sentences: 1, checked: 1, smallModel: false });
