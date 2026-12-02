@@ -72,6 +72,7 @@ import type { Database } from "../storage";
 import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from "../usageEvents";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
+import { isNoteConversationClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 import { ONE_READ_TOKENS } from "./readParts";
@@ -398,9 +399,7 @@ const toCheckDoc = (raw: Uint8Array | null | undefined): Uint8Array | null =>
 
 /** The command-line AI a pairing runs in the background, a Note's conversation with it. */
 const clientOf = (pairing: AgentPairing): OwnAiClient | null =>
-  pairing.client === "claude-code" || pairing.client === "codex" || pairing.client === "opencode"
-    ? pairing.client
-    : null;
+  isNoteConversationClient(pairing.client) ? pairing.client : null;
 
 const canRun = (pairing: AgentPairing) => clientOf(pairing) !== null;
 
