@@ -4639,12 +4639,13 @@
     gap: 8px;
     min-width: 0;
     padding: 10px 16px 12px 32px;
-    /* Out of sight and out of reach until what the card would do has been read (#3942); what a
-       lasting answer grants, once opened, still reads (#3988). */
+    /* Allow controls stay hidden and out of reach until what the card would do has been read
+       (#3942); Deny stays visible and reachable at any time, and open Grants stay readable (#3988). */
     &[data-unseen] {
-      visibility: hidden;
-      & .own-ask-granted {
-        visibility: visible;
+      & .own-ask-covers,
+      & .approval-button:not([data-testid="own-ask-deny"]) {
+        visibility: hidden;
+        pointer-events: none;
       }
     }
     &:has(> .own-ask-answers[data-split]) {
@@ -4804,10 +4805,10 @@
   }
   @container own-ask (width < 168px) {
     .approval-actions.own-ask-actions {
-      padding-inline: 5px;
+      padding-inline: 4px;
     }
     .own-ask-answers {
-      gap: 3px;
+      gap: 4px;
       & .approval-button,
       & .approval-button--primary,
       & .approval-button--ghost {
