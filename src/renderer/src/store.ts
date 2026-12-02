@@ -40,7 +40,6 @@ import type {
 import { EXAMPLE_GROUPS } from "../../core/api";
 import { TranslatableError } from "../../core/errors";
 import { resolveLanguage } from "../../core/language";
-import type { UiUsageEvent } from "../../core/usageEvents";
 import { leadGroupOf } from "../../core/workKinds";
 import { displayName } from "../../shared/documentNames";
 import { isSearchable } from "../../shared/documentStatus";
@@ -111,6 +110,7 @@ import { sortOf, useSort } from "./sortChoices";
 import { returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, makeInTurn, sayWhileSlow, type Undoable, UndoRefused, useUndo } from "./undo";
+import { recordUsage } from "./usage";
 import { wallChange, wallLines } from "./walls";
 
 type Status = { kind: "loading" } | { kind: "ready" } | { kind: "failed"; message: string };
@@ -2562,9 +2562,7 @@ core.on("privacy.changed", (privacy) => {
  * Usage data from the interface (see src/core/usageEvents.ts): the core
  * sends it only while the User agrees, and drops it otherwise.
  */
-export function recordUsage(event: UiUsageEvent): void {
-  core.recordUsage(event).catch((error: unknown) => console.error(error));
-}
+export { recordUsage };
 
 core.on("connectors.changed", (connectors) => {
   pushed("connectorsOn");

@@ -12,6 +12,8 @@ import {
   isCommandInstalled,
   isInexactNumber,
   isInstalled,
+  isNoteConversationClient,
+  NOTE_CONVERSATION_CLIENTS,
   promptLinkFor,
   serverEntry,
   withCodexTable,
@@ -171,7 +173,13 @@ describe("the agents IncarnaMind is set up in", () => {
   it("declares every Note-conversation CLI capability in clients.ts and distinguishes CLI commands from desktop apps", async () => {
     const noteCli = AGENT_CLIENT_DEFINITIONS.filter((each) => each.noteConversation === true);
     expect(noteCli.map((each) => each.id)).toEqual(["claude-code", "codex", "opencode"]);
+    expect(NOTE_CONVERSATION_CLIENTS).toEqual(noteCli.map((each) => each.id));
     expect(HOSTED_CLIENTS).toEqual(noteCli.map((each) => each.id));
+    for (const client of AGENT_CLIENT_DEFINITIONS) {
+      expect(isNoteConversationClient(client.id), client.id).toBe(client.noteConversation === true);
+    }
+    expect(isNoteConversationClient(null)).toBe(false);
+    expect(isNoteConversationClient(undefined)).toBe(false);
     for (const client of noteCli) {
       expect(client.commands?.length ?? 0, client.id).toBeGreaterThan(0);
       expect(client.installUrl, client.id).toMatch(/^https:\/\//);

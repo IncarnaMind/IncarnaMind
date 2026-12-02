@@ -1,5 +1,6 @@
 import type { NodeJSON } from "../shared/blockJson";
 import type { NoteReadBatch } from "../shared/noteRead";
+import type { NoteConversationClientId } from "./agents/clientDefinitions";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -902,6 +903,8 @@ export interface OutsideAgentRequest {
   held?: true;
   /** Temporary staging for an immediate open-editor accept; rolled back on reload if left behind by a crash (#3839). */
   staging?: true;
+  /** Proposed in response to "Ask your AI to fix" from a check result (#4048). */
+  fixAsk?: true;
 }
 
 /**
@@ -13829,6 +13832,8 @@ export interface NoteRequestInput {
    * once it ends, and every other window draws them as written meanwhile (#3901).
    */
   clientId?: string;
+  /** True when the request came from "Ask your AI to fix" on a check result (#4048). */
+  fixAsk?: boolean;
 }
 
 /**
@@ -14009,7 +14014,7 @@ export interface NoteAction {
    * may not be the one asking (Claude Code's CLAUDE.md, .claude/ and .mcp.json; Codex's .codex/,
    * .agents/ and its own home; OpenCode's opencode.json, .opencode/, config folder and opencode.db).
    */
-  steers?: "claude-code" | "codex" | "opencode";
+  steers?: NoteConversationClientId;
   /** For a file: where it really leads can't be told (a loop of links, say), so it is asked about. */
   unsure?: true;
   /** For a command: it keeps running in the background, or runs outside the AI's own sandbox. */
@@ -17059,7 +17064,7 @@ export interface CoreApi {
    * The command-line AIs a request at a Note's foot can run on here, by their pairing's client: each
    * one's command is on this computer's path (ADR-0034). Looking starts nothing.
    */
-  ownAiRunsHere(): Promise<("claude-code" | "codex" | "opencode")[]>;
+  ownAiRunsHere(): Promise<NoteConversationClientId[]>;
   /**
    * The file an outside agent handed over that this Note checks, with its versions (#3412); null
    * for a Note that checks none.

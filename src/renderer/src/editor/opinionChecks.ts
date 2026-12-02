@@ -113,7 +113,7 @@ export function checkOpinion(
     ),
   );
   setCheckCardOpen(place, false);
-  setOpenClaim(place, current.id);
+  setOpenClaim(place, current.id, { automatic: true });
   setClaimFocus(place, current.id);
   void checkSentences(editor, mindId, doc, "check-against-documents", {
     ranges: [current.range],

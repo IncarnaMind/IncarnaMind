@@ -88,6 +88,8 @@ export interface NoteAsked {
   selection: NoteSelectionBlock[] | null;
   /** With nothing selected, the opening words of the paragraph the cursor is in; "" for none. */
   caret?: string;
+  /** True when the request came from "Ask your AI to fix" on a check result (#4048). */
+  fixAsk?: true;
 }
 
 /** A conversation's latest request, as the input line and conversation body show it. */
@@ -679,6 +681,7 @@ export async function askInNote(
       ...(asked.quote !== "" && { quote: asked.quote }),
       ...(asked.selection && { selection: asked.selection }),
       ...(asked.caret && !asked.selection && { caret: asked.caret }),
+      ...(asked.fixAsk === true && { fixAsk: true }),
     });
   } catch (error) {
     unsent();

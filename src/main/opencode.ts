@@ -4,23 +4,15 @@
  * and a live `initialize` handshake before any conversation runs (so older versions never contact
  * port 49374), and reading compiled permissions through `opencode debug agents --standalone`.
  */
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
-import {
-  findOnPath,
-  object,
-  older,
-  processes,
-  readJsonLines,
-  short,
-  wholeTree,
-} from "./agentCommand";
+import { probeAcp } from "./acpAdapter";
+import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
-import { keptBytes } from "./keptBytes";
 
 /**
  * Lowest OpenCode version whose `opencode acp` unconditionally starts a private standalone server
@@ -32,7 +24,17 @@ export const LOWEST_OPENCODE = "2.4.2";
 /** Mode emitted when OpenCode's compiled permissions allow write, edit or shell without asking. */
 export const OPENCODE_UNASKED_MODE = "never";
 
-const PROBE_MS = 15_000;
+/** Environment for non-conversation OpenCode ACP invocations (probe, session deletion). */
+export const OPENCODE_STANDALONE_ENV: Readonly<Record<string, string>> = {
+  OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+  OPENCODE_DISABLE_AUTOUPDATE: "1",
+  OPENCODE_CONFIG_CONTENT: JSON.stringify({
+    snapshots: false,
+    share: "disabled",
+    update: "disable",
+  }),
+};
+
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -266,64 +268,19 @@ export async function opencodeVersion(
  * Verifies that `opencode acp` is present and answers ACP v1 `initialize` with no model call and
  * no session created. Caller must verify `opencodeVersion(path)` is `>= 2.4.2` first.
  */
-export async function probeOpenCodeAcp(
+export function probeOpenCodeAcp(
   path: string,
   signal?: AbortSignal,
   notedProcesses?: string,
 ): Promise<boolean> {
-  const timeout = AbortSignal.timeout(PROBE_MS);
-  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  if (combined.aborted) return false;
-  let child: Awaited<ReturnType<typeof processes.spawn>>;
-  try {
-    child = await processes.spawn(path, ["acp"], {
-      cwd: tmpdir(),
-      env: {
-        OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-        OPENCODE_DISABLE_AUTOUPDATE: "1",
-        OPENCODE_CONFIG_CONTENT: JSON.stringify({
-          snapshots: false,
-          share: "disabled",
-          update: "disable",
-        }),
-      },
-      processGroup: true,
-    });
-  } catch {
-    return false;
-  }
-  const closed = new Promise((resolve) => child.once("close", resolve));
-  const tree = wholeTree(child, closed, notedProcesses);
-  try {
-    return await readJsonLines<boolean>(child, {
-      agent: "OpenCode",
-      signal: combined,
-      end: () => tree.end(),
-      kept: keptBytes(256 * 1024),
-      lineMaxBytes: 1024 * 1024,
-      begin(stdin) {
-        stdin.write(
-          `${JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "initialize",
-            params: {
-              protocolVersion: 1,
-              clientCapabilities: {},
-              clientInfo: { name: "incarnamind", version: "1" },
-            },
-          })}\n`,
-        );
-      },
-      onMessage(message) {
-        if ("method" in message || message.id !== 1) return undefined;
-        if (message.error !== undefined) return false;
-        return object(message.result).protocolVersion === 1;
-      },
-    });
-  } catch {
-    return false;
-  }
+  return probeAcp({
+    agent: "OpenCode",
+    path,
+    args: ["acp"],
+    env: { ...OPENCODE_STANDALONE_ENV },
+    ...(signal && { signal }),
+    ...(notedProcesses && { notedProcesses }),
+  });
 }
 
 /**
