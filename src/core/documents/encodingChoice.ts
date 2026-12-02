@@ -570,9 +570,9 @@ function choose(
     });
     // Likelier than random characters, or, with no single-byte reading to rival it, not clearly less.
     const separated = best.bits > 0 || (best.bits > -MARGIN_BITS && fitting.length === 0);
-    // Unmarked UTF-16 needs at least 4 CJK characters to be sure.
-    const enoughUtf16 = !best.encoding.startsWith("utf-16") || bestCjk >= 4;
-    return { encoding: best.encoding, sure: leads && separated && !singleContests && enoughUtf16 };
+    // Unmarked UTF-16 needs at least 4 CJK characters to be sure; punctuation alone is never sure.
+    const enoughCjk = best.encoding.startsWith("utf-16") ? bestCjk >= 4 : bestCjk >= 1;
+    return { encoding: best.encoding, sure: leads && separated && !singleContests && enoughCjk };
   }
 
   // Nothing plausible: keep main's default (GB18030 if strict, else lossy UTF-8), flagged.
@@ -712,7 +712,8 @@ function weighed(
   let swallowedAny = false;
   for (let at = 0; at < chars.length; at++) {
     const code = (chars[at] as string).codePointAt(0) ?? 0;
-    if (isHan(code) || isKana(code) || isHangul(code)) hasFullWidth = true;
+    if (isHan(code) || isKana(code) || isHangul(code) || isCjkPunctuation(code))
+      hasFullWidth = true;
     if (swallowedSet.has(at) && !isKana(code)) swallowedAny = true;
   }
 

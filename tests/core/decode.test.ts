@@ -243,8 +243,12 @@ describe("A text file in another encoding reads as written, by the evidence in i
 
   test("a text Chinese and Japanese read alike keeps GB18030's reading, and says it isn't sure", () => {
     // Kanji alone, a name: as likely Chinese characters as Japanese ones.
-    const read = readText(encode("euc-jp", "山田太郎"));
-    expect(read?.unsure).toBe(true);
+    const bytes = encode("euc-jp", "山田太郎");
+    expect(readText(bytes)).toEqual({
+      text: decodeAsMain(bytes),
+      unsure: true,
+      encoding: "gb18030",
+    });
   });
 
   test("a text in an encoding that can't be told is read, never called binary data", () => {
