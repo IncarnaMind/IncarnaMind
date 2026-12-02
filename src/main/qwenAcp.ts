@@ -23,7 +23,7 @@ import {
 import { GENERAL_ACP_ASKS } from "./acpAsks";
 import {
   formatAcpFirstPrompt,
-  inspectManagedSystemSettings,
+  inspectManagedSystemScopes,
   isolatedHomeEnv,
   replaceWorkspaceSettingsFile,
 } from "./acpManagedSettings";
@@ -31,6 +31,7 @@ import { object } from "./agentCommand";
 import {
   QWEN_BUILTIN_TOOLS,
   QWEN_SEALED_CHECK_VERSIONS,
+  qwenSystemDefaultsPath,
   qwenSystemSettingsPath,
   qwenVersion,
 } from "./qwen";
@@ -97,6 +98,8 @@ async function prepareQwenRun(run: AcpConversationRun): Promise<AcpPreparedRun> 
 export interface QwenSealedCheckRun extends AcpSealedCheckRun {
   /** Override for managed system settings path (tests use a pretend system file in temp home). */
   systemSettingsPath?: string;
+  /** Override for managed system defaults path (tests use a pretend defaults file in temp home). */
+  systemDefaultsPath?: string;
 }
 
 async function prepareQwenSealedCheck(
@@ -113,7 +116,8 @@ async function prepareQwenSealedCheck(
   }
 
   const systemPath = run.systemSettingsPath ?? qwenSystemSettingsPath(environment);
-  const managed = await inspectManagedSystemSettings(systemPath, QWEN_SERVER);
+  const defaultsPath = run.systemDefaultsPath ?? qwenSystemDefaultsPath(environment);
+  const managed = await inspectManagedSystemScopes([systemPath, defaultsPath], QWEN_SERVER);
   if (managed.kind === "blocked") {
     console.info(`Qwen Code sealed check unavailable: ${managed.reason}.`);
     return { kind: "failed", reason: "managed-settings" };

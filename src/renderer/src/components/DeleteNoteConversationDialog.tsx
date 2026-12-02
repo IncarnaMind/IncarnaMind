@@ -33,7 +33,7 @@ export function DeleteNoteConversationDialog({
   const current = shown.current;
   const name = current ? noteConversationTitle(current, t("noteColumn.title")) : "";
   const agent = current?.agent || "Claude Code";
-  const localOnly = current?.client === "gemini-cli" || current?.client === "qwen-code";
+  const localOnly = current?.client === "qwen-code";
 
   const confirm = () => {
     const doomed = conversation;

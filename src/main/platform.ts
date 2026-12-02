@@ -205,9 +205,6 @@ const testOwnCodex =
 /** Test-only launch flag: the same for the User's OpenCode (#3653), so no test starts the computer's own `opencode`. */
 const testOwnOpenCode =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_OPENCODE : undefined;
-/** Test-only launch flag: the same for the User's Gemini CLI (#4049). */
-const testOwnGemini =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_GEMINI : undefined;
 /** Test-only launch flag: the same for the User's Qwen Code (#4049). */
 const testOwnQwen =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_QWEN : undefined;
@@ -1253,7 +1250,6 @@ export async function createElectronAdapters(
           ...((testOwnAi ||
             testOwnCodex ||
             testOwnOpenCode ||
-            testOwnGemini ||
             testOwnQwen ||
             testOwnAiInstalledMs > 0) && {
             ownAi: (() => {
@@ -1261,7 +1257,6 @@ export async function createElectronAdapters(
                 command: testOwnAi ?? null,
                 codexCommand: testOwnCodex ?? null,
                 opencodeCommand: testOwnOpenCode ?? null,
-                geminiCommand: testOwnGemini ?? null,
                 qwenCommand: testOwnQwen ?? null,
                 ...(testOwnAiStallMs > 0 && {
                   stallMs: testOwnAiStallMs,

@@ -3936,10 +3936,6 @@ export const en = {
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. OpenCode keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
   "consent.data.own-ai-context.opencode":
     "In a note’s conversation, what OpenCode adds by its own settings: your global OpenCode configuration, instructions and skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. Project config in the conversation’s folder is off here",
-  "consent.data.note-requests.gemini-cli":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Gemini CLI keeps each conversation’s session files on this computer in its own folder (~/.gemini/tmp) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
-  "consent.data.own-ai-context.gemini-cli":
-    "In a note’s conversation, what Gemini CLI adds by its own settings: your GEMINI.md files, extensions, skills, memory, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.note-requests.qwen-code":
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Qwen Code keeps each conversation’s session files on this computer in its own folder (~/.qwen/projects) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
   "consent.data.own-ai-context.qwen-code":
@@ -9827,8 +9823,6 @@ export const en = {
     "In these runs Codex also reads your own instructions file, AGENTS.md in your Codex folder (or AGENTS.override.md, if you have one).",
   "agents.connect.opencodeServers":
     "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
-  "agents.connect.background.gemini":
-    "Note requests run Gemini CLI in the note’s conversation; ask for a check there, or set a Gemini API key for background checks.",
   "agents.connect.background.qwen":
     "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks.",
   "agents.connect.background.managedSettings":
@@ -10377,8 +10371,15 @@ export const en = {
   "ownAsk.first":
     "{agent} also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
   "ownAsk.mode.auto": "{agent} is set to decide for itself, so here it acts without asking you.",
+  "ownAsk.mode.autoEdit":
+    "{agent} is set to edit files automatically, so here it acts without asking you.",
+  "ownAsk.mode.auto_edit":
+    "{agent} is set to edit files automatically, so here it acts without asking you.",
+  "ownAsk.mode.auto-edit":
+    "{agent} is set to edit files automatically, so here it acts without asking you.",
   "ownAsk.mode.bypassPermissions":
     "{agent} is set to skip every question, so here it acts without asking you.",
+  "ownAsk.mode.yolo": "{agent} is set to skip every question, so here it acts without asking you.",
   "ownAsk.mode.never": "{agent} is set never to ask, so here it acts without asking you.",
   "ownAsk.mode.dangerFullAccess":
     "{agent} is set to full access, so here it acts without asking you.",

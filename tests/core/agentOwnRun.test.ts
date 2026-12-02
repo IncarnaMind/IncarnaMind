@@ -1348,9 +1348,10 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     expect(asked).toEqual([]);
   });
 
-  // protects=waitForToolsListed is scoped strictly to Gemini CLI and Qwen Code (0 overhead for Claude Code & Codex), tools-unavailable surfaces as its own problem, and an unverified Qwen Code version reports check-unsupported in plain words (#4049); fails_when=Claude Code or Codex receives waitForToolsListed, tools-unavailable degrades to generic failed, or Qwen 0.29.2 fails silently
-  it("scopes waitForToolsListed to Gemini/Qwen, surfaces tools-unavailable, and reports Qwen check-unsupported in plain words", async () => {
+  // protects=waitForToolsListed is scoped strictly to Qwen Code (0 overhead for Claude Code & Codex), tools-unavailable surfaces as its own problem, and an unverified Qwen Code version reports check-unsupported in plain words (#4049); fails_when=Claude Code or Codex receives waitForToolsListed, tools-unavailable degrades to generic failed, or Qwen 0.29.2 fails silently
+  it("scopes waitForToolsListed to Qwen, surfaces tools-unavailable, and reports Qwen check-unsupported in plain words", async () => {
     const receivedWait: { client: OwnAiClient; hasWait: boolean }[] = [];
+    let qwenCall = 0;
     const adapter: OwnAiRunner = {
       installed: async () => true,
       status: async () => ({ kind: "ready" }),
@@ -1361,8 +1362,13 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
           client: request.client,
           hasWait: typeof request.waitForToolsListed === "function",
         });
-        if (request.client === "qwen-code") return { kind: "failed", reason: "check-unsupported" };
-        if (request.client === "gemini-cli") return { kind: "failed", reason: "tools-unavailable" };
+        if (request.client === "qwen-code") {
+          qwenCall += 1;
+          return {
+            kind: "failed",
+            reason: qwenCall === 1 ? "check-unsupported" : "tools-unavailable",
+          };
+        }
         request.started?.();
         return checks(await connectLegacyAgent(request.server), request);
       },
@@ -1377,12 +1383,6 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
       folderIds: [started.coast.id],
       propose: false,
     });
-    const gemini = await started.core.connectAgent({
-      name: "Gemini CLI",
-      client: "gemini-cli",
-      folderIds: [started.coast.id],
-      propose: false,
-    });
 
     // Explicitly choosing Qwen on an unverified version reports check-unsupported in plain words.
     expect(await started.core.checkWithOwnAi(started.mindId, qwen.pairing.id)).toMatchObject({
@@ -1392,9 +1392,9 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     });
 
     // tools-unavailable surfaces as its own plain-words problem.
-    expect(await started.core.checkWithOwnAi(started.mindId, gemini.pairing.id)).toMatchObject({
+    expect(await started.core.checkWithOwnAi(started.mindId, qwen.pairing.id)).toMatchObject({
       kind: "problem",
-      pairing: { id: gemini.pairing.id },
+      pairing: { id: qwen.pairing.id },
       problem: "tools-unavailable",
     });
 
@@ -1406,7 +1406,7 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
 
     expect(receivedWait).toEqual([
       { client: "qwen-code", hasWait: true },
-      { client: "gemini-cli", hasWait: true },
+      { client: "qwen-code", hasWait: true },
       { client: "claude-code", hasWait: false },
     ]);
   });

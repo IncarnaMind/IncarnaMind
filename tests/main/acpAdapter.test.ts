@@ -22,7 +22,6 @@ import {
   probeAcp,
   runAcpConversation,
 } from "../../src/main/acpAdapter";
-import { isMissingGeminiSession } from "../../src/main/geminiAcp";
 import { isMissingOpenCodeSession } from "../../src/main/opencodeAcp";
 import {
   actionOfOpenCodeTool,
@@ -152,7 +151,7 @@ rl.on("line", (line) => {
       });
       return;
     }
-    // Replay yesterday's message and edit before answering session/load (as Gemini CLI & Qwen Code do).
+    // Replay yesterday's message and edit before answering session/load (as ACP CLIs can do).
     send({
       method: "session/update",
       params: {
@@ -329,7 +328,7 @@ describe("general ACP adapter (#4049)", () => {
     );
   });
 
-  // protects=general missingAcpSession matches protocol code -32002 only while OpenCode and Gemini keep their program-specific fallbacks, and service errors mentioning "session" are never treated as deleted or lost-conversation; fails_when=a DB outage returns true on delete or lost-conversation on resume
+  // protects=general missingAcpSession matches protocol code -32002 only while OpenCode keeps its program-specific fallback, and service errors mentioning "session" are never treated as deleted or lost-conversation; fails_when=a DB outage returns true on delete or lost-conversation on resume
   it("classifies missing sessions by protocol code in the general adapter and keeps text matches program-specific", async () => {
     expect(missingAcpSession({ code: -32002, message: "Resource not found" })).toBe(true);
     expect(missingAcpSession({ code: -32601, message: "session not found" })).toBe(false);
@@ -358,25 +357,6 @@ describe("general ACP adapter (#4049)", () => {
       }),
     ).toBe(false);
     expect(isMissingOpenCodeSession({ code: -32601, message: "session not found" })).toBe(false);
-
-    // Gemini CLI 0.71.1's real missing-session reply matches in Gemini's settings only; other -32603 errors do not.
-    expect(
-      isMissingGeminiSession({
-        code: -32603,
-        message: "Internal error",
-        data: {
-          details:
-            'Invalid session identifier "00000000-0000-4000-8000-000000000000".\n  Searched for sessions in /tmp/chats.',
-        },
-      }),
-    ).toBe(true);
-    expect(
-      isMissingGeminiSession({
-        code: -32603,
-        message: "Internal error",
-        data: { details: "No session database connection is available" },
-      }),
-    ).toBe(false);
 
     // Deleting a valid session + a -32002 missing session returns true; a DB outage on the second returns false.
     expect(

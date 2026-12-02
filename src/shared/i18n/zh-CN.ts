@@ -3717,10 +3717,6 @@ export const zhCN = {
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。OpenCode 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）",
   "consent.data.own-ai-context.opencode":
     "在笔记的对话里，OpenCode 按它自己的设置加入的内容：你的全局 OpenCode 配置、说明和技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用对话文件夹里的项目配置",
-  "consent.data.note-requests.gemini-cli":
-    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Gemini CLI 会在它自己的文件夹（~/.gemini/tmp）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
-  "consent.data.own-ai-context.gemini-cli":
-    "在笔记的对话里，Gemini CLI 按它自己的设置加入的内容：你的 GEMINI.md 文件、扩展、技能、记忆，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.note-requests.qwen-code":
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Qwen Code 会在它自己的文件夹（~/.qwen/projects）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
   "consent.data.own-ai-context.qwen-code":
@@ -9188,8 +9184,6 @@ export const zhCN = {
     "这样运行时，Codex 也会读取你自己的说明文件，即 Codex 文件夹里的 AGENTS.md（如有 AGENTS.override.md，则改读它）。",
   "agents.connect.opencodeServers":
     "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
-  "agents.connect.background.gemini":
-    "笔记请求在笔记的对话里运行 Gemini CLI；可以直接在对话里让它核对，或配置 Gemini API 密钥用于后台核对。",
   "agents.connect.background.qwen":
     "笔记请求在笔记的对话里运行 Qwen Code；可以直接在对话里让它核对，后台核对仅在已验证版本且有 API 密钥时可用。",
   "agents.connect.background.managedSettings":
@@ -9695,7 +9689,11 @@ export const zhCN = {
   "ownAsk.askAgain": "再问一次",
   "ownAsk.first": "{agent} 在这里也会按自己的设置使用自己的工具，IncarnaMind 看不到，也无法撤销。",
   "ownAsk.mode.auto": "{agent} 设为自行判断，所以在这里它不问你就会操作。",
+  "ownAsk.mode.autoEdit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
+  "ownAsk.mode.auto_edit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
+  "ownAsk.mode.auto-edit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
   "ownAsk.mode.bypassPermissions": "{agent} 设为跳过所有询问，所以在这里它不问你就会操作。",
+  "ownAsk.mode.yolo": "{agent} 设为跳过所有询问，所以在这里它不问你就会操作。",
   "ownAsk.mode.never": "{agent} 设为从不询问，所以在这里它不问你就会操作。",
   "ownAsk.mode.dangerFullAccess": "{agent} 设为完全访问，所以在这里它不问你就会操作。",
   "ownAsk.mode.auto_review": "{agent} 设为由它的审核者决定，所以在这里它不问你就会操作。",

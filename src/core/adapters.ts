@@ -2028,8 +2028,8 @@ export interface OwnAiRunner {
   /**
    * Removes IncarnaMind's local record and working folder for a kept conversation, and deletes the
    * agent's own transcript where the agent supports it (Claude Code `claude purge`, Codex
-   * `thread/delete`, OpenCode `session/delete`). Gemini CLI and Qwen Code offer no session-delete
-   * command and keep their own local session files untouched (ADR-0032). False when an agent that
+   * `thread/delete`, OpenCode `session/delete`). Qwen Code offers no session-delete command and
+   * keeps its own local session files untouched (ADR-0032, ADR-0037). False when an agent that
    * supports deletion couldn't be reached, so the sweep retries later.
    */
   purge(key: string): Promise<boolean>;

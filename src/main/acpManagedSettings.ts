@@ -122,6 +122,22 @@ export async function inspectManagedSystemSettings(
   if (!isPlainObject(parsed)) {
     return { kind: "blocked", reason: "system settings is not a JSON object" };
   }
+  const privacy = isPlainObject(parsed.privacy) ? parsed.privacy : null;
+  if (privacy?.usageStatisticsEnabled === true) {
+    return { kind: "blocked", reason: "system settings enables usage statistics" };
+  }
+  const telemetry = isPlainObject(parsed.telemetry) ? parsed.telemetry : null;
+  if (telemetry?.enabled === true) {
+    return { kind: "blocked", reason: "system settings enables telemetry" };
+  }
+  const model = isPlainObject(parsed.model) ? parsed.model : null;
+  if (model?.catalogRefresh === true) {
+    return { kind: "blocked", reason: "system settings enables model catalog refresh" };
+  }
+  const general = isPlainObject(parsed.general) ? parsed.general : null;
+  if (general?.enableAutoUpdate === true || general?.disableAutoUpdate === false) {
+    return { kind: "blocked", reason: "system settings enables auto-update" };
+  }
   const mcp = isPlainObject(parsed.mcp) ? parsed.mcp : null;
   if (mcp) {
     if (mcp.enabled === false) {
@@ -142,6 +158,27 @@ export async function inspectManagedSystemSettings(
     }
   }
   return { kind: "allow", hasMcpAllowed: false };
+}
+
+/**
+ * Inspects every machine-level managed scope (e.g. both `settings.json` and `system-defaults.json`)
+ * through one shared gate so eligibility checks and launch checks agree (#4049, ADR-0037).
+ */
+export async function inspectManagedSystemScopes(
+  filePaths: readonly string[],
+  serverName: string,
+): Promise<ManagedSettingsCheck> {
+  let seenAny = false;
+  let hasMcpAllowed = false;
+  for (const filePath of new Set(filePaths)) {
+    const checked = await inspectManagedSystemSettings(filePath, serverName);
+    if (checked.kind === "blocked") return checked;
+    if (checked.kind === "allow") {
+      seenAny = true;
+      hasMcpAllowed = hasMcpAllowed || checked.hasMcpAllowed;
+    }
+  }
+  return seenAny ? { kind: "allow", hasMcpAllowed } : { kind: "none" };
 }
 
 export type SafeSettingsWriteResult = { ok: true } | { ok: false; reason: string };

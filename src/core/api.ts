@@ -13851,7 +13851,7 @@ export interface NoteConversationSummary {
   id: string;
   pairingId: string;
   agent: string;
-  /** The program this conversation runs on (e.g. `gemini-cli`, `qwen-code`), when known (#4049). */
+  /** The program this conversation runs on (e.g. `qwen-code`), when known (#4049). */
   client?: AgentClientId;
   /** User-chosen title, or null to show `firstRequest`. */
   title: string | null;

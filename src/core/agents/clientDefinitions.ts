@@ -333,10 +333,6 @@ const CLIENT_DEFINITIONS = [
     name: "Gemini CLI",
     otherNames: ["Gemini"],
     setup: "command",
-    noteConversation: true,
-    sealedCheck: true,
-    waitsForToolsListed: true,
-    installUrl: "https://geminicli.com/docs/get-started/installation/",
     command: (launch, platform) =>
       [
         "gemini mcp add -s user",

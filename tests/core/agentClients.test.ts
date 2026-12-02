@@ -179,7 +179,6 @@ describe("the agents IncarnaMind is set up in", () => {
       "claude-code",
       "codex",
       "opencode",
-      "gemini-cli",
       "qwen-code",
     ]);
     expect(NOTE_CONVERSATION_CLIENTS).toEqual(noteCli.map((each) => each.id));
@@ -430,8 +429,8 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
   });
 
   it("declares waitsForToolsListed and command-line program flags from client definitions (#4049)", () => {
-    expect(clientWaitsForToolsListed("gemini-cli")).toBe(true);
     expect(clientWaitsForToolsListed("qwen-code")).toBe(true);
+    expect(clientWaitsForToolsListed("gemini-cli")).toBe(false);
     expect(clientWaitsForToolsListed("claude-code")).toBe(false);
     expect(clientWaitsForToolsListed("codex")).toBe(false);
     expect(clientWaitsForToolsListed("opencode")).toBe(false);
@@ -451,12 +450,12 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(asksOutsideNote("claude-code")).toBe(false);
     expect(asksOutsideNote("codex")).toBe(false);
     expect(asksOutsideNote("opencode")).toBe(false);
-    expect(asksOutsideNote("gemini-cli")).toBe(false);
     expect(asksOutsideNote("qwen-code")).toBe(false);
     expect(asksOutsideNote("claude-desktop")).toBe(false);
     expect(asksOutsideNote("workbuddy")).toBe(false);
     expect(asksOutsideNote("other")).toBe(false);
     expect(asksOutsideNote(null)).toBe(false);
+    expect(asksOutsideNote("gemini-cli")).toBe(true);
     expect(asksOutsideNote("kimi-code")).toBe(true);
     expect(asksOutsideNote("cursor")).toBe(true);
     expect(asksOutsideNote("cline")).toBe(true);

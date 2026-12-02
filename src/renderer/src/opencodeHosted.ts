@@ -10,7 +10,7 @@ export function consentPurposeKey(flow: ConsentRequest["flow"]): MessageKey {
     if (flow.service.agentClient === "opencode") {
       return "consent.flow.hosted-agents.purpose.opencode";
     }
-    if (flow.service.agentClient === "gemini-cli" || flow.service.agentClient === "qwen-code") {
+    if (flow.service.agentClient === "qwen-code") {
       return "consent.flow.hosted-agents.purpose.noteAndCheck";
     }
   }

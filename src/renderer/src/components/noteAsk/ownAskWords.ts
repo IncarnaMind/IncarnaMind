@@ -239,7 +239,6 @@ const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
-  "gemini-cli": "Gemini CLI",
   "qwen-code": "Qwen Code",
 };
 

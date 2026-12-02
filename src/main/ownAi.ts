@@ -23,7 +23,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../core/adapters";
-import { inspectManagedSystemSettings } from "./acpManagedSettings";
+import { inspectManagedSystemScopes } from "./acpManagedSettings";
 import {
   endLeftRuns,
   OutputTooLargeError,
@@ -47,7 +47,6 @@ import {
   CODEX_THREADS,
   CONVERSATION_KEY,
   createMover,
-  GEMINI_SESSIONS,
   isOwnFolder,
   OPENCODE_SESSIONS,
   type OwnAiPlaces,
@@ -57,13 +56,6 @@ import {
   realFolder,
   removeEmpty,
 } from "./conversationsFolder";
-import { findGemini, geminiStatus, geminiSystemSettingsPath, geminiVersion } from "./gemini";
-import {
-  GEMINI_CHECK_SERVER,
-  runGeminiConversation,
-  runGeminiSealedCheck,
-  sweepGeminiRuns,
-} from "./geminiAcp";
 import { keptBytes, told } from "./keptBytes";
 import {
   findOpenCode,
@@ -82,7 +74,7 @@ import {
   opencodeDataOf,
   opencodeDbOf,
 } from "./ownPlaces";
-import { findQwen, qwenStatus, qwenSystemSettingsPath, qwenVersion } from "./qwen";
+import { findQwen, qwenManagedSettingsPaths, qwenStatus, qwenVersion } from "./qwen";
 import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
 import { quotingNow, sayingNow, writingNow } from "./streamedInput";
 
@@ -374,7 +366,6 @@ export function createOwnAi({
   command = "claude",
   codexCommand = "codex",
   opencodeCommand = "opencode",
-  geminiCommand = "gemini",
   qwenCommand = "qwen",
   conversations,
   formerConversations,
@@ -394,7 +385,6 @@ export function createOwnAi({
   command?: string | null;
   codexCommand?: string | null;
   opencodeCommand?: string | null;
-  geminiCommand?: string | null;
   qwenCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
@@ -458,13 +448,7 @@ export function createOwnAi({
   };
   /** IncarnaMind's records the data folder kept, moved out first: each request needs its own. */
   const recordsMoved = (async () => {
-    for (const records of [
-      RUNNING,
-      CODEX_THREADS,
-      OPENCODE_SESSIONS,
-      GEMINI_SESSIONS,
-      QWEN_SESSIONS,
-    ])
+    for (const records of [RUNNING, CODEX_THREADS, OPENCODE_SESSIONS, QWEN_SESSIONS])
       await within(moveMs, moveOf(records));
   })();
   void recordsMoved
@@ -490,7 +474,6 @@ export function createOwnAi({
         join(from, key),
         join(from, CODEX_THREADS, `${key}.json`),
         join(from, OPENCODE_SESSIONS, `${key}.json`),
-        join(from, GEMINI_SESSIONS, `${key}.json`),
         join(from, QWEN_SESSIONS, `${key}.json`),
       ];
       // Working with some of its files left behind would leave them out of the conversation.
@@ -1031,10 +1014,10 @@ export function createOwnAi({
   };
 
   async function runSimpleAcpOwn(
-    agent: "Gemini CLI" | "Qwen Code",
+    agent: "Qwen Code",
     records: string,
     what: string,
-    runnerFn: typeof runGeminiConversation,
+    runnerFn: typeof runQwenConversation,
     request: Parameters<OwnAiRunner["run"]>[0],
     path: string,
     version: string,
@@ -1112,8 +1095,8 @@ export function createOwnAi({
   }
 
   async function runSimpleAcpCheck(
-    agent: "Gemini CLI" | "Qwen Code",
-    runnerFn: typeof runGeminiSealedCheck,
+    agent: "Qwen Code",
+    runnerFn: typeof runQwenSealedCheck,
     request: Parameters<OwnAiRunner["run"]>[0],
     path: string,
   ): ReturnType<OwnAiRunner["run"]> {
@@ -1150,37 +1133,6 @@ export function createOwnAi({
       );
       return { kind: "failed", reason: "other" };
     }
-  }
-
-  async function runOnGemini(
-    request: Parameters<OwnAiRunner["run"]>[0],
-  ): ReturnType<OwnAiRunner["run"]> {
-    const path = await gemini();
-    if (path === null) return { kind: "failed", reason: "unsupported" };
-    if (request.conversation && request.own) {
-      const identity = await identityOf(path);
-      let version =
-        identity !== null && geminiPassed?.identity === identity ? geminiPassed.version : "";
-      if (version === "") {
-        const checked = await geminiVersion(path, request.signal);
-        if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
-        version = checked.version;
-        if (identity !== null) geminiPassed = { identity, version };
-      }
-      return runSimpleAcpOwn(
-        "Gemini CLI",
-        GEMINI_SESSIONS,
-        "sessions in Gemini CLI",
-        runGeminiConversation,
-        request,
-        path,
-        version,
-        request.conversation,
-        request.own,
-      );
-    }
-    if (request.conversation) return { kind: "failed", reason: "unsupported" };
-    return runSimpleAcpCheck("Gemini CLI", runGeminiSealedCheck, request, path);
   }
 
   async function runOnQwen(
@@ -1221,9 +1173,6 @@ export function createOwnAi({
   sweepOpenCodeRuns(acpScratchRoot).catch((error: unknown) =>
     console.warn("Could not look for OpenCode runs' folders left behind:", error),
   );
-  sweepGeminiRuns(acpScratchRoot).catch((error: unknown) =>
-    console.warn("Could not look for Gemini CLI runs' folders left behind:", error),
-  );
   sweepQwenRuns(acpScratchRoot).catch((error: unknown) =>
     console.warn("Could not look for Qwen Code runs' folders left behind:", error),
   );
@@ -1243,15 +1192,15 @@ export function createOwnAi({
   const codex = () => (codexCommand === null ? Promise.resolve(null) : findCodex(codexCommand));
   const opencode = () =>
     opencodeCommand === null ? Promise.resolve(null) : findOpenCode(opencodeCommand);
-  const gemini = () => (geminiCommand === null ? Promise.resolve(null) : findGemini(geminiCommand));
   const qwen = () => (qwenCommand === null ? Promise.resolve(null) : findQwen(qwenCommand));
+  const qwenSessionsOf = async (key: string): Promise<string[]> =>
+    idsIn(await recordFiles(QWEN_SESSIONS, key), "sessions in Qwen Code");
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
   // The executable whose version last passed: it is asked again only once Claude Code is replaced,
   // as an update does, so a request starts it only for its sign-in first (#3677).
   let versionPassed: string | null = null;
   let opencodePassed: { identity: string; version: string } | null = null;
-  let geminiPassed: { identity: string; version: string } | null = null;
   let qwenPassed: { identity: string; version: string } | null = null;
   const opencodeModeCache = new Map<
     string,
@@ -1268,8 +1217,6 @@ export function createOwnAi({
           return (await codex()) !== null;
         case "opencode":
           return (await opencode()) !== null;
-        case "gemini-cli":
-          return (await gemini()) !== null;
         case "qwen-code":
           return (await qwen()) !== null;
         case "claude-code":
@@ -1291,24 +1238,7 @@ export function createOwnAi({
       opencodeModeCache.delete(key);
       let ok = true;
       let handled = false;
-      const geminiSessions = await idsIn(
-        await recordFiles(GEMINI_SESSIONS, key),
-        "sessions in Gemini CLI",
-      ).catch((error: unknown) => {
-        console.warn("Could not read a conversation's Gemini CLI sessions to delete them:", error);
-        return null;
-      });
-      if (geminiSessions === null) {
-        ok = false;
-        handled = true;
-      } else if (geminiSessions.length > 0) {
-        await removeRecords(GEMINI_SESSIONS, key);
-        handled = true;
-      }
-      const qwenSessions = await idsIn(
-        await recordFiles(QWEN_SESSIONS, key),
-        "sessions in Qwen Code",
-      ).catch((error: unknown) => {
+      const qwenSessions = await qwenSessionsOf(key).catch((error: unknown) => {
         console.warn("Could not read a conversation's Qwen Code sessions to delete them:", error);
         return null;
       });
@@ -1380,18 +1310,10 @@ export function createOwnAi({
     },
 
     async sealedCheckBlocked(client) {
-      if (client === "gemini-cli") {
-        const environment = await processes.environment();
-        const checked = await inspectManagedSystemSettings(
-          geminiSystemSettingsPath(environment),
-          GEMINI_CHECK_SERVER,
-        );
-        return checked.kind === "blocked" ? "managed-settings" : null;
-      }
       if (client === "qwen-code") {
         const environment = await processes.environment();
-        const checked = await inspectManagedSystemSettings(
-          qwenSystemSettingsPath(environment),
+        const checked = await inspectManagedSystemScopes(
+          qwenManagedSettingsPaths(environment),
           QWEN_SERVER,
         );
         return checked.kind === "blocked" ? "managed-settings" : null;
@@ -1412,17 +1334,6 @@ export function createOwnAi({
         const checked = await opencodeStatus(path, undefined, noted);
         if (checked.status.kind === "ready" && identity !== null && checked.version) {
           opencodePassed = { identity, version: checked.version };
-        }
-        return checked.status;
-      }
-      if (client === "gemini-cli") {
-        const path = await gemini();
-        if (path === null) return { kind: "missing" };
-        const identity = await identityOf(path);
-        if (identity !== null && geminiPassed?.identity === identity) return { kind: "ready" };
-        const checked = await geminiStatus(path, undefined, noted, acpScratchRoot);
-        if (checked.status.kind === "ready" && identity !== null && checked.version) {
-          geminiPassed = { identity, version: checked.version };
         }
         return checked.status;
       }
@@ -1464,7 +1375,6 @@ export function createOwnAi({
     async run(request) {
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
-      if (request.client === "gemini-cli") return runOnGemini(request);
       if (request.client === "qwen-code") return runOnQwen(request);
       if (request.client !== "claude-code") {
         const unhandled: never = request.client;

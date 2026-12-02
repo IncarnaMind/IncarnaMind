@@ -224,7 +224,7 @@ export const helpUrl = (client: AgentClientId | string, language: Language) =>
 
 /**
  * Translation key for a background check problem, accounting for per-client sign-in vs. API-key
- * wording (Gemini CLI and Qwen Code never prompt to sign in; ADR-0026, ADR-0037) and counts.
+ * wording (Qwen Code never prompts to sign in; ADR-0026, ADR-0037) and counts.
  */
 export function ownCheckProblemKey(
   problem: OwnAiCheckProblem | "unavailable",
@@ -232,7 +232,7 @@ export function ownCheckProblemKey(
   options: { background?: boolean; count?: number } = {},
 ) {
   const { background = true, count } = options;
-  const sealedApiKeyClient = client === "gemini-cli" || client === "qwen-code";
+  const sealedApiKeyClient = client === "qwen-code";
   if (problem === "signed-out") {
     if (sealedApiKeyClient) return "agents.ownCheck.problem.signed-out.apiKey" as const;
     if (client !== "claude-code") return "agents.ownCheck.problem.signed-out.other" as const;

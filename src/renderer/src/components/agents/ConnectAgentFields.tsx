@@ -148,13 +148,6 @@ export function ConnectAgentFields({
           {t("agents.connect.opencodeServers")}
         </p>
       )}
-      {client.id === "gemini-cli" && (
-        <p data-testid="connect-agent-background" className={dialogTextClass}>
-          {client.sealedCheckBlocked === "managed-settings"
-            ? t("agents.connect.background.managedSettings", { agent })
-            : t("agents.connect.background.gemini")}
-        </p>
-      )}
       {client.id === "qwen-code" && (
         <p data-testid="connect-agent-background" className={dialogTextClass}>
           {client.sealedCheckBlocked === "managed-settings"

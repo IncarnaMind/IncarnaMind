@@ -449,7 +449,7 @@ export function useAskedAgent(
   const problem = now.problem?.problem ?? "failed";
   const count = now.problem?.count;
   const problemKey = ownCheckProblemKey(problem, now.agent.client, {
-    background: now.background,
+    background: Boolean(now.background),
     ...(count !== undefined && { count }),
   });
   const why =

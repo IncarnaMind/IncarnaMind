@@ -113,6 +113,24 @@ export function extractQwenToolNames(source: string): string[] {
   return names;
 }
 
+function envValue(
+  environment: Readonly<Record<string, string | undefined>>,
+  name: string,
+  platform: NodeJS.Platform,
+): string {
+  const exact = environment[name]?.trim();
+  if (exact) return exact;
+  if (platform !== "win32") return "";
+  const lower = name.toLowerCase();
+  for (const [key, value] of Object.entries(environment)) {
+    if (key.toLowerCase() === lower && typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed !== "") return trimmed;
+    }
+  }
+  return "";
+}
+
 /** Default machine-level Qwen Code system settings file by platform. */
 export function defaultQwenSystemSettingsPath(
   platform: NodeJS.Platform = process.platform,
@@ -122,13 +140,42 @@ export function defaultQwenSystemSettingsPath(
   return "/etc/qwen-code/settings.json";
 }
 
+/** Default machine-level Qwen Code system defaults file by platform. */
+export function defaultQwenSystemDefaultsPath(
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === "darwin") return "/Library/Application Support/QwenCode/system-defaults.json";
+  if (platform === "win32") return "C:\\ProgramData\\qwen-code\\system-defaults.json";
+  return "/etc/qwen-code/system-defaults.json";
+}
+
 /** Resolved machine-level Qwen Code system settings path (env override or OS default). */
 export function qwenSystemSettingsPath(
   environment: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  const configured = environment.QWEN_CODE_SYSTEM_SETTINGS_PATH?.trim();
-  return configured ? configured : defaultQwenSystemSettingsPath(platform);
+  const configured = envValue(environment, "QWEN_CODE_SYSTEM_SETTINGS_PATH", platform);
+  return configured || defaultQwenSystemSettingsPath(platform);
+}
+
+/** Resolved machine-level Qwen Code system defaults path (env override or OS default). */
+export function qwenSystemDefaultsPath(
+  environment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const configured = envValue(environment, "QWEN_CODE_SYSTEM_DEFAULTS_PATH", platform);
+  return configured || defaultQwenSystemDefaultsPath(platform);
+}
+
+/** Both machine-level managed scopes Qwen Code loads (system overrides + system defaults). */
+export function qwenManagedSettingsPaths(
+  environment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform = process.platform,
+): readonly [string, string] {
+  return [
+    qwenSystemSettingsPath(environment, platform),
+    qwenSystemDefaultsPath(environment, platform),
+  ];
 }
 
 /** Resolves `command` on the login shell's PATH first, falling back to `~/.local/bin/qwen`. */

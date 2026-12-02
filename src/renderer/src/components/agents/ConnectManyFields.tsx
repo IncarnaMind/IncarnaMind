@@ -200,7 +200,6 @@ export function ConnectManyFields({
   const claudeCode = selectedClients.find((client) => client.id === "claude-code");
   const codex = selectedClients.find((client) => client.id === "codex");
   const opencode = selectedClients.find((client) => client.id === "opencode");
-  const geminiCli = selectedClients.find((client) => client.id === "gemini-cli");
   const qwenCode = selectedClients.find((client) => client.id === "qwen-code");
 
   return (
@@ -268,15 +267,6 @@ export function ConnectManyFields({
       {opencode && (
         <p data-testid="connect-many-opencode-servers" className={dialogTextClass}>
           {t("agents.connect.opencodeServers")}
-        </p>
-      )}
-      {geminiCli && (
-        <p data-testid="connect-many-background-gemini" className={dialogTextClass}>
-          {geminiCli.sealedCheckBlocked === "managed-settings"
-            ? t("agents.connect.background.managedSettings", {
-                agent: clientInSentence(geminiCli, t),
-              })
-            : t("agents.connect.background.gemini")}
         </p>
       )}
       {qwenCode && (

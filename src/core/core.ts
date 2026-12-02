@@ -10672,15 +10672,10 @@ export function createCore(adapters: CoreAdapters): Core {
         adapters.claudeCodeInstaller !== undefined &&
         (await adapters.claudeCodeInstaller.findBinary()) !== null;
       const checkBlocked = adapters.ownAi?.sealedCheckBlocked;
-      const [geminiBlocked, qwenBlocked] = checkBlocked
-        ? await Promise.all([checkBlocked("gemini-cli"), checkBlocked("qwen-code")])
-        : [null, null];
+      const qwenBlocked = checkBlocked ? await checkBlocked("qwen-code") : null;
       const marked = listed.map((client) => {
         if (client.id === "claude-code" && hasBinary) {
           return { ...client, installed: true, noteConversationReady: true };
-        }
-        if (client.id === "gemini-cli" && geminiBlocked !== null) {
-          return { ...client, sealedCheckBlocked: geminiBlocked };
         }
         if (client.id === "qwen-code" && qwenBlocked !== null) {
           return { ...client, sealedCheckBlocked: qwenBlocked };

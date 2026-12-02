@@ -1,8 +1,7 @@
 /**
- * General ACP tool-call and permission-card translation for Gemini CLI and Qwen Code (#4049,
- * ADR-0026, ADR-0034). Recognizes IncarnaMind's Tools from Gemini's structured `_meta["gemini-cli"].mcp`,
- * Qwen's `_meta.toolName` (`mcp__<server>__<tool>`), Gemini's `mcp_<server>_<tool>` naming, and
- * `toolCallId` prefixes when Gemini omits `name` and `_meta` on auto-approved updates. Offers Deny
+ * General ACP tool-call and permission-card translation for ACP v1 CLIs such as Qwen Code (#4049,
+ * ADR-0026, ADR-0034). Recognizes IncarnaMind's Tools from explicit `name`, `_meta.toolName`
+ * (`mcp__<server>__<tool>`), and unambiguous double-underscore `toolCallId` prefixes. Offers Deny
  * and Allow once only (omitting opaque `allow_always` rules).
  */
 import { existsSync } from "node:fs";
@@ -71,18 +70,12 @@ const changeOf = (pairs: readonly { from: string; to: string }[]) =>
     })
     .join("\n…\n");
 
-/** Extracts the tool name from `toolCall.name`, `_meta.toolName`, `_meta.tool`, or Gemini's MCP meta. */
+/** Extracts the tool name from `toolCall.name`, `_meta.toolName`, or `_meta.tool`. */
 function toolNameOf(toolCall: Record<string, unknown>): string {
   const direct = text(toolCall.name);
   if (direct !== "") return direct;
   const meta = object(toolCall._meta);
-  const fromMeta = text(meta.toolName) || text(meta.tool);
-  if (fromMeta !== "") return fromMeta;
-  const geminiMcp = object(object(meta["gemini-cli"]).mcp);
-  const mcpServer = text(geminiMcp.server_name);
-  const mcpTool = text(geminiMcp.tool_name);
-  if (mcpServer !== "" && mcpTool !== "") return `mcp_${mcpServer}_${mcpTool}`;
-  return "";
+  return text(meta.toolName) || text(meta.tool);
 }
 
 /** Merges fields from a later `tool_call_update` or `session/request_permission` over an earlier record. */
@@ -94,11 +87,15 @@ export function mergeAcpToolCall(
   const merged: Record<string, unknown> = { ...previous };
   for (const [key, value] of Object.entries(incoming)) {
     if (value === undefined || value === null) continue;
-    if (key === "rawInput" || key === "_meta") {
+    if (key === "rawInput") {
+      // ACP v1 replaces `rawInput` whenever an update supplies a non-null value.
+      merged.rawInput = value;
+    } else if (key === "_meta") {
       const next = nonEmptyObject(value);
-      if (next) merged[key] = { ...object(merged[key]), ...next };
+      if (next) merged._meta = { ...object(merged._meta), ...next };
     } else if (key === "content" || key === "locations") {
-      if (Array.isArray(value) && value.length > 0) merged[key] = value;
+      // ACP v1 replaces `content` and `locations`, including empty arrays.
+      if (Array.isArray(value)) merged[key] = value;
     } else if (key === "kind") {
       const nextKind = text(value);
       const prevKind = text(merged.kind);
@@ -114,7 +111,7 @@ export function mergeAcpToolCall(
   return merged;
 }
 
-/** Parses `tool` against our server prefixes (Gemini `mcp_<server>_`, Qwen `mcp__<server>__`, plain `<server>_`). */
+/** Parses `tool` against our server prefixes (`mcp__<server>__`, `mcp_<server>_`, `<server>_`). */
 function ourToolFromName(name: string, server: string): string | null {
   if (name === "") return null;
   for (const prefix of [
@@ -136,35 +133,16 @@ const CALL_ID_DOUBLE_UNDERSCORE =
   /^([a-z][a-z0-9_]*)__(?:call_[A-Za-z0-9_]+|synth_[^\s]+|mcp_[A-Za-z0-9_.-]+_\d+_\d+)$/;
 const CALL_ID_DASHED = /^([a-z][a-z0-9_]*)-\d+-\d+$/;
 
-function titleConfirmsTool(title: string, tool: string, server: string): boolean {
-  if (title === tool || title.startsWith(`${tool}(`)) return true;
-  const match = /^([a-z][a-z0-9_]*)\s*\(([^)]+?)\s+MCP Server\)$/i.exec(title);
-  return match?.[1] === tool && match[2]?.trim() === server;
-}
-
 /**
- * Extracts our IncarnaMind Tool name when `toolCall` directly invokes `server`. Checks structured
- * Gemini `_meta["gemini-cli"].mcp`, explicit tool names, and unambiguous double-underscore
- * `mcp__<server>__<tool>` call ids first. When `allowSingleUnderscoreCallId` is true (progress
- * updates where Gemini omits `_meta` after auto-approval), also accepts Gemini's single-underscore
- * `mcp_<server>_<tool>` `toolCallId` on `kind: "other"` calls only when `title` confirms the exact
- * unprefixed tool name. Never matches from `title` alone.
+ * Extracts our IncarnaMind Tool name when `toolCall` directly invokes `server`. Checks explicit
+ * tool names (`name`, `_meta.toolName`, `_meta.tool`) and unambiguous double-underscore
+ * `mcp__<server>__<tool>` call ids. Never matches from `title` alone.
  */
-export function directOurAcpTool(
-  toolCall: Record<string, unknown>,
-  server: string,
-  options: { allowSingleUnderscoreCallId?: boolean } = {},
-): string | null {
-  const geminiMcp = object(object(object(toolCall._meta)["gemini-cli"]).mcp);
-  if (text(geminiMcp.server_name) !== "" || text(geminiMcp.tool_name) !== "") {
-    const tool = text(geminiMcp.tool_name);
-    return text(geminiMcp.server_name) === server && KNOWN_AGENT_TOOLS.has(tool) ? tool : null;
-  }
+export function directOurAcpTool(toolCall: Record<string, unknown>, server: string): string | null {
   const explicitName = toolNameOf(toolCall);
   if (explicitName !== "") return ourToolFromName(explicitName, server);
 
   const callId = text(toolCall.toolCallId);
-  const title = text(toolCall.title);
   const doublePrefix = `mcp__${server}__`;
   if (callId.startsWith(doublePrefix)) {
     const rest = callId.slice(doublePrefix.length);
@@ -176,38 +154,16 @@ export function directOurAcpTool(
       return tool;
     }
   }
-  const kind = text(toolCall.kind);
-  const singlePrefix = `mcp_${server}_`;
-  if (
-    options.allowSingleUnderscoreCallId !== false &&
-    (kind === "" || kind === "other") &&
-    callId.startsWith(singlePrefix) &&
-    title !== ""
-  ) {
-    const rest = callId.slice(singlePrefix.length);
-    const match = rest.includes("__")
-      ? CALL_ID_DOUBLE_UNDERSCORE.exec(rest)
-      : CALL_ID_DASHED.exec(rest);
-    const tool = match?.[1] ?? "";
-    if (
-      tool !== "" &&
-      !rest.includes("__", tool.length + 2) &&
-      KNOWN_AGENT_TOOLS.has(tool) &&
-      titleConfirmsTool(title, tool, server)
-    ) {
-      return tool;
-    }
-  }
   return null;
 }
 
 /**
- * Whether a permission ask directly names a known Tool on our server (`server`). Requires
- * structured `_meta`, explicit `name`, or unambiguous double-underscore `mcp__<server>__<tool>`:
- * permission asks never fall back to Gemini's single-underscore `toolCallId` or bare `title`.
+ * Whether a permission ask directly names a known Tool on our server (`server`). Requires explicit
+ * `name`, `_meta.toolName`/`_meta.tool`, or unambiguous double-underscore `mcp__<server>__<tool>`:
+ * never matches bare `title`.
  */
 export function isDirectOurAcpServer(toolCall: Record<string, unknown>, server: string): boolean {
-  return directOurAcpTool(toolCall, server, { allowSingleUnderscoreCallId: false }) !== null;
+  return directOurAcpTool(toolCall, server) !== null;
 }
 
 function locationPathsOf(toolCall: Record<string, unknown>): string[] {
@@ -296,31 +252,54 @@ function singleDiffAction(diff: DiffEntry, places: Places, steering: Steering): 
   };
 }
 
+function combineFileActions(actions: readonly NoteAction[]): NoteAction {
+  const steers = actions.find((each) => each.steers)?.steers;
+  const body = (action: NoteAction) =>
+    action.change ??
+    (action.content !== undefined ? action.content.replace(/\n$/, "").replace(/^/gm, "+ ") : "");
+  const sizeCount = actions.reduce((sum, each) => sum + (each.size?.count ?? 0), 0);
+  return {
+    kind: actions.every((each) => each.kind === "write") ? "write" : "change",
+    value: actions.map((each) => each.value).join("\n"),
+    inFolder: actions.every((each) => each.inFolder === true),
+    ...(sizeCount > 0 && { size: { kind: "changes", count: sizeCount } }),
+    change: actions
+      .map((each) => {
+        const detail = body(each);
+        return detail === "" ? each.value : `${each.value}\n${detail}`;
+      })
+      .join("\n…\n"),
+    ...(steers && { steers }),
+    ...(actions.some((each) => each.unsure) && { unsure: true }),
+  };
+}
+
 function fileToolAction(
   name: string,
   toolCall: Record<string, unknown>,
   places: Places,
   steering: Steering,
 ): NoteAction | null {
+  const cwd = places.folders[0] ?? "";
+  const locations = locationPathsOf(toolCall);
   const diffs = diffsOf(toolCall);
-  if (diffs.length === 1 && diffs[0]) return singleDiffAction(diffs[0], places, steering);
-  if (diffs.length > 1) {
-    const actions = diffs.map((diff) => singleDiffAction(diff, places, steering));
-    const steers = actions.find((each) => each.steers)?.steers;
-    const body = (action: NoteAction) =>
-      action.change ?? (action.content ?? "").replace(/\n$/, "").replace(/^/gm, "+ ");
-    return {
-      kind: actions.every((each) => each.kind === "write") ? "write" : "change",
-      value: actions.map((each) => each.value).join("\n"),
-      inFolder: actions.every((each) => each.inFolder === true),
-      size: {
-        kind: "changes",
-        count: actions.reduce((sum, each) => sum + (each.size?.count ?? 0), 0),
-      },
-      change: actions.map((each) => `${each.value}\n${body(each)}`).join("\n…\n"),
-      ...(steers && { steers }),
-      ...(actions.some((each) => each.unsure) && { unsure: true }),
-    };
+  if (diffs.length > 0) {
+    const diffPaths = new Set(diffs.map((diff) => resolve(cwd, diff.path)));
+    const extraLocations = locations.filter((loc) => !diffPaths.has(resolve(cwd, loc)));
+    if (diffs.length === 1 && diffs[0] && extraLocations.length === 0) {
+      return singleDiffAction(diffs[0], places, steering);
+    }
+    const actions: NoteAction[] = [
+      ...diffs.map((diff) => singleDiffAction(diff, places, steering)),
+      ...extraLocations.map(
+        (loc): NoteAction => ({
+          kind: "change",
+          ...placeOf(loc, places),
+          ...steering.mark(loc, cwd),
+        }),
+      ),
+    ];
+    return combineFileActions(actions);
   }
   const input = object(toolCall.rawInput);
   const path =
@@ -329,54 +308,60 @@ function fileToolAction(
     text(input.filePath) ||
     text(input.filepath) ||
     text(input.dir_path) ||
-    locationPathsOf(toolCall)[0] ||
+    locations[0] ||
     "";
   if (path === "") return null;
-  const cwd = places.folders[0] ?? "";
   const marked = steering.mark(path, cwd);
   const content = typeof input.content === "string" ? input.content : null;
+  let primary: NoteAction;
   if (WRITE_TOOL_NAMES.has(name) || (content !== null && !EDIT_TOOL_NAMES.has(name))) {
-    return content !== null
-      ? fileWriteAction(path, content, places, steering)
-      : { kind: "write", ...placeOf(path, places), ...marked };
+    primary =
+      content !== null
+        ? fileWriteAction(path, content, places, steering)
+        : { kind: "write", ...placeOf(path, places), ...marked };
+  } else {
+    const from =
+      typeof input.old_string === "string"
+        ? input.old_string
+        : typeof input.oldString === "string"
+          ? input.oldString
+          : null;
+    const to =
+      typeof input.new_string === "string"
+        ? input.new_string
+        : typeof input.newString === "string"
+          ? input.newString
+          : null;
+    if (from !== null || to !== null) {
+      const oldVal = from ?? "";
+      const newVal = to ?? "";
+      primary = {
+        kind: "change",
+        ...placeOf(path, places),
+        ...marked,
+        size: { kind: "changes", count: Math.max(lines(oldVal), lines(newVal)) },
+        change: changeOf([{ from: oldVal, to: newVal }]),
+      };
+    } else {
+      primary = { kind: "change", ...placeOf(path, places), ...marked };
+    }
   }
-  const from =
-    typeof input.old_string === "string"
-      ? input.old_string
-      : typeof input.oldString === "string"
-        ? input.oldString
-        : null;
-  const to =
-    typeof input.new_string === "string"
-      ? input.new_string
-      : typeof input.newString === "string"
-        ? input.newString
-        : null;
-  if (from !== null || to !== null) {
-    const oldVal = from ?? "";
-    const newVal = to ?? "";
-    return {
-      kind: "change",
-      ...placeOf(path, places),
-      ...marked,
-      size: { kind: "changes", count: Math.max(lines(oldVal), lines(newVal)) },
-      change: changeOf([{ from: oldVal, to: newVal }]),
-    };
-  }
-  return { kind: "change", ...placeOf(path, places), ...marked };
+  const primaryResolved = resolve(cwd, path);
+  const extraLocations = locations.filter((loc) => resolve(cwd, loc) !== primaryResolved);
+  if (extraLocations.length === 0) return primary;
+  return combineFileActions([
+    primary,
+    ...extraLocations.map(
+      (loc): NoteAction => ({
+        kind: "change",
+        ...placeOf(loc, places),
+        ...steering.mark(loc, cwd),
+      }),
+    ),
+  ]);
 }
 
-function foreignMcpOf(
-  toolCall: Record<string, unknown>,
-  name: string,
-  server: string,
-): { server: string; tool: string } | null {
-  const geminiMcp = object(object(object(toolCall._meta)["gemini-cli"]).mcp);
-  const gServer = text(geminiMcp.server_name);
-  const gTool = text(geminiMcp.tool_name);
-  if (gServer !== "" && gTool !== "") {
-    return gServer === server ? null : { server: gServer, tool: gTool };
-  }
+function foreignMcpOf(name: string, server: string): { server: string; tool: string } | null {
   if (name.startsWith("mcp__")) {
     const rest = name.slice("mcp__".length);
     const at = rest.indexOf("__");
@@ -402,7 +387,7 @@ const inputEntriesOf = (input: Record<string, unknown>) =>
     value: typeof value === "string" ? value : JSON.stringify(value),
   }));
 
-/** Maps a Gemini CLI or Qwen Code ACP tool call to a `NoteAction` for the step list or ask card. */
+/** Maps an ACP tool call to a `NoteAction` for the step list or ask card. */
 export function actionOfAcpTool(
   toolCall: Record<string, unknown>,
   places: Places,
@@ -414,6 +399,28 @@ export function actionOfAcpTool(
   const title = text(toolCall.title);
   const kind = text(toolCall.kind);
   const input = object(toolCall.rawInput);
+
+  // Resolve explicit external MCP identity before generic `kind` branches so an external lookup
+  // reporting `kind: "read"` (with a record ID rather than a file path) produces a server card.
+  const mcp = foreignMcpOf(name, server);
+  if (mcp) {
+    const entries = inputEntriesOf(input);
+    const detailParts: string[] = [];
+    if (entries.length === 0) {
+      const bare = `${mcp.tool} (${mcp.server} MCP Server)`;
+      if (title !== "" && title !== mcp.tool && title !== bare) detailParts.push(title);
+    }
+    const extraText = textContentOf(toolCall);
+    if (extraText !== "" && !detailParts.includes(extraText)) detailParts.push(extraText);
+    const content = detailParts.join("\n");
+    return {
+      kind: "tool",
+      value: mcp.tool,
+      server: mcp.server,
+      input: entries,
+      ...(content !== "" && { content }),
+    };
+  }
 
   if (name === "exec") {
     const code = text(input.source) || text(input.code);
@@ -436,14 +443,17 @@ export function actionOfAcpTool(
   }
 
   if (SHELL_TOOL_NAMES.has(name) || kind === "execute") {
-    const command = text(input.command) || text(input.cmd) || title;
+    const explicitCommand = text(input.command) || text(input.cmd);
+    const command = forCard ? explicitCommand : explicitCommand || title;
     if (command === "") return null;
     const cwd =
       text(input.directory) || text(input.dir_path) || text(input.workdir) || text(input.cwd);
     const elsewhere =
       cwd !== "" && !places.folders.some((folder) => resolve(folder) === resolve(cwd));
     const description =
-      text(input.description).trim() || (text(input.command) === "" ? textContentOf(toolCall) : "");
+      text(input.description).trim() ||
+      (title !== "" && title !== command ? title : "") ||
+      (explicitCommand === "" ? textContentOf(toolCall) : "");
     return {
       kind: "command",
       value: command,
@@ -522,26 +532,6 @@ export function actionOfAcpTool(
     return skill === "" ? null : { kind: "skill", value: skill };
   }
 
-  const mcp = foreignMcpOf(toolCall, name, server);
-  if (mcp) {
-    const entries = inputEntriesOf(input);
-    const detailParts: string[] = [];
-    if (entries.length === 0) {
-      const bare = `${mcp.tool} (${mcp.server} MCP Server)`;
-      if (title !== "" && title !== mcp.tool && title !== bare) detailParts.push(title);
-    }
-    const extraText = textContentOf(toolCall);
-    if (extraText !== "" && !detailParts.includes(extraText)) detailParts.push(extraText);
-    const content = detailParts.join("\n");
-    return {
-      kind: "tool",
-      value: mcp.tool,
-      server: mcp.server,
-      input: entries,
-      ...(content !== "" && { content }),
-    };
-  }
-
   if (forCard) {
     if (BUILTIN_TOOL_NAMES.has(name)) return null;
     const label = name || title;
@@ -614,7 +604,7 @@ export function questionOfAcp(
   };
 }
 
-/** Standard ACP tool/permission translation bundle for Gemini CLI and Qwen Code. */
+/** Standard ACP tool/permission translation bundle for ACP v1 CLIs. */
 export const GENERAL_ACP_ASKS: AcpToolAsks = {
   mergeToolCall: mergeAcpToolCall,
   directOurTool: directOurAcpTool,

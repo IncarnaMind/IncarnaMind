@@ -757,7 +757,7 @@ describe("ACP cards: whole long/multi-line commands, foreign MCP text args, and 
     expect(longCommand.length).toBeGreaterThan(120);
     const shownLong = await card(
       { kind: "command", value: longCommand },
-      "Gemini CLI",
+      "Qwen Code",
       { answers: ["deny", "once"] },
       "conv-1",
     );
@@ -784,7 +784,7 @@ describe("ACP cards: whole long/multi-line commands, foreign MCP text args, and 
         input: [],
         content: sent,
       },
-      "Gemini CLI",
+      "Qwen Code",
       { answers: ["deny", "once"] },
       "conv-1",
     );

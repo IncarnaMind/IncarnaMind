@@ -1012,13 +1012,12 @@ describe("NoteFootAsk tells where to ask for a CLI program that doesn't run in a
       expect(enDesktop.hasPill).toBe(true);
       expect(enDesktop.line).toBeNull();
 
-      // A program that runs in a Note (Claude Code, Codex, OpenCode, Gemini CLI, Qwen Code) never
+      // A program that runs in a Note (Claude Code, Codex, OpenCode, Qwen Code) never
       // reads "doesn't run in a note" even when its command is missing (`runsHere = []`).
       for (const [client, name] of [
         ["claude-code", "Claude Code"],
         ["codex", "Codex"],
         ["opencode", "OpenCode"],
-        ["gemini-cli", "Gemini CLI"],
         ["qwen-code", "Qwen Code"],
       ] as const) {
         const missingNoteRunner: AgentPairing = {

@@ -52,7 +52,6 @@ export function YourAiConsent({
   const claudeCode = connects.find((client) => client.id === "claude-code");
   const codex = connects.some((client) => client.id === "codex");
   const opencode = connects.some((client) => client.id === "opencode");
-  const geminiCli = connects.find((client) => client.id === "gemini-cli");
   const qwenCode = connects.find((client) => client.id === "qwen-code");
   const said = one
     ? t(propose ? "setupPage.ai.consent.one.write" : "setupPage.ai.consent.one", { agent })
@@ -104,15 +103,6 @@ export function YourAiConsent({
       {opencode && (
         <p data-testid="setup-consent-opencode-servers" className={dialogTextClass}>
           {t("agents.connect.opencodeServers")}
-        </p>
-      )}
-      {geminiCli && (
-        <p data-testid="setup-consent-background-gemini" className={dialogTextClass}>
-          {geminiCli.sealedCheckBlocked === "managed-settings"
-            ? t("agents.connect.background.managedSettings", {
-                agent: clientInSentence(geminiCli, t),
-              })
-            : t("agents.connect.background.gemini")}
         </p>
       )}
       {qwenCode && (
