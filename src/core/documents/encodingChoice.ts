@@ -100,6 +100,24 @@ export function hasLatinWordGbShape(bytes: Uint8Array): boolean {
   return hasRun;
 }
 
+function tailHighBytesOf(
+  bytes: Uint8Array,
+  start: number,
+  sampleLength: number,
+): Uint8Array | null {
+  const tailStart = start + sampleLength;
+  if (tailStart >= bytes.length) return null;
+  let mask: Uint8Array | null = null;
+  for (let i = tailStart; i < bytes.length; i++) {
+    const b = bytes[i] as number;
+    if (b >= 0x80) {
+      if (mask === null) mask = new Uint8Array(128);
+      mask[b - 0x80] = 1;
+    }
+  }
+  return mask;
+}
+
 /**
  * Single-byte override for strict GB18030 bytes that actually hold Western Latin prose (#4032).
  * Applies only when every non-ASCII run across the file matches Latin-word byte shape and the
@@ -110,8 +128,9 @@ export function hasLatinWordGbShape(bytes: Uint8Array): boolean {
 export function chooseGb18030Override(bytes: Uint8Array): EncodingChoice | null {
   if (!hasLatinWordGbShape(bytes)) return null;
 
-  const { sample, whole } = sampleWindow(bytes);
-  const scored = scoreSingleByte(sample, whole).sort((a, b) => b.score - a.score);
+  const { sample, start, whole } = sampleWindow(bytes);
+  const tailHighBytes = whole ? null : tailHighBytesOf(bytes, start, sample.length);
+  const scored = scoreSingleByte(sample, whole, tailHighBytes).sort((a, b) => b.score - a.score);
   const best = scored[0];
   if (
     !best?.symbolsInPlace ||
@@ -125,9 +144,10 @@ export function chooseGb18030Override(bytes: Uint8Array): EncodingChoice | null 
   // decodes the same bytes to different letters.
   const rival = scored.find((reading) => reading.fits && reading !== best);
   const sure =
-    !rival ||
-    (best.beyondLetters >= GB_COLLISION_COMPETING_MIN_BEYOND_LETTERS &&
-      best.score - rival.score >= SINGLE_COMPETING_MARGIN);
+    !best.ambiguousTail &&
+    (!rival ||
+      (best.beyondLetters >= GB_COLLISION_COMPETING_MIN_BEYOND_LETTERS &&
+        best.score - rival.score >= SINGLE_COMPETING_MARGIN));
 
   const full = whole && sample === bytes;
   return {
@@ -181,13 +201,14 @@ export function chooseEncoding(
   options: { rejected?: ReadonlySet<string>; allowSingleSure?: boolean } = {},
 ): EncodingChoice {
   const { rejected, allowSingleSure = true } = options;
-  const { sample, whole } = sampleWindow(bytes);
+  const { sample, start, whole } = sampleWindow(bytes);
   const full = whole && sample === bytes;
   const fallbackLossyUtf8 = (): EncodingChoice => ({ encoding: "utf-8", text: null, sure: false });
 
   if (sample.length <= 1) return fallbackLossyUtf8();
 
-  const singleByte = scoreSingleByte(sample, whole);
+  const tailHighBytes = whole ? null : tailHighBytesOf(bytes, start, sample.length);
+  const singleByte = scoreSingleByte(sample, whole, tailHighBytes);
   const fitting = singleByte.filter((reading) => reading.fits && !rejected?.has(reading.encoding));
   const multibyte = scoreMultibyte(sample, whole).filter(
     (reading) => !rejected?.has(reading.encoding),
@@ -270,6 +291,7 @@ export function chooseEncoding(
       bestSingle.beyondLetters > 0 &&
       scoreEnglishTrigrams(sample) >= bestSingle.score;
     const singleLeads =
+      !bestSingle.ambiguousTail &&
       bestSingle.symbolsInPlace &&
       enoughBeyondWords &&
       !englishBeatsNonWesternLatin &&

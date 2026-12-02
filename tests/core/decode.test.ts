@@ -1312,4 +1312,47 @@ describe("Control-delimited files, mixed-script boundaries, damaged ASCII and la
     expect(readFrench?.text).toBe(french);
     expect(readFrench?.encoding).toBe("windows-1252");
   });
+
+  test("long file whose 64 KiB sample matches multiple single-byte pages stays unsure when bytes past the sample diverge", () => {
+    // First >64 KiB uses only bytes decoded identically and accepted by both windows-1252 (French)
+    // and windows-1254 (Turkish): ç and ü plus ASCII. Byte 0xDD after 64 KiB is İ in windows-1254
+    // vs Ý in windows-1252, so the reading must stay unsure rather than silently claiming sure.
+    const turkishHeadLine = "Bu konuda üçüncü gün küçük grup için güçlü sunum sundu.\n";
+    const head = turkishHeadLine.repeat(Math.ceil((66 * 1024) / turkishHeadLine.length));
+    const turkishDoc = `${head}İstanbul toplantısı yarın saat üçte.\n`;
+    const turkishRead = readText(encode("windows-1254", turkishDoc));
+    expect(turkishRead).not.toBeNull();
+    expect(turkishRead?.unsure).toBe(true);
+    expect(turkishRead?.encoding).toBe("windows-1254");
+    expect(turkishRead?.text).toContain("İstanbul");
+
+    // Same 64 KiB ambiguity when windows-1252 scores higher on the sample (French prose with ç/ü
+    // or English prose with en-dash 0x96) and 0xDD appears only past the 64 KiB window.
+    const frenchSharedLine = "Un reçu sur un mur brun du sud, puis un fur et un jus pur.\n";
+    const frenchSharedHead = frenchSharedLine.repeat(
+      Math.ceil((66 * 1024) / frenchSharedLine.length),
+    );
+    const frenchTailBytes = encode("windows-1254", `${frenchSharedHead}İstanbul\n`);
+    const frenchTailRead = readText(frenchTailBytes);
+    expect(frenchTailRead).not.toBeNull();
+    expect(frenchTailRead?.unsure).toBe(true);
+
+    const englishDashLine = "Quarterly revenue rose – costs stayed steady across the board.\n";
+    const englishHead = englishDashLine.repeat(Math.ceil((66 * 1024) / englishDashLine.length));
+    const mixedBytes = encode("windows-1254", `${englishHead}İstanbul\n`);
+    const mixedRead = readText(mixedBytes);
+    expect(mixedRead).not.toBeNull();
+    expect(mixedRead?.unsure).toBe(true);
+
+    // Control: a >64 KiB French windows-1252 document whose sample contains é (not in Turkish)
+    // and whose tail agrees with windows-1252 remains sure.
+    const frenchLine = "Le café est fermé le dimanche après la réunion générale.\n";
+    const frenchLong = frenchLine.repeat(Math.ceil((66 * 1024) / frenchLine.length));
+    const frenchLongRead = readText(encode("windows-1252", frenchLong));
+    expect(frenchLongRead).toEqual({
+      text: frenchLong,
+      unsure: false,
+      encoding: "windows-1252",
+    });
+  });
 });

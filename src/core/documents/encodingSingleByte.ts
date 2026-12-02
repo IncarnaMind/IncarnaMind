@@ -26,6 +26,8 @@ export interface SingleByteReading {
   score: number;
   /** Same as `score`, including English for Windows-1252/ISO-8859-15 when all fitting pages agree. */
   loneScore: number;
+  /** True when another fitting page decodes the sample identically but differs on bytes past it. */
+  ambiguousTail: boolean;
 }
 
 const SINGLE_BYTE = [
@@ -1454,8 +1456,42 @@ export function scoreEnglishTrigrams(sample: Uint8Array): number {
   return best;
 }
 
+const singleByteTables = new Map<string, readonly (string | null)[]>();
+
+function singleByteTable(encoding: string): readonly (string | null)[] {
+  const cached = singleByteTables.get(encoding);
+  if (cached) return cached;
+  const table: (string | null)[] = new Array(128);
+  for (let i = 0; i < 128; i++) {
+    table[i] = decodedStrictly(encoding, new Uint8Array([0x80 + i]), true);
+  }
+  singleByteTables.set(encoding, table);
+  return table;
+}
+
+function validOnTail(encoding: string, tailHighBytes: Uint8Array): boolean {
+  const table = singleByteTable(encoding);
+  for (let i = 0; i < 128; i++) {
+    if (tailHighBytes[i] === 1 && table[i] === null) return false;
+  }
+  return true;
+}
+
+function sameOnTail(a: string, b: string, tailHighBytes: Uint8Array): boolean {
+  const tableA = singleByteTable(a);
+  const tableB = singleByteTable(b);
+  for (let i = 0; i < 128; i++) {
+    if (tailHighBytes[i] === 1 && tableA[i] !== tableB[i]) return false;
+  }
+  return true;
+}
+
 /** Evaluates all single-byte candidate encodings on `sample`, deduplicating identical decoded text. */
-export function scoreSingleByte(sample: Uint8Array, whole: boolean): SingleByteReading[] {
+export function scoreSingleByte(
+  sample: Uint8Array,
+  whole: boolean,
+  tailHighBytes: Uint8Array | null = null,
+): SingleByteReading[] {
   // ISO-8859-15 is identical to ISO-8859-1 except for 8 positions (€, Š, š, Ž, ž, Œ, œ, Ÿ);
   // only distinguish it when one of those 8 bytes appears and 0x80..0x9F (1252-only) does not.
   let hasIso15Byte = false;
@@ -1476,10 +1512,31 @@ export function scoreSingleByte(sample: Uint8Array, whole: boolean): SingleByteR
       hasIso15Byte = true;
     }
   }
+  if (tailHighBytes) {
+    for (let i = 0; i < 0x20; i++) {
+      if (tailHighBytes[i] === 1) {
+        has1252Only = true;
+        break;
+      }
+    }
+    if (
+      tailHighBytes[0xa4 - 0x80] === 1 ||
+      tailHighBytes[0xa6 - 0x80] === 1 ||
+      tailHighBytes[0xa8 - 0x80] === 1 ||
+      tailHighBytes[0xb4 - 0x80] === 1 ||
+      tailHighBytes[0xb8 - 0x80] === 1 ||
+      tailHighBytes[0xbc - 0x80] === 1 ||
+      tailHighBytes[0xbd - 0x80] === 1 ||
+      tailHighBytes[0xbe - 0x80] === 1
+    ) {
+      hasIso15Byte = true;
+    }
+  }
 
   const results: SingleByteReading[] = [];
   for (const encoding of SINGLE_BYTE) {
     if (encoding === "iso-8859-15" && (!hasIso15Byte || has1252Only)) continue;
+    if (tailHighBytes !== null && !validOnTail(encoding, tailHighBytes)) continue;
     const text = decodedStrictly(encoding, sample, whole);
     if (text === null) continue;
     const check = inspectSingleByte(encoding, text);
@@ -1505,10 +1562,16 @@ export function scoreSingleByte(sample: Uint8Array, whole: boolean): SingleByteR
           known.symbolsInPlace = check.symbolsInPlace;
           known.score = score;
           known.loneScore = loneScore;
+          known.ambiguousTail = false;
         } else {
+          if (tailHighBytes !== null && !sameOnTail(known.encoding, encoding, tailHighBytes)) {
+            known.ambiguousTail = true;
+          }
           if (score > known.score) {
             known.score = score;
-            if (known.encoding !== "windows-1252") known.encoding = encoding;
+            if (known.ambiguousTail || known.encoding !== "windows-1252") {
+              known.encoding = encoding;
+            }
           }
           if (loneScore > known.loneScore) known.loneScore = loneScore;
           known.symbolsInPlace = known.symbolsInPlace && check.symbolsInPlace;
@@ -1529,6 +1592,7 @@ export function scoreSingleByte(sample: Uint8Array, whole: boolean): SingleByteR
       symbolsInPlace: check.symbolsInPlace,
       score,
       loneScore,
+      ambiguousTail: false,
     });
   }
   return results;
