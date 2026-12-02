@@ -1175,7 +1175,12 @@ const NEXT_DRAW = 10;
  * Sentences handed out per draw in a single-session conversation check (#4057), bounded by
  * `fitted` and the Tool result bound.
  */
-const CONVERSATION_DRAW = 25;
+const CONVERSATION_DRAW = 60;
+/**
+ * Passages up to this length are sent whole on first send in a conversation check so later
+ * sentences referencing another line of the same Passage never re-window and resend it (#4057).
+ */
+const CONVERSATION_WHOLE_PASSAGE_CHARS = 2400;
 /** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
 const SEARCHED_PASSAGES = 3;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
@@ -4689,6 +4694,7 @@ export function createAgentAccess(
     terms: readonly string[],
     cited: boolean,
     quote?: string,
+    wholeMaxChars?: number,
   ): AgentPassage => {
     const citeIn = (sentence: string | null) =>
       sentence && !deps.notCited(passage.passageId)
@@ -4697,9 +4703,12 @@ export function createAgentAccess(
     const quoted = quote === undefined ? null : citeIn(quote);
     const citation = quoted?.check === "found" ? quoted : citeIn(bestSentence(passage.text, terms));
     const found = citation?.check === "found" ? citation : null;
-    const window = excerptWindow(passage.text, found?.quote ?? null);
+    const whole = wholeMaxChars !== undefined && passage.text.length <= wholeMaxChars;
+    const window = whole
+      ? { start: 0, end: passage.text.length }
+      : excerptWindow(passage.text, found?.quote ?? null);
     const reading = passageReading(passage, window);
-    let textShown = excerpt(passage.text, found?.quote ?? null);
+    let textShown = whole ? passage.text : excerpt(passage.text, found?.quote ?? null);
     let timedShown = reading.timedText;
     if (cited && !deps.notCited(passage.passageId)) {
       const indexed = passageCites.indexPassage(
@@ -4726,6 +4735,21 @@ export function createAgentAccess(
     };
   };
 
+  interface SessionPassages {
+    readonly refByKey: Map<string, string>;
+    readonly passageByRef: Map<string, string>;
+    nextRef: number;
+  }
+  const sessionPassages: SessionPassages = {
+    refByKey: new Map(),
+    passageByRef: new Map(),
+    nextRef: 1,
+  };
+  interface PreparedPassage {
+    passage: AgentPassage;
+    sessionKey: string;
+  }
+
   /**
    * A drawn task's sentences with the Passages a check reads first (#3946): those their Citations
    * quote and the best a search of the Note's Documents finds for their words, and the [cite:…]
@@ -4735,10 +4759,11 @@ export function createAgentAccess(
   const withPassages = async (
     mindId: string,
     task: CheckTask,
+    wholeMaxChars?: number,
   ): Promise<
     {
       sentence: AgentCheckSentence;
-      passages: AgentPassage[];
+      passages: PreparedPassage[];
       cites: { token: string; passage: AgentPassage }[];
     }[]
   > => {
@@ -4775,6 +4800,18 @@ export function createAgentAccess(
     noteToCheck(pairing, mindId);
     const reach = checkReach(pairing);
     const inScope = new Set(scope.filter((id) => reach.has(id)));
+    const prepare = (
+      source: WindowedPassage,
+      terms: readonly string[],
+      quote?: string,
+    ): PreparedPassage => {
+      const passage = asResult(pairing, source, terms, true, quote, wholeMaxChars);
+      const whole = wholeMaxChars !== undefined && source.text.length <= wholeMaxChars;
+      const sessionKey = whole
+        ? `whole\u0000${source.passageId}\u0000${source.contentHash}`
+        : `clip\u0000${source.passageId}\u0000${source.contentHash}\u0000${passage.text}`;
+      return { passage, sessionKey };
+    };
     const ofCitations = task.sentences.map((_, at) => {
       const quotes = (task.drawn?.cited[at] ?? []).flatMap((quote) => {
         const passage = quote.passageId
@@ -4784,11 +4821,11 @@ export function createAgentAccess(
       });
       // Its words alone find a like sentence first in a Passage that repeats itself (#3946).
       const cited = quotes.map(({ quote, passage }) =>
-        asResult(pairing, passage, keywordTerms(quote.quote), true, quote.quote),
+        prepare(passage, keywordTerms(quote.quote), quote.quote),
       );
       // Copied from a Passage's text, a sentence's [cite:…] is sometimes the next one's (#3946).
       const cites = quotes.flatMap(({ quote, passage }, index) => {
-        const shown = cited[index];
+        const shown = cited[index]?.passage;
         if (!shown || deps.notCited(passage.passageId)) return [];
         const citation = deps.citing.citeQuote(passage.passageId, quote.quote);
         return citation?.check === "found"
@@ -4803,7 +4840,7 @@ export function createAgentAccess(
         .filter((passage) => inScope.has(passage.documentId))
         .sort((a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY))
         .slice(0, SEARCHED_PASSAGES)
-        .map((passage) => asResult(pairing, passage, terms, true));
+        .map((passage) => prepare(passage, terms));
       const { cited, cites } = ofCitations[at] ?? { cited: [], cites: [] };
       const { id: _id, ...publicSentence } = sentence;
       return { sentence: publicSentence, passages: [...cited, ...searched], cites };
@@ -4827,26 +4864,33 @@ export function createAgentAccess(
     frameById: ReadonlyMap<number, AgentCheckFrame>,
     allowEmpty = false,
     fits: (value: object) => boolean = resultFits,
+    session?: SessionPassages,
   ) => {
-    const shown = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
+    const keyOf = (entry: PreparedPassage) =>
+      session ? entry.sessionKey : `${entry.passage.passageId}\u0000${entry.passage.text}`;
+    const baseRef = session ? session.nextRef : 1;
     const refs = new Map<string, string>();
     const passages: AgentCheckPassage[] = [];
+    const committed: { key: string; ref: string; passageId: string }[] = [];
     const sentences: AgentCheckSentence[] = [];
     const frames: AgentCheckFrame[] = [];
     const sentFrames = new Set<number>();
     const tooLong: number[] = [];
     let consumed = 0;
     for (const { sentence, passages: read, cites } of found) {
-      const added: AgentCheckPassage[] = [];
+      const added: { key: string; item: AgentCheckPassage }[] = [];
       const named: string[] = [];
       const refOf = new Map<AgentPassage, string>();
-      for (const passage of read) {
+      for (const entry of read) {
+        const key = keyOf(entry);
         const known =
-          refs.get(shown(passage)) ?? added.find((each) => shown(each) === shown(passage))?.ref;
-        const ref = known ?? `P${refs.size + added.length + 1}`;
-        if (!known) added.push({ ref, ...passage });
+          session?.refByKey.get(key) ??
+          refs.get(key) ??
+          added.find((each) => each.key === key)?.item.ref;
+        const ref = known ?? `P${baseRef + refs.size + added.length}`;
+        if (!known) added.push({ key, item: { ref, ...entry.passage } });
         if (!named.includes(ref)) named.push(ref);
-        refOf.set(passage, ref);
+        refOf.set(entry.passage, ref);
       }
       // Each [cite:…] goes with the Passage showing its quote, none with one not sent (#3946).
       const givenOf = (): AgentCheckSentence => {
@@ -4857,7 +4901,11 @@ export function createAgentAccess(
               .map(({ token }) => token),
           ),
         ];
-        return { ...sentence, passages: named, ...(cited.length > 0 && { cited }) };
+        return {
+          ...sentence,
+          ...(session ? named.length > 0 && { passages: named } : { passages: named }),
+          ...(cited.length > 0 && { cited }),
+        };
       };
       const nextFrame =
         sentence.frame !== undefined && !sentFrames.has(sentence.frame)
@@ -4867,18 +4915,41 @@ export function createAgentAccess(
       let given = givenOf();
       if (
         sentences.length > 0 &&
-        !fits(build([...sentences, given], [...passages, ...added], withFrame))
+        !fits(
+          build(
+            [...sentences, given],
+            [...passages, ...added.map((each) => each.item)],
+            withFrame,
+          ),
+        )
       ) {
         break;
       }
       if (sentences.length === 0) {
         // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
-        while (added.length > 0 && !fits(build([given], added, withFrame))) {
+        while (
+          added.length > 0 &&
+          !fits(
+            build(
+              [given],
+              added.map((each) => each.item),
+              withFrame,
+            ),
+          )
+        ) {
           const dropped = added.pop();
-          if (dropped) named.splice(named.indexOf(dropped.ref), 1);
+          if (dropped) named.splice(named.indexOf(dropped.item.ref), 1);
           given = givenOf();
         }
-        if (!fits(build([given], added, withFrame))) {
+        if (
+          !fits(
+            build(
+              [given],
+              added.map((each) => each.item),
+              withFrame,
+            ),
+          )
+        ) {
           if (allowEmpty) break;
           tooLong.push(sentence.n);
           consumed += 1;
@@ -4892,11 +4963,19 @@ export function createAgentAccess(
         frames.push(nextFrame);
       }
       for (const each of added) {
-        refs.set(shown(each), each.ref);
-        passages.push(each);
+        refs.set(each.key, each.item.ref);
+        passages.push(each.item);
+        committed.push({ key: each.key, ref: each.item.ref, passageId: each.item.passageId });
       }
     }
-    return { sentences, passages, tooLong, consumed, ...(frames.length > 0 && { frames }) };
+    return {
+      sentences,
+      passages,
+      committed,
+      tooLong,
+      consumed,
+      ...(frames.length > 0 && { frames }),
+    };
   };
 
   /**
@@ -5101,6 +5180,8 @@ export function createAgentAccess(
     includeUnchangedSheets = false,
     howOf?: (framed: boolean, rows: boolean) => string,
     most?: number,
+    onTask?: (task: string) => void,
+    session?: SessionPassages,
   ): Promise<Judged<DrawnTask>> => {
     const take = (count: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
@@ -5111,7 +5192,17 @@ export function createAgentAccess(
       const drawn = take(most ?? (draws === 0 ? FIRST_DRAW : NEXT_DRAW));
       if (!drawn.ok || drawn.value.sentences.length === 0) {
         return drawn.ok
-          ? { ok: true, value: { task: drawn.value.task, sentences: [], passages: [] } }
+          ? {
+              ok: true,
+              value: {
+                task: drawn.value.task,
+                sentences: [],
+                passages: [],
+                ...(drawn.value.sheets && { sheets: drawn.value.sheets }),
+                ...(drawn.value.framingSheets && { framingSheets: drawn.value.framingSheets }),
+                ...(drawn.value.sheetFraming && { sheetFraming: drawn.value.sheetFraming }),
+              },
+            }
           : drawn;
       }
       draws += 1;
@@ -5161,9 +5252,14 @@ export function createAgentAccess(
       const how = howOf?.(drawn.value.framed === true, rowsAsked(sentSheets, sentSheetFraming));
       heldTasks.set(mindId, task);
       tasksGiven.push(task);
+      onTask?.(task);
       let read: Awaited<ReturnType<typeof withPassages>>;
       try {
-        read = await withPassages(mindId, drawn.value);
+        read = await withPassages(
+          mindId,
+          drawn.value,
+          session ? CONVERSATION_WHOLE_PASSAGE_CHARS : undefined,
+        );
       } catch (error) {
         // A draw that can't be sent leaves its sentences to another run (#3946).
         deps.giveBack(task, share);
@@ -5190,6 +5286,7 @@ export function createAgentAccess(
           frameById,
           emptyOk,
           (value) => resultFitsBound(value, within),
+          session,
         );
       let fit: ReturnType<typeof fitted>;
       if (sentSheets) {
@@ -5238,6 +5335,13 @@ export function createAgentAccess(
         }
       }
       if (fit.sentences.length > 0) {
+        if (session && fit.committed.length > 0) {
+          for (const entry of fit.committed) {
+            session.refByKey.set(entry.key, entry.ref);
+            session.passageByRef.set(entry.ref, entry.passageId);
+          }
+          session.nextRef += fit.committed.length;
+        }
         const inherited =
           !sentSheets && sheetsKey !== null
             ? (() => {
@@ -7358,8 +7462,14 @@ export function createAgentAccess(
             throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
           }
           const reach = new Set(scopeOf(pairing, undefined));
-          const cited = input?.cited === true;
-          if (input?.passageId === undefined) {
+          const refPassageId =
+            typeof input?.passageId === "string"
+              ? sessionPassages.passageByRef.get(input.passageId)
+              : undefined;
+          const requestedPassageId = refPassageId ?? input?.passageId;
+          const cited =
+            input?.cited === true || (refPassageId !== undefined && input?.cited !== false);
+          if (requestedPassageId === undefined) {
             try {
               const result =
                 input?.from !== undefined
@@ -7386,7 +7496,7 @@ export function createAgentAccess(
           const after = around(input.after, "after");
           // An AI that made up a passageId for the Document it asked for otherwise searches (#3970).
           const inDocument = typeof input.documentId === "string" ? input.documentId : undefined;
-          const passage = passageInScope(pairing, reach, input.passageId, (id) =>
+          const passage = passageInScope(pairing, reach, requestedPassageId, (id) =>
             inDocument !== undefined && reach.has(inDocument)
               ? t("agents.read.passageUnknown", { passageId: clip(id, 60) })
               : t("agents.problem.not-found"),
@@ -10468,12 +10578,145 @@ export function createAgentAccess(
           const checkNotRead = notReadSummary(
             partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined)),
           );
+          const shareTask = (drawnTask: string) => {
+            if (grant?.kind === "check") grant.onShareTask?.(drawnTask);
+            else if (grant?.kind === "conversation") hears?.onShareTask?.(mind.id, drawnTask);
+          };
+          const packSheetsFor = (
+            taskId: string,
+            sheets: readonly string[] | undefined,
+            framingSheets: readonly string[] | undefined,
+            sheetFraming: readonly SheetFramingInput[] | undefined,
+            listed: readonly { cell?: string }[],
+            build: (
+              useSheets: string[] | undefined,
+              sheetsNext: number | undefined,
+              sheetNotes: readonly string[],
+            ) => AgentCheckTask,
+            track = true,
+          ): AgentCheckTask => {
+            if (!sheets || sheets.length === 0) {
+              if (track) fallbackNonWorkbookTasks.add(taskId);
+              return build(undefined, undefined, []);
+            }
+            const priorities = prioritySheetsFor(listed);
+            const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+            const plan =
+              sheetFraming && sheetFraming.length > 0
+                ? buildSheetFramingPlan(sheetFraming, priorities)
+                : undefined;
+            const sheetNotes = omittedSheetLines(plan);
+            const packed = packWorkbookSheets({
+              sheets: [...sheets],
+              framingSheets: orderedFraming,
+              plan,
+              withoutFigures: rowsWithoutFiguresOf(sheetFraming),
+              from: undefined,
+              buildResult: (partSheets, sheetsNext) => build(partSheets, sheetsNext, sheetNotes),
+              maxTokens: bound.tokens,
+              maxBytes: bound.bytes,
+            });
+            if (track) {
+              recordSheetDelivery(
+                mind.id,
+                taskId,
+                pairing.id,
+                orderedFraming,
+                plan,
+                packed.totalEntries,
+                packed.deliveredEnd,
+                packed.usedFraming,
+                JSON.stringify(sheets),
+              );
+            }
+            return build(packed.sheets, packed.sheetsNext, sheetNotes);
+          };
+          const nothingLeftResult = async (
+            taskId: string,
+            clippedTitle: string,
+            sheets: readonly string[] | undefined,
+            framingSheets: readonly string[] | undefined,
+            sheetFraming: readonly SheetFramingInput[] | undefined,
+            tooLongNotice?: string,
+          ) => {
+            const given = {
+              mindId: mind.id,
+              title: clippedTitle,
+              task: taskId,
+              sentences: [] as AgentCheckTask["sentences"],
+              ...(checkNotRead !== null && { notRead: checkNotRead }),
+            };
+            const doneHow =
+              joinLeft(tooLongNotice, t("agents.check.nothingLeft")) ??
+              t("agents.check.nothingLeft");
+            const doneWith =
+              (checked?: AgentCheckedNote) =>
+              (
+                useSheets: string[] | undefined,
+                sheetsNext: number | undefined,
+                sheetNotes: readonly string[],
+              ): AgentCheckTask => ({
+                ...given,
+                how: withSheetNotes(doneHow, sheetsNext, sheetNotes),
+                ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
+                ...(sheetsNext !== undefined && { sheetsNext }),
+                ...(checked && { checked }),
+              });
+            if (grant?.kind === "check" && grant.reply) {
+              return {
+                result: packSheetsFor(
+                  taskId,
+                  sheets,
+                  framingSheets,
+                  sheetFraming,
+                  [],
+                  doneWith(),
+                  false,
+                ),
+                count: 0,
+                documentIds: [],
+                effects,
+              };
+            }
+            // A Note checked already, in this chat or another: what the User asks is answered from its marks (#3465).
+            const { note, listed, read } = await checkedNote(mind.id);
+            notStopped(hears);
+            // Its marks come first: the sheets have what room the marks leave.
+            const inParts = sheets && sheets.length > 0;
+            const marksFirst = fitChecked(note, listed, (fitted) =>
+              doneWith(fitted)(
+                inParts ? [] : undefined,
+                inParts ? Number.MAX_SAFE_INTEGER : undefined,
+                inParts && sheetFraming && sheetFraming.length > 0
+                  ? omittedSheetLines(buildSheetFramingPlan(sheetFraming, []))
+                  : [],
+              ),
+            );
+            return {
+              result: packSheetsFor(
+                taskId,
+                sheets,
+                framingSheets,
+                sheetFraming,
+                [],
+                doneWith(marksFirst.checked),
+                false,
+              ),
+              count: 0,
+              documentIds: read,
+              effects: [...effects, READ_DOCUMENTS],
+            };
+          };
           const share = shareOf(hears, mind.id, true);
           if (share) {
-            const prevHeld = heldTasks.get(mind.id);
-            if (prevHeld) deps.giveBack(prevHeld, share);
+            // Give back every task this connection drew on this Note's share so any sentence left
+            // unreported in an earlier batch is handed out again before drawing (#4057).
+            for (const prev of tasksGiven) {
+              if (share.tasks.has(prev)) deps.giveBack(prev, share);
+            }
             heldTasks.delete(mind.id);
             const title = mindName(mind);
+            const oncePerSession = grant?.kind === "conversation";
             const buildDrawn = (part: DrawnPart): AgentCheckTask => ({
               mindId: mind.id,
               title,
@@ -10483,7 +10726,7 @@ export function createAgentAccess(
               passages: part.passages,
               left: part.left,
               how: withSheetNotes(
-                part.how ?? howToJudge(mind.folderId, true),
+                part.how ?? howToJudge(mind.folderId, true, false, false, oncePerSession),
                 part.sheetsNext,
                 part.sheetNotes,
               ),
@@ -10499,16 +10742,23 @@ export function createAgentAccess(
               buildDrawn,
               false,
               true,
-              (framed, rows) => howToJudge(mind.folderId, true, framed, rows),
-              grant?.kind === "conversation" ? CONVERSATION_DRAW : undefined,
+              (framed, rows) => howToJudge(mind.folderId, true, framed, rows, oncePerSession),
+              oncePerSession ? CONVERSATION_DRAW : undefined,
+              shareTask,
+              oncePerSession ? sessionPassages : undefined,
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
             workOut.checks(pairing.id, mind.id);
-            const { task, sentences, passages } = drawn.value;
-            // A Note with nothing to check is answered from its marks, below, as by the link;
-            // only parallel Check-button runs report `allGiven` when other runs hold the rest.
-            if (sentences.length > 0 || (grant?.kind === "check" && share.all.size > 0)) {
+            const { task, sentences, passages, sheets, framingSheets, sheetFraming } = drawn.value;
+            const othersHold = [...share.held.keys()].some(
+              (line) => !share.landed.has(line) && !share.refused.has(line),
+            );
+            if (
+              sentences.length > 0 ||
+              othersHold ||
+              (grant?.kind === "check" && share.all.size > 0)
+            ) {
               return {
                 result:
                   sentences.length > 0
@@ -10519,6 +10769,9 @@ export function createAgentAccess(
                 effects: [...effects, READ_DOCUMENTS],
               };
             }
+            // Nothing is left to check and no run holds any sentence: never fall through to a
+            // direct task while this turn holds a share (#4057).
+            return nothingLeftResult(task, clipLabel(title), sheets, framingSheets, sheetFraming);
           }
           const every = input?.again === true;
           if (!every) recheckDone.delete(mind.id);
@@ -10550,11 +10803,6 @@ export function createAgentAccess(
             recheckDone.delete(mind.id);
           }
           const title = clipLabel(mindName(mind));
-          /**
-           * A direct task's result with its workbook's sheets in what is left of the bound, the rest
-           * in parts read with `sheetsFrom`; with `track`, what was handed out is recorded for the
-           * task's report (#3974).
-           */
           const packDirectSheets = (
             listed: readonly { cell?: string }[],
             build: (
@@ -10563,43 +10811,8 @@ export function createAgentAccess(
               sheetNotes: readonly string[],
             ) => AgentCheckTask,
             track = true,
-          ): AgentCheckTask => {
-            if (!sheets || sheets.length === 0) {
-              if (track) fallbackNonWorkbookTasks.add(task);
-              return build(undefined, undefined, []);
-            }
-            const priorities = prioritySheetsFor(listed);
-            const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
-            const plan =
-              sheetFraming && sheetFraming.length > 0
-                ? buildSheetFramingPlan(sheetFraming, priorities)
-                : undefined;
-            const sheetNotes = omittedSheetLines(plan);
-            const packed = packWorkbookSheets({
-              sheets,
-              framingSheets: orderedFraming,
-              plan,
-              withoutFigures: rowsWithoutFiguresOf(sheetFraming),
-              from: undefined,
-              buildResult: (partSheets, sheetsNext) => build(partSheets, sheetsNext, sheetNotes),
-              maxTokens: bound.tokens,
-              maxBytes: bound.bytes,
-            });
-            if (track) {
-              recordSheetDelivery(
-                mind.id,
-                task,
-                pairing.id,
-                orderedFraming,
-                plan,
-                packed.totalEntries,
-                packed.deliveredEnd,
-                packed.usedFraming,
-                JSON.stringify(sheets),
-              );
-            }
-            return build(packed.sheets, packed.sheetsNext, sheetNotes);
-          };
+          ): AgentCheckTask =>
+            packSheetsFor(task, sheets, framingSheets, sheetFraming, listed, build, track);
           let tooLongNotice: string | undefined;
           if (pendingSentences.length > 0) {
             const how = howToJudge(
@@ -10797,56 +11010,7 @@ export function createAgentAccess(
               };
             }
           }
-          const given = {
-            mindId: mind.id,
-            title,
-            task,
-            sentences: [] as AgentCheckTask["sentences"],
-            ...(checkNotRead !== null && { notRead: checkNotRead }),
-          };
-          const doneHow =
-            joinLeft(tooLongNotice, t("agents.check.nothingLeft")) ?? t("agents.check.nothingLeft");
-          const doneWith =
-            (checked?: AgentCheckedNote) =>
-            (
-              useSheets: string[] | undefined,
-              sheetsNext: number | undefined,
-              sheetNotes: readonly string[],
-            ): AgentCheckTask => ({
-              ...given,
-              how: withSheetNotes(doneHow, sheetsNext, sheetNotes),
-              ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
-              ...(sheetsNext !== undefined && { sheetsNext }),
-              ...(checked && { checked }),
-            });
-          if (grant?.kind === "check" && grant.reply) {
-            return {
-              result: packDirectSheets([], doneWith(), false),
-              count: 0,
-              documentIds: [],
-              effects,
-            };
-          }
-          // A Note checked already, in this chat or another: what the User asks is answered from its marks (#3465).
-          const { note, listed, read } = await checkedNote(mind.id);
-          notStopped(hears);
-          // Its marks come first: the sheets have what room the marks leave.
-          const inParts = sheets && sheets.length > 0;
-          const marksFirst = fitChecked(note, listed, (fitted) =>
-            doneWith(fitted)(
-              inParts ? [] : undefined,
-              inParts ? Number.MAX_SAFE_INTEGER : undefined,
-              inParts && sheetFraming && sheetFraming.length > 0
-                ? omittedSheetLines(buildSheetFramingPlan(sheetFraming, []))
-                : [],
-            ),
-          );
-          return {
-            result: packDirectSheets([], doneWith(marksFirst.checked), false),
-            count: 0,
-            documentIds: read,
-            effects: [...effects, READ_DOCUMENTS],
-          };
+          return nothingLeftResult(task, title, sheets, framingSheets, sheetFraming, tooLongNotice);
         },
       );
     },
@@ -11470,12 +11634,13 @@ export function createAgentAccess(
             return fitWhile(nextMax, (n) => buildReported(uKept, rKept, n, cKept)).result;
           };
           const baseReport = reportOf(lines);
+          const oncePerSession = grant?.kind === "conversation";
           const withDraw = (part: DrawnPart): AgentReported => ({
             ...baseReport,
             next:
               joinLeft(
                 baseReport.next ?? undefined,
-                t("agents.check.more"),
+                t(oncePerSession ? "agents.check.more.session" : "agents.check.more"),
                 part.sheetsNext !== undefined
                   ? t("agents.check.sheetsMore", { from: part.sheetsNext })
                   : undefined,
@@ -11505,7 +11670,12 @@ export function createAgentAccess(
                 true,
                 false,
                 undefined,
-                grant?.kind === "conversation" ? CONVERSATION_DRAW : undefined,
+                oncePerSession ? CONVERSATION_DRAW : undefined,
+                (drawnTask) => {
+                  if (grant?.kind === "check") grant.onShareTask?.(drawnTask);
+                  else if (grant?.kind === "conversation") hears?.onShareTask?.(mind.id, drawnTask);
+                },
+                oncePerSession ? sessionPassages : undefined,
               );
             } catch (error) {
               if (error instanceof StoppedCall) throw error;

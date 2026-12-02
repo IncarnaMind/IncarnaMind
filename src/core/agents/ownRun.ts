@@ -7,12 +7,7 @@
  * all, leaves the check to the link.
  */
 import type { Logger, OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
-import {
-  type CheckShare,
-  markRefused,
-  newCheckShare,
-  releaseUnlanded,
-} from "../answers/checks/judgedOutside";
+import { type CheckShare, markRefused } from "../answers/checks/judgedOutside";
 import type {
   AgentLaunch,
   AgentPairing,
@@ -31,6 +26,7 @@ import {
   type RunCall,
   replyTargetId,
 } from "./askedChecks";
+import { type NoteCheckShareLease, standaloneNoteCheckShare } from "./noteCheckShares";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
 const INSTRUCTIONS = [
@@ -98,7 +94,10 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
+    onShareTask?: (task: string) => void,
   ): { launch: AgentLaunch; end(): Promise<void> };
+  /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
+  acquireShare?(mindId: string): NoteCheckShareLease;
   replyCheckGrant?(
     pairingId: string,
     turnId: string,
@@ -303,7 +302,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       begun: false,
     };
     running.set(target.targetId, active);
-    const share = target.kind === "note" ? newCheckShare() : undefined;
+    const shareLease =
+      target.kind === "note"
+        ? (options.acquireShare?.(target.scopeMindId) ?? standaloneNoteCheckShare())
+        : undefined;
+    const share = shareLease?.share;
     launched += 1;
     const runPrefix = `pressed-${launched}:`;
     const runGrants = new Set<{ end(): Promise<void> }>();
@@ -385,12 +388,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
      * leaves them to one more run, up to a bound.
      */
     const orphansLeft = (): boolean =>
-      share !== undefined &&
+      shareLease !== undefined &&
       !stopped() &&
       !lost &&
       !halted() &&
       runs < MOST_RUNS * 2 &&
-      releaseUnlanded(share);
+      shareLease.releaseOwn();
 
     /** Starts runs beside those running, one for each few of `total` sentences, up to a bound. */
     const runsFor = (total: number) => {
@@ -417,6 +420,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           ? (options.finalizeUnkept?.(target.targetId, share, runPrefix) ?? 0)
           : 0;
       if (unkept > 0) landed = true;
+      shareLease?.end();
+      const sharedStillHeld = share !== undefined && share.held.size > 0;
       const now = progressOf();
       const remaining = now ? Math.max(0, now.total - now.done) : 0;
       const notChecked = remaining + unkept;
@@ -427,7 +432,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         ? { outcome: "failed", problem: lost }
         : signal.aborted && !outOfTime()
           ? { outcome: "stopped", problem: null }
-          : landed && judgedAll()
+          : (landed || sharedStillHeld) && judgedAll()
             ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
             : outOfTime()
               ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
@@ -439,7 +444,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
                       problem: "partly-checked",
                       ...(notChecked > 0 && { unkept: notChecked }),
                     }
-                  : landed
+                  : landed || sharedStillHeld
                     ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
                     : anyRefused
                       ? { outcome: "failed", problem: refusedProblem ?? "failed" }
@@ -507,6 +512,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               called,
               onRunRepeated,
               runPrefix,
+              shareLease?.claim,
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {

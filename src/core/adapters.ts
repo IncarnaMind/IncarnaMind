@@ -1533,11 +1533,6 @@ export interface CoreAdapters {
    */
   ownAiCheckMs?: number;
   /**
-   * How long a request in a Note's conversation may work across carry-on rounds (#4057).
-   * Defaults to 15 minutes; tests shorten it.
-   */
-  ownAiRunMs?: number;
-  /**
    * The Connectors directory's entries, in its JSON form, in place of the
    * list that ships with the app; tests point an entry at a local stand-in.
    */
@@ -2012,8 +2007,6 @@ export interface OwnAiRunner {
      * sent nothing. One that ends "unsupported" always ends before it.
      */
     started?(): void;
-    /** Remaining working-time limit for this run, in ms; absent: the runner's default (#4057). */
-    runMs?: number;
     signal: AbortSignal;
   }): Promise<OwnAiEnd>;
   /**

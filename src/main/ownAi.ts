@@ -671,7 +671,7 @@ export function createOwnAi({
       return { kind: "failed", reason: "lost-conversation" };
     // The time a question waits on the User isn't the run's, as on Claude Code.
     let waiting = 0;
-    const worked = workingTime(request.runMs ?? runMs, () => waiting > 0);
+    const worked = workingTime(runMs, () => waiting > 0);
     // At most one working-time reset per user-sent message id (#3815).
     const timeReset = new Set<string>();
     const resetTimeFor = (id: string) => {
@@ -739,7 +739,7 @@ export function createOwnAi({
     if (path === null || request.conversation || request.tools === "all") {
       return { kind: "failed", reason: "unsupported" };
     }
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(request.runMs ?? runMs)]);
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(runMs)]);
     try {
       const end = await runCodex({
         path,
@@ -883,7 +883,7 @@ export function createOwnAi({
       return { kind: "failed", reason: "lost-conversation" };
     }
     let waiting = 0;
-    const worked = workingTime(request.runMs ?? runMs, () => waiting > 0);
+    const worked = workingTime(runMs, () => waiting > 0);
     const signal = AbortSignal.any([request.signal, worked.signal]);
     const asking: typeof own = {
       ...own,
@@ -1157,7 +1157,7 @@ export function createOwnAi({
       // The questions it asked that wait on the User, each stopped by the run's end or its
       // withdrawal: the time they wait isn't the run's.
       const asking = new Map<string, AbortController>();
-      const worked = workingTime(request.runMs ?? runMs, () => asking.size > 0);
+      const worked = workingTime(runMs, () => asking.size > 0);
       const signal = AbortSignal.any([request.signal, worked.signal, compactionOver.signal]);
       const kept = keptBytes(maxRunBytes);
       const progress = request.progress && told(kept, request.progress);

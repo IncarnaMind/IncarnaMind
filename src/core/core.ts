@@ -91,6 +91,7 @@ import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { createNoteCheckShares } from "./agents/noteCheckShares";
 import {
   addOwnAiReplyCitedUnits,
   addOwnAiReplyCitedVersions,
@@ -7925,11 +7926,22 @@ export function createCore(adapters: CoreAdapters): Core {
       releaseWholeTablesIfIdle();
     }
   };
+  const noteCheckShares = createNoteCheckShares();
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix) =>
-      agents.checkGrant(pairingId, mindId, stopped, share, called, onRepeated, runPrefix),
+    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix, onShareTask) =>
+      agents.checkGrant(
+        pairingId,
+        mindId,
+        stopped,
+        share,
+        called,
+        onRepeated,
+        runPrefix,
+        onShareTask,
+      ),
+    acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called, onRepeated, runPrefix) =>
       agents.replyCheckGrant(
         pairingId,
@@ -8004,17 +8016,15 @@ export function createCore(adapters: CoreAdapters): Core {
     liveMeeting: liveMeetingOf,
     language: () => LANGUAGE_NAMES[settings.get().language],
     checksWritten: () => settings.get().user.checkAssistantWrites,
+    acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     checkProgress: (mindId, share) => checks.progressOutside(mindId, share),
-    toJudge: (mindId) => checks.toJudgeOutside(mindId),
     finalizeUnkept: (mindId, share, runPrefix) =>
       checks.finalizeUnkeptOutside(mindId, share, runPrefix),
-    say: (key, params) => translate(settings.get().language, key, params),
     newId: () => crypto.randomUUID(),
     now,
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
-    ...(adapters.ownAiRunMs !== undefined && { runMs: adapters.ownAiRunMs }),
   });
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);

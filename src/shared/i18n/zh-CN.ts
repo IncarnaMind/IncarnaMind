@@ -8513,6 +8513,8 @@ export const zhCN = {
     "task {task} 中还有句子没有结果：用 task {task} 把它们重新交给 report_check。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的引用（来自 cite 或所给段落）、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
   "agents.check.more":
     "以下是这篇笔记接下来的句子，附有 task 和段落：按同样的方式判断，再用这个 task 交给 report_check。",
+  "agents.check.more.session":
+    "以下是这篇笔记接下来的句子，附有 task 和新增段落：之前给过的段落 ref 在后续批次中继续有效，如果前文被压缩，可用该 ref 作为 passageId 调用 read_passages 重新读取；按同样的方式判断，再用这个 task 交给 report_check。",
   "agents.check.notInTask":
     "这次交回的结果都没有保留：task {task} 没有给出第 {sentences} 句。句子的编号在整次核对中各不相同：每句请用给出它的 task 交回（{tasks}）。",
   "agents.check.notYourTask":
@@ -9185,12 +9187,6 @@ export const zhCN = {
   "noteAsk.doing.propose_sorting": "正在整理你的资料库",
   "noteAsk.doing.check_mind": "正在核对笔记",
   "noteAsk.doing.report_check": "正在保存核对结果",
-  "noteAsk.check.partial.none.one": "尚未核对任何句子，还有 1 句未核对。",
-  "noteAsk.check.partial.none.other": "尚未核对任何句子，还有 {left} 句未核对。",
-  "noteAsk.check.partial.one.one": "已核对 1 句，还有 1 句未核对。",
-  "noteAsk.check.partial.one.other": "已核对 1 句，还有 {left} 句未核对。",
-  "noteAsk.check.partial.other.one": "已核对 {done} 句，还有 1 句未核对。",
-  "noteAsk.check.partial.other.other": "已核对 {done} 句，还有 {left} 句未核对。",
   "noteAsk.doing.read_canvas": "正在读页面",
   "noteAsk.doing.read_request": "正在读你的请求",
   "noteAsk.doing.hand_over_file": "正在将文件加入资料库",

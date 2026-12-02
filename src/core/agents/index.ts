@@ -1363,6 +1363,7 @@ export function createAgents(options: AgentsOptions) {
       called?: (call: RunCall) => void,
       onRepeated?: CheckRun["onRepeated"],
       runPrefix?: string,
+      onShareTask?: (task: string) => void,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       askedChecks.withdraw(mindId);
       return grantFor(pairingId, {
@@ -1371,6 +1372,7 @@ export function createAgents(options: AgentsOptions) {
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),
         ...(share && { share }),
+        ...(onShareTask && { onShareTask }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
         ...(runPrefix && { runPrefix }),

@@ -9101,6 +9101,8 @@ export const en = {
     "Some sentences of task {task} still have no result: hand them to report_check again with task {task}. A supported or contradicted result needs a Citation from cite or from its passage, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
   "agents.check.more":
     "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
+  "agents.check.more.session":
+    "More sentences of the note follow, with their task and any new passages: earlier passage refs stay valid, and read_passages with passageId set to a ref gives one back if earlier context was compacted. Judge them the same way and hand them to report_check with this task.",
   "agents.check.notInTask":
     "Nothing of this report was kept: task {task} didn’t give sentence {sentences}. A sentence’s number is its own in the whole check: report each sentence with the task that gave it ({tasks}).",
   "agents.check.notYourTask":
@@ -9838,14 +9840,6 @@ export const en = {
   "noteAsk.doing.propose_sorting": "Organizing your Library",
   "noteAsk.doing.check_mind": "Checking the note",
   "noteAsk.doing.report_check": "Saving check results",
-  "noteAsk.check.partial.none.one": "No sentences were checked; 1 sentence is still unchecked.",
-  "noteAsk.check.partial.none.other":
-    "No sentences were checked; {left} sentences are still unchecked.",
-  "noteAsk.check.partial.one.one": "Checked 1 sentence; 1 sentence is still unchecked.",
-  "noteAsk.check.partial.one.other": "Checked 1 sentence; {left} sentences are still unchecked.",
-  "noteAsk.check.partial.other.one": "Checked {done} sentences; 1 sentence is still unchecked.",
-  "noteAsk.check.partial.other.other":
-    "Checked {done} sentences; {left} sentences are still unchecked.",
   "noteAsk.doing.read_canvas": "Reading a page",
   "noteAsk.doing.read_request": "Reading your request",
   "noteAsk.doing.hand_over_file": "Adding a file to your Library",
