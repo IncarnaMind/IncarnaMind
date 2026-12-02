@@ -114,7 +114,7 @@ function handlesIn(text: string): string[] {
 async function readMarks(core: Core, mindId: string) {
   const client = await connectToMind(core, mindId);
   await client.settled();
-  const spans = claimSpans(readMind(client));
+  const spans = claimSpans(readMind(client), null);
   client.doc.destroy();
   return spans;
 }
