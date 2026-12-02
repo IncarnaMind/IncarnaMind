@@ -833,6 +833,7 @@ export interface AgentCheckFrame {
 export interface AgentCheckSentence {
   n: number;
   text: string;
+  grouped?: string;
   frame?: number;
   cell?: string;
   row?: string;
@@ -5135,7 +5136,7 @@ export function createAgentAccess(
     build: (part: DrawnPart) => object,
     allowEmpty = false,
     includeUnchangedSheets = false,
-    howOf?: (framed: boolean, rows: boolean) => string,
+    howOf?: (framed: boolean, rows: boolean, sheets: boolean) => string,
   ): Promise<Judged<DrawnTask>> => {
     const take = (most: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
@@ -5193,7 +5194,11 @@ export function createAgentAccess(
           : undefined;
       const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
       const sentSheetFraming = sentSheets ? sheetFraming : undefined;
-      const how = howOf?.(drawn.value.framed === true, rowsAsked(sentSheets, sentSheetFraming));
+      const how = howOf?.(
+        drawn.value.framed === true,
+        rowsAsked(sentSheets, sentSheetFraming),
+        (sentSheets?.length ?? 0) > 0,
+      );
       heldTask = task;
       tasksGiven.push(task);
       let read: Awaited<ReturnType<typeof withPassages>>;
@@ -10564,7 +10569,8 @@ export function createAgentAccess(
               passages: part.passages,
               left: part.left,
               how: withSheetNotes(
-                part.how ?? howToJudge(mind.folderId, true),
+                part.how ??
+                  howToJudge(mind.folderId, true, false, false, (part.sheets?.length ?? 0) > 0),
                 part.sheetsNext,
                 part.sheetNotes,
               ),
@@ -10580,7 +10586,7 @@ export function createAgentAccess(
               buildDrawn,
               false,
               true,
-              (framed, rows) => howToJudge(mind.folderId, true, framed, rows),
+              (framed, rows, sheets) => howToJudge(mind.folderId, true, framed, rows, sheets),
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
@@ -10686,6 +10692,7 @@ export function createAgentAccess(
               false,
               framed === true,
               rowsAsked(sheets, sheetFraming),
+              (sheets?.length ?? 0) > 0,
             );
             const tooLongText = (count: number) =>
               count > 0
