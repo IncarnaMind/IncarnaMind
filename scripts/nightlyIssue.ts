@@ -128,9 +128,12 @@ export function failedTests(log: string): string[] {
     }
     if (listing) {
       const test = PLAYWRIGHT_TEST.exec(line);
-      if (test) names.add(normal(`${test[1]} › ${test[2]}`));
-      else if (line.trim() !== "") listing = false;
-      continue;
+      if (test) {
+        names.add(normal(`${test[1]} › ${test[2]}`));
+        continue;
+      }
+      if (line.trim() === "") continue;
+      listing = false;
     }
     const vitest = VITEST_FAIL.exec(line);
     if (vitest) {
@@ -157,10 +160,22 @@ export type Needs = Record<string, { result: string; outputs?: Record<string, st
 
 const FAILED = new Set(["failure", "timed_out", "startup_failure", "action_required"]);
 
-const failedStep = (job: Job) =>
-  job.steps.find((step) => step.conclusion !== null && FAILED.has(step.conclusion))?.name ??
-  job.steps.find((step) => step.conclusion === "cancelled")?.name ??
-  "the job failed";
+const failedSteps = (job: Job): string[] => {
+  const failed = job.steps
+    .filter((step) => step.conclusion !== null && FAILED.has(step.conclusion))
+    .map((step) => step.name);
+  if (failed.length > 0) return failed;
+  const cancelled = job.steps.find((step) => step.conclusion === "cancelled")?.name;
+  return cancelled ? [cancelled] : ["the job failed"];
+};
+
+const failedStep = (job: Job) => failedSteps(job)[0] ?? "the job failed";
+
+const stepCoveredByTests = (step: string, tests: readonly string[]): boolean =>
+  (/vitest|sandbox/i.test(step) && tests.some((test) => test.startsWith("tests/"))) ||
+  (!/\bbuild\b/i.test(step) &&
+    /playwright|packaged|spec|real engines/i.test(step) &&
+    tests.some((test) => test.startsWith("e2e/")));
 
 /** The Nightly workflow's night, from its jobs (and the logs of the ones that failed), checked against `needs`. */
 export function nightFromJobs(
@@ -178,7 +193,17 @@ export function nightFromJobs(
     } else if (job.conclusion !== null && FAILED.has(job.conclusion)) {
       measured = true;
       const tests = failedTests(logs.get(job.id) ?? "");
-      red.push(...(tests.length > 0 ? tests : [`${job.name}: ${failedStep(job)}`]));
+      const steps = failedSteps(job);
+      if (tests.length === 0) {
+        red.push(...steps.map((step) => `${job.name}: ${step}`));
+      } else {
+        red.push(...tests);
+        if (steps.length > 1) {
+          for (const step of steps) {
+            if (!stepCoveredByTests(step, tests)) red.push(`${job.name}: ${step}`);
+          }
+        }
+      }
     } else if (job.conclusion === "cancelled") {
       gaps.push({ what: job.name, why: "the job was cancelled" });
     }

@@ -439,6 +439,8 @@ test("the status footer doesn't move the tree when tagging starts or stops", asy
   // An empty Linked folder: its own Folder is listed, with nothing in it to tag.
   await mkdir(join(sources, "Projects"));
   await linkFolder(window, join(sources, "Projects"));
+  await expect(linkedFolderRow(window, "Projects")).toHaveAttribute("data-state", "empty");
+  await expect(window.getByTestId("linked-folder-nothing-to-read")).toBeVisible();
 
   const tree = window.getByTestId("sidebar-tree");
   const footer = window.getByTestId("sidebar-footer");

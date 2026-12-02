@@ -145,8 +145,16 @@ const { useAppStore } = await import("../../src/renderer/src/store");
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { useAnswers } = await import("../../src/renderer/src/answers");
 const { askInAssistant } = await import("../../src/renderer/src/conversations");
-const { askAgent, askedAbout, askToCheck, useAgentsToAsk, useOwnAiRunsHere, useReadAgentsToAsk } =
-  await import("../../src/renderer/src/askYourAi");
+const {
+  askAgent,
+  askedAbout,
+  askToCheck,
+  preloadAgentsToAsk,
+  useAgentsToAsk,
+  useAgentsToAskRead,
+  useOwnAiRunsHere,
+  useReadAgentsToAsk,
+} = await import("../../src/renderer/src/askYourAi");
 const { composerKey } = await import("../../src/renderer/src/composer");
 const { useFoldForOwnAi, useOwnAiPillAt } = await import("../../src/renderer/src/ownAiPanel");
 const { useQuietAssistant } = await import("../../src/renderer/src/quietAssistant");
@@ -439,6 +447,96 @@ describe("the agents read again as they were (#3943)", () => {
     for (const read of bridge.changed) read();
     await act(async () => undefined);
     expect(lists.at(-1)?.map((each) => each.name)).toEqual(["Claude Code", "VS Code"]);
+  });
+
+  // protects=a Note opened with no AI connected paints its foot on frame 0 instead of shifting while ownAiRunsHere walks PATH, and preloadAgentsToAsk seeds a Note's readers before its tab mounts (#1741)
+  test("a Note with no readers doesn't wait behind a slow ownAiRunsHere PATH check", async () => {
+    user(NO_MODEL, []);
+    const realOwnAiRunsHere = bridge.ownAiRunsHere;
+    const realListAgentsToAsk = bridge.listAgentsToAsk;
+    let releaseRuns: (value: string[]) => void = () => undefined;
+    bridge.ownAiRunsHere = () =>
+      new Promise<string[]>((resolve) => {
+        releaseRuns = resolve;
+      });
+    try {
+      const container = page.createElement("div", {});
+      page.body.append(container);
+      const root = createRoot(container);
+      unmount = async () => {
+        await act(() => root.unmount());
+        container.remove();
+      };
+      // Seed the app-wide read (`null`) with 0 agents while `ownAiRunsHere()` is still pending.
+      let rootRead: readonly AgentPairing[] | null = null;
+      const RootProbe = () => {
+        useReadAgentsToAsk(null);
+        rootRead = useAgentsToAskRead(null);
+        return null;
+      };
+      await act(async () => root.render(createElement(RootProbe)));
+      await act(async () => undefined);
+      expect(rootRead).toEqual([]);
+
+      // Opening a brand-new Meeting Note sees `[]` synchronously on its very first render.
+      const seenOnFirstRender: (readonly AgentPairing[] | null)[] = [];
+      const NoteProbe = ({ mindId }: { mindId: string }) => {
+        useReadAgentsToAsk(null);
+        useReadAgentsToAsk(mindId);
+        seenOnFirstRender.push(useAgentsToAskRead(mindId));
+        return null;
+      };
+      await act(async () =>
+        root.render(createElement(NoteProbe, { mindId: "fresh-meeting-note" })),
+      );
+      expect(seenOnFirstRender[0]).toEqual([]);
+
+      // Once `ownAiRunsHere` has resolved once, connecting an agent and preloading a Note seeds
+      // `byMind` without stalling on a slow repeat PATH check, while the background refresh still
+      // updates `runsHere` when it lands.
+      releaseRuns([]);
+      await act(async () => undefined);
+      const claude = pairing("Claude Code", "claude-code");
+      bridge.agents = [claude];
+      bridge.ownAiRunsHere = () =>
+        new Promise<string[]>((resolve) => {
+          releaseRuns = resolve;
+        });
+      bridge.listAgentsToAsk = async (mindId?: string | null) =>
+        mindId === "unreadable-note" ? [] : [claude];
+      await preloadAgentsToAsk("preloaded-meeting");
+
+      const seen: {
+        preloadedFirst: readonly AgentPairing[] | null | undefined;
+        unreadable: readonly AgentPairing[] | null;
+        readable: readonly AgentPairing[] | null;
+        runsHere: readonly string[];
+      } = { preloadedFirst: undefined, unreadable: null, readable: null, runsHere: [] };
+      const BothProbe = () => {
+        useReadAgentsToAsk(null);
+        useReadAgentsToAsk("unreadable-note");
+        useReadAgentsToAsk("readable-note");
+        const preloaded = useAgentsToAskRead("preloaded-meeting");
+        if (seen.preloadedFirst === undefined) seen.preloadedFirst = preloaded;
+        seen.unreadable = useAgentsToAskRead("unreadable-note");
+        seen.readable = useAgentsToAskRead("readable-note");
+        seen.runsHere = useOwnAiRunsHere();
+        return null;
+      };
+      await act(async () => root.render(createElement(BothProbe)));
+      await act(async () => undefined);
+      expect(seen.preloadedFirst?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.unreadable).toEqual([]);
+      expect(seen.readable?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.runsHere).toEqual([]);
+
+      releaseRuns(["claude-code"]);
+      await act(async () => undefined);
+      expect(seen.runsHere).toEqual(["claude-code"]);
+    } finally {
+      bridge.ownAiRunsHere = realOwnAiRunsHere;
+      bridge.listAgentsToAsk = realListAgentsToAsk;
+    }
   });
 });
 
