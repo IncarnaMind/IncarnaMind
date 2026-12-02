@@ -34,17 +34,39 @@
 export const attributesToMarks = (attrs, schema) => {
   const marks = [];
   const keyed = new Map();
+  let cache = schema._yMarkCache;
+  if (!cache) {
+    cache = new WeakMap();
+    schema._yMarkCache = cache;
+  }
+  const markOf = (name, rawAttrs) => {
+    const type = schema.marks[name];
+    if (!type || typeof rawAttrs !== 'object' || rawAttrs === null) {
+      return schema.mark(name, rawAttrs);
+    }
+    let byAttrs = cache.get(type);
+    if (!byAttrs) {
+      byAttrs = new WeakMap();
+      cache.set(type, byAttrs);
+    }
+    let built = byAttrs.get(rawAttrs);
+    if (!built) {
+      built = schema.mark(name, rawAttrs);
+      byAttrs.set(rawAttrs, built);
+    }
+    return built;
+  };
   for (const markName in attrs) {
     const name = yattr2markname(markName);
     if (schema.marks[name]?.spec.yPick) {
       keyed.set(name, [...(keyed.get(name) || []), { key: markName, attrs: attrs[markName] }]);
     } else {
-      marks.push(schema.mark(name, attrs[markName]));
+      marks.push(markOf(name, attrs[markName]));
     }
   }
   keyed.forEach((entries, name) => {
     const chosen = entries[entries.length === 1 ? 0 : schema.marks[name].spec.yPick(entries)];
-    if (chosen) marks.push(schema.mark(name, chosen.attrs));
+    if (chosen) marks.push(markOf(name, chosen.attrs));
   });
   return marks
 };

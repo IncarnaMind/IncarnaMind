@@ -146,6 +146,8 @@ export interface JudgedSentence extends WorkbookRowsApplying {
   otherwise?: readonly Citation[];
   /** The change the agent gave, kept only where its verdict takes one and its words can be (#3715). */
   change?: ClaimChange | null;
+  /** Why a supported/contradicted result lacked a confirmed Citation (#4040). */
+  evidenceProblem?: "no-cite" | "unknown-cite" | "changed-cite";
 }
 
 /** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
@@ -329,6 +331,8 @@ export interface EvidenceUnkeptResult {
   reason: string;
   /** True when the same sentence failed for the same reason twice back-to-back and was marked not checked. */
   ended: boolean;
+  /** The sentence text IncarnaMind holds for `n`, when asking the agent to report it again (#3973). */
+  text?: string;
 }
 
 /** Checks a newly built mark's raw evidence before writing it; null when retention accepts every cite. */
@@ -389,10 +393,14 @@ export interface LandedCheck {
   unreported: number[];
   /** Sentences whose enclosing framing changed before this report, left unmarked to draw again (#3973). */
   changed: number[];
+  /** Sentences left unmarked because every cite given was unknown (#4040). */
+  unknownCites?: number[];
+  /** Sentences left unmarked because a handle's Passage changed since it was read (#4040). */
+  changedCites?: number[];
   /** Sentence numbers reported that are not in this check (#3961). */
   unknown: number[];
-  /** Each change given that wasn't kept, and why. */
-  changesNotKept: { n: number; why: ChangeNotKept }[];
+  /** Each change given that wasn't kept, why, and the sentence text IncarnaMind holds for `n` (#3973). */
+  changesNotKept: { n: number; why: ChangeNotKept; text?: string }[];
   /** What of `rows` couldn't be read, as the agent wrote it (`workbookRowsApplying`, #3986). */
   rowsNotGiven?: string[];
   /** The keys of `rows` that aren't rows without figures, as the agent wrote them (#3986). */
@@ -405,7 +413,11 @@ export interface LandedCheck {
    * The results marked with an explanation in another language than the Note's, the first time in
    * this check a sentence's is, with the Note's language to report them again in (#3886).
    */
-  explainIn: { language: Language; sentences: number[] } | null;
+  explainIn: {
+    language: Language;
+    sentences: number[];
+    texts?: { n: number; text: string }[];
+  } | null;
   /** Results whose evidence couldn't be kept, either awaiting repair or ended as not checked (#3961). */
   evidenceUnkept: EvidenceUnkeptResult[];
   /** The id of each result this report marked, by its sentence's line (#3948). */
@@ -1808,8 +1820,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
         const unconfirmed: number[] = [];
         const changed: number[] = [];
+        const unknownCitesSet = new Set<number>();
+        const changedCitesSet = new Set<number>();
         const unknownSet = new Set<number>();
         const explainAgain: number[] = [];
+        const explainAgainTexts: { n: number; text: string }[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
         const rowsNotGiven = new Set<string>();
         const rowsNotListed = new Set<string>();
@@ -1826,6 +1841,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           return applying(said, cellRef);
         };
         const evidenceUnkept: EvidenceUnkeptResult[] = [];
+        const heldTextOf = (sentence: Line): string =>
+          sentence.inWorkbookCell ? sentence.text : sentence.said;
         const reported = new Set<number>();
         const landedResult = new Set<number>();
         const results = new Map<string, string>();
@@ -1963,13 +1980,23 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (reported.has(each.n)) continue;
           // In a shared check a sentence lands from the one task that holds it (#3946).
           if (share && share.held.get(lineId(sentence)) !== task) continue;
-          reported.add(each.n);
           const id = lineId(sentence);
           if (framingChanged.has(each.n)) {
+            reported.add(each.n);
             changed.push(each.n);
             if (share && share.held.get(id) === task && share.held.delete(id)) share.left += 1;
             continue;
           }
+          // A Supported or Contradicted result whose cites are unknown or point to a changed
+          // Passage is never marked: it stays open so the agent can fetch fresh handles (#4040).
+          if (each.evidenceProblem === "unknown-cite" || each.evidenceProblem === "changed-cite") {
+            if (each.evidenceProblem === "changed-cite") changedCitesSet.add(each.n);
+            else unknownCitesSet.add(each.n);
+            continue;
+          }
+          reported.add(each.n);
+          unknownCitesSet.delete(each.n);
+          changedCitesSet.delete(each.n);
           const { worked } = each;
           if (
             worked === null ||
@@ -2122,6 +2149,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 cite: badEvidence.cite,
                 reason: badEvidence.reason,
                 ended: false,
+                text: heldTextOf(sentence),
               });
             }
             continue;
@@ -2220,6 +2248,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   cite: firstCiteOf(item.fullMark),
                   reason: keptOne.reason,
                   ended: false,
+                  text: heldTextOf(item.sentence),
                 });
                 continue;
               }
@@ -2250,9 +2279,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ) {
             explainAsked.add(item.id);
             explainAgain.push(item.each.n);
+            explainAgainTexts.push({ n: item.each.n, text: heldTextOf(item.sentence) });
           }
           if (item.givenChangeVal && "notKept" in item.givenChangeVal) {
-            changesNotKept.push({ n: item.each.n, why: item.givenChangeVal.notKept });
+            changesNotKept.push({
+              n: item.each.n,
+              why: item.givenChangeVal.notKept,
+              text: heldTextOf(item.sentence),
+            });
           }
           if (item.workbookItem)
             deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
@@ -2278,6 +2312,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           return openIds.has(lineId(sentence)) ? [n] : [];
         });
         const unknown = [...unknownSet].sort((a, b) => a - b);
+        const unknownCites = [...unknownCitesSet].sort((a, b) => a - b);
+        const changedCites = [...changedCitesSet].sort((a, b) => a - b);
         for (const [index, sentence] of sentences.entries()) {
           if (!share) continue;
           const n = numberOf(index);
@@ -2315,6 +2351,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             unconfirmed,
             unreported,
             changed,
+            ...(unknownCites.length > 0 && { unknownCites }),
+            ...(changedCites.length > 0 && { changedCites }),
             unknown,
             changesNotKept,
             rowsNotGiven: [...rowsNotGiven],
@@ -2323,7 +2361,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(rowsNotGiven.size > 0 && rowExample !== undefined && { rowExample }),
             explainIn:
               language !== null && explainAgain.length > 0
-                ? { language, sentences: explainAgain }
+                ? { language, sentences: explainAgain, texts: explainAgainTexts }
                 : null,
             evidenceUnkept,
             results,
@@ -2723,7 +2761,7 @@ function onEachValue(
 }
 
 function resultOf(
-  { verdict, explanation }: JudgedSentence,
+  { verdict, explanation, evidenceProblem }: JudgedSentence,
   evidence: readonly Citation[],
   libraryVersions: readonly CheckedVersion[],
 ): ClaimCheckResult {
@@ -2754,7 +2792,14 @@ function resultOf(
   };
   if (verdict === "supported" || verdict === "contradicted") {
     // The one thing IncarnaMind confirms: the verdict's quote is in its Document.
-    if (!quoted) return { verdict: "not-checked", reason: "no-evidence", detail: null, ...read };
+    if (!quoted) {
+      return {
+        verdict: "not-checked",
+        reason: evidenceProblem === "no-cite" ? "no-quote" : "no-evidence",
+        detail: null,
+        ...read,
+      };
+    }
     return { verdict, evidence: quoted, says: explanation, unsupported: null, ...judgment };
   }
   return {

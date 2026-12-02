@@ -1045,9 +1045,10 @@ function partedLibrary(
   /** The Passages a part's one text with handles gives, by the handle before each sentence. */
   const handled = (text: string | undefined) => [
     ...new Set(
-      [...(text ?? "").matchAll(/\[cite:([a-z0-9]+)\.(\d+)\]/g)].flatMap(
-        (found) => registry.lookup("pairing", found[1] ?? "", Number(found[2]))?.passageId ?? [],
-      ),
+      [...(text ?? "").matchAll(/\[cite:([a-z0-9]+)\.(\d+)\]/g)].flatMap((found) => {
+        const resolved = registry.resolve("pairing", found[1] ?? "", Number(found[2]));
+        return resolved.status === "ok" ? [resolved.passageId] : [];
+      }),
     ),
   ];
   return {

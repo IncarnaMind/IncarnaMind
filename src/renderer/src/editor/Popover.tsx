@@ -136,15 +136,17 @@ export function Popover({
         const away = middlewareData.hide?.referenceHidden === true;
         // The height it was placed at, not the one it has now: it can have changed since.
         const placedAt = (middlewareData.heightPlaced as { height: number } | undefined)?.height;
-        const edge =
+        const left = `${x}px`;
+        const top = fromBottom && placedAt !== undefined ? "auto" : `${y}px`;
+        const bottom =
           fromBottom && placedAt !== undefined
-            ? { top: "auto", bottom: `${document.documentElement.clientHeight - (y + placedAt)}px` }
-            : { top: `${y}px` };
-        Object.assign(element.style, {
-          left: `${x}px`,
-          ...edge,
-          visibility: away ? "hidden" : "visible",
-        });
+            ? `${document.documentElement.clientHeight - (y + placedAt)}px`
+            : "";
+        const visibility = away ? "hidden" : "visible";
+        if (element.style.left !== left) element.style.left = left;
+        if (element.style.top !== top) element.style.top = top;
+        if (element.style.bottom !== bottom) element.style.bottom = bottom;
+        if (element.style.visibility !== visibility) element.style.visibility = visibility;
         if (!shown) {
           // Hidden until placed, so it can only grow from its anchor and take the focus now.
           enterFrom(element, anchor.getBoundingClientRect(), {
@@ -159,15 +161,29 @@ export function Popover({
         entered.current = true;
       });
     };
+    let frame = 0;
+    let firstPlaced = false;
+    const schedulePlace = () => {
+      if (!firstPlaced) {
+        firstPlaced = true;
+        place();
+        return;
+      }
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        place();
+      });
+    };
     const stopFollowing = autoUpdate(
       anchor,
       element,
-      place,
+      schedulePlace,
       still ? { elementResize: false, layoutShift: false } : undefined,
     );
     const followed = following.current?.();
     const askBox = noteAskBoxOf(anchor);
-    const resized = followed || askBox ? new ResizeObserver(place) : null;
+    const resized = followed || askBox ? new ResizeObserver(schedulePlace) : null;
     if (followed) resized?.observe(followed);
     if (askBox && askBox !== followed) resized?.observe(askBox);
     registerNativePopover(element);
@@ -204,6 +220,7 @@ export function Popover({
     document.addEventListener("pointerdown", dismissOnPressOutside, true);
     document.addEventListener("keydown", dismissOnEscape, true);
     return () => {
+      cancelAnimationFrame(frame);
       unregisterNativePopover(element);
       stopFollowing();
       resized?.disconnect();

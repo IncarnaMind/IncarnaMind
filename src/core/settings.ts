@@ -277,6 +277,7 @@ const deviceScope: Scope<DeviceSettings> = {
   defaults: {
     // DESIGN.md: the sidebar is 248px by default.
     sidebarWidth: 248,
+    noteColumnWidth: 360,
     sidebarHidden: false,
     sandboxNoticeDismissed: false,
     openedBefore: false,
@@ -323,6 +324,7 @@ const deviceScope: Scope<DeviceSettings> = {
   },
   validators: {
     sidebarWidth: isPaneWidth,
+    noteColumnWidth: isPaneWidth,
     sidebarHidden: isBoolean,
     sandboxNoticeDismissed: isBoolean,
     openedBefore: isBoolean,

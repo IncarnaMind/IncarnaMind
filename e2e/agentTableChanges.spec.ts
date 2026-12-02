@@ -136,7 +136,7 @@ test("an agent's rows and cell land in a Note's table in one call, every other c
           mindId: made.mindId,
           named: true,
         });
-        const name = /^(¶\d+)$/m.exec(read.markdown)?.[1];
+        const name = /^(¶\d+) \(table, \d+ rows\)$/m.exec(read.markdown)?.[1];
         const rows = read.markdown
           .split("\n")
           .filter((line) => line.startsWith("| "))

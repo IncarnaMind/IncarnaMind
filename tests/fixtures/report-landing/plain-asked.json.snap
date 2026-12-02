@@ -807,7 +807,7 @@
         "check": {
           "action": "check-against-documents",
           "state": "not-checked",
-          "reason": "no-evidence",
+          "reason": "no-quote",
           "detail": null,
           "providerId": null,
           "modelId": "Claude Code",
@@ -842,7 +842,7 @@
               "says": null,
               "unsupported": null,
               "calculation": null,
-              "reason": "no-evidence",
+              "reason": "no-quote",
               "detail": null,
               "versions": [],
               "excluded": [],

@@ -1615,6 +1615,7 @@ export const en = {
   "claim.reason.empty": "The model gave an empty reply.",
   "claim.reason.cut-short": "The model’s reply reached its length limit and was cut short.",
   "claim.reason.no-evidence": "Verdict hidden: the model’s quote isn’t in that Document.",
+  "claim.reason.no-quote": "Verdict hidden: the model gave no quote.",
   "claim.reason.number-unquoted":
     "Verdict hidden: no quote found gives this number, and this model can’t work it out from the Documents’ numbers. Compare it with your Document.",
   "claim.reason.number-not-worked-out":
@@ -5606,6 +5607,8 @@ export const en = {
   "checkRecord.models.one": "{model}, 1 sentence check",
   "checkRecord.models.other": "{model}, {count} sentence checks",
   "checkRecord.kind.sentence": "Sentence",
+  "checkRecord.kind.part": "Part",
+  "checkRecord.kind.passage": "Passage",
   "checkRecord.kind.citation": "Citation",
   "checkRecord.sentences.heading": "Sentences checked against the Documents ({count})",
   "checkRecord.sentences.none": "No sentence has been checked.",
@@ -5630,6 +5633,8 @@ export const en = {
   "checkRecord.column.service": "Service",
   "checkRecord.column.checked": "Checked (UTC)",
   "checkRecord.column.person": "Checked by a person",
+  "checkRecord.column.sentenceNumber": "Sentence number",
+  "checkRecord.keptInsideUnnamed": "Kept inside its Folder",
   "checkRecord.person": "{name} · {time}",
   "checkRecord.notInNote": "Not in this note now",
   "checkRecord.person.changed": "{name} · {time} · changed since",
@@ -9004,6 +9009,8 @@ export const en = {
     "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
   "agents.problem.changed":
     "This note changed after the agent read it. Read it again, then propose the changes again.",
+  "agents.problem.passageChanged":
+    "That passage in “{document}” changed since it was read. Read “{document}” again with cited: true.",
   "agents.problem.waiting":
     "{paragraph} already has changes waiting in IncarnaMind. Accept or reject them there first.",
   "agents.problem.checkUnshared":
@@ -9079,6 +9086,7 @@ export const en = {
     "Sentence {n} wasn’t marked because {cite} couldn’t be kept; cite that passage again with cite or run_analysis, then report sentence {n} again.",
   "agents.check.evidenceUnkept.ended":
     "Sentence {n} was marked not checked because {cite} couldn’t be kept; continue with any remaining sentences.",
+  "agents.check.reasonKeptInside": "The reason is kept inside a Folder this agent doesn’t reach.",
   "agents.check.unknownSentence.one": "Sentence {sentences} is not in this check.",
   "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
   "agents.check.alreadyReported.one": "Sentence {sentences} was already reported in this check.",
@@ -9093,6 +9101,17 @@ export const en = {
     "Sentences {sentences} have results from the check of every sentence again, which began after this page was given: those results stand, and this report’s results for them weren’t kept.",
   "agents.check.nextPageFailed":
     "Your report landed, but the note’s next sentences couldn’t be given; call {call} to continue.",
+  "agents.check.unknownCites.one":
+    "Sentence {sentences} wasn’t marked because its Citations aren’t known. Call search or read_passages with cited: true for new handles, then report again.",
+  "agents.check.unknownCites":
+    "Sentences {sentences} weren’t marked because their Citations aren’t known. Call search or read_passages with cited: true for new handles, then report again.",
+  "agents.check.changedCites.one":
+    "Sentence {sentences} wasn’t marked because that passage in {documents} changed since it was read. Read {documents} again with cited: true, then report again.",
+  "agents.check.changedCites":
+    "Sentences {sentences} weren’t marked because those passages in {documents} changed since they were read. Read {documents} again with cited: true, then report again.",
+  "agents.check.changedCites.fallbackDocument": "that Document",
+  "agents.check.handleChanged":
+    "That passage in “{document}” changed since it was read; read “{document}” again with cited: true.",
   "agents.check.nextDrawFailed":
     "Your report landed, but searching Documents for the next sentences failed; call check_mind_yourself to continue.",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",
@@ -9181,6 +9200,7 @@ export const en = {
     "No change was kept for sentence {sentences}: it holds the character that stands for a Citation or figure in the sentence. To give one, report that sentence again with the same verdict and only the words around it.",
   "agents.check.changeTooLong":
     "No change was kept for sentence {sentences}: it is longer than one sentence can be ({max} characters). To give one, report that sentence again with the same verdict and a change of that sentence alone.",
+  "agents.check.sentenceHeld": "Sentence {n}: “{text}”",
   "agents.check.explainInChinese":
     "Marked with an explanation in English, and the note is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
   "agents.check.explainInEnglish":
@@ -9260,6 +9280,9 @@ export const en = {
   // language, as read_mind's description names it (#3753).
   "agents.mind.yours": "✓",
   "agents.mind.yoursRemoved": "✗",
+  "agents.mind.table": "(table, {rows})",
+  "agents.mind.rows.one": "1 row",
+  "agents.mind.rows.other": "{rows} rows",
   "agents.mind.busy": "(being written)",
   // Before a paragraph of a note the agent wrote that holds the User's own words (#3371).
   "agents.mind.usersWrote": "(the User wrote this)",
@@ -9295,6 +9318,8 @@ export const en = {
     "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
   "agents.propose.citationHandleChanged":
     "Not attached: the Document changed since it was read, and this sentence is no longer where it was. Read it again with cited: true.",
+  "agents.propose.citationHandleChangedNamed":
+    "Not attached: that passage in “{document}” changed since it was read. Read “{document}” again with cited: true.",
   "agents.propose.citationMalformed":
     "Not attached: malformed citation tag. Use a sentence handle from cited: true, [cite:passageId: exact quote], or a token from cite.",
   "agents.propose.citationTooManyFiles":
@@ -9310,6 +9335,11 @@ export const en = {
     "It waits for the User in the note, and so do your earlier changes in this request: together they rewrite most of their own text, so they can choose Apply or Discard.",
   "agents.propose.windowGoneWithEarlier":
     "It waits for the User in the note, and so do your earlier changes in this request: the window they asked from has closed or reloaded, so they accept or reject them there.",
+  "agents.propose.moved.on.higher": "Names you read from {from} on are now {count} higher.",
+  "agents.propose.moved.on.lower": "Names you read from {from} on are now {count} lower.",
+  "agents.propose.moved.range.higher": "Names you read from {from} to {to} are now {count} higher.",
+  "agents.propose.moved.range.lower": "Names you read from {from} to {to} are now {count} lower.",
+  "agents.propose.moved.one": "The paragraph you read as {from} is now {now}.",
   "agents.propose.ownOutsideSelection":
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
   "agents.propose.firstAdd":
@@ -9334,6 +9364,23 @@ export const en = {
     "{name} changes a table another change in this call changes too: send the table once, whole, to its name.",
   "agents.propose.tableAndText":
     "{name} is in a table: send one table alone, which replaces it there, and other text as a change of its own after the table.",
+  "agents.propose.tableWords":
+    "{name} is a table of {rows}: text that is no table would take its place. To add the text before it, send it to {before}; to change the table, send it whole as a table; to take it out, send {name} with remove.",
+  "agents.propose.tableWordsWithTable":
+    "{name} is a table of {rows}: text that is no table would take its place. To add the text before it, send the text and then the table, whole, to {name}; to change the table, send it whole as a table; to take it out, send {name} with remove.",
+  "agents.propose.tableTakenOut": "The table {name} is taken out, with its {rows}.",
+  "agents.propose.tableTakenOutWaits":
+    "The table {name}, with its {rows}, goes once the User applies this change.",
+  "agents.propose.alsoTakesOutWaits.one":
+    "Once the User applies this change, it also takes out {names}, which you didn’t name.",
+  "agents.propose.alsoTakesOutWaits.other":
+    "Once the User applies this change, it also takes out {count} paragraphs you didn’t name: {names}.",
+  "agents.propose.alsoTookOut.one": "This also took out {names}, which you didn’t name.",
+  "agents.propose.alsoTookOut.other":
+    "This also took out {count} paragraphs you didn’t name: {names}.",
+  "agents.propose.namesFromTo": "{from} to {to}",
+  "agents.propose.namesMore": "{count} more",
+  "agents.propose.namesJoin": ", ",
   "agents.propose.tableWidth":
     "In {name}, a row has {sent} cells and the table has {expected} columns: send each row with {expected} cells, an empty one as | |.",
   "agents.propose.tableHandle":
@@ -9954,6 +10001,7 @@ export const en = {
   "noteColumn.made.waiting.one": "1 change waits",
   "noteColumn.made.waiting.other": "{count} changes wait",
   "noteColumn.close": "Hide conversation",
+  "noteColumn.resize": "Resize the conversation: ← and → move it; double-click resets its width",
   "noteColumn.worked": "Worked for {seconds}s",
   "noteColumn.model": "Model for this note’s conversation",
   // Before a request here has named its model: the box names none.
