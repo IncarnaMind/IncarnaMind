@@ -172,7 +172,13 @@ describe("the agents IncarnaMind is set up in", () => {
   // protects=every command-line AI whose Note conversation needs no set-up is declared once in clients.ts, matches HOSTED_CLIENTS, carries an install URL, and distinguishes its CLI command from a desktop app; fails_when=a Note-conversation CLI is missing noteConversation or installUrl, HOSTED_CLIENTS drifts from clients.ts, or ChatGPT.app alone counts as the Codex CLI
   it("declares every Note-conversation CLI capability in clients.ts and distinguishes CLI commands from desktop apps", async () => {
     const noteCli = AGENT_CLIENT_DEFINITIONS.filter((each) => each.noteConversation === true);
-    expect(noteCli.map((each) => each.id)).toEqual(["claude-code", "codex", "opencode"]);
+    expect(noteCli.map((each) => each.id)).toEqual([
+      "claude-code",
+      "codex",
+      "opencode",
+      "gemini-cli",
+      "qwen-code",
+    ]);
     expect(NOTE_CONVERSATION_CLIENTS).toEqual(noteCli.map((each) => each.id));
     expect(HOSTED_CLIENTS).toEqual(noteCli.map((each) => each.id));
     for (const client of AGENT_CLIENT_DEFINITIONS) {

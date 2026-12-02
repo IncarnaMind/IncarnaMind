@@ -205,6 +205,12 @@ const testOwnCodex =
 /** Test-only launch flag: the same for the User's OpenCode (#3653), so no test starts the computer's own `opencode`. */
 const testOwnOpenCode =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_OPENCODE : undefined;
+/** Test-only launch flag: the same for the User's Gemini CLI (#4049). */
+const testOwnGemini =
+  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_GEMINI : undefined;
+/** Test-only launch flag: the same for the User's Qwen Code (#4049). */
+const testOwnQwen =
+  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_QWEN : undefined;
 /** Test-only launch flag: the run's time bound, in ms, so a spec sees a run end at it without waiting 15 minutes. */
 const testOwnAiRunMs =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_RUN_MS ?? 0) : 0;
@@ -1239,11 +1245,13 @@ export async function createElectronAdapters(
           }),
         }
       : {
-          ...((testOwnAi || testOwnCodex || testOwnOpenCode) && {
+          ...((testOwnAi || testOwnCodex || testOwnOpenCode || testOwnGemini || testOwnQwen) && {
             ownAi: createOwnAiWhenPlaced(ownAiPlaces, {
               command: testOwnAi ?? null,
               codexCommand: testOwnCodex ?? null,
               opencodeCommand: testOwnOpenCode ?? null,
+              geminiCommand: testOwnGemini ?? null,
+              qwenCommand: testOwnQwen ?? null,
               ...(testOwnAiStallMs > 0 && {
                 stallMs: testOwnAiStallMs,
                 codexStallMs: testOwnAiStallMs,

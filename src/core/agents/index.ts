@@ -1355,7 +1355,11 @@ export function createAgents(options: AgentsOptions) {
       called?: (call: RunCall) => void,
       onRepeated?: CheckRun["onRepeated"],
       runPrefix?: string,
-    ): { launch: AgentLaunch; end(): Promise<void> } {
+    ): {
+      launch: AgentLaunch;
+      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      end(): Promise<void>;
+    } {
       askedChecks.withdraw(mindId);
       return grantFor(pairingId, {
         kind: "check",
@@ -1381,7 +1385,11 @@ export function createAgents(options: AgentsOptions) {
       called?: (call: RunCall) => void,
       onRepeated?: CheckRun["onRepeated"],
       runPrefix?: string,
-    ): { launch: AgentLaunch; end(): Promise<void> } {
+    ): {
+      launch: AgentLaunch;
+      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      end(): Promise<void>;
+    } {
       const targetId = replyTargetId(turnId);
       askedChecks.withdraw(targetId);
       return grantFor(pairingId, {

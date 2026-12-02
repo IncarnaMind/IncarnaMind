@@ -150,6 +150,7 @@ async function prepareOpenCodeRun(
       // when a server is passed here, so `incarnamind_note` comes solely from
       // `OPENCODE_CONFIG_CONTENT` (#3966).
       mcpServers: [],
+      instructions: { kind: "delivered" },
       clientCapabilities: {
         _meta: { "opencode/child-session-updates": true },
       },

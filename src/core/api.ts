@@ -1,4 +1,5 @@
 import type { NodeJSON } from "../shared/blockJson";
+import type { NoteConversationClientId } from "./agents/clientDefinitions";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -13943,7 +13944,7 @@ export interface NoteAction {
    * may not be the one asking (Claude Code's CLAUDE.md, .claude/ and .mcp.json; Codex's .codex/,
    * .agents/ and its own home; OpenCode's opencode.json, .opencode/, config folder and opencode.db).
    */
-  steers?: AgentClientId;
+  steers?: NoteConversationClientId;
   /** For a file: where it really leads can't be told (a loop of links, say), so it is asked about. */
   unsure?: true;
   /** For a command: it keeps running in the background, or runs outside the AI's own sandbox. */
@@ -16966,7 +16967,7 @@ export interface CoreApi {
    * The command-line AIs a request at a Note's foot can run on here, by their pairing's client: each
    * one's command is on this computer's path (ADR-0034). Looking starts nothing.
    */
-  ownAiRunsHere(): Promise<AgentClientId[]>;
+  ownAiRunsHere(): Promise<NoteConversationClientId[]>;
   /**
    * The file an outside agent handed over that this Note checks, with its versions (#3412); null
    * for a Note that checks none.

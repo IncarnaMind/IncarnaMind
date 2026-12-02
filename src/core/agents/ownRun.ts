@@ -31,6 +31,7 @@ import {
   type RunCall,
   replyTargetId,
 } from "./askedChecks";
+import { isSealedCheckClient } from "./clients";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
 const INSTRUCTIONS = [
@@ -98,7 +99,11 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
-  ): { launch: AgentLaunch; end(): Promise<void> };
+  ): {
+    launch: AgentLaunch;
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    end(): Promise<void>;
+  };
   replyCheckGrant?(
     pairingId: string,
     turnId: string,
@@ -107,7 +112,11 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
-  ): { launch: AgentLaunch; end(): Promise<void> };
+  ): {
+    launch: AgentLaunch;
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    end(): Promise<void>;
+  };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
   /**
@@ -152,9 +161,9 @@ type CheckTarget =
       scopeMindId: string;
     };
 
-/** The command line a pairing's agent runs on, if IncarnaMind can start it for a check. */
+/** The command line a pairing's agent runs on, if IncarnaMind can start it for a sealed check. */
 export const ownAiClientOf = (pairing: AgentPairing): OwnAiClient | null =>
-  pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
+  isSealedCheckClient(pairing.client) ? pairing.client : null;
 
 export function createOwnAiChecks(options: OwnAiChecksOptions) {
   const running = new Map<
@@ -518,6 +527,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         .run({
           client,
           server: runGrant.launch,
+          ...(runGrant.waitForToolsListed && { waitForToolsListed: runGrant.waitForToolsListed }),
           tools: CHECK_RUN_TOOLS,
           instructions: share ? NOTE_INSTRUCTIONS : INSTRUCTIONS,
           prompt,

@@ -233,14 +233,19 @@ const rowsOf = (out: string): ProcessRow[] =>
 /** Each process as `ps` lists it; none where it can't be read. */
 const listProcesses = (): Promise<ProcessRow[]> =>
   new Promise((resolve) => {
-    execFile("/bin/ps", PS_ARGS, PS_OPTIONS, (error, out) => {
-      if (error) {
-        console.warn("Could not list the processes a run started:", error.message);
-        resolve([]);
-        return;
-      }
-      resolve(rowsOf(out));
-    });
+    try {
+      execFile("/bin/ps", PS_ARGS, PS_OPTIONS, (error, out) => {
+        if (error) {
+          console.warn("Could not list the processes a run started:", error.message);
+          resolve([]);
+          return;
+        }
+        resolve(rowsOf(out));
+      });
+    } catch (error) {
+      console.warn("Could not list the processes a run started:", error);
+      resolve([]);
+    }
   });
 
 /** The same, at once: for the moment a run is asked to end, when nothing may be awaited. */

@@ -8121,6 +8121,8 @@ export const zhCN = {
   "consent.flow.hosted-agents.purpose":
     "在你点“核对”、在笔记底部提问或在通话中使用通话助手时，在这台电脑上启动你自己的 AI",
   "consent.flow.hosted-agents.purpose.opencode": "在你于笔记底部提问时，在这台电脑上启动 OpenCode",
+  "consent.flow.hosted-agents.purpose.noteAndCheck":
+    "在你点“核对”或在笔记底部提问时，在这台电脑上启动你自己的 AI",
   "consent.flow.agent-install": "安装 Claude Code",
   "consent.flow.agent-install.purpose": "从 Anthropic 下载并安装 Claude Code 到你的用户文件夹",
   "consent.data.installer-request":

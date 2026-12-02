@@ -8671,6 +8671,8 @@ export const en = {
     "start your own AI on this computer when you press Check, ask in a note, or ask call help",
   "consent.flow.hosted-agents.purpose.opencode":
     "start OpenCode on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.noteAndCheck":
+    "start your own AI on this computer when you press Check or ask in a note",
   "consent.flow.agent-install": "Install Claude Code",
   "consent.flow.agent-install.purpose":
     "download and install Claude Code from Anthropic into your user folder",

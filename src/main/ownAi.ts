@@ -46,14 +46,18 @@ import {
   CODEX_THREADS,
   CONVERSATION_KEY,
   createMover,
+  GEMINI_SESSIONS,
   isOwnFolder,
   OPENCODE_SESSIONS,
   type OwnAiPlaces,
+  QWEN_SESSIONS,
   RECORD,
   RUNNING,
   realFolder,
   removeEmpty,
 } from "./conversationsFolder";
+import { findGemini, geminiStatus, geminiVersion } from "./gemini";
+import { runGeminiConversation, runGeminiSealedCheck, sweepGeminiRuns } from "./geminiAcp";
 import { keptBytes, told } from "./keptBytes";
 import {
   findOpenCode,
@@ -72,6 +76,8 @@ import {
   opencodeDataOf,
   opencodeDbOf,
 } from "./ownPlaces";
+import { findQwen, qwenStatus, qwenVersion } from "./qwen";
+import { runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
 import { quotingNow, sayingNow, writingNow } from "./streamedInput";
 
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
@@ -362,6 +368,8 @@ export function createOwnAi({
   command = "claude",
   codexCommand = "codex",
   opencodeCommand = "opencode",
+  geminiCommand = "gemini",
+  qwenCommand = "qwen",
   conversations,
   formerConversations,
   runMs = RUN_MS,
@@ -380,6 +388,8 @@ export function createOwnAi({
   command?: string | null;
   codexCommand?: string | null;
   opencodeCommand?: string | null;
+  geminiCommand?: string | null;
+  qwenCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
   /** How long each request may take before it is stopped. */
@@ -442,7 +452,13 @@ export function createOwnAi({
   };
   /** IncarnaMind's records the data folder kept, moved out first: each request needs its own. */
   const recordsMoved = (async () => {
-    for (const records of [RUNNING, CODEX_THREADS, OPENCODE_SESSIONS])
+    for (const records of [
+      RUNNING,
+      CODEX_THREADS,
+      OPENCODE_SESSIONS,
+      GEMINI_SESSIONS,
+      QWEN_SESSIONS,
+    ])
       await within(moveMs, moveOf(records));
   })();
   void recordsMoved
@@ -468,6 +484,8 @@ export function createOwnAi({
         join(from, key),
         join(from, CODEX_THREADS, `${key}.json`),
         join(from, OPENCODE_SESSIONS, `${key}.json`),
+        join(from, GEMINI_SESSIONS, `${key}.json`),
+        join(from, QWEN_SESSIONS, `${key}.json`),
       ];
       // Working with some of its files left behind would leave them out of the conversation.
       if (!moved || !(await Promise.all(places.map(gone))).every((each) => each === true)) {
@@ -991,12 +1009,214 @@ export function createOwnAi({
     return runOpenCodeOwn(request, path, request.conversation, request.own);
   }
 
-  // A run's folder that outlived its app holds what Codex logged of a Note or an OpenCode grant token.
+  const keepAcpSession = async (records: string, what: string, key: string, id: string) => {
+    const sessions = await idsIn(await recordFiles(records, key), what);
+    if (sessions.includes(id)) return;
+    const folder = join(keptIn ?? "", records);
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    const aside = join(folder, `.${randomUUID()}.tmp`);
+    try {
+      await writeFile(aside, JSON.stringify([...sessions, id]), { mode: 0o600 });
+      await rename(aside, join(folder, `${basename(folderOf(key))}.json`));
+    } finally {
+      await rm(aside, { force: true });
+    }
+  };
+
+  async function runSimpleAcpOwn(
+    agent: "Gemini CLI" | "Qwen Code",
+    records: string,
+    what: string,
+    runnerFn: typeof runGeminiConversation,
+    request: Parameters<OwnAiRunner["run"]>[0],
+    path: string,
+    version: string,
+    conversation: NonNullable<Parameters<OwnAiRunner["run"]>[0]["conversation"]>,
+    own: NonNullable<Parameters<OwnAiRunner["run"]>[0]["own"]>,
+  ): ReturnType<OwnAiRunner["run"]> {
+    const ready = await folderReady(conversation.key);
+    if (ready.kind === "failed") return ready;
+    const cwd = ready.folder;
+    let session: string | null = null;
+    try {
+      session = conversation.resume
+        ? ((await idsIn(await recordFiles(records, conversation.key), what)).at(-1) ?? null)
+        : null;
+    } catch (error) {
+      console.warn(`A request of a Note's conversation on ${agent} couldn't continue:`, error);
+      return { kind: "failed", reason: "other" };
+    }
+    if (conversation.resume && session === null) {
+      return { kind: "failed", reason: "lost-conversation" };
+    }
+    let waiting = 0;
+    const worked = workingTime(runMs, () => waiting > 0);
+    const signal = AbortSignal.any([request.signal, worked.signal]);
+    const asking: typeof own = {
+      ...own,
+      ask: (question, until) => {
+        waiting++;
+        return own.ask(question, until).finally(() => {
+          waiting--;
+        });
+      },
+    };
+    try {
+      return await runnerFn({
+        path,
+        version,
+        cwd,
+        server: request.server,
+        ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
+        ...(opencodeToolsReadyMs !== undefined && { toolsReadyMs: opencodeToolsReadyMs }),
+        ...(opencodeToolsSettleMs !== undefined && { toolsSettleMs: opencodeToolsSettleMs }),
+        ...(opencodeScratchRoot !== undefined && { scratchRoot: opencodeScratchRoot }),
+        instructions: request.instructions,
+        prompt: request.prompt,
+        session,
+        kept: (id) => keepAcpSession(records, what, conversation.key, id),
+        own: asking,
+        ...(request.model && { model: request.model }),
+        ...(request.listModels && { listModels: true }),
+        ...(request.progress && { progress: request.progress }),
+        ...(request.started && { started: request.started }),
+        signal,
+        stopSignal: request.signal,
+        maxBytes: maxRunBytes,
+        maxReplyChars: MAX_REPLY_CHARS,
+        stallMs,
+        ...(opencodeStepMs !== undefined && { stepMs: opencodeStepMs }),
+        settleMs,
+        ...(noted && { processes: noted }),
+      });
+    } catch (error) {
+      if (request.signal.aborted) throw error;
+      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+      if (signal.aborted) return { kind: "failed", reason: "timeout" };
+      if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+      console.warn(
+        `A request of a Note's conversation on ${agent} failed:`,
+        error instanceof Error ? error.message : "unknown",
+      );
+      return { kind: "failed", reason: "other" };
+    } finally {
+      worked.end();
+    }
+  }
+
+  async function runSimpleAcpCheck(
+    agent: "Gemini CLI" | "Qwen Code",
+    runnerFn: typeof runGeminiSealedCheck,
+    request: Parameters<OwnAiRunner["run"]>[0],
+    path: string,
+  ): ReturnType<OwnAiRunner["run"]> {
+    if (request.tools === "all") return { kind: "failed", reason: "unsupported" };
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(runMs)]);
+    try {
+      return await runnerFn({
+        path,
+        server: request.server,
+        tools: request.tools,
+        instructions: request.instructions,
+        prompt: request.prompt,
+        ...(opencodeScratchRoot !== undefined && { scratchRoot: opencodeScratchRoot }),
+        ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
+        ...(opencodeToolsReadyMs !== undefined && { toolsReadyMs: opencodeToolsReadyMs }),
+        ...(opencodeToolsSettleMs !== undefined && { toolsSettleMs: opencodeToolsSettleMs }),
+        ...(request.progress && { progress: request.progress }),
+        ...(request.started && { started: request.started }),
+        signal,
+        maxBytes: maxRunBytes,
+        maxReplyChars: MAX_REPLY_CHARS,
+        stallMs,
+        ...(opencodeStepMs !== undefined && { stepMs: opencodeStepMs }),
+        ...(noted && { processes: noted }),
+      });
+    } catch (error) {
+      if (request.signal.aborted) throw error;
+      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+      if (signal.aborted) return { kind: "failed", reason: "timeout" };
+      if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+      console.warn(
+        `A check run on ${agent} failed:`,
+        error instanceof Error ? error.message : "unknown",
+      );
+      return { kind: "failed", reason: "other" };
+    }
+  }
+
+  async function runOnGemini(
+    request: Parameters<OwnAiRunner["run"]>[0],
+  ): ReturnType<OwnAiRunner["run"]> {
+    const path = await gemini();
+    if (path === null) return { kind: "failed", reason: "unsupported" };
+    if (request.conversation && request.own) {
+      const identity = await identityOf(path);
+      let version =
+        identity !== null && geminiPassed?.identity === identity ? geminiPassed.version : "";
+      if (version === "") {
+        const checked = await geminiVersion(path, request.signal);
+        if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
+        version = checked.version;
+      }
+      return runSimpleAcpOwn(
+        "Gemini CLI",
+        GEMINI_SESSIONS,
+        "sessions in Gemini CLI",
+        runGeminiConversation,
+        request,
+        path,
+        version,
+        request.conversation,
+        request.own,
+      );
+    }
+    if (request.conversation) return { kind: "failed", reason: "unsupported" };
+    return runSimpleAcpCheck("Gemini CLI", runGeminiSealedCheck, request, path);
+  }
+
+  async function runOnQwen(
+    request: Parameters<OwnAiRunner["run"]>[0],
+  ): ReturnType<OwnAiRunner["run"]> {
+    const path = await qwen();
+    if (path === null) return { kind: "failed", reason: "unsupported" };
+    if (request.conversation && request.own) {
+      const identity = await identityOf(path);
+      let version =
+        identity !== null && qwenPassed?.identity === identity ? qwenPassed.version : "";
+      if (version === "") {
+        const checked = await qwenVersion(path, request.signal);
+        if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
+        version = checked.version;
+      }
+      return runSimpleAcpOwn(
+        "Qwen Code",
+        QWEN_SESSIONS,
+        "sessions in Qwen Code",
+        runQwenConversation,
+        request,
+        path,
+        version,
+        request.conversation,
+        request.own,
+      );
+    }
+    if (request.conversation) return { kind: "failed", reason: "unsupported" };
+    return runSimpleAcpCheck("Qwen Code", runQwenSealedCheck, request, path);
+  }
+
+  // A run's folder that outlived its app holds what Codex logged of a Note or an ACP run's scratch files.
   sweepCodexRuns().catch((error: unknown) =>
     console.warn("Could not look for Codex runs' folders left behind:", error),
   );
   sweepOpenCodeRuns(opencodeScratchRoot).catch((error: unknown) =>
     console.warn("Could not look for OpenCode runs' folders left behind:", error),
+  );
+  sweepGeminiRuns(opencodeScratchRoot).catch((error: unknown) =>
+    console.warn("Could not look for Gemini CLI runs' folders left behind:", error),
+  );
+  sweepQwenRuns(opencodeScratchRoot).catch((error: unknown) =>
+    console.warn("Could not look for Qwen Code runs' folders left behind:", error),
   );
   // What a conversation's run started, noted while it ran, still running after a crash (#3653).
   const noted = keptIn ? join(keptIn, RUNNING) : undefined;
@@ -1014,19 +1234,23 @@ export function createOwnAi({
   const codex = () => (codexCommand === null ? Promise.resolve(null) : findCodex(codexCommand));
   const opencode = () =>
     opencodeCommand === null ? Promise.resolve(null) : findOpenCode(opencodeCommand);
+  const gemini = () => (geminiCommand === null ? Promise.resolve(null) : findGemini(geminiCommand));
+  const qwen = () => (qwenCommand === null ? Promise.resolve(null) : findQwen(qwenCommand));
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
   // The executable whose version last passed: it is asked again only once Claude Code is replaced,
   // as an update does, so a request starts it only for its sign-in first (#3677).
   let versionPassed: string | null = null;
   let opencodePassed: { identity: string; version: string } | null = null;
+  let geminiPassed: { identity: string; version: string } | null = null;
+  let qwenPassed: { identity: string; version: string } | null = null;
   const opencodeModeCache = new Map<
     string,
     { cacheKey: string; mode: typeof OPENCODE_UNASKED_MODE | null }
   >();
 
   return {
-    // Codex's and OpenCode's permissions are the User's own: the input chooses Claude Code's modes alone.
+    // Codex's and ACP clients' permissions are the User's own: the input chooses Claude Code's modes alone.
     choosesModes: (client) => client === "claude-code",
 
     async installed(client) {
@@ -1035,6 +1259,10 @@ export function createOwnAi({
           return (await codex()) !== null;
         case "opencode":
           return (await opencode()) !== null;
+        case "gemini-cli":
+          return (await gemini()) !== null;
+        case "qwen-code":
+          return (await qwen()) !== null;
         case "claude-code":
           return command !== null && (await resolveCommand(command)) !== null;
       }
@@ -1054,6 +1282,34 @@ export function createOwnAi({
       opencodeModeCache.delete(key);
       let ok = true;
       let handled = false;
+      const geminiSessions = await idsIn(
+        await recordFiles(GEMINI_SESSIONS, key),
+        "sessions in Gemini CLI",
+      ).catch((error: unknown) => {
+        console.warn("Could not read a conversation's Gemini CLI sessions to delete them:", error);
+        return null;
+      });
+      if (geminiSessions === null) {
+        ok = false;
+        handled = true;
+      } else if (geminiSessions.length > 0) {
+        await removeRecords(GEMINI_SESSIONS, key);
+        handled = true;
+      }
+      const qwenSessions = await idsIn(
+        await recordFiles(QWEN_SESSIONS, key),
+        "sessions in Qwen Code",
+      ).catch((error: unknown) => {
+        console.warn("Could not read a conversation's Qwen Code sessions to delete them:", error);
+        return null;
+      });
+      if (qwenSessions === null) {
+        ok = false;
+        handled = true;
+      } else if (qwenSessions.length > 0) {
+        await removeRecords(QWEN_SESSIONS, key);
+        handled = true;
+      }
       const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
         console.warn("Could not read a conversation's OpenCode sessions to delete them:", error);
         return null;
@@ -1130,8 +1386,32 @@ export function createOwnAi({
         }
         return checked.status;
       }
-      const claude: "claude-code" = client;
-      void claude;
+      if (client === "gemini-cli") {
+        const path = await gemini();
+        if (path === null) return { kind: "missing" };
+        const identity = await identityOf(path);
+        if (identity !== null && geminiPassed?.identity === identity) return { kind: "ready" };
+        const checked = await geminiStatus(path, undefined, noted);
+        if (checked.status.kind === "ready" && identity !== null && checked.version) {
+          geminiPassed = { identity, version: checked.version };
+        }
+        return checked.status;
+      }
+      if (client === "qwen-code") {
+        const path = await qwen();
+        if (path === null) return { kind: "missing" };
+        const identity = await identityOf(path);
+        if (identity !== null && qwenPassed?.identity === identity) return { kind: "ready" };
+        const checked = await qwenStatus(path, undefined, noted);
+        if (checked.status.kind === "ready" && identity !== null && checked.version) {
+          qwenPassed = { identity, version: checked.version };
+        }
+        return checked.status;
+      }
+      if (client !== "claude-code") {
+        const unhandled: never = client;
+        return unhandled;
+      }
       if (command === null) return { kind: "missing" };
       const executable = (await resolveCommand(command)) ?? command;
       const identity = await identityOf(executable);
@@ -1155,8 +1435,12 @@ export function createOwnAi({
     async run(request) {
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
-      const claude: "claude-code" = request.client;
-      void claude;
+      if (request.client === "gemini-cli") return runOnGemini(request);
+      if (request.client === "qwen-code") return runOnQwen(request);
+      if (request.client !== "claude-code") {
+        const unhandled: never = request.client;
+        return unhandled;
+      }
       if (command === null) return { kind: "failed", reason: "other" };
       const { conversation } = request;
       const ready = conversation ? await folderReady(conversation.key) : undefined;

@@ -70,6 +70,30 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.method === "session/load") {
+    // Replay yesterday's message and edit before answering session/load (as Gemini CLI & Qwen Code do).
+    send({
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Yesterday's reply." },
+        },
+      },
+    });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "old-edit-1",
+          status: "completed",
+          kind: "edit",
+          rawInput: { file_path: "old.txt", content: "old" },
+        },
+      },
+    });
     send({ id: msg.id, result: { sessionId: msg.params.sessionId } });
     return;
   }
@@ -130,6 +154,7 @@ const GENERIC_PROGRAM: AcpProgram<AcpConversationRun> = {
           env: Object.entries(run.server.env).map(([name, value]) => ({ name, value })),
         },
       ],
+      instructions: { kind: "delivered" },
     };
   },
 };
@@ -243,5 +268,63 @@ describe("general ACP adapter (#4049)", () => {
       stallMs: 10_000,
     });
     expect(failed).toEqual({ kind: "failed", reason: "plan-limit" });
+  });
+
+  // protects=historical session/update chunks replayed during session/load are never emitted as new replies or edits, and an unkept session id is still recorded on Stop when deleteSessions is absent; fails_when=replayed text/edits appear in progress or kept stays empty after early Stop
+  it("ignores session/load history replay and keeps an unkept session id on Stop without deleteSessions", async () => {
+    const steps: OwnAiProgress[] = [];
+    const resumed = await runAcpConversation(GENERIC_PROGRAM, {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: "today",
+      session: "gen-sess-1",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(resumed).toEqual({ kind: "finished", reply: "server=none reply=today" });
+    expect(steps.some((step) => step.kind === "said" && step.text.includes("Yesterday"))).toBe(
+      false,
+    );
+    expect(steps.some((step) => step.kind === "own")).toBe(false);
+
+    // Stop right after `session/new` replies (`models` emitted) while still waiting on
+    // `waitForToolsListed` (before `run.kept` ran): `finally` must still record `gen-sess-1`.
+    const stop = new AbortController();
+    const keptOnStop: string[] = [];
+    await expect(
+      runAcpConversation(GENERIC_PROGRAM, {
+        path: "generic-acp",
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        waitForToolsListed: async (sig) => {
+          await new Promise<void>((_, reject) =>
+            sig.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
+          );
+        },
+        listModels: true,
+        progress: (step) => {
+          if (step.kind === "models") stop.abort();
+        },
+        instructions: "Use tools.",
+        prompt: "never sent",
+        session: null,
+        kept: async (id) => {
+          keptOnStop.push(id);
+        },
+        own: { ask: async () => "deny" },
+        signal: stop.signal,
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      }),
+    ).rejects.toThrow();
+    expect(keptOnStop).toEqual(["gen-sess-1"]);
   });
 });
