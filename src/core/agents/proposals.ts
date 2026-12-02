@@ -58,7 +58,12 @@ import { INLINE_NODE } from "../../shared/sentences";
 import { citationElementId } from "../../shared/signOffs";
 import { type ChangedParagraph, sentenceWords, uncitedSpans } from "../../shared/uncitedSentences";
 import { createElement, nodeOf } from "../answers/blocks";
-import { emphasisOf, markdownToBlocks, withoutEmphasisEscapes } from "../answers/markdown";
+import {
+  closingDollar,
+  emphasisOf,
+  markdownToBlocks,
+  withoutEmphasisEscapes,
+} from "../answers/markdown";
 import {
   BLOCK_ID_ATTRIBUTE,
   CALCULATED_FIGURE_NODE,
@@ -293,9 +298,21 @@ function markersRead(text: string, formulas: ReadonlySet<string> = new Set()): s
       if (match[0] === "$") {
         const at = match.index + 1;
         const nl = plain.indexOf("\n", at);
-        const close = formulas.size > 0 ? plain.indexOf("$", at) : -1;
-        if (close > at && (nl === -1 || close < nl) && formulas.has(plain.slice(at, close))) {
-          regex.lastIndex = close + 1;
+        const exactClose = formulas.size > 0 ? plain.indexOf("$", at) : -1;
+        if (
+          exactClose > at &&
+          (nl === -1 || exactClose < nl) &&
+          formulas.has(plain.slice(at, exactClose))
+        ) {
+          regex.lastIndex = exactClose + 1;
+          continue;
+        }
+        const next = plain[at];
+        if (next !== undefined && !/\s/.test(next)) {
+          const mathClose = closingDollar(plain, at);
+          if (mathClose >= 0 && (nl === -1 || mathClose < nl)) {
+            regex.lastIndex = mathClose + 1;
+          }
         }
         continue;
       }

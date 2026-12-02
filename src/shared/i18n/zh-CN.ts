@@ -8759,9 +8759,9 @@ export const zhCN = {
   "agents.propose.windowGoneWithEarlier":
     "它和你在本次请求中先前的修改一起在笔记里等用户确认：用户提出请求的窗口已经关闭或重新加载，由用户在笔记里接受或拒绝这些修订。",
   "agents.propose.bareAddWaiting":
-    "上一处修改仍在等待用户确认，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+    "你在这篇笔记上的上一处修改仍在等待用户确认，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddDeclined":
-    "上一处修改已被用户拒绝，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+    "你在这篇笔记上的上一处修改已被用户拒绝，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddAcceptedUnknown":
     "IncarnaMind 无法确定已接受的上一处修改结束的位置：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddNoRecord":
