@@ -68,6 +68,7 @@ interface DrawnPassage {
 interface DrawnTaskResult {
   task: string;
   how?: string;
+  more?: string;
   sentences: DrawnSentence[];
   passages?: DrawnPassage[];
   checked?: {
@@ -3265,4 +3266,251 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       cleanup();
     }
   });
+
+  it("preserves again: true across a rules-alone conversation page while keeping Check button rules-alone unchanged", async () => {
+    const longSentence = `Harbour station 1 logged 101 high tides in March ${"along the outer seawall gauge ".repeat(860)}at dawn.`;
+    expect(longSentence.length).toBeGreaterThan(25_000);
+    expect(longSentence.length).toBeLessThan(28_000);
+
+    let phase: "turn1" | "turn2" | "button" = "turn1";
+    let turn1RulesMore: string | undefined;
+    let turn2RulesMore: string | undefined;
+    let turn2FollowUpCount = 0;
+    let buttonRulesMore: string | undefined;
+
+    const { adapter } = runner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const citeCrossing1 = async () => {
+        const res = structured<{ passages: { text: string }[] }>(
+          await agent.callTool({
+            name: "search",
+            arguments: { query: "Harbour crossing 1", cited: true },
+          }),
+        );
+        const token = res.passages
+          .map((p) => p.text)
+          .join("\n")
+          .match(/(\[cite:[^\]]+\])\s*Harbour crossing 1/)?.[1];
+        if (!token) throw new Error("Missing crossing 1 cite");
+        return token;
+      };
+      if (phase === "turn1") {
+        const alone = structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        expect(alone.sentences).toEqual([]);
+        turn1RulesMore = alone.more;
+        const drawn = structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        expect(drawn.sentences).toHaveLength(1);
+        const token = await citeCrossing1();
+        structured<ReportResult>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: drawn.task,
+              results: [{ n: drawn.sentences[0]?.n ?? 1, verdict: "supported", cites: [token] }],
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Turn 1 checked." };
+      }
+      if (phase === "turn2") {
+        const alone = structured<DrawnTaskResult>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId, again: true },
+          }),
+        );
+        expect(alone.sentences).toEqual([]);
+        turn2RulesMore = alone.more;
+        // Follow-up plain check_mind_yourself (without again: true) must still draw the sentence.
+        const drawn = structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        turn2FollowUpCount = drawn.sentences.length;
+        if (drawn.sentences.length > 0) {
+          const token = await citeCrossing1();
+          structured<ReportResult>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: drawn.task,
+                results: [{ n: drawn.sentences[0]?.n ?? 1, verdict: "supported", cites: [token] }],
+              },
+            }),
+          );
+        }
+        return { kind: "finished", reply: "Turn 2 checked again." };
+      }
+      const alone = structured<DrawnTaskResult>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId, again: true },
+        }),
+      );
+      expect(alone.sentences).toEqual([]);
+      buttonRulesMore = alone.more;
+      const drawn = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId, again: true } }),
+      );
+      if (drawn.sentences.length > 0) {
+        const token = await citeCrossing1();
+        structured<ReportResult>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: drawn.task,
+              results: [{ n: drawn.sentences[0]?.n ?? 1, verdict: "supported", cites: [token] }],
+            },
+          }),
+        );
+      }
+      return { kind: "finished", reply: "Button checked." };
+    });
+
+    const { core, mindId, mindClient, ended, checkEnds, counts, cleanup } = await setupNote(
+      adapter,
+      { sentenceCount: 1, client: "claude-code" },
+    );
+    try {
+      writeMind(mindClient, [note(longSentence)]);
+      await mindClient.settled();
+
+      phase = "turn1";
+      await core.askInNote({ mindId, words: "Check this Note." });
+      await ended(1);
+      expect((await counts()).supported).toBe(1);
+      expect(turn1RulesMore).not.toContain("again: true");
+
+      phase = "turn2";
+      await core.askInNote({ mindId, words: "Check it again." });
+      await ended(2);
+      expect(turn2RulesMore).toContain("check_mind_yourself (again: true)");
+      expect(turn2FollowUpCount).toBe(1);
+      expect((await counts()).supported).toBe(1);
+
+      phase = "button";
+      const btn = await core.checkWithOwnAi(mindId);
+      expect(btn.kind).toBe("started");
+      await expect.poll(() => checkEnds.length, { timeout: 15_000 }).toBe(1);
+      expect(buttonRulesMore).toBeDefined();
+      expect(buttonRulesMore).not.toContain("again: true");
+    } finally {
+      cleanup();
+    }
+  }, 30_000);
+
+  it("refuses a stale conversation report_check sent without a share in both orders beside Check button", async () => {
+    for (const order of ["while-button-holds", "after-button-lands"] as const) {
+      let phase: "turn1" | "button" | "turn2" = "turn1";
+      let staleTask = "";
+      const buttonHolding = gate();
+      const turn2Done = gate();
+      let staleResult: { isError?: boolean; content?: { text?: string }[] } | undefined;
+
+      const { adapter } = runner(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+        const isCheckButton = request.prompt.includes("The User pressed Check");
+        const cites = new Map<string, string>();
+
+        if (phase === "turn1") {
+          const drawn = structured<DrawnTaskResult>(
+            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          );
+          expect(drawn.sentences).toHaveLength(6);
+          staleTask = drawn.task;
+          return { kind: "finished", reply: "Drew 6 without reporting." };
+        }
+        if (isCheckButton) {
+          const first = structured<DrawnTaskResult>(
+            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          );
+          expect(first.sentences.length).toBeGreaterThanOrEqual(3);
+          if (order === "while-button-holds") {
+            buttonHolding.reached();
+            await turn2Done.shut;
+          }
+          let task = first.task;
+          let sentences = first.sentences;
+          let passages = first.passages;
+          while (sentences.length > 0) {
+            const next = await reportBatch(agent, mindId, task, sentences, passages, cites);
+            task = next.task ?? "";
+            sentences = next.sentences ?? [];
+            passages = next.passages;
+          }
+          return { kind: "finished", reply: "Button checked all 6." };
+        }
+        // Turn 2: before calling check_mind_yourself, try reporting turn 1's stale task as "not found".
+        staleResult = (await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: staleTask,
+            results: [
+              { n: 1, verdict: "not found" },
+              { n: 2, verdict: "not found" },
+              { n: 3, verdict: "not found" },
+            ],
+          },
+        })) as { isError?: boolean; content?: { text?: string }[] };
+        return { kind: "finished", reply: "Stale report attempted." };
+      });
+
+      const { core, mindId, ended, checkEnds, counts, cleanup } = await setupNote(adapter, {
+        sentenceCount: 6,
+        client: "claude-code",
+      });
+      try {
+        phase = "turn1";
+        await core.askInNote({ mindId, words: "Check this Note." });
+        await ended(1);
+        expect(staleTask).not.toBe("");
+
+        phase = "button";
+        const btn = await core.checkWithOwnAi(mindId);
+        expect(btn.kind).toBe("started");
+
+        if (order === "while-button-holds") {
+          await buttonHolding.at;
+          phase = "turn2";
+          await core.askInNote({ mindId, words: "Report stale task." });
+          await ended(2);
+          // S1-S3 must NOT have been marked unsupported while the button holds them.
+          const midView = await noteCheckView(core, mindId);
+          try {
+            expect(midView.health.supported).toBe(0);
+            expect(midView.marks.filter((m) => m.check.state === "unsupported")).toHaveLength(0);
+          } finally {
+            midView.client.doc.destroy();
+          }
+          turn2Done.open();
+          await expect.poll(() => checkEnds.length, { timeout: 15_000 }).toBe(1);
+        } else {
+          await expect.poll(() => checkEnds.length, { timeout: 15_000 }).toBe(1);
+          expect((await counts()).supported).toBe(6);
+          phase = "turn2";
+          await core.askInNote({ mindId, words: "Report stale task." });
+          await ended(2);
+        }
+
+        expect(staleResult?.isError).toBe(true);
+        expect(staleResult?.content?.[0]?.text).toContain("check_mind_yourself");
+        const finalView = await noteCheckView(core, mindId);
+        try {
+          expect(finalView.health.supported).toBe(6);
+          expect(finalView.marks.filter((m) => m.check.state === "unsupported")).toHaveLength(0);
+        } finally {
+          finalView.client.doc.destroy();
+        }
+      } finally {
+        cleanup();
+      }
+    }
+  }, 30_000);
 });

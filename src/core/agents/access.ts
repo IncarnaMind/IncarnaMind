@@ -6326,6 +6326,7 @@ export function createAgentAccess(
           shownCount = fitWhile(pageCap, (count) => pageOf(count, {})).count;
         }
         if (shownCount === 0) {
+          if (every) share.everyParties.add(party ?? "");
           const emptyFacts = factsFor(provisionalTask, [], allPending.length);
           return {
             ok: true,
@@ -12557,7 +12558,9 @@ export function createAgentAccess(
                     how: drawn.value.how,
                     ...(drawn.value.facts !== undefined && { facts: drawn.value.facts }),
                   }),
-                  more: t("agents.check.rulesAlone", { call: callFor(false) }),
+                  more: t("agents.check.rulesAlone", {
+                    call: callFor(isConversation && input?.again === true),
+                  }),
                 },
                 count: 0,
                 documentIds: [],
@@ -12735,6 +12738,7 @@ export function createAgentAccess(
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
           const share = shareOf(hears, mind.id, false);
+          if (grant?.kind === "conversation" && !share) throw notJudged("changed", mind);
           const task = text(input?.task, "task", 200);
           if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
             throw new AgentRefusedError(
