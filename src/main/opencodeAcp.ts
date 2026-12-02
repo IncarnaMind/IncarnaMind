@@ -49,6 +49,26 @@ const RUN_MARK = ".incarnamind-opencode-run";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
+/** OpenCode's `ToolOutput.truncate` trailing notice on a cut tool result (#4043). */
+const OPENCODE_TRUNCATION_MARKER =
+  /(?:^|\n)\[showing [^\n\]]+; (?:full output saved to [^\]]+|output couldn't be saved: [^\]]+)\]\s*$/;
+
+/**
+ * Whether an ACP `tool_call_update` for one of IncarnaMind's own Tools shows OpenCode truncated
+ * the result (`rawOutput.metadata.truncated === true` or its trailing `[showing N lines of M; ...]`
+ * notice; #4043).
+ */
+export function isOpenCodeResultTruncated(toolCall: Record<string, unknown>): boolean {
+  if (object(object(toolCall.rawOutput).metadata).truncated === true) return true;
+  if (!Array.isArray(toolCall.content)) return false;
+  for (const part of toolCall.content) {
+    const entry = object(part);
+    const body = entry.type === "content" ? text(object(entry.content).text) : text(entry.text);
+    if (body !== "" && OPENCODE_TRUNCATION_MARKER.test(body)) return true;
+  }
+  return false;
+}
+
 /** Removes OpenCode run scratch folders (holding per-run `0o600` grant tokens) whose app is gone (#3966). */
 export const sweepOpenCodeRuns = (folder = tmpdir()): Promise<void> =>
   sweepAcpRuns(RUN_FOLDER_PREFIX, RUN_MARK, "OpenCode", folder);
@@ -147,6 +167,9 @@ async function prepareOpenCodeRun(
       configuredToolOutput.max_bytes >= OPENCODE_TOOL_OUTPUT.max_bytes &&
       configuredToolOutput.max_lines >= OPENCODE_TOOL_OUTPUT.max_lines;
 
+    let reportedAtInit = "";
+    let droppedToDefault = false;
+
     return {
       kind: "ready",
       args: ["acp"],
@@ -162,8 +185,18 @@ async function prepareOpenCodeRun(
       clientCapabilities: {
         _meta: { "opencode/child-session-updates": true },
       },
-      onInitialized: (reported) =>
-        run.onProgramVersion?.(raisedToolOutput && reported !== "" ? reported : null),
+      onInitialized: (reported) => {
+        reportedAtInit = reported;
+        run.onProgramVersion?.(raisedToolOutput && reported !== "" ? reported : null);
+      },
+      onOurToolCompleted: (merged, reportedVersion) => {
+        if (!raisedToolOutput || droppedToDefault || !isOpenCodeResultTruncated(merged)) return;
+        droppedToDefault = true;
+        console.warn(
+          `OpenCode ${reportedAtInit || reportedVersion || "unknown"} truncated an IncarnaMind tool result despite tool_output settings; dropping this conversation to 48,000-byte parts.`,
+        );
+        run.onOutputTruncated?.();
+      },
       inspectMode: (activeAgent, reportedVersion, signal) =>
         run.inspectPermissions
           ? run.inspectPermissions(

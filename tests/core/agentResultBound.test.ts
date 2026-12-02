@@ -384,12 +384,12 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     }
   });
 
-  // protects=OpenCode's started part bound and per-run tool_output setting derive from one constant with byte headroom and line cap, and only activate on a verified initialize version >= 2.1.4 (#4043); fails_when=a part could exceed OPENCODE_TOOL_OUTPUT bytes or lines, or an older/unreported/outside OpenCode takes more than 48,000 bytes
+  // protects=OpenCode's started part bound and per-run tool_output setting derive from one constant with byte headroom and line cap, and only activate on a verified initialize version >= 2.4.2 (#4043); fails_when=a part could exceed OPENCODE_TOOL_OUTPUT bytes or lines, or an older/unreported/outside OpenCode takes more than 48,000 bytes
   it("derives OpenCode's started part bound from OPENCODE_TOOL_OUTPUT and gates it on a verified version", () => {
     const fallback = partBoundFor("opencode");
     expect(fallback.bytes).toBe(48_000);
     expect(OPENCODE_TOOL_OUTPUT).toEqual({ max_bytes: 307_200, max_lines: 20_000 });
-    expect(MIN_OPENCODE_TOOL_OUTPUT_VERSION).toBe("2.1.4");
+    expect(MIN_OPENCODE_TOOL_OUTPUT_VERSION).toBe("2.4.2");
 
     const started = partBoundFor("opencode", true, MIN_OPENCODE_TOOL_OUTPUT_VERSION);
     expect(started.bytes).toBe(OPENCODE_TOOL_OUTPUT.max_bytes - OPENCODE_PART_HEADROOM_BYTES);
@@ -401,8 +401,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(started.maxLines).toBe(OPENCODE_TOOL_OUTPUT.max_lines);
     expect(started.maxLines).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
 
-    // Every verified version >= 2.1.4 takes the derived bound; outside runs never do.
-    for (const version of ["2.1.4", "2.2.0", "2.4.2", "2.4.3", "3.0.0"]) {
+    // Every verified version >= 2.4.2 takes the derived bound; outside runs never do.
+    for (const version of ["2.4.2", "2.4.3", "2.5.0", "3.0.0"]) {
       expect(opencodeHonoursToolOutput(version)).toBe(true);
       expect(partBoundFor("opencode", true, version)).toEqual(started);
       expect(partBoundFor("opencode", false, version)).toEqual(fallback);
@@ -416,9 +416,9 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       " ",
       "unknown",
       "1.14.23",
-      "2.0.0",
-      "2.1.3",
-      "2.1.4-rc.1",
+      "2.1.4",
+      "2.4.1",
+      "2.4.2-rc.1",
       "v2.4.2",
     ]) {
       expect(opencodeHonoursToolOutput(version)).toBe(false);

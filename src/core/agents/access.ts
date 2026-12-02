@@ -1180,6 +1180,8 @@ export interface AgentAccess {
   readonly resultBound?: ResultBound;
   /** The bound of a part of many Documents' text for the connected AI program (#3970). */
   readonly partBound?: ResultBound;
+  /** Tools advertised on `tools/list` for this connection when narrower than all Tools (#4043). */
+  readonly allowedTools?: readonly AgentToolName[];
   /**
    * The Folder a Note is in as the request from its conversation names it, with the parts its
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
@@ -3359,7 +3361,13 @@ export function createAgentAccess(
       if (grant && !grant.tools.includes(tool)) {
         throw new AgentRefusedError(
           "invalid",
-          t(grant.kind === "check" ? "agents.problem.checkRun" : "agents.problem.runNoPath"),
+          t(
+            grant.kind === "check"
+              ? "agents.problem.checkRun"
+              : tool === "read_request"
+                ? "agents.problem.conversationNoReadRequest"
+                : "agents.problem.runNoPath",
+          ),
         );
       }
       pairing = deps.admit(pairingId);
@@ -8527,6 +8535,7 @@ export function createAgentAccess(
     get partBound() {
       return currentPartBound();
     },
+    ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
       const summary = Array.isArray(given)

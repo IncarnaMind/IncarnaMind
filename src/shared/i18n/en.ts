@@ -9061,6 +9061,8 @@ export const en = {
     "This check cites only passages of the Folders shared with this agent, never a file by its path: give each quote the passageId that search or read_passages gave its passage.",
   "agents.problem.runNoPath":
     "In this run IncarnaMind opens a file by its path only for hand_over_file. Use the Documents and notes shared with this agent.",
+  "agents.problem.conversationNoReadRequest":
+    "This conversation already has the User’s request, so read_request isn’t available here.",
   "agents.problem.read-only":
     "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
   "agents.problem.changed":

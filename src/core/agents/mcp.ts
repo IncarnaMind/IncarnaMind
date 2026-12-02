@@ -338,6 +338,7 @@ export function createAgentServer(
     { name: SERVER_NAME, title: "IncarnaMind", version },
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
+  const allowed = access.allowedTools ? new Set(access.allowedTools) : null;
   const registerTool = <
     OutputArgs extends StandardSchemaWithJSON,
     InputArgs extends StandardSchemaWithJSON,
@@ -353,11 +354,13 @@ export function createAgentServer(
     },
     cb: ToolCallback<InputArgs>,
   ) =>
-    server.registerTool(
-      name,
-      { ...config, inputSchema: withoutDollarSchema(config.inputSchema) },
-      cb,
-    );
+    allowed !== null && !allowed.has(name)
+      ? undefined
+      : server.registerTool(
+          name,
+          { ...config, inputSchema: withoutDollarSchema(config.inputSchema) },
+          cb,
+        );
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
   const declaredPartBound = access.partBound ?? bound;
   const answer = async (
@@ -1346,7 +1349,7 @@ export function createAgentServer(
   // The Tools that can only refuse while IncarnaMind has no AI model of its own ready (#3533):
   // `ask` hands the Question to it, and `check_mind` asks it to check every sentence. Of the others
   // `hand_over_file` keeps the version and says it wasn't checked, and the rest use no model.
-  const needModel = [askTool, checkMindTool];
+  const needModel = [askTool, checkMindTool].filter((each) => each !== undefined);
   let offered = true;
   const modelChanged = (ready: boolean) => {
     if (ready === offered) return;

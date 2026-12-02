@@ -610,7 +610,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(first.parts).toBe(11);
   });
 
-  // protects=on OpenCode, a verified initialize version (>= 2.1.4) with tool_output gives ten long reports in 2 parts (<= 288,000 B, strictly under OPENCODE_TOOL_OUTPUT.max_bytes and 1 line <= max_lines), while an older/absent initialize version or outside terminal keeps 11 parts at 48,000 B (#4043); fails_when=OpenCode stays on 11 parts on verified versions, exceeds OPENCODE_TOOL_OUTPUT, or raises the bound on unverified/absent/outside runs
+  // protects=on OpenCode, a verified initialize version (>= 2.4.2) with tool_output gives ten long reports in 2 parts (<= 288,000 B, strictly under OPENCODE_TOOL_OUTPUT.max_bytes and 1 line <= max_lines), while an older/absent initialize version or outside terminal keeps 11 parts at 48,000 B (#4043); fails_when=OpenCode stays on 11 parts on verified versions, exceeds OPENCODE_TOOL_OUTPUT, or raises the bound on unverified/absent/outside runs
   it("gives OpenCode 2 parts on a verified initialize version and keeps 11 parts when older, absent or outside", async () => {
     let nextVersion: string | null = "2.4.2";
     const runsOut: { parts: number; texts: string[]; documents: number }[] = [];
@@ -671,8 +671,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       expect(countLines(text)).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
     }
 
-    // 2. Older version (2.1.3): stays on 11 parts, each <= 48,000 B.
-    nextVersion = "2.1.3";
+    // 2. Older version (2.4.1): stays on 11 parts, each <= 48,000 B.
+    nextVersion = "2.4.1";
     await core.askInNote({ mindId, words: "summarise again" });
     await ended(2);
     expect(runsOut[1]?.parts).toBeGreaterThanOrEqual(10);
@@ -701,6 +701,113 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     );
     expect(first.parts).toBe(runsOut[1]?.parts);
     await terminal.close();
+  });
+
+  // protects=when OpenCode triggers onOutputTruncated on a conversation, remaining calls in that turn and later turns in that conversation drop back to 48,000-byte parts even if initialize still reports 2.4.2, while another conversation keeps 288,000-byte parts (#4043); fails_when=a truncated conversation stays on 288,000 or poisons other conversations
+  it("drops a conversation back to 48,000-byte parts after onOutputTruncated while keeping other conversations at 288,000", async () => {
+    let truncateTurn1 = true;
+    const seen: { turnParts: number; afterTruncateParts?: number }[] = [];
+    const run = runner(async (agent, request) => {
+      request.onProgramVersion?.("2.4.2");
+      const effectivePrompt = request.buildPrompt ? request.buildPrompt() : request.prompt;
+      const folderId = effectivePrompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      const [, parts] = effectivePrompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
+      const entry: { turnParts: number; afterTruncateParts?: number } = {
+        turnParts: Number(parts ?? 0),
+      };
+      if (truncateTurn1) {
+        truncateTurn1 = false;
+        request.onOutputTruncated?.();
+        const next = structured<{ parts: number }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { folderId, part: 1, cited: true },
+          }),
+        );
+        entry.afterTruncateParts = next.parts;
+      }
+      seen.push(entry);
+      return { kind: "finished", reply: "Done." };
+    });
+    const {
+      core,
+      mindId,
+      harbourId: folderId,
+      sources,
+      ended,
+    } = await written(run.adapter, { client: "opencode" });
+    const otherNote = await core.createMind({ title: "Second note", folderId });
+    const rand = random(3970);
+    const reports = await addAndProcess(
+      core,
+      await Promise.all(
+        Array.from({ length: 10 }, (_, at) =>
+          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
+        ),
+      ),
+    );
+    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
+
+    // Turn 1 starts at 2 parts, triggers onOutputTruncated -> immediate read_passages drops to 11 parts.
+    await core.askInNote({ mindId, words: "summarise every report" });
+    await ended();
+    expect(seen[0]?.turnParts).toBe(2);
+    expect(seen[0]?.afterTruncateParts).toBeGreaterThanOrEqual(10);
+
+    // Turn 2 in the same conversation stays on 11 parts even though initialize still reports 2.4.2.
+    await core.askInNote({ mindId, words: "summarise again" });
+    await ended(2);
+    expect(seen[1]?.turnParts).toBe(seen[0]?.afterTruncateParts);
+
+    // A separate conversation on another Note still gets 2 parts.
+    await core.askInNote({ mindId: otherNote.id, words: "summarise every report" });
+    await ended(3);
+    expect(seen[2]?.turnParts).toBe(2);
+  });
+
+  // protects=a Note conversation omits read_request from tools/list and refuses calls to it without consuming a waiting external handoff on the same pairing, while an outside connection on that pairing still lists and reads read_request (#4043); fails_when=read_request appears in a Note conversation or steals a queued external handoff
+  it("omits read_request from Note conversations without affecting outside handoffs on the same pairing", async () => {
+    let conversationTools: string[] = [];
+    let readRequestBlocked = false;
+    const run = runner(async (agent) => {
+      const listed = await agent.listTools();
+      conversationTools = listed.tools.map((tool) => tool.name);
+      try {
+        const res = await agent.callTool({ name: "read_request", arguments: {} });
+        readRequestBlocked = Boolean((res as { isError?: boolean }).isError);
+      } catch {
+        readRequestBlocked = true;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, ended, claude } = await written(run.adapter);
+
+    // Queue a waiting external handoff on the same pairing before starting the Note conversation.
+    await core.askAgent({
+      pairingId: claude.pairing.id,
+      mindId,
+      ask: { kind: "note" },
+      openChat: true,
+    });
+
+    await core.askInNote({ mindId, words: "what does this note say?" });
+    await ended();
+    expect(conversationTools).not.toContain("read_request");
+    expect(readRequestBlocked).toBe(true);
+
+    // An outside connection on the same pairing still lists read_request and receives the intact handoff.
+    const outside = await connectLegacyAgent(claude.launch);
+    const outsideTools = (await outside.listTools()).tools.map((tool) => tool.name);
+    expect(outsideTools).toContain("read_request");
+    expect([...conversationTools].sort()).toEqual(
+      outsideTools.filter((name) => name !== "read_request").sort(),
+    );
+    const handed = structured<{ mindId?: string | null; request?: string }>(
+      await outside.callTool({ name: "read_request", arguments: {} }),
+    );
+    expect(handed.mindId).toBe(mindId);
+    expect(handed.request).toBeTruthy();
+    await outside.close();
   });
 
   // protects=a Folder whose whole text is small says only that reading it whole is fine, whatever the request, with how large it is as a part counts it (#3970); fails_when=a small Folder's line sends a lookup to search first, or names no size
@@ -8340,7 +8447,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(request?.instructions).toContain("the Note the conversation is in");
     expect(request?.instructions).not.toContain("the note this message names");
     expect(request?.instructions).toContain("¶0+");
-    expect(request?.instructions).toMatch(/plain question[\s\S]*without changing any Note/i);
+    expect(request?.instructions).toMatch(
+      /asking a question or for an answer[\s\S]*changes no Note[\s\S]*written into a Note/i,
+    );
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
     expect(request?.prompt).not.toContain("the User asks:");
 

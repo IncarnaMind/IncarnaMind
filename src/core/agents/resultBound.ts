@@ -43,10 +43,10 @@ export const OPENCODE_TOOL_OUTPUT = {
 export const OPENCODE_PART_HEADROOM_BYTES = 19_200;
 
 /**
- * Oldest OpenCode version verified on the real binary to honour `tool_output` (`max_bytes` and
- * `max_lines`; introduced in OpenCode 1.14.23, #4043).
+ * Lowest OpenCode version verified on the real binary through the ACP User path to honour
+ * `tool_output` (`max_bytes` and `max_lines`; introduced in OpenCode 1.14.23, #4043).
  */
-export const MIN_OPENCODE_TOOL_OUTPUT_VERSION = "2.1.4";
+export const MIN_OPENCODE_TOOL_OUTPUT_VERSION = "2.4.2";
 
 const OPENCODE_STARTED_PART_BOUND: ResultBound = {
   tokens: Number.POSITIVE_INFINITY,

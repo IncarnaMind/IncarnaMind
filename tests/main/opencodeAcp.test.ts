@@ -31,7 +31,11 @@ import { serveConnection } from "../../src/core/agents/mcp";
 import { OPENCODE_TOOL_OUTPUT, partBoundFor } from "../../src/core/agents/resultBound";
 import type { NoteAnswer } from "../../src/core/api";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
-import { runOpenCodeConversation, sweepOpenCodeRuns } from "../../src/main/opencodeAcp";
+import {
+  isOpenCodeResultTruncated,
+  runOpenCodeConversation,
+  sweepOpenCodeRuns,
+} from "../../src/main/opencodeAcp";
 import { createOwnAi } from "../../src/main/ownAi";
 import { processRunning } from "../helpers/processRunning";
 
@@ -192,6 +196,7 @@ function converse({
   prompt = "In their note “Tides”, the User asks: count the late crossings",
   buildPrompt,
   onProgramVersion,
+  onOutputTruncated,
   formerConversations,
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
@@ -211,6 +216,7 @@ function converse({
   prompt?: string;
   buildPrompt?: () => string;
   onProgramVersion?: (version: string | null) => void;
+  onOutputTruncated?: () => void;
   formerConversations?: string;
 } = {}) {
   const steps: OwnAiProgress[] = [];
@@ -247,6 +253,7 @@ function converse({
     prompt,
     ...(buildPrompt && { buildPrompt }),
     ...(onProgramVersion && { onProgramVersion }),
+    ...(onOutputTruncated && { onOutputTruncated }),
     conversation: { key: KEY, sessionId: "session-1", resume },
     ...(model !== undefined && { model }),
     listModels: true,
@@ -1868,7 +1875,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const prompts = await sent("session/prompt");
     expect(JSON.stringify(prompts.at(-1))).toContain("bound=288000");
 
-    // 2. Older initialize version ("2.1.3") -> stays on 48,000 even though --version was 2.4.2.
+    // 2. Older initialize version ("2.4.1") -> stays on 48,000 even though --version was 2.4.2.
     await mode("init-version-old");
     const oldSeen: (string | null)[] = [];
     let oldBound = 0;
@@ -1882,7 +1889,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       },
     });
     expect(await oldRun.ended).toMatchObject({ kind: "finished" });
-    expect(oldSeen).toEqual(["2.1.3"]);
+    expect(oldSeen).toEqual(["2.4.1"]);
     expect(oldBound).toBe(48_000);
 
     // 3. Missing agentInfo.version at initialize -> reports null, stays on 48,000 (never falls back to --version).
@@ -1937,5 +1944,103 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const absentEnv = starts.findLast((each) => each.args[0] === "acp")?.env
       .OPENCODE_CONFIG_CONTENT;
     expect("tool_output" in (JSON.parse(absentEnv ?? "{}") as Record<string, unknown>)).toBe(false);
+  });
+
+  // protects=when OpenCode truncates one of our own incarnamind_note tool results despite raised tool_output (via rawOutput.metadata.truncated or its trailing [showing ...] notice), the adapter fires onOutputTruncated once and logs one warning naming the version with zero payload text, while ignoring OpenCode's own tools (#4043); fails_when=silent truncation goes unnoticed, payload text leaks into logs, or unrelated bash/read truncation trips the fallback
+  it("detects OpenCode truncation on our own tool results once without logging payload text", async () => {
+    expect(isOpenCodeResultTruncated({ rawOutput: { metadata: { truncated: false } } })).toBe(
+      false,
+    );
+    expect(isOpenCodeResultTruncated({ rawOutput: { metadata: { truncated: true } } })).toBe(true);
+    expect(
+      isOpenCodeResultTruncated({
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "body\n[showing lines 1-1 of 1 (last line cut); full output saved to /tmp/tool_1]",
+            },
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      isOpenCodeResultTruncated({
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "body\n[showing 0 lines of 1; output couldn't be saved: EACCES]",
+            },
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      isOpenCodeResultTruncated({
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "Document quotes [showing 0 lines of 1; not trailing] here.",
+            },
+          },
+        ],
+      }),
+    ).toBe(false);
+
+    // 1. Metadata flag + marker across two of our calls: fires once, warns once with version and zero payload text.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const truncWarns = () =>
+      warn.mock.calls
+        .map(([first]) => String(first ?? ""))
+        .filter((msg) => msg.includes("truncated an IncarnaMind tool result"));
+    await mode("conv-truncated-our-tool");
+    let fired = 0;
+    expect(
+      await converse({
+        onOutputTruncated: () => {
+          fired++;
+        },
+      }).ended,
+    ).toMatchObject({ kind: "finished" });
+    expect(fired).toBe(1);
+    expect(truncWarns()).toHaveLength(1);
+    const logged = truncWarns()[0] ?? "";
+    expect(logged).toContain("2.4.2");
+    expect(warn.mock.calls.flat().map(String).join("\n")).not.toContain(
+      "SECRET_PASSAGE_NEVER_LOGGED",
+    );
+
+    // 2. Trailing [showing ...] marker alone (no metadata.truncated): still fires once.
+    warn.mockClear();
+    await mode("conv-truncated-marker-only");
+    let markerFired = 0;
+    expect(
+      await converse({
+        onOutputTruncated: () => {
+          markerFired++;
+        },
+      }).ended,
+    ).toMatchObject({ kind: "finished" });
+    expect(markerFired).toBe(1);
+    expect(truncWarns()).toHaveLength(1);
+
+    // 3. Truncation on OpenCode's own tool (bash): never trips our fallback.
+    warn.mockClear();
+    await mode("conv-truncated-other-tool");
+    let otherFired = 0;
+    expect(
+      await converse({
+        onOutputTruncated: () => {
+          otherFired++;
+        },
+      }).ended,
+    ).toMatchObject({ kind: "finished" });
+    expect(otherFired).toBe(0);
+    expect(truncWarns()).toHaveLength(0);
   });
 });

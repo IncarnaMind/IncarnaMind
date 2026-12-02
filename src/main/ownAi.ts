@@ -908,6 +908,7 @@ export function createOwnAi({
         prompt: request.prompt,
         ...(request.buildPrompt && { buildPrompt: request.buildPrompt }),
         ...(request.onProgramVersion && { onProgramVersion: request.onProgramVersion }),
+        ...(request.onOutputTruncated && { onOutputTruncated: request.onOutputTruncated }),
         session,
         kept: (id) => keepOpenCodeSession(conversation.key, id),
         own: asking,

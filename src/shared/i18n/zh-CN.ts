@@ -8481,6 +8481,8 @@ export const zhCN = {
     "这次核对只能引用共享给这个智能体的文件夹里的段落，不能按路径引用文件：请为每条引文填写 search 或 read_passages 给出的 passageId。",
   "agents.problem.runNoPath":
     "这次运行中，IncarnaMind 只为 hand_over_file 按路径打开文件。请使用共享给这个智能体的文档和笔记。",
+  "agents.problem.conversationNoReadRequest":
+    "这次对话已经包含用户的请求，这里不提供 read_request。",
   "agents.problem.read-only":
     "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
   "agents.problem.checkUnshared":
