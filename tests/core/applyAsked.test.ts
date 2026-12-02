@@ -1,11 +1,13 @@
+import { join } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import type { ConversationAnswer, Core } from "../../src/core";
+import { type ConversationAnswer, type Core, DATABASE_FILE } from "../../src/core";
 import { topLevelBlocks } from "../../src/core/answers/blocks";
 import { MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
 import { EDIT_INSTRUCTIONS, EDIT_INSTRUCTIONS_NAMED } from "../../src/core/edits/prompt";
 import { plainText } from "../../src/core/mindText";
+import { openDatabase } from "../../src/core/storage";
 import {
   outOfDateProposals,
   pendingProposals,
@@ -338,10 +340,17 @@ describe("Applying an assistant's changes in the core", () => {
     expect(await core.listMinds()).toHaveLength(0);
   });
 
-  // Value: protects=recording failure cannot strand applied text; fails_when=apply rejects after commit or loses Undo; why_new=500-entry recording boundary; seam=none; no_claim=record retry succeeds (injected limit only)
   test("a recording failure leaves the application usable", async () => {
     const paragraphs = Array.from({ length: 501 }, (_, index) => `Decision ${index}.`).join("\n\n");
-    const { core, mind } = await setUp(addingModel([paragraphs]));
+    const { core, mind, dataDir } = await setUp(addingModel([paragraphs]));
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.exec(
+        "CREATE TRIGGER fail_ai_use BEFORE INSERT ON ai_use WHEN (SELECT COUNT(*) FROM ai_use) >= 500 BEGIN SELECT RAISE(ABORT, 'simulated recording failure'); END;",
+      );
+    } finally {
+      db.close();
+    }
     const answer = await askAssistant(core, { text: "Add 501 decisions to Project plan" });
     const application = await applyFor(core, answer, mind.id);
     expect(application.held).toBe(false);
@@ -476,7 +485,8 @@ async function setUp(
   model: MockLanguageModelV4,
   text: string | readonly string[] = "Hire a designer.",
 ) {
-  const core = startCore(await createTempDataFolder(), {
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir, {
     createChatModel: scriptedModels(model).createChatModel,
   });
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
@@ -488,7 +498,7 @@ async function setUp(
   );
   await client.settled();
   client.doc.destroy();
-  return { core, mind };
+  return { core, mind, dataDir };
 }
 
 async function replaceOriginalWord(core: Core, mindId: string, from: string, to: string) {

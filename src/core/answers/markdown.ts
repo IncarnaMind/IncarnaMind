@@ -568,7 +568,7 @@ function closingBackticks(source: string, from: number, length: number): number 
 }
 
 /** A closing `$`: not after whitespace, and not followed by a digit (so "$5 and $10" stays text). */
-function closingDollar(source: string, from: number): number {
+export function closingDollar(source: string, from: number): number {
   for (let index = from; index < source.length; index++) {
     const char = source[index];
     if (char === "\\") {

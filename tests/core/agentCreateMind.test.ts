@@ -178,7 +178,8 @@ describe("a Note an outside agent writes (#3306)", () => {
       await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId } }),
     );
     expect(read.markdown).toContain("Spring tides come twice a month");
-    expect(read.markdown).toContain(`${spring} Tides \\[cite:printed\\]`);
+    expect(read.markdown).toContain(`${spring}[^1]`);
+    expect(read.markdown).toContain("[^1]: Tides \\[cite:printed\\]");
     const rechecked = structured<{ citations: { cite: string; check: string }[] }>(
       await agent.callTool({ name: "check_citations", arguments: { text: read.markdown } }),
     );
@@ -243,7 +244,7 @@ describe("a Note an outside agent writes (#3306)", () => {
     );
     expect(refusal(await create(agent, { ...fine, title: " " }))).toBe("title must be text.");
     expect(refusal(await create(agent, { ...fine, markdown: "x".repeat(100_001) }))).toBe(
-      "The markdown is longer than 100000 characters. Write the first 100000 with create_mind, then add the rest with propose_changes (¶+), 20000 characters a change.",
+      "The markdown is longer than 100000 characters. Write the first 100000 with create_mind, then add the rest with propose_changes (¶+), up to 100000 characters a call.",
     );
     const spring = await springToken(agent);
     expect(refusal(await create(agent, { ...fine, markdown: `Costs rose $x ${spring} y$.` }))).toBe(
