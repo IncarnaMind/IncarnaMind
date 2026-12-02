@@ -1950,12 +1950,27 @@ const lastAnswer = async () =>
 /** Scrolls a command's box to its end via real End key when it overflows so Allow answers unlock (#3942). */
 async function readCommandToEnd(window: Page, card: Locator) {
   const frame = card.locator(".own-ask-frame");
+  const shown = card.locator(".own-ask-shown");
+  const actions = card.locator(".own-ask-actions");
   if ((await frame.count()) > 0 && (await frame.getAttribute("data-more-below")) !== null) {
-    await card.locator(".own-ask-shown").focus();
+    await shown.evaluate((node) => node.scrollIntoView({ block: "start" }));
+    await shown.focus();
     await window.keyboard.press("End");
     await expect(frame).not.toHaveAttribute("data-more-below");
   }
-  await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+  if ((await shown.count()) > 0 && (await actions.getAttribute("data-unseen")) !== null) {
+    for (const block of ["start", "center"] as const) {
+      await shown.evaluate((node, pos) => node.scrollIntoView({ block: pos }), block);
+      await window.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+          ),
+      );
+      if ((await actions.getAttribute("data-unseen")) === null) break;
+    }
+  }
+  await expect(actions).not.toHaveAttribute("data-unseen");
 }
 
 /**
@@ -3250,8 +3265,10 @@ async function edgesChecked(
 ) {
   const before = (await outcomesOf(window, mindId)).length;
   const card = await ask(window, "ask-command", "Count the late crossings");
+  await readCommandToEnd(window, card);
   await expect(card).not.toHaveAttribute("data-answers-wait");
   await cutShort(card);
+  await readCommandToEnd(window, card);
   for (const scheme of ["light", "dark"] as const) {
     await window.emulateMedia({ colorScheme: scheme });
     const where = [place, await window.evaluate(() => document.documentElement.lang), scheme];
@@ -3394,6 +3411,7 @@ async function keysChecked(
 ) {
   const before = (await outcomesOf(window, mindId)).length;
   const card = await ask(window, "ask-command", "Count the late crossings");
+  await readCommandToEnd(window, card);
   await expect(card).not.toHaveAttribute("data-answers-wait");
   const link = card.getByTestId("own-ask-covers-more");
   if (opened) {
@@ -3408,6 +3426,7 @@ async function keysChecked(
     await expect(card).not.toHaveAttribute("data-answers-wait");
   }
   await cutShort(card);
+  await readCommandToEnd(window, card);
   const keptOpen = opened && (await link.count()) > 0;
   if (opened) {
     if (keptOpen) {
@@ -3777,6 +3796,7 @@ test("in the window's column, a card ending from 2 px above the column's edge to
     const asked = async () => {
       const card = await ask(window, "ask-command", "Count the late crossings");
       await expect(column.getByTestId("own-ask-card")).toBeVisible();
+      await readCommandToEnd(window, card);
       await expect(card).not.toHaveAttribute("data-answers-wait");
       await scrolledTo(card, "end");
       return card;
@@ -5811,8 +5831,8 @@ test("N1 non-command cards real-input matrix (generated 64 reader cells plus cha
 
       const tag = `${cell.scrollbar}|${cell.language}|${cell.sidebar}|${Math.round(cell.zoom * 100)}%|${cell.kind}`;
       const before = (await outcomesOf(window, mindId)).length;
-      const card = await ask(window, cell.kind, "Work out the weekday delays");
-      await waitFrames(5);
+      const card = await ask(window, cell.kind, "Run");
+      await waitFrames(3);
 
       const land = await card.evaluate((node) => {
         const body = node.querySelector<HTMLElement>(".own-ask-body");
@@ -5890,8 +5910,8 @@ test("N1 non-command cards real-input matrix (generated 64 reader cells plus cha
           if (!method) continue;
           if (idx > 0) {
             activeBefore = (await outcomesOf(window, mindId)).length;
-            activeCard = await ask(window, cell.kind, "Work out the weekday delays");
-            await waitFrames(5);
+            activeCard = await ask(window, cell.kind, "Run");
+            await waitFrames(3);
           }
           const steps = await revealByRealInput(activeCard, method);
           expect([tag, method.name, steps >= 0 && steps <= 12]).toEqual([tag, method.name, true]);
