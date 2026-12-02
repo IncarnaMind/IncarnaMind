@@ -7449,8 +7449,8 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey),
+      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey, apart) =>
+        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey, apart),
       checkSheets: (mindId, documentIds, libVersion) =>
         checks.checkSheetsOutside(mindId, documentIds, libVersion),
       sheetDelivery: checks.sheetDeliveryOutside,
@@ -7468,9 +7468,8 @@ export function createCore(adapters: CoreAdapters): Core {
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
-      giveBack: (task, share) => checks.giveBackOutside(task, share),
-      trim: (mindId, task, share, kept, rewind) =>
-        checks.trimOutside(mindId, task, share, kept, rewind),
+      giveBack: (task, share, redoIds) => checks.giveBackOutside(task, share, redoIds),
+      trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
       keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
       markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
         checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),
@@ -7933,7 +7932,17 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix, onShareTask) =>
+    checkGrant: (
+      pairingId,
+      mindId,
+      stopped,
+      share,
+      called,
+      onRepeated,
+      runPrefix,
+      stoppedFor,
+      onShareTask,
+    ) =>
       agents.checkGrant(
         pairingId,
         mindId,
@@ -7942,10 +7951,20 @@ export function createCore(adapters: CoreAdapters): Core {
         called,
         onRepeated,
         runPrefix,
+        stoppedFor,
         onShareTask,
       ),
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
-    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called, onRepeated, runPrefix) =>
+    replyCheckGrant: (
+      pairingId,
+      turnId,
+      scopeMindId,
+      stopped,
+      called,
+      onRepeated,
+      runPrefix,
+      stoppedFor,
+    ) =>
       agents.replyCheckGrant(
         pairingId,
         turnId,
@@ -7954,6 +7973,7 @@ export function createCore(adapters: CoreAdapters): Core {
         called,
         onRepeated,
         runPrefix,
+        stoppedFor,
       ),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
@@ -8028,6 +8048,7 @@ export function createCore(adapters: CoreAdapters): Core {
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
+    ...(adapters.ownAiRunMs !== undefined && { runMs: adapters.ownAiRunMs }),
   });
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);

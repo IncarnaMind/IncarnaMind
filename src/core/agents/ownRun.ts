@@ -94,6 +94,7 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
+    stoppedFor?: CheckRun["stoppedFor"],
     onShareTask?: (task: string) => void,
   ): { launch: AgentLaunch; end(): Promise<void> };
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
@@ -106,6 +107,7 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
+    stoppedFor?: CheckRun["stoppedFor"],
   ): { launch: AgentLaunch; end(): Promise<void> };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
@@ -409,6 +411,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     };
     /** The check's own clock ran out, not the User's Stop or the app's quitting. */
     const outOfTime = () => deadline.aborted && !stop.signal.aborted && !options.lifetime.aborted;
+    const stoppedFor = () =>
+      lost === "access" || lost === "beyond-reach"
+        ? ("unshared" as const)
+        : !lost && outOfTime()
+          ? ("time-limit" as const)
+          : null;
 
     async function finish(): Promise<void> {
       over = true;
@@ -422,7 +430,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           : 0;
       if (unkept > 0) landed = true;
       shareLease?.end();
-      const sharedStillHeld = share !== undefined && share.held.size > 0;
+      const sharedStillHeld = shareLease?.otherHeld() ?? false;
       const now = progressOf();
       const remaining = now ? Math.max(0, now.total - now.done) : 0;
       const notChecked = remaining + unkept;
@@ -504,6 +512,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               called,
               onRunRepeated,
               runPrefix,
+              stoppedFor,
             )
           : options.checkGrant(
               pairing.id,
@@ -513,6 +522,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               called,
               onRunRepeated,
               runPrefix,
+              stoppedFor,
               shareLease?.claim,
             );
       runGrants.add(runGrant);

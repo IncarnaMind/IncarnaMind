@@ -30,6 +30,8 @@ export interface NoteCheckShareLease {
   claim(task: string): void;
   /** Gives back every unlanded sentence still held by this holder's tasks; true when any remain to draw. */
   releaseOwn(): boolean;
+  /** True when another holder on this Note's share still holds an unlanded, unrefused sentence. */
+  otherHeld(): boolean;
   /** Releases this holder's unlanded tasks and detaches it from the Note's shared check. */
   end(): void;
 }
@@ -46,6 +48,9 @@ export function standaloneNoteCheckShare(): NoteCheckShareLease {
     },
     releaseOwn() {
       return releaseUnlanded(share, ownTasks);
+    },
+    otherHeld() {
+      return false;
     },
     end() {
       if (ended) return;
@@ -76,6 +81,18 @@ export function createNoteCheckShares() {
         },
         releaseOwn() {
           return releaseUnlanded(entry.share, ownTasks);
+        },
+        otherHeld() {
+          for (const [line, task] of entry.share.held) {
+            if (
+              !ownTasks.has(task) &&
+              !entry.share.landed.has(line) &&
+              !entry.share.refused.has(line)
+            ) {
+              return true;
+            }
+          }
+          return false;
         },
         end() {
           if (ended) return;

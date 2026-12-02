@@ -198,3 +198,16 @@ export function checkingModel(plans: Record<string, Plan>, calls: ModelCall[] = 
     { generate: checkGenerate(plans) },
   );
 }
+
+/** "1–34, 40": numbers as a check's lines give them, each run of following numbers as its ends. */
+export const numberRuns = (numbers: readonly number[]): string => {
+  const sorted = [...new Set(numbers)].sort((a, b) => a - b);
+  const said: string[] = [];
+  for (let at = 0; at < sorted.length; ) {
+    let end = at;
+    while (end + 1 < sorted.length && sorted[end + 1] === (sorted[end] ?? 0) + 1) end += 1;
+    said.push(end === at ? String(sorted[at]) : `${sorted[at]}–${sorted[end]}`);
+    at = end + 1;
+  }
+  return said.join(", ");
+};

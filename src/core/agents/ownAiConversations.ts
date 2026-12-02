@@ -69,6 +69,7 @@ import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } fro
 import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
+import { ONE_READ_TOKENS } from "./readParts";
 import { createConversationSessions } from "./sessionState";
 
 /**
@@ -106,6 +107,8 @@ const TELL_EVERY_MS = 200;
  * waiting for the AI: a line that doesn't change for longer reads as stuck (#3677).
  */
 const QUIET_MS = 30_000;
+/** How long one request may work across carry-on rounds, matching `RUN_MS` in main (#4057). */
+const TURN_RUN_MS = 15 * 60_000;
 /** How long a mode chosen while a request runs waits on the AI's answer before the input reads it. */
 const MODE_ANSWER_MS = 3000;
 const isAgentTool = (name: string): name is AgentToolName =>
@@ -126,6 +129,41 @@ const partialCheckReply = (
   const leftPart = left === 1 ? "one" : "other";
   return say(`noteAsk.check.partial.${donePart}.${leftPart}`, { done, left });
 };
+
+/**
+ * Counts working time across carry-on rounds of one request, pausing while a question waits on
+ * the User (#4057), and aborts once `totalMs` of working time is spent.
+ */
+function turnClock(totalMs: number, waiting: () => boolean) {
+  const controller = new AbortController();
+  let used = 0;
+  let since = performance.now();
+  const sample = () => {
+    const now = performance.now();
+    if (!waiting()) used += now - since;
+    since = now;
+    if (used >= totalMs) {
+      clearInterval(timer);
+      controller.abort();
+    }
+  };
+  const timer = setInterval(sample, Math.min(1_000, Math.max(10, Math.floor(totalMs / 4))));
+  timer.unref?.();
+  return {
+    signal: controller.signal,
+    remainingMs(): number {
+      sample();
+      return Math.max(0, Math.ceil(totalMs - used));
+    },
+    reset(): void {
+      used = 0;
+      since = performance.now();
+    },
+    end(): void {
+      clearInterval(timer);
+    },
+  };
+}
 
 const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnProblem> = {
   "signed-out": "signed-out",
@@ -250,6 +288,8 @@ export interface OwnAiConversationsOptions {
   log: Logger;
   /** How long a run may send nothing before the line says so; QUIET_MS by default. */
   quietMs?: number;
+  /** Working-time limit for one request across carry-on rounds; TURN_RUN_MS by default (#4057). */
+  runMs?: number;
 }
 
 interface ConversationRow {
@@ -497,30 +537,63 @@ function meetingLines(meeting: OwnAiLiveMeeting | null): string[] {
 }
 
 /**
- * The Note's Folder and the parts its Documents' whole text is read in, so a request that needs
- * all of it reads every part in its first turn, with no listing before (#3970). One line whatever
- * the Folder holds: never its Documents' names.
+ * A Folder whose whole text is estimated at less than this is read whole whatever the request
+ * (#3970): two or three short reports are.
+ */
+const SMALL_FOLDER_TOKENS = 20_000;
+
+/** `tokens` to two figures, as a line says them: 117,533 is "120,000". */
+function aboutTokens(tokens: number): string {
+  const step = 10 ** Math.max(2, Math.floor(Math.log10(Math.max(tokens, 1))) - 1);
+  return (Math.max(1, Math.round(tokens / step)) * step).toLocaleString("en-US");
+}
+
+/**
+ * The Note's Folder, how large its Documents' whole text is and the parts it is read in, so the
+ * agent can choose between a search, reading a part at a named place, reading every part in its
+ * first turn, or reading a few parts at a time when the whole is more than one read holds (#3970).
+ * One line whatever the Folder holds or the request asks: never its Documents' names. Each way
+ * names folderId so read_passages runs without listing the Folder first.
  */
 function folderLines(folder: AgentNoteFolderParts | null): string[] {
   if (folder === null) return [];
   const count = `${folder.documents} Document${folder.documents === 1 ? "" : "s"}`;
   const holds =
     folder.name === ""
-      ? `It is in no Folder, as ${count} ${folder.documents === 1 ? "is" : "are"} (folderId: ${folder.folderId}).`
-      : `Its Folder “${folder.name}” (folderId: ${folder.folderId}) holds ${count}.`;
+      ? `It is in no Folder, as ${count} ${folder.documents === 1 ? "is" : "are"} (folderId: ${folder.folderId})`
+      : `Its Folder “${folder.name}” (folderId: ${folder.folderId}) holds ${count}`;
   const unread = folder.unread === undefined ? "" : ` ${folder.unread}`;
-  if (folder.parts === undefined) {
+  const { whole } = folder;
+  if (whole === undefined) {
     return folder.tooMuch
-      ? [`${holds} They are too much to count into parts here: search them.${unread}`]
+      ? [`${holds}. They are too much to count into parts here: search them.${unread}`]
       : unread === ""
         ? []
-        : [`${holds}${unread}`];
+        : [`${holds}.${unread}`];
+  }
+  const size = `${folder.documents === 1 ? "its" : "their"} whole text is about ${aboutTokens(whole.tokens)} tokens in ${whole.parts === 1 ? "one part" : `${whole.parts} parts`}`;
+  const read =
+    whole.plan === undefined
+      ? "read_passages with folderId, part 1 and cited: true, no list_minds first"
+      : `ask read_passages with folderId and plan ${whole.plan} for parts 1 to ${whole.parts} at once, no list_minds first`;
+  const place =
+    folder.documents === 1
+      ? "for a place in it (its start or its end), read that part"
+      : "for a place in one of them (its start or its end), read the part that holds it";
+  if (whole.tokens < SMALL_FOLDER_TOKENS) {
+    return [`${holds}; ${size}, small enough to read whole for any request: ${read}.${unread}`];
+  }
+  if (whole.tokens >= ONE_READ_TOKENS && whole.plan !== undefined) {
+    const all = folder.documents === 1 ? "all of it, read its" : "all of them, read their";
+    return [
+      `${holds}; ${size}, likely more than can be read in one go. To look up a fact, search; ${place}; for a request over ${all} parts in order with read_passages, folderId and plan ${whole.plan}, a few at a time, no list_minds first, and say in the answer which parts were not read.${unread}`,
+    ];
   }
   const parts =
-    folder.plan === undefined
+    whole.plan === undefined
       ? "in one part: read_passages with folderId, part 1 and cited: true"
-      : `in ${folder.parts} parts with plan ${folder.plan}: ask read_passages for parts 1 to ${folder.parts} at once with that plan, no list_minds first`;
-  return [`${holds} When the request needs their whole text, it comes ${parts}.${unread}`];
+      : `in ${whole.parts} parts with plan ${whole.plan}: ask read_passages for parts 1 to ${whole.parts} at once with that plan, no list_minds first`;
+  return [`${holds}. When the request needs their whole text, it comes ${parts}.${unread}`];
 }
 
 /**
@@ -1583,6 +1656,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       tellWorking();
     };
     const quietMs = options.quietMs ?? QUIET_MS;
+    let worked: ReturnType<typeof turnClock> | null = null;
     const listen = () =>
       setInterval(
         () => {
@@ -1798,6 +1872,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       latest = taking(id, options.now(), newTurnChecks());
       current = latest;
+      worked?.reset();
       try {
         db.run(
           "UPDATE own_ai_turns SET outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
@@ -2378,8 +2453,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       options.checksWritten?.() ?? false,
       options.noteFolderParts?.(pairing.id, mindId) ?? null,
     );
-    const runOnce = (resume: boolean, sid: string, prompt: string, listModels: boolean) =>
-      options.runner
+    const runOnce = (
+      resume: boolean,
+      sid: string,
+      prompt: string,
+      listModels: boolean,
+      clock: ReturnType<typeof turnClock>,
+    ) => {
+      const remainingMs = clock.remainingMs();
+      const runSignal = AbortSignal.any([signal, clock.signal]);
+      if (remainingMs <= 0 || runSignal.aborted) {
+        return Promise.resolve<OwnAiEnd>({
+          kind: "failed",
+          reason: clock.signal.aborted && !signal.aborted ? "timeout" : "other",
+        });
+      }
+      return options.runner
         ? options.runner
             .run({
               client,
@@ -2396,39 +2485,58 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               }),
               ...(listModels && { listModels: true }),
               progress,
-              signal,
+              runMs: remainingMs,
+              signal: runSignal,
             })
             .catch((error: unknown) => {
-              if (!signal.aborted) {
+              if (!runSignal.aborted) {
                 options.log.warn("agents.ownAiConversation.runFailed", {
                   error: error instanceof Error ? error.name : "unknown",
                 });
               }
-              return { kind: "failed" as const, reason: "other" as const };
+              return {
+                kind: "failed" as const,
+                reason:
+                  clock.signal.aborted && !signal.aborted
+                    ? ("timeout" as const)
+                    : ("other" as const),
+              };
             })
             .finally(() => {
               send = null;
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
+    };
 
     let end: OwnAiEnd;
     let partialReply: string | null = null;
     let listening: ReturnType<typeof setInterval> | undefined;
+    const clock = turnClock(options.runMs ?? TURN_RUN_MS, () => waitingOn.size > 0);
+    worked = clock;
     try {
       listening = listen();
-      end = await runOnce(willResume, sessionId, initialPrompt, true);
-      if (end.kind === "finished" && !signal.aborted) begun();
-      if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
+      end = await runOnce(willResume, sessionId, initialPrompt, true, clock);
+      if (end.kind === "finished" && !signal.aborted && !clock.signal.aborted) begun();
+      if (
+        end.kind === "failed" &&
+        end.reason === "lost-conversation" &&
+        !signal.aborted &&
+        !clock.signal.aborted
+      ) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
         fresh = true;
         session = sessions.restart(conversation.id);
         renewId();
-        end = await runOnce(false, sessionId, initialPrompt, true);
-        if (end.kind === "finished" && !signal.aborted) begun();
+        end = await runOnce(false, sessionId, initialPrompt, true, clock);
+        if (end.kind === "finished" && !signal.aborted && !clock.signal.aborted) begun();
       }
       let checkRounds = 0;
       const landedBefore = new Map<string, Set<string>>();
       for (;;) {
+        if (clock.signal.aborted && !signal.aborted) {
+          end = { kind: "failed", reason: "timeout" };
+          break;
+        }
         const active = current;
         if (
           signal.aborted ||
@@ -2488,11 +2596,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           total,
           left,
         });
-        end = await runOnce(true, sessionId, continueCheckPrompt(checkedMindId, left), false);
-        if (end.kind === "finished" && !signal.aborted) begun();
+        end = await runOnce(
+          true,
+          sessionId,
+          continueCheckPrompt(checkedMindId, left),
+          false,
+          clock,
+        );
+        if (end.kind === "finished" && !signal.aborted && !clock.signal.aborted) begun();
       }
     } finally {
       over = true;
+      clock.end();
       callStop.abort();
       clearInterval(listening);
       offReach();
