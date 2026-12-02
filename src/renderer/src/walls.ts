@@ -103,6 +103,13 @@ export function keptInsideName(
   return library.groups.find((group) => group.id === wallId)?.name ?? null;
 }
 
+/** Whether any kept-inside Folder exists outside `folderId`'s own wall (#4059). */
+export function hasWallOutsideFolder(library: Walls, folderId: string | null): boolean {
+  if (library === null) return false;
+  const own = folderId === null ? null : folderWallOf(library.groups, folderId);
+  return library.groups.some((group) => group.keepInside && group.id !== own);
+}
+
 const citedIn = (node: NodeJSON): string[] => [
   ...(node.type === CITATION_NODE && typeof node.attrs?.documentId === "string"
     ? [node.attrs.documentId]

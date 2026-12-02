@@ -3,10 +3,12 @@ import { CellSelection } from "@tiptap/pm/tables";
 import { parseHTML } from "linkedom";
 import { describe, expect, test } from "vitest";
 import { CHART_NODE, CITATION_NODE, FOOTNOTE_NODE, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
+import { createWallGate } from "../../src/core/checkRecord/wallGate";
 import {
   addFootnotes,
   citationsIn,
   copiedText,
+  gateCopiedCitations,
   noteNumbers,
   wordFootnoteHtml,
 } from "../../src/renderer/src/editor/copyNotes";
@@ -447,5 +449,83 @@ describe("Citations side by side with one note (#3654)", () => {
     expect(html.match(/mso-element:footnote"/g)).toHaveLength(1);
     expect(html.match(/<sup class="MsoFootnoteReference">/g)).toHaveLength(1);
     expect(html.match(/data-type="citation"/g)).toHaveLength(3);
+  });
+
+  // protects=clipboard HTML withholds walled Citation verdict words and walled quotes via the shared wall gate while leaving unwalled verdicts untouched (#4059); fails_when=clipboard HTML retains a walled data-verdict or data-quote attribute.
+  test("strips walled verdict words and walled quotes from copied Citation HTML, keeping unwalled verdicts", () => {
+    const docs = [
+      { id: "open", contentHash: "h-open" },
+      { id: "secret", contentHash: "h-secret" },
+    ];
+    const secretFigure = "$914,200";
+    const walledVerdictCite: JSONContent = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "open",
+        documentName: "Open Report",
+        contentHash: "h-open",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: "Open quote",
+        check: "contradicted",
+        verdict: `Secret Ledger says ${secretFigure}`,
+        verdictDocuments: ["open", "secret"],
+      },
+    };
+    const openVerdictCite: JSONContent = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "open",
+        documentName: "Open Report",
+        contentHash: "h-open",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: "Open quote",
+        check: "contradicted",
+        verdict: "Open Report says 18%",
+        verdictDocuments: ["open"],
+      },
+    };
+    const directWalledCite: JSONContent = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "secret",
+        documentName: "Secret Ledger",
+        contentHash: "h-secret",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: `Net debt was ${secretFigure}`,
+        check: "contradicted",
+        verdict: `Secret Ledger says ${secretFigure}`,
+        verdictDocuments: ["secret"],
+      },
+    };
+    const fragment = fragmentOf(
+      paragraph(text("Line"), walledVerdictCite, openVerdictCite, directWalledCite),
+    );
+    const { document } = parseHTML("<!doctype html><html><body></body></html>");
+    const root = document.createElement("div");
+    root.innerHTML =
+      `<p>Line` +
+      `<span data-type="citation" data-quote="Open quote" data-verdict="Secret Ledger says ${secretFigure}"></span>` +
+      `<span data-type="citation" data-quote="Open quote" data-verdict="Open Report says 18%"></span>` +
+      `<span data-type="citation" data-quote="Net debt was ${secretFigure}" data-verdict="Secret Ledger says ${secretFigure}"></span>` +
+      `</p>`;
+    const gate = createWallGate({
+      documents: docs,
+      keptInside: (id) => (id === "secret" ? "Private Folder" : null),
+      hasWall: true,
+    });
+    gateCopiedCitations(root, fragment, gate);
+    const spans = [...root.querySelectorAll('span[data-type="citation"]')];
+    expect(spans[0]?.getAttribute("data-verdict")).toBeNull();
+    expect(spans[0]?.getAttribute("data-quote")).toBe("Open quote");
+    expect(spans[1]?.getAttribute("data-verdict")).toBe("Open Report says 18%");
+    expect(spans[2]?.getAttribute("data-verdict")).toBeNull();
+    expect(spans[2]?.getAttribute("data-quote")).toBeNull();
+    expect(root.innerHTML).not.toContain(secretFigure);
+    expect(copiedText(fragment, schema, { language: "en", documents: docs })).not.toContain(
+      secretFigure,
+    );
   });
 });

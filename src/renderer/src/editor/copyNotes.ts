@@ -17,6 +17,7 @@ import {
   FOOTNOTE_NODE,
   PROPOSAL_ATTRIBUTE,
 } from "../../../core/api";
+import { gateCitation, type WallGate } from "../../../core/checkRecord/wallGate";
 import { readChart } from "../../../shared/charts";
 import { citationSubject } from "../../../shared/citations";
 import { FootnoteNumbering, type MarkRun, sharedMarkOf } from "../../../shared/footnoteNumbers";
@@ -171,6 +172,60 @@ function noteText(document: Document, text: string, link: string | null): Node[]
     a,
     document.createTextNode(text.slice(at + link.length)),
   ];
+}
+
+function citationAttrsFromSpan(span: HTMLElement): Cited {
+  const verdictDocsRaw = span.getAttribute("data-verdict-documents");
+  let verdictDocuments: string[] | undefined;
+  if (verdictDocsRaw !== null) {
+    try {
+      const parsed: unknown = JSON.parse(verdictDocsRaw);
+      if (Array.isArray(parsed) && parsed.every((id): id is string => typeof id === "string")) {
+        verdictDocuments = parsed;
+      }
+    } catch {
+      verdictDocuments = undefined;
+    }
+  }
+  const documentId = span.getAttribute("data-document-id") ?? undefined;
+  const contentHash = span.getAttribute("data-content-hash") ?? undefined;
+  const documentName = span.getAttribute("data-document-name") ?? undefined;
+  const verdict = span.getAttribute("data-verdict") ?? undefined;
+  return {
+    ...(documentId !== undefined && { documentId }),
+    ...(contentHash !== undefined && { contentHash }),
+    ...(documentName !== undefined && { documentName }),
+    ...(verdict !== undefined && { verdict }),
+    ...(verdictDocuments !== undefined && { verdictDocuments }),
+  };
+}
+
+/**
+ * Strips walled verdict words (and walled quotes) from copied Citation HTML attributes using the
+ * shared wall gate (#4059), so clipboard HTML never carries check reasons drawn from a kept-inside
+ * Folder. With no kept-inside Folder, every attribute stays as it was.
+ */
+export function gateCopiedCitations(root: ParentNode, fragment: Fragment, gate: WallGate): void {
+  const citations: Cited[] = [];
+  fragment.descendants((node) => {
+    if (node.type.name === CITATION_NODE) citations.push(node.attrs as Cited);
+    return true;
+  });
+  const spans = [...root.querySelectorAll<HTMLElement>(`span[data-type="${CITATION_NODE}"]`)];
+  if (spans.length === 0) return;
+  const aligned = spans.length === citations.length;
+  spans.forEach((span, index) => {
+    const attrs = aligned ? (citations[index] ?? {}) : citationAttrsFromSpan(span);
+    const gated = gateCitation(attrs, gate);
+    if (gated.verdict === null) {
+      span.removeAttribute("data-verdict");
+      span.removeAttribute("data-verdict-documents");
+    }
+    if (gated.ownBlocked) {
+      span.removeAttribute("data-quote");
+      span.removeAttribute("data-quoted-words");
+    }
+  });
 }
 
 /**

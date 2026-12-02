@@ -14,6 +14,7 @@ import {
   type CalculatedFigureAttributes,
   type RetainedFigureAnalysis,
 } from "../../../core/api";
+import { createWallGate } from "../../../core/checkRecord/wallGate";
 import { InvalidInputError } from "../../../core/errors";
 import type { NodeJSON } from "../../../shared/blockJson";
 import { readCalculatedFigureAttributes } from "../../../shared/calculatedFigures";
@@ -28,7 +29,8 @@ import { withoutInertBrackets } from "../../../shared/inertBrackets";
 import type { SourceContext } from "../../../shared/sources";
 import { languageNow } from "../i18n";
 import { useAppStore } from "../store";
-import { addFootnotes, copiedText, wordFootnoteHtml } from "./copyNotes";
+import { hasWallOutsideFolder, keptInsideName } from "../walls";
+import { addFootnotes, copiedText, gateCopiedCitations, wordFootnoteHtml } from "./copyNotes";
 
 export function sourceContext(): SourceContext {
   const { documents, keptCitationTexts } = useAppStore.getState();
@@ -102,6 +104,7 @@ const plainFragment = (fragment: Fragment, plain: ReadonlySet<string>, schema: S
 
 interface CopyCitationsOptions {
   figureRuns(blocks: readonly NodeJSON[]): readonly RetainedFigureAnalysis[];
+  folderId?: () => string | null;
 }
 
 /**
@@ -135,7 +138,7 @@ function cellsAsTheirTable(state: EditorState, slice: Slice): Slice | null {
 
 export const CopyCitations = Extension.create<CopyCitationsOptions>({
   name: "copyCitations",
-  addOptions: () => ({ figureRuns: () => [] }),
+  addOptions: () => ({ figureRuns: () => [], folderId: () => null }),
   // Before the editor's own plain-text copy, which writes a Citation as its reference.
   priority: 1000,
 
@@ -238,6 +241,17 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                   out.appendChild(marker);
                 }
               }
+              const { documents, library } = useAppStore.getState();
+              const folderId = this.options.folderId?.() ?? null;
+              gateCopiedCitations(
+                out,
+                fragment,
+                createWallGate({
+                  documents,
+                  keptInside: (id) => keptInsideName(library, id, folderId),
+                  hasWall: hasWallOutsideFolder(library, folderId),
+                }),
+              );
               addFootnotes(out, fragment, sourceContext());
               return out;
             };

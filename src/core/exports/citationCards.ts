@@ -39,6 +39,7 @@ import type {
   RecheckResult,
   TranscriptSpeakers,
 } from "../api";
+import { gateCitation, type WallGate } from "../checkRecord/wallGate";
 import { looksLikeHeader } from "../documents/formats/grid";
 import type { Language } from "../language";
 
@@ -99,6 +100,7 @@ export interface CardSources {
    */
   recheck(attributes: Partial<CitationAttributes>, documentId: string): RecheckResult | "failed";
   t: Translate;
+  gate?: WallGate;
 }
 
 /** Past this many characters, a paragraph is cut to `CONTEXT_CHARACTERS` on each side of its quote. */
@@ -110,18 +112,21 @@ const MAX_LINES = 6;
 
 export function citationCard(
   attributes: Partial<CitationAttributes>,
-  { language, documents, kept, units, recheck, t }: CardSources,
+  { language, documents, kept, units, recheck, t, gate }: CardSources,
 ): CitationCard {
   const state = knownCheck(citationState(attributes, documents, kept));
+  const gated = gate ? gateCitation(attributes, gate) : null;
+  const ownBlocked = gated?.ownBlocked === true;
   // A Transcript's version changes with every line a meeting records: only its current version,
   // read again, says whether the cited lines changed (#3762).
   const read =
+    !ownBlocked &&
     state.changedAfterCited &&
     state.documentId !== null &&
     isTranscriptLocation(citationLocation(attributes))
       ? recheck(attributes, state.documentId)
       : null;
-  const quote = attributes.quote?.trim() ?? "";
+  const quote = ownBlocked ? "" : (attributes.quote?.trim() ?? "");
   const name = citedName(
     {
       ...attributes,
@@ -140,21 +145,28 @@ export function citationCard(
     source:
       location && !placed ? t("export.citation.location", { document: name, location }) : name,
     dated: state.check !== "checking" && state.check !== "cant-check",
-    verdict: state.check === "contradicted" ? (attributes.verdict ?? null) : null,
+    verdict:
+      state.check === "contradicted"
+        ? gated
+          ? gated.verdict
+          : (attributes.verdict ?? null)
+        : null,
     spoken: spokenLocation
       ? t("export.citation.location", { document: name, location: spokenLocation })
       : name,
     quote,
     changedAfterCited: changedSinceCited(state.changedAfterCited, attributes, read),
-    content: contentOf(
-      quote,
-      // A Document deleted and added again is the same content under a new id.
-      units({ ...attributes, documentId: state.documentId ?? attributes.documentId ?? null }),
-      address,
-      citedTextKept(attributes, kept),
-      t,
-      citedSpeakers(attributes, documents),
-    ),
+    content: ownBlocked
+      ? { kind: "missing", quote: "" }
+      : contentOf(
+          quote,
+          // A Document deleted and added again is the same content under a new id.
+          units({ ...attributes, documentId: state.documentId ?? attributes.documentId ?? null }),
+          address,
+          citedTextKept(attributes, kept),
+          t,
+          citedSpeakers(attributes, documents),
+        ),
   };
 }
 

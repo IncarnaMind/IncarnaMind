@@ -67,6 +67,8 @@ export interface AgentAskOptions {
    * a fix names is; null for a Note that checks none.
    */
   handedFile(mindId: string): HandedFileAsked | null;
+  /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
+  allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
   /** Opens a link in the agent's app; null where this copy of IncarnaMind can't. */
   openLink: ((url: string) => Promise<void>) | null;
   say: Say;
@@ -837,16 +839,31 @@ export function createAgentAsk(options: AgentAskOptions) {
           sentences: [] as { sentence: string; checkId: string | null }[],
         };
       };
+      const gatedAsk =
+        ask.kind === "fix" && note !== null && options.allowFixQuote
+          ? {
+              ...ask,
+              sentences: ask.sentences.map((each) =>
+                each.quote && !options.allowFixQuote?.(pairing.id, note.mindId, each)
+                  ? {
+                      sentence: each.sentence,
+                      verdict: each.verdict,
+                      ...(each.checkId && { checkId: each.checkId }),
+                    }
+                  : each,
+              ),
+            }
+          : ask;
       const { line, request, named, sentences } =
-        ask.kind === "organize"
-          ? sortingRequest(pairing, ask.target)
-          : ask.kind === "selection"
-            ? selectionRequest(pairing, note, ask, looking)
-            : ask.kind === "deck-edit"
-              ? deckEditRequest(ask)
+        gatedAsk.kind === "organize"
+          ? sortingRequest(pairing, gatedAsk.target)
+          : gatedAsk.kind === "selection"
+            ? selectionRequest(pairing, note, gatedAsk, looking)
+            : gatedAsk.kind === "deck-edit"
+              ? deckEditRequest(gatedAsk)
               : agentRequest(
                   note,
-                  ask,
+                  gatedAsk,
                   options.say,
                   transcriptId && meetingPairing
                     ? { transcriptId, propose: meetingPairing.propose, writeup }

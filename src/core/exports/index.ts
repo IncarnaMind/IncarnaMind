@@ -74,6 +74,7 @@ import {
   WORD_CHANGE_ID,
 } from "../api";
 import { checkedByLine } from "../checkRecord/labels";
+import { createWallGate, gateCitation, type WallGate } from "../checkRecord/wallGate";
 import { citedPageKey } from "../citedPages";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { safeFileName } from "../fileNames";
@@ -175,6 +176,10 @@ export interface ExportsDependencies {
   wordPackage(mindId: string): Promise<Uint8Array>;
   /** The name the User's edits go under as tracked changes in a Word file (`Settings.author`). */
   author(): string;
+  /** The walled Folder that keeps a Document inside it, seen from this Note; null when it may read it. */
+  keptInside?(mindId: string, documentId: string): string | null;
+  /** Whether any kept-inside Folder exists outside this Note (#4059). */
+  hasWall?(mindId: string): boolean;
   log: Logger;
   now(): string;
 }
@@ -247,6 +252,7 @@ interface Prepared {
   attributesOf: ReadonlyMap<Footnote, Partial<CitationAttributes>>;
   /** The Mind's comments (#328), written as Word comments with their threads and resolved state. */
   comments: MindComment[];
+  gate: WallGate;
 }
 
 /** What a page printed by a format with no marks choice has: page numbers, as PDFs always have, and no watermark. */
@@ -271,6 +277,13 @@ export function createExports(deps: ExportsDependencies) {
     const { style, textLanguage } = deps.citationStyle(mind.id);
     const documents = deps.liveDocuments();
     const kept = deps.keptCitationTexts();
+    const gate = createWallGate({
+      documents,
+      keptInside: deps.keptInside
+        ? (documentId) => deps.keptInside?.(mind.id, documentId) ?? null
+        : null,
+      ...(deps.hasWall !== undefined && { hasWall: deps.hasWall(mind.id) }),
+    });
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
     let checkedOf: (attributes: Partial<CitationAttributes>) => string[] = () => [];
     const footnote = (attributes: Record<string, unknown>): Footnote => {
@@ -279,7 +292,7 @@ export function createExports(deps: ExportsDependencies) {
         // The Document its note names: one with the same content added again once it was deleted.
         named?.add(liveDocumentOf(cited, documents)?.id ?? cited.documentId);
       }
-      const found = footnoteOf(cited, documents, kept, language, deps);
+      const found = footnoteOf(cited, documents, kept, language, deps, gate);
       const checked = checkedOf(cited);
       const note = checked.length > 0 ? { ...found, checked } : found;
       attributesOf.set(note, cited);
@@ -336,11 +349,13 @@ export function createExports(deps: ExportsDependencies) {
       else if (doc && fromWord) readOptions.review = theirChangesReading(doc);
       readOptions.sentenceChecks = failedSentences(fragment, {
         versions: versionsWithLibrary(documents, deps.libraryVersion?.(mind.id)),
+        documents,
+        gate,
         folderId: mind.folderId,
         scope: doc ? mindScopeOf(doc) : null,
         title: mindName(mind),
         scopeItemName: deps.scopeItemName,
-        sourceOf: (passage) => footnoteOf(passage, documents, kept, language, deps).source,
+        sourceOf: (passage) => footnoteOf(passage, documents, kept, language, deps, gate).source,
         quoteOf: (passage) => {
           const location = citationLocation(passage);
           const t: Translate = (key, params) => translate(language, key, params);
@@ -469,6 +484,7 @@ export function createExports(deps: ExportsDependencies) {
           : null,
       attributesOf,
       comments: writtenComments,
+      gate,
     };
   };
 
@@ -551,6 +567,7 @@ export function createExports(deps: ExportsDependencies) {
         units: deps.citedUnits,
         recheck,
         t,
+        gate: prepared.gate,
       });
       // A picture Document's page is the picture itself, not a page to draw.
       const pictured = !(card.content.kind === "quote" && card.content.from === "picture");
@@ -1208,6 +1225,7 @@ export function footnoteOf(
   kept: readonly KeptCitationText[],
   language: Language,
   { readableQuote }: Pick<ExportsDependencies, "readableQuote">,
+  gate?: WallGate,
 ): Footnote {
   const t: Translate = (key, params) => translate(language, key, params);
   const document =
@@ -1219,12 +1237,13 @@ export function footnoteOf(
   const location = citedLocation(attributes, t, documents);
   const state = citationState(attributes, documents, kept);
   const unverified = state.check !== "found";
+  const gated = gate ? gateCitation(attributes, gate) : null;
   const failed: FailedCheck | null =
     state.check === "not-found" || state.check === "unsupported" || state.check === "contradicted"
       ? {
           check: state.check,
-          quote: readableQuote(attributes),
-          verdict: attributes.verdict ?? null,
+          quote: gated?.ownBlocked ? null : readableQuote(attributes),
+          verdict: gated ? gated.verdict : (attributes.verdict ?? null),
         }
       : null;
   const web = documents.find((each) => each.id === state.documentId)?.web;

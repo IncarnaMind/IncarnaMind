@@ -236,7 +236,13 @@ import { createCanvases } from "./canvases";
 import { describeModel } from "./chatModelNames";
 import { createCheckpoints } from "./checkpoints";
 import { createCheckRecord } from "./checkRecord";
-import { markReadSet, NO_READING_REASONS } from "./checkRecord/wallGate";
+import {
+  canShowPassage,
+  createWallGate,
+  evaluateSentenceMarkWall,
+  markReadSet,
+  NO_READING_REASONS,
+} from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
 import { COMPARISON_TASK, createComparisons } from "./comparisons";
@@ -3870,6 +3876,9 @@ export function createCore(adapters: CoreAdapters): Core {
     ...(adapters.pictures && { pictures: adapters.pictures }),
     wordPackage: (mindId) => notes.wordPackage?.(mindId) ?? wordImports.packageOf(mindId),
     author: () => settings.get().author,
+    keptInside: (mindId, documentId) =>
+      mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+    hasWall: (mindId) => hasWallOutside(mindId),
     log: adapters.log ?? silentLogger,
     now,
   });
@@ -8211,6 +8220,32 @@ export function createCore(adapters: CoreAdapters): Core {
         whereOf: (checkId) => (checkId === null ? null : (wheres.get(checkId) ?? null)),
       };
     },
+    allowFixQuote(pairingId, mindId, sentence) {
+      const liveDocs = documents.list();
+      const readable = agents.reads(
+        pairingId,
+        { folderIds: [], documentIds: liveDocs.map((each) => each.id) },
+        mindId,
+      );
+      const gate = createWallGate({
+        documents: liveDocs,
+        reach: new Set(readable.documentIds),
+        keptInside: (documentId) =>
+          mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+        hasWall: hasWallOutside(mindId),
+      });
+      if (gate.seesAllDocuments) return true;
+      if (!sentence.checkId) return false;
+      return content.peek(mindId, (fragment) => {
+        const marked = checkedSentences(fragment).find(
+          (each) => each.check.id === sentence.checkId,
+        );
+        if (!marked) return false;
+        const markWall = evaluateSentenceMarkWall(fragment.doc, marked.check, gate);
+        if (markWall.withholdReason || markWall.candidatesBlocked) return false;
+        return marked.citations.every((cite) => canShowPassage(cite, gate));
+      });
+    },
     minds: () => minds.list(),
     keepRequest: (request) => agents.keepRequest(request),
     askedToCheck: (pairingId, mindId) => agents.askedToCheck(pairingId, mindId),
@@ -10186,11 +10221,18 @@ export function createCore(adapters: CoreAdapters): Core {
       const schedule = readFigureSchedule(mindId);
       if (schedule.progress) throw new InvalidInputError({ key: "error.figure.checking" });
       const providers = await chat.list();
+      const liveDocs = documents.list();
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
         documents: documents.names(),
         modelName: (model) =>
           describeModel(providers, model.providerId, model.modelId)?.name ?? model.modelId,
+        gate: createWallGate({
+          documents: liveDocs,
+          keptInside: (documentId) =>
+            mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+          hasWall: hasWallOutside(mindId),
+        }),
       });
       const bytes = writeXlsx(book, deflateRawSync, { author: "IncarnaMind", created: now() });
       const name = translate(settings.get().language, "figures.exportName", {
