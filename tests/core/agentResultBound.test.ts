@@ -901,7 +901,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
               results: page.sentences.map((s) => ({
                 n: s.n,
                 verdict: testUnconfirmed && s.n === 1 ? "supported" : "not found",
-                cites: testUnconfirmed && s.n === 1 ? ["[cite:bad00000]"] : [],
+                cites: [],
               })),
             },
             "report_check(200)",
