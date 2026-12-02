@@ -214,11 +214,19 @@ export function createMover(root: string, deleted: (key: string) => boolean = ()
       const target = nodePath.join(to, name);
       let there = await kindOf(target);
       // Records go file by file, each its conversation's, so none of a deleted one comes back
-      // with the rest.
-      if (there === "none" && kind === "folder" && to === root && RECORDS.includes(name)) {
-        const made = () => mkdir(target, { recursive: true, mode: 0o700 });
-        if (!(await writing(target, made))) return false;
-        there = "folder";
+      // with the rest; a non-directory at the destination stays unmoved rather than renamed aside,
+      // since resume and purge read only the record store's own folder.
+      if (kind === "folder" && to === root && RECORDS.includes(name)) {
+        if (there === "none") {
+          const made = () => mkdir(target, { recursive: true, mode: 0o700 });
+          if (!(await writing(target, made))) return false;
+          there = "folder";
+        } else if (there !== "folder") {
+          console.warn(
+            "A conversation's records couldn't be moved out of the data folder yet because something else is in their place.",
+          );
+          return false;
+        }
       }
       if (there === "none") return await put(source, target, kind);
       if (there === "folder" && kind === "folder") return await merge(source, target);

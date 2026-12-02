@@ -301,6 +301,7 @@ function resolveCommand(command: string): Promise<string | null> {
 
 /** `moved`, or false once `ms` have passed without it. */
 function within(ms: number, moved: Promise<boolean>): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(false);
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(false), ms);
@@ -344,6 +345,7 @@ export function createOwnAiWhenPlaced(
     choosesModes: (client) => any().choosesModes(client),
     installed: (client) => any().installed(client),
     status: (client) => any().status(client),
+    sealedCheckBlocked: (client) => any().sealedCheckBlocked?.(client) ?? Promise.resolve(null),
     async run(request) {
       if (!request.conversation) return any().run(request);
       const runner = withFolder();
@@ -446,10 +448,10 @@ export function createOwnAi({
     });
     return move;
   };
+  const RECORD_STORES = [CODEX_THREADS, OPENCODE_SESSIONS, QWEN_SESSIONS] as const;
   /** IncarnaMind's records the data folder kept, moved out first: each request needs its own. */
   const recordsMoved = (async () => {
-    for (const records of [RUNNING, CODEX_THREADS, OPENCODE_SESSIONS, QWEN_SESSIONS])
-      await within(moveMs, moveOf(records));
+    for (const records of [RUNNING, ...RECORD_STORES]) await within(moveMs, moveOf(records));
   })();
   void recordsMoved
     .then(async () => {
@@ -465,16 +467,27 @@ export function createOwnAi({
     const folder = folderOf(key);
     const from = await former;
     if (from) {
-      const moved =
+      const deadline = Date.now() + moveMs;
+      const left = () => Math.max(0, deadline - Date.now());
+      let moved =
         (await within(
-          moveMs,
+          left(),
           recordsMoved.then(() => true),
-        )) && (await within(moveMs, moveOf(key)));
+        )) && (await within(left(), moveOf(key)));
+      if (moved) {
+        for (const store of RECORD_STORES) {
+          if ((await gone(join(from, store, `${key}.json`))) !== true) {
+            moved = await within(
+              left(),
+              moveOf(store).then(() => true),
+            );
+            if (!moved) break;
+          }
+        }
+      }
       const places = [
         join(from, key),
-        join(from, CODEX_THREADS, `${key}.json`),
-        join(from, OPENCODE_SESSIONS, `${key}.json`),
-        join(from, QWEN_SESSIONS, `${key}.json`),
+        ...RECORD_STORES.map((store) => join(from, store, `${key}.json`)),
       ];
       // Working with some of its files left behind would leave them out of the conversation.
       if (!moved || !(await Promise.all(places.map(gone))).every((each) => each === true)) {
@@ -1148,7 +1161,6 @@ export function createOwnAi({
         const checked = await qwenVersion(path, request.signal);
         if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
         version = checked.version;
-        if (identity !== null) qwenPassed = { identity, version };
       }
       return runSimpleAcpOwn(
         "Qwen Code",

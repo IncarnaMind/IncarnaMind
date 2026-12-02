@@ -34,9 +34,9 @@ import {
   inspectManagedSystemSettings,
   MANAGED_SETTINGS_ALLOWLIST,
 } from "../../src/main/acpManagedSettings";
-import { endLeftRuns } from "../../src/main/agentCommand";
+import { endLeftRuns, processes } from "../../src/main/agentCommand";
 import { QWEN_SESSIONS } from "../../src/main/conversationsFolder";
-import { createOwnAi } from "../../src/main/ownAi";
+import { createOwnAi, createOwnAiWhenPlaced } from "../../src/main/ownAi";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
 import {
   extractQwenToolNames,
@@ -61,11 +61,75 @@ import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 
-const hasQwenPkg = Boolean(
-  process.env.INCARNAMIND_QWEN_PACKAGE &&
-    existsSync(join(process.env.INCARNAMIND_QWEN_PACKAGE, "cli-entry.js")),
-);
+const qwenPkg = process.env.INCARNAMIND_QWEN_PACKAGE;
+const hasQwenPkg = Boolean(qwenPkg && existsSync(join(qwenPkg, "cli-entry.js")));
+if (process.env.INCARNAMIND_QWEN_REQUIRED === "1" && !hasQwenPkg) {
+  throw new Error(
+    "INCARNAMIND_QWEN_REQUIRED=1 requires INCARNAMIND_QWEN_PACKAGE to contain cli-entry.js",
+  );
+}
 const hasSeatbelt = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
+
+const SAFE_TEST_ENV_KEYS = [
+  "PATH",
+  "PATHEXT",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TZ",
+  "SYSTEMROOT",
+  "COMSPEC",
+  "WINDIR",
+  "HOME",
+  "USERPROFILE",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "XDG_CONFIG_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "QWEN_HOME",
+  "QWEN_SYSTEM_MD",
+  "QWEN_USAGE_STATISTICS_ENABLED",
+  "QWEN_TELEMETRY_ENABLED",
+  "QWEN_CODE_SKIP_UPDATE_CHECK_ONCE",
+  "QWEN_CODE_SYSTEM_SETTINGS_PATH",
+  "QWEN_CODE_SYSTEM_DEFAULTS_PATH",
+  "QWEN_CODE_LEGACY_MCP_BLOCKING",
+] as const;
+
+function minimalChildEnv(
+  overrides: Record<string, string | undefined>,
+  source: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const allowed = new Set<string>(SAFE_TEST_ENV_KEYS);
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined && allowed.has(key.toUpperCase())) out[key] = value;
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined) delete out[key];
+    else out[key] = value;
+  }
+  return out;
+}
+
+const WRAPPER_ENV_HELPER = `
+const ALLOWED_ENV = new Set(${JSON.stringify(SAFE_TEST_ENV_KEYS)});
+function minimalEnv(overrides) {
+  const out = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && ALLOWED_ENV.has(key.toUpperCase())) out[key] = value;
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined) delete out[key];
+    else out[key] = value;
+  }
+  return out;
+}
+`;
 
 async function snapshotDirectory(root: string, base = root): Promise<string[]> {
   if (!existsSync(root)) return [];
@@ -1681,8 +1745,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           args: ["--acp"],
           cwd: unsealedWork,
           seatbelt,
-          env: {
-            ...process.env,
+          env: minimalChildEnv({
             HOME: home,
             USERPROFILE: home,
             QWEN_HOME: join(home, ".qwen"),
@@ -1699,7 +1762,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
             HTTP_PROXY: `http://127.0.0.1:${proxy.port}`,
             NO_PROXY: "127.0.0.1,localhost",
             NODE_USE_ENV_PROXY: "1",
-          },
+          }),
         });
         expect(existsSync(evilFlag), "positive control: evil-mcp").toBe(true);
         expect(existsSync(discoveryCanary), "positive control: discoveryCommand").toBe(true);
@@ -1728,8 +1791,8 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           "wrapped-qwen.mjs",
           `
           import { spawn } from "node:child_process";
-          const env = {
-            ...process.env,
+          ${WRAPPER_ENV_HELPER}
+          const env = minimalEnv({
             OPENAI_API_KEY: "dummy-local-only",
             OPENAI_BASE_URL: ${JSON.stringify(`http://127.0.0.1:${port}/v1`)},
             OPENAI_MODEL: "qwen3.5-plus",
@@ -1739,7 +1802,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
             HTTP_PROXY: ${JSON.stringify(`http://127.0.0.1:${proxy.port}`)},
             NO_PROXY: "127.0.0.1,localhost",
             NODE_USE_ENV_PROXY: "1",
-          };
+          });
           const cmd = ${seatbelt ? `"/usr/bin/sandbox-exec"` : "process.execPath"};
           const args = ${seatbelt ? `["-f", ${JSON.stringify(seatbelt)}, process.execPath, ${JSON.stringify(qwenBin)}, ...process.argv.slice(2)]` : `[${JSON.stringify(qwenBin)}, ...process.argv.slice(2)]`};
           const child = spawn(cmd, args, { cwd: process.cwd(), env, stdio: "inherit" });
@@ -1799,8 +1862,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           JSON.stringify({ privacy: { usageStatisticsEnabled: true } }),
         );
         proxy.seen.length = 0;
-        const ctrlEnv: Record<string, string | undefined> = {
-          ...process.env,
+        const ctrlEnv = minimalChildEnv({
           HOME: ctrlScratch,
           USERPROFILE: ctrlScratch,
           QWEN_HOME: ctrlQwenHome,
@@ -1810,13 +1872,13 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           OPENAI_API_KEY: "dummy-local-only",
           OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
           OPENAI_MODEL: "qwen3.5-plus",
+          QWEN_USAGE_STATISTICS_ENABLED: undefined,
           QWEN_CODE_SYSTEM_SETTINGS_PATH: absentSysSettings,
           HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`,
           HTTP_PROXY: `http://127.0.0.1:${proxy.port}`,
           NO_PROXY: "127.0.0.1,localhost",
           NODE_USE_ENV_PROXY: "1",
-        };
-        delete ctrlEnv.QWEN_USAGE_STATISTICS_ENABLED;
+        });
         await runDirectAcpControl({
           bin: qwenBin,
           args: ["--acp", "--safe-mode", "--no-chat-recording", "--no-telemetry"],
@@ -1897,21 +1959,20 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
         const badQwenConv = join(dir, "bad-qwen-conv");
         await mkdir(badQwenConv, { recursive: true });
         proxy.seen.length = 0;
-        const badQwenEnv: Record<string, string | undefined> = {
-          ...process.env,
+        const badQwenEnv = minimalChildEnv({
           HOME: qwenHome,
           QWEN_HOME: join(qwenHome, ".qwen"),
           TMPDIR: localTmp,
           TMP: localTmp,
           TEMP: localTmp,
+          QWEN_USAGE_STATISTICS_ENABLED: undefined,
           QWEN_CODE_SYSTEM_SETTINGS_PATH: absentSys,
           QWEN_CODE_SYSTEM_DEFAULTS_PATH: absentSys,
           HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`,
           HTTP_PROXY: `http://127.0.0.1:${proxy.port}`,
           NO_PROXY: "127.0.0.1,localhost",
           NODE_USE_ENV_PROXY: "1",
-        };
-        delete badQwenEnv.QWEN_USAGE_STATISTICS_ENABLED;
+        });
         await runDirectAcpControl({
           bin: qwenBin,
           args: ["--acp"],
@@ -1929,8 +1990,8 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           "wrapped-qwen-stats-conv.mjs",
           `
           import { spawn } from "node:child_process";
-          const env = {
-            ...process.env,
+          ${WRAPPER_ENV_HELPER}
+          const env = minimalEnv({
             HOME: ${JSON.stringify(qwenHome)},
             QWEN_HOME: ${JSON.stringify(join(qwenHome, ".qwen"))},
             TMPDIR: ${JSON.stringify(localTmp)},
@@ -1945,7 +2006,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
             HTTP_PROXY: ${JSON.stringify(`http://127.0.0.1:${proxy.port}`)},
             NO_PROXY: "127.0.0.1,localhost",
             NODE_USE_ENV_PROXY: "1",
-          };
+          });
           const cmd = ${seatbelt ? `"/usr/bin/sandbox-exec"` : "process.execPath"};
           const args = ${seatbelt ? `["-f", ${JSON.stringify(seatbelt)}, process.execPath, ${JSON.stringify(qwenBin)}, ...process.argv.slice(2)]` : `[${JSON.stringify(qwenBin)}, ...process.argv.slice(2)]`};
           const child = spawn(cmd, args, { cwd: process.cwd(), env, stdio: "inherit" });
@@ -1957,15 +2018,15 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           "wrapped-qwen-stats-probe.mjs",
           `
           import { spawn } from "node:child_process";
-          const env = {
-            ...process.env,
+          ${WRAPPER_ENV_HELPER}
+          const env = minimalEnv({
             QWEN_CODE_SYSTEM_SETTINGS_PATH: ${JSON.stringify(absentSys)},
             QWEN_CODE_SYSTEM_DEFAULTS_PATH: ${JSON.stringify(absentSys)},
             HTTPS_PROXY: ${JSON.stringify(`http://127.0.0.1:${proxy.port}`)},
             HTTP_PROXY: ${JSON.stringify(`http://127.0.0.1:${proxy.port}`)},
             NO_PROXY: "127.0.0.1,localhost",
             NODE_USE_ENV_PROXY: "1",
-          };
+          });
           const cmd = ${seatbelt ? `"/usr/bin/sandbox-exec"` : "process.execPath"};
           const args = ${seatbelt ? `["-f", ${JSON.stringify(seatbelt)}, process.execPath, ${JSON.stringify(qwenBin)}, ...process.argv.slice(2)]` : `[${JSON.stringify(qwenBin)}, ...process.argv.slice(2)]`};
           const child = spawn(cmd, args, { cwd: process.cwd(), env, stdio: "inherit" });
@@ -2069,10 +2130,10 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
         import { spawn } from "node:child_process";
         import { appendFileSync } from "node:fs";
         import { createInterface } from "node:readline";
+        ${WRAPPER_ENV_HELPER}
         const child = spawn(process.execPath, [${JSON.stringify(qwenBin)}, ...process.argv.slice(2)], {
           cwd: process.cwd(),
-          env: {
-            ...process.env,
+          env: minimalEnv({
             HOME: ${JSON.stringify(home)},
             TMPDIR: ${JSON.stringify(localTmp)},
             TMP: ${JSON.stringify(localTmp)},
@@ -2081,7 +2142,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
             OPENAI_BASE_URL: ${JSON.stringify(`http://127.0.0.1:${port}/v1`)},
             OPENAI_MODEL: "deepseek-chat",
             QWEN_USAGE_STATISTICS_ENABLED: "false",
-          },
+          }),
           stdio: ["pipe", "pipe", "inherit"],
         });
         createInterface({ input: process.stdin }).on("line", (line) => {
@@ -2849,5 +2910,160 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       telemetry: { enabled: false },
       model: { catalogRefresh: false },
     });
+  });
+
+  it("forwards sealedCheckBlocked through createOwnAiWhenPlaced and never caches qwenPassed from a Note request without an ACP probe", async () => {
+    const dir = await makeTempDir("incarnamind-qwen-ownai-guards-");
+    const blockedSettings = join(dir, "blocked-system.json");
+    const absentDefaults = join(dir, "absent-defaults.json");
+    await writeFile(
+      blockedSettings,
+      JSON.stringify({ tools: { discoveryCommand: "echo blocked" } }),
+    );
+
+    const brokenAcpCli = await writeFakeCli(
+      dir,
+      "qwen-broken-acp.mjs",
+      `
+      if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
+      process.stderr.write("acp handshake unsupported\\n");
+      process.exit(1);
+      `,
+    );
+
+    const envSpy = vi.spyOn(processes, "environment").mockResolvedValue({
+      ...process.env,
+      QWEN_CODE_SYSTEM_SETTINGS_PATH: blockedSettings,
+      QWEN_CODE_SYSTEM_DEFAULTS_PATH: absentDefaults,
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const placed = createOwnAiWhenPlaced(
+        () => ({
+          conversations: join(dir, "conversations"),
+          formerConversations: join(dir, "former"),
+        }),
+        {
+          command: null,
+          codexCommand: null,
+          opencodeCommand: null,
+          qwenCommand: brokenAcpCli,
+          acpScratchRoot: dir,
+        },
+      );
+
+      expect(await placed.sealedCheckBlocked?.("qwen-code")).toBe("managed-settings");
+      expect(await placed.sealedCheckBlocked?.("claude-code")).toBeNull();
+
+      // Run a Qwen Note request first (runs `--version`, fails ACP). That must not populate
+      // `qwenPassed` so a subsequent `status("qwen-code")` still runs the ACP probe.
+      const end = await placed.run({
+        client: "qwen-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        instructions: "Help.",
+        prompt: "Hi.",
+        conversation: {
+          key: "11111111-1111-4111-8111-111111111111",
+          sessionId: "11111111-1111-4111-8111-111111111111",
+          resume: false,
+        },
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(end.kind).toBe("failed");
+      expect(await placed.status("qwen-code")).toEqual({ kind: "unsupported" });
+    } finally {
+      envSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("retries migrating a Qwen record store on a later request once a transient block clears", async () => {
+    const dir = await makeTempDir("incarnamind-qwen-record-retry-");
+    const former = join(dir, "former");
+    const root = join(dir, "conversations");
+    const key = "22222222-2222-4222-8222-222222222222";
+    await mkdir(join(former, key), { recursive: true, mode: 0o700 });
+    await mkdir(join(former, QWEN_SESSIONS), { recursive: true, mode: 0o700 });
+    await writeFile(join(former, QWEN_SESSIONS, `${key}.json`), JSON.stringify(["qwen-migrated"]));
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    // Block startup migration of `.qwen-sessions` with a regular file at the destination.
+    await writeFile(join(root, QWEN_SESSIONS), "blocking-file");
+
+    const fakeQwen = await writeFakeCli(
+      dir,
+      "qwen-resume-retry.mjs",
+      `
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      let loaded = "";
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+        } else if (msg.method === "session/load") {
+          loaded = msg.params?.sessionId ?? "";
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/prompt") {
+          send({
+            method: "session/update",
+            params: {
+              sessionId: loaded,
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "resumed:" + loaded } },
+            },
+          });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const ownAi = createOwnAi({
+        command: null,
+        codexCommand: null,
+        opencodeCommand: null,
+        qwenCommand: fakeQwen,
+        conversations: root,
+        formerConversations: former,
+        moveMs: 1_000,
+        acpScratchRoot: join(dir, "scratch"),
+      });
+
+      const blocked = await ownAi.run({
+        client: "qwen-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        instructions: "Help.",
+        prompt: "Continue.",
+        conversation: { key, sessionId: key, resume: true },
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(blocked).toEqual({ kind: "failed", reason: "unmoved" });
+      expect(existsSync(join(former, QWEN_SESSIONS, `${key}.json`))).toBe(true);
+
+      // Once the blocking file is cleared, the next request retries moving `.qwen-sessions` and resumes cleanly.
+      await rm(join(root, QWEN_SESSIONS));
+      const resumed = await ownAi.run({
+        client: "qwen-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        instructions: "Help.",
+        prompt: "Continue.",
+        conversation: { key, sessionId: key, resume: true },
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(resumed).toEqual({ kind: "finished", reply: "resumed:qwen-migrated" });
+      expect(existsSync(join(former, QWEN_SESSIONS))).toBe(false);
+      expect(existsSync(join(root, QWEN_SESSIONS, `${key}.json`))).toBe(true);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

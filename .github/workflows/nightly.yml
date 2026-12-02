@@ -248,9 +248,12 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/cli-harnesses" --no-save --ignore-scripts \
             @qwen-code/qwen-code@0.29.1
       - name: Run real-binary ACP isolation and telemetry tests
-        run: npx vitest run tests/main/qwenAcp.test.ts
+        run: |
+          test -f "$INCARNAMIND_QWEN_PACKAGE/cli-entry.js"
+          npx vitest run tests/main/qwenAcp.test.ts
         env:
           INCARNAMIND_QWEN_PACKAGE: ${{ runner.temp }}/cli-harnesses/node_modules/@qwen-code/qwen-code
+          INCARNAMIND_QWEN_REQUIRED: "1"
 
   # Keeps one issue, "Nightly is red", true to this night (scripts/nightlyIssue.ts), and closes it
   # when every nightly is green again. Only a night the schedule started on main reports.
