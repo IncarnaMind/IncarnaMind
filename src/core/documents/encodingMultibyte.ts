@@ -1,9 +1,6 @@
 /**
- * GB18030 self-plausibility gate and multibyte candidate scoring (#4032). Pure, with no Node
+ * Tier B multibyte candidate scoring and damaged-GBK detection (#4032). Pure, with no Node
  * imports: processing and the Document viewer share it.
- *
- * The swallowed-ASCII-letter rule runs for GB18030 only — never for Big5 or Shift_JIS, whose
- * second bytes include ASCII letters (0x40..0x7E) by design.
  */
 import {
   COMMON_HANGUL,
@@ -25,35 +22,18 @@ export interface MultibyteReading {
   bits: number;
   hasFullWidth: boolean;
   cjkCount: number;
-  halfWidthCount: number;
 }
 
-const MULTIBYTE = [
-  "gb18030",
-  "big5",
-  "shift_jis",
-  "euc-jp",
-  "euc-kr",
-  "utf-16le",
-  "utf-16be",
-] as const;
+const MULTIBYTE = ["shift_jis", "utf-16le", "utf-16be"] as const;
+const UTF16 = ["utf-16le", "utf-16be"] as const;
 
-export const GATE_SEVERE_MIN_HAN = 6;
-export const GATE_SEVERE_FLOOR = -16.0;
-
-export const GATE_PROSE_MIN_HAN = 20;
-export const GATE_PROSE_FLOOR = -12.8;
-
-export const GATE_MIN_KANA_CJK = 5;
-export const GATE_HIRAGANA_SHARE = 0.16;
+export const DAMAGED_GB_MIN_HAN = 3;
+export const DAMAGED_GB_MIN_BITS = 8;
 
 const UNASSIGNED = /\p{Cn}/u;
 
 const isHan = (code: number) =>
   (code >= 0x3400 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff) || code >= 0x20000;
-const isBmpAssignedHan = (code: number) => code >= 0x4e00 && code <= 0x9fa5;
-const isHiragana = (code: number) => code >= 0x3041 && code <= 0x309f;
-const isKatakana = (code: number) => code >= 0x30a0 && code <= 0x30ff;
 const isKana = (code: number) => code >= 0x3041 && code <= 0x30ff;
 const isHangul = (code: number) => code >= 0xac00 && code <= 0xd7a3;
 const isAsciiLetterCode = (code: number) =>
@@ -66,146 +46,80 @@ const isNeutralBlock = (code: number) =>
   (code >= 0x3000 && code <= 0x303f) ||
   (code >= 0xff00 && code <= 0xffef);
 
-const isLowerAscii = (char: string | undefined): boolean =>
-  char !== undefined && char >= "a" && char <= "z";
+const GB18030_REPERTOIRE_BITS = Math.log2(7445);
 
-const isSandwichedInLatin = (chars: readonly string[], at: number): boolean =>
-  isAsciiLetter(chars[at - 1]) &&
-  isAsciiLetter(chars[at + 1]) &&
-  (isLowerAscii(chars[at - 1]) || isLowerAscii(chars[at + 1]));
-
-const zhHansLogP = new Map<string, number>();
-function hanLogP(char: string): number {
-  let cached = zhHansLogP.get(char);
-  if (cached === undefined) {
-    cached = Math.log2(hanShare(char, "zh-Hans"));
-    zhHansLogP.set(char, cached);
+function scoreGbSegment(slice: Uint8Array): { han: number; bits: number } {
+  const text = new TextDecoder("gb18030").decode(slice);
+  let han = 0;
+  let bits = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code < 0x80) continue;
+    if (code === 0xfffd || isDamageCode(code) || UNASSIGNED.test(char)) {
+      bits -= 4;
+      continue;
+    }
+    if (isHan(code)) {
+      han++;
+      bits += Math.log2(hanShare(char, "zh-Hans")) + GB18030_REPERTOIRE_BITS;
+    } else if (isNeutralBlock(code)) {
+      bits += 1;
+    } else {
+      bits -= 2;
+    }
   }
-  return cached;
+  return { han, bits };
 }
 
 /**
- * Decides whether a strict GB18030 sample is plausible on its own text alone (#4032).
- * Returning false only unlocks scoring rival encodings; it never flags M by itself.
+ * Recognises a damaged GBK/GB18030 file (one bad byte, or cut mid-character) in Tier B so it reads
+ * as GB18030 with U+FFFD, flagged, instead of falling to a single-byte reading of Chinese (#4032).
+ * Scores each high-byte run at both byte alignments so a single corrupted byte shifting one line's
+ * 2-byte phase does not hide the Chinese characters on that line.
  */
-export function gb18030Plausible(text: string, sample: Uint8Array): boolean {
-  if (gb18030SwallowedAscii(sample)) return false;
-
-  const [gbL1, gbL2] = levels("zh-Hans");
-  const [tradL1] = levels("zh-Hant");
-  const chars = [...text];
-  let han = 0;
-  let extHan = 0;
-  let tradHan = 0;
-  let hanSevereSum = 0;
-  let hanProseSum = 0;
-  let hiragana = 0;
-  let katakana = 0;
-
-  for (let at = 0; at < chars.length; at++) {
-    const char = chars[at] as string;
-    const code = char.codePointAt(0) ?? 0;
-    if (code < 0x80) continue;
-    if (isBmpAssignedHan(code)) {
-      han++;
-      const inL1 = gbL1.has(char);
-      const inL2 = !inL1 && gbL2.has(char);
-      if (!inL1 && !inL2) {
-        extHan++;
-        if (tradL1.has(char)) tradHan++;
+export function isDamagedGb18030(sample: Uint8Array): boolean {
+  let totalHan = 0;
+  let totalBits = 0;
+  let start = 0;
+  const finish = (end: number) => {
+    if (end <= start) return;
+    const seg = sample.subarray(start, end);
+    let hasHigh = false;
+    for (let k = 0; k < seg.length; k++) {
+      if ((seg[k] as number) >= 0x80) {
+        hasHigh = true;
+        break;
       }
-      if (!inL1 && isSandwichedInLatin(chars, at)) return false;
-      const logP = hanLogP(char);
-      hanSevereSum += Math.max(logP, -18);
-      hanProseSum += inL2 ? Math.max(logP, -14.5) : Math.max(logP, -18);
-      continue;
     }
-    if (isDamageCode(code) || UNASSIGNED.test(char)) return false;
-    if (isHan(code)) {
-      han++;
-      const inL1 = gbL1.has(char);
-      const inL2 = !inL1 && gbL2.has(char);
-      if (!inL1 && !inL2) {
-        extHan++;
-        if (tradL1.has(char)) tradHan++;
-      }
-      if (!inL1 && isSandwichedInLatin(chars, at)) return false;
-      const logP = hanLogP(char);
-      hanSevereSum += Math.max(logP, -18);
-      hanProseSum += inL2 ? Math.max(logP, -14.5) : Math.max(logP, -18);
-    } else if (isHiragana(code)) {
-      hiragana++;
-    } else if (isKatakana(code)) {
-      katakana++;
+    if (!hasHigh) return;
+    let best = scoreGbSegment(seg);
+    if (seg.length > 2) {
+      const shifted = scoreGbSegment(seg.subarray(1));
+      if (shifted.bits - 4 > best.bits) best = { han: shifted.han, bits: shifted.bits - 4 };
+    }
+    totalHan += best.han;
+    totalBits += best.bits;
+  };
+  for (let i = 0; i < sample.length; i++) {
+    const byte = sample[i] as number;
+    if (byte < 0x40 || byte === 0x7f || byte === 0xff) {
+      finish(i);
+      if (byte === 0xff) totalBits -= 4;
+      start = i + 1;
     }
   }
-
-  if (han >= 3 && extHan === han && tradHan * 2 < han) return false;
-
-  const cjk = han + hiragana + katakana;
-  if (cjk >= GATE_MIN_KANA_CJK && hiragana >= 1 && hiragana / cjk >= GATE_HIRAGANA_SHARE) {
-    return false;
-  }
-
-  if (han >= GATE_SEVERE_MIN_HAN && hanSevereSum / han < GATE_SEVERE_FLOOR) {
-    return false;
-  }
-  if (han >= GATE_PROSE_MIN_HAN && hanProseSum / han < GATE_PROSE_FLOOR) {
-    return false;
-  }
-
-  return true;
+  finish(sample.length);
+  return totalHan >= DAMAGED_GB_MIN_HAN && totalBits >= DAMAGED_GB_MIN_BITS;
 }
 
-const isAsciiLowerByte = (b: number | undefined) => b !== undefined && b >= 0x61 && b <= 0x7a;
-const isAsciiUpperByte = (b: number | undefined) => b !== undefined && b >= 0x41 && b <= 0x5a;
-const isAsciiLetterByte = (b: number | undefined) => isAsciiLowerByte(b) || isAsciiUpperByte(b);
-
-function gb18030SwallowedAscii(sample: Uint8Array): boolean {
-  let i = 0;
-  let prevAscii: number | undefined;
-  while (i < sample.length) {
-    const b0 = sample[i] as number;
-    if (b0 < 0x80) {
-      prevAscii = b0;
-      i++;
-      continue;
-    }
-    if (b0 === 0x80) {
-      prevAscii = undefined;
-      i++;
-      continue;
-    }
-    if (i + 1 >= sample.length) break;
-    const b1 = sample[i + 1] as number;
-    if (b1 >= 0x30 && b1 <= 0x39) {
-      prevAscii = undefined;
-      i += 4;
-      continue;
-    }
-    const next = i + 2 < sample.length ? sample[i + 2] : undefined;
-    const nextAscii = next !== undefined && next < 0x80 ? next : undefined;
-    if (
-      (isAsciiLowerByte(b1) && (isAsciiLetterByte(prevAscii) || isAsciiLowerByte(nextAscii))) ||
-      (isAsciiUpperByte(b1) && (isAsciiUpperByte(prevAscii) || isAsciiUpperByte(nextAscii)))
-    ) {
-      return true;
-    }
-    prevAscii = undefined;
-    i += 2;
-  }
-  return false;
-}
-
-/** Scores all strict-valid multibyte encodings on `sample` (only called after the gate fails). */
+/** Scores all strict-valid Tier B multibyte encodings on `sample`. */
 export function scoreMultibyte(
   sample: Uint8Array,
   whole: boolean,
-  includeGb18030: boolean,
+  encodings: readonly string[] = MULTIBYTE,
 ): MultibyteReading[] {
   const readings: MultibyteReading[] = [];
-  for (const encoding of MULTIBYTE) {
-    if (encoding === "gb18030" && !includeGb18030) continue;
+  for (const encoding of encodings) {
     const text = decodedStrictly(encoding, sample, whole);
     if (text === null) continue;
     if (readings.some((known) => known.sample === text)) continue;
@@ -221,24 +135,20 @@ export function scoreMultibyte(
   return readings;
 }
 
+/** Scores unmarked UTF-16LE and UTF-16BE on even-length bytes containing zero bytes. */
+export const scoreUtf16 = (sample: Uint8Array, whole: boolean): MultibyteReading[] =>
+  scoreMultibyte(sample, whole, UTF16);
+
 type Language = "zh-Hans" | "zh-Hant" | "ja" | "ko";
 
 const LANGUAGES: Readonly<Record<string, readonly Language[]>> = {
-  gb18030: ["zh-Hans", "zh-Hant"],
-  big5: ["zh-Hant"],
   shift_jis: ["ja"],
-  "euc-jp": ["ja"],
-  "euc-kr": ["ko"],
   "utf-16le": ["zh-Hans", "zh-Hant", "ja", "ko"],
   "utf-16be": ["zh-Hans", "zh-Hant", "ja", "ko"],
 };
 
 const REPERTOIRE_BITS: Readonly<Record<string, number>> = {
-  gb18030: Math.log2(7445),
-  big5: Math.log2(13_060),
   shift_jis: Math.log2(6879),
-  "euc-jp": Math.log2(6879),
-  "euc-kr": Math.log2(8224),
   "utf-16le": Math.log2(63_000),
   "utf-16be": Math.log2(63_000),
 };
@@ -279,20 +189,17 @@ function weighed(
   bits: number;
   hasFullWidth: boolean;
   cjkCount: number;
-  halfWidthCount: number;
 } {
   const chars = [...text];
   const utf16 = encoding.startsWith("utf-16");
   let hasFullWidth = false;
   let cjkCount = 0;
-  let halfWidthCount = 0;
   for (const char of chars) {
     const code = char.codePointAt(0) ?? 0;
     if (isHan(code) || isKana(code) || isHangul(code)) {
       hasFullWidth = true;
       cjkCount++;
     } else if (code >= 0xff61 && code <= 0xff9f) {
-      halfWidthCount++;
       cjkCount++;
     }
   }
@@ -338,7 +245,6 @@ function weighed(
     bits: likelihood - ascii + randomBits,
     hasFullWidth,
     cjkCount,
-    halfWidthCount,
   };
 }
 

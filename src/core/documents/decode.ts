@@ -5,11 +5,14 @@
  */
 import {
   chooseEncoding,
-  gb18030Plausible,
-  isNearlyValidUtf8,
+  chooseUtf16WithoutMark,
+  isDamagedGb18030,
   isStrictOnFullBytes,
   SAMPLE_BYTES,
   sampleWindow,
+  UTF8_DAMAGED_TEXT_SHARE,
+  UTF8_SINGLE_SURE_MAX_SHARE,
+  utf8HighByteShare,
 } from "./encodingChoice";
 
 /** A text file's text, as read. */
@@ -25,50 +28,85 @@ export interface ReadText {
 }
 
 /**
- * Decodes a TXT, Markdown or CSV file through the encoding gate (#4032):
- * 1. UTF-16 with a byte-order mark, or unmarked UTF-16 told by zero bytes on every other byte.
- * 2. Strict UTF-8: always UTF-8, sure, matching main to the bit regardless of control bytes or U+FFFD.
- * 3. Nearly-valid UTF-8 (valid multibyte characters far outnumber damaged bytes, when strict
- *    GB18030 doesn't pass the gate): lossy UTF-8, flagged, as main showed it.
- * 4. Otherwise `chooseEncoding`: main's reading and sureness stay untouched unless a rival clears
- *    its evidence and margin bounds.
+ * Decodes a TXT, Markdown or CSV file in two tiers (#4032):
+ *
+ * Tier A — the strict branches every release before this one took (BOM UTF-16, strict UTF-8,
+ * strict GB18030) whenever the decoded text holds no zero byte: returns the reading every release
+ * before this one gave to the bit, sure, with no sampling, scoring, binary test or byte stripping.
+ *
+ * Tier B — everything else (bytes the earlier decoder showed with U+FFFD or refused on a zero
+ * byte): unmarked UTF-16, strict UTF-8 with stray zero bytes stripped, binary rejection, damaged
+ * UTF-8 and damaged GBK guards, and rival encoding scoring.
  *
  * A flag (`unsure: true`) has only two sources: bytes the chosen reading could not decode, or a
- * rival that replaced main without reaching its sure bound.
+ * Tier B rival that did not reach its sure bound.
  */
 export function readText(bytes: Uint8Array): ReadText | null {
   const bom = byteOrderMark(bytes);
   if (bom) {
-    return tryDecodeStrict(bytes, bom, true) ?? decodeAndNormalize(bytes, bom, false);
+    const text = new TextDecoder(bom).decode(bytes);
+    if (!text.includes("\u0000")) {
+      return { text: normalizeLineEndings(text), unsure: false, encoding: bom };
+    }
+    return null;
   }
-  const unmarkedUtf16 = utf16WithoutMark(bytes);
-  if (unmarkedUtf16) return decodeAndNormalize(bytes, unmarkedUtf16, true, true);
+  for (const candidate of ["utf-8", "gb18030"] as const) {
+    const text = strictly(candidate, bytes);
+    if (text !== null) {
+      if (!text.includes("\u0000")) {
+        return { text: normalizeLineEndings(text), unsure: false, encoding: candidate };
+      }
+      break;
+    }
+  }
 
+  // Tier B: Guard G2 — bytes holding a zero byte are read as unmarked UTF-16 when that decodes
+  // the whole file, else as strict UTF-8 without stray zero bytes, else refused.
+  if (bytes.includes(0)) {
+    const unmarked = utf16WithoutMark(bytes);
+    if (unmarked) {
+      const text = strictly(unmarked, bytes);
+      if (text !== null && !text.includes("\u0000") && !hasBinaryCharacters(text)) {
+        return { text: normalizeLineEndings(text), unsure: false, encoding: unmarked };
+      }
+    }
+    const cjkUtf16 = chooseUtf16WithoutMark(bytes);
+    if (cjkUtf16) {
+      const text = cjkUtf16.text !== null ? cjkUtf16.text : strictly(cjkUtf16.encoding, bytes);
+      if (text !== null && !text.includes("\u0000") && !hasBinaryCharacters(text)) {
+        return {
+          text: normalizeLineEndings(text),
+          unsure: !cjkUtf16.sure,
+          encoding: cjkUtf16.encoding,
+        };
+      }
+    }
+    if (isBinary(bytes)) return null;
+    const stripped = stripZeroBytes(bytes);
+    if (stripped.length === 0) return null;
+    const utf8 = strictly("utf-8", stripped);
+    if (utf8 !== null) {
+      return { text: normalizeLineEndings(utf8), unsure: false, encoding: "utf-8" };
+    }
+    return null;
+  }
+
+  // Tier B: Guard G1 — damaged UTF-8 measured by share of high bytes in valid UTF-8 sequences
+  // (damaged GBK whose bytes happen to pair into 2-byte UTF-8 ranges stays with G3).
   const { sample, whole } = sampleWindow(bytes);
-  const sampleUtf8 = strictlySample("utf-8", sample, whole);
-
-  if (sampleUtf8 !== null) {
-    if (whole && sample === bytes) {
-      if (!bytes.includes(0)) return readDecoded(sampleUtf8, true, "utf-8");
-      if (isBinary(bytes)) return null;
-      return readDecoded(sampleUtf8, utf16Zeros(bytes) === null, "utf-8");
-    }
-    const decoded = tryDecodeStrict(bytes, "utf-8", true);
-    if (decoded !== null) {
-      if (!bytes.includes(0)) return decoded;
-      if (isBinary(bytes)) return null;
-      return { ...decoded, unsure: decoded.unsure || utf16Zeros(bytes) !== null };
-    }
-  }
-
-  if (isNearlyValidUtf8(bytes, gb18030Plausible)) {
+  const utf8Share = utf8HighByteShare(sample, whole);
+  if (utf8Share >= UTF8_DAMAGED_TEXT_SHARE && !isDamagedGb18030(sample)) {
     if (isBinary(bytes)) return null;
     return decodeAndNormalize(bytes, "utf-8", false);
   }
+  const allowSingleSure = utf8Share < UTF8_SINGLE_SURE_MAX_SHARE;
 
   const rejected = new Set<string>();
   for (;;) {
-    const choice = chooseEncoding(bytes, rejected.size > 0 ? rejected : undefined);
+    const choice = chooseEncoding(bytes, {
+      ...(rejected.size > 0 && { rejected }),
+      allowSingleSure,
+    });
     const utf16 = choice.encoding.startsWith("utf-16");
     if (!utf16 && isBinary(bytes)) return null;
     if (choice.text !== null) {
@@ -94,9 +132,9 @@ export function readText(bytes: Uint8Array): ReadText | null {
 export const decodeText = (bytes: Uint8Array): string | null => readText(bytes)?.text ?? null;
 
 /**
- * Decodes bytes exactly as main did before #4032: UTF-16 by its byte-order mark, else strict
- * UTF-8, else strict GB18030, else lossy UTF-8; null if any zero byte appears. Used by the viewer
- * when a stored Document has `text_encoding = NULL` (read before this change, or kept on upgrade).
+ * Decodes bytes with the reading every release before this one gave: UTF-16 by its byte-order
+ * mark, else strict UTF-8, else strict GB18030, else lossy UTF-8; null if any zero byte appears.
+ * Used by the viewer when a stored Document has `text_encoding = NULL`.
  */
 export function decodeAsMain(bytes: Uint8Array): string | null {
   const encoding = byteOrderMark(bytes);
@@ -114,7 +152,7 @@ export function decodeAsMain(bytes: Uint8Array): string | null {
     text ??= new TextDecoder("utf-8").decode(bytes);
   }
   if (text.includes("\u0000")) return null;
-  return text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
+  return normalizeLineEndings(text);
 }
 
 /**
@@ -140,7 +178,8 @@ export function decodeWithEncoding(
 
 /**
  * Viewer decoder for a stored Document (#4032):
- * - `null`: read before `text_encoding` existed (or stored Passages kept on upgrade) -> as main did.
+ * - `null`: read before `text_encoding` existed (or stored Passages kept on upgrade) -> the reading
+ *   every release before this one gave.
  * - `string`: decode with the exact encoding label recorded when its Passages were built.
  * - `undefined`: no recorded Document -> auto-detect via `decodeText`.
  */
@@ -207,17 +246,31 @@ function hasBinaryCharacters(text: string): boolean {
 const isBinaryByte = (byte: number) =>
   byte <= 0x08 || (byte >= 0x0e && byte <= 0x1a) || (byte >= 0x1c && byte <= 0x1f) || byte === 0x7f;
 
-/** Strips NULs, collapses overstruck backspaces, and normalises line endings to "\n". */
+function normalizeLineEndings(text: string): string {
+  return text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
+}
+
+/** Strips stray NULs and normalises line endings to "\n". */
 function normalizeText(text: string): string {
   const noNul = text.includes("\u0000") ? text.replaceAll("\u0000", "") : text;
-  const noBs = overstruckOnce(noNul);
-  return noBs.includes("\r") ? noBs.replace(/\r\n?/g, "\n") : noBs;
+  return normalizeLineEndings(noNul);
+}
+
+function stripZeroBytes(bytes: Uint8Array): Uint8Array {
+  let count = 0;
+  for (let i = 0; i < bytes.length; i++) if (bytes[i] !== 0) count++;
+  const out = new Uint8Array(count);
+  let at = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i] as number;
+    if (b !== 0) out[at++] = b;
+  }
+  return out;
 }
 
 /**
- * Decodes and normalises large files in 2 MB streaming chunks so ICU never allocates a 400 MB+
- * scratch buffer on 200 MB files and CRLF normalisation never doubles the whole string (#4032).
- * Single-pass when `fatal` is true (validates and decodes in one pass, avoiding double decodes).
+ * Decodes and normalises large Tier B files in 2 MB streaming chunks so CRLF normalisation never
+ * doubles the whole string (#4032). Single-pass when `fatal` is true.
  */
 const DECODE_CHUNK_BYTES = 2 * 1024 * 1024;
 export function decodeAndNormalize(
@@ -244,15 +297,6 @@ export function decodeAndNormalize(
       pendingCr = true;
       chunk = `${chunk.slice(0, -1)}\n`;
     }
-    if (
-      chunk.startsWith(BACKSPACE) &&
-      text.length > 0 &&
-      !text.endsWith("\n") &&
-      !text.endsWith(BACKSPACE)
-    ) {
-      text = text.slice(0, -1);
-      chunk = chunk.slice(1);
-    }
     text += normalizeText(chunk);
   }
   return { text, unsure: !sure, encoding };
@@ -268,26 +312,11 @@ function tryDecodeStrict(bytes: Uint8Array, encoding: string, sure: boolean): Re
 
 /**
  * Decoded text as a Document reads it. `sure`: whether the reading is confident and lossless.
- * Zero bytes are left out and a character overstruck with a backspace is read once.
+ * Stray zero bytes are left out and line endings become "\n".
  */
 export function readDecoded(text: string, sure: boolean, encoding = "utf-8"): ReadText {
   return { text: normalizeText(text), unsure: !sure, encoding };
 }
-
-/** "N\bN" and "_\bN" as "N": a character and the backspace after it are left out. */
-function overstruckOnce(text: string): string {
-  if (!text.includes(BACKSPACE)) return text;
-  const chars: string[] = [];
-  for (const char of text) {
-    const before = chars.at(-1);
-    if (char === BACKSPACE && before !== undefined && before !== "\n" && before !== BACKSPACE) {
-      chars.pop();
-    } else chars.push(char);
-  }
-  return chars.join("");
-}
-
-const BACKSPACE = "\u0008";
 
 function byteOrderMark(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
@@ -299,7 +328,7 @@ function byteOrderMark(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
  * UTF-16 without a byte-order mark, told by its zero bytes alone: at least four characters, and
  * at least half of them below U+0100, as a mostly Latin text has. A text of mostly CJK
  * characters has few zero bytes, and those of characters such as 一 (U+4E00) are on the other
- * side: `chooseEncoding` tells it by its characters.
+ * side: `chooseUtf16WithoutMark` tells it by its characters.
  */
 function utf16WithoutMark(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
   const zeros = utf16Zeros(bytes);

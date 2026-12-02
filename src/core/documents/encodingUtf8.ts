@@ -1,11 +1,16 @@
 /**
- * UTF-8 sampling and nearly-valid UTF-8 detection (#4032). Pure, with no Node imports:
+ * UTF-8 sampling and damaged-UTF-8 high-byte share (#4032). Pure, with no Node imports:
  * processing and the Document viewer share it.
  */
 
 /** How much of a file, from its first non-ASCII byte, encoding checks inspect (bounds time and memory). */
 export const SAMPLE_BYTES = 64 * 1024;
 const CONTEXT_BYTES = 256;
+
+/** Share of high bytes in valid UTF-8 multi-byte sequences at or above which Tier B keeps lossy UTF-8. */
+export const UTF8_DAMAGED_TEXT_SHARE = 0.5;
+/** Single-byte rivals are sure only strictly below this valid-UTF-8 high-byte share. */
+export const UTF8_SINGLE_SURE_MAX_SHARE = 0.05;
 
 /** Sample window around the first byte beyond ASCII, aligned to an even offset for UTF-16. */
 export function sampleWindow(bytes: Uint8Array): {
@@ -49,19 +54,14 @@ export const isDamageCode = (code: number): boolean =>
   code >= 0xf0000;
 
 /**
- * Whether a non-strict-UTF-8 byte stream is nearly valid UTF-8 (valid multibyte characters far
- * outnumber damaged bytes, as when one byte of a UTF-8 file is corrupted, while single-byte files
- * with accented letters have zero valid UTF-8 multibyte sequences). Skips firing when strict
- * GB18030 passes the gate on its own text.
+ * Fraction of non-ASCII bytes (`>= 0x80`) in `sample` that sit inside well-formed UTF-8 multi-byte
+ * sequences (excluding C1 controls, surrogates, and damage code points). Measured by bytes, not
+ * characters, so one damaged byte beside valid UTF-8 keeps the reading as lossy UTF-8 while stray
+ * accidental 2- or 3-byte sequences inside a long Windows-1251 document stay below the sure bound.
  */
-export function isNearlyValidUtf8(
-  bytes: Uint8Array,
-  isPlausibleGb18030: (gbSample: string, sample: Uint8Array) => boolean,
-): boolean {
-  const { sample, whole } = sampleWindow(bytes);
-  let validMultibyte = 0;
+export function utf8HighByteShare(sample: Uint8Array, whole: boolean): number {
   let validBytes = 0;
-  let invalidBytes = 0;
+  let totalHighBytes = 0;
   let i = 0;
   const limit = whole ? sample.length : Math.max(0, sample.length - 3);
   while (i < limit) {
@@ -75,13 +75,11 @@ export function isNearlyValidUtf8(
       if ((b1 & 0xc0) === 0x80) {
         const cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
         if (cp >= 0xa0) {
-          validMultibyte++;
           validBytes += 2;
-        } else {
-          invalidBytes += 2;
+          totalHighBytes += 2;
+          i += 2;
+          continue;
         }
-        i += 2;
-        continue;
       }
     }
     if (b0 >= 0xe0 && b0 <= 0xef && i + 2 < sample.length) {
@@ -90,8 +88,8 @@ export function isNearlyValidUtf8(
       if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80) {
         const cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
         if (cp >= 0x800 && !(cp >= 0xd800 && cp <= 0xdfff) && !isDamageCode(cp)) {
-          validMultibyte++;
           validBytes += 3;
+          totalHighBytes += 3;
           i += 3;
           continue;
         }
@@ -104,18 +102,15 @@ export function isNearlyValidUtf8(
       if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80 && (b3 & 0xc0) === 0x80) {
         const cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
         if (cp >= 0x10000 && cp <= 0x10ffff && !isDamageCode(cp)) {
-          validMultibyte++;
           validBytes += 4;
+          totalHighBytes += 4;
           i += 4;
           continue;
         }
       }
     }
-    invalidBytes++;
+    totalHighBytes++;
     i++;
   }
-  if (invalidBytes === 0 || validMultibyte < 3 || validBytes < 4 * invalidBytes) return false;
-  const gb = decodedStrictly("gb18030", sample, whole);
-  if (gb !== null && isPlausibleGb18030(gb, sample)) return false;
-  return true;
+  return totalHighBytes === 0 ? 0 : validBytes / totalHighBytes;
 }

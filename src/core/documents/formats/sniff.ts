@@ -77,9 +77,7 @@ function isPdf(bytes: Uint8Array): boolean {
     trimmed,
   );
   if (hasXrefStream) return true;
-  const hasIndirectObj =
-    /(?:^|[\r\n])\d+\s+\d+\s+obj[\r\n\s]*(?:<<|\[|\d|\(|\/)/.test(trimmed) &&
-    /(?:^|[\r\n])endobj(?:[\r\n\s]|$)/.test(trimmed);
+  const hasIndirectObj = /(?:^|[\r\n])\d+\s+\d+\s+obj[\r\n\s]*(?:<<|\[|\d|\(|\/)/.test(trimmed);
   if (!hasIndirectObj) return false;
   const hasStartXref = /(?:^|[\r\n])startxref[\r\n]+\d+[\r\n]+%%EOF(?:[\r\n\s]|$)/.test(tail);
   const hasXrefTable =

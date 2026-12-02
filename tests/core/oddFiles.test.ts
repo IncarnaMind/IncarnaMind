@@ -1,10 +1,12 @@
+import { readdirSync } from "node:fs";
 import { readFile, stat, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type Core, DATABASE_FILE, type UnreadReason } from "../../src/core";
 import { decodeAsMain, decodeDocumentText } from "../../src/core/documents/decode";
 import { extractCsv } from "../../src/core/documents/formats/csv";
 import { htmlMarkdown } from "../../src/core/documents/formats/html";
+import { contentKindOf } from "../../src/core/documents/formats/sniff";
 import { lineUnits, markdownUnits } from "../../src/core/documents/formats/text";
 import { notReadLineOfDocument, notReadLineOfParts } from "../../src/core/documents/notRead";
 import { openDatabase } from "../../src/core/storage";
@@ -37,13 +39,11 @@ const en = (key: MessageKey, params?: MessageParams) => translate("en", key, par
 const zh = (key: MessageKey, params?: MessageParams) => translate("zh-CN", key, params);
 
 const CHINESE = "第一季度港口费用为一百二十万元。\n潮汐表已经更新，请各部门按时查阅。\n";
-const TAIWAN =
-  "本公司董事會於民國一一五年三月十日通過年度財務報告。\n營業收入較去年同期增加百分之十二，主要來自海外市場。\n";
-const JAPANESE =
-  "東京の会議は来週の月曜日に行います。\n資料は事前に共有してください。よろしくお願いします。\n";
-const KOREAN = "다음 주 회의는 월요일 오전에 진행됩니다.\n자료는 미리 공유해 주시기 바랍니다.\n";
 const FRENCH =
   "Le café de la gare ouvre à sept heures.\nRéunion prévue à l’hôtel de ville, côté rue.\n";
+const RUSSIAN = "Отчёт о продажах за третий квартал.\nВстреча назначена на понедельник.\n";
+const POLISH = "Spotkanie odbędzie się w poniedziałek rano.\nProszę przynieść dane.\n";
+const HALF_KANA = "ｺﾝﾋﾟｭｰﾀ ｼｮﾘ ｹｯｶ ﾒｰﾙ ｻｰﾊﾞｰ ｾｯﾃｲ\n";
 
 /** Bytes that are no text: no zero byte among them, so only their characters tell. */
 function noise(length: number): Uint8Array {
@@ -71,14 +71,25 @@ type Outcome =
 /** Each odd file of the no-model pass (#4032), built here, and what the User should see of it. */
 const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome: Outcome }[] = [
   { name: "GBK notes.txt", bytes: () => encode("gb18030", CHINESE), outcome: { read: CHINESE } },
-  { name: "Big5 report.txt", bytes: () => encode("big5", TAIWAN), outcome: { read: TAIWAN } },
   {
-    name: "Shift-JIS memo.txt",
-    bytes: () => encode("shift_jis", JAPANESE),
-    outcome: { read: JAPANESE },
+    name: "Shift-JIS half-kana.txt",
+    bytes: () => encode("shift_jis", HALF_KANA),
+    outcome: {
+      partly: "some characters couldn’t be read: save it as UTF-8",
+      zh: "有些字符未能读取：请另存为 UTF-8 编码",
+      text: "ｺﾝﾋﾟｭｰﾀ ｼｮﾘ",
+    },
   },
-  { name: "EUC-JP memo.md", bytes: () => encode("euc-jp", JAPANESE), outcome: { read: JAPANESE } },
-  { name: "EUC-KR memo.txt", bytes: () => encode("euc-kr", KOREAN), outcome: { read: KOREAN } },
+  {
+    name: "Russian memo.txt",
+    bytes: () => encode("windows-1251", RUSSIAN),
+    outcome: { read: RUSSIAN },
+  },
+  {
+    name: "Polish memo.md",
+    bytes: () => encode("windows-1250", POLISH),
+    outcome: { read: POLISH },
+  },
   {
     name: "Latin notes.txt",
     bytes: () => encode("windows-1252", FRENCH),
@@ -99,8 +110,11 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     // Latin-1 writes these letters in the same bytes as Windows-1252.
     name: "Latin-1 names.csv",
     bytes: () =>
-      encode("windows-1252", "Name,Stadt\nJörg Müller,Köln\nBärbel Schäfer,Düsseldorf\n"),
-    outcome: { read: "Bärbel Schäfer\tDüsseldorf" },
+      encode(
+        "windows-1252",
+        "Name,Ville,Note\nRené,Montréal,Réunion prévue à sept heures\nZoé,Côté,Entrée côté rue et hôtel de ville\n",
+      ),
+    outcome: { read: "René\tMontréal" },
   },
   {
     name: "UTF-16 export.txt",
@@ -113,24 +127,41 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     outcome: { read: "Spring tides happen at new moon." },
   },
   {
-    name: "Big5 ledger.csv",
+    name: "French ledger.csv",
     bytes: () =>
       encode(
-        "big5",
-        "項目,金額,說明\n港口費,1200,第一季度港口使用費\n營業收入,3400,主要來自海外市場的銷售收入\n管理費用,560,總公司辦公室租金及水電費用\n",
+        "windows-1252",
+        "Article,Montant,Note\nCafé,1200,Réunion prévue à sept heures\nThé,3400,Entrée côté rue et hôtel de ville\n",
       ),
-    outcome: { read: "主要來自海外市場的銷售收入" },
+    outcome: { read: "Réunion prévue à sept heures" },
   },
   {
-    name: "Big5 page.html",
-    bytes: () => encode("big5", `<html><body><p>${TAIWAN}</p></body></html>`),
-    outcome: { read: "營業收入較去年同期增加百分之十二" },
+    name: "French page.html",
+    bytes: () =>
+      encode(
+        "windows-1252",
+        `<html><body><p>${FRENCH}L’entrée principale donne sur la place du marché, près du café.\n</p></body></html>`,
+      ),
+    outcome: { read: "Réunion prévue à l’hôtel de ville, côté rue." },
   },
   {
     // Detection alone would read this name as GB18030's 怀拍吕虾; the page says what it is.
     name: "Declared page.html",
     bytes: () => encode("euc-jp", '<html><head><meta charset="euc-jp"></head><p>山田太郎</p>'),
     outcome: { read: "山田太郎" },
+  },
+  {
+    // Damaged GBK (cut mid-character before the trailing newline): reads as GB18030 with U+FFFD, flagged.
+    name: "Damaged GBK.txt",
+    bytes: () => {
+      const full = encode("gb18030", CHINESE);
+      return full.subarray(0, full.length - 2);
+    },
+    outcome: {
+      partly: "some characters couldn’t be read: save it as UTF-8",
+      zh: "有些字符未能读取：请另存为 UTF-8 编码",
+      text: "第一季度港口费用为一百二十万元。",
+    },
   },
   {
     // Too few Cyrillic words to tell Windows-1251 surely: read and flagged in a Linked folder.
@@ -523,19 +554,19 @@ describe("A skipped file's line follows why it was skipped (#4032)", () => {
 describe("A library an older version read is put right at the next start (#4032)", () => {
   test("a text it read in the wrong encoding is read again, a file it refused says what it is, and binary data it read goes", async () => {
     const folder = await createSourceFolder();
-    await writeSourceFile(folder, "Big5 report.txt", encode("big5", TAIWAN));
+    await writeSourceFile(folder, "French report.txt", encode("windows-1252", FRENCH));
     await writeSourceFile(folder, "Report.md", textPdf("Harbour dues rose."));
     const garbage = await writeSourceFile(folder, "Export.txt", "Ledger notes for the quay.\n");
     const dataDir = await createTempDataFolder();
     const first = startCore(dataDir);
     const documents = await linkAndProcess(first, folder);
     first.close();
-    const big5 = documents.find((each) => each.name === "Big5 report");
+    const french = documents.find((each) => each.name === "French report");
     const pdf = documents.find((each) => each.name === "Report");
     const binary = documents.find((each) => each.name === "Export");
-    if (!big5 || !pdf || !binary) throw new Error("The files aren't Documents.");
-    // As the version before left them: the Big5 text read, the PDF refused as unreadable, and
-    // binary data with no zero byte read as text, its Passages that data's characters.
+    if (!french || !pdf || !binary) throw new Error("The files aren't Documents.");
+    // As the version before left them: the French text read with U+FFFD, the PDF refused as
+    // unreadable, and binary data with no zero byte read as text.
     const bytes = noise(4096);
     await writeFile(garbage, bytes);
     const { mtimeMs } = await stat(garbage);
@@ -560,11 +591,11 @@ describe("A library an older version read is put right at the next start (#4032)
     second.on("document.status", (document) => {
       if (document.status === "extracting") read.push(document.id);
     });
-    const [again, refused, data] = await waitForProcessing(second, [big5.id, pdf.id, binary.id]);
+    const [again, refused, data] = await waitForProcessing(second, [french.id, pdf.id, binary.id]);
 
-    expect(new Set(read)).toEqual(new Set([big5.id, pdf.id, binary.id]));
+    expect(new Set(read)).toEqual(new Set([french.id, pdf.id, binary.id]));
     expect(again?.status).toBe("ready");
-    expect(await textOf(second, big5.id)).toContain("營業收入較去年同期增加百分之十二");
+    expect(await textOf(second, french.id)).toContain("Réunion prévue à l’hôtel de ville");
     expect(refused?.failure).toMatchObject({ reason: "misnamed", contentKind: "pdf" });
     expect(data?.status).toBe("failed");
     expect(data?.failure?.reason).toBe("binary");
@@ -622,7 +653,7 @@ describe("A library an older version read is put right at the next start (#4032)
     second.close();
   });
 
-  test("the upgrade re-read over a corpus of files main read right changes zero Documents", async () => {
+  test("T5: upgrade re-read over a version-33 library of every Tier A family changes 0 Passages and adds 0 new lines", async () => {
     const brokenUtf8 = new Uint8Array(
       new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
     );
@@ -642,6 +673,22 @@ describe("A library an older version read is put right at the next start (#4032)
       { name: "Euro.csv", bytes: encode("windows-1252", "item,total\nBerth,45.00 €\n") },
       { name: "Editors.txt", bytes: encode("gb18030", "VS Code或Cursor编辑器\nA和B\n") },
       { name: "Kana.txt", bytes: encode("gb18030", "文テレビ档\n关カワイイ闭\n") },
+      { name: "Totoro GBK.txt", bytes: encode("gb18030", "推荐《となりのトトロ》。\n") },
+      { name: "Kawaii GBK.txt", bytes: encode("gb18030", "我们公司かわいい\n") },
+      {
+        name: "Japanese study note GBK.txt",
+        bytes: encode(
+          "gb18030",
+          "日语学习笔记：ありがとう、おはようございます。明日の会議よろしくお願いします。\n",
+        ),
+      },
+      { name: "Li test GBK.txt", bytes: encode("gb18030", "李測test\n") },
+      { name: "Printer paper GBK.txt", bytes: encode("gb18030", "谢伟の打印纸\n") },
+      { name: "Tape area GBK.txt", bytes: encode("gb18030", "胶带面积：252の\n") },
+      {
+        name: "Backspaces.txt",
+        bytes: new TextEncoder().encode("Status: ok\u0008\u0008OK done\nN\u0008NAME\n"),
+      },
       { name: "GBK note.txt", bytes: encode("gb18030", CHINESE) },
       { name: "UTF-8 Chinese.md", bytes: new TextEncoder().encode(`# 港口\n\n${CHINESE}`) },
       { name: "UTF-8 French.txt", bytes: new TextEncoder().encode(FRENCH) },
@@ -744,33 +791,34 @@ describe("A library an older version read is put right at the next start (#4032)
   });
 
   test("a Citation to a Passage replaced on upgrade reports not-found for old garbled text and stays found for unchanged words", async () => {
-    const big5Bytes = encode("big5", TAIWAN);
+    const russianBytes = encode("windows-1251", RUSSIAN);
     const frenchBytes = encode("windows-1252", FRENCH);
-    const oldBig5Text = decodeAsMain(big5Bytes);
+    const oldRussianText = decodeAsMain(russianBytes);
     const oldFrenchText = decodeAsMain(frenchBytes);
-    if (!oldBig5Text || !oldFrenchText) throw new Error("main should decode both files");
+    if (!oldRussianText || !oldFrenchText)
+      throw new Error("previous default should decode both files");
 
     const folder = await createSourceFolder();
-    const big5Path = await writeSourceFile(folder, "Big5 report.txt", oldBig5Text);
+    const russianPath = await writeSourceFile(folder, "Russian report.txt", oldRussianText);
     const frenchPath = await writeSourceFile(folder, "French note.txt", oldFrenchText);
     const dataDir = await createTempDataFolder();
     const first = startCore(dataDir);
     const initial = await linkAndProcess(first, folder);
-    const big5 = initial.find((each) => each.name === "Big5 report");
+    const russian = initial.find((each) => each.name === "Russian report");
     const french = initial.find((each) => each.name === "French note");
-    if (!big5 || !french) throw new Error("Missing Documents.");
+    if (!russian || !french) throw new Error("Missing Documents.");
 
-    const oldBig5Quote = oldBig5Text.slice(0, 12);
+    const oldRussianQuote = oldRussianText.slice(0, 12);
     const oldGarbledFrenchQuote = "caf\ufffd de la gare";
     const unchangedFrenchQuote = "de la gare ouvre";
 
     expect(
       await first.recheckCitation({
         mindId: null,
-        documentId: big5.id,
+        documentId: russian.id,
         pageFrom: 1,
         pageTo: 1,
-        quote: oldBig5Quote,
+        quote: oldRussianQuote,
       }),
     ).toMatchObject({ check: "found" });
     expect(
@@ -794,16 +842,16 @@ describe("A library an older version read is put right at the next start (#4032)
     first.close();
 
     // Put the original non-UTF-8 bytes on disk and rewind to version 33 (text_encoding = NULL).
-    await writeFile(big5Path, big5Bytes);
+    await writeFile(russianPath, russianBytes);
     await writeFile(frenchPath, frenchBytes);
-    const big5Stat = await stat(big5Path);
+    const russianStat = await stat(russianPath);
     const frenchStat = await stat(frenchPath);
-    const big5Hash = sha256(big5Bytes);
+    const russianHash = sha256(russianBytes);
     const frenchHash = sha256(frenchBytes);
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     try {
       for (const [id, hash, size, mtimeMs] of [
-        [big5.id, big5Hash, BigInt(big5Bytes.length), big5Stat.mtimeMs],
+        [russian.id, russianHash, BigInt(russianBytes.length), russianStat.mtimeMs],
         [french.id, frenchHash, BigInt(frenchBytes.length), frenchStat.mtimeMs],
       ] as const) {
         db.run("UPDATE passages SET content_hash = ? WHERE document_id = ?", [hash, id]);
@@ -821,19 +869,22 @@ describe("A library an older version read is put right at the next start (#4032)
 
     const second = startCore(dataDir);
     try {
-      const [upgradedBig5, upgradedFrench] = await waitForProcessing(second, [big5.id, french.id]);
-      expect(upgradedBig5?.textEncoding).toBe("big5");
+      const [upgradedRussian, upgradedFrench] = await waitForProcessing(second, [
+        russian.id,
+        french.id,
+      ]);
+      expect(upgradedRussian?.textEncoding).toBe("windows-1251");
       expect(upgradedFrench?.textEncoding).toBe("windows-1252");
 
       // Garbled pre-upgrade quotes no longer exist in the replaced Passages -> clearly not-found.
       expect(
         await second.recheckCitation({
           mindId: null,
-          documentId: big5.id,
+          documentId: russian.id,
           pageFrom: 1,
           pageTo: 1,
-          quote: oldBig5Quote,
-          contentHash: big5Hash,
+          quote: oldRussianQuote,
+          contentHash: russianHash,
         }),
       ).toMatchObject({ check: "not-found", checkReason: "quote-not-on-pages" });
       expect(
@@ -858,8 +909,11 @@ describe("A library an older version read is put right at the next start (#4032)
           contentHash: frenchHash,
         }),
       ).toMatchObject({ check: "found" });
-      const viewedBig5 = decodeDocumentText(await readFile(big5Path), upgradedBig5?.textEncoding);
-      expect(viewedBig5).toContain("營業收入較去年同期增加百分之十二");
+      const viewedRussian = decodeDocumentText(
+        await readFile(russianPath),
+        upgradedRussian?.textEncoding,
+      );
+      expect(viewedRussian).toContain("Встреча назначена на понедельник");
       const viewedFrench = decodeDocumentText(
         await readFile(frenchPath),
         upgradedFrench?.textEncoding,
@@ -870,12 +924,14 @@ describe("A library an older version read is put right at the next start (#4032)
     }
   });
 
-  test("one text: every class's Citation quote highlights in the viewer, and pre-change Documents open as main did", async () => {
+  test("one text: every class's Citation quote highlights in the viewer, and pre-change Documents open as before", async () => {
     const folder = await createSourceFolder();
     const brokenUtf8 = new Uint8Array(
       new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
     );
     brokenUtf8[brokenUtf8.findIndex((byte) => byte >= 0xe0)] = 0xff;
+    const damagedGbkFull = encode("gb18030", CHINESE);
+    const damagedGbk = damagedGbkFull.subarray(0, damagedGbkFull.length - 2);
     const classes: {
       name: string;
       bytes: Uint8Array;
@@ -883,22 +939,25 @@ describe("A library an older version read is put right at the next start (#4032)
       quote: string;
     }[] = [
       {
-        name: "Big5 note.txt",
-        bytes: encode("big5", TAIWAN),
-        expectedEncoding: "big5",
-        quote: "營業收入較去年同期增加百分之十二",
+        name: "Russian note.txt",
+        bytes: encode("windows-1251", RUSSIAN),
+        expectedEncoding: "windows-1251",
+        quote: "Встреча назначена на понедельник",
       },
       {
-        name: "Shift-JIS memo.md",
-        bytes: encode("shift_jis", `# 会議\n\n${JAPANESE}`),
-        expectedEncoding: "shift_jis",
-        quote: "来週の月曜日に行います",
+        name: "Polish memo.md",
+        bytes: encode("windows-1250", `# Notatka\n\n${POLISH}`),
+        expectedEncoding: "windows-1250",
+        quote: "Spotkanie odbędzie się w poniedziałek",
       },
       {
         name: "Latin names.csv",
-        bytes: encode("windows-1252", "Name,Stadt\nJörg Müller,Köln\nBärbel Schäfer,Düsseldorf\n"),
+        bytes: encode(
+          "windows-1252",
+          "Name,Ville\nRené,Montréal\nZoé,Côté\nAndré,Chloé\nNoël,Café\n",
+        ),
         expectedEncoding: "windows-1252",
-        quote: "Bärbel Schäfer",
+        quote: "René",
       },
       {
         name: "Declared page.html",
@@ -911,6 +970,12 @@ describe("A library an older version read is put right at the next start (#4032)
         bytes: brokenUtf8,
         expectedEncoding: "utf-8",
         quote: "港口费用为一百二十万元",
+      },
+      {
+        name: "Damaged GBK.txt",
+        bytes: damagedGbk,
+        expectedEncoding: "gb18030",
+        quote: "第一季度港口费用为一百二十万元",
       },
     ];
     for (const item of classes) await writeSourceFile(folder, item.name, item.bytes);
@@ -946,8 +1011,8 @@ describe("A library an older version read is put right at the next start (#4032)
         }
       }
 
-      // A Document read before the change (`text_encoding = NULL`) opens in the viewer exactly as main did.
-      const legacyBytes = encode("big5", TAIWAN);
+      // A Document read before the change (`text_encoding = NULL`) opens in the viewer as before.
+      const legacyBytes = encode("windows-1252", FRENCH);
       expect(decodeDocumentText(legacyBytes, null)).toBe(decodeAsMain(legacyBytes));
       const legacyCsv = encode("windows-1251", "Имя;Сумма\nОльга;1200\n");
       const viewedLegacyCsv = extractCsv(legacyCsv, undefined, null);
@@ -956,6 +1021,27 @@ describe("A library an older version read is put right at the next start (#4032)
     } finally {
       core.close();
     }
+  });
+
+  test("contentKindOf recognises every PDF in the repository (including scans whose first object exceeds 64 KB)", async () => {
+    const repoRoot = resolve(__dirname, "../..");
+    const pdfs: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "out")
+          continue;
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.toLowerCase().endsWith(".pdf")) pdfs.push(full);
+      }
+    };
+    walk(repoRoot);
+    expect(pdfs.length).toBeGreaterThanOrEqual(109);
+    const missed: string[] = [];
+    for (const file of pdfs) {
+      if (contentKindOf(await readFile(file)) !== "pdf") missed.push(file);
+    }
+    expect(missed).toEqual([]);
   });
 });
 

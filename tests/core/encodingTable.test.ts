@@ -744,4 +744,153 @@ describe("Text files in each encoding, by shape (#4032)", () => {
       expect(flagged, `Han length ${length}`).toBe(0);
     }
   });
+
+  test("Tier B bars: mixed UTF-8+Latin-1 (600), one-accent 1252 CSV (600), and Ukrainian/Russian 1251 (200+ letters)", () => {
+    const seeded = (seed: number) => {
+      let state = seed >>> 0;
+      return () => {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return state / 0x100000000;
+      };
+    };
+    const pickWith =
+      (rng: () => number) =>
+      <T>(items: readonly T[]): T =>
+        items[Math.floor(rng() * items.length)] as T;
+
+    // 1. UTF-8 with a Latin-1 line (600 Tier B files): 0 sure, report how many keep previous default text.
+    const rngMixed = seeded(20261202);
+    const pickMixed = pickWith(rngMixed);
+    const utf8Lines = [
+      "Budget: 1,200 € total.",
+      "Temperature: 20.5 °C ± 0.2 °C.",
+      "Notes — reviewed by team.",
+      "第一季度港口费用统计。",
+      "Résultats du trimestre — 45 €.",
+    ];
+    const latin1Lines = [
+      "See you at the café.",
+      "Prepared by René, Montréal.",
+      "Café : crème brûlée, 12 €.",
+      "Météo à Montréal: été chaud.",
+    ];
+    let mixedSure = 0;
+    let mixedKeptMain = 0;
+    let mixedOtherFlagged = 0;
+    for (let i = 0; i < 600; i++) {
+      const parts: Uint8Array[] = [];
+      const uCount = 1 + Math.floor(rngMixed() * 3);
+      const lCount = 1 + Math.floor(rngMixed() * 2);
+      for (let j = 0; j < uCount; j++) {
+        parts.push(new TextEncoder().encode(`${pickMixed(utf8Lines)}\n`));
+      }
+      for (let j = 0; j < lCount; j++) {
+        parts.push(encode("windows-1252", `${pickMixed(latin1Lines)}\n`));
+      }
+      const bytes = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
+      let offset = 0;
+      for (const p of parts) {
+        bytes.set(p, offset);
+        offset += p.length;
+      }
+      const read = readText(bytes);
+      expect(read).not.toBeNull();
+      if (!read) continue;
+      if (!read.unsure) mixedSure++;
+      else if (read.text === decodeAsMain(bytes)) mixedKeptMain++;
+      else mixedOtherFlagged++;
+    }
+    expect(mixedSure).toBe(0);
+
+    // 2. One-accent Windows-1252 CSV (600 files): 0 wrong-and-sure, report right / wrong flagged / as main.
+    const rngCsv = seeded(20261203);
+    const pickCsv = pickWith(rngCsv);
+    const csvNames = [
+      "René",
+      "José",
+      "Zoé",
+      "André",
+      "Chloé",
+      "Noël",
+      "Müller",
+      "Jürgen",
+      "Björn",
+      "García",
+      "François",
+      "Schäfer",
+      "Köln",
+      "Zürich",
+      "Düsseldorf",
+    ];
+    const csvItems = ["Berth", "Water", "Power", "Crane", "Fuel", "Storage"];
+    let csvRight = 0;
+    let csvWrongFlagged = 0;
+    let csvAsMain = 0;
+    let csvWrongSure = 0;
+    for (let i = 0; i < 600; i++) {
+      const text = `item,owner,amount\n${pickCsv(csvItems)},${pickCsv(csvNames)},${(10 + rngCsv() * 500).toFixed(2)}\n${pickCsv(csvItems)},Smith,${(10 + rngCsv() * 500).toFixed(2)}\n`;
+      const bytes = encode("windows-1252", text);
+      const read = readText(bytes);
+      expect(read).not.toBeNull();
+      if (!read) continue;
+      if (read.text === text) csvRight++;
+      else if (!read.unsure && read.text === decodeAsMain(bytes)) csvAsMain++;
+      else if (read.unsure) csvWrongFlagged++;
+      else csvWrongSure++;
+    }
+    expect(csvWrongSure).toBe(0);
+    expect(csvRight).toBeGreaterThan(150);
+
+    // 3. Ukrainian & Russian Windows-1251 documents of 200+ letters (holding дії/події and Её).
+    const rng1251 = seeded(20261204);
+    const pick1251 = pickWith(rng1251);
+    const ukClauses = [
+      "Усі важливі події цього тижня зафіксовано у звіті відділу планування.",
+      "Наступні дії команди узгоджено на нараді у понеділок вранці.",
+      "Фінансовий звіт за перший квартал передано керівництву для перевірки.",
+      "Документи щодо постачання обладнання зберігаються у спільному архіві.",
+      "Оновлений графік роботи підрозділу набуває чинності з наступного місяця.",
+      "Учасники проєкту підтвердили готовність основних матеріалів до обговорення.",
+    ];
+    const ruClauses = [
+      "Её доклад о результатах первого квартала представлен руководству компании.",
+      "Отчёт о продажах за третий квартал согласован финансовым отделом.",
+      "Встреча назначена на понедельник утром в главном переговорном зале.",
+      "Документы по поставкам оборудования обновлены и проверены специалистами.",
+      "Её предложения по сокращению расходов включены в итоговый план работы.",
+      "Все участники проекта подтвердили готовность материалов к обсуждению.",
+    ];
+    const measure1251 = (clauses: readonly string[]) => {
+      let sure = 0;
+      let flagged = 0;
+      let wrong = 0;
+      for (let i = 0; i < 200; i++) {
+        let text = `${clauses[0]} ${clauses[1]}`;
+        while (text.replace(/[^а-яА-ЯёЁіїєґІЇЄҐ]/g, "").length < 220) {
+          text += ` ${pick1251(clauses)}`;
+        }
+        text += "\n";
+        const read = readText(encode("windows-1251", text));
+        if (read?.text === text && !read.unsure) sure++;
+        else if (read?.text === text && read.unsure) flagged++;
+        else wrong++;
+      }
+      return { sure, flagged, wrong };
+    };
+    const uk = measure1251(ukClauses);
+    const ru = measure1251(ruClauses);
+    expect(uk.wrong).toBe(0);
+    expect(ru.wrong).toBe(0);
+    expect(uk.sure).toBeGreaterThan(100);
+    expect(ru.sure).toBe(200);
+
+    console.log(
+      [
+        `UTF-8 + Latin-1 line (600): sure=${mixedSure}, keptMain=${mixedKeptMain}, otherFlagged=${mixedOtherFlagged}`,
+        `One-accent 1252 CSV (600): right=${csvRight}, wrongFlagged=${csvWrongFlagged}, asMain=${csvAsMain}, wrongSure=${csvWrongSure}`,
+        `Ukrainian 1251 >=200 letters (200): rightSure=${uk.sure}, rightFlagged=${uk.flagged}, wrong=${uk.wrong}`,
+        `Russian 1251 >=200 letters (200): rightSure=${ru.sure}, rightFlagged=${ru.flagged}, wrong=${ru.wrong}`,
+      ].join("\n"),
+    );
+  });
 });

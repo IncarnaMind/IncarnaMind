@@ -126,7 +126,6 @@ const UPPER = /\p{Lu}/u;
 const LOWER = /\p{Ll}/u;
 const LATIN = /\p{Script=Latin}/u;
 const COMBINING = /\p{M}/u;
-const VIETNAMESE_VOWEL = /[aeiouyăâêôơư]/iu;
 const FORMAT_CHAR = /\p{Cf}/u;
 const SYMBOL = /[\p{S}\p{No}]/u;
 const IN_WORD = new Set(["'", "’", "·", "‐", "-"]);
@@ -291,11 +290,8 @@ function inspectSingleByte(
     beyond++;
     const prev = at > 0 ? text[at - 1] : undefined;
     const next = at + 1 < text.length ? text[at + 1] : undefined;
-    if (COMBINING.test(char)) {
-      if (!isLetter(prev)) return { fits: false, letters: 0, beyond: 0 };
-      if (encoding === "windows-1258" && !(prev !== undefined && VIETNAMESE_VOWEL.test(prev))) {
-        return { fits: false, letters: 0, beyond: 0 };
-      }
+    if (COMBINING.test(char) && !isLetter(prev)) {
+      return { fits: false, letters: 0, beyond: 0 };
     }
     if (!script.test(char) && !COMBINING.test(char)) return { fits: false, letters: 0, beyond: 0 };
     if (script !== LATIN && (isAsciiLetter(prev) || isAsciiLetter(next))) {
