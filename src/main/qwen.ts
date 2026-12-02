@@ -140,20 +140,27 @@ export async function findQwen(command = "qwen"): Promise<string | null> {
   return (await isRunnableFile(local, process.platform)) ? local : null;
 }
 
+const FULL_SEMVER = /\b(\d+\.\d+\.\d+(?:[-+][^\s]+)?)\b/;
+
 export type QwenVersionResult =
   | { kind: "ok"; version: string }
   | { kind: "absent" }
+  | { kind: "too-old"; found: string; lowest: string }
   | { kind: "unsupported"; found?: string };
 
-/** Checks `qwen --version` against `LOWEST_QWEN` with no model call. */
+/** Checks `qwen --version` against `LOWEST_QWEN` with no model call, keeping the whole version string. */
 export async function qwenVersion(path: string, signal?: AbortSignal): Promise<QwenVersionResult> {
   const result = await short(path, ["--version"], {
     ...(signal && { signal }),
   });
   if (result.kind === "absent") return { kind: "absent" };
-  const found = result.kind === "exited" ? result.stdout.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
-  if (result.kind !== "exited" || result.code !== 0 || !found || older(found, LOWEST_QWEN)) {
+  const found = result.kind === "exited" ? FULL_SEMVER.exec(result.stdout)?.[1] : undefined;
+  if (result.kind !== "exited" || result.code !== 0 || !found) {
     return { kind: "unsupported", ...(found !== undefined && { found }) };
+  }
+  const core = found.split(/[-+]/)[0] ?? found;
+  if (older(core, LOWEST_QWEN)) {
+    return { kind: "too-old", found, lowest: LOWEST_QWEN };
   }
   return { kind: "ok", version: found };
 }
@@ -181,6 +188,9 @@ export async function qwenStatus(
 ): Promise<{ status: OwnAiStatus; version?: string }> {
   const version = await qwenVersion(path, signal);
   if (version.kind === "absent") return { status: { kind: "missing" } };
+  if (version.kind === "too-old") {
+    return { status: { kind: "too-old", found: version.found, lowest: version.lowest } };
+  }
   if (version.kind === "unsupported") {
     console.info(
       `Qwen Code ${version.found ?? "(no version)"} runs no conversation here (needs ${LOWEST_QWEN} or later).`,

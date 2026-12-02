@@ -93,6 +93,9 @@ const CONSENT_FACTS = [
   "agents.connect.codexInstructions",
   // That OpenCode sends to OpenCode's own servers when no model is set up in it (#3653).
   "agents.connect.opencodeServers",
+  // That Gemini CLI and Qwen Code run in the note's conversation and under sealed background checks (#4049).
+  "agents.connect.background.gemini",
+  "agents.connect.background.qwen",
   // One-press Claude Code install disclosure, browser sign-in security fact, and plan fallback (#3638).
   "agents.install.disclosure",
   "agents.install.settings.detail",

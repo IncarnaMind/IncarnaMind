@@ -9125,9 +9125,9 @@ export const zhCN = {
   "agents.connect.opencodeServers":
     "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
   "agents.connect.background.gemini":
-    "核对和笔记请求在后台运行 Gemini CLI，用你的 Gemini CLI 账号或 API 密钥。",
+    "笔记请求在笔记的对话里运行 Gemini CLI；后台核对使用你的 Gemini API 密钥。",
   "agents.connect.background.qwen":
-    "笔记请求在后台运行 Qwen Code；后台核对仅支持 IncarnaMind 已验证的版本。",
+    "笔记请求在笔记的对话里运行 Qwen Code；后台核对仅在已验证的版本上运行。",
   "agents.connect.details": "详情",
   "agents.connect.fileChange": "IncarnaMind 会在 {path} 中添加以下内容：",
   "agents.connect.backup": "它会把该文件现在的样子保留一份在 {path}，直到你断开连接。",
@@ -9270,7 +9270,7 @@ export const zhCN = {
   "agents.ownCheck.problem.tools-unavailable":
     "{agent} 无法连接 IncarnaMind 的工具，没有开始核对。再试一次。",
   "agents.ownCheck.problem.check-unsupported":
-    "这个版本的 {agent} 暂不支持后台核对。你仍可以在笔记底部向它提问，或在 {agent} 里打开核对。",
+    "这个版本的 {agent} 不能运行后台核对。在 {agent} 中打开这次核对。",
   "agents.ownCheck.marksStay": "{why}已核对的句子保留标记。",
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
@@ -9525,6 +9525,7 @@ export const zhCN = {
   "ownAsk.steers": "这个文件会改变 {agent} 以后的行为。",
   "ownAsk.endedAtAsk": "{agent} 已停止，未运行所请求的操作。",
   "ownAsk.unsure": "IncarnaMind 无法确定这个文件实际指向哪里。",
+  "ownAsk.noDetail": "{agent} 未说明这一步的具体内容。",
   "ownAsk.newFile.one": "新文件 · {count} 行",
   "ownAsk.newFile.other": "新文件 · {count} 行",
   "ownAsk.wholeFile.one": "整个文件重写 · {count} 行",
@@ -9661,6 +9662,7 @@ export const zhCN = {
   "noteAsk.wholeNote": "改为针对整篇笔记",
   "noteAsk.command": "提问，或描述对这篇笔记的修改…",
   "noteAsk.noAi": "提问需要你的 AI",
+  "noteAsk.askElsewhere": "{agent} 不能在笔记里运行，请在它自己的窗口中提问。",
   "noteAsk.connectToAsk": "连接你的 AI 后即可提问",
   "noteAsk.connect": "连接",
   "noteAsk.cantRead.one": "{agent} 无法读取这篇笔记",

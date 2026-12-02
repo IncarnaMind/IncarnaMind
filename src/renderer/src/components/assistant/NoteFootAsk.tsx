@@ -1,3 +1,4 @@
+import { isCommandLineProgram } from "../../../../core/agents/clientDefinitions";
 import { useAgentsToAskRead, useNoModel, useReadAgentsToAsk } from "../../askYourAi";
 import { useT } from "../../i18n";
 import { useNoAiForNote, useOwnAiPillAt } from "../../ownAiPanel";
@@ -23,8 +24,15 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   const connected = useAgentsToAskRead(null);
   const openSettings = useAppStore((state) => state.openSettings);
   if (pill) {
+    const first = pill.agents[0];
+    const elsewhere = first !== undefined && isCommandLineProgram(first.client);
     return (
       <div data-testid="note-foot-ask" data-mind-id={mindId} className="mind-measure note-foot-ask">
+        {elsewhere && (
+          <p data-testid="note-foot-elsewhere" className="note-foot-elsewhere">
+            {t("noteAsk.askElsewhere", { agent: first.name })}
+          </p>
+        )}
         <OwnAiPill {...pill} />
       </div>
     );

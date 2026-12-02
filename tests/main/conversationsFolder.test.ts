@@ -492,7 +492,7 @@ describe("deleting a conversation while it moves (#3985)", () => {
       conversations: root,
       formerConversations: former,
       moveMs: 50,
-      opencodeScratchRoot: join(top, "scratch"),
+      acpScratchRoot: join(top, "scratch"),
     });
 
   // protects=a conversation deleted while its copy to the conversations' folder on another disk is still being made never gets that copy put in place: once the copy ends nothing of it is left in the data folder, the conversations' folder or the folder copies are made in (#3985); fails_when=the copy lands in the conversations' folder after the delete, or stays in `.moving`

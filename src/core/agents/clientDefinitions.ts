@@ -92,6 +92,11 @@ export interface ClientDefinition {
    * and only IncarnaMind's Check Tools attached (ADR-0032, #4049).
    */
   sealedCheck?: true;
+  /**
+   * Sealed Checks on this client wait for our MCP server's initial `tools/list` before prompting,
+   * because its ACP session opens while MCP tool discovery connects asynchronously (#4049).
+   */
+  waitsForToolsListed?: true;
   /** Where the User gets this command-line AI when it isn't installed on this computer. */
   installUrl?: string;
 }
@@ -330,6 +335,7 @@ const CLIENT_DEFINITIONS = [
     setup: "command",
     noteConversation: true,
     sealedCheck: true,
+    waitsForToolsListed: true,
     installUrl: "https://geminicli.com/docs/get-started/installation/",
     command: (launch, platform) =>
       [
@@ -466,6 +472,7 @@ const CLIENT_DEFINITIONS = [
     setup: "command",
     noteConversation: true,
     sealedCheck: true,
+    waitsForToolsListed: true,
     installUrl: "https://github.com/QwenLM/qwen-code",
     command: (launch, platform) =>
       [
@@ -573,6 +580,30 @@ export const isSealedCheckClient = (
   client: string | null | undefined,
 ): client is SealedCheckClientId =>
   typeof client === "string" && SEALED_CHECK_CLIENT_SET.has(client);
+
+const WAITS_FOR_TOOLS_LISTED_SET: ReadonlySet<string> = new Set(
+  CLIENT_DEFINITIONS.flatMap((client) =>
+    "waitsForToolsListed" in client && client.waitsForToolsListed === true ? [client.id] : [],
+  ),
+);
+
+/** Whether sealed Checks on `client` wait for our MCP server's initial `tools/list`. */
+export const clientWaitsForToolsListed = (client: string | null | undefined): boolean =>
+  typeof client === "string" && WAITS_FOR_TOOLS_LISTED_SET.has(client);
+
+const COMMAND_LINE_PROGRAM_SET: ReadonlySet<string> = new Set(
+  CLIENT_DEFINITIONS.flatMap((client) => {
+    const isChat = "chat" in client && client.chat === true;
+    const hasCli =
+      ("commands" in client && client.commands.length > 0) ||
+      ("homePrograms" in client && client.homePrograms.length > 0);
+    return !isChat && hasCli ? [client.id] : [];
+  }),
+);
+
+/** Non-chat programs with a command line (not desktop chat apps like Claude Desktop). */
+export const isCommandLineProgram = (client: string | null | undefined): boolean =>
+  typeof client === "string" && COMMAND_LINE_PROGRAM_SET.has(client);
 
 /** The server's entry, as most agents' `mcpServers` settings take it. */
 export const serverEntry = (launch: AgentLaunch) => ({

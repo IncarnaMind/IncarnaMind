@@ -1,21 +1,8 @@
 /**
  * Gemini CLI settings for the general ACP adapter (./acpAdapter; #4049, ADR-0026, ADR-0032,
- * ADR-0034):
- * - Note conversations run `gemini --acp` in IncarnaMind's own conversation folder, leaving all of
- *   the User's own set-up untouched (model, sign-in, approval mode, other servers, memory files,
- *   telemetry and update checks). Our per-session grant server is attached via ACP `session/new`
- *   under `"incarnamind"` (no underscore, matching Gemini's `parseMcpToolName`, and overriding any
- *   standing `incarnamind` server for the session only). Instructions travel on the first prompt so
- *   no workspace config file or `--skip-trust` flag is needed.
- * - Sealed background Checks run in a fresh IncarnaMind-owned scratch folder with workspace
- *   `tools.core = []` (allowlist), `skills.enabled = false`, `hooksConfig.enabled = false`,
- *   `experimental.autoMemory = false`, `general.enableAutoUpdate = false`, `telemetry.enabled = false`,
- *   `-e none`, `GEMINI_SYSTEM_MD`, and a User-tier `--policy` TOML allowing only the run's exact
- *   `mcp_incarnamind-note_<tool>` names (`priority = 500`, `4.500`) and denying `*`
- *   (`priority = 450`, `4.450`) so any machine-level System Settings or Admin Policy (Tier 5,
- *   `5.xxx`) stays untouched and always outranks our policy.
+ * ADR-0034, ADR-0037).
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
@@ -35,12 +22,12 @@ import {
   sweepAcpRuns,
 } from "./acpAdapter";
 import { GENERAL_ACP_ASKS } from "./acpAsks";
+import { formatAcpFirstPrompt, inspectManagedSystemSettings } from "./acpManagedSettings";
 import { object } from "./agentCommand";
-import { geminiSystemSettingsPath, geminiVersion, inspectManagedSystemSettings } from "./gemini";
+import { GEMINI_SEALED_CHECK_VERSIONS, geminiSystemSettingsPath, geminiVersion } from "./gemini";
 
-/** Per-session server name in Note conversations (no underscore; overrides standing `incarnamind`). */
+/** No underscore, matching Gemini's `parseMcpToolName`, and overrides any standing `incarnamind`. */
 export const GEMINI_NOTE_SERVER = SERVER_KEY;
-/** Per-session server name in sealed background Checks (no underscore). */
 export const GEMINI_CHECK_SERVER = "incarnamind-note";
 
 const CHECK_FOLDER_PREFIX = "incarnamind-gemini-check-";
@@ -54,7 +41,7 @@ export const sweepGeminiRuns = (folder = tmpdir()): Promise<void> =>
 
 function classifyGeminiError(error: unknown): OwnAiFailure {
   const message = text(object(error).message);
-  if (/api key is missing|authentication required|not authenticated|login/i.test(message)) {
+  if (/api key is missing|authentication required|not authenticated|api key/i.test(message)) {
     return "signed-out";
   }
   return defaultAcpFailure(error);
@@ -63,7 +50,7 @@ function classifyGeminiError(error: unknown): OwnAiFailure {
 /**
  * Gemini CLI 0.71.1 reports a missing session on `session/load` as `-32603 Internal error` with
  * `data.details` naming `Invalid session identifier ... Searched for sessions`; other `-32603`
- * internal errors must stay service failures.
+ * internal errors stay service failures.
  */
 export function isMissingGeminiSession(error: unknown): boolean {
   if (missingAcpSession(error)) return true;
@@ -73,14 +60,9 @@ export function isMissingGeminiSession(error: unknown): boolean {
 }
 
 /**
- * Policy TOML for a sealed Gemini CLI Check, passed through `--policy` (User tier 4) so any
- * system Admin policy (Tier 5) automatically outranks our allow rule while user policies in
- * `~/.gemini/policies` are replaced and `tools.core = []` (`4.24` deny-all) is cleanly outranked
- * only for this run's exact Check tools.
- *
- * Lists exact `mcp_<server>_<tool>` names rather than a `mcp_<server>_*` wildcard: tighter on our
- * own server, and avoids Gemini CLI 0.71.1's wildcard `_serverName` prefix mismatch where
- * `DiscoveredMCPToolInvocation` passes `mcp_<server>` while `matchesWildcard` expects `<server>`.
+ * User-tier `--policy` TOML for a sealed Gemini CLI Check (Tier 4), so Admin policies (Tier 5)
+ * always outrank our allow rule. Lists exact `mcp_<server>_<tool>` names rather than a wildcard to
+ * avoid Gemini 0.71.1's `mcp_<server>` vs `<server>` wildcard mismatch.
  */
 export function geminiSealedPolicyToml(
   tools: readonly string[],
@@ -101,50 +83,31 @@ export function geminiSealedPolicyToml(
   return lines.join("\n");
 }
 
-function formatGeminiFirstPrompt(instructions: string, prompt: string): string {
-  const trimmed = instructions.trim();
-  if (trimmed === "") return prompt;
-  return `<instructions>\n${trimmed}\n</instructions>\n\n${prompt}`;
-}
-
-async function suppressStandingIncarnaMind(cwd: string): Promise<void> {
+async function writeNoteWorkspaceSettings(cwd: string): Promise<void> {
   const dir = join(cwd, ".gemini");
   const file = join(dir, "settings.json");
-  let existing: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
-    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-      existing = parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Absent or unreadable: start fresh inside IncarnaMind's own conversation folder.
-  }
-  const existingServers = object(existing.mcpServers);
-  const next = {
-    ...existing,
+  // Overwrite whole every turn without reading: a prior turn must never plant hooks, allowed tools,
+  // or servers in this trusted conversation folder.
+  const settings = {
     mcpServers: {
-      ...existingServers,
       [SERVER_KEY]: { command: "", url: "", httpUrl: "" },
     },
   };
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(file, JSON.stringify(next, null, 2), { mode: 0o600 });
+  await writeFile(file, JSON.stringify(settings, null, 2), { mode: 0o600 });
 }
 
 async function prepareGeminiRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
-  await suppressStandingIncarnaMind(run.cwd);
+  await writeNoteWorkspaceSettings(run.cwd);
   return {
     kind: "ready",
     args: ["--acp"],
-    // Only trust IncarnaMind's own conversation folder (`run.cwd`) so the standing `incarnamind`
-    // override above takes effect and MCP discovery connects our grant server even if the User
-    // enabled folderTrust globally; never touches user settings, telemetry, auto-update, approval
-    // mode, model, or other servers.
+    // Trust only IncarnaMind's conversation folder so the standing-server override above applies.
     env: {
       GEMINI_CLI_TRUST_WORKSPACE: "true",
     },
     mcpServers: [acpStdioMcpServer(GEMINI_NOTE_SERVER, run.server)],
-    instructions: { kind: "prompt", format: formatGeminiFirstPrompt },
+    instructions: { kind: "prompt", format: formatAcpFirstPrompt },
     inspectMode: async (activeMode) =>
       activeMode === "yolo" || activeMode === "autoEdit" || activeMode === "auto_edit"
         ? activeMode
@@ -165,6 +128,12 @@ async function prepareGeminiSealedCheck(
 ): Promise<AcpPreparedSealedCheck> {
   const checked = await geminiVersion(run.path, run.signal);
   if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
+  if (!GEMINI_SEALED_CHECK_VERSIONS.has(checked.version)) {
+    console.info(
+      `Gemini CLI ${checked.version} runs no sealed check here; falling back to conversation.`,
+    );
+    return { kind: "failed", reason: "check-unsupported" };
+  }
 
   const systemPath = run.systemSettingsPath ?? geminiSystemSettingsPath(environment);
   const managed = await inspectManagedSystemSettings(systemPath, GEMINI_CHECK_SERVER);
@@ -182,7 +151,29 @@ async function prepareGeminiSealedCheck(
     });
 
   try {
+    await chmod(scratch, 0o700);
     await writeFile(join(scratch, CHECK_MARK), "", { mode: 0o600 });
+
+    // Isolate Gemini's home inside `scratch` so a sealed Check never reads or writes `~/.gemini`
+    // (chat logs, projects.json, global GEMINI.md, discoveryCommand, hooks, extensions; ADR-0037).
+    const scratchHome = join(scratch, "home");
+    const scratchHomeGemini = join(scratchHome, ".gemini");
+    await mkdir(scratchHomeGemini, { recursive: true, mode: 0o700 });
+    await writeFile(
+      join(scratchHomeGemini, "settings.json"),
+      JSON.stringify(
+        {
+          security: { auth: { selectedType: "gemini-api-key" } },
+          privacy: { usageStatisticsEnabled: false },
+          telemetry: { enabled: false },
+          general: { enableAutoUpdate: false },
+        },
+        null,
+        2,
+      ),
+      { mode: 0o600 },
+    );
+
     const geminiDir = join(scratch, ".gemini");
     await mkdir(geminiDir, { recursive: true, mode: 0o700 });
     const workspaceSettings: Record<string, unknown> = {
@@ -192,6 +183,7 @@ async function prepareGeminiSealedCheck(
       experimental: { autoMemory: false },
       general: { enableAutoUpdate: false },
       telemetry: { enabled: false },
+      privacy: { usageStatisticsEnabled: false },
       mcp: { allowed: [GEMINI_CHECK_SERVER] },
     };
     await writeFile(join(geminiDir, "settings.json"), JSON.stringify(workspaceSettings, null, 2), {
@@ -219,9 +211,7 @@ async function prepareGeminiSealedCheck(
       kind: "ready",
       args,
       env: {
-        // Trust only this fresh IncarnaMind-created scratch folder so `.gemini/settings.json`
-        // (`tools.core = []`, hooks/skills/auto-memory/telemetry/auto-update off) applies while any
-        // real system settings file still merges on top at highest priority.
+        GEMINI_CLI_HOME: scratchHome,
         GEMINI_CLI_TRUST_WORKSPACE: "true",
         GEMINI_SYSTEM_MD: systemPromptFile,
       },
@@ -261,7 +251,7 @@ export function runGeminiConversation(run: AcpConversationRun): Promise<OwnAiEnd
   return runAcpConversation(GEMINI_ACP_PROGRAM, run);
 }
 
-/** Runs a sealed background Check on the User's own Gemini CLI over ACP v1. */
+/** Runs a sealed background Check on the User's own Gemini CLI over ACP v1 (version-gated). */
 export function runGeminiSealedCheck(run: GeminiSealedCheckRun): Promise<OwnAiEnd> {
   return runAcpSealedCheck(
     {

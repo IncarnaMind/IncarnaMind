@@ -380,10 +380,10 @@ export function createOwnAi({
   initializeMs = INITIALIZE_MS,
   settleMs = SETTLE_MS,
   moveMs = MOVE_MS,
-  opencodeToolsReadyMs,
-  opencodeToolsSettleMs,
-  opencodeStepMs,
-  opencodeScratchRoot,
+  acpToolsReadyMs,
+  acpToolsSettleMs,
+  acpStepMs,
+  acpScratchRoot,
 }: {
   command?: string | null;
   codexCommand?: string | null;
@@ -408,14 +408,14 @@ export function createOwnAi({
   settleMs?: number;
   /** How long a request waits for its conversation to move out of the data folder. */
   moveMs?: number;
-  /** How long an OpenCode run waits for its MCP server's initial `tools/list` (#3966). */
-  opencodeToolsReadyMs?: number;
-  /** Short settle tick after OpenCode's MCP server finishes `tools/list` (#3966). */
-  opencodeToolsSettleMs?: number;
-  /** How long an open OpenCode tool call holds off `stallMs`. */
-  opencodeStepMs?: number;
-  /** Parent directory for OpenCode per-run scratch folders (tests override to isolate from tmpdir). */
-  opencodeScratchRoot?: string;
+  /** How long an ACP run waits for its MCP server's initial `tools/list` (#3966, #4049). */
+  acpToolsReadyMs?: number;
+  /** Short settle tick after an ACP run's MCP server finishes `tools/list` (#3966, #4049). */
+  acpToolsSettleMs?: number;
+  /** How long an open ACP tool call holds off `stallMs`. */
+  acpStepMs?: number;
+  /** Parent directory for ACP per-run scratch folders (tests override to isolate from tmpdir). */
+  acpScratchRoot?: string;
 } = {}): OwnAiRunner {
   const keptIn = conversations ?? formerConversations;
   const folderOf = (key: string) => {
@@ -884,6 +884,7 @@ export function createOwnAi({
       const checked = await opencodeVersion(path, request.signal);
       if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
       version = checked.version;
+      if (identity !== null) opencodePassed = { identity, version };
     }
     const ready = await folderReady(conversation.key);
     if (ready.kind === "failed") return ready;
@@ -919,9 +920,9 @@ export function createOwnAi({
         cwd,
         server: request.server,
         ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
-        ...(opencodeToolsReadyMs !== undefined && { toolsReadyMs: opencodeToolsReadyMs }),
-        ...(opencodeToolsSettleMs !== undefined && { toolsSettleMs: opencodeToolsSettleMs }),
-        ...(opencodeScratchRoot !== undefined && { scratchRoot: opencodeScratchRoot }),
+        ...(acpToolsReadyMs !== undefined && { toolsReadyMs: acpToolsReadyMs }),
+        ...(acpToolsSettleMs !== undefined && { toolsSettleMs: acpToolsSettleMs }),
+        ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
         instructions: request.instructions,
         prompt: request.prompt,
         session,
@@ -979,7 +980,7 @@ export function createOwnAi({
         maxBytes: maxRunBytes,
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
-        ...(opencodeStepMs !== undefined && { stepMs: opencodeStepMs }),
+        ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         settleMs,
         ...(noted && { processes: noted }),
       });
@@ -1068,9 +1069,9 @@ export function createOwnAi({
         cwd,
         server: request.server,
         ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
-        ...(opencodeToolsReadyMs !== undefined && { toolsReadyMs: opencodeToolsReadyMs }),
-        ...(opencodeToolsSettleMs !== undefined && { toolsSettleMs: opencodeToolsSettleMs }),
-        ...(opencodeScratchRoot !== undefined && { scratchRoot: opencodeScratchRoot }),
+        ...(acpToolsReadyMs !== undefined && { toolsReadyMs: acpToolsReadyMs }),
+        ...(acpToolsSettleMs !== undefined && { toolsSettleMs: acpToolsSettleMs }),
+        ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
         instructions: request.instructions,
         prompt: request.prompt,
         session,
@@ -1085,7 +1086,7 @@ export function createOwnAi({
         maxBytes: maxRunBytes,
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
-        ...(opencodeStepMs !== undefined && { stepMs: opencodeStepMs }),
+        ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         settleMs,
         ...(noted && { processes: noted }),
       });
@@ -1119,17 +1120,17 @@ export function createOwnAi({
         tools: request.tools,
         instructions: request.instructions,
         prompt: request.prompt,
-        ...(opencodeScratchRoot !== undefined && { scratchRoot: opencodeScratchRoot }),
+        ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
         ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
-        ...(opencodeToolsReadyMs !== undefined && { toolsReadyMs: opencodeToolsReadyMs }),
-        ...(opencodeToolsSettleMs !== undefined && { toolsSettleMs: opencodeToolsSettleMs }),
+        ...(acpToolsReadyMs !== undefined && { toolsReadyMs: acpToolsReadyMs }),
+        ...(acpToolsSettleMs !== undefined && { toolsSettleMs: acpToolsSettleMs }),
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
         signal,
         maxBytes: maxRunBytes,
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
-        ...(opencodeStepMs !== undefined && { stepMs: opencodeStepMs }),
+        ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         ...(noted && { processes: noted }),
       });
     } catch (error) {
@@ -1158,6 +1159,7 @@ export function createOwnAi({
         const checked = await geminiVersion(path, request.signal);
         if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
         version = checked.version;
+        if (identity !== null) geminiPassed = { identity, version };
       }
       return runSimpleAcpOwn(
         "Gemini CLI",
@@ -1188,6 +1190,7 @@ export function createOwnAi({
         const checked = await qwenVersion(path, request.signal);
         if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
         version = checked.version;
+        if (identity !== null) qwenPassed = { identity, version };
       }
       return runSimpleAcpOwn(
         "Qwen Code",
@@ -1209,13 +1212,13 @@ export function createOwnAi({
   sweepCodexRuns().catch((error: unknown) =>
     console.warn("Could not look for Codex runs' folders left behind:", error),
   );
-  sweepOpenCodeRuns(opencodeScratchRoot).catch((error: unknown) =>
+  sweepOpenCodeRuns(acpScratchRoot).catch((error: unknown) =>
     console.warn("Could not look for OpenCode runs' folders left behind:", error),
   );
-  sweepGeminiRuns(opencodeScratchRoot).catch((error: unknown) =>
+  sweepGeminiRuns(acpScratchRoot).catch((error: unknown) =>
     console.warn("Could not look for Gemini CLI runs' folders left behind:", error),
   );
-  sweepQwenRuns(opencodeScratchRoot).catch((error: unknown) =>
+  sweepQwenRuns(acpScratchRoot).catch((error: unknown) =>
     console.warn("Could not look for Qwen Code runs' folders left behind:", error),
   );
   // What a conversation's run started, noted while it ran, still running after a crash (#3653).

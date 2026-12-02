@@ -150,6 +150,11 @@ const {
 }: { useMenuEditLine: (editor: Editor, mindId: string, readOnly: boolean) => void } = await import(
   menuLinePath
 );
+const noteFootAskPath = "../../src/renderer/src/components/assistant/NoteFootAsk.tsx";
+const {
+  NoteFootAsk,
+}: { NoteFootAsk: (props: { mindId: string; example?: boolean }) => React.JSX.Element | null } =
+  await import(noteFootAskPath);
 const { AppliedEditLine, appliedLineIn } = await import(
   "../../src/renderer/src/editor/appliedEditLine"
 );
@@ -950,6 +955,64 @@ describe("the line about words handed over (#3612)", () => {
       expect(lineNow(editor)).toBeNull();
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("NoteFootAsk tells where to ask for a CLI program that doesn't run in a Note (#4049)", () => {
+  test("shows one line for Kimi Code (EN and ZH) and keeps desktop chat apps on the pill alone", async () => {
+    const kimi: AgentPairing = {
+      ...CLAUDE,
+      id: "pairing-kimi",
+      name: "Kimi Code",
+      client: "kimi-code",
+    };
+    const desktop: AgentPairing = {
+      ...CLAUDE,
+      id: "pairing-desktop",
+      name: "Claude",
+      client: "claude-desktop",
+    };
+    const previousSettings = useAppStore.getState().settings;
+    const mountFoot = async (agent: AgentPairing, lang: "en" | "zh-CN") => {
+      bridge.runsHere = [];
+      user("own AI");
+      bridge.readers.set(`${MIND}/`, [agent]);
+      bridge.readers.set("all/", [agent]);
+      useAppStore.setState({
+        settings: {
+          ...(previousSettings ?? ({} as NonNullable<typeof previousSettings>)),
+          language: lang,
+        },
+      });
+      const host = page.createElement("div", {});
+      page.body.append(host);
+      const r = createRoot(host);
+      await act(async () => {
+        r.render(createElement(NoteFootAsk, { mindId: MIND }));
+      });
+      await act(async () => undefined);
+      const line = host.querySelector('[data-testid="note-foot-elsewhere"]')?.textContent ?? null;
+      const pill = host.querySelector('[data-testid="own-ai-pill"]');
+      await act(async () => r.unmount());
+      host.remove();
+      return { line, hasPill: pill !== null };
+    };
+
+    try {
+      const enKimi = await mountFoot(kimi, "en");
+      expect(enKimi.hasPill).toBe(true);
+      expect(enKimi.line).toBe("Kimi Code doesn’t run in a note — ask it in its own window.");
+
+      const zhKimi = await mountFoot(kimi, "zh-CN");
+      expect(zhKimi.hasPill).toBe(true);
+      expect(zhKimi.line).toBe("Kimi Code 不能在笔记里运行，请在它自己的窗口中提问。");
+
+      const enDesktop = await mountFoot(desktop, "en");
+      expect(enDesktop.hasPill).toBe(true);
+      expect(enDesktop.line).toBeNull();
+    } finally {
+      useAppStore.setState({ settings: previousSettings });
     }
   });
 });

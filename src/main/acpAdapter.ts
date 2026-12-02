@@ -1557,6 +1557,8 @@ export async function runAcpSealedCheck(
       return stray("a permission ask outside IncarnaMind's server");
     };
 
+    const SEALED_PASSIVE_UPDATES = new Set(["available_commands_update", "usage_update"]);
+
     const handleSessionUpdate = (params: Record<string, unknown>): OwnAiEnd | undefined => {
       if (sessionId === null) return undefined;
       const from = text(params.sessionId);
@@ -1579,7 +1581,10 @@ export async function runAcpSealedCheck(
         progress?.({ kind: "thinking" });
         return undefined;
       }
-      if (kind !== "tool_call" && kind !== "tool_call_update") return undefined;
+      if (SEALED_PASSIVE_UPDATES.has(kind)) return undefined;
+      if (kind !== "tool_call" && kind !== "tool_call_update") {
+        return stray(`an unexpected session update (${kind || "unknown"})`);
+      }
       if (partText !== "") resetPart = true;
       const callId = text(update.toolCallId);
       if (callId === "" || finished.has(callId)) return undefined;

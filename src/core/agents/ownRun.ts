@@ -33,7 +33,7 @@ import {
   type RunCall,
   replyTargetId,
 } from "./askedChecks";
-import { isSealedCheckClient } from "./clients";
+import { clientWaitsForToolsListed, isSealedCheckClient } from "./clients";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
 const INSTRUCTIONS = [
@@ -589,10 +589,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         await endGrant(runGrant);
       };
       const runSignal = AbortSignal.any([signal, runStop.signal]);
-      // Only ACP check clients whose MCP pool connects asynchronously need `waitForToolsListed`;
-      // Claude Code and Codex never wait on it (#4049).
-      const waitForToolsListed =
-        client === "gemini-cli" || client === "qwen-code" ? runGrant.waitForToolsListed : undefined;
+      const waitForToolsListed = clientWaitsForToolsListed(client)
+        ? runGrant.waitForToolsListed
+        : undefined;
       void runner
         .run({
           client,

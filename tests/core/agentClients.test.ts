@@ -8,8 +8,10 @@ import type { AgentLaunch } from "../../src/core";
 import {
   AGENT_CLIENT_DEFINITIONS,
   clientDefinition,
+  clientWaitsForToolsListed,
   codexTable,
   isCommandInstalled,
+  isCommandLineProgram,
   isInexactNumber,
   isInstalled,
   isNoteConversationClient,
@@ -424,5 +426,24 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     ).toEqual({ command: null, socket: null });
     expect(writtenEntry("codex-toml", 'model = "gpt-6-luna"\n', "")).toBeNull();
     expect(writtenEntry("mcp-servers-json", JSON.stringify({ mcpServers: {} }), "")).toBeNull();
+  });
+
+  it("declares waitsForToolsListed and command-line program flags from client definitions (#4049)", () => {
+    expect(clientWaitsForToolsListed("gemini-cli")).toBe(true);
+    expect(clientWaitsForToolsListed("qwen-code")).toBe(true);
+    expect(clientWaitsForToolsListed("claude-code")).toBe(false);
+    expect(clientWaitsForToolsListed("codex")).toBe(false);
+    expect(clientWaitsForToolsListed("opencode")).toBe(false);
+    expect(clientWaitsForToolsListed(null)).toBe(false);
+
+    expect(isCommandLineProgram("kimi-code")).toBe(true);
+    expect(isCommandLineProgram("cursor")).toBe(true);
+    expect(isCommandLineProgram("cline")).toBe(true);
+    expect(isCommandLineProgram("gemini-cli")).toBe(true);
+    expect(isCommandLineProgram("qwen-code")).toBe(true);
+    expect(isCommandLineProgram("claude-desktop")).toBe(false);
+    expect(isCommandLineProgram("workbuddy")).toBe(false);
+    expect(isCommandLineProgram("codex")).toBe(false);
+    expect(isCommandLineProgram("other")).toBe(false);
   });
 });

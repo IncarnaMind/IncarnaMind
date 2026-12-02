@@ -14,7 +14,7 @@ import { type agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf }
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
 
-const SHELL_TOOL_NAMES = new Set(["run_shell_command", "shell", "bash", "exec"]);
+const SHELL_TOOL_NAMES = new Set(["run_shell_command", "shell", "bash"]);
 const WRITE_TOOL_NAMES = new Set(["write_file", "write"]);
 const EDIT_TOOL_NAMES = new Set(["edit", "replace", "notebook_edit", "patch", "apply_patch"]);
 const READ_TOOL_NAMES = new Set(["read_file", "read", "zoom_image", "list_directory", "ls"]);
@@ -136,12 +136,18 @@ const CALL_ID_DOUBLE_UNDERSCORE =
   /^([a-z][a-z0-9_]*)__(?:call_[A-Za-z0-9_]+|synth_[^\s]+|mcp_[A-Za-z0-9_.-]+_\d+_\d+)$/;
 const CALL_ID_DASHED = /^([a-z][a-z0-9_]*)-\d+-\d+$/;
 
+function titleConfirmsTool(title: string, tool: string, server: string): boolean {
+  if (title === tool || title.startsWith(`${tool}(`)) return true;
+  const match = /^([a-z][a-z0-9_]*)\s*\(([^)]+?)\s+MCP Server\)$/i.exec(title);
+  return match?.[1] === tool && match[2]?.trim() === server;
+}
+
 /**
  * Extracts our IncarnaMind Tool name when `toolCall` directly invokes `server`. Checks structured
- * Gemini `_meta["gemini-cli"].mcp` and explicit tool names first (never falling back to
- * `toolCallId` or `title` when an explicit name is present). When a program omits both on an
- * auto-approved update (as Gemini CLI does), matches `toolCallId` and `title` anchored at both
- * ends against our exact server name and known IncarnaMind Tool names.
+ * Gemini `_meta["gemini-cli"].mcp` and explicit tool names first. For Gemini's single-underscore
+ * `mcp_<server>_<tool>` `toolCallId` fallback (which omits `_meta` on auto-approved updates), also
+ * requires `title` to confirm the exact unprefixed tool name so a foreign server such as
+ * `<server>_read` with tool `passages` can never match `<server>` + `read_passages`.
  */
 export function directOurAcpTool(toolCall: Record<string, unknown>, server: string): string | null {
   const geminiMcp = object(object(object(toolCall._meta)["gemini-cli"]).mcp);
@@ -153,9 +159,10 @@ export function directOurAcpTool(toolCall: Record<string, unknown>, server: stri
   if (explicitName !== "") return ourToolFromName(explicitName, server);
 
   const callId = text(toolCall.toolCallId);
-  for (const prefix of [`mcp_${server}_`, `mcp__${server}__`]) {
-    if (!callId.startsWith(prefix)) continue;
-    const rest = callId.slice(prefix.length);
+  const title = text(toolCall.title);
+  const doublePrefix = `mcp__${server}__`;
+  if (callId.startsWith(doublePrefix)) {
+    const rest = callId.slice(doublePrefix.length);
     const match = rest.includes("__")
       ? CALL_ID_DOUBLE_UNDERSCORE.exec(rest)
       : CALL_ID_DASHED.exec(rest);
@@ -164,7 +171,22 @@ export function directOurAcpTool(toolCall: Record<string, unknown>, server: stri
       return tool;
     }
   }
-  const title = text(toolCall.title);
+  const singlePrefix = `mcp_${server}_`;
+  if (callId.startsWith(singlePrefix) && title !== "") {
+    const rest = callId.slice(singlePrefix.length);
+    const match = rest.includes("__")
+      ? CALL_ID_DOUBLE_UNDERSCORE.exec(rest)
+      : CALL_ID_DASHED.exec(rest);
+    const tool = match?.[1] ?? "";
+    if (
+      tool !== "" &&
+      !rest.includes("__", tool.length + 2) &&
+      KNOWN_AGENT_TOOLS.has(tool) &&
+      titleConfirmsTool(title, tool, server)
+    ) {
+      return tool;
+    }
+  }
   if (title !== "") {
     const match = /^([a-z][a-z0-9_]*)\s*\(([^)]+?)\s+MCP Server\)$/i.exec(title);
     if (match?.[1] && match[2]?.trim() === server && KNOWN_AGENT_TOOLS.has(match[1])) {
@@ -384,6 +406,26 @@ export function actionOfAcpTool(
   const kind = text(toolCall.kind);
   const input = object(toolCall.rawInput);
 
+  if (name === "exec") {
+    const code = text(input.source) || text(input.code);
+    if (code !== "") {
+      return {
+        kind: "command",
+        value: code,
+        ...steering.commandMark(code, process.platform !== "win32"),
+      };
+    }
+    const extra =
+      Object.keys(input).length > 0
+        ? JSON.stringify(input, null, 2)
+        : textContentOf(toolCall) || undefined;
+    return {
+      kind: "other",
+      value: name,
+      ...(extra !== undefined ? { content: extra } : { noDetail: true }),
+    };
+  }
+
   if (SHELL_TOOL_NAMES.has(name) || kind === "execute") {
     const command = text(input.command) || text(input.cmd) || title;
     if (command === "") return null;
@@ -473,11 +515,21 @@ export function actionOfAcpTool(
 
   const mcp = foreignMcpOf(toolCall, name, server);
   if (mcp) {
+    const entries = inputEntriesOf(input);
+    const detailParts: string[] = [];
+    if (entries.length === 0) {
+      const bare = `${mcp.tool} (${mcp.server} MCP Server)`;
+      if (title !== "" && title !== mcp.tool && title !== bare) detailParts.push(title);
+    }
+    const extraText = textContentOf(toolCall);
+    if (extraText !== "" && !detailParts.includes(extraText)) detailParts.push(extraText);
+    const content = detailParts.join("\n");
     return {
       kind: "tool",
       value: mcp.tool,
       server: mcp.server,
-      input: inputEntriesOf(input),
+      input: entries,
+      ...(content !== "" && { content }),
     };
   }
 

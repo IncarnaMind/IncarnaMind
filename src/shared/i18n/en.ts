@@ -9759,9 +9759,9 @@ export const en = {
   "agents.connect.opencodeServers":
     "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
   "agents.connect.background.gemini":
-    "Checks and note requests run Gemini CLI in the background on your Gemini CLI sign-in or API key.",
+    "Note requests run Gemini CLI in the note’s conversation; background checks use your Gemini API key.",
   "agents.connect.background.qwen":
-    "Note requests run Qwen Code in the background; background checks run only on versions IncarnaMind has checked.",
+    "Note requests run Qwen Code in the note’s conversation; background checks run on checked versions only.",
   "agents.connect.details": "Details",
   "agents.connect.fileChange": "IncarnaMind adds these lines to {path}:",
   "agents.connect.backup":
@@ -9927,7 +9927,7 @@ export const en = {
   "agents.ownCheck.problem.tools-unavailable":
     "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was checked. Try again.",
   "agents.ownCheck.problem.check-unsupported":
-    "This version of {agent} doesn’t run background checks yet. You can still ask it in a note, or open the check in {agent}.",
+    "This version of {agent} can’t run background checks. Open the check in {agent}.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
@@ -10199,6 +10199,7 @@ export const en = {
   "ownAsk.steers": "This file changes how {agent} behaves from now on.",
   "ownAsk.endedAtAsk": "{agent} stopped and didn’t run what it asked to.",
   "ownAsk.unsure": "IncarnaMind can’t tell where this file leads.",
+  "ownAsk.noDetail": "{agent} gave no details for this step.",
   "ownAsk.newFile.one": "New file · {count} line",
   "ownAsk.newFile.other": "New file · {count} lines",
   "ownAsk.wholeFile.one": "Writes the whole file again · {count} line",
@@ -10342,6 +10343,7 @@ export const en = {
   "noteAsk.wholeNote": "Ask about the whole note",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.noAi": "Asking needs your AI",
+  "noteAsk.askElsewhere": "{agent} doesn’t run in a note — ask it in its own window.",
   "noteAsk.connectToAsk": "Connect your AI to ask",
   "noteAsk.connect": "Connect",
   "noteAsk.cantRead.one": "{agent} can’t read this note",

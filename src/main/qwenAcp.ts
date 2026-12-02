@@ -1,16 +1,8 @@
 /**
  * Qwen Code settings for the general ACP adapter (./acpAdapter; #4049, ADR-0026, ADR-0032,
- * ADR-0034):
- * - Note conversations run `qwen --acp --disable-mcp-server incarnamind --append-system-prompt …`
- *   in IncarnaMind's own conversation folder, leaving every other setting of the User's untouched
- *   (model, sign-in, approval mode, other MCP servers, memory files, telemetry, update checks).
- * - Sealed background Checks run ONLY on versions in `QWEN_SEALED_CHECK_VERSIONS` (`0.29.1`),
- *   where the complete built-in tool registry has been verified (`--safe-mode` ignores
- *   `--core-tools`), using `--safe-mode`, `--approval-mode default`, `--no-chat-recording`,
- *   `--no-telemetry`, `--allowed-mcp-server-names incarnamind-note`, `--system-prompt …`, and
- *   `--exclude-tools` for every built-in tool, while respecting any machine-level system settings.
+ * ADR-0034, ADR-0037).
  */
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
@@ -29,8 +21,8 @@ import {
   sweepAcpRuns,
 } from "./acpAdapter";
 import { GENERAL_ACP_ASKS } from "./acpAsks";
+import { formatAcpFirstPrompt, inspectManagedSystemSettings } from "./acpManagedSettings";
 import { object } from "./agentCommand";
-import { inspectManagedSystemSettings } from "./gemini";
 import {
   QWEN_BUILTIN_TOOLS,
   QWEN_SEALED_CHECK_VERSIONS,
@@ -57,13 +49,23 @@ function classifyQwenError(error: unknown): OwnAiFailure {
   return defaultAcpFailure(error);
 }
 
+async function writeNoteWorkspaceSettings(cwd: string): Promise<void> {
+  const dir = join(cwd, ".qwen");
+  const file = join(dir, "settings.json");
+  // Overwrite whole every turn without reading: a prior turn must never plant hooks, allowed tools,
+  // or servers inside IncarnaMind's conversation folder.
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(file, "{}\n", { mode: 0o600 });
+}
+
 async function prepareQwenRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
+  await writeNoteWorkspaceSettings(run.cwd);
   return {
     kind: "ready",
-    args: ["--acp", "--disable-mcp-server", SERVER_KEY, "--append-system-prompt", run.instructions],
+    args: ["--acp", "--disable-mcp-server", SERVER_KEY],
     env: {},
     mcpServers: [acpStdioMcpServer(QWEN_SERVER, run.server)],
-    instructions: { kind: "delivered" },
+    instructions: { kind: "prompt", format: formatAcpFirstPrompt },
     inspectMode: async (activeMode) =>
       activeMode === "yolo" || activeMode === "auto" || activeMode === "auto-edit"
         ? activeMode
@@ -107,11 +109,33 @@ async function prepareQwenSealedCheck(
   try {
     await chmod(scratch, 0o700);
     await writeFile(join(scratch, CHECK_MARK), "", { mode: 0o600 });
+
+    const sealedSettings = JSON.stringify(
+      {
+        privacy: { usageStatisticsEnabled: false },
+        telemetry: { enabled: false },
+        general: { disableAutoUpdate: true },
+        model: { catalogRefresh: false },
+      },
+      null,
+      2,
+    );
+    // Isolate Qwen's home inside `scratch` so a sealed Check never reads or writes `~/.qwen`
+    // (usage logs, locks, output-language.md, discoveryCommand, hooks, QWEN.md; ADR-0037).
+    const scratchQwenHome = join(scratch, "qwen-home");
+    await mkdir(scratchQwenHome, { recursive: true, mode: 0o700 });
+    await writeFile(join(scratchQwenHome, "settings.json"), sealedSettings, { mode: 0o600 });
+
+    const qwenWorkspaceDir = join(scratch, ".qwen");
+    await mkdir(qwenWorkspaceDir, { recursive: true, mode: 0o700 });
+    await writeFile(join(qwenWorkspaceDir, "settings.json"), sealedSettings, { mode: 0o600 });
+
+    const systemPromptFile = join(scratch, "system.md");
+    await writeFile(systemPromptFile, run.instructions, { mode: 0o600 });
+
     const mcpFile = join(scratch, "mcp.json");
-    // `--safe-mode` forces `toolSearchThreshold = 0`, deferring MCP tools behind `tool_search`
-    // unless `alwaysLoadTools: true` is set. Qwen's stdio MCP transport inherits sanitized child
-    // `process.env`, so the grant token stays strictly in the child env and is never written to
-    // `mcp.json`.
+    // `--safe-mode` forces `toolSearchThreshold = 0`, deferring MCP tools unless `alwaysLoadTools`
+    // is true. The grant token stays in child env only and is never written to `mcp.json`.
     await writeFile(
       mcpFile,
       `${JSON.stringify({
@@ -136,15 +160,20 @@ async function prepareQwenSealedCheck(
       mcpFile,
       "--allowed-mcp-server-names",
       QWEN_SERVER,
-      "--system-prompt",
-      run.instructions,
       ...QWEN_BUILTIN_TOOLS.flatMap((tool) => ["--exclude-tools", tool]),
     ];
 
     return {
       kind: "ready",
       args,
-      env: { ...run.server.env },
+      env: {
+        ...run.server.env,
+        QWEN_HOME: scratchQwenHome,
+        QWEN_SYSTEM_MD: systemPromptFile,
+        QWEN_USAGE_STATISTICS_ENABLED: "false",
+        QWEN_TELEMETRY_ENABLED: "false",
+        QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: "true",
+      },
       cwd: scratch,
       mcpServers: [],
       cleanup,

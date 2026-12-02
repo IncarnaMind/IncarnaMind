@@ -13970,6 +13970,8 @@ export interface NoteAction {
   description?: string;
   /** For a command: why the AI says it asks, in its own words. */
   reason?: string;
+  /** The program asked to run a step without sending what it would run or its arguments. */
+  noDetail?: true;
 }
 
 /**
