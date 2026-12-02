@@ -223,6 +223,7 @@ import {
 import {
   type DocumentHits,
   documentHits,
+  isPureHanPhrase,
   MAX_PHRASE_CHARS,
   MAX_PHRASE_PARTS,
   MAX_PHRASES,
@@ -395,6 +396,8 @@ export interface AgentReadInput {
   plan?: string;
   /** Read around this Passage. */
   passageId?: string;
+  /** Or read these specific Passages in one bounded call (#3989). */
+  passageIds?: string[];
   /** Or read this Document from its start, whole or its first part (`READ_PART_TOKENS`). */
   documentId?: string;
   /** Or read on from this Passage, a part's `next`, in a part as large. */
@@ -422,6 +425,20 @@ export interface AgentReadResult {
    */
   state: string;
   /** Present when parts of this Document weren't read for search (#3962). */
+  notRead?: string;
+  /** Present when not every requested Passage fit in one answer (#3989). */
+  left?: string;
+}
+
+/** Specific Passages read across more than one Document (`read_passages` with `passageIds`, #3989). */
+export interface AgentReadManyPassagesResult {
+  documents: {
+    documentId: string;
+    document: string;
+    passages: { passageId: string; location: string | null; text: string; timedText?: string }[];
+    state: string;
+  }[];
+  left?: string;
   notRead?: string;
 }
 
@@ -1174,6 +1191,7 @@ export interface AgentReadNamedRef {
   documentId?: string;
   documentIds?: readonly string[];
   passageId?: string;
+  passageIds?: readonly string[];
   folderId?: string;
 }
 
@@ -1197,6 +1215,8 @@ export interface AgentAccess {
   /** `search` with `phrases`: each sentence holding one, in every Document in scope (#3970). */
   searchPhrases(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentPhraseResult>;
   readPassages(input: AgentReadInput): Promise<AgentReadResult>;
+  /** `read_passages` with `passageIds`: read several Passages in one bounded call (#3989). */
+  readPassageList(input: AgentReadInput): Promise<AgentReadResult | AgentReadManyPassagesResult>;
   /** `read_passages` with `folderId` or `documentIds`: one part of many Documents (#3970). */
   readParts(input: AgentReadInput): Promise<AgentPartResult>;
   cite(input: AgentCiteInput): Promise<AgentCiteResult>;
@@ -1561,11 +1581,16 @@ export interface AgentAccessDeps {
   foldersInScope(folderIds: readonly string[]): string[];
   /** A live Folder and the live Folders inside it up to the next wall, its own wall aside. */
   foldersInside(folderId: string): string[];
-  /**
-   * The ids of the live Documents filed in exactly these Folders, never those inside them;
+  /** The ids of the live Documents filed in exactly these Folders, never those inside them;
    * `NOT_IN_A_FOLDER_ID` stands for those in no Folder now.
    */
   documentsIn(folderIds: readonly string[]): string[];
+  /**
+   * Monotonic store write counter: when unchanged between two checks of a call, the Folders and
+   * Documents a pairing reaches haven't changed in SQLite, avoiding a second 10,000-Document scope
+   * scan while still checking `admit` (#3989).
+   */
+  reachVersion?(): number;
   /** Every live Transcript that belongs to a Note (#2528). */
   noteTranscripts(): readonly NoteTranscript[];
   /** Indexes confirmed words in these live Meeting Transcripts; undefined when none are live. */
@@ -4113,6 +4138,8 @@ export function createAgentAccess(
     return partOf(pairing, documentId, 0, cited);
   };
 
+  const START_FROM_ALIASES = /^(?:0|start|beginning|first|top)$/i;
+
   /**
    * The part of a Document from `from`, a part's `next`, on. A Document changed since that part
    * has new Passages, so the one named is no longer live: that is said, to read it again from its
@@ -4123,8 +4150,13 @@ export function createAgentAccess(
     reach: ReadonlySet<string>,
     given: unknown,
     cited: boolean,
+    inDocument?: string,
   ): AgentReadResult => {
-    const next = text(given, "from", 200);
+    const raw = typeof given === "number" ? String(given) : given;
+    const next = typeof raw === "string" ? raw.trim() : text(raw, "from", 200);
+    if (next.length > 200) throw new AgentRefusedError("invalid", "from is too long.");
+    const looksLikeTextStart =
+      next === "" || /^\d+$/.test(next) || START_FROM_ALIASES.test(next) || /\s/.test(next);
     const [from = "", piece, end, first, last, plan] = next.split(PIECE);
     const at = piece === undefined ? 0 : Number.parseInt(piece, 10);
     const numberIn = (said: string | undefined) => {
@@ -4143,7 +4175,8 @@ export function createAgentAccess(
             beyondOneRead: (planNamed(plan)?.tokens ?? 0) >= ONE_READ_TOKENS,
           }
         : undefined;
-    const live = deps.passage(from);
+    const live =
+      next === "" ? null : (deps.passage(from) ?? findPassageInScope(pairing, reach, from));
     // Every version stores each Passage again under a new id: a planned segment's follow reads on
     // in a version that only grew, where the words at its place and at its segment's end still
     // stand, so a Passage added or taken out between them can't shift what it gives (#3970).
@@ -4167,18 +4200,37 @@ export function createAgentAccess(
         segmentEnd,
         later,
       );
-    const earlier = live ? null : deps.citationSource(from);
+    const earlier = live || next === "" ? null : deps.citationSource(from);
     if (earlier && !earlier.documentDeleted && reach.has(earlier.documentId)) {
       throw new AgentRefusedError(
         "changed",
         t("agents.problem.documentChanged", { document: earlier.documentName }),
       );
     }
+    if (looksLikeTextStart || (inDocument !== undefined && reach.has(inDocument))) {
+      throw new AgentRefusedError(
+        "invalid",
+        t("agents.read.fromInvalid", { from: clip(next, 60) }),
+      );
+    }
     throw new NotReachedError(t("agents.problem.not-found"));
   };
 
-  /** The Documents each phrase search has told, page by page in order, to resume it (#3970). */
-  const phrasePages = new Map<string, string[]>();
+  /**
+   * The Documents each phrase search has told and scanned, by cursor, to resume across pages and
+   * across MAX_PARTED_CHARS scan waves without re-reading earlier Documents (#3970, #3989).
+   */
+  interface PhraseScanCheckpoint {
+    told: readonly string[];
+    scanned: ReadonlyMap<string, readonly number[]>;
+  }
+  interface PhrasePageEntry {
+    told: string[];
+    checkpoints: Map<number, PhraseScanCheckpoint>;
+    cachedHits: Map<string, DocumentHits<PhraseSentence>>;
+    pagedScan: boolean;
+  }
+  const phrasePages = new Map<string, PhrasePageEntry>();
   /** The Documents `list_minds` has named of each Folder, page by page in order (#3989). */
   const listedDocuments = new Map<string, string[]>();
   /**
@@ -4581,7 +4633,11 @@ export function createAgentAccess(
     passages: number;
     folder: { id: string; name: string } | null;
   }> => {
-    if (input.passageId !== undefined || input.from !== undefined) {
+    if (
+      input.passageId !== undefined ||
+      input.passageIds !== undefined ||
+      input.from !== undefined
+    ) {
       throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
     }
     if (input.folderId !== undefined && input.documentIds !== undefined) {
@@ -4936,12 +4992,48 @@ export function createAgentAccess(
   ): Promise<Done<AgentPhraseResult>> => {
     const { phrases, unsearched } = phrasesOf(input.phrases);
     const from = whole(input.from, "from", 0, Number.MAX_SAFE_INTEGER, 0);
-    let documentIds = scopeOf(pairing, input.folderIds);
+    const pageKey = JSON.stringify([
+      phrases.map((phrase) => phrase.words),
+      [...(input.folderIds ?? [])].sort(),
+    ]);
+    const existing = from === 0 ? undefined : phrasePages.get(pageKey);
+    let toldBefore: readonly string[];
+    let scannedBefore: Map<string, readonly number[]>;
+    let cachedHitsBefore: Map<string, DocumentHits<PhraseSentence>>;
+    let wasPagedScan = false;
+    if (from === 0) {
+      toldBefore = [];
+      scannedBefore = new Map();
+      cachedHitsBefore = new Map();
+    } else {
+      const checkpoint = existing?.checkpoints.get(from);
+      if (checkpoint) {
+        toldBefore = checkpoint.told;
+        scannedBefore = new Map(checkpoint.scanned);
+        cachedHitsBefore = new Map(existing?.cachedHits);
+        wasPagedScan = existing?.pagedScan ?? false;
+      } else if (existing && !existing.pagedScan && existing.told.length >= from) {
+        toldBefore = existing.told.slice(0, from);
+        scannedBefore = new Map();
+        cachedHitsBefore = new Map();
+      } else {
+        throw new AgentRefusedError("invalid", t("agents.search.phrasesForgotten"));
+      }
+    }
+    let activePairing = pairing;
+    let reachAtStart = deps.reachVersion?.();
+    let documentIds = scopeOf(activePairing, input.folderIds);
     const refresh = deps.refreshLiveTranscripts(documentIds);
     if (refresh) {
       await refresh;
-      const current = new Set(scopeOf(deps.admit(pairingId), input.folderIds));
+      activePairing = deps.admit(pairingId);
+      reachAtStart = deps.reachVersion?.();
+      const current = new Set(scopeOf(activePairing, input.folderIds));
       documentIds = documentIds.filter((id) => current.has(id));
+      for (const id of documentIds) {
+        cachedHitsBefore.delete(id);
+        scannedBefore.delete(id);
+      }
     }
     const unreadAtStart = unreadOf(documentIds);
     const unreadIds = new Set(unreadAtStart.map((each) => each.id));
@@ -4959,18 +5051,43 @@ export function createAgentAccess(
       if (signal?.aborted) throw new StoppedCall(t("agents.search.stopped"));
     };
     const characters = phrases.map(rawCharactersOf);
-    // The text read for a phrase stays bounded: a word held by 7,950 of 10,000 Documents was read
-    // whole for every page, and its pages hadn't ended after ten minutes (#3989).
+    const pureHan = phrases.map(isPureHanPhrase);
+    const told = new Set(toldBefore);
+    const scannedNow = new Map<string, readonly number[]>(scannedBefore);
+    const hitsById = new Map<
+      string,
+      { document: (typeof ordered)[number]; hits: DocumentHits<PhraseSentence> }
+    >();
+    const retryScan: (typeof ordered)[number][] = [];
+    const freshScan: (typeof ordered)[number][] = [];
+    for (const document of ordered) {
+      const priorHeld = scannedBefore.get(document.id);
+      if (priorHeld !== undefined) {
+        if (told.has(document.id) || priorHeld.length === 0) continue;
+        const cached = cachedHitsBefore.get(document.id);
+        if (cached) {
+          hitsById.set(document.id, { document, hits: cached });
+          continue;
+        }
+        retryScan.push(document);
+        continue;
+      }
+      freshScan.push(document);
+    }
+    // In a paged large-Library scan, drain already-scanned matching Documents before reading the
+    // next MAX_PARTED_CHARS wave so intermediate pages return at once.
+    const toScan = wasPagedScan && hitsById.size > 0 ? retryScan : [...retryScan, ...freshScan];
+    // The text read for a phrase stays bounded: when many Documents pass MAX_PARTED_CHARS, stop
+    // before the overflowing Document and continue from it on the next call (#3989).
     let chars = 0;
     let ranUntil = Date.now() + PHRASE_SCAN_SLICE_MS;
-    const scanned: {
-      document: (typeof ordered)[number];
-      hits: DocumentHits<PhraseSentence>;
-    }[] = [];
-    for (const document of ordered) {
+    let scannedInCall = 0;
+    let stoppedAtBudget = false;
+    for (const document of toScan) {
       const sentences: PhraseSentence[] = [];
       let previous: WindowedPassage | undefined;
       let order = 0;
+      let docBudgetExceeded = false;
       for (let at = 0; ; ) {
         // Let a Stop through on a long scan: the matching itself never waits (#3970).
         if (Date.now() > ranUntil) {
@@ -4988,11 +5105,25 @@ export function createAgentAccess(
           order += 1;
           chars += passage.text.length;
           if (chars > MAX_PARTED_CHARS) {
-            throw new AgentRefusedError("invalid", t("agents.search.phrasesTooMuch"));
+            docBudgetExceeded = true;
+            break;
           }
-          if (!characters.some((each) => mayHoldRaw(passage.text, each))) continue;
-          const words = wordSet(passage.text);
-          if (!phrases.some((phrase) => mayHold(words, phrase))) continue;
+          let mayMatch = false;
+          let needsWordSet = false;
+          for (let p = 0; p < phrases.length; p += 1) {
+            const raw = characters[p];
+            if (!raw || !mayHoldRaw(passage.text, raw)) continue;
+            if (pureHan[p]) {
+              mayMatch = true;
+              break;
+            }
+            needsWordSet = true;
+          }
+          if (!mayMatch) {
+            if (!needsWordSet) continue;
+            const words = wordSet(passage.text);
+            if (!phrases.some((phrase) => mayHold(words, phrase))) continue;
+          }
           // A sentence too long for a handle still holds its phrase: it is counted, never shown.
           const handled = new Map(citeSpansOf(passage.text).map((span) => [span.start, span]));
           // Each sentence by its place: what a Passage repeats of the one before is read once (#3970).
@@ -5010,45 +5141,59 @@ export function createAgentAccess(
             });
           }
         }
+        if (docBudgetExceeded) break;
         const last = batch.at(-1);
         if (!last || last.position < at) break;
         at = last.position + 1;
       }
-      scanned.push({
-        document,
-        hits: documentHits(sentences, phrases),
-      });
+      if (docBudgetExceeded) {
+        if (scannedInCall === 0 && hitsById.size === 0) {
+          throw new AgentRefusedError("invalid", t("agents.search.phrasesTooMuch"));
+        }
+        stoppedAtBudget = true;
+        break;
+      }
+      const hits = documentHits(sentences, phrases);
+      const heldIndices = [...phrases.keys()].filter((idx) => !hits.missing.includes(idx));
+      scannedNow.set(document.id, heldIndices);
+      if (heldIndices.length > 0) hitsById.set(document.id, { document, hits });
+      scannedInCall += 1;
     }
     // The scan lets other work run: only what the agent reaches once it ends is told.
-    const reachNow = new Set(scopeOf(deps.admit(pairingId), input.folderIds));
-    const found = scanned.filter((each) => reachNow.has(each.document.id));
+    const versionNow = deps.reachVersion?.();
+    const granted = deps.admit(pairingId);
+    const reachUnchanged =
+      reachAtStart !== undefined &&
+      versionNow === reachAtStart &&
+      granted.folderIds.length === activePairing.folderIds.length &&
+      granted.folderIds.every((id, index) => id === activePairing.folderIds[index]);
+    const reachNow = new Set(reachUnchanged ? documentIds : scopeOf(granted, input.folderIds));
+    const orderedNow = ordered.filter((doc) => reachNow.has(doc.id));
     const readNow = readIds.filter((id) => reachNow.has(id));
     const read = readNow.length;
+    const unscannedCount = orderedNow.filter((doc) => !scannedNow.has(doc.id)).length;
+    const covered = read - unscannedCount;
     const unread = unreadAtStart.filter((each) => reachNow.has(each.id));
     const notReadLine = unreadLine(unread, read + unread.length);
+    const holdingCounts = phrases.map(() => 0);
+    for (const id of readNow) {
+      const heldForDoc = scannedNow.get(id);
+      if (!heldForDoc) continue;
+      for (const idx of heldForDoc) {
+        holdingCounts[idx] = (holdingCounts[idx] ?? 0) + 1;
+      }
+    }
     // A phrase no Document holds is said once, not as missing from each of them.
-    const held = new Set(
-      [...phrases.keys()].filter((index) =>
-        found.some((each) => !each.hits.missing.includes(index)),
-      ),
-    );
-    const missingOf = (each: (typeof found)[number]) =>
+    const held = new Set([...phrases.keys()].filter((index) => (holdingCounts[index] ?? 0) > 0));
+    const missingOf = (each: { hits: DocumentHits<PhraseSentence> }) =>
       each.hits.missing.filter((index) => held.has(index));
     // A Document holding none of the phrases is counted, never listed: at a few hundred Documents
     // they filled the answer (#3989).
-    const listed = found.filter((each) => each.hits.missing.length < phrases.length);
-    const pageKey = JSON.stringify([
-      phrases.map((phrase) => phrase.words),
-      [...(input.folderIds ?? [])].sort(),
-    ]);
-    // Pages split by whole Document: a next page is the Documents not told yet, in order, so one
-    // that changes or is read meanwhile is never told twice or skipped (#3970).
-    const toldBefore = from === 0 ? [] : phrasePages.get(pageKey)?.slice(0, from);
-    if (toldBefore === undefined || toldBefore.length < from) {
-      throw new AgentRefusedError("invalid", t("agents.search.phrasesForgotten"));
-    }
-    const told = new Set(toldBefore);
-    const untold = listed.filter((each) => !told.has(each.document.id));
+    const untold = orderedNow.flatMap((doc) => {
+      if (told.has(doc.id)) return [];
+      const hit = hitsById.get(doc.id);
+      return hit ? [hit] : [];
+    });
     const locations = new Map<string, string | null>();
     // Where the sentence is, as search and cite place it: a Passage that begins under the heading
     // before is not where its last sentence is (#3989).
@@ -5068,7 +5213,7 @@ export function createAgentAccess(
       return known;
     };
     const entryOf = (
-      each: (typeof found)[number],
+      each: { document: (typeof ordered)[number]; hits: DocumentHits<PhraseSentence> },
       shown: number,
       handleOf: (passage: WindowedPassage) => string | null,
     ): AgentPhraseResult["documents"][number] => {
@@ -5112,7 +5257,6 @@ export function createAgentAccess(
             passage.text,
             placeOf(passage),
           ).handle;
-    const granted = deps.admit(pairingId);
     const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
     const examplesLine =
       documentIds.length === 0 && hasUnlentExamples(deps, granted)
@@ -5122,8 +5266,11 @@ export function createAgentAccess(
     // page of one that wasn't read (#3995).
     const partial = notReadSummary(partialFor(readNow));
     const rest = untold.slice(0, MAX_PHRASE_PAGE_DOCUMENTS);
+    // Only claim no Document holds a phrase once every Document in scope has been read.
     const none =
-      read === 0 ? [] : phrases.filter((_, index) => !held.has(index)).map((phrase) => phrase.text);
+      read === 0 || unscannedCount > 0
+        ? []
+        : phrases.filter((_, index) => !held.has(index)).map((phrase) => phrase.text);
     const build = (
       count: number,
       handleOf: (passage: WindowedPassage) => string | null,
@@ -5134,7 +5281,9 @@ export function createAgentAccess(
         .map((each, index) =>
           entryOf(each, index === 0 && shownFirst !== undefined ? shownFirst : Infinity, handleOf),
         );
-      const nextFrom = documents.length < untold.length ? from + documents.length : undefined;
+      const untoldLeft = untold.length - documents.length;
+      const hasMore = untoldLeft > 0 || unscannedCount > 0;
+      const nextFrom = hasMore ? from + Math.max(1, documents.length) : undefined;
       const clipped = shownFirst !== undefined ? rest[0]?.document.name : undefined;
       const left = joinLeft(
         unsearched,
@@ -5147,19 +5296,32 @@ export function createAgentAccess(
           ? t("agents.search.phrasesClipped", { document: clipped })
           : undefined,
         nextFrom !== undefined
-          ? t("agents.search.phrasesLeft", {
-              count: untold.length - documents.length,
-              from: nextFrom,
-            })
+          ? unscannedCount > 0
+            ? untoldLeft > 0
+              ? t(
+                  untoldLeft === 1
+                    ? "agents.search.phrasesScannedLeft.one"
+                    : "agents.search.phrasesScannedLeft.other",
+                  { read: covered, total: read, count: untoldLeft, from: nextFrom },
+                )
+              : t("agents.search.phrasesScanned", {
+                  read: covered,
+                  total: read,
+                  from: nextFrom,
+                })
+            : t("agents.search.phrasesLeft", {
+                count: untoldLeft,
+                from: nextFrom,
+              })
           : undefined,
       );
       return {
         phrases: phrases.map((phrase, index) => {
-          const holding = found.filter((each) => !each.hits.missing.includes(index)).length;
-          return { phrase: phrase.text, documents: holding, without: read - holding };
+          const holding = holdingCounts[index] ?? 0;
+          return { phrase: phrase.text, documents: holding, without: covered - holding };
         }),
         documents,
-        more: nextFrom !== undefined,
+        more: hasMore,
         ...(nextFrom !== undefined && { nextFrom }),
         ...(line !== null && { notShared: line }),
         ...(examplesLine !== null && { examplesNote: examplesLine }),
@@ -5176,8 +5338,32 @@ export function createAgentAccess(
       fitted = { ...first, count: 1 };
     }
     const result = build(fitted.count, cited, shownFirst);
+    const pagedScan = wasPagedScan || stoppedAtBudget || unscannedCount > 0;
+    const nextTold = [...toldBefore, ...result.documents.map((each) => each.documentId)];
+    const entry: PhrasePageEntry =
+      from === 0 || !existing
+        ? { told: nextTold, checkpoints: new Map(), cachedHits: new Map(), pagedScan }
+        : {
+            told: nextTold,
+            checkpoints: existing.checkpoints,
+            cachedHits: existing.cachedHits,
+            pagedScan,
+          };
+    if (pagedScan) {
+      for (const [id, each] of hitsById) {
+        if (!entry.cachedHits.has(id) && entry.cachedHits.size < MAX_PHRASE_PAGE_DOCUMENTS) {
+          entry.cachedHits.set(id, each.hits);
+        }
+      }
+    }
+    if (result.nextFrom !== undefined) {
+      entry.checkpoints.set(result.nextFrom, {
+        told: nextTold,
+        scanned: new Map(scannedNow),
+      });
+    }
     phrasePages.delete(pageKey);
-    phrasePages.set(pageKey, [...toldBefore, ...result.documents.map((each) => each.documentId)]);
+    phrasePages.set(pageKey, entry);
     for (const old of phrasePages.keys()) {
       if (phrasePages.size <= MAX_PART_PLANS) break;
       phrasePages.delete(old);
@@ -5234,17 +5420,29 @@ export function createAgentAccess(
     terms: readonly string[],
     cited: boolean,
     quote?: string,
+    ownStart = 0,
   ): AgentPassage => {
     const citeIn = (sentence: string | null) =>
       sentence && !deps.notCited(passage.passageId)
         ? deps.citing.citeQuote(passage.passageId, sentence)
         : null;
+    const trimmed = ownStart > 0 && ownStart < passage.text.length;
+    const own = trimmed ? passage.text.slice(ownStart) : passage.text;
     const quoted = quote === undefined ? null : citeIn(quote);
-    const citation = quoted?.check === "found" ? quoted : citeIn(bestSentence(passage.text, terms));
+    const ownSentence = quoted?.check === "found" ? null : bestSentence(own, terms);
+    const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
+    const citation =
+      quoted?.check === "found"
+        ? quoted
+        : citeIn(ownMatch ? ownSentence : bestSentence(passage.text, terms));
     const found = citation?.check === "found" ? citation : null;
-    const window = excerptWindow(passage.text, found?.quote ?? null);
+    const useOwn = trimmed && quoted?.check !== "found" && ownMatch;
+    const subWindow = excerptWindow(useOwn ? own : passage.text, found?.quote ?? null);
+    const window = useOwn
+      ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }
+      : subWindow;
     const reading = passageReading(passage, window);
-    let textShown = excerpt(passage.text, found?.quote ?? null);
+    let textShown = excerpt(useOwn ? own : passage.text, found?.quote ?? null);
     let timedShown = reading.timedText;
     if (cited && !deps.notCited(passage.passageId)) {
       const indexed = passageCites.indexPassage(
@@ -8962,6 +9160,366 @@ export function createAgentAccess(
       });
     }).result;
 
+  const formatReadPassage = (
+    pairing: AdmittedPairing,
+    each: WindowedPassage,
+    cited: boolean,
+  ): AgentReadResult["passages"][number] => {
+    const reading = passageReading(each);
+    let textShown = each.text;
+    let timedShown = reading.timedText;
+    if (cited && !deps.notCited(each.passageId)) {
+      const indexed = passageCites.indexPassage(
+        pairing.id,
+        each.passageId,
+        each.contentHash,
+        each.text,
+        placeOf(each),
+      );
+      textShown = formatCitedWindow(each.text, 0, each.text.length, indexed);
+      if (timedShown !== undefined) {
+        timedShown = formatCitedTimedText(timedShown, indexed);
+      }
+    }
+    return {
+      passageId: each.passageId,
+      location: reading.location,
+      ...(timedShown !== undefined && { timedText: timedShown }),
+      text: textShown,
+    };
+  };
+
+  const readSinglePassage = (
+    pairing: AdmittedPairing,
+    reach: ReadonlySet<string>,
+    singlePassageId: unknown,
+    inDocument: string | undefined,
+    before: number,
+    after: number,
+    cited: boolean,
+  ): Done<AgentReadResult> => {
+    const passage = passageInScope(pairing, reach, singlePassageId, (id) =>
+      inDocument !== undefined && reach.has(inDocument)
+        ? t("agents.read.passageUnknown", { passageId: clip(id, 60) })
+        : t("agents.problem.not-found"),
+    );
+    const documentId = passage.documentId;
+    const from = Math.max(0, passage.position - before);
+    const to = passage.position + after;
+    const read = deps.passagesBetween(documentId, Math.max(0, from - 1), to + 1);
+    const inRange = read.filter((each) => each.position >= from && each.position <= to);
+    const first = inRange[0];
+    if (!first) throw new NotReachedError(t("agents.problem.not-found"));
+    const previous = read.find((each) => each.position === from - 1)?.passageId ?? null;
+    const next = read.find((each) => each.position === to + 1)?.passageId ?? null;
+    const notRead = partialFor([documentId])[0]?.notRead ?? null;
+    const rest = next === null ? 0 : passagesFrom(documentId, to + 1);
+    const state: DocumentState =
+      next !== null
+        ? { kind: "next", count: rest, total: to + 1 + rest }
+        : previous === null
+          ? { kind: "whole" }
+          : { kind: "end" };
+    const asked: AgentReadResult = {
+      documentId,
+      document: first.documentName,
+      passages: inRange.map((each) => formatReadPassage(pairing, each, cited)),
+      previous,
+      next,
+      state: stateSaid(state),
+      ...(notRead !== null && { notRead }),
+    };
+    const result = resultFits(asked) ? asked : partOf(pairing, documentId, passage.position, cited);
+    return {
+      result,
+      count: result.passages.length,
+      documentIds: [documentId],
+      summary: first.documentName.trim(),
+    };
+  };
+
+  const readPassagesSingle = (input: AgentReadInput): Promise<AgentReadResult> => {
+    let failedSummary = "";
+    return call<AgentReadResult>(
+      "read_passages",
+      "",
+      [READ_DOCUMENTS],
+      async (pairing) => {
+        if (input?.part !== undefined) {
+          throw new AgentRefusedError(
+            "invalid",
+            t(
+              input.passageId !== undefined ||
+                input.passageIds !== undefined ||
+                input.from !== undefined
+                ? "agents.read.partsOrOne"
+                : "agents.read.partOfWhat",
+            ),
+          );
+        }
+        if (input?.passageIds !== undefined || Array.isArray(input?.passageId)) {
+          throw new AgentRefusedError("invalid", t("agents.read.passageIdOrList"));
+        }
+        const reach = new Set(scopeOf(pairing, undefined));
+        const cited = input?.cited === true;
+        const inDocument = typeof input?.documentId === "string" ? input.documentId : undefined;
+        const around = (given: unknown, what: string) =>
+          Math.min(MAX_AROUND, whole(given, what, 0, Number.MAX_SAFE_INTEGER, 0));
+
+        if (input?.passageId === undefined) {
+          if (input?.from === undefined && input?.documentId === undefined) {
+            throw new AgentRefusedError("invalid", t("agents.read.missingTarget"));
+          }
+          try {
+            const rawFrom = typeof input?.from === "number" ? String(input.from) : input?.from;
+            const startAlias =
+              inDocument !== undefined &&
+              reach.has(inDocument) &&
+              typeof rawFrom === "string" &&
+              (rawFrom.trim() === "" || START_FROM_ALIASES.test(rawFrom.trim()));
+            const result =
+              input?.from !== undefined && !startAlias
+                ? readOn(pairing, reach, rawFrom, cited, inDocument)
+                : await readStart(pairing, reach, input?.documentId, cited);
+            return {
+              result,
+              count: result.passages.length,
+              documentIds: [result.documentId],
+              summary: result.document.trim(),
+            };
+          } catch (error) {
+            if (typeof input?.documentId === "string" && reach.has(input.documentId)) {
+              failedSummary = deps.documentsNamed([input.documentId])[0]?.name ?? "";
+            }
+            throw error;
+          }
+        }
+        return readSinglePassage(
+          pairing,
+          reach,
+          input.passageId,
+          inDocument,
+          around(input.before, "before"),
+          around(input.after, "after"),
+          cited,
+        );
+      },
+      () => failedSummary,
+    );
+  };
+
+  const readPassagesMany = (
+    input: AgentReadInput,
+  ): Promise<AgentReadResult | AgentReadManyPassagesResult> =>
+    call<AgentReadResult | AgentReadManyPassagesResult>(
+      "read_passages",
+      "",
+      [READ_DOCUMENTS],
+      async (pairing) => {
+        const rawPassageList =
+          input?.passageIds !== undefined
+            ? input.passageIds
+            : Array.isArray(input?.passageId)
+              ? input.passageId
+              : undefined;
+        if (input?.part !== undefined) {
+          throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
+        }
+        if (
+          input?.passageIds !== undefined &&
+          input?.passageId !== undefined &&
+          !Array.isArray(input.passageId)
+        ) {
+          throw new AgentRefusedError("invalid", t("agents.read.passageIdOrList"));
+        }
+        if (!Array.isArray(rawPassageList) || rawPassageList.length === 0) {
+          throw new AgentRefusedError("invalid", t("agents.read.emptyPassageIds"));
+        }
+        const reach = new Set(scopeOf(pairing, undefined));
+        const cited = input?.cited === true;
+        const inDocument = typeof input?.documentId === "string" ? input.documentId : undefined;
+        const around = (given: unknown, what: string) =>
+          Math.min(MAX_AROUND, whole(given, what, 0, Number.MAX_SAFE_INTEGER, 0));
+        const before = around(input?.before, "before");
+        const after = around(input?.after, "after");
+        const uniqueIds = [...new Set(rawPassageList.map((each) => text(each, "passageId", 200)))];
+        if (uniqueIds.length === 1) {
+          return readSinglePassage(pairing, reach, uniqueIds[0], inDocument, before, after, cited);
+        }
+        const byDocument = new Map<
+          string,
+          { document: string; passages: Map<number, WindowedPassage> }
+        >();
+        for (const id of uniqueIds) {
+          const found = passageInScope(pairing, reach, id, (unknownId) =>
+            inDocument !== undefined && reach.has(inDocument)
+              ? t("agents.read.passageUnknown", { passageId: clip(unknownId, 60) })
+              : t("agents.problem.not-found"),
+          );
+          let bucket = byDocument.get(found.documentId);
+          if (!bucket) {
+            bucket = { document: found.documentName, passages: new Map() };
+            byDocument.set(found.documentId, bucket);
+          }
+          if (before === 0 && after === 0) {
+            bucket.passages.set(found.position, found);
+          } else {
+            const fromPos = Math.max(0, found.position - before);
+            const toPos = found.position + after;
+            for (const each of deps.passagesBetween(found.documentId, fromPos, toPos)) {
+              bucket.passages.set(each.position, each);
+            }
+          }
+        }
+        const grouped = [...byDocument.entries()].map(([docId, bucket]) => ({
+          documentId: docId,
+          document: bucket.document,
+          passages: [...bucket.passages.values()].sort((a, b) => a.position - b.position),
+        }));
+        const orderedEntries = grouped.flatMap((group) =>
+          group.passages.map((passage) => ({
+            documentId: group.documentId,
+            document: group.document,
+            passage,
+            formatted: formatReadPassage(pairing, passage, cited),
+          })),
+        );
+        const allDocIds = grouped.map((group) => group.documentId);
+        const notRead = notReadSummary(partialFor(allDocIds));
+        const leftFor = (omitted: number) =>
+          omitted > 0
+            ? t(
+                omitted === 1
+                  ? "agents.read.passageIdsLeft.one"
+                  : "agents.read.passageIdsLeft.other",
+                { count: omitted },
+              )
+            : undefined;
+
+        if (grouped.length === 1 && grouped[0]) {
+          const only = grouped[0];
+          const buildOne = (count: number): AgentReadResult => {
+            const kept = orderedEntries.slice(0, count);
+            const firstKept = kept[0]?.passage;
+            const lastKept = kept.at(-1)?.passage;
+            const previous =
+              firstKept && firstKept.position > 0
+                ? (deps.passagesBetween(
+                    only.documentId,
+                    firstKept.position - 1,
+                    firstKept.position - 1,
+                  )[0]?.passageId ?? null)
+                : null;
+            const next = lastKept
+              ? (deps.passagesBetween(
+                  only.documentId,
+                  lastKept.position + 1,
+                  lastKept.position + 1,
+                )[0]?.passageId ?? null)
+              : null;
+            const leftLine = leftFor(orderedEntries.length - kept.length);
+            return {
+              documentId: only.documentId,
+              document: only.document,
+              passages: kept.map((each) => each.formatted),
+              previous,
+              next,
+              state: t(
+                kept.length === 1
+                  ? "agents.read.selectedPassages.one"
+                  : "agents.read.selectedPassages.other",
+                { count: kept.length },
+              ),
+              ...(leftLine !== undefined && { left: leftLine }),
+              ...(notRead !== null && { notRead }),
+            };
+          };
+          const fitted = fitWhile(orderedEntries.length, buildOne);
+          const overflowLeft = fitted.count === 0 ? leftFor(orderedEntries.length - 1) : undefined;
+          const result: AgentReadResult =
+            fitted.count > 0
+              ? fitted.result
+              : {
+                  ...partOf(
+                    pairing,
+                    only.documentId,
+                    orderedEntries[0]?.passage.position ?? 0,
+                    cited,
+                  ),
+                  ...(overflowLeft !== undefined && { left: overflowLeft }),
+                };
+          return {
+            result,
+            count: result.passages.length,
+            documentIds: [only.documentId],
+            summary: only.document.trim(),
+          };
+        }
+
+        const buildMany = (count: number): AgentReadManyPassagesResult => {
+          const kept = orderedEntries.slice(0, count);
+          const docs = new Map<
+            string,
+            {
+              documentId: string;
+              document: string;
+              passages: AgentReadResult["passages"];
+            }
+          >();
+          for (const item of kept) {
+            let doc = docs.get(item.documentId);
+            if (!doc) {
+              doc = { documentId: item.documentId, document: item.document, passages: [] };
+              docs.set(item.documentId, doc);
+            }
+            doc.passages.push(item.formatted);
+          }
+          const leftLine = leftFor(orderedEntries.length - kept.length);
+          return {
+            documents: [...docs.values()].map((doc) => ({
+              ...doc,
+              state: t(
+                doc.passages.length === 1
+                  ? "agents.read.selectedPassages.one"
+                  : "agents.read.selectedPassages.other",
+                { count: doc.passages.length },
+              ),
+            })),
+            ...(leftLine !== undefined && { left: leftLine }),
+            ...(notRead !== null && { notRead }),
+          };
+        };
+        const fitted = fitWhile(orderedEntries.length, buildMany);
+        if (fitted.count === 0 && orderedEntries[0]) {
+          const first = orderedEntries[0];
+          const sliced = partOf(pairing, first.documentId, first.passage.position, cited);
+          const leftLine = leftFor(orderedEntries.length - 1);
+          const result: AgentReadResult = {
+            ...sliced,
+            ...(leftLine !== undefined && { left: leftLine }),
+          };
+          return {
+            result,
+            count: result.passages.length,
+            documentIds: [first.documentId],
+            summary: first.document.trim(),
+          };
+        }
+        const result = fitted.result;
+        const shownDocIds = result.documents.map((doc) => doc.documentId);
+        const summary = result.documents
+          .slice(0, 2)
+          .map((doc) => doc.document.trim())
+          .join(" · ");
+        return {
+          result,
+          count: result.documents.reduce((sum, doc) => sum + doc.passages.length, 0),
+          documentIds: shownDocIds,
+          summary,
+        };
+      },
+    );
+
   return {
     resultBound: bound,
     partBound,
@@ -9004,16 +9562,20 @@ export function createAgentAccess(
           input?.from !== undefined
             ? whole(input.from, "from", 0, Number.MAX_SAFE_INTEGER, 0)
             : SEARCH_PAGE_SIZE * (page - 1);
-        let documentIds = scopeOf(pairing, input?.folderIds);
+        let activePairing = pairing;
+        let reachAtStart = deps.reachVersion?.();
+        let documentIds = scopeOf(activePairing, input?.folderIds);
         const refresh = deps.refreshLiveTranscripts(documentIds);
         if (refresh) {
           await refresh;
-          const current = new Set(scopeOf(deps.admit(pairingId), input?.folderIds));
+          activePairing = deps.admit(pairingId);
+          reachAtStart = deps.reachVersion?.();
+          const current = new Set(scopeOf(activePairing, input?.folderIds));
           documentIds = documentIds.filter((id) => current.has(id));
         }
         if (documentIds.length === 0) {
           const line = notShared();
-          const examplesLine = hasUnlentExamples(deps, pairing)
+          const examplesLine = hasUnlentExamples(deps, activePairing)
             ? t("agents.read.examplesNotShared")
             : null;
           return {
@@ -9034,13 +9596,23 @@ export function createAgentAccess(
         // its words don't fill the pages with one Document's Passages (#3989).
         const byDocument = documentIds.length > SEARCH_PAGE_SIZE;
         // What the agent reaches may change while the search waits: it counts and tells only what
-        // the agent reaches once the search can start (#3412).
-        let granted = pairing;
-        let reach = new Set<string>();
+        // the agent reaches once the search can start (#3412). When no store write occurred
+        // meanwhile, reuse the scope just computed instead of scanning 10,000 Documents twice (#3989).
+        let granted = activePairing;
+        let reach = new Set<string>(documentIds);
         const searched = await deps.searchPage(
           words,
           () => {
+            const versionNow = deps.reachVersion?.();
             granted = deps.admit(pairingId);
+            if (
+              reachAtStart !== undefined &&
+              versionNow === reachAtStart &&
+              granted.folderIds.length === activePairing.folderIds.length &&
+              granted.folderIds.every((id, index) => id === activePairing.folderIds[index])
+            ) {
+              return documentIds;
+            }
             reach = new Set(scopeOf(granted, input?.folderIds));
             return documentIds.filter((id) => reach.has(id));
           },
@@ -9054,9 +9626,25 @@ export function createAgentAccess(
         const cited = input?.cited === true;
         // A Document's Passages come one after another in its result (`searchPage`).
         const results: { passages: AgentPassage[]; matched: number }[] = [];
+        let previousPassage: WindowedPassage | undefined;
         for (const passage of searched.passages) {
           if (!reach.has(passage.documentId)) continue;
-          const told = asResult(granted, passage, terms, cited);
+          let ownStart = 0;
+          if (passage.matches && passage.position > 0) {
+            const before =
+              previousPassage &&
+              previousPassage.documentId === passage.documentId &&
+              previousPassage.position === passage.position - 1
+                ? previousPassage
+                : deps.passagesBetween(
+                    passage.documentId,
+                    passage.position - 1,
+                    passage.position - 1,
+                  )[0];
+            ownStart = repeatedOf(before, passage);
+          }
+          previousPassage = passage;
+          const told = asResult(granted, passage, terms, cited, undefined, ownStart);
           const last = results.at(-1);
           if (byDocument && last?.passages[0]?.documentId === passage.documentId) {
             last.passages.push(told);
@@ -9180,121 +9768,8 @@ export function createAgentAccess(
       });
     },
 
-    readPassages(input) {
-      let failedSummary = "";
-      return call(
-        "read_passages",
-        "",
-        [READ_DOCUMENTS],
-        async (pairing) => {
-          if (input?.part !== undefined) {
-            throw new AgentRefusedError(
-              "invalid",
-              t(
-                input.passageId !== undefined || input.from !== undefined
-                  ? "agents.read.partsOrOne"
-                  : "agents.read.partOfWhat",
-              ),
-            );
-          }
-          const reach = new Set(scopeOf(pairing, undefined));
-          const cited = input?.cited === true;
-          if (input?.passageId === undefined) {
-            try {
-              const result =
-                input?.from !== undefined
-                  ? readOn(pairing, reach, input.from, cited)
-                  : await readStart(pairing, reach, input?.documentId, cited);
-              // The Document it read, by its name: what the Note's line says it is reading (#3677).
-              return {
-                result,
-                count: result.passages.length,
-                documentIds: [result.documentId],
-                summary: result.document.trim(),
-              };
-            } catch (error) {
-              if (typeof input?.documentId === "string" && reach.has(input.documentId)) {
-                failedSummary = deps.documentsNamed([input.documentId])[0]?.name ?? "";
-              }
-              throw error;
-            }
-          }
-          // More than it reads is no reason to refuse: `previous` and `next` say how to read on (#3586).
-          const around = (given: unknown, what: string) =>
-            Math.min(MAX_AROUND, whole(given, what, 0, Number.MAX_SAFE_INTEGER, 0));
-          const before = around(input.before, "before");
-          const after = around(input.after, "after");
-          // An AI that made up a passageId for the Document it asked for otherwise searches (#3970).
-          const inDocument = typeof input.documentId === "string" ? input.documentId : undefined;
-          const passage = passageInScope(pairing, reach, input.passageId, (id) =>
-            inDocument !== undefined && reach.has(inDocument)
-              ? t("agents.read.passageUnknown", { passageId: clip(id, 60) })
-              : t("agents.problem.not-found"),
-          );
-          const documentId = passage.documentId;
-          const from = Math.max(0, passage.position - before);
-          const to = passage.position + after;
-          // One more on each side, to say whether there is more to read.
-          const read = deps.passagesBetween(documentId, Math.max(0, from - 1), to + 1);
-          const inRange = read.filter((each) => each.position >= from && each.position <= to);
-          const first = inRange[0];
-          if (!first) throw new NotReachedError(t("agents.problem.not-found"));
-          const previous = read.find((each) => each.position === from - 1)?.passageId ?? null;
-          const next = read.find((each) => each.position === to + 1)?.passageId ?? null;
-          const notRead = partialFor([documentId])[0]?.notRead ?? null;
-          const rest = next === null ? 0 : passagesFrom(documentId, to + 1);
-          const state: DocumentState =
-            next !== null
-              ? { kind: "next", count: rest, total: to + 1 + rest }
-              : previous === null
-                ? { kind: "whole" }
-                : { kind: "end" };
-          const asked: AgentReadResult = {
-            documentId,
-            document: first.documentName,
-            passages: inRange.map((each) => {
-              const reading = passageReading(each);
-              let textShown = each.text;
-              let timedShown = reading.timedText;
-              if (cited && !deps.notCited(each.passageId)) {
-                const indexed = passageCites.indexPassage(
-                  pairing.id,
-                  each.passageId,
-                  each.contentHash,
-                  each.text,
-                  placeOf(each),
-                );
-                textShown = formatCitedWindow(each.text, 0, each.text.length, indexed);
-                if (timedShown !== undefined) {
-                  timedShown = formatCitedTimedText(timedShown, indexed);
-                }
-              }
-              return {
-                passageId: each.passageId,
-                location: reading.location,
-                ...(timedShown !== undefined && { timedText: timedShown }),
-                text: textShown,
-              };
-            }),
-            previous,
-            next,
-            state: stateSaid(state),
-            ...(notRead !== null && { notRead }),
-          };
-          // Too long beside its neighbours: the Passage asked for, read on from it as a part is (#3941).
-          const result = resultFits(asked)
-            ? asked
-            : partOf(pairing, documentId, passage.position, cited);
-          return {
-            result,
-            count: result.passages.length,
-            documentIds: [documentId],
-            summary: first.documentName.trim(),
-          };
-        },
-        () => failedSummary,
-      );
-    },
+    readPassages: readPassagesSingle,
+    readPassageList: readPassagesMany,
 
     cite(input) {
       const list: unknown[] = Array.isArray(input?.citations) ? input.citations : [];
@@ -9950,12 +10425,23 @@ export function createAgentAccess(
       return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
     },
 
-    readNamed({ documentId, documentIds, passageId, folderId }) {
+    readNamed({ documentId, documentIds, passageId, passageIds, folderId }) {
       const pairing = deps.reachOf(pairingId);
       const reach = new Set(scopeOf(pairing, undefined));
       if (passageId !== undefined) {
         const found = findPassageInScope(pairing, reach, passageId);
         return found ? { items: [{ id: found.documentId, name: found.documentName }] } : null;
+      }
+      if (passageIds !== undefined) {
+        const items: { id: string; name: string }[] = [];
+        const seen = new Set<string>();
+        for (const id of passageIds) {
+          const found = findPassageInScope(pairing, reach, id);
+          if (!found || seen.has(found.documentId)) continue;
+          seen.add(found.documentId);
+          items.push({ id: found.documentId, name: found.documentName });
+        }
+        return items.length > 0 ? { items } : null;
       }
       if (documentId !== undefined) {
         if (!reach.has(documentId)) return null;

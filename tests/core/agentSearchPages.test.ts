@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { Embedder } from "../../src/core";
+import { buildPassages } from "../../src/core/documents/passages";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import {
@@ -291,7 +292,7 @@ describe("a search of a large Library (#3989)", () => {
 
     const inside = await everyPage(agent, { query: "ferry", folderIds: [reportFolder.id] });
     const ranked = inside.flatMap((page) => page.passages).map((each) => each.passageId);
-    expect(ranked.length).toBeGreaterThan(4);
+    expect(ranked.length).toBeGreaterThanOrEqual(4);
     const order = (await readWhole(agent, reportDocument.id)).map((each) => each.passageId);
     const firstMatching = order.filter((id) => ranked.includes(id)).slice(0, 2);
     const best = ranked.slice(0, 2);
@@ -375,13 +376,9 @@ describe("a search of a large Library (#3989)", () => {
     const holds = (text: string) => /\bquillon\b/i.test(text);
     let counted = 0;
     for (const result of results) {
-      // Each Passage read alone, whole: a whole read leaves out what one repeats of the one before.
+      // A whole read leaves out what each Passage repeats of the one before: search counts match it.
       const holding = new Set<string>();
-      for (const { passageId } of await readWhole(agent, result[0]?.documentId ?? "")) {
-        const read = await agent.callTool({ name: "read_passages", arguments: { passageId } });
-        expect(read.isError, resultText(read)).toBeFalsy();
-        const out = read.structuredContent as { passages: { passageId: string; text: string }[] };
-        const text = out.passages.find((each) => each.passageId === passageId)?.text ?? "";
+      for (const { passageId, text } of await readWhole(agent, result[0]?.documentId ?? "")) {
         if (holds(text)) holding.add(passageId);
       }
       const shown = result.filter((each) => holding.has(each.passageId)).length;
@@ -547,6 +544,120 @@ describe("a search of a large Library (#3989)", () => {
     expect(emptied.out.note).toBe(
       "Nothing to search here: the Folders searched hold no Documents.",
     );
+    await agent.close();
+  });
+
+  // protects=a sentence a Passage repeats of the one before (because Passages overlap) is counted once in matched and a result's more, and never shown twice across adjacent Passages of a Document (#3989); fails_when=a sentence in the overlap between Passage p and Passage p+1 counts as two Passages in matched/more or appears in two results for the same Document
+  it("counts and shows an overlapping sentence once in search results", async () => {
+    const overlapSentence =
+      "The foghorn, the pier foghorn and the north foghorn sounded three times at dawn.";
+    const laterSentence = "A single foghorn sounded at dusk near the south jetty.";
+    // Place overlapSentence inside the overlap between two consecutive Passages.
+    let overlapIndex = -1;
+    let overlapPara = -1;
+    let body = "";
+    const makeFoghorn = (at: number, extraAt?: number) =>
+      [
+        "# Foghorn log",
+        "",
+        ...Array.from({ length: 30 }, (_, i) =>
+          i === at
+            ? `${FILLER} ${overlapSentence} ${FILLER}`
+            : i === 29 || i === extraAt
+              ? `${FILLER} Paragraph ${i + 1}: ${laterSentence} ${FILLER}`
+              : `${FILLER} Paragraph ${i + 1}. ${FILLER} ${FILLER}`,
+        ).flatMap((p) => [p, ""]),
+      ].join("\n");
+    for (let at = 4; at < 25; at += 1) {
+      const candidate = makeFoghorn(at);
+      const built = buildPassages([{ page: null, text: candidate }]);
+      const pair = built.findIndex(
+        (each, i) =>
+          each.text.includes(overlapSentence) &&
+          (built[i + 1]?.text.includes(overlapSentence) ?? false) &&
+          !(built[i + 1]?.text.includes(laterSentence) ?? false),
+      );
+      if (pair >= 0) {
+        overlapIndex = pair;
+        overlapPara = at;
+        body = candidate;
+        break;
+      }
+    }
+    expect(overlapIndex).toBeGreaterThanOrEqual(0);
+
+    // Also test the case where Passage p+1 holds its OWN weaker match right after the overlap!
+    const bothBody = (() => {
+      const built = buildPassages([{ page: null, text: body }]);
+      const p0 = built[overlapIndex]?.text ?? "";
+      const p1 = built[overlapIndex + 1]?.text ?? "";
+      // Find a paragraph number that appears in p1's own text (not in p0).
+      let extraAt = -1;
+      for (let i = overlapPara + 1; i < 29; i += 1) {
+        const tag = `Paragraph ${i + 1}.`;
+        if (p1.includes(tag) && !p0.includes(tag)) {
+          extraAt = i;
+          break;
+        }
+      }
+      expect(extraAt).toBeGreaterThan(overlapPara);
+      return makeFoghorn(overlapPara, extraAt);
+    })();
+    expect(bothBody).not.toBe(body);
+
+    const { core, agent, folder } = await harbour({
+      "Foghorn single.md": body,
+      "Foghorn adjacent.md": bothBody,
+      ...Object.fromEntries(
+        Array.from({ length: 5 }, (_, i) => [`Quiet ${i + 1}.md`, `# Quiet ${i + 1}\n\n${FILLER}`]),
+      ),
+    });
+
+    // 1. Over > 5 Documents (byDocument = true):
+    const across = await search(agent, { query: "foghorn", folderIds: [folder.id] });
+    const singleResult = resultsOf(across.out.passages).find(
+      (each) => each[0]?.document === "Foghorn single",
+    );
+    const adjacentResult = resultsOf(across.out.passages).find(
+      (each) => each[0]?.document === "Foghorn adjacent",
+    );
+    // "Foghorn single" has 2 genuine matches (overlapSentence once in p, laterSentence once at end):
+    // NOT 3 (p, p+1 overlap duplicate, end)!
+    const singleWhole = await readWhole(agent, singleResult?.[0]?.documentId ?? "");
+    const singleExpected = singleWhole.filter((each) => /foghorn/i.test(each.text)).length;
+    expect(singleExpected).toBe(2);
+    expect(singleResult).toHaveLength(2);
+    expect(singleResult?.at(-1)?.more).toBeUndefined();
+    expect(singleResult?.filter((each) => each.text.includes(overlapSentence))).toHaveLength(1);
+
+    // "Foghorn adjacent" has 3 genuine matches (p has overlapSentence, p+1 has laterSentence, end has laterSentence).
+    // Even though p+1 repeats the denser overlapSentence (3x "foghorn") from p, p+1's result must
+    // NOT repeat overlapSentence — it must show its own sentence!
+    const adjacentWhole = await readWhole(agent, adjacentResult?.[0]?.documentId ?? "");
+    const adjacentExpected = adjacentWhole.filter((each) => /foghorn/i.test(each.text)).length;
+    expect(adjacentExpected).toBe(3);
+    expect((adjacentResult?.length ?? 0) + (adjacentResult?.at(-1)?.more ?? 0)).toBe(
+      adjacentExpected,
+    );
+    expect(adjacentResult?.filter((each) => each.text.includes(overlapSentence))).toHaveLength(1);
+    expect(across.out.matched).toEqual({
+      passages: singleExpected + adjacentExpected,
+      documents: 2,
+    });
+
+    // 2. Inside 1 Document (byDocument = false): searching Foghorn single alone returns 2 Passages, not 3!
+    const solo = await core.createLibraryGroup({ name: "Solo", description: "" });
+    const singleId = singleResult?.[0]?.documentId ?? "";
+    await core.assignDocumentGroup(singleId, solo.id);
+    const pairings = (await core.getAgents()).pairings;
+    if (pairings[0]) {
+      await core.updateAgent(pairings[0].id, { folderIds: [folder.id, solo.id] });
+    }
+    const inside = await everyPage(agent, { query: "foghorn", folderIds: [solo.id] });
+    const insidePassages = inside.flatMap((page) => page.passages);
+    expect(insidePassages).toHaveLength(2);
+    expect(inside[0]?.matched).toEqual({ passages: 2, documents: 1 });
+    expect(insidePassages.filter((each) => each.text.includes(overlapSentence))).toHaveLength(1);
     await agent.close();
   });
 });

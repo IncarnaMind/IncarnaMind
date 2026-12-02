@@ -1585,6 +1585,43 @@ export function createLibrary(options: {
       resume();
     },
     documentIds: filedDocumentIdsOf,
+    /** Live Documents filed in any of `folderIds` in one batch, respecting walled Folders' user-only rule (#3989). */
+    documentIdsIn(folderIds: readonly string[]): string[] {
+      if (folderIds.length === 0) return [];
+      if (folderIds.length === 1) return filedDocumentIdsOf(folderIds[0] ?? "");
+      const walled: string[] = [];
+      const open: string[] = [];
+      for (const id of folderIds) {
+        if (wallOf(id) !== null) walled.push(id);
+        else open.push(id);
+      }
+      const ids: string[] = [];
+      const queryFiled = (list: readonly string[], userOnly: boolean) => {
+        if (list.length === 0) return;
+        for (const row of db.all<{ document_id: string }>(
+          `SELECT a.document_id FROM document_groups a
+           JOIN library_groups g ON g.id = a.group_id
+           JOIN documents d ON d.id = a.document_id
+           WHERE g.id IN (SELECT value FROM json_each(?))
+             AND g.deleted_at IS NULL AND a.deleted_at IS NULL AND d.deleted_at IS NULL${userOnly ? " AND a.source = 'user'" : ""}`,
+          [JSON.stringify(list)],
+        )) {
+          ids.push(row.document_id);
+        }
+      };
+      queryFiled(open, false);
+      queryFiled(walled, true);
+      for (const row of db.all<{ id: string }>(
+        `SELECT d.id FROM documents d JOIN minds n ON n.id = d.meeting_mind_id
+         JOIN library_groups g ON g.id = n.folder_id
+         WHERE g.id IN (SELECT value FROM json_each(?))
+           AND g.deleted_at IS NULL AND n.deleted_at IS NULL AND d.deleted_at IS NULL`,
+        [JSON.stringify(folderIds)],
+      )) {
+        ids.push(row.id);
+      }
+      return ids;
+    },
     allDocumentIds: everyFiledDocumentIdsOf,
     subtree,
     deletedWith,

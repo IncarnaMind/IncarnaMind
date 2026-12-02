@@ -43,6 +43,7 @@ import {
   type MarkedCitation,
   MIND_CONTENT_FIELD,
   type Mind,
+  NOT_IN_A_FOLDER_ID,
 } from "../../src/core/api";
 import { transcriptUnits } from "../../src/core/documents/formats/vtt";
 import { buildPassages } from "../../src/core/documents/passages";
@@ -1712,6 +1713,126 @@ describe("a phrase search the agent stops (#3970)", () => {
     expect(passagesRead).toBeLessThan(total);
   });
 
+  // protects=a phrase search over many Documents whose total text passes MAX_PARTED_CHARS answers for the Documents read up to the limit, says how many were read of how many and which Documents the per-phrase counts cover, and continues from the next Document on subsequent calls without re-reading earlier ones, even with no Folders and even when the first wave holds zero matches or a Document leaves scope between waves (#3989); fails_when=a multi-Document search over MAX_PARTED_CHARS refuses whole, re-reads earlier Documents, claims no Document holds a phrase before reading them all, or leaks an unshared Document into later counts
+  it("pages a phrase search across a large Library past MAX_PARTED_CHARS instead of refusing", async () => {
+    const docCount = 24;
+    const passagesPerDoc = 100;
+    const filler =
+      "Along the northern pier, cargo barges unload timber, coal, and stone slabs before dusk while the watchmen check the lanterns. ".repeat(
+        80,
+      );
+    // ~10,000 chars per Passage * 100 Passages = ~1,000,000 chars per Document (~24M total > 16M).
+    const ids = Array.from({ length: docCount }, (_, i) => `doc-${String(i).padStart(2, "0")}`);
+    const matchingDocs = new Set(["doc-01", "doc-05", "doc-20", "doc-22"]);
+    const readCount = new Map<string, number>();
+    let reached = [...ids];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => reached,
+        documentsNamed: (asked) =>
+          asked.map((id) => ({ id, name: `Harbour ${id}`, kind: "markdown" })),
+        phraseDocuments: () => new Set(ids),
+        passagesBetween: (documentId, from, to) => {
+          if (from === 0) readCount.set(documentId, (readCount.get(documentId) ?? 0) + 1);
+          const start = Math.max(0, from);
+          const end = Math.min(passagesPerDoc - 1, to);
+          const batch = [];
+          for (let position = start; position <= end; position += 1) {
+            const text =
+              position === 0 && matchingDocs.has(documentId)
+                ? `The spring tides reached berth ${documentId}. ${filler}`
+                : filler;
+            batch.push({
+              ...passageOf(documentId, `Harbour ${documentId}`),
+              passageId: `${documentId}-p${position}`,
+              position,
+              text,
+            });
+          }
+          return batch;
+        },
+      },
+    );
+
+    const first = await access.searchPhrases({ phrases: ["spring tides", "rare lantern"] });
+    expect(first.more).toBe(true);
+    expect(first.nextFrom).toBeGreaterThan(0);
+    expect(first.documents.map((each) => each.documentId)).toEqual(["doc-01", "doc-05"]);
+    const coveredFirst = (first.phrases[0]?.documents ?? 0) + (first.phrases[0]?.without ?? 0);
+    expect(coveredFirst).toBeGreaterThan(5);
+    expect(coveredFirst).toBeLessThan(docCount);
+    expect(first.phrases).toEqual([
+      { phrase: "spring tides", documents: 2, without: coveredFirst - 2 },
+      { phrase: "rare lantern", documents: 0, without: coveredFirst },
+    ]);
+    expect(first.left).toContain(`Read ${coveredFirst} of ${docCount} Documents so far`);
+    expect(first.left).toContain(`from ${first.nextFrom}`);
+    // Never claim "No sentence in these Documents holds..." while unscanned Documents remain.
+    expect(first.left).not.toContain("No sentence in these Documents holds");
+
+    // Unshare one already-matched Document ("doc-01") before wave 2: wave 2 counts must exclude it.
+    reached = reached.filter((id) => id !== "doc-01");
+    const second = await access.searchPhrases({
+      phrases: ["spring tides", "rare lantern"],
+      from: first.nextFrom,
+    });
+    expect(second.more).toBe(false);
+    expect(second.nextFrom).toBeUndefined();
+    expect(second.documents.map((each) => each.documentId)).toEqual(["doc-20", "doc-22"]);
+    // All remaining 23 reached Documents are now covered: doc-05, doc-20, doc-22 hold "spring tides".
+    expect(second.phrases).toEqual([
+      { phrase: "spring tides", documents: 3, without: 20 },
+      { phrase: "rare lantern", documents: 0, without: 23 },
+    ]);
+    expect(second.left).toContain("No sentence in these Documents holds “rare lantern”");
+    // Already-scanned wave-1 Documents were never re-read from start on wave 2.
+    expect(readCount.get("doc-00")).toBe(1);
+    expect(readCount.get("doc-05")).toBe(1);
+
+    // Wave 1 with zero matching Documents still advances nextFrom > 0 and finds wave-2 matches.
+    const lateOnly = new Set(["doc-22"]);
+    const lateAccess = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ids,
+        documentsNamed: (asked) =>
+          asked.map((id) => ({ id, name: `Harbour ${id}`, kind: "markdown" })),
+        phraseDocuments: () => new Set(ids),
+        passagesBetween: (documentId, from, to) => {
+          const start = Math.max(0, from);
+          const end = Math.min(passagesPerDoc - 1, to);
+          const batch = [];
+          for (let position = start; position <= end; position += 1) {
+            const text =
+              position === 0 && lateOnly.has(documentId)
+                ? "The spring tides reached berth 22."
+                : filler;
+            batch.push({
+              ...passageOf(documentId, `Harbour ${documentId}`),
+              passageId: `${documentId}-p${position}`,
+              position,
+              text,
+            });
+          }
+          return batch;
+        },
+      },
+    );
+    const wave1 = await lateAccess.searchPhrases({ phrases: ["spring tides"] });
+    expect(wave1.documents).toEqual([]);
+    expect(wave1.more).toBe(true);
+    expect(wave1.nextFrom).toBeGreaterThan(0);
+    expect(wave1.left).not.toContain("No sentence in these Documents holds");
+    const wave2 = await lateAccess.searchPhrases({
+      phrases: ["spring tides"],
+      from: wave1.nextFrom,
+    });
+    expect(wave2.documents.map((each) => each.documentId)).toEqual(["doc-22"]);
+    expect(wave2.more).toBe(false);
+    expect(wave2.phrases).toEqual([{ phrase: "spring tides", documents: 1, without: 23 }]);
+  });
+
   // protects=batched phrase scanning keeps overlap deduplication across batch boundaries so a matching sentence repeated at the end of batch 1 and the start of batch 2 is counted and shown once (#3989); fails_when=a sentence repeated across consecutive batches is reported twice
   it("deduplicates an overlapping matching sentence across a batch boundary", async () => {
     const shared = "The spring tides reached the upper mark.";
@@ -1818,6 +1939,71 @@ describe("a phrase search the agent stops (#3970)", () => {
     const found = await access.search({ query: "spring tides" });
     expect(found.passages.map((each) => each.documentId)).toEqual(["tides"]);
     expect(found.unread).toBeUndefined();
+  });
+
+  // protects=a search computes scope only once when reachVersion is unchanged across searchPage, and recomputes and excludes unshared Documents as soon as reachVersion advances (#3989, #3412); fails_when=scopeOf always runs twice even when nothing changed, or stale Documents leak after reachVersion changes
+  it("skips redundant scope recompute when reachVersion is unchanged and recomputes when it changes", async () => {
+    let version = 1;
+    let reached = ["tides", "rivers"];
+    let scopeCalls = 0;
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        reachVersion: () => version,
+        documentsIn: (folderIds) => {
+          if (folderIds.length === 1 && folderIds[0] === NOT_IN_A_FOLDER_ID) return [];
+          scopeCalls += 1;
+          return reached;
+        },
+        searchPage: async (_query, documentIds) => {
+          const ids = documentIds();
+          return {
+            passages: ids.map((id) => ({ ...passageOf(id, id), matched: 1, matches: true })),
+            results: ids.length,
+            matchedPassages: ids.length,
+            matchedDocuments: ids.length,
+            unmatched: [],
+          };
+        },
+      },
+    );
+
+    const steady = await access.search({ query: "spring tides" });
+    expect(steady.passages.map((each) => each.documentId)).toEqual(["tides", "rivers"]);
+    expect(scopeCalls).toBe(1);
+
+    scopeCalls = 0;
+    let mutateDuringSearch = true;
+    const changing = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        reachVersion: () => version,
+        documentsIn: (folderIds) => {
+          if (folderIds.length === 1 && folderIds[0] === NOT_IN_A_FOLDER_ID) return [];
+          scopeCalls += 1;
+          return reached;
+        },
+        searchPage: async (_query, documentIds) => {
+          if (mutateDuringSearch) {
+            mutateDuringSearch = false;
+            reached = ["tides"];
+            version += 1;
+          }
+          const ids = documentIds();
+          return {
+            passages: ids.map((id) => ({ ...passageOf(id, id), matched: 1, matches: true })),
+            results: ids.length,
+            matchedPassages: ids.length,
+            matchedDocuments: ids.length,
+            unmatched: [],
+          };
+        },
+      },
+    );
+
+    const narrowed = await changing.search({ query: "spring tides" });
+    expect(narrowed.passages.map((each) => each.documentId)).toEqual(["tides"]);
+    expect(scopeCalls).toBe(2);
   });
 });
 

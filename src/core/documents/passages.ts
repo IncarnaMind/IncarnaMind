@@ -56,6 +56,11 @@ export interface BuiltPassage {
   text: string;
 }
 
+/** A built Passage with the text it adds past what it repeats of the Passage before it (#3989). */
+export interface BuiltPassageWithOwn extends BuiltPassage {
+  ownText: string;
+}
+
 /**
  * Joins pages in the laid-out text, so a page break is a blank line. The
  * Citation check finds where each page starts in a Passage by this
@@ -254,6 +259,14 @@ export function buildPassages(
   pages: readonly PageText[],
   parameters: PassageParameters = PASSAGE_PARAMETERS,
 ): BuiltPassage[] {
+  return buildPassagesWithOwn(pages, parameters).map(({ ownText: _own, ...passage }) => passage);
+}
+
+/** Like `buildPassages`, also returning each Passage's text past its overlap with the one before (#3989). */
+export function buildPassagesWithOwn(
+  pages: readonly PageText[],
+  parameters: PassageParameters = PASSAGE_PARAMETERS,
+): BuiltPassageWithOwn[] {
   const { windowSize, windowStep } = parameters;
   // Runs of Units a Passage may cross: the whole Document, or one sheet.
   const groups: PageText[][] = [];
@@ -283,13 +296,24 @@ export function buildPassages(
 function passageSpans(
   pages: readonly PageText[],
   { maxTokens, overlapTokens }: PassageParameters,
-): Pick<BuiltPassage, "pageFrom" | "pageTo" | "text">[] {
+): (Pick<BuiltPassage, "pageFrom" | "pageTo" | "text"> & { ownText: string })[] {
   const { text, pageAt } = layOut(pages);
-  return textRanges(text, maxTokens, overlapTokens).map(({ start, end }) => ({
-    pageFrom: pageAt(start)?.page ?? null,
-    pageTo: pageAt(end - 1)?.page ?? null,
-    text: text.slice(start, end).trim(),
-  }));
+  const ranges = textRanges(text, maxTokens, overlapTokens);
+  return ranges.map(({ start, end }, index) => {
+    const ownFrom = Math.max(start, ranges[index - 1]?.end ?? 0);
+    return {
+      pageFrom: pageAt(start)?.page ?? null,
+      pageTo: pageAt(end - 1)?.page ?? null,
+      text: text.slice(start, end).trim(),
+      ownText: text.slice(ownFrom, end).trim(),
+    };
+  });
+}
+
+/** The text a stored Passage adds past what it repeats of the Passage before it (#3989). */
+export function ownTextAfter(previous: string | undefined, text: string): string {
+  if (previous === undefined) return text;
+  return text.slice(repeatedStart(previous, text)).trimStart();
 }
 
 function textRanges(text: string, maxTokens: number, overlapTokens: number) {
