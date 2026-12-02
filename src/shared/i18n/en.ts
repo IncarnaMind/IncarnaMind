@@ -8857,8 +8857,16 @@ export const en = {
     "This passage was clipped to fit: call read_passages with passageId “{passageId}” to read it in parts.",
   "agents.search.phrasesTooMuch":
     "There is too much to look through at once: pass folderIds for fewer Folders.",
+  "agents.search.phrasesSame": "the same phrases",
+  "agents.search.phrasesSameFolders": "the same phrases and folderIds",
   "agents.search.phrasesLeft":
-    "{count} more Documents to show: call search with the same phrases and from {from}.",
+    "{count} more Documents to show: call search with {same} and from {from}.",
+  "agents.search.phrasesScanned":
+    "Read {read} of {total} Documents so far (the per-phrase counts cover those {read}): call search with {same} and from {from} to read the rest.",
+  "agents.search.phrasesScannedLeft.one":
+    "Read {read} of {total} Documents so far (the per-phrase counts cover those {read}); 1 more matching Document from those hasn’t been shown yet: call search with {same} and from {from} to continue.",
+  "agents.search.phrasesScannedLeft.other":
+    "Read {read} of {total} Documents so far (the per-phrase counts cover those {read}); {count} more matching Documents from those haven’t been shown yet: call search with {same} and from {from} to continue.",
   "agents.search.phrasesClipped":
     "Not every sentence found in “{document}” fit: more counts the rest; longer phrases find fewer.",
   "agents.search.phrasesUnsearched.one":
@@ -8996,6 +9004,23 @@ export const en = {
     "Deleted or no longer shared since these parts were counted: {names}. Nothing asked for is left to read.",
   "agents.read.passageUnknown":
     "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
+  "agents.read.passageIdOrList":
+    "Send either passageId for one passage or passageIds for a list of passages, not both.",
+  "agents.read.emptyPassageIds":
+    "passageIds must list at least one passageId from search or read_passages.",
+  "agents.read.passageIdsLeft.one":
+    "1 more requested passage didn’t fit in this answer: call read_passages with its passageId.",
+  "agents.read.passageIdsLeft.other":
+    "{count} more requested passages didn’t fit in this answer: call read_passages with the remaining passageIds.",
+  "agents.read.fromInvalid":
+    "“{from}” isn’t a next cursor from read_passages. Pass documentId without from to read a Document from its start, pass a previous call’s next as from to read on, or use search to find a section or words.",
+  "agents.read.fromTooLong": "from can’t be longer than {max} characters.",
+  "agents.read.missingTarget":
+    "Tell read_passages what to read: pass documentId for a Document, passageId or passageIds for specific passages, from set to a previous call’s next, or folderId or documentIds with part.",
+  "agents.read.selectedPassages.one":
+    "Selected passage shown; read_passages with documentId reads the whole Document.",
+  "agents.read.selectedPassages.other":
+    "{count} selected passages shown; read_passages with documentId reads the whole Document.",
   "agents.read.partsOrOne":
     "from and passageId read on in one Document from a passage, and part reads a counted part: not both in one call. Send read_passages with documentId and from or passageId, or with folderId, documentIds or documentId and part.",
   "agents.read.folderOrIds":

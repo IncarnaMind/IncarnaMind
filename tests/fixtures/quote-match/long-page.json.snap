@@ -2005,19 +2005,10 @@
           "text": null
         },
         {
-          "passageId": "<passageId7>",
-          "quote": "the Survey of the outer banks began on the First of May.",
-          "check": "found",
-          "cite": "<cite546>",
-          "document": "Survey",
-          "location": "line 1",
-          "text": null
-        },
-        {
           "passageId": "<passageId8>",
           "quote": "the Survey of the outer banks began on the First of May.",
           "check": "found",
-          "cite": "<cite547>",
+          "cite": "<cite546>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -2043,19 +2034,19 @@
           "text": null
         },
         {
-          "passageId": "<passageId9>",
+          "passageId": "<passageId7>",
           "quote": "The log notes “calm seas” on the longest day.",
           "check": "found",
-          "cite": "<cite548>",
+          "cite": "<cite547>",
           "document": "Survey",
           "location": "line 1",
           "text": null
         },
         {
-          "passageId": "<passageId10>",
+          "passageId": "<passageId9>",
           "quote": "The log notes “calm seas” on the longest day.",
           "check": "found",
-          "cite": "<cite549>",
+          "cite": "<cite548>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -2072,19 +2063,10 @@
     "given": {
       "citations": [
         {
-          "passageId": "<passageId7>",
-          "quote": "Buoy 7 went quiet for an hour.",
-          "check": "found",
-          "cite": "<cite550>",
-          "document": "Survey",
-          "location": "line 1",
-          "text": null
-        },
-        {
           "passageId": "<passageId8>",
           "quote": "Buoy 7 went quiet for an hour.",
           "check": "found",
-          "cite": "<cite551>",
+          "cite": "<cite549>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -2094,6 +2076,15 @@
           "quote": "Buoy 7 went quiet for an hour.",
           "check": "found",
           "cite": "<cite161>",
+          "document": "Survey",
+          "location": "line 1",
+          "text": null
+        },
+        {
+          "passageId": "<passageId1>",
+          "quote": "Buoy 7 went quiet for an hour.",
+          "check": "found",
+          "cite": "<cite550>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -2110,15 +2101,6 @@
     "given": {
       "citations": [
         {
-          "passageId": "<passageId7>",
-          "quote": "The survey closed when the last buoy was hauled­ in.",
-          "check": "found",
-          "cite": "<cite552>",
-          "document": "Survey",
-          "location": "line 1",
-          "text": null
-        },
-        {
           "passageId": "<passageId8>",
           "quote": "The survey closed when the last buoy was hauled­ in.",
           "check": "found",
@@ -2131,7 +2113,16 @@
           "passageId": "<passageId1>",
           "quote": "The survey closed when the last buoy was hauled­ in.",
           "check": "found",
-          "cite": "<cite553>",
+          "cite": "<cite551>",
+          "document": "Survey",
+          "location": "line 1",
+          "text": null
+        },
+        {
+          "passageId": "<passageId3>",
+          "quote": "The survey closed when the last buoy was hauled­ in.",
+          "check": "found",
+          "cite": "<cite552>",
           "document": "Survey",
           "location": "line 1",
           "text": null
@@ -2155,15 +2146,6 @@
           "document": "Survey",
           "location": "line 1",
           "text": "#995b55e6399a28e1 (1201)"
-        },
-        {
-          "passageId": "<passageId7>",
-          "quote": "The survey found a wreck off the outer banks.",
-          "check": "not-found",
-          "cite": null,
-          "document": "Survey",
-          "location": "line 1",
-          "text": "#5a57347a573240a3 (1201)"
         },
         {
           "passageId": "<passageId8>",

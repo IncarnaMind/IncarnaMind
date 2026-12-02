@@ -408,4 +408,80 @@ describe("an agent reading a Document", () => {
       expect(said).toContain(`[${time} ${shown[turn.speaker] ?? turn.speaker}] ${turn.text}`);
     }
   });
+
+  // protects=read_passages takes a list of Passage ids (within one Document or across Documents, bounded and scope-checked) and handles text starts or invalid from/empty calls in plain words rather than raw validation or misleading "No such passage" errors (#3989); fails_when=passageIds is refused with "passageId or documentId must be text", a start given as text returns "No such passage", or an unshared Passage id leaks its existence
+  it("reads a list of Passage ids and handles text starts with plain guidance (#3989)", async () => {
+    const { core, read, short, long, own, kept } = await library();
+    const shortWhole = await read({ documentId: short.id });
+    const longPart = await read({ documentId: long.id });
+    const s0 = shortWhole.read.passages[0]?.passageId ?? "";
+    const s2 = shortWhole.read.passages[2]?.passageId ?? "";
+    const l5 = longPart.read.passages[5]?.passageId ?? "";
+
+    // 1. Multiple Passage ids from one Document: returns them in order, with cited handles when asked.
+    const sameDoc = await read({ passageIds: [s2, s0, s2], cited: true });
+    expect(sameDoc.result.isError ?? false).toBe(false);
+    expect(sameDoc.read.documentId).toBe(short.id);
+    expect(sameDoc.read.passages.map((each) => each.passageId)).toEqual([s0, s2]);
+    expect(sameDoc.read.passages[0]?.text).toMatch(/\[cite:[a-z0-9]{6}\.1\]/);
+
+    // 2. Multiple Passage ids spanning two Documents: returns grouped documents shape.
+    const across = await read({ passageIds: [s0, l5] });
+    expect(across.result.isError ?? false).toBe(false);
+    const multi = across.result.structuredContent as {
+      documents: {
+        documentId: string;
+        document: string;
+        passages: { passageId: string; text: string }[];
+      }[];
+    };
+    expect(multi.documents.map((doc) => doc.documentId)).toEqual([short.id, long.id]);
+    expect(multi.documents[0]?.passages.map((p) => p.passageId)).toEqual([s0]);
+    expect(multi.documents[1]?.passages.map((p) => p.passageId)).toEqual([l5]);
+
+    // 3. Unshared Passage id inside passageIds: refused without leaking Private.
+    const other = await connectLegacyAgent(
+      (await core.connectAgent({ name: "Codex", folderIds: [kept.id] })).launch,
+    );
+    const ownPassage = (
+      (await other.callTool({ name: "read_passages", arguments: { documentId: own.id } }))
+        .structuredContent as Read
+    ).passages[0]?.passageId;
+    const leaked = await read({ passageIds: [s0, ownPassage] });
+    expect(leaked.result.isError).toBe(true);
+    expect(leaked.text).toMatch(/No such passage, Document, note or Citation/);
+    expect(leaked.text).not.toContain("Private");
+    await other.close();
+
+    // 4. Empty passageIds or empty call: plain guidance, never "passageId or documentId must be text".
+    const emptyList = await read({ passageIds: [] });
+    expect(emptyList.result.isError).toBe(true);
+    expect(emptyList.text).not.toContain("must be text");
+    expect(emptyList.text).toContain("passageIds");
+
+    const emptyCall = await read({});
+    expect(emptyCall.result.isError).toBe(true);
+    expect(emptyCall.text).not.toContain("must be text");
+    expect(emptyCall.text).toContain("documentId");
+
+    // 5. Text start with documentId ("0" / "start"): reads from start cleanly!
+    for (const start of ["0", "start", "beginning"]) {
+      const fromStart = await read({ documentId: short.id, from: start });
+      expect(fromStart.result.isError ?? false, start).toBe(false);
+      expect(fromStart.read).toEqual(shortWhole.read);
+    }
+
+    // 6. Text start that isn't a valid next cursor: plain actionable guidance, NOT "No such passage".
+    for (const args of [
+      { from: "0" },
+      { from: "start" },
+      { from: "Chapter 2" },
+      { documentId: short.id, from: "Section 3" },
+    ]) {
+      const bad = await read(args);
+      expect(bad.result.isError).toBe(true);
+      expect(bad.text).not.toMatch(/No such passage/);
+      expect(bad.text).toContain("next");
+    }
+  });
 });
