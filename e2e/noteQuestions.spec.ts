@@ -2527,6 +2527,8 @@ test("Details stays where it was pressed, opened and closed again, at four card 
       await pushNoteTop(window, 0);
     }
     await zoom(1);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await settled();
     await detailsOpen(false);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
