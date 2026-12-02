@@ -4361,13 +4361,7 @@
   .note-ask-panel-body:has(.own-ask-card) {
     max-height: min(max(40vh, var(--own-ask-least, 0px)), var(--own-ask-limit, 100vh));
   }
-  /*
-   * Where a scrollbar takes room (Windows, Linux), a card keeps its width as the box it is in
-   * starts or stops scrolling: else each step the card gives up, or takes back, changes its width,
-   * and its fit starts over without end (#3942).
-   */
   :is(.note-ask-panel-body, .note-column-body):has(.own-ask-card) {
-    scrollbar-gutter: stable;
     /* What is brought into view, a focus or a search, stops above the card's solid fade. */
     scroll-padding-bottom: var(--scroll-foot);
   }
@@ -4408,14 +4402,15 @@
     &[data-more-below]::after {
       opacity: 1;
     }
+    &:is([data-more-above], [data-more-below]) > .own-ask-body[data-capped] {
+      overscroll-behavior: contain;
+    }
   }
   .own-ask-body {
     border-radius: 7px 7px 0 0;
     &[data-capped] {
       overflow-x: hidden;
       overflow-y: auto;
-      overscroll-behavior: contain;
-      scrollbar-gutter: stable;
       scroll-padding-top: 24px;
       scroll-padding-bottom: 24px;
     }
@@ -4662,9 +4657,9 @@
     position: sticky;
     bottom: calc(-1 * var(--own-ask-foot, 0px));
     display: block;
-    height: calc(24px + var(--own-ask-foot, 0px));
-    margin-top: calc(-24px - var(--own-ask-foot, 0px));
-    background: linear-gradient(transparent, var(--color-sheet) 24px);
+    height: calc(var(--own-ask-card-fade, 24px) + var(--own-ask-foot, 0px));
+    margin-top: calc(-1 * var(--own-ask-card-fade, 24px) - var(--own-ask-foot, 0px));
+    background: linear-gradient(transparent, var(--color-sheet) var(--own-ask-card-fade, 24px));
     pointer-events: none;
     opacity: 0;
   }
@@ -4780,7 +4775,8 @@
     .own-ask-card .own-ask-details {
       padding-block: 4px 6px;
     }
-    .own-ask-card .own-ask-actions {
+    .own-ask-card .own-ask-actions,
+    .own-ask-card .own-ask-actions:has(> .own-ask-answers[data-split]) {
       padding-block: 4px 6px;
     }
   }
@@ -4797,6 +4793,19 @@
       & .approval-button--primary,
       & .approval-button--ghost {
         padding-inline: 6px;
+      }
+    }
+  }
+  @container own-ask (width < 168px) {
+    .approval-actions.own-ask-actions {
+      padding-inline: 5px;
+    }
+    .own-ask-answers {
+      gap: 3px;
+      & .approval-button,
+      & .approval-button--primary,
+      & .approval-button--ghost {
+        padding-inline: 4px;
       }
     }
   }
