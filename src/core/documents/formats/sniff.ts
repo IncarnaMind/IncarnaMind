@@ -62,14 +62,15 @@ export function contentKindOf(bytes: Uint8Array): ContentKind | null {
 }
 
 /**
- * A PDF: its header line, a version and a line break, and an object or the end-of-file marker
- * a PDF has. A text that starts by naming the header (#4032) has neither.
+ * A PDF: its header line (allowing leading whitespace per ISO 32000-1 §7.5.2), a version and a
+ * line break, and a complete indirect object (`N M obj ... endobj`) or the `%%EOF` marker. A prose
+ * note that begins by quoting `%PDF-1.4\n1 0 obj is how…` has neither `endobj` nor `%%EOF` (#4032).
  */
 function isPdf(bytes: Uint8Array): boolean {
   const head = new TextDecoder("latin1").decode(bytes.subarray(0, 64 * 1024));
-  if (!/^%PDF-\d\.\d[\r\n]/.test(head)) return false;
+  if (!/^[ \t\r\n]{0,1024}%PDF-\d\.\d[\r\n]/.test(head)) return false;
   const tail = new TextDecoder("latin1").decode(bytes.subarray(Math.max(0, bytes.length - 1024)));
-  return /\d+\s+\d+\s+obj\b/.test(head) || tail.includes("%%EOF");
+  return /(?:^|[\r\n])\d+\s+\d+\s+obj\b[\s\S]*?\bendobj\b/.test(head) || tail.includes("%%EOF");
 }
 
 /**

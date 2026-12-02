@@ -118,6 +118,8 @@ export interface ExtractedText {
   fileAnnotations?: FileAnnotation[];
   /** Word files, decks and workbooks: relationships parts that couldn't be read; the rest was. */
   unreadable?: readonly string[];
+  /** Text, Markdown, CSV, HTML and Transcript files: the encoding label used to decode them (#4032). */
+  textEncoding?: string | null;
 }
 
 /**
@@ -152,9 +154,9 @@ export async function extractText(
     return { pageCount: null, units, unread: null, parts: unreadPartsOf(workbook), unreadable };
   }
   if (kind === "csv") {
-    const { units, workbook, unsure } = extractCsv(bytes);
+    const { units, workbook, unsure, encoding } = extractCsv(bytes);
     const parts = partsWith(unreadPartsOf(workbook), unsure ? { characters: true } : {});
-    return { pageCount: null, units, unread: null, parts };
+    return { pageCount: null, units, unread: null, parts, textEncoding: encoding };
   }
   if (kind === "docx") {
     const { units, unreadable, embedded } = await extractDocx(bytes);
@@ -170,12 +172,13 @@ export async function extractText(
     const { units, unreadable } = await extractPptx(bytes);
     return { pageCount: null, units, unread: null, parts: null, unreadable };
   }
-  const { units, unsure } = await readUnits(kind, bytes);
+  const { units, unsure, encoding } = await readUnits(kind, bytes);
   return {
     pageCount: null,
     units,
     unread: null,
     parts: partsWith(null, unsure ? { characters: true } : {}),
+    textEncoding: encoding,
   };
 }
 

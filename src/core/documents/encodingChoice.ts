@@ -1,16 +1,21 @@
 /**
- * Telling the encoding of a text file that has no byte-order mark and isn't UTF-8 (#4032). Pure,
- * with no Node imports: the Document viewer runs it too.
+ * Telling the encoding of a text file that has no byte-order mark (#4032). Pure, with no Node
+ * imports: processing and the Document viewer share it.
  *
- * Every encoding the file's bytes decode in strictly is a candidate. A Chinese, Japanese or
- * Korean reading is weighed by its likelihood as text of its language, from how often the
- * language uses each of its characters (`commonCharacters.ts`): readings of the same bytes
- * compare by it directly, in bits. A single-byte reading must read as words of a language its
- * encoding writes (letters of one script, in words of plausible case, with a letter set one
- * language has), and chardet's letter-sequence score is its evidence. A reading is sure only when
- * it leads every other reading that decodes cleanly by a margin; otherwise the best one is read,
- * flagged, and bytes that are valid GB18030 keep that reading unless another leads it by the
- * margin, as they always read before.
+ * Order of trust:
+ * - Main's reading (strict UTF-8, else strict GB18030, else lossy UTF-8) is the default, never one
+ *   candidate among equals.
+ * - Another reading replaces main's only when BOTH hold (the two-sided test): main's reading is
+ *   implausible on its own text, AND the other reading is plausible and leads by the measured
+ *   margin. When only one holds, main's reading stays; if a rival is close, main's stays flagged.
+ * - Multibyte readings (GB18030, Big5, Shift-JIS, EUC-JP, EUC-KR, unmarked UTF-16) are weighed in
+ *   bits from Unihan character frequencies (`commonCharacters.ts`). A Han character whose two bytes
+ *   are both high is never doubted for its Latin neighbours; a non-kana two-byte character whose
+ *   trail byte is an ASCII letter inside a Latin word is penalised as a swallowed letter; kana in
+ *   Chinese text counts as Chinese text; half-width katakana alone never outweighs a single-byte
+ *   reading; unmarked UTF-16 is never chosen where a single-byte reading gives words.
+ * - Single-byte readings must read as words of one language their encoding writes, and chardet's
+ *   letter-sequence score separates near code pages only when there is enough text to trust it.
  */
 import { analyse } from "chardet";
 import {
@@ -32,7 +37,7 @@ export interface EncodingChoice {
 }
 
 /** How much of the file, from its first byte that isn't ASCII, the evidence is taken from. */
-const SAMPLE_BYTES = 64 * 1024;
+export const SAMPLE_BYTES = 64 * 1024;
 const CONTEXT_BYTES = 256;
 
 const MULTIBYTE = ["gb18030", "big5", "shift_jis", "euc-jp", "euc-kr", "utf-16le", "utf-16be"];
@@ -83,6 +88,13 @@ const MARGIN_SCORE = 25;
 const CONFIDENT_SCORE = 50;
 /** chardet's score enough for the one single-byte reading that reads as words at all. */
 const LONE_SCORE = 25;
+/**
+ * Minimum letter evidence before chardet's score may declare one fitting single-byte code page
+ * sure over another fitting one: below this, 1–3 word phrases in 1250/1252/1254/1251/1253/1255
+ * produce false high-confidence leads.
+ */
+const COMPETING_SINGLE_MIN_LETTERS = 24;
+const COMPETING_LATIN_MIN_BEYOND = 4;
 
 interface Reading {
   encoding: string;
@@ -91,42 +103,364 @@ interface Reading {
   likelihood: number;
   /** Multibyte readings: bits by which that beats as many of the encoding's characters at random. */
   bits: number;
+  /** Multibyte readings: at least one non-kana character swallowed an ASCII letter as its trail byte. */
+  swallowed: boolean;
+  /** Multibyte readings: has at least one full-width CJK character (not half-width katakana alone). */
+  hasFullWidth: boolean;
   /** Single-byte readings: they read as words of a language the encoding writes. */
   fits: boolean;
+  /** Single-byte readings: total letter count in the sample. */
+  letters: number;
+  /** Single-byte readings: non-ASCII letter count in the sample. */
+  beyond: number;
   /** chardet's score for the encoding, from 0 to 100. */
   score: number;
 }
 
+/** Sample window around the first byte beyond ASCII, aligned to an even offset for UTF-16. */
+export function sampleWindow(bytes: Uint8Array): {
+  sample: Uint8Array;
+  start: number;
+  whole: boolean;
+} {
+  let first = -1;
+  for (let i = 0; i < bytes.length; i++) {
+    if ((bytes[i] as number) >= 0x80) {
+      first = i;
+      break;
+    }
+  }
+  const rawStart = first < 0 ? 0 : Math.max(0, first - CONTEXT_BYTES);
+  const start = rawStart - (rawStart % 2);
+  const end = Math.min(bytes.length, start + SAMPLE_BYTES);
+  const sample = bytes.subarray(start, end);
+  return { sample, start, whole: end === bytes.length };
+}
+
+/**
+ * Whether strict-valid UTF-8 text is implausible on its own (mixed scripts inside one word,
+ * orphan/medieval combining marks, C1 controls, private use, or obscure 2-byte phonetic/archaic
+ * characters produced by GBK bytes that happen to be valid UTF-8). Pure, fast on normal UTF-8.
+ */
+export function utf8Implausible(text: string): boolean {
+  // Fast exit when no 2-byte non-ASCII or control/PUA codepoint appears: normal CJK and ASCII pass.
+  let hasSuspectRange = false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if ((code >= 0x80 && code <= 0x07ff) || (code >= 0xe000 && code <= 0xf8ff) || code === 0xfffd) {
+      hasSuspectRange = true;
+      break;
+    }
+  }
+  if (!hasSuspectRange) return false;
+
+  const chars = [...text];
+  let wordScripts = new Set<string>();
+  let wordLetters = 0;
+  let wordHasVowel = false;
+  let totalNonAsciiLetters = 0;
+
+  const finishWord = (): boolean => {
+    const bad =
+      wordScripts.size >= 2 ||
+      (wordLetters === 2 &&
+        totalNonAsciiLetters === 2 &&
+        !wordHasVowel &&
+        wordScripts.has("Cyrillic"));
+    wordScripts = new Set();
+    wordLetters = 0;
+    wordHasVowel = false;
+    return bad;
+  };
+
+  for (let at = 0; at < chars.length; at++) {
+    const char = chars[at] as string;
+    const code = char.codePointAt(0) ?? 0;
+    if (isDamage(code) || UNASSIGNED.test(char)) return true;
+    if (isObscureUtf8Collision(code)) return true;
+    if ((code === 0x03aa || code === 0x03ab) && wordLetters === 0) return true;
+    if (/\p{M}/u.test(char)) {
+      const before = chars[at - 1];
+      if (!before || !LETTER.test(before)) return true;
+      // Medieval superscript Latin combining letters (U+0363..036F) and Hebrew/Arabic marks on other scripts.
+      if (code >= 0x0363 && code <= 0x036f) return true;
+      const beforeScript = wordScriptOf(before);
+      if (code >= 0x0591 && code <= 0x05c7 && beforeScript !== "Hebrew") return true;
+      if (code >= 0x064b && code <= 0x065f && beforeScript !== "Arabic") return true;
+      continue;
+    }
+    if (!LETTER.test(char)) {
+      if (finishWord()) return true;
+      // Vulgar fraction or Latin-1 symbol glued to a 2-byte UTF-8 letter (e.g. GBK "目录" -> "Ŀ¼", "录为" -> "¼Ϊ").
+      if (
+        isGluedSymbol(code) &&
+        (isTwoByteUtf8Letter(chars[at - 1]) || isTwoByteUtf8Letter(chars[at + 1]))
+      ) {
+        return true;
+      }
+      continue;
+    }
+    wordLetters++;
+    if (code >= 0x80) totalNonAsciiLetters++;
+    const script = wordScriptOf(char);
+    if (script !== null) wordScripts.add(script);
+    if (CYRILLIC_VOWELS.has(char.toLowerCase())) wordHasVowel = true;
+  }
+  if (finishWord()) return true;
+  return false;
+}
+
+const UNASSIGNED = /\p{Cn}/u;
+const CYRILLIC_VOWELS = new Set(["а", "е", "ё", "и", "о", "у", "ы", "э", "ю", "я", "і", "ї", "є"]);
+
+const isTwoByteUtf8Letter = (char: string | undefined): boolean => {
+  if (char === undefined) return false;
+  const code = char.codePointAt(0) ?? 0;
+  return code >= 0x80 && code <= 0x07ff && LETTER.test(char);
+};
+
+/** Latin-1 symbols/fractions (0xA1..0xBF, excluding ordinary punctuation like ·, §, «, », °, ±). */
+const isGluedSymbol = (code: number): boolean =>
+  code >= 0xa1 &&
+  code <= 0xbf &&
+  code !== 0xa7 &&
+  code !== 0xab &&
+  code !== 0xb0 &&
+  code !== 0xb1 &&
+  code !== 0xb7 &&
+  code !== 0xbb;
+
+/** Script bucket for mixed-script-in-word detection on strict UTF-8. */
+function wordScriptOf(char: string): string | null {
+  const code = char.codePointAt(0) ?? 0;
+  if ((code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)) return "Latin";
+  if (code < 0x80) return null;
+  if (LATIN.test(char)) return "Latin";
+  if (code >= 0x0370 && code <= 0x03ff) return "Greek";
+  if (code >= 0x0400 && code <= 0x052f) return "Cyrillic";
+  if (code >= 0x0530 && code <= 0x058f) return "Armenian";
+  if (code >= 0x0590 && code <= 0x05ff) return "Hebrew";
+  if (code >= 0x0600 && code <= 0x06ff) return "Arabic";
+  if (isHan(code) || isKana(code) || isHangul(code)) return null;
+  return "Other";
+}
+
+/**
+ * 2-byte UTF-8 codepoints (U+0180..07FF) that GBK byte pairs frequently collide with (IPA, spacing
+ * modifiers, archaic Greek, non-Slavic Cyrillic Extended, Catalan L-dot, Syriac/Thaana/NKo, Hebrew
+ * cantillation/punctuation) while excluding real Vietnamese, Romanian and Ukrainian letters.
+ */
+function isObscureUtf8Collision(code: number): boolean {
+  if (code === 0x013f || code === 0x0140) return true;
+  if (code >= 0x0180 && code <= 0x02ff) {
+    // Keep Vietnamese Ơ/ơ/Ư/ư and Romanian Ș/ș/Ț/ț.
+    if (
+      code === 0x01a0 ||
+      code === 0x01a1 ||
+      code === 0x01af ||
+      code === 0x01b0 ||
+      (code >= 0x0218 && code <= 0x021b)
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (code >= 0x0370 && code <= 0x037f) return true;
+  if (code >= 0x03f0 && code <= 0x03ff) return true;
+  if (code >= 0x0460 && code <= 0x052f) {
+    // Keep Ukrainian Ґ/ґ.
+    if (code === 0x0490 || code === 0x0491) return false;
+    return true;
+  }
+  if (code >= 0x0590 && code <= 0x05cf) return true;
+  if (code === 0x05f3 || code === 0x05f4) return true;
+  if (code >= 0x0700 && code <= 0x07ff) return true;
+  return false;
+}
+
+/**
+ * Two-sided test for strict-valid UTF-8 that looks implausible (e.g. two-character GBK that by
+ * chance is valid UTF-8, or a Han character between Latin letters). Returns GB18030 (sure only
+ * with the margin over other multibyte readings) when GB18030 reads as plausible Chinese;
+ * otherwise keeps UTF-8, flagged.
+ */
+export function resolveImplausibleUtf8(bytes: Uint8Array, utf8Text: string): EncodingChoice {
+  const { sample, whole } = sampleWindow(bytes);
+  const gbSample = decodedStrictly("gb18030", sample, whole);
+  if (gbSample === null) {
+    return { encoding: "utf-8", text: utf8Text, sure: false };
+  }
+  const gbEval = weighed("gb18030", gbSample, sample);
+  if (!Number.isFinite(gbEval.likelihood) || gbEval.bits <= -MARGIN_BITS || gbEval.swallowed) {
+    return { encoding: "utf-8", text: utf8Text, sure: false };
+  }
+  // Check other multibyte rivals to decide whether GB18030 is sure or flagged.
+  let sure = gbEval.bits > 0;
+  for (const encoding of MULTIBYTE) {
+    if (encoding === "gb18030" || encoding.startsWith("utf-16")) continue;
+    const rivalSample = decodedStrictly(encoding, sample, whole);
+    if (rivalSample === null || rivalSample === gbSample) continue;
+    const rival = weighed(encoding, rivalSample, sample);
+    if (Number.isFinite(rival.likelihood) && gbEval.likelihood - rival.likelihood < MARGIN_BITS) {
+      sure = false;
+      break;
+    }
+  }
+  const fullGb = decodedStrictly("gb18030", bytes, true);
+  if (fullGb === null) {
+    return { encoding: "utf-8", text: utf8Text, sure: false };
+  }
+  return { encoding: "gb18030", text: fullGb, sure };
+}
+
+/**
+ * Whether a non-strict-UTF-8 byte stream is nearly valid UTF-8 (valid multibyte characters far
+ * outnumber invalid bytes, as when one byte of a UTF-8 file is damaged, while a single-byte file
+ * with an accented letter has zero valid UTF-8 multibyte sequences).
+ */
+export function isNearlyValidUtf8(bytes: Uint8Array): boolean {
+  const { sample, whole } = sampleWindow(bytes);
+  let validMultibyte = 0;
+  let validBytes = 0;
+  let invalidBytes = 0;
+  let i = 0;
+  const limit = whole ? sample.length : Math.max(0, sample.length - 3);
+  while (i < limit) {
+    const b0 = sample[i] as number;
+    if (b0 < 0x80) {
+      i++;
+      continue;
+    }
+    if (b0 >= 0xc2 && b0 <= 0xdf && i + 1 < sample.length) {
+      const b1 = sample[i + 1] as number;
+      if ((b1 & 0xc0) === 0x80) {
+        const cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
+        if (cp >= 0xa0 && !isObscureUtf8Collision(cp)) {
+          validMultibyte++;
+          validBytes += 2;
+        } else {
+          invalidBytes += 2;
+        }
+        i += 2;
+        continue;
+      }
+    }
+    if (b0 >= 0xe0 && b0 <= 0xef && i + 2 < sample.length) {
+      const b1 = sample[i + 1] as number;
+      const b2 = sample[i + 2] as number;
+      if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80) {
+        const cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
+        if (cp >= 0x800 && !(cp >= 0xd800 && cp <= 0xdfff) && !isDamage(cp)) {
+          validMultibyte++;
+          validBytes += 3;
+          i += 3;
+          continue;
+        }
+      }
+    }
+    if (b0 >= 0xf0 && b0 <= 0xf4 && i + 3 < sample.length) {
+      const b1 = sample[i + 1] as number;
+      const b2 = sample[i + 2] as number;
+      const b3 = sample[i + 3] as number;
+      if ((b1 & 0xc0) === 0x80 && (b2 & 0xc0) === 0x80 && (b3 & 0xc0) === 0x80) {
+        const cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+        if (cp >= 0x10000 && cp <= 0x10ffff) {
+          validMultibyte++;
+          validBytes += 4;
+          i += 4;
+          continue;
+        }
+      }
+    }
+    invalidBytes++;
+    i++;
+  }
+  if (invalidBytes === 0 || validMultibyte < 3 || validBytes < 4 * invalidBytes) return false;
+  // If strict GB18030 decodes the sample cleanly as plausible Chinese, keep GB18030 (order of trust).
+  const gb = decodedStrictly("gb18030", sample, whole);
+  if (gb !== null) {
+    const gbEval = weighed("gb18030", gb, sample);
+    if (Number.isFinite(gbEval.likelihood) && gbEval.bits > 0 && !gbEval.swallowed) return false;
+  }
+  const lossy = new TextDecoder("utf-8").decode(sample).replaceAll("\ufffd", "");
+  return !utf8Implausible(lossy);
+}
+
 /** The encoding the bytes are most likely text in, with how sure that is. */
 export function chooseEncoding(bytes: Uint8Array): EncodingChoice {
-  // From a little before the first byte beyond ASCII: the word it is in is evidence too.
-  const first = Math.max(0, bytes.findIndex((byte) => byte >= 0x80) - CONTEXT_BYTES);
-  const start = first - (first % 2);
-  const sample = bytes.subarray(start, start + SAMPLE_BYTES);
-  const whole = sample.length === bytes.length - start;
+  const { sample, whole } = sampleWindow(bytes);
   const scores = detectorScores(sample);
   const multibyte: Reading[] = [];
   const singleByte: Reading[] = [];
-  for (const encoding of [...MULTIBYTE, ...SINGLE_BYTE]) {
+
+  for (const encoding of MULTIBYTE) {
     const text = decodedStrictly(encoding, sample, whole);
     if (text === null) continue;
-    const known = [...multibyte, ...singleByte].find((reading) => reading.sample === text);
+    const known = multibyte.find((reading) => reading.sample === text);
     if (known) {
       known.score = Math.max(known.score, scores.get(encoding) ?? 0);
       continue;
     }
+    const { likelihood, bits, swallowed, hasFullWidth } = weighed(encoding, text, sample);
+    if (Number.isFinite(likelihood)) {
+      multibyte.push({
+        encoding,
+        sample: text,
+        likelihood,
+        bits,
+        swallowed,
+        hasFullWidth,
+        fits: false,
+        letters: 0,
+        beyond: 0,
+        score: scores.get(encoding) ?? 0,
+      });
+    }
+  }
+
+  // Evaluate every single-byte encoding on its own rules before deduplicating identical text, so
+  // an encoding that doesn't fit never suppresses one that does, nor lends its chardet score to it.
+  for (const encoding of SINGLE_BYTE) {
+    const text = decodedStrictly(encoding, sample, whole);
+    if (text === null) continue;
     const score = scores.get(encoding) ?? 0;
-    if (MULTIBYTE.includes(encoding)) {
-      const { likelihood, bits } = weighed(encoding, text);
-      if (Number.isFinite(likelihood)) {
-        multibyte.push({ encoding, sample: text, likelihood, bits, fits: false, score });
+    const wordCheck = inspectSingleByte(encoding, text);
+    const known = singleByte.find((reading) => reading.sample === text);
+    if (known) {
+      if (wordCheck.fits) {
+        if (!known.fits) {
+          known.encoding = encoding;
+          known.fits = true;
+          known.letters = wordCheck.letters;
+          known.beyond = wordCheck.beyond;
+          known.score = score;
+        } else {
+          if (score > known.score) {
+            known.encoding = encoding;
+            known.score = score;
+          }
+        }
+      } else if (!known.fits && score > known.score) {
+        known.encoding = encoding;
+        known.score = score;
       }
       continue;
     }
-    const fits = readsAsWords(encoding, text);
-    singleByte.push({ encoding, sample: text, likelihood: 0, bits: 0, fits, score });
+    singleByte.push({
+      encoding,
+      sample: text,
+      likelihood: 0,
+      bits: 0,
+      swallowed: false,
+      hasFullWidth: false,
+      fits: wordCheck.fits,
+      letters: wordCheck.letters,
+      beyond: wordCheck.beyond,
+      score,
+    });
   }
-  const chosen = choose(multibyte, singleByte);
+
+  const chosen = choose(multibyte, singleByte, sample.length);
   return {
     encoding: chosen.encoding,
     text: new TextDecoder(chosen.encoding).decode(bytes),
@@ -134,46 +468,116 @@ export function chooseEncoding(bytes: Uint8Array): EncodingChoice {
   };
 }
 
-function choose(multibyte: Reading[], singleByte: Reading[]): { encoding: string; sure: boolean } {
-  const gb = multibyte.find((reading) => reading.encoding === "gb18030");
-  let best = [...multibyte].sort((a, b) => b.likelihood - a.likelihood)[0];
-  if (best && gb && best.likelihood - gb.likelihood < GB18030_MARGIN_BITS) best = gb;
-
+function choose(
+  multibyte: Reading[],
+  singleByte: Reading[],
+  sampleLength: number,
+): { encoding: string; sure: boolean } {
   const fitting = singleByte.filter((reading) => reading.fits);
   const single = [...(fitting.length > 0 ? fitting : singleByte)].sort(
     (a, b) => b.score - a.score,
   )[0];
-  const singleShown = single?.fits === true && single.score >= CONFIDENT_SCORE;
-  // The one reading that reads as words needs less of chardet: the others' letters told it apart.
+
+  // Unmarked UTF-16 without a zero-byte pattern is never chosen where a single-byte reading gives words.
+  const eligibleMultibyte =
+    fitting.length > 0
+      ? multibyte.filter((reading) => !reading.encoding.startsWith("utf-16"))
+      : multibyte;
+
+  const gb = eligibleMultibyte.find((reading) => reading.encoding === "gb18030");
+
+  // Single-byte evidence:
+  // - One fitting single-byte reading alone needs LONE_SCORE from chardet.
+  // - Multiple competing fitting single-byte readings need CONFIDENT_SCORE, MARGIN_SCORE, AND
+  //   enough letters/non-ASCII evidence that chardet's trigrams aren't just short-phrase noise.
+  const enoughForCompeting = (reading: Reading): boolean => {
+    if (reading.letters < COMPETING_SINGLE_MIN_LETTERS) return false;
+    const isLatin = !(reading.encoding in SCRIPT_OF);
+    return !isLatin || reading.beyond >= COMPETING_LATIN_MIN_BEYOND;
+  };
+  const singleShown =
+    single?.fits === true &&
+    single.score >= CONFIDENT_SCORE &&
+    (fitting.length === 1 || enoughForCompeting(single));
   const singleLeads =
     fitting.length === 1
       ? (single?.score ?? 0) >= LONE_SCORE
-      : singleShown &&
-        fitting.every(
-          (other) =>
-            other === single ||
-            (single !== undefined && single.score - other.score >= MARGIN_SCORE),
-        );
+      : single?.fits === true &&
+        single.score >= CONFIDENT_SCORE &&
+        enoughForCompeting(single) &&
+        fitting.every((other) => other === single || single.score - other.score >= MARGIN_SCORE);
 
-  // A multibyte reading clearly less likely than as many of its characters at random isn't
-  // text; GB18030's must be more clearly so, or a single-byte reading's language clear.
-  const unlikely =
+  // A fitting KOI8-R Cyrillic reading (e.g. lowercase Russian "дела"/"протокол", where chardet
+  // scores short lowercase words low) contests a multibyte CJK reading.
+  const gbBits = gb?.bits ?? Number.NEGATIVE_INFINITY;
+  const nonLatinContests = fitting.some(
+    (reading) =>
+      reading.encoding === "koi8-r" && reading.beyond >= 4 && (reading.beyond >= 6 || gbBits < 6),
+  );
+  const singleContests = singleShown || nonLatinContests;
+
+  // One-byte files have no multibyte character and never have enough evidence to be sure.
+  if (sampleLength <= 1) {
+    return { encoding: gb ? "gb18030" : "utf-8", sure: false };
+  }
+
+  const sortedMultibyte = [...eligibleMultibyte].sort((a, b) => b.likelihood - a.likelihood);
+  let best = sortedMultibyte[0];
+
+  // Order of trust: GB18030 is main's default when it decodes strictly.
+  // Another multibyte reading replaces GB18030 only when BOTH hold:
+  // (a) GB18030 is implausible on its own (swallowed ASCII letter, rare/unlikely characters, or
+  //     clearly below another reading by GB18030_MARGIN_BITS while not strongly plausible), AND
+  // (b) the rival is plausible and leads GB18030 by GB18030_MARGIN_BITS (or GB18030 swallowed).
+  if (best && gb && best !== gb) {
+    const lead = best.likelihood - gb.likelihood;
+    const gbImplausible = gb.swallowed || gb.bits <= 0 || lead >= GB18030_MARGIN_BITS;
+    const otherPlausible = !best.swallowed && best.hasFullWidth && best.bits > 0;
+    if (!(gbImplausible && otherPlausible && (lead >= GB18030_MARGIN_BITS || gb.swallowed))) {
+      best = gb;
+    }
+  }
+
+  // A multibyte reading that swallowed an ASCII letter, has no full-width CJK (half-width katakana
+  // alone), or is clearly less likely than random characters isn't plausible text.
+  const loneLatin = fitting.length === 1 && single !== undefined && !(single.encoding in SCRIPT_OF);
+  const multibyteImplausible =
     best === undefined ||
-    best.bits <= -(best === gb && !singleShown ? GB18030_MARGIN_BITS : MARGIN_BITS);
-  if (single?.fits && unlikely) {
-    const unrivalled = multibyte.every((reading) => reading.bits < MARGIN_BITS);
+    best.swallowed ||
+    !best.hasFullWidth ||
+    best.bits <=
+      -(best === gb && !singleContests && !loneLatin ? GB18030_MARGIN_BITS : MARGIN_BITS);
+
+  if (single?.fits && multibyteImplausible) {
+    const unrivalled = eligibleMultibyte.every(
+      (reading) => reading.swallowed || !reading.hasFullWidth || reading.bits < MARGIN_BITS,
+    );
     return { encoding: single.encoding, sure: singleLeads && unrivalled };
   }
-  if (best) {
-    const leads = multibyte.every(
-      (other) => other === best || best.likelihood - other.likelihood >= MARGIN_BITS,
-    );
+
+  if (best?.hasFullWidth && !best.swallowed) {
+    const bestCjk = countCjk(best.sample);
+    const leads = eligibleMultibyte.every((other) => {
+      if (other === best) return true;
+      const diff = best.likelihood - other.likelihood;
+      // A reading other than main's default (GB18030) must not be sure when another multibyte
+      // reading is also plausible on its own on very short text (e.g. 4 common Joyo kanji colliding
+      // with 4 common Hangul syllables).
+      if (best !== gb && !other.swallowed && other.hasFullWidth && other.bits > 0 && bestCjk <= 4) {
+        return false;
+      }
+      return diff >= MARGIN_BITS;
+    });
     // Likelier than random characters, or, with no single-byte reading to rival it, not clearly less.
     const separated = best.bits > 0 || (best.bits > -MARGIN_BITS && fitting.length === 0);
-    return { encoding: best.encoding, sure: leads && separated && !singleShown };
+    // Unmarked UTF-16 needs at least 4 CJK characters to be sure.
+    const enoughUtf16 = !best.encoding.startsWith("utf-16") || bestCjk >= 4;
+    return { encoding: best.encoding, sure: leads && separated && !singleContests && enoughUtf16 };
   }
-  // Text in no encoding that reads as a language: the detector's best single-byte match.
-  return { encoding: single?.encoding ?? "windows-1252", sure: false };
+
+  // Nothing plausible: keep main's default (GB18030 if strict, else lossy UTF-8), flagged.
+  if (single?.fits) return { encoding: single.encoding, sure: false };
+  return { encoding: gb ? "gb18030" : "utf-8", sure: false };
 }
 
 /** The bytes decoded, or null when they aren't valid in the encoding. */
@@ -225,31 +629,146 @@ const REPERTOIRE_BITS: Readonly<Record<string, number>> = {
 /** ASCII is in every reading alike: what matters is a reading that takes some for a second byte. */
 const ASCII_BITS = -6;
 
+const isAsciiLowerByte = (b: number | undefined) => b !== undefined && b >= 0x61 && b <= 0x7a;
+const isAsciiUpperByte = (b: number | undefined) => b !== undefined && b >= 0x41 && b <= 0x5a;
+const isAsciiLetterByte = (b: number | undefined) => isAsciiLowerByte(b) || isAsciiUpperByte(b);
+
+/**
+ * Character positions in `decoded` (corresponding to `sample`) where a two-byte sequence's trail
+ * byte is an ASCII letter swallowed from a neighbouring Latin word (e.g. "Krak" + f3 77 or
+ * c5 73 + "a"). Kana are skipped later when scoring so Shift-JIS katakana aren't penalised.
+ */
+function swallowedPositions(encoding: string, sample: Uint8Array): Set<number> {
+  const swallowed = new Set<number>();
+  if (encoding === "euc-jp" || encoding.startsWith("utf-16")) return swallowed;
+  let i = 0;
+  let charPos = 0;
+  // Track the previous standalone ASCII byte (never a previous two-byte character's trail byte).
+  let prevAscii: number | undefined;
+  while (i < sample.length) {
+    const b0 = sample[i] as number;
+    if (b0 < 0x80) {
+      prevAscii = b0;
+      i++;
+      charPos++;
+      continue;
+    }
+    if (encoding === "gb18030" && b0 === 0x80) {
+      prevAscii = undefined;
+      i++;
+      charPos++;
+      continue;
+    }
+    if (encoding === "shift_jis" && b0 >= 0xa1 && b0 <= 0xdf) {
+      prevAscii = undefined;
+      i++;
+      charPos++;
+      continue;
+    }
+    if (i + 1 >= sample.length) break;
+    const b1 = sample[i + 1] as number;
+    if (encoding === "gb18030" && b1 >= 0x30 && b1 <= 0x39) {
+      prevAscii = undefined;
+      i += 4;
+      charPos++;
+      continue;
+    }
+    const next = i + 2 < sample.length ? sample[i + 2] : undefined;
+    const nextAscii = next !== undefined && next < 0x80 ? next : undefined;
+    if (
+      (isAsciiLowerByte(b1) && (isAsciiLetterByte(prevAscii) || isAsciiLowerByte(nextAscii))) ||
+      (isAsciiUpperByte(b1) && (isAsciiUpperByte(prevAscii) || isAsciiUpperByte(nextAscii)))
+    ) {
+      swallowed.add(charPos);
+    }
+    prevAscii = undefined;
+    i += 2;
+    charPos++;
+  }
+  return swallowed;
+}
+
+/** One-time prior bits for kanji-only Japanese. */
+const KANJI_ONLY_PRIOR_BITS = 0;
+/** One-time prior bits for a hiragana run inside Chinese text (katakana in Chinese gets 0). */
+const CHINESE_HIRAGANA_RUN_BITS = -4;
+
 /**
  * A multibyte reading's log2 likelihood as text of its language (its best one, for UTF-16), and
  * the bits by which it beats as many characters of the encoding at random. Minus infinity when it
- * has a character no text has: a private-use or control character.
+ * has a character no text has: a private-use or control character, or half-width katakana inside a
+ * Latin word, or non-CJK garbage in unmarked UTF-16.
  */
-function weighed(encoding: string, text: string): { likelihood: number; bits: number } {
+function weighed(
+  encoding: string,
+  text: string,
+  sample: Uint8Array,
+): { likelihood: number; bits: number; swallowed: boolean; hasFullWidth: boolean } {
   const chars = [...text];
+  const utf16 = encoding.startsWith("utf-16");
+  const swallowedSet = swallowedPositions(encoding, sample);
+  const hasKana = chars.some((char) => isKana(char.codePointAt(0) ?? 0));
+  let hasFullWidth = false;
+  let swallowedAny = false;
+  for (let at = 0; at < chars.length; at++) {
+    const code = (chars[at] as string).codePointAt(0) ?? 0;
+    if (isHan(code) || isKana(code) || isHangul(code)) hasFullWidth = true;
+    if (swallowedSet.has(at) && !isKana(code)) swallowedAny = true;
+  }
+
   let likelihood = Number.NEGATIVE_INFINITY;
-  let beyond = 0;
+  let beyondTwoByte = 0;
+  let halfWidthCount = 0;
+  let asciiCount = 0;
+
   for (const language of LANGUAGES[encoding] ?? []) {
-    let sum = 0;
-    beyond = 0;
+    let sum = language === "ja" && !hasKana ? KANJI_ONLY_PRIOR_BITS : 0;
+    beyondTwoByte = 0;
+    halfWidthCount = 0;
+    asciiCount = 0;
     for (let at = 0; at < chars.length && sum > Number.NEGATIVE_INFINITY; at++) {
       const char = chars[at] as string;
-      if (char < "\u0080") {
+      const code = char.codePointAt(0) ?? 0;
+      if (code < 0x80) {
+        asciiCount++;
         sum += ASCII_BITS;
         continue;
       }
-      beyond++;
-      sum += charLikelihood(char, language, chars[at - 1], chars[at + 1]);
+      if (code >= 0xff61 && code <= 0xff9f) {
+        halfWidthCount++;
+        if (isAsciiLetter(chars[at - 1]) || isAsciiLetter(chars[at + 1])) {
+          sum = Number.NEGATIVE_INFINITY;
+          break;
+        }
+        sum += Math.log2(language === "ja" ? SHARES.halfWidthKana : SHARES.never);
+        continue;
+      }
+      beyondTwoByte++;
+      const swallowed = swallowedSet.has(at) && !isKana(code);
+      sum += charLikelihood(char, code, language, hasKana, utf16, swallowed, chars[at - 1]);
     }
     likelihood = Math.max(likelihood, sum);
   }
-  const ascii = (chars.length - beyond) * ASCII_BITS;
-  return { likelihood, bits: likelihood - ascii + beyond * (REPERTOIRE_BITS[encoding] ?? 16) };
+
+  const ascii = asciiCount * ASCII_BITS;
+  // Half-width katakana is a 1-byte code (7 bits of space), not a 2-byte character.
+  const randomBits =
+    beyondTwoByte * (REPERTOIRE_BITS[encoding] ?? 16) + halfWidthCount * Math.log2(128);
+  return {
+    likelihood,
+    bits: likelihood - ascii + randomBits,
+    swallowed: swallowedAny,
+    hasFullWidth,
+  };
+}
+
+function countCjk(text: string): number {
+  let count = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (isHan(code) || isKana(code) || isHangul(code)) count++;
+  }
+  return count;
 }
 
 /**
@@ -267,6 +786,8 @@ const SHARES = {
   otherHan: 0.001 / 20_000,
   /** Japanese: kanji, from the list or as jōyō, other first-level JIS and other kanji. */
   kanji: 0.4,
+  /** Kanji-only Japanese text (names, headings) has no kana sharing its probability mass. */
+  kanjiOnly: 0.85,
   kanjiListed: 0.5,
   joyo: 0.97 / 2136,
   jisFirstLevel: 0.025 / 1030,
@@ -283,11 +804,6 @@ const SHARES = {
   hangulListed: 0.35,
   ksHangul: 0.2,
   hanja: 0.005 / 4888,
-  /**
-   * A Chinese or Korean text quoting a Japanese word (#4032): how often a run of kana starts,
-   * each of its kana then as often as in Japanese.
-   */
-  kanaRun: 1e-4,
   punctuation: 0.005,
   fullWidthAscii: 1e-4,
   symbol: 1e-5,
@@ -299,28 +815,33 @@ const SHARES = {
 /** log2 of how often text of the language has the character. */
 function charLikelihood(
   char: string,
+  code: number,
   language: Language,
+  hasKana: boolean,
+  utf16: boolean,
+  swallowed: boolean,
   before: string | undefined,
-  after: string | undefined,
 ): number {
-  const code = char.codePointAt(0) ?? 0;
   if (isDamage(code)) return Number.NEGATIVE_INFINITY;
+  if (swallowed) return Math.log2(SHARES.never);
   if (isHan(code)) {
-    // One Han character inside a Latin word: a pair of accented letters read as one (#4032).
-    if (isAsciiLetter(before) && isAsciiLetter(after)) return Math.log2(SHARES.never);
-    if (language === "zh-Hans" || language === "zh-Hant")
+    if (language === "zh-Hans" || language === "zh-Hant") {
       return Math.log2(hanShare(char, language));
-    if (language === "ja") return Math.log2(kanjiShare(char));
+    }
+    if (language === "ja") return Math.log2(kanjiShare(char, hasKana));
     return Math.log2(SHARES.hanja);
   }
   if (isKana(code)) {
-    const share = code < 0x30a0 ? SHARES.hiragana : SHARES.katakana;
+    const isHiragana = code < 0x30a0;
+    const share = isHiragana ? SHARES.hiragana : SHARES.katakana;
     if (language === "ja") return Math.log2(share);
-    const continued = before !== undefined && isKana(before.codePointAt(0) ?? 0);
-    return Math.log2(share * (continued ? 1 : SHARES.kanaRun));
-  }
-  if (code >= 0xff61 && code <= 0xff9f) {
-    return Math.log2(language === "ja" ? SHARES.halfWidthKana : SHARES.never);
+    // Kana inside Chinese text counts as Chinese text (#4032): katakana carries no penalty, and a
+    // hiragana run carries a mild one-time prior so Japanese prose with particles still separates.
+    if (language === "zh-Hans" || language === "zh-Hant") {
+      const continued = before !== undefined && isKana(before.codePointAt(0) ?? 0);
+      return Math.log2(share) + (isHiragana && !continued ? CHINESE_HIRAGANA_RUN_BITS : 0);
+    }
+    return Math.log2(SHARES.foreign);
   }
   if (isHangul(code)) return Math.log2(language === "ko" ? hangulShare(char) : SHARES.never);
   if (isCjkPunctuation(code)) return Math.log2(SHARES.punctuation);
@@ -328,6 +849,8 @@ function charLikelihood(
     return Math.log2(SHARES.fullWidthAscii);
   }
   if (code >= 0x2000 && code <= 0x2bff) return Math.log2(SHARES.symbol);
+  // Unmarked UTF-16 without zero bytes must not interpret ASCII/Latin pairs as Indic/Arabic/etc.
+  if (utf16) return Number.NEGATIVE_INFINITY;
   return Math.log2(SHARES.foreign);
 }
 
@@ -342,14 +865,15 @@ function hanShare(char: string, language: "zh-Hans" | "zh-Hant"): number {
   return SHARES.han * (SHARES.hanListed * listed + (1 - SHARES.hanListed) * standard);
 }
 
-function kanjiShare(char: string): number {
+function kanjiShare(char: string, hasKana: boolean): number {
   const standard = joyo().has(char)
     ? SHARES.joyo
     : jisFirstLevel().has(char)
       ? SHARES.jisFirstLevel
       : SHARES.otherKanji;
   const listed = listedShare(char, JOYO_BY_FREQUENCY, JOYO_SHARES);
-  return SHARES.kanji * (SHARES.kanjiListed * listed + (1 - SHARES.kanjiListed) * standard);
+  const weight = hasKana ? SHARES.kanji : SHARES.kanjiOnly;
+  return weight * (SHARES.kanjiListed * listed + (1 - SHARES.kanjiListed) * standard);
 }
 
 function hangulShare(char: string): number {
@@ -547,10 +1071,14 @@ const IN_WORD = new Set(["'", "’", "·", "‐", "-"]);
 /**
  * Whether a single-byte reading reads as words of one language its encoding writes: its letters
  * beyond ASCII are of the encoding's script, never inside a word of another script or next to a
- * symbol inside a word; its words are lower case, capitalised or upper case; a Latin text's
- * letters are mostly ASCII ones; and its letters beyond ASCII are all a single language's.
+ * symbol inside a word; its words are lower case, capitalised or upper case; a Latin text has
+ * ASCII letters too (not CJK/Cyrillic bytes all beyond ASCII); and its letters beyond ASCII are
+ * all a single language's.
  */
-function readsAsWords(encoding: string, text: string): boolean {
+function inspectSingleByte(
+  encoding: string,
+  text: string,
+): { fits: boolean; letters: number; beyond: number } {
   const script = SCRIPT_OF[encoding] ?? LATIN;
   const chars = [...text];
   const letters = new Set<string>();
@@ -559,37 +1087,56 @@ function readsAsWords(encoding: string, text: string): boolean {
   for (let at = 0; at < chars.length; at++) {
     const char = chars[at] as string;
     const code = char.codePointAt(0) ?? 0;
-    if (code >= 0x80 && code <= 0x9f) return false;
+    if (
+      (code >= 0x80 && code <= 0x9f) ||
+      code === 0x00 ||
+      (code >= 0x02 && code <= 0x08) ||
+      (code >= 0x0e && code <= 0x1a) ||
+      code === 0x7f
+    ) {
+      return { fits: false, letters: 0, beyond: 0 };
+    }
     if (!LETTER.test(char)) {
       const touches = isLetter(chars[at - 1]) || isLetter(chars[at + 1]);
       const inside = isLetter(chars[at - 1]) && isLetter(chars[at + 1]);
       if (code >= 0x80 && !IN_WORD.has(char) && (inside || (touches && isSymbol(char)))) {
-        return false;
+        return { fits: false, letters: 0, beyond: 0 };
       }
       continue;
     }
     all++;
     if (code < 0x80) continue;
     beyond++;
-    if (/\p{M}/u.test(char) && !isLetter(chars[at - 1])) return false;
-    if (!script.test(char) && !/\p{M}/u.test(char)) return false;
+    if (/\p{M}/u.test(char) && !isLetter(chars[at - 1])) {
+      return { fits: false, letters: 0, beyond: 0 };
+    }
+    if (!script.test(char) && !/\p{M}/u.test(char)) return { fits: false, letters: 0, beyond: 0 };
     if (script !== LATIN && (isAsciiLetter(chars[at - 1]) || isAsciiLetter(chars[at + 1]))) {
-      return false;
+      return { fits: false, letters: 0, beyond: 0 };
     }
     letters.add(char.toLowerCase());
   }
-  if (beyond === 0) return true;
-  if (script === LATIN && beyond * 2 > all) return false;
-  if (!wordsHaveCase(chars)) return false;
-  if (encoding === "windows-1253" && /ς[\p{L}]/u.test(text)) return false;
-  if (encoding === "windows-874" && !thaiSpelled(chars)) return false;
+  if (beyond === 0) return { fits: true, letters: all, beyond: 0 };
+  // Short Polish/Czech words ("żółw", "zażółć", "kůň") can exceed half accented letters, while
+  // CJK/Cyrillic decoded as Latin has no ASCII letters at all (or > 75% accented over long runs).
+  if (script === LATIN && (beyond === all || (all >= 12 && beyond * 4 > all * 3))) {
+    return { fits: false, letters: all, beyond };
+  }
+  if (!wordsHaveCase(chars)) return { fits: false, letters: all, beyond };
+  if (encoding === "windows-1253" && /ς[\p{L}]/u.test(text)) {
+    return { fits: false, letters: all, beyond };
+  }
+  if (encoding === "windows-874" && !thaiSpelled(chars)) {
+    return { fits: false, letters: all, beyond };
+  }
   const alphabets =
     OTHER_ALPHABETS[encoding] ??
     (WRITES[encoding] ?? []).map((language) => LATIN_LANGUAGES[language] ?? "");
-  if (alphabets.length === 0) return true;
-  return alphabets.some((alphabet) =>
+  if (alphabets.length === 0) return { fits: true, letters: all, beyond };
+  const fits = alphabets.some((alphabet) =>
     [...letters].every((letter) => /\p{M}/u.test(letter) || alphabet.includes(letter)),
   );
+  return { fits, letters: all, beyond };
 }
 
 const isLetter = (char: string | undefined) => char !== undefined && LETTER.test(char);

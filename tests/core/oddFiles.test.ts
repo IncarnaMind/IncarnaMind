@@ -1,10 +1,16 @@
-import { stat, symlink, writeFile } from "node:fs/promises";
+import { readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type Core, DATABASE_FILE, type UnreadReason } from "../../src/core";
+import { decodeAsMain, decodeDocumentText } from "../../src/core/documents/decode";
+import { extractCsv } from "../../src/core/documents/formats/csv";
+import { htmlMarkdown } from "../../src/core/documents/formats/html";
+import { lineUnits, markdownUnits } from "../../src/core/documents/formats/text";
 import { notReadLineOfDocument, notReadLineOfParts } from "../../src/core/documents/notRead";
 import { openDatabase } from "../../src/core/storage";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
+import { quoteInUnits } from "../../src/shared/locations";
+import { findQuote } from "../../src/shared/quoteMatch";
 import { skippedStep } from "../../src/shared/skippedFiles";
 import { unreadFileText } from "../../src/shared/unreadFiles";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -225,6 +231,25 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     name: "PDF notes.txt",
     bytes: () => "%PDF-1.7 is the header every PDF starts with.\nThe rest is objects.\n",
     outcome: { read: "%PDF-1.7 is the header every PDF starts with." },
+  },
+  {
+    name: "PDF syntax note.txt",
+    bytes: () => "%PDF-1.4\n1 0 obj is how PDF objects begin in the file.\n",
+    outcome: { read: "1 0 obj is how PDF objects begin" },
+  },
+  {
+    name: "Leading newline.md",
+    bytes: () => {
+      const pdf = textPdf("Harbour dues rose in the second quarter.");
+      const withLeading = new Uint8Array(pdf.length + 1);
+      withLeading[0] = 0x0a;
+      withLeading.set(pdf, 1);
+      return withLeading;
+    },
+    outcome: {
+      refused: "misnamed",
+      line: "Its name doesn’t match its content: rename it to end in .pdf, then add it again.",
+    },
   },
   {
     name: "Locked.docx",
@@ -477,7 +502,7 @@ describe("A library an older version read is put right at the next start (#4032)
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     try {
       db.run(
-        `UPDATE documents SET processing_version = 33, content_hash = ?, size = ?, file_mtime_ms = ?
+        `UPDATE documents SET processing_version = 33, text_encoding = NULL, content_hash = ?, size = ?, file_mtime_ms = ?
          WHERE id = ?`,
         [sha256(bytes), BigInt(bytes.length), mtimeMs, document.id],
       );
@@ -494,12 +519,212 @@ describe("A library an older version read is put right at the next start (#4032)
 
     expect(read).toEqual([document.id]);
     expect(kept?.status).toBe("ready");
+    // Stored Passages stay, and text_encoding stays NULL so the viewer decodes as main did.
+    expect(kept?.textEncoding).toBeNull();
     expect(before).toHaveLength(1);
     expect(await searchedFor(second, "1200", document.id)).toEqual(before);
     const [unread] = await second.listUnreadFiles(null);
     expect(unread && unreadFileText(unread, en)).toBe(
       "Payroll.csv: some characters couldn’t be read: save it as UTF-8 and add it again",
     );
+    // The viewer decodes with textEncoding=null (as main did), matching the kept Passage quote.
+    const viewed = extractCsv(await readFile(file), undefined, kept?.textEncoding);
+    expect(quoteInUnits(viewed.units, "1200")).not.toBeNull();
+    second.close();
+  });
+
+  test("the upgrade re-read over a corpus of files main read right changes zero Documents", async () => {
+    const brokenUtf8 = new Uint8Array(
+      new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
+    );
+    const lead = brokenUtf8.findIndex((byte) => byte >= 0xe0);
+    brokenUtf8[lead] = 0xff;
+    const corpus: { name: string; bytes: Uint8Array }[] = [
+      { name: "Editors.txt", bytes: encode("gb18030", "VS Code或Cursor编辑器\nA和B\n") },
+      { name: "Kana.txt", bytes: encode("gb18030", "文テレビ档\n关カワイイ闭\n") },
+      { name: "GBK note.txt", bytes: encode("gb18030", CHINESE) },
+      { name: "UTF-8 Chinese.md", bytes: new TextEncoder().encode(`# 港口\n\n${CHINESE}`) },
+      { name: "UTF-8 French.txt", bytes: new TextEncoder().encode(FRENCH) },
+      { name: "Marked UTF-16.txt", bytes: utf16(CHINESE, "le", true) },
+      { name: "One bad UTF-8 byte.txt", bytes: brokenUtf8 },
+    ];
+    const folder = await createSourceFolder();
+    const paths = new Map<string, string>();
+    for (const item of corpus) {
+      // Seed the version-33 library with the exact text main produced for each file.
+      const mainText = decodeAsMain(item.bytes);
+      if (mainText === null) throw new Error(`main should read ${item.name}`);
+      paths.set(item.name, await writeSourceFile(folder, item.name, mainText));
+    }
+    const dataDir = await createTempDataFolder();
+    const first = startCore(dataDir);
+    const initial = await linkAndProcess(first, folder);
+    const beforePassages = new Map<string, { id: string; text: string }[]>();
+    for (const doc of initial) {
+      const { pages } = await first.readDocumentText(doc.id);
+      beforePassages.set(
+        doc.id,
+        pages.map((page, idx) => ({ id: `${doc.id}:${idx}`, text: page.text })),
+      );
+    }
+    first.close();
+
+    // Put the real original bytes on disk and rewind the database to version 33 (text_encoding NULL).
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    const passageIdsBefore = new Map<string, string[]>();
+    try {
+      for (const item of corpus) {
+        const doc = initial.find((each) => each.path.endsWith(`/${item.name}`));
+        const filePath = paths.get(item.name);
+        if (!doc || !filePath) throw new Error(`missing ${item.name}`);
+        await writeFile(filePath, item.bytes);
+        const { mtimeMs } = await stat(filePath);
+        const hash = sha256(item.bytes);
+        const rows = db.all<{ id: string }>(
+          "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+          [doc.id],
+        );
+        passageIdsBefore.set(
+          doc.id,
+          rows.map((r) => r.id),
+        );
+        db.run("UPDATE passages SET content_hash = ? WHERE document_id = ?", [hash, doc.id]);
+        db.run("UPDATE document_pages SET content_hash = ? WHERE document_id = ?", [hash, doc.id]);
+        db.run(
+          `UPDATE documents SET processing_version = 33, text_encoding = NULL,
+             content_hash = ?, size = ?, file_mtime_ms = ?
+           WHERE id = ?`,
+          [hash, BigInt(item.bytes.length), mtimeMs, doc.id],
+        );
+      }
+    } finally {
+      db.close();
+    }
+
+    const second = startCore(dataDir);
+    try {
+      const after = await waitForProcessing(
+        second,
+        initial.map((doc) => doc.id),
+      );
+      const dbAfter = openDatabase(join(dataDir, DATABASE_FILE));
+      let changedDocuments = 0;
+      try {
+        for (const doc of after) {
+          expect(doc.status, doc.name).toBe("ready");
+          const rows = dbAfter.all<{ id: string }>(
+            "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position",
+            [doc.id],
+          );
+          const idsNow = rows.map((r) => r.id);
+          if (JSON.stringify(idsNow) !== JSON.stringify(passageIdsBefore.get(doc.id))) {
+            changedDocuments++;
+          }
+          const { pages } = await second.readDocumentText(doc.id);
+          const beforeText = beforePassages.get(doc.id)?.map((p) => p.text);
+          expect(
+            pages.map((p) => p.text),
+            doc.name,
+          ).toEqual(beforeText);
+        }
+      } finally {
+        dbAfter.close();
+      }
+      expect(changedDocuments).toBe(0);
+      const editors = initial.find((each) => each.name === "Editors");
+      expect(editors).toBeDefined();
+      expect(await searchedFor(second, "编辑器", editors?.id ?? "")).toHaveLength(1);
+    } finally {
+      second.close();
+    }
+  });
+
+  test("one text: every class's Citation quote highlights in the viewer, and pre-change Documents open as main did", async () => {
+    const folder = await createSourceFolder();
+    const brokenUtf8 = new Uint8Array(
+      new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
+    );
+    brokenUtf8[brokenUtf8.findIndex((byte) => byte >= 0xe0)] = 0xff;
+    const classes: {
+      name: string;
+      bytes: Uint8Array;
+      expectedEncoding: string;
+      quote: string;
+    }[] = [
+      {
+        name: "Big5 note.txt",
+        bytes: encode("big5", TAIWAN),
+        expectedEncoding: "big5",
+        quote: "營業收入較去年同期增加百分之十二",
+      },
+      {
+        name: "Shift-JIS memo.md",
+        bytes: encode("shift_jis", `# 会議\n\n${JAPANESE}`),
+        expectedEncoding: "shift_jis",
+        quote: "来週の月曜日に行います",
+      },
+      {
+        name: "Latin names.csv",
+        bytes: encode("windows-1252", "Name,Stadt\nJörg Müller,Köln\nBärbel Schäfer,Düsseldorf\n"),
+        expectedEncoding: "windows-1252",
+        quote: "Bärbel Schäfer",
+      },
+      {
+        name: "Declared page.html",
+        bytes: encode("euc-jp", '<html><head><meta charset="euc-jp"></head><p>山田太郎</p>'),
+        expectedEncoding: "euc-jp",
+        quote: "山田太郎",
+      },
+      {
+        name: "Damaged UTF-8.txt",
+        bytes: brokenUtf8,
+        expectedEncoding: "utf-8",
+        quote: "港口费用为一百二十万元",
+      },
+    ];
+    for (const item of classes) await writeSourceFile(folder, item.name, item.bytes);
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    try {
+      const documents = await linkAndProcess(core, folder);
+      for (const item of classes) {
+        const doc = documents.find((each) => each.path.endsWith(`/${item.name}`));
+        expect(doc, item.name).toBeDefined();
+        if (!doc) continue;
+        expect(doc.textEncoding, item.name).toBe(item.expectedEncoding);
+        const bytes = await readFile(doc.path);
+        if (doc.kind === "csv") {
+          const viewed = extractCsv(bytes, undefined, doc.textEncoding);
+          expect(quoteInUnits(viewed.units, item.quote), item.name).not.toBeNull();
+        } else if (doc.kind === "html") {
+          const md = htmlMarkdown(bytes, doc.textEncoding);
+          const units = markdownUnits(md, { literal: true });
+          expect(
+            units.some((u) => findQuote(u.text, item.quote) !== null),
+            item.name,
+          ).toBe(true);
+        } else {
+          const decoded = decodeDocumentText(bytes, doc.textEncoding);
+          expect(decoded, item.name).not.toBeNull();
+          const units =
+            doc.kind === "markdown" ? markdownUnits(decoded ?? "") : lineUnits(decoded ?? "");
+          expect(
+            units.some((u) => findQuote(u.text, item.quote) !== null),
+            item.name,
+          ).toBe(true);
+        }
+      }
+
+      // A Document read before the change (`text_encoding = NULL`) opens in the viewer exactly as main did.
+      const legacyBytes = encode("big5", TAIWAN);
+      expect(decodeDocumentText(legacyBytes, null)).toBe(decodeAsMain(legacyBytes));
+      const legacyCsv = encode("windows-1251", "Имя;Сумма\nОльга;1200\n");
+      const viewedLegacyCsv = extractCsv(legacyCsv, undefined, null);
+      expect(viewedLegacyCsv.units.map((u) => u.text).join("\n")).toContain("1200");
+      expect(viewedLegacyCsv.units.map((u) => u.text).join("\n")).not.toContain("Ольга");
+    } finally {
+      core.close();
+    }
   });
 });
 

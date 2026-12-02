@@ -371,6 +371,8 @@ export interface TableJob {
   kind: "xlsx" | "csv";
   contentHash: string;
   readHiddenSheets: boolean;
+  /** Recorded `documents.text_encoding` for CSV files so whole-table reads match Passages (#4032). */
+  textEncoding?: string | null;
 }
 
 export type WorkerJob = ProcessingJob | MetadataJob | KeywordsJob | TextJob | TableJob;
@@ -400,6 +402,8 @@ type Processed =
       unread: { pages: number[]; message: string; forms?: true; picture?: true } | null;
       /** What of it wasn't read when the rest was (#740); null when all was. */
       parts: UnreadParts | null;
+      /** Text, Markdown, CSV, HTML and Transcript files: the encoding label used (#4032). */
+      textEncoding?: string | null;
       /** PDFs: the highlights and notes the file itself holds (#327). */
       fileAnnotations?: FileAnnotation[];
     }
@@ -588,7 +592,7 @@ async function readTable(job: TableJob): Promise<TableResult> {
     }
     const workbook =
       job.kind === "csv"
-        ? extractCsv(bytes, WHOLE_TABLE_LIMITS).workbook
+        ? extractCsv(bytes, WHOLE_TABLE_LIMITS, job.textEncoding).workbook
         : await readWorkbook(bytes, WHOLE_TABLE_LIMITS, undefined, job.readHiddenSheets);
     return {
       outcome: "table",
@@ -914,6 +918,7 @@ async function processBytes(
         pages,
         unread,
         parts,
+        ...(extracted.textEncoding !== undefined && { textEncoding: extracted.textEncoding }),
         ...(extracted.fileAnnotations && { fileAnnotations: extracted.fileAnnotations }),
       },
       firstPages,

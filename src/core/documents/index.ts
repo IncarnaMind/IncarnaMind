@@ -232,6 +232,7 @@ interface DocumentRow {
   file_created_ns: string | null;
   file_properties: string | null;
   speakers: string | null;
+  text_encoding: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -334,7 +335,7 @@ const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   tagging_error_message, tagging_error_resets_at, embedding_model, path, linked_folder_id, file_status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
-  file_created_ns, file_properties, speakers, created_at,
+  file_created_ns, file_properties, speakers, text_encoding, created_at,
   updated_at`;
 
 /** What IncarnaMind wrote the file as (#80), from its stored kind; a kind a newer version wrote counts as an export. */
@@ -893,6 +894,7 @@ export function createDocuments(options: DocumentsOptions) {
       importedAs: importedMindOf(row.id),
       handedBy: handedByOf(row.id),
       citedBy: row.cited_by,
+      textEncoding: row.text_encoding,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -1572,12 +1574,13 @@ export function createDocuments(options: DocumentsOptions) {
             : null;
       const parts =
         result.outcome === "failed" || result.parts == null ? null : JSON.stringify(result.parts);
+      const textEncoding = result.outcome === "ready" ? (result.textEncoding ?? null) : null;
       db.run(
         `UPDATE documents SET status = ?, page_count = ?, failure_reason = ?, failure_message = ?,
            unread_parts = ?, processing_version = ?, keywords_version = ?, embedding_model = ?,
            embedding_dimensions = CASE WHEN ? THEN embedding_dimensions END,
            content_hash = ?, size = ?, file_status = 'available', creation_date = ?,
-           title = ?, file_properties = ?, metadata_version = ?, updated_at = ?
+           title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, updated_at = ?
          WHERE id = ?`,
         [
           status,
@@ -1597,6 +1600,7 @@ export function createDocuments(options: DocumentsOptions) {
           result.title,
           storedFileProperties(result.properties),
           BigInt(METADATA_VERSION),
+          textEncoding,
           at,
           job.documentId,
         ],
@@ -1716,7 +1720,8 @@ export function createDocuments(options: DocumentsOptions) {
       });
     }
     const readHiddenSheets = row.read_hidden_sheets === 1;
-    const key = `${documentId}\u0000${contentHash}\u0000${readHiddenSheets ? 1 : 0}`;
+    const textEncoding = row.text_encoding;
+    const key = `${documentId}\u0000${contentHash}\u0000${readHiddenSheets ? 1 : 0}\u0000${textEncoding ?? ""}`;
     const load = wholeTables.load(
       key,
       documentId,
@@ -1732,6 +1737,7 @@ export function createDocuments(options: DocumentsOptions) {
             kind: row.kind as "xlsx" | "csv",
             contentHash,
             readHiddenSheets,
+            textEncoding,
           };
           tableReads.set(job, resolve);
           processor.enqueue(job);

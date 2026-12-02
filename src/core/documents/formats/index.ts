@@ -37,7 +37,7 @@ export async function extractUnits(
 export async function readUnits(
   kind: Exclude<DocumentKind, "pdf" | "image">,
   bytes: Uint8Array,
-): Promise<{ units: TextUnit[]; unsure: boolean }> {
+): Promise<{ units: TextUnit[]; unsure: boolean; encoding: string | null }> {
   switch (kind) {
     case "text":
     case "markdown":
@@ -56,33 +56,41 @@ export async function readUnits(
       return {
         units: units.map(({ start: _start, end: _end, ...unit }) => unit),
         unsure: read.unsure,
+        encoding: read.encoding,
       };
     }
     case "docx":
-      return { units: (await extractDocx(bytes)).units, unsure: false };
+      return { units: (await extractDocx(bytes)).units, unsure: false, encoding: null };
     case "pptx":
-      return { units: (await extractPptx(bytes)).units, unsure: false };
+      return { units: (await extractPptx(bytes)).units, unsure: false, encoding: null };
     case "xlsx":
-      return { units: (await extractXlsx(bytes)).units, unsure: false };
+      return { units: (await extractXlsx(bytes)).units, unsure: false, encoding: null };
     case "csv": {
-      const { units, unsure } = extractCsv(bytes);
-      return { units, unsure };
+      const { units, unsure, encoding } = extractCsv(bytes);
+      return { units, unsure, encoding };
     }
     case "web":
-      return { units: webUnits(new TextDecoder().decode(bytes)), unsure: false };
+      return { units: webUnits(new TextDecoder().decode(bytes)), unsure: false, encoding: null };
     case "transcript": {
       const read = readText(bytes);
       if (read === null) {
         throw new ExtractionError("binary", "The file holds binary data, not text.");
       }
-      return { units: transcriptUnits(readVtt(read.text)), unsure: read.unsure };
+      return {
+        units: transcriptUnits(readVtt(read.text)),
+        unsure: read.unsure,
+        encoding: read.encoding,
+      };
     }
   }
 }
 
 /** An RTF or HTML file's text as Markdown. */
-function convertedText(kind: "rtf" | "html", bytes: Uint8Array): { text: string; unsure: boolean } {
-  if (kind === "rtf") return { text: rtfMarkdown(bytes), unsure: false };
-  const { markdown, unsure } = readHtml(bytes);
-  return { text: markdown, unsure };
+function convertedText(
+  kind: "rtf" | "html",
+  bytes: Uint8Array,
+): { text: string; unsure: boolean; encoding: string | null } {
+  if (kind === "rtf") return { text: rtfMarkdown(bytes), unsure: false, encoding: null };
+  const { markdown, unsure, encoding } = readHtml(bytes);
+  return { text: markdown, unsure, encoding };
 }

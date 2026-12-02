@@ -7,7 +7,9 @@
  * Each file has the text it was written from, or the text the app showed before when that is
  * the right reading. Seeded, so the table is the same on every run.
  */
+
 import { JOYO_BY_FREQUENCY } from "../../src/core/documents/commonCharacters";
+import { decodeAsMain } from "../../src/core/documents/decode";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
 import { encodable, encode } from "./encodings";
@@ -75,14 +77,17 @@ export function readRightBefore(count: number): { gbk: CorpusFile[]; utf8: Corpu
         "名称,说明,数量",
         ...Array.from(
           { length: 2 + Math.floor(random() * 8) },
-          (_, row) => `${pick(hanRuns(pick(chinese)))},${pick(chinese).replaceAll(",", "，")},${row * 7}`,
+          (_, row) =>
+            `${pick(hanRuns(pick(chinese)))},${pick(chinese).replaceAll(",", "，")},${row * 7}`,
         ),
       ]
         .join("\n")
         .concat("\n"),
     () => `${pick(english)}\n${pick(chinese)}\n${pick(english)}\n${pick(chinese)}\n`,
   ];
-  const texts = Array.from({ length: count }, (_, at) => (shapes[at % shapes.length] as () => string)());
+  const texts = Array.from({ length: count }, (_, at) =>
+    (shapes[at % shapes.length] as () => string)(),
+  );
   return {
     gbk: texts.map((text) => ({ bytes: gbk(text), text })),
     utf8: texts.map((text) => ({ bytes: utf8(text), text })),
@@ -93,7 +98,9 @@ export function readRightBefore(count: number): { gbk: CorpusFile[]; utf8: Corpu
 export function hanBetweenLatin(count: number): CorpusFile[] {
   const random = seeded(1);
   const pick = pickWith(random);
-  const runs = [...new Set(chineseStrings().flatMap(hanRuns))].filter((run) => [...run].length <= 4);
+  const runs = [...new Set(chineseStrings().flatMap(hanRuns))].filter(
+    (run) => [...run].length <= 4,
+  );
   const words = englishWords();
   const capital = () => String.fromCharCode(65 + Math.floor(random() * 26));
   const shapes: (() => string)[] = [
@@ -228,7 +235,9 @@ export function singleByteWords(language: string, count: number): CorpusFile[] {
 /** Kanji-only EUC-JP of `length` common kanji, as a name or a heading is. */
 export function kanjiOnly(length: number, count: number): CorpusFile[] {
   const random = seeded(length * 7);
-  const common = [...JOYO_BY_FREQUENCY].slice(0, 1500).filter((kanji) => encodable("euc-jp", kanji));
+  const common = [...JOYO_BY_FREQUENCY]
+    .slice(0, 1500)
+    .filter((kanji) => encodable("euc-jp", kanji));
   const pick = pickWith(random);
   return Array.from({ length: count }, () => {
     const text = `${Array.from({ length }, () => pick(common)).join("")}\n`;
@@ -266,7 +275,9 @@ export function utf8WithOneBadByte(count: number): CorpusFile[] {
   const english = englishStrings();
   return Array.from({ length: count }, (_, at) => {
     const text =
-      at % 2 === 0 ? `${pick(chinese)}\n${pick(english)}\n` : `${pick(english)}\n${pick(chinese)}\n`;
+      at % 2 === 0
+        ? `${pick(chinese)}\n${pick(english)}\n`
+        : `${pick(english)}\n${pick(chinese)}\n`;
     const bytes = utf8(text);
     const leads = [...bytes.keys()].filter((index) => (bytes[index] ?? 0) >= 0xe0);
     const broken = pick(leads);
@@ -289,10 +300,10 @@ export function controlDelimited(): CorpusFile[] {
   ]);
 }
 
-/** Each byte beyond ASCII alone in a file: as it showed before. */
+/** Each byte beyond ASCII alone in a file: as main showed it (strict UTF-8, strict GB18030, lossy UTF-8). */
 export function oneByteFiles(): CorpusFile[] {
   return Array.from({ length: 128 }, (_, at) => {
     const bytes = new Uint8Array([0x80 + at]);
-    return { bytes, text: new TextDecoder("gb18030").decode(bytes) };
+    return { bytes, text: decodeAsMain(bytes) ?? "" };
   });
 }

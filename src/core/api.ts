@@ -5061,6 +5061,13 @@ export interface Document {
    * source: it is evidence only for the sentences that cite it.
    */
   citedBy: string | null;
+  /**
+   * Encoding label used when a text, Markdown, CSV or HTML Document's Passages were built
+   * (#4032), so the viewer decodes the file identically. Null for other kinds, before processing,
+   * or when read by an older build (or kept on upgrade), in which case the viewer decodes as
+   * before.
+   */
+  textEncoding: string | null;
   /** When the Document was added to IncarnaMind. ISO 8601, UTC. */
   createdAt: string;
   /** ISO 8601, UTC. */

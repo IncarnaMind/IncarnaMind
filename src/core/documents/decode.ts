@@ -3,7 +3,14 @@
  * no Node imports: processing uses it, and so does the Document viewer in the renderer, so the
  * text the viewer shows (and searches for a quote) is exactly the text Passages came from.
  */
-import { chooseEncoding } from "./encodingChoice";
+import {
+  chooseEncoding,
+  isNearlyValidUtf8,
+  resolveImplausibleUtf8,
+  SAMPLE_BYTES,
+  sampleWindow,
+  utf8Implausible,
+} from "./encodingChoice";
 
 /** A text file's text, as read. */
 export interface ReadText {
@@ -13,52 +20,170 @@ export interface ReadText {
    * with confidence, or some of its bytes are no character in it.
    */
   unsure: boolean;
+  /** The encoding label used to decode the bytes (stored in `documents.text_encoding`). */
+  encoding: string;
 }
 
+/** Control codes no text uses, or a replacement character: leaves a reading unsure. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: detects stray C0/C1 control codes and U+FFFD (#4032).
+const UNREADABLE_CHAR = /[\u0001-\u0008\u000e-\u001a\u001c-\u001f\u007f-\u009f\ufffd]/;
+
 /**
- * Decodes a TXT, Markdown or CSV file: UTF-8 or UTF-16 with a byte-order mark; UTF-16 without
- * one, told by the zero bytes on every other byte; valid UTF-8; otherwise the encoding its bytes
- * give most evidence of (see `chooseEncoding`). Zero bytes are left out, a character overstruck
- * with a backspace is read once, and line endings become "\n". Null if the bytes are binary
- * data: zero bytes and control codes no text encoding writes (`isBinary`).
+ * Decodes a TXT, Markdown or CSV file following an order of trust (#4032):
+ * 1. UTF-16 with a byte-order mark, or unmarked UTF-16 told by zero bytes on every other byte.
+ * 2. Strict UTF-8 (main's first choice), checked for implausible GBK-as-UTF-8 collisions.
+ * 3. Nearly-valid UTF-8 (valid multibyte characters far outnumber damaged bytes): lossy UTF-8,
+ *    flagged, as main showed it.
+ * 4. Otherwise `chooseEncoding`, where strict GB18030 stays unless the two-sided test passes.
+ *
+ * Zero bytes are left out, a character overstruck with a backspace is read once, and line endings
+ * become "\n". Null if the bytes are binary data (`isBinary`).
  */
 export function readText(bytes: Uint8Array): ReadText | null {
   const marked = byteOrderMark(bytes) ?? utf16WithoutMark(bytes);
-  if (marked) return readDecoded(new TextDecoder(marked).decode(bytes), true);
-  const utf8 = strictly("utf-8", bytes);
-  if (utf8 !== null && !bytes.includes(0)) return readDecoded(utf8, true);
-  const choice = utf8 === null ? chooseEncoding(bytes) : null;
+  if (marked) return readDecoded(new TextDecoder(marked).decode(bytes), true, marked);
+
+  const { sample, whole } = sampleWindow(bytes);
+  const sampleUtf8 = strictlySample("utf-8", sample, whole);
+  const utf8 =
+    sampleUtf8 === null ? null : whole && sample === bytes ? sampleUtf8 : strictly("utf-8", bytes);
+
+  if (utf8 !== null) {
+    if (!bytes.includes(0)) {
+      if (utf8Implausible(sampleUtf8 ?? utf8)) {
+        const resolved = resolveImplausibleUtf8(bytes, utf8);
+        return readDecoded(resolved.text, resolved.sure, resolved.encoding);
+      }
+      return readDecoded(utf8, true, "utf-8");
+    }
+    if (isBinary(bytes)) return null;
+    // "一一" in UTF-16 is "\0N\0N": too few characters to tell from two letters and their zero bytes.
+    return readDecoded(utf8, utf16Zeros(bytes) === null, "utf-8");
+  }
+
+  if (isNearlyValidUtf8(bytes)) {
+    if (isBinary(bytes)) return null;
+    return readDecoded(new TextDecoder("utf-8").decode(bytes), false, "utf-8");
+  }
+
+  const choice = chooseEncoding(bytes);
   // UTF-16's bytes hold zeros and control codes of its own: its characters tell binary data.
-  const utf16 = choice?.encoding.startsWith("utf-16") === true;
-  if (utf16 && choice ? hasBinaryCharacters(choice.text) : isBinary(bytes)) return null;
-  // "一一" in UTF-16 is "\0N\0N": too few characters to tell from two letters and their zero bytes.
-  if (utf8 !== null) return readDecoded(utf8, utf16Zeros(bytes) === null);
-  return choice && readDecoded(choice.text, choice.sure);
+  const utf16 = choice.encoding.startsWith("utf-16");
+  if (utf16 ? hasBinaryCharacters(choice.text) : isBinary(bytes)) return null;
+  return readDecoded(choice.text, choice.sure, choice.encoding);
 }
 
-/** `readText`'s text alone: what the viewer shows. */
+/** `readText`'s text alone: what an auto-detecting caller shows. */
 export const decodeText = (bytes: Uint8Array): string | null => readText(bytes)?.text ?? null;
 
 /**
- * Binary data, by its bytes alone (#4032): more than one in fifty of them are zero bytes or
- * control codes that no text encoding writes, and at least a few. Random bytes give one in ten;
- * text, a stray one.
+ * Decodes bytes exactly as main did before #4032: UTF-16 by its byte-order mark, else strict
+ * UTF-8, else strict GB18030, else lossy UTF-8; null if any zero byte appears. Used by the viewer
+ * when a stored Document has `text_encoding = NULL` (read before this change, or kept on upgrade).
  */
-export function isBinary(bytes: Uint8Array): boolean {
-  let controls = 0;
-  for (const byte of bytes) if (isBinaryByte(byte)) controls++;
-  return controls >= 4 && controls * 50 > bytes.length;
+export function decodeAsMain(bytes: Uint8Array): string | null {
+  const encoding = byteOrderMark(bytes);
+  let text: string | undefined;
+  if (encoding) {
+    text = new TextDecoder(encoding).decode(bytes);
+  } else {
+    for (const candidate of ["utf-8", "gb18030"]) {
+      const decoded = strictly(candidate, bytes);
+      if (decoded !== null) {
+        text = decoded;
+        break;
+      }
+    }
+    text ??= new TextDecoder("utf-8").decode(bytes);
+  }
+  if (text.includes("\u0000")) return null;
+  return text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
 }
 
-/** `isBinary` for UTF-16, by its characters: those of the bytes no text encoding writes. */
-function hasBinaryCharacters(text: string): boolean {
+/** Decodes bytes using a recorded `documents.text_encoding` label, matching `readDecoded`. */
+export function decodeWithEncoding(bytes: Uint8Array, encoding: string): string | null {
+  try {
+    const raw = new TextDecoder(encoding).decode(bytes);
+    return normalizeText(raw);
+  } catch {
+    return decodeText(bytes);
+  }
+}
+
+/**
+ * Viewer decoder for a stored Document (#4032):
+ * - `null`: read before `text_encoding` existed (or stored Passages kept on upgrade) -> as main did.
+ * - `string`: decode with the exact encoding label recorded when its Passages were built.
+ * - `undefined`: no recorded Document -> auto-detect via `decodeText`.
+ */
+export function decodeDocumentText(
+  bytes: Uint8Array,
+  textEncoding: string | null | undefined,
+): string | null {
+  if (textEncoding === null) return decodeAsMain(bytes);
+  if (typeof textEncoding === "string") return decodeWithEncoding(bytes, textEncoding);
+  return decodeText(bytes);
+}
+
+/**
+ * Binary data, by its bytes alone (#4032): many NUL bytes (not UTF-16), or more than one in fifty
+ * binary control bytes across multiple control codes (or over a quarter of the file). Text exported
+ * with a single repeating field delimiter (such as ^A) is still text, not binary.
+ * Samples large files (head + middle) so 30 MB reads stay fast.
+ */
+export function isBinary(bytes: Uint8Array): boolean {
+  if (bytes.length <= SAMPLE_BYTES * 2) return isBinarySlice(bytes);
+  const mid = Math.floor(bytes.length / 2) - Math.floor(SAMPLE_BYTES / 2);
+  return (
+    isBinarySlice(bytes.subarray(0, SAMPLE_BYTES)) ||
+    isBinarySlice(bytes.subarray(mid, mid + SAMPLE_BYTES))
+  );
+}
+
+function isBinarySlice(bytes: Uint8Array): boolean {
+  let nuls = 0;
   let controls = 0;
-  for (let at = 0; at < text.length; at++) if (isBinaryByte(text.charCodeAt(at))) controls++;
-  return controls >= 4 && controls * 50 > text.length;
+  let firstControl = -1;
+  let distinctControls = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i] as number;
+    if (byte === 0) {
+      nuls++;
+      controls++;
+    } else if (isBinaryByte(byte)) {
+      controls++;
+      if (firstControl === -1) {
+        firstControl = byte;
+        distinctControls = 1;
+      } else if (byte !== firstControl) {
+        distinctControls = 2;
+      }
+    }
+  }
+  if (nuls >= 4 && nuls * 50 > bytes.length) return true;
+  if (controls < 4 || controls * 50 <= bytes.length) return false;
+  // A single non-NUL field delimiter (^A, FS/GS/RS/US) in readable text isn't binary data.
+  if (nuls === 0 && distinctControls === 1 && controls * 4 < bytes.length) return false;
+  return true;
+}
+
+/** `isBinary` for UTF-16, by its characters: sampled on large files. */
+function hasBinaryCharacters(text: string): boolean {
+  const len = Math.min(text.length, SAMPLE_BYTES);
+  let controls = 0;
+  for (let at = 0; at < len; at++) if (isBinaryByte(text.charCodeAt(at))) controls++;
+  return controls >= 4 && controls * 50 > len;
 }
 
 const isBinaryByte = (byte: number) =>
   byte <= 0x08 || (byte >= 0x0e && byte <= 0x1a) || (byte >= 0x1c && byte <= 0x1f) || byte === 0x7f;
+
+/** Strips NULs, collapses overstruck backspaces, and normalises line endings to "\n". */
+function normalizeText(text: string): string {
+  const noNul = text.includes("\u0000") ? text.replaceAll("\u0000", "") : text;
+  const noBs = overstruckOnce(noNul);
+  return noBs.includes("\r") ? noBs.replace(/\r\n?/g, "\n") : noBs;
+}
 
 /**
  * Decoded text as a Document reads it. `sure`: the encoding was told with confidence. Zero bytes
@@ -66,16 +191,10 @@ const isBinaryByte = (byte: number) =>
  * backspace, as manual pages print bold and underlined letters, is read once. Any other control
  * code no text uses, or a character that couldn't be decoded, leaves the text unsure.
  */
-export function readDecoded(text: string, sure: boolean): ReadText {
-  const kept = overstruckOnce(
-    text.includes("\u0000") ? text.replaceAll("\u0000", "") : text,
-  ).replace(/\r\n?/g, "\n");
-  let unreadable = false;
-  for (let at = 0; at < kept.length && !unreadable; at++) {
-    const code = kept.charCodeAt(at);
-    unreadable = code === 0xfffd || isStrayControl(code);
-  }
-  return { text: kept, unsure: !sure || unreadable };
+export function readDecoded(text: string, sure: boolean, encoding = "utf-8"): ReadText {
+  const kept = normalizeText(text);
+  const unreadable = UNREADABLE_CHAR.test(kept);
+  return { text: kept, unsure: !sure || unreadable, encoding };
 }
 
 /** "N\bN" and "_\bN" as "N": a character and the backspace after it are left out. */
@@ -93,11 +212,6 @@ function overstruckOnce(text: string): string {
 
 const BACKSPACE = "\u0008";
 
-/** A C0 or C1 control code that isn't a tab, a line or page break, or an escape. */
-const isStrayControl = (code: number): boolean =>
-  (code < 0x20 && !(code >= 0x09 && code <= 0x0d) && code !== 0x1b) ||
-  (code >= 0x7f && code <= 0x9f);
-
 function byteOrderMark(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
@@ -113,24 +227,30 @@ function byteOrderMark(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
 function utf16WithoutMark(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
   const zeros = utf16Zeros(bytes);
   if (zeros === null || zeros.many < 4) return null;
-  return strictly(zeros.encoding, bytes) === null ? null : zeros.encoding;
+  const sampleLen = Math.min(bytes.length, SAMPLE_BYTES) & ~1;
+  const sample = bytes.subarray(0, sampleLen);
+  if (strictlySample(zeros.encoding, sample, sampleLen === bytes.length) === null) return null;
+  return sampleLen === bytes.length || strictly(zeros.encoding, bytes) !== null
+    ? zeros.encoding
+    : null;
 }
 
 /**
  * Zero bytes as UTF-16 writes them: on every other byte, for at least half the characters, with
- * almost none on the bytes between. Null if the bytes don't have them.
+ * almost none on the bytes between. Null if the bytes don't have them. Sampled on large files.
  */
 function utf16Zeros(bytes: Uint8Array): { many: number; encoding: "utf-16le" | "utf-16be" } | null {
   if (bytes.length < 4 || bytes.length % 2 !== 0) return null;
+  const limit = Math.min(bytes.length, SAMPLE_BYTES) & ~1;
   let even = 0;
   let odd = 0;
-  for (let at = 0; at < bytes.length; at += 2) {
+  for (let at = 0; at < limit; at += 2) {
     if (bytes[at] === 0) even++;
     if (bytes[at + 1] === 0) odd++;
   }
   const [many, few, encoding] =
     odd >= even ? [odd, even, "utf-16le" as const] : [even, odd, "utf-16be" as const];
-  if (many < 2 || many * 2 < bytes.length / 2 || few * 4 > many) return null;
+  if (many < 2 || many * 2 < limit / 2 || few * 4 > many) return null;
   return { many, encoding };
 }
 
@@ -138,6 +258,14 @@ function utf16Zeros(bytes: Uint8Array): { many: number; encoding: "utf-16le" | "
 function strictly(encoding: string, bytes: Uint8Array): string | null {
   try {
     return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function strictlySample(encoding: string, sample: Uint8Array, whole: boolean): string | null {
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(sample, { stream: !whole });
   } catch {
     return null;
   }

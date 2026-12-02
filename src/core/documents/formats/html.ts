@@ -8,7 +8,7 @@
  * a Markdown file. Pure: the worker indexes with it and the viewer shows what
  * it made.
  */
-import { type ReadText, readDecoded, readText } from "../decode";
+import { decodeAsMain, decodeWithEncoding, type ReadText, readDecoded, readText } from "../decode";
 import { ExtractionError } from "./errors";
 import { decodeHtmlEntities } from "./htmlEntities";
 
@@ -144,21 +144,30 @@ interface Block {
 /**
  * A saved .html file's text as Markdown, with its headings. Throws
  * `ExtractionError` when the bytes aren't text, or are too large to read here.
+ * `textEncoding`: when given from a stored Document, decodes with that recorded reading (`null`
+ * decodes as before #4032) so the viewer matches Passages.
  */
-export function htmlMarkdown(bytes: Uint8Array): string {
-  return readHtml(bytes).markdown;
+export function htmlMarkdown(bytes: Uint8Array, textEncoding?: string | null): string {
+  return readHtml(bytes, textEncoding).markdown;
 }
 
 /** As `htmlMarkdown`, saying whether some of its characters may not have been read right (#4032). */
-export function readHtml(bytes: Uint8Array): { markdown: string; unsure: boolean } {
+export function readHtml(
+  bytes: Uint8Array,
+  textEncoding?: string | null,
+): { markdown: string; unsure: boolean; encoding: string } {
   if (bytes.byteLength > MAX_HTML_BYTES) {
     throw new ExtractionError("too-large", "Too large to open (limit 64 MB).");
   }
-  const source = decodeHtml(bytes);
+  const source = decodeHtml(bytes, textEncoding);
   if (source === null) {
     throw new ExtractionError("binary", "The file holds binary data, not text.");
   }
-  return { markdown: htmlTextToMarkdown(source.text), unsure: source.unsure };
+  return {
+    markdown: htmlTextToMarkdown(source.text),
+    unsure: source.unsure,
+    encoding: source.encoding,
+  };
 }
 
 /** The encoding a byte-order mark names, if there is one. */
@@ -222,14 +231,23 @@ function declaredCharset(bytes: Uint8Array): string | null {
  * platform knows), else as a text file is read (`readText`). An unknown label
  * falls back the same way. Null when the bytes are binary.
  */
-function decodeHtml(bytes: Uint8Array): ReadText | null {
+function decodeHtml(bytes: Uint8Array, textEncoding?: string | null): ReadText | null {
+  if (typeof textEncoding === "string") {
+    const text = decodeWithEncoding(bytes, textEncoding);
+    return text === null ? null : { text, unsure: false, encoding: textEncoding };
+  }
   const label = bomCharset(bytes) ?? declaredCharset(bytes);
   if (label !== null) {
     try {
-      return readDecoded(new TextDecoder(label).decode(bytes), true);
+      const decoder = new TextDecoder(label);
+      return readDecoded(decoder.decode(bytes), true, decoder.encoding);
     } catch {
       // A label the platform doesn't know: read as a text file is.
     }
+  }
+  if (textEncoding === null) {
+    const text = decodeAsMain(bytes);
+    return text === null ? null : { text, unsure: false, encoding: "utf-8" };
   }
   return readText(bytes);
 }

@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import type { Document } from "../../../core/api";
-import { decodeText } from "../../../core/documents/decode";
+import { decodeDocumentText } from "../../../core/documents/decode";
 import { ExtractionError } from "../../../core/documents/formats/errors";
 import { htmlMarkdown } from "../../../core/documents/formats/html";
 import { rtfMarkdown } from "../../../core/documents/formats/rtf";
@@ -84,8 +84,8 @@ export function TextView({ document, target }: { document: Document; target: Vie
             document.kind === "rtf"
               ? rtfMarkdown(bytes)
               : document.kind === "html"
-                ? htmlMarkdown(bytes)
-                : decodeText(bytes);
+                ? htmlMarkdown(bytes, document.textEncoding)
+                : decodeDocumentText(bytes, document.textEncoding);
           setLoaded(
             text === null
               ? { kind: "failed", key: "viewer.textUnreadable", message: "" }
@@ -125,7 +125,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
       },
     );
     return () => controller.abort();
-  }, [document.id, document.contentHash, attempt]);
+  }, [document.id, document.contentHash, document.textEncoding, attempt]);
 
   useCitedAreaFailure(
     loaded.kind === "missing"

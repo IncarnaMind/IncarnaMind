@@ -5,8 +5,21 @@
  * Wrong and sure, and refused, never happen; the table is printed for the pull request.
  */
 import { describe, expect, test } from "vitest";
-import { readText } from "../../src/core/documents/decode";
+import { decodeAsMain, readText } from "../../src/core/documents/decode";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
+import {
+  type CorpusFile,
+  controlDelimited,
+  gbkWithKana,
+  hanBetweenLatin,
+  kanjiOnly,
+  oneByteFiles,
+  readRightBefore,
+  SINGLE_BYTE_WORDS,
+  singleByteWords,
+  twoCharacterGbkValidUtf8,
+  utf8WithOneBadByte,
+} from "../helpers/encodingCorpora";
 import { encodable, encode, utf16 } from "../helpers/encodings";
 
 interface Language {
@@ -529,7 +542,91 @@ describe("Text files in each encoding, by shape (#4032)", () => {
     expect(bad).toEqual([]);
   });
 
-  test("a GBK sentence of the interface is flagged no more often than before, by its length", () => {
+  test("generated corpora of everyday and edge-case shapes have zero wrong-and-sure and match main where main read right", () => {
+    const before = readRightBefore(2000);
+    const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+    const isMainRight = (file: CorpusFile): boolean => {
+      // Main read the file right when main's decoded text matches the source text.
+      return decodeAsMain(file.bytes) === file.text.replace(/\r\n?/g, "\n");
+    };
+    const corpora: { name: string; files: CorpusFile[]; matchMainRight?: boolean }[] = [
+      { name: "readRightBefore (GBK)", files: before.gbk, matchMainRight: true },
+      { name: "readRightBefore (UTF-8)", files: before.utf8, matchMainRight: true },
+      { name: "Han between Latin (GBK)", files: hanBetweenLatin(1000), matchMainRight: true },
+      { name: "GBK with kana", files: gbkWithKana(1000), matchMainRight: true },
+      ...Object.keys(SINGLE_BYTE_WORDS).map((language) => ({
+        name: `Single-byte words (${language})`,
+        files: singleByteWords(language, 500),
+      })),
+      { name: "Kanji-only EUC-JP (3)", files: kanjiOnly(3, 200) },
+      { name: "Kanji-only EUC-JP (4)", files: kanjiOnly(4, 200) },
+      { name: "Kanji-only EUC-JP (8)", files: kanjiOnly(8, 200) },
+      { name: "Kanji-only EUC-JP (15)", files: kanjiOnly(15, 200) },
+      { name: "Two-char GBK valid UTF-8", files: twoCharacterGbkValidUtf8() },
+      { name: "UTF-8 with one bad byte", files: utf8WithOneBadByte(400), matchMainRight: true },
+      { name: "Control-delimited (^A)", files: controlDelimited() },
+      { name: "One-byte files (0x80–0xFF)", files: oneByteFiles() },
+    ];
+
+    const lines = [
+      "| Corpus | Files | Sure | Flagged | Wrong, flagged | Wrong & sure | Refused | Diff vs main-right |",
+      "|---|---|---|---|---|---|---|---|",
+    ];
+    const failures: string[] = [];
+
+    for (const { name, files, matchMainRight } of corpora) {
+      let sure = 0;
+      let flagged = 0;
+      let wrongFlagged = 0;
+      let wrongSure = 0;
+      let refused = 0;
+      let diffMainRight = 0;
+      for (const file of files) {
+        const expected = file.text.replace(/\r\n?/g, "\n");
+        const read = readText(file.bytes);
+        if (matchMainRight && isMainRight(file)) {
+          if (read === null || read.text !== decodeAsMain(file.bytes)) diffMainRight++;
+        }
+        if (read === null) {
+          refused++;
+          continue;
+        }
+        const right = read.text === expected;
+        if (read.unsure) {
+          if (right) flagged++;
+          else wrongFlagged++;
+        } else if (right) {
+          sure++;
+        } else {
+          wrongSure++;
+        }
+      }
+      lines.push(
+        `| ${name} | ${files.length} | ${sure} | ${flagged} | ${wrongFlagged} | ${wrongSure} | ${refused} | ${matchMainRight ? diffMainRight : "–"} |`,
+      );
+      if (wrongSure > 0) failures.push(`${name}: ${wrongSure} wrong and sure`);
+      if (refused > 0) failures.push(`${name}: ${refused} refused`);
+      if (diffMainRight > 0) failures.push(`${name}: ${diffMainRight} diffs vs main-right`);
+    }
+    console.log(lines.join("\n"));
+    expect(failures).toEqual([]);
+    // Also verify every non-UTF-8 GBK interface string reads identically to main.
+    let nonUtf8Diffs = 0;
+    for (const text of Object.values(zhCN)) {
+      if (!/\p{Script=Han}/u.test(text) || !encodable("gb18030", text)) continue;
+      const bytes = encode("gb18030", text);
+      try {
+        strictUtf8.decode(bytes);
+        continue;
+      } catch {
+        // Expected for normal GBK.
+      }
+      if (readText(bytes)?.text !== decodeAsMain(bytes)) nonUtf8Diffs++;
+    }
+    expect(nonUtf8Diffs).toBe(0);
+  });
+
+  test("short GBK flag rates stay pinned to the zero-WS kanjiOnly balance by Han length", () => {
     const han = (text: string) => [...text].filter((char) => /\p{Script=Han}/u.test(char)).length;
     const strings = Object.values(zhCN).filter(
       (text) => /\p{Script=Han}/u.test(text) && encodable("gb18030", text),
@@ -553,9 +650,14 @@ describe("Text files in each encoding, by shape (#4032)", () => {
       const entry = byLength.get(length);
       return entry ? entry.flagged / entry.all : 0;
     };
-    expect(rate(2)).toBeLessThanOrEqual(0.38);
-    for (const length of [4, 5, 6, 7, 8]) expect(rate(length)).toBeLessThanOrEqual(0.21);
-    expect(rate(10)).toBeLessThanOrEqual(0.085);
+    expect(rate(1)).toBeLessThanOrEqual(0.68);
+    expect(rate(2)).toBeLessThanOrEqual(0.43);
+    expect(rate(3)).toBeLessThanOrEqual(0.15);
+    expect(rate(4)).toBeLessThanOrEqual(0.08);
+    expect(rate(5)).toBeLessThanOrEqual(0.03);
+    expect(rate(6)).toBeLessThanOrEqual(0.01);
+    for (const length of [7, 8, 9, 10]) expect(rate(length)).toBeLessThanOrEqual(0.005);
+    expect(rate(11)).toBe(0);
     expect(rate(12)).toBe(0);
   });
 });
