@@ -3079,14 +3079,17 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(singleRow?.Document).toBe("Kept inside Private Folder");
     expect(singleRow?.["What it says"]).toBe("");
 
-    // Multi-part sentence: when any part is walled, every sibling part's explanation is withheld too,
-    // while verdicts, visible Passages (Tides) and the Kept inside row remain.
+    // Multi-part sentence: each Part is judged in its own checkClaim session with nothing of a
+    // sibling Part's reading in its prompt, so the open Part keeps its own explanation while the
+    // walled Part's explanation is withheld (#4050).
     const openPartRow = rows.find(
       (r) => r.Kind === "Part" && r.Sentence?.includes("Spring tides arrive monthly"),
     );
     expect(openPartRow?.Result).toBe("Contradicted");
     expect(openPartRow?.Document).toBe("Tides");
-    expect(openPartRow?.["What it says"]).toBe("");
+    expect(openPartRow?.["What it says"]).toBe(
+      "OPEN-TIDES-EXPLANATION says spring tides happen twice a month.",
+    );
     const walledPartRow = rows.find(
       (r) => r.Kind === "Part" && r.Sentence?.includes("private revenue doubled"),
     );
@@ -3108,14 +3111,15 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     expect(hashRow?.Document).toBe("Kept inside Private Folder");
     expect(hashRow?.["What it says"]).toBe("");
 
-    // HTML withholds sibling part explanations when any part is walled, and shows Kept inside Private Folder.
-    expect(csvText).not.toContain("OPEN-TIDES-EXPLANATION");
-    expect(htmlText).not.toContain("OPEN-TIDES-EXPLANATION");
+    // HTML keeps the independent open Part's explanation while showing Kept inside Private Folder
+    // and never leaking any walled Part's explanation.
+    expect(csvText).toContain("OPEN-TIDES-EXPLANATION");
+    expect(htmlText).toContain("OPEN-TIDES-EXPLANATION");
     expect(htmlText).toContain("Kept inside Private Folder");
   });
 
-  // protects=when part A of a two-part mark rests on a walled Passage and part B does not, every part's stored explanation and working line are withheld in CSV and PDF while keeping verdicts, visible Passages and the Kept inside row (#3973); fails_when=a sibling open part's reason or working line naming the walled source leaks into CSV or HTML.
-  test("withholds sibling part explanation and working line when another part of the mark is walled", async () => {
+  // protects=each Part is gated by its own read set (never sibling Parts): a Part that read a walled Document withholds its judge explanation and working line (showing only visible Tides quote for Contradicted), while an independent open Part that read only Tides keeps its own explanation (#3973, #4050); fails_when=walled Part wording leaks or an independent open Part loses its explanation.
+  test("gates each part's explanation and working line on its own read set (#3973, #4050)", async () => {
     const { printed, printer } = fakePrinter();
     const setup = await setUp({ printer });
     const { core, tides, localModel, out } = setup;
@@ -3197,6 +3201,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
                 verdict: "contradicted",
                 evidence: [tidesCite],
                 says: "Secret gulls says terns nest on the dunes, and Tides reports 2.4 m, not 5 m.",
+                readBeyondEvidence: [secretGulls.id],
                 versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
               },
             ],
@@ -3231,6 +3236,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
                 evidence: [tidesCite],
                 says: null,
                 workedOut: "SIBLING-WORKING-LINE: 7 - 2.4 = 4.6 from Secret gulls context.",
+                readBeyondEvidence: [secretGulls.id],
                 versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
               },
             ],
@@ -3328,7 +3334,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Result: "Contradicted",
       Document: "Tides",
       Quote: QUOTE,
-      "What it says": "",
+      "What it says": QUOTE,
     });
     const workPartARow = rows.find((r) => r.Kind === "Part" && r.Sentence === workPartAText);
     expect(workPartARow).toMatchObject({
@@ -3341,7 +3347,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       Result: "Contradicted",
       Document: "Tides",
       Quote: QUOTE,
-      "What it says": "",
+      "What it says": QUOTE,
     });
     expect(htmlText).toContain("Kept inside Walled Coast");
     expect(htmlText).toContain("Tides");
@@ -3947,12 +3953,17 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(
         noteMarksAfterMove.find((each) => each.check.text === unsup)?.check.unsupported?.reason,
       ).toContain("991");
-      // Agent's check_mind must withhold the reason while keeping verdicts and Document A.
+      // Agent's check_mind withholds judge free text while keeping verdicts, Document A, and the
+      // visible-evidence quote fallback for Contradicted; Unsupported stays null.
       expect(outOfReach.cmJson).not.toContain("991");
       expect(outOfReach.cmJson).not.toContain("1403");
       const cmContra = outOfReach.cm?.claims?.find((c) => c.sentence === contra);
       const cmUnsup = outOfReach.cm?.claims?.find((c) => c.sentence === unsup);
-      expect(cmContra).toMatchObject({ result: "contradicted", document: "Open A", says: null });
+      expect(cmContra).toMatchObject({
+        result: "contradicted",
+        document: "Open A",
+        says: "Port A logged 412 sailings in spring.",
+      });
       expect(cmUnsup).toMatchObject({ result: "unsupported", document: "Open A", says: null });
 
       // 3. Move B into a walled Folder (kept inside).
@@ -3972,13 +3983,13 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         expect(walledOut.htmlText).not.toContain(secret);
         expect(walledOut.cmJson).not.toContain(secret);
       }
-      // Verdicts, Document A and the "Kept inside …" line stay in CSV and PDF.
+      // Verdicts, Document A, Contradicted's visible-evidence fallback and the "Kept inside …" line stay in CSV and PDF.
       const csvContra = walledOut.rows.find((r) => r.Kind === "Sentence" && r.Sentence === contra);
       const csvUnsup = walledOut.rows.find((r) => r.Kind === "Sentence" && r.Sentence === unsup);
       expect(csvContra).toMatchObject({
         Result: "Contradicted",
         Document: "Open A",
-        "What it says": "",
+        "What it says": "Port A logged 412 sailings in spring.",
       });
       expect(csvUnsup).toMatchObject({
         Result: "Unsupported",
@@ -4003,12 +4014,13 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       ).toBe(true);
       expect(walledOut.htmlText).toContain("Kept inside Private Folder");
       expect(walledOut.htmlText).toContain("Open A");
-      // Agent's check_mind keeps verdicts and Open A, withholds says, and never names the walled Folder.
+      // Agent's check_mind keeps verdicts, Open A, and Contradicted's visible-evidence fallback
+      // while withholding Unsupported and never naming the walled Folder.
       expect(walledOut.cmJson).not.toContain("Private Folder");
       expect(walledOut.cm?.claims?.find((c) => c.sentence === contra)).toMatchObject({
         result: "contradicted",
         document: "Open A",
-        says: null,
+        says: "Port A logged 412 sailings in spring.",
       });
       expect(walledOut.cm?.claims?.find((c) => c.sentence === unsup)).toMatchObject({
         result: "unsupported",
@@ -4347,7 +4359,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(cmMultiContra?.parts?.[1]).toMatchObject({
         word: "contradicted",
         document: "Open A",
-        says: null,
+        says: "Port A logged 412 sailings in spring.",
       });
       const cmMultiUnsup = outOfReach.cm?.claims?.find((c) => c.sentence === multiUnsup);
       expect(cmMultiUnsup?.result).toBe("unsupported");
@@ -4799,7 +4811,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const out = await createTempDataFolder();
     await core.setOutputLocation(out);
     const sources = await createTempDataFolder();
-    const quoteA = "Port A logged 412 sailings in spring (not 991).";
+    const quoteA = "Port A logged 412 sailings in spring.";
     const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
     const fileB = await writeSourceFile(
       sources,
@@ -4989,19 +5001,22 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       };
 
       const openOut = await readAll();
-      expect(openOut.rows[0]?.["What it says"]).toContain("991");
-      expect(openOut.cm?.claims?.[0]?.says).toContain("991");
+      expect(openOut.rows[0]?.["What it says"]).toBe(quoteA);
+      expect(openOut.cm?.claims?.[0]?.says).toBe(quoteA);
 
       await core.assignDocumentGroup(ledgerB.id, otherFolder.id);
       const outOfReach = await readAll();
-      expect(outOfReach.rows[0]?.["What it says"]).toContain("991");
-      expect(outOfReach.cm?.claims?.[0]?.says).toBeNull();
+      expect(outOfReach.rows[0]?.["What it says"]).toBe(quoteA);
+      expect(outOfReach.cm?.claims?.[0]?.says).toBe(quoteA);
+      expect(JSON.stringify(outOfReach.cm)).not.toContain("991");
 
       await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
       const walledOut = await readAll();
-      expect(walledOut.rows[0]?.["What it says"]).toBe("");
+      expect(walledOut.rows[0]?.["What it says"]).toBe(quoteA);
       expect(walledOut.htmlText).toContain("Kept inside Private Folder");
-      expect(walledOut.cm?.claims?.[0]?.says).toBeNull();
+      expect(walledOut.htmlText).not.toContain("991");
+      expect(walledOut.cm?.claims?.[0]?.says).toBe(quoteA);
+      expect(JSON.stringify(walledOut.cm)).not.toContain("991");
       expect(JSON.stringify(walledOut.cm)).not.toContain("Private Folder");
     } finally {
       await agent.close();
@@ -5600,6 +5615,444 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(walledOut.cmJson).not.toContain("991");
       expect(walledOut.htmlText).toContain("Kept inside Private Folder");
       expect(walledOut.cmJson).not.toContain("Private Folder");
+    } finally {
+      await agent.close();
+    }
+  });
+
+  // protects=per-Part gating keeps an independent open Part's reason while withholding a sibling Part that read a walled or out-of-reach Document, relying on the invariant that each Part is judged in its own checkClaim session (#4050); fails_when=a walled sibling Part blanks an independent open Part or leaks its own walled reason.
+  test("gates each Part on its own read set without blanking independent sibling Parts (#4050)", async () => {
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(checkingModel({}), { printer });
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing provider");
+    const localModel = { providerId: provider.id, modelId: "local-model" };
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const sources = await createTempDataFolder();
+    const fileA = await writeSourceFile(
+      sources,
+      "Open A.md",
+      "# Open A\n\nPort A moved 412 tonnes in winter.",
+    );
+    const fileB = await writeSourceFile(
+      sources,
+      "Ledger B.md",
+      "# Ledger B\n\nPrivate berth moved 991 tonnes in winter.",
+    );
+    const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
+    if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
+
+    const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
+    const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
+    const walledFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(openA.id, openFolder.id);
+    await core.assignDocumentGroup(ledgerB.id, openFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const created = (await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Per-part gating", folderId: openFolder.id, markdown: "Seed." },
+      })) as { structuredContent?: { mindId?: string } };
+      const mindId = created.structuredContent?.mindId;
+      if (!mindId) throw new Error("Expected mindId");
+      const client = await connectToMind(core, mindId);
+
+      const part1Text = "Port A moved 500 tonnes in winter";
+      const part2Text = "private berth tonnage doubled";
+      const sentence = `${part1Text}, and ${part2Text}.`;
+      const citeA = {
+        documentId: openA.id,
+        documentName: openA.name,
+        contentHash: openA.contentHash,
+        passageId: "p-open-a-1",
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote: "Port A moved 412 tonnes in winter.",
+        check: "found" as const,
+        checkReason: null,
+      };
+      const openReason = "Open A puts winter tonnage at 412 tonnes, not 500.";
+      const walledReason = "Ledger B says 991 tonnes, not doubled.";
+
+      const mark = checkWithParts(
+        checked(openA, sentence, "contradicted", localModel, {
+          scope: { folderId: openFolder.id, widened: false },
+          evidence: citeA,
+        }),
+        [
+          {
+            ...pendingPart({ span: { start: 0, end: part1Text.length }, kind: "fact" }),
+            verdict: "contradicted",
+            evidence: [citeA],
+            says: openReason,
+            versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+          },
+          {
+            ...pendingPart({
+              span: { start: part1Text.length + 6, end: sentence.length - 1 },
+              kind: "fact",
+            }),
+            verdict: "unsupported",
+            evidence: [citeA],
+            says: walledReason,
+            unsupported: {
+              word: "overstated",
+              reason: walledReason,
+              covered: null,
+              uncovered: null,
+              quoted: citeA,
+            },
+            readBeyondEvidence: [ledgerB.id],
+            versions: [
+              { documentId: openA.id, contentHash: openA.contentHash },
+              { documentId: ledgerB.id, contentHash: ledgerB.contentHash },
+            ],
+          },
+        ],
+      );
+      writeMind(client, [
+        paragraph(randomUUID(), text(sentence, { type: "claimCheck", attrs: mark })),
+      ]);
+      await client.settled();
+
+      const readAll = async () => {
+        const saved = await core.saveCheckRecord(mindId);
+        if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+        const csvText = readFileSync(
+          join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const rows = recordRows(csvText);
+        const htmlText = printed.at(-1)?.body ?? "";
+        const cm = (await agent.callTool({ name: "check_mind", arguments: { mindId } })) as {
+          isError?: boolean;
+          structuredContent?: {
+            claims?: { sentence: string; parts?: { text: string; says: string | null }[] }[];
+          };
+        };
+        expect(cm.isError ?? false).toBe(false);
+        return {
+          csvText,
+          rows,
+          htmlText,
+          cm: cm.structuredContent,
+          cmJson: JSON.stringify(cm.structuredContent),
+        };
+      };
+
+      // Move B out of agent reach: Part 1 keeps its own open reason; Part 2 is withheld for agent only.
+      await core.assignDocumentGroup(ledgerB.id, otherFolder.id);
+      const outOfReach = await readAll();
+      expect(outOfReach.cmJson).not.toContain("991");
+      expect(outOfReach.cm?.claims?.[0]?.parts?.[0]?.says).toBe(openReason);
+      expect(outOfReach.cm?.claims?.[0]?.parts?.[1]?.says).toBeNull();
+      expect(outOfReach.csvText).toContain("991");
+
+      // Move B behind a wall: Part 1 still keeps its own open reason everywhere; Part 2 is withheld everywhere.
+      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+      const walledOut = await readAll();
+      expect(walledOut.csvText).not.toContain("991");
+      expect(walledOut.htmlText).not.toContain("991");
+      expect(walledOut.cmJson).not.toContain("991");
+      expect(
+        walledOut.rows.find((r) => r.Kind === "Part" && r.Sentence === part1Text)?.["What it says"],
+      ).toBe(openReason);
+      expect(
+        walledOut.rows.find((r) => r.Kind === "Part" && r.Sentence === part2Text)?.["What it says"],
+      ).toBe("");
+      expect(walledOut.htmlText).toContain(openReason);
+      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.cm?.claims?.[0]?.parts?.[0]?.says).toBe(openReason);
+      expect(walledOut.cm?.claims?.[0]?.parts?.[1]?.says).toBeNull();
+    } finally {
+      await agent.close();
+    }
+  });
+
+  // protects=Contradicted visible-evidence fallback emits a confirmed correction or visible quote only, blocks walled values smuggled into correction wording (including numeric boundaries), and keeps Unsupported withheld (#4050); fails_when=a walled figure leaks through correction.choices or Unsupported emits filtered text.
+  test("falls back strictly to verified visible evidence on Contradicted marks and blocks correction smuggling (#4050)", async () => {
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(checkingModel({}), { printer });
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing provider");
+    const localModel = { providerId: provider.id, modelId: "local-model" };
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const sources = await createTempDataFolder();
+    const fileA = await writeSourceFile(
+      sources,
+      "Open A.md",
+      [
+        "# Open A",
+        "",
+        "Margin was 6%.",
+        "Margin was 17%.",
+        "Margin was 70%.",
+        "Margin was 7.5%.",
+        "Margin was 0.7%.",
+        "Margin was 7,000.",
+        "Port A logged 412,000 sailings.",
+        "Margin was 7.",
+        "Margin was 7%.",
+        "Port A logged 412 sailings in spring.",
+        "Port A moved 1412 crates.",
+        "Port A stayed open all winter.",
+      ].join("\n\n"),
+    );
+    const fileB = await writeSourceFile(
+      sources,
+      "Ledger B.md",
+      "# Ledger B\n\nMargin was 7% and private sailings were 991.",
+    );
+    const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
+    if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
+
+    const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
+    const walledFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(openA.id, openFolder.id);
+    await core.assignDocumentGroup(ledgerB.id, openFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const created = (await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Contradicted fallback", folderId: openFolder.id, markdown: "Seed." },
+      })) as { structuredContent?: { mindId?: string } };
+      const mindId = created.structuredContent?.mindId;
+      if (!mindId) throw new Error("Expected mindId");
+      const client = await connectToMind(core, mindId);
+
+      let passageSeq = 0;
+      const citeFor = (quote: string) => ({
+        documentId: openA.id,
+        documentName: openA.name,
+        contentHash: openA.contentHash,
+        passageId: `p-open-a-${++passageSeq}`,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote,
+        check: "found" as const,
+        checkReason: null,
+      });
+
+      const makeContra = (
+        sentence: string,
+        quote: string,
+        says: string,
+        correction?: { from: string; wording: string },
+      ) => {
+        const citeA = citeFor(quote);
+        const corr = correction
+          ? { from: correction.from, choices: [{ wording: correction.wording, evidence: citeA }] }
+          : undefined;
+        return paragraph(
+          randomUUID(),
+          text(sentence, {
+            type: "claimCheck",
+            attrs: checkWithParts(
+              checked(openA, sentence, "contradicted", localModel, {
+                scope: { folderId: openFolder.id, widened: false },
+                evidence: citeA,
+                says,
+                ...(corr && { correction: corr }),
+              }),
+              [
+                {
+                  ...pendingPart({ span: { start: 0, end: sentence.length }, kind: "fact" }),
+                  verdict: "contradicted",
+                  evidence: [citeA],
+                  says,
+                  ...(corr && { correction: corr }),
+                  readBeyondEvidence: [ledgerB.id],
+                  versions: [
+                    { documentId: openA.id, contentHash: openA.contentHash },
+                    { documentId: ledgerB.id, contentHash: ledgerB.contentHash },
+                  ],
+                },
+              ],
+            ),
+          }),
+        );
+      };
+
+      // 1. Exact trap: A=6%, B=7% walled, judge puts 7% in correction pointing at A -> must reject 7% and show A's quote.
+      const sTrap = "Margin was 5%.";
+      // 2. Numeric boundary traps: "7" against 17%, 70%, 7.5%, 0.7%, 7,000; "412" against 412,000; "7%" against "7"; "-7%" against "7%".
+      const boundaryCases: [string, string, string, string][] = [
+        ["Margin was 2%.", "Margin was 17%.", "2%", "7"],
+        ["Margin was 3%.", "Margin was 70%.", "3%", "7"],
+        ["Margin was 4%.", "Margin was 7.5%.", "4%", "7"],
+        ["Margin was 8%.", "Margin was 0.7%.", "8%", "7"],
+        ["Margin was 9.", "Margin was 7,000.", "9", "7"],
+        ["Port A logged 500 sailings.", "Port A logged 412,000 sailings.", "500", "412"],
+        ["Margin was 11%.", "Margin was 7.", "11%", "7%"],
+        ["Margin was 12%.", "Margin was 7%.", "12%", "-7%"],
+      ];
+      // 3. Confirmed corrections (exact + comma-grouped equivalence).
+      const sConfirmed = "Port A logged 500 sailings in spring.";
+      const sGrouped = "Port A moved 900 crates.";
+      // 4. Visible quote fallback when no correction is stored.
+      const sNoCorr = "Port A closed all winter.";
+      // 5. Unsupported stays withheld.
+      const sUnsup = "Port A doubled its spring sailings.";
+      const citeUnsup = citeFor("Port A logged 412 sailings in spring.");
+
+      writeMind(client, [
+        makeContra(sTrap, "Margin was 6%.", "Ledger B says margin was 7%, not 5%.", {
+          from: "5%",
+          wording: "7%",
+        }),
+        ...boundaryCases.map(([s, q, from, wording]) =>
+          makeContra(s, q, `Ledger B puts it at ${wording} (991).`, { from, wording }),
+        ),
+        makeContra(
+          sConfirmed,
+          "Port A logged 412 sailings in spring.",
+          "Open A says 412 while Ledger B says 991.",
+          { from: "500", wording: "412" },
+        ),
+        makeContra(
+          sGrouped,
+          "Port A moved 1412 crates.",
+          "Open A moved 1,412 crates while Ledger B had 991.",
+          { from: "900", wording: "1,412" },
+        ),
+        makeContra(
+          sNoCorr,
+          "Port A stayed open all winter.",
+          "Open A stayed open while Ledger B logged 991.",
+        ),
+        paragraph(
+          randomUUID(),
+          text(sUnsup, {
+            type: "claimCheck",
+            attrs: checkWithParts(
+              checked(openA, sUnsup, "unsupported", localModel, {
+                scope: { folderId: openFolder.id, widened: false },
+                evidence: citeUnsup,
+                says: null,
+                unsupported: {
+                  word: "overstated",
+                  reason: "Ledger B says 991, not doubled.",
+                  covered: null,
+                  uncovered: null,
+                  quoted: citeUnsup,
+                },
+              }),
+              [
+                {
+                  ...pendingPart({ span: { start: 0, end: sUnsup.length }, kind: "fact" }),
+                  verdict: "unsupported",
+                  evidence: [citeUnsup],
+                  says: "Ledger B says 991, not doubled.",
+                  unsupported: {
+                    word: "overstated",
+                    reason: "Ledger B says 991, not doubled.",
+                    covered: null,
+                    uncovered: null,
+                    quoted: citeUnsup,
+                  },
+                  readBeyondEvidence: [ledgerB.id],
+                  versions: [
+                    { documentId: openA.id, contentHash: openA.contentHash },
+                    { documentId: ledgerB.id, contentHash: ledgerB.contentHash },
+                  ],
+                },
+              ],
+            ),
+          }),
+        ),
+      ]);
+      await client.settled();
+
+      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+
+      const saved = await core.saveCheckRecord(mindId);
+      if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+      const csvText = readFileSync(
+        join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+        "utf8",
+      );
+      const rows = recordRows(csvText);
+      const htmlText = printed.at(-1)?.body ?? "";
+      const cm = (await agent.callTool({ name: "check_mind", arguments: { mindId } })) as {
+        isError?: boolean;
+        structuredContent?: { claims?: { sentence: string; says: string | null }[] };
+      };
+      expect(cm.isError ?? false).toBe(false);
+      const cmJson = JSON.stringify(cm.structuredContent);
+
+      // Nothing from walled Ledger B may enter CSV, PDF or check_mind.
+      for (const secret of ["991", "Ledger B", "The Document gives 7%", "The Document gives 7,"]) {
+        expect(csvText).not.toContain(secret);
+        expect(htmlText).not.toContain(secret);
+        expect(cmJson).not.toContain(secret);
+      }
+
+      const csvSays = (s: string) =>
+        rows.find((r) => r.Kind === "Sentence" && r.Sentence === s)?.["What it says"];
+      const cmSays = (s: string) =>
+        cm.structuredContent?.claims?.find((c) => c.sentence === s)?.says;
+
+      // Exact trap: shows A's quote ("Margin was 6%."), zero "7".
+      expect(csvSays(sTrap)).toBe("Margin was 6%.");
+      expect(cmSays(sTrap)).toBe("Margin was 6%.");
+
+      // Every numeric boundary trap rejects correction and shows only A's visible quote verbatim.
+      for (const [s, q] of boundaryCases) {
+        expect(csvSays(s)).toBe(q);
+        expect(cmSays(s)).toBe(q);
+      }
+
+      // Confirmed corrections render cleanly from the fixed template without judge free text.
+      expect(csvSays(sConfirmed)).toBe("The Document gives 412, not 500.");
+      expect(cmSays(sConfirmed)).toBe("The Document gives 412, not 500.");
+      expect(csvSays(sGrouped)).toBe("The Document gives 1,412, not 900.");
+      expect(cmSays(sGrouped)).toBe("The Document gives 1,412, not 900.");
+
+      // No correction falls back to A's visible quote.
+      expect(csvSays(sNoCorr)).toBe("Port A stayed open all winter.");
+      expect(cmSays(sNoCorr)).toBe("Port A stayed open all winter.");
+
+      // Unsupported stays withheld.
+      expect(csvSays(sUnsup)).toBe("");
+      expect(cmSays(sUnsup)).toBeNull();
+
+      // Switch to Simplified Chinese and confirm the localized correction template works too.
+      await core.updateSettings({ user: { language: "zh-CN" } });
+      const savedZh = await core.saveCheckRecord(mindId);
+      if (savedZh.status !== "saved") throw new Error(`Not saved ZH: ${savedZh.status}`);
+      const csvZh = readFileSync(
+        join(out, `${savedZh.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+        "utf8",
+      );
+      expect(csvZh).toContain("文档写的是“412”，不是“500”。");
+      expect(csvZh).not.toContain("991");
+      expect(csvZh).not.toContain("Ledger B");
     } finally {
       await agent.close();
     }

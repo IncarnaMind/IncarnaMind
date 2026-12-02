@@ -54,7 +54,7 @@ import {
   emptyHealth,
 } from "../../shared/noteHealth";
 import { readOpinionSentences, resolveOpinions } from "../../shared/opinions";
-import { workingAddsUp } from "../../shared/plainFigures";
+import { workingAddsUp, writtenNumbers, writtenValue } from "../../shared/plainFigures";
 import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
 import {
   citationSignOffBasis,
@@ -92,6 +92,7 @@ import {
   type ClaimCheckFailure,
   type ClaimCheckPart,
   type ClaimCheckScope,
+  type ClaimCorrection,
   type Document,
   GENERATED_MARK,
   type KeptCitationText,
@@ -427,6 +428,8 @@ function resolvePassages(
   evidence: RecordDocument | null;
   judgedOn: Partial<CitationAttributes> | null;
   moreEvidence: RecordDocument[];
+  candidatesWalled: boolean;
+  candidatesOutsideReach: boolean;
   hasWalled: boolean;
   hasOutsideReach: boolean;
   walledFolders: Set<string>;
@@ -436,6 +439,8 @@ function resolvePassages(
       evidence: null,
       judgedOn: null,
       moreEvidence: [],
+      candidatesWalled: false,
+      candidatesOutsideReach: false,
       hasWalled: false,
       hasOutsideReach: false,
       walledFolders: new Set(),
@@ -462,6 +467,8 @@ function resolvePassages(
     }
     kept.push(candidate);
   }
+  const candidatesWalled = walledFolders.size > 0;
+  const candidatesOutsideReach = hasOutsideReach;
   for (const id of extraDocumentIds) {
     if (id === "" || id === LIBRARY_FACTS) continue;
     if (sources.keptInside) {
@@ -483,6 +490,8 @@ function resolvePassages(
       evidence: withheldDocs[0] ?? null,
       judgedOn: null,
       moreEvidence: withheldDocs.slice(1),
+      candidatesWalled,
+      candidatesOutsideReach,
       hasWalled,
       hasOutsideReach,
       walledFolders,
@@ -496,6 +505,8 @@ function resolvePassages(
     evidence: toRecord(first),
     judgedOn: first.citation,
     moreEvidence: [...rest.map(toRecord), ...withheldDocs],
+    candidatesWalled,
+    candidatesOutsideReach,
     hasWalled,
     hasOutsideReach,
     walledFolders,
@@ -571,27 +582,148 @@ function shownWorkedOut(
   return workingAddsUp(worked, quotes) === true ? worked : null;
 }
 
+const WORD_OR_DIGIT = /[\p{L}\p{N}]/u;
+const DIGIT = /\d/;
+const STANDALONE_AMOUNT = /^([+-])?(?:([£$€¥])\s*)?(\d+(?:,\d{3})*(?:\.\d+)?)(%)?$/;
+
+function normalizeQuoteText(text: string): string {
+  return text
+    .replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0))
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[–—]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function containsBounded(haystack: string, needle: string): boolean {
+  if (needle === "") return false;
+  const startsWord = WORD_OR_DIGIT.test(needle[0] ?? "");
+  const endsWord = WORD_OR_DIGIT.test(needle.at(-1) ?? "");
+  const startsDigit = DIGIT.test(needle[0] ?? "");
+  const endsDigit = DIGIT.test(needle.at(-1) ?? "");
+  for (let from = 0; ; ) {
+    const at = haystack.indexOf(needle, from);
+    if (at < 0) return false;
+    const before = at > 0 ? (haystack[at - 1] ?? "") : "";
+    const beforeTwo = at > 1 ? (haystack[at - 2] ?? "") : "";
+    const after = haystack[at + needle.length] ?? "";
+    const afterTwo = haystack[at + needle.length + 1] ?? "";
+    const badStart =
+      (startsWord && WORD_OR_DIGIT.test(before)) ||
+      (startsDigit && (before === "." || before === ",") && DIGIT.test(beforeTwo));
+    const badEnd =
+      (endsWord && WORD_OR_DIGIT.test(after)) ||
+      (endsDigit && (after === "." || after === ",") && DIGIT.test(afterTwo));
+    if (!badStart && !badEnd) return true;
+    from = at + 1;
+  }
+}
+
+/**
+ * Confirms that a correction's replacement wording stands verbatim in the visible quote (with
+ * grouping-comma equivalence for standalone numbers only), so a value drawn from another walled
+ * Document can never enter a Contradicted fallback (#4050).
+ */
+function wordingInQuote(wording: string, quote: string): boolean {
+  const normWording = normalizeQuoteText(wording);
+  const normQuote = normalizeQuoteText(quote);
+  if (normWording === "" || normQuote === "") return false;
+  if (containsBounded(normQuote, normWording)) return true;
+  const match = STANDALONE_AMOUNT.exec(normWording);
+  if (!match) return false;
+  const [, sign, currency, digits, percent] = match;
+  if (!digits) return false;
+  const target = writtenValue(digits);
+  if (!Number.isFinite(target)) return false;
+  for (const found of writtenNumbers(normQuote)) {
+    if (writtenValue(found.chars) !== target) continue;
+    const prefix = normQuote.slice(Math.max(0, found.start - 4), found.start);
+    const suffix = normQuote.slice(
+      found.start + found.chars.length,
+      found.start + found.chars.length + 2,
+    );
+    if (sign && !prefix.trimEnd().endsWith(sign)) continue;
+    if (currency && !prefix.includes(currency)) continue;
+    if (percent && !suffix.startsWith("%")) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * When a Contradicted mark's cited evidence is visible and only an extra read Document
+ * (`readBeyondEvidence`, `working.rows`, or legacy `readDocuments`) sits behind a wall or outside
+ * reach, replace the judge's free text strictly with what code can stand behind from the visible
+ * quote alone (#4050).
+ */
+function contradictedVisibleFallback(
+  sentenceText: string,
+  correction: ClaimCorrection | undefined,
+  evidence: RecordDocument | null,
+  sources: RecordSources,
+  staleForReach: boolean,
+): string | null {
+  if (correction && correction.from.trim() !== "" && correction.choices.length === 1) {
+    const choice = correction.choices[0];
+    const choiceQuote = choice ? sources.readQuote(choice.evidence) : null;
+    if (
+      choice &&
+      choiceQuote !== null &&
+      sentenceText.includes(correction.from) &&
+      canShowPassage(choice.evidence, sources, staleForReach) &&
+      wordingInQuote(choice.wording, choiceQuote)
+    ) {
+      return sources.t("claim.says.correction", {
+        from: correction.from,
+        to: choice.wording,
+      });
+    }
+  }
+  const quote = evidence?.quote?.trim() ?? "";
+  return quote !== "" ? quote : null;
+}
+
 function buildPartItem(
   part: ClaimCheckPart,
   label: string | null,
   check: ClaimCheckAttributes,
   sources: RecordSources,
   staleForReach: boolean,
+  checkLevelExtraIds: readonly string[],
 ): { item: SentencePartItem; hasWalled: boolean; hasOutsideReach: boolean } {
-  const { evidence, judgedOn, moreEvidence, hasWalled, hasOutsideReach } = resolvePassages(
-    candidatesOfPart(part),
-    sources,
-    staleForReach,
-    extraReadDocumentIds(part),
-  );
+  const {
+    evidence,
+    judgedOn,
+    moreEvidence,
+    candidatesWalled,
+    candidatesOutsideReach,
+    hasWalled,
+    hasOutsideReach,
+  } = resolvePassages(candidatesOfPart(part), sources, staleForReach, [
+    ...extraReadDocumentIds(part),
+    ...checkLevelExtraIds,
+  ]);
   const supported = part.verdict === "supported";
-  const says =
-    staleForReach || hasWalled || hasOutsideReach || supported || part.verdict === null
-      ? null
-      : part.verdict === "contradicted"
+  let says: string | null;
+  if (staleForReach || supported || part.verdict === null) {
+    says = null;
+  } else if (hasWalled || hasOutsideReach) {
+    says =
+      part.verdict === "contradicted" &&
+      !candidatesWalled &&
+      !candidatesOutsideReach &&
+      judgedOn !== null
+        ? contradictedVisibleFallback(check.text, part.correction, evidence, sources, staleForReach)
+        : null;
+  } else {
+    says =
+      part.verdict === "contradicted"
         ? (partReasonText(sources.t, sources.language, part) ??
           shownWorkedOut(part, evidence, moreEvidence))
         : partReasonText(sources.t, sources.language, part);
+  }
   return {
     hasWalled,
     hasOutsideReach,
@@ -795,12 +927,17 @@ export function readRecord(sources: RecordSources): {
         : (headUnsupportedWord(shown, check, cited.length) ?? undefined);
     const partRows = staleForReach || staleResult ? null : sentencePartRows(check);
     const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
+    const checkLevelExtraIds = [
+      ...new Set(
+        (check.readDocuments ?? [])
+          .map((each) => each.documentId)
+          .filter((id) => id !== "" && id !== LIBRARY_FACTS),
+      ),
+    ];
     const markExtraIds = [
       ...new Set([
         ...(check.parts ?? []).flatMap((part) => extraReadDocumentIds(part)),
-        ...(check.readDocuments ?? [])
-          .map((each) => each.documentId)
-          .filter((id) => id !== "" && id !== LIBRARY_FACTS),
+        ...checkLevelExtraIds,
       ]),
     ];
     const markWalled = walledFoldersOf(
@@ -848,8 +985,11 @@ export function readRecord(sources: RecordSources): {
             staleForReach,
           )
         : null;
+      // Each Part is judged in its own isolated checkClaim session with nothing of another Part's
+      // reading in its prompt, so each Part's reason is gated only by what that Part (plus legacy
+      // check-level readDocuments) read (#4050).
       const builtParts = partRows.map(({ part, label }) =>
-        buildPartItem(part, label, check, sources, staleForReach),
+        buildPartItem(part, label, check, sources, staleForReach, checkLevelExtraIds),
       );
       hasWalled =
         hasWalled || (head?.hasWalled ?? false) || builtParts.some((each) => each.hasWalled);
@@ -860,9 +1000,7 @@ export function readRecord(sources: RecordSources): {
       const withholdReason = hasWalled || hasOutsideReach;
       evidence = head?.evidence ?? null;
       judgedOn = head?.judgedOn ?? null;
-      parts = withholdReason
-        ? builtParts.map(({ item }) => ({ ...item, says: null }))
-        : builtParts.map((each) => each.item);
+      parts = builtParts.map((each) => each.item);
       says =
         !staleForReach && !withholdReason && shown.state === "not-checked"
           ? sentenceReasonText(sources.t, sources.language, shown, check)
@@ -875,19 +1013,34 @@ export function readRecord(sources: RecordSources): {
       moreEvidence = resolved.moreEvidence;
       hasWalled = hasWalled || resolved.hasWalled;
       hasOutsideReach = hasOutsideReach || resolved.hasOutsideReach;
-      says =
-        staleForReach || hasWalled || hasOutsideReach
-          ? null
-          : soleSentenceSays(
-              check,
-              shown,
-              result,
-              solePart,
-              candidates.length > 0,
-              evidence,
-              moreEvidence,
-              sources,
-            );
+      if (staleForReach) {
+        says = null;
+      } else if (hasWalled || hasOutsideReach) {
+        says =
+          result === "contradicted" &&
+          !resolved.candidatesWalled &&
+          !resolved.candidatesOutsideReach &&
+          resolved.judgedOn !== null
+            ? contradictedVisibleFallback(
+                sentence,
+                solePart?.correction ?? check.correction,
+                evidence,
+                sources,
+                staleForReach,
+              )
+            : null;
+      } else {
+        says = soleSentenceSays(
+          check,
+          shown,
+          result,
+          solePart,
+          candidates.length > 0,
+          evidence,
+          moreEvidence,
+          sources,
+        );
+      }
     }
     const walledReason =
       (hasWalled &&
