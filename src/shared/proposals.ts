@@ -586,6 +586,8 @@ function resolveExactly(
 
   /** Where a decision took text or an inline node out: texts it leaves side by side are joined. */
   const narrowed = new Set<Y.XmlElement>();
+  /** List items a decision took a Block out of, which may no longer start with their own paragraph. */
+  const items = new Set<Y.XmlElement>();
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) => {
     const edits: { at: number; length: number; cleared: Record<string, null>; gone: boolean }[] =
       [];
@@ -648,6 +650,7 @@ function resolveExactly(
           }
           parent.delete(index, 1);
           if (parent instanceof Y.XmlElement) narrowed.add(parent);
+          if (parent instanceof Y.XmlElement && LIST_ITEMS.has(parent.nodeName)) items.add(parent);
           continue;
         }
         child.removeAttribute(PROPOSAL_ATTRIBUTE);
@@ -658,6 +661,12 @@ function resolveExactly(
   };
 
   visit(blocks, null, null);
+  const depth = (element: Y.XmlElement) => {
+    let count = 0;
+    for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) count++;
+    return count;
+  };
+  for (const item of [...items].sort((a, b) => depth(b) - depth(a))) liftNested(item);
   for (const element of narrowed) joinTexts(element);
   const restored = settleRevisions(
     blocks,
@@ -686,6 +695,36 @@ function resolveExactly(
   }
   // Walked from the end: the first one met is the last in the Mind.
   return order.reverse().map((id) => resolved.get(id) as ResolvedProposal);
+}
+
+const LIST_ITEMS: ReadonlySet<string> = new Set(["listItem", "taskItem"]);
+const LISTS: ReadonlySet<string> = new Set(["bulletList", "orderedList", "taskList"]);
+
+/**
+ * A list item whose own paragraph was taken out, its nested lists' items put in its place, at its
+ * depth and in order. The editor drops an item that doesn't start with a paragraph, and every item
+ * nested in it with it, though only the paragraph was asked to go (#4033). Nested items of another
+ * kind than it can't stand in its list: the item keeps them, under an empty paragraph.
+ */
+function liftNested(item: Y.XmlElement): void {
+  const list = item.parent;
+  if (removedFromNote(item) || !(list instanceof Y.XmlElement)) return;
+  const leads = (node: unknown) => node instanceof Y.XmlElement && node.nodeName === "paragraph";
+  if (leads(item.get(0))) return;
+  const lifted: Y.XmlElement[] = [];
+  let lists = 0;
+  for (const child of item.toArray()) {
+    if (!(child instanceof Y.XmlElement) || !LISTS.has(child.nodeName)) break;
+    const nested = elementsOf(child);
+    if (nested.some((each) => each.nodeName !== item.nodeName)) break;
+    lifted.push(...nested.map((each) => each.clone()));
+    lists++;
+  }
+  const at = list.toArray().indexOf(item);
+  if (lists > 0) item.delete(0, lists);
+  if (item.length === 0) list.delete(at, 1);
+  else if (!leads(item.get(0))) item.insert(0, [new Y.XmlElement("paragraph")]);
+  if (lifted.length > 0) list.insert(at, lifted);
 }
 
 /**

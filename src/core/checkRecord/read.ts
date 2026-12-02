@@ -17,16 +17,31 @@ import {
 } from "../../shared/citations";
 import { partToCite } from "../../shared/citedNow";
 import {
+  type ClaimCheckShown,
   checkedSentence,
   checkJudges,
   isUserLibraryCheck,
   type SentenceResult,
   sentenceResultOf,
+  workedOutOf,
 } from "../../shared/claimChecks";
-import { restsOnPassage } from "../../shared/claimParts";
+import { partCitations, restsOnPassage } from "../../shared/claimParts";
+import {
+  type HeadVerdictWord,
+  headUnsupportedWord,
+  type PartVerdictWord,
+  partQuotes,
+  partReasonText,
+  partVerdictKey,
+  partVerdictWord,
+  sentencePartRows,
+  sentenceReasonText,
+  unsupportedReasonText,
+} from "../../shared/claimReason";
 import { keptBinding } from "../../shared/figureRuns";
+import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
-import { versionsWithLibrary } from "../../shared/libraryFacts";
+import { LIBRARY_FACTS, versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
 import { mindCheckOf, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
@@ -39,6 +54,7 @@ import {
   emptyHealth,
 } from "../../shared/noteHealth";
 import { readOpinionSentences, resolveOpinions } from "../../shared/opinions";
+import { workingAddsUp } from "../../shared/plainFigures";
 import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
 import {
   citationSignOffBasis,
@@ -72,7 +88,9 @@ import {
   CHART_NODE,
   type CitationAttributes,
   type CitationCheck,
+  type ClaimCheckAttributes,
   type ClaimCheckFailure,
+  type ClaimCheckPart,
   type ClaimCheckScope,
   type Document,
   GENERATED_MARK,
@@ -118,15 +136,39 @@ export interface SentenceCheck {
   parts?: { model: ModelDescription | null; at: string }[];
 }
 
+export interface PartCheck {
+  model: ModelDescription | null;
+  at: string | null;
+}
+
+/** One checked part row under a multi-part sentence, matching the Note's card (`ClaimPartRows`). */
+export interface SentencePartItem {
+  text: string;
+  resultKey: MessageKey;
+  word: PartVerdictWord;
+  supported: boolean;
+  says: string | null;
+  evidence: RecordDocument | null;
+  moreEvidence?: RecordDocument[];
+  judgedOn: Partial<CitationAttributes> | null;
+  check: PartCheck | null;
+}
+
 export type SentenceItem = RecordItemFields & {
   kind: "sentence";
   result: SentenceResult;
+  /** The check's specific head verdict word when the card names one ("overstated", "partly-supported", or "units-may-differ"). */
+  verdictWord?: HeadVerdictWord;
   /** Why no verdict shows, for a sentence that is Not checked. */
   reason: ClaimCheckFailure | null;
   /** The row of the Note's check card that counts it (#3453), by the rule its page counts by; null when none does. */
   row: CheckRow | null;
   /** The Passage the check judged it on, as the mark keeps it; null when none backs it. */
   judgedOn: Partial<CitationAttributes> | null;
+  /** Further Passages the check rested on beyond `evidence`, each gated by reach and walling. */
+  moreEvidence?: RecordDocument[];
+  /** Per-part rows when the card lists the sentence in parts; omitted for single-row sentences and stale checks. */
+  parts?: SentencePartItem[];
   /** Null when no check ran: the model refused or couldn't be reached. */
   check: SentenceCheck | null;
   /**
@@ -140,6 +182,8 @@ export type SentenceItem = RecordItemFields & {
   scope: ClaimCheckScope;
   /** Whether the mark rests on the User's own Library lists (whole-Library or walled count), never an outside grant's (#2525). */
   userLibrary?: true;
+  /** Whether a Not checked sentence's reason was withheld because the mark rests on a walled Passage. */
+  walledReason?: true;
 };
 
 /**
@@ -238,6 +282,302 @@ function documentOf(
     location: citedLocation(attributes, t, documents),
     quote: readQuote(attributes),
   };
+}
+
+const passageKey = (citation: Partial<CitationAttributes>): string =>
+  JSON.stringify([
+    citation.documentId ?? null,
+    citation.contentHash ?? null,
+    citation.passageId ?? null,
+    citation.pageFrom ?? null,
+    citation.pageTo ?? null,
+    citation.location ?? null,
+    citation.quote ?? null,
+  ]);
+
+function resolvedDocumentIds(
+  citation: Partial<CitationAttributes>,
+  documents: RecordSources["documents"],
+): string[] {
+  const ids = new Set<string>();
+  if (typeof citation.documentId === "string" && citation.documentId !== "") {
+    ids.add(citation.documentId);
+  }
+  const live = liveDocumentOf(citation, documents);
+  if (live) ids.add(live.id);
+  return [...ids];
+}
+
+function canShowPassage(
+  citation: Partial<CitationAttributes>,
+  sources: Pick<RecordSources, "documents" | "reach" | "keptInside">,
+  staleForReach: boolean,
+): boolean {
+  if (staleForReach) return false;
+  const ids = resolvedDocumentIds(citation, sources.documents);
+  if (sources.reach != null) {
+    if (ids.length === 0) return false;
+    if (ids.some((id) => id !== LIBRARY_FACTS && !sources.reach?.has(id))) return false;
+  }
+  if (sources.keptInside) {
+    if (ids.some((id) => id !== LIBRARY_FACTS && sources.keptInside?.(id) !== null)) return false;
+  }
+  return (
+    ids.length > 0 || (typeof citation.documentName === "string" && citation.documentName !== "")
+  );
+}
+
+interface PassageCandidate {
+  citation: Partial<CitationAttributes>;
+  wholePassage: boolean;
+}
+
+function walledFolderOf(
+  citation: Partial<CitationAttributes>,
+  sources: Pick<RecordSources, "documents" | "keptInside">,
+): string | null {
+  if (!sources.keptInside) return null;
+  for (const id of resolvedDocumentIds(citation, sources.documents)) {
+    if (id === LIBRARY_FACTS) continue;
+    const folder = sources.keptInside(id);
+    if (folder !== null) return folder;
+  }
+  return null;
+}
+
+function walledFoldersOf(
+  candidates: readonly PassageCandidate[],
+  sources: Pick<RecordSources, "documents" | "keptInside">,
+): Set<string> {
+  const folders = new Set<string>();
+  for (const candidate of candidates) {
+    const folder = walledFolderOf(candidate.citation, sources);
+    if (folder !== null) folders.add(folder.trim());
+  }
+  return folders;
+}
+
+const withheldDocument = (folder: string, t: RecordSources["t"]): RecordDocument => ({
+  name:
+    folder.trim() !== ""
+      ? t("citation.reason.kept-inside", { folder })
+      : t("checkRecord.keptInsideUnnamed"),
+  file: null,
+  deleted: false,
+  size: null,
+  sha256: null,
+  location: null,
+  quote: null,
+});
+
+function resolvePassages(
+  candidates: readonly PassageCandidate[],
+  sources: RecordSources,
+  staleForReach: boolean,
+): {
+  evidence: RecordDocument | null;
+  judgedOn: Partial<CitationAttributes> | null;
+  moreEvidence: RecordDocument[];
+  hasWalled: boolean;
+  walledFolders: Set<string>;
+} {
+  if (staleForReach) {
+    return {
+      evidence: null,
+      judgedOn: null,
+      moreEvidence: [],
+      hasWalled: false,
+      walledFolders: new Set(),
+    };
+  }
+  const seen = new Set<string>();
+  const kept: PassageCandidate[] = [];
+  const walledFolders = new Set<string>();
+  for (const candidate of candidates) {
+    const key = passageKey(candidate.citation);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!canShowPassage(candidate.citation, sources, staleForReach)) {
+      const folder = walledFolderOf(candidate.citation, sources);
+      if (folder !== null) walledFolders.add(folder.trim());
+      continue;
+    }
+    kept.push(candidate);
+  }
+  const hasWalled = walledFolders.size > 0;
+  const withheldDocs =
+    sources.reach == null
+      ? [...walledFolders].map((folder) => withheldDocument(folder, sources.t))
+      : [];
+  const [first, ...rest] = kept;
+  if (!first) {
+    return {
+      evidence: withheldDocs[0] ?? null,
+      judgedOn: null,
+      moreEvidence: withheldDocs.slice(1),
+      hasWalled,
+      walledFolders,
+    };
+  }
+  const toRecord = ({ citation, wholePassage }: PassageCandidate): RecordDocument => ({
+    ...documentOf(citation, sources),
+    ...(wholePassage && { quote: null }),
+  });
+  return {
+    evidence: toRecord(first),
+    judgedOn: first.citation,
+    moreEvidence: [...rest.map(toRecord), ...withheldDocs],
+    hasWalled,
+    walledFolders,
+  };
+}
+
+function candidatesOfPart(part: ClaimCheckPart): PassageCandidate[] {
+  const wholePassage = part.restsOnPassage === true;
+  const candidates: PassageCandidate[] = [];
+  for (const citation of partQuotes(part)) candidates.push({ citation, wholePassage });
+  if (part.unsupported?.quoted) {
+    candidates.push({ citation: part.unsupported.quoted, wholePassage });
+  }
+  for (const citation of partCitations(part)) {
+    candidates.push({ citation, wholePassage: false });
+  }
+  for (const choice of part.correction?.choices ?? []) {
+    candidates.push({ citation: choice.evidence, wholePassage: false });
+  }
+  return candidates;
+}
+
+function soleCandidates(
+  check: ClaimCheckAttributes,
+  solePart: ClaimCheckPart | null,
+): PassageCandidate[] {
+  const wholePassage = restsOnPassage(check) || solePart?.restsOnPassage === true;
+  const candidates: PassageCandidate[] = [];
+  if (check.evidence) candidates.push({ citation: check.evidence, wholePassage });
+  if (check.unsupported?.quoted) {
+    candidates.push({ citation: check.unsupported.quoted, wholePassage });
+  }
+  if (solePart) candidates.push(...candidatesOfPart(solePart));
+  for (const choice of check.correction?.choices ?? []) {
+    candidates.push({ citation: choice.evidence, wholePassage: false });
+  }
+  for (const input of check.calculation?.figure.inputs ?? []) {
+    candidates.push({ citation: input.citation, wholePassage: false });
+    if (input.unitStatement) {
+      candidates.push({ citation: input.unitStatement.citation, wholePassage: false });
+    }
+  }
+  return candidates;
+}
+
+function partCheckOf(
+  part: ClaimCheckPart,
+  check: ClaimCheckAttributes,
+  model: RecordSources["model"],
+): PartCheck | null {
+  if (part.verdict === null || part.verdict === "not-checked" || part.verdict === "checking") {
+    return null;
+  }
+  const providerId = part.providerId !== undefined ? part.providerId : check.providerId;
+  const modelId = part.modelId !== undefined ? part.modelId : check.modelId;
+  const at = part.checkedAt ?? (check.checkedAt === "" ? null : check.checkedAt);
+  return { model: model(providerId, modelId), at };
+}
+
+/**
+ * A Part's working line is shown in the record only when its arithmetic adds up over the quotes
+ * of the Passages the record shows for that Part; otherwise it is withheld so figures from an
+ * unstored walled Passage cannot enter the record (#3973).
+ */
+function shownWorkedOut(
+  part: ClaimCheckPart,
+  evidence: RecordDocument | null,
+  moreEvidence: readonly RecordDocument[],
+): string | null {
+  const worked = workedOutOf(part);
+  if (worked === null) return null;
+  const quotes = [evidence, ...moreEvidence].flatMap((doc) => (doc?.quote ? [doc.quote] : []));
+  return workingAddsUp(worked, quotes) === true ? worked : null;
+}
+
+function buildPartItem(
+  part: ClaimCheckPart,
+  label: string | null,
+  check: ClaimCheckAttributes,
+  sources: RecordSources,
+  staleForReach: boolean,
+): { item: SentencePartItem; hasWalled: boolean } {
+  const { evidence, judgedOn, moreEvidence, hasWalled } = resolvePassages(
+    candidatesOfPart(part),
+    sources,
+    staleForReach,
+  );
+  const supported = part.verdict === "supported";
+  const says =
+    staleForReach || hasWalled || supported || part.verdict === null
+      ? null
+      : part.verdict === "contradicted"
+        ? (partReasonText(sources.t, sources.language, part) ??
+          shownWorkedOut(part, evidence, moreEvidence))
+        : partReasonText(sources.t, sources.language, part);
+  return {
+    hasWalled,
+    item: {
+      text: label ?? recordSentence(check.text.slice(part.span.start, part.span.end)),
+      resultKey: partVerdictKey(part),
+      word: partVerdictWord(part),
+      supported,
+      says,
+      evidence,
+      ...(moreEvidence.length > 0 && { moreEvidence }),
+      judgedOn,
+      check: partCheckOf(part, check, sources.model),
+    },
+  };
+}
+
+function soleSentenceSays(
+  check: ClaimCheckAttributes,
+  shown: ClaimCheckShown,
+  result: SentenceResult,
+  solePart: ClaimCheckPart | null,
+  hasStoredPassages: boolean,
+  evidence: RecordDocument | null,
+  moreEvidence: readonly RecordDocument[],
+  sources: Pick<RecordSources, "t" | "language">,
+): string | null {
+  if (shown.state === "not-checked") {
+    return sentenceReasonText(sources.t, sources.language, shown, check);
+  }
+  if (result === "supported") return check.says;
+  if (result === "contradicted") {
+    return (
+      check.says ??
+      (solePart
+        ? (partReasonText(sources.t, sources.language, solePart) ??
+          shownWorkedOut(solePart, evidence, moreEvidence))
+        : null)
+    );
+  }
+  if (result === "unsupported" || result === "notFound" || result === "ownView") {
+    const fromPart =
+      solePart && solePart.verdict === "unsupported"
+        ? partReasonText(sources.t, sources.language, solePart)
+        : null;
+    return (
+      fromPart ??
+      unsupportedReasonText(
+        sources.t,
+        sources.language,
+        check.unsupported,
+        result === "ownView",
+        hasStoredPassages,
+      ) ??
+      check.says
+    );
+  }
+  return check.says;
 }
 
 /**
@@ -376,32 +716,128 @@ export function readRecord(sources: RecordSources): {
     });
     const toCite = row === "notYetCited" ? partToCite(check, citations) : null;
     const staleForReach = sources.reach != null && shown.state === "needs-recheck";
+    const staleResult = result === "needsRecheck" || result === "changed";
+    const verdictWord =
+      staleForReach || staleResult
+        ? undefined
+        : (headUnsupportedWord(shown, check, cited.length) ?? undefined);
+    const partRows = staleForReach || staleResult ? null : sentencePartRows(check);
+    const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
+    const markWalled = walledFoldersOf(
+      [...soleCandidates(check, solePart), ...(check.parts ?? []).flatMap(candidatesOfPart)],
+      sources,
+    );
+    let evidence: RecordDocument | null = null;
+    let judgedOn: Partial<CitationAttributes> | null = null;
+    let moreEvidence: RecordDocument[] = [];
+    let says: string | null = null;
+    let parts: SentencePartItem[] | undefined;
+    let hasWalled = markWalled.size > 0;
+    if (staleResult) {
+      // Needs re-check and Edited since check stay on check.evidence and check.says only, with no fallback.
+      const resolved = resolvePassages(
+        check.evidence ? [{ citation: check.evidence, wholePassage: restsOnPassage(check) }] : [],
+        sources,
+        staleForReach,
+      );
+      const allWalled = staleForReach ? new Set<string>() : markWalled;
+      hasWalled = hasWalled || resolved.hasWalled;
+      evidence = resolved.evidence;
+      judgedOn = resolved.judgedOn;
+      moreEvidence = [...resolved.moreEvidence];
+      if (sources.reach == null && !staleForReach && allWalled.size > 0) {
+        const extra = [...allWalled]
+          .filter((folder) => !resolved.walledFolders.has(folder))
+          .map((folder) => withheldDocument(folder, sources.t));
+        if (evidence === null && extra.length > 0) {
+          evidence = extra[0] ?? null;
+          moreEvidence.push(...extra.slice(1));
+        } else {
+          moreEvidence.push(...extra);
+        }
+      }
+      says = staleForReach || hasWalled ? null : check.says;
+    } else if (partRows !== null) {
+      const head = check.evidence
+        ? resolvePassages(
+            [{ citation: check.evidence, wholePassage: restsOnPassage(check) }],
+            sources,
+            staleForReach,
+          )
+        : null;
+      const builtParts = partRows.map(({ part, label }) =>
+        buildPartItem(part, label, check, sources, staleForReach),
+      );
+      hasWalled =
+        hasWalled || (head?.hasWalled ?? false) || builtParts.some((each) => each.hasWalled);
+      evidence = head?.evidence ?? null;
+      judgedOn = head?.judgedOn ?? null;
+      parts = hasWalled
+        ? builtParts.map(({ item }) => ({ ...item, says: null }))
+        : builtParts.map((each) => each.item);
+      says =
+        !staleForReach && !hasWalled && shown.state === "not-checked"
+          ? sentenceReasonText(sources.t, sources.language, shown, check)
+          : null;
+    } else {
+      const candidates = soleCandidates(check, solePart);
+      const resolved = resolvePassages(candidates, sources, staleForReach);
+      evidence = resolved.evidence;
+      judgedOn = resolved.judgedOn;
+      moreEvidence = resolved.moreEvidence;
+      hasWalled = hasWalled || resolved.hasWalled;
+      says =
+        staleForReach || hasWalled
+          ? null
+          : soleSentenceSays(
+              check,
+              shown,
+              result,
+              solePart,
+              candidates.length > 0,
+              evidence,
+              moreEvidence,
+              sources,
+            );
+    }
+    const walledReason =
+      (hasWalled &&
+        ((shown.state === "not-checked" && result === "notChecked") ||
+          (sources.reach != null &&
+            shown.state === "needs-recheck" &&
+            shown.why === "reach" &&
+            check.state === "not-checked"))) ||
+      (sources.reach != null && shown.state === "not-checked" && shown.reason === "kept-inside");
+    if (walledReason && sources.reach != null) {
+      says = sources.t("agents.check.reasonKeptInside");
+    }
+    const canShowToCite =
+      !staleForReach && toCite !== null && canShowPassage(toCite.passage, sources, staleForReach);
+    const toCiteWalled =
+      hasWalled || (toCite !== null && walledFolderOf(toCite.passage, sources) !== null);
     sentences.push({
       kind: "sentence",
       text: recordSentence(sentence),
       result,
+      ...(verdictWord && { verdictWord }),
       reason: shown.state === "not-checked" ? shown.reason : null,
       scope: check.scope,
       ...(isUserLibraryCheck(check) && { userLibrary: true as const }),
+      ...(walledReason && { walledReason: true as const }),
       row,
-      toCite:
-        !staleForReach && toCite
-          ? {
-              says: toCite.part.says,
-              evidence: documentOf(toCite.passage, sources),
-              judgedOn: toCite.passage,
-            }
-          : null,
+      toCite: canShowToCite
+        ? {
+            says: toCiteWalled ? null : toCite.part.says,
+            evidence: documentOf(toCite.passage, sources),
+            judgedOn: toCite.passage,
+          }
+        : null,
       origin,
-      says: staleForReach ? null : check.says,
-      evidence:
-        !staleForReach && check.evidence
-          ? {
-              ...documentOf(check.evidence, sources),
-              ...(restsOnPassage(check) && { quote: null }),
-            }
-          : null,
-      judgedOn: staleForReach ? null : (check.evidence ?? null),
+      says,
+      evidence,
+      ...(moreEvidence.length > 0 && { moreEvidence }),
+      ...(parts && { parts }),
+      judgedOn,
       check:
         result === "notChecked"
           ? null

@@ -1517,8 +1517,9 @@ describe("outside agents", () => {
     // search took phrases and read_passages many Documents in parts, each later part read from
     // the plan its part 1 or list_minds gave (#3970); 4,525 before report_check took which figures
     // each of a workbook's rows without figures applies to, and said back what it couldn't read
-    // (#3986).
-    expect(estimateTokens(definitions)).toBeLessThanOrEqual(4_576);
+    // (#3986); 4,576 before search said what a result's `more` counts and which call reads them
+    // (#3989).
+    expect(estimateTokens(definitions)).toBeLessThanOrEqual(4_594);
     for (const tool of tools) {
       // Kiro's rule, the strictest: letters, digits and underscores, 64 characters with the prefix.
       expect(`mcp__incarnamind__${tool.name}`).toMatch(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/);

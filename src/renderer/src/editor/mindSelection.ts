@@ -29,7 +29,7 @@ export function useMindSelection(
     useEditorState({
       editor,
       selector: ({ editor: current }): Selected => {
-        if (!current || current.isDestroyed) return NOTHING;
+        if (!current || current.isDestroyed || current.state.selection.empty) return NOTHING;
         const { from, to } = current.state.selection;
         return { text: selectedText(current.state), at: `${from}:${to}` };
       },

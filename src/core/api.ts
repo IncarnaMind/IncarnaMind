@@ -3827,6 +3827,8 @@ export interface CheckDecisionStatus {
 export interface DeviceSettings {
   /** Width of the left sidebar, in CSS pixels. */
   sidebarWidth: number;
+  /** Width of a Note's conversation column, in CSS pixels (#4044). */
+  noteColumnWidth: number;
   /** The User hid the sidebar (the shortcut, the button, View menu, or dragging it shut). Its width is kept. */
   sidebarHidden: boolean;
   /** The User dismissed the sidebar's line saying the app runs without its sandbox (#1179). */
@@ -7917,6 +7919,7 @@ export type ClaimVerdict = "supported" | "unsupported" | "contradicted";
  * - "malformed": its reply held no verdict that could be read.
  * - "empty": its reply was empty.
  * - "no-evidence": it gave a verdict, but no quote the Citation check finds in the Passage it named.
+ * - "no-quote": it gave a verdict with no Citation or quote at all (#4040).
  * - "number-unquoted": no quote the check found gives a number of the sentence, and the model, which
  *   a check doesn't offer the calculation Tool, can't work it out from the Documents' numbers (#3022).
  * - "number-not-worked-out": no quote the check found gives a number of the sentence, and the model,
@@ -7988,6 +7991,7 @@ export type ClaimCheckFailure =
   | "malformed"
   | "empty"
   | "no-evidence"
+  | "no-quote"
   | "number-unquoted"
   | "number-not-worked-out"
   | "unread"

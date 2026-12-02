@@ -449,12 +449,12 @@ describe("pictures and charts in a Note an outside agent writes (#3413)", () => 
       }),
     );
     expect(changed).toMatchObject({ status: "applied", refused: [] });
-    // Read by name, the picture, the pipe table, and the chart stand in their place, each named as a paragraph is.
+    // Read by name, the picture, the pipe table, and the chart stand in their place, each named as a paragraph is, the table said to be one.
     const { markdown } = structured<{ markdown: string }>(
       await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId, named: true } }),
     );
     expect(markdown).toContain(
-      "\n\n¶2 ![Map](shown in the Note; its data is left out here)\n\n¶3\n| ¶4 Fruit | ¶5 2026 (tonnes) |\n| --- | --- |\n",
+      "\n\n¶2 ![Map](shown in the Note; its data is left out here)\n\n¶3 (table, 3 rows)\n| ¶4 Fruit | ¶5 2026 (tonnes) |\n| --- | --- |\n",
     );
     expect(markdown).toContain("| ¶8 Pears | ¶9 610 [cite:");
     expect(markdown).toMatch(

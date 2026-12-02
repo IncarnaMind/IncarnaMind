@@ -232,6 +232,41 @@ describe("Check against Documents", () => {
     expect(unsupported).toMatchObject({ evidence: null, says: null });
   });
 
+  test("settles remaining checking marks when writing a check outcome fails", async () => {
+    const clock = manualClock("2026-10-12T09:00:00.000Z");
+    let failOutcome = true;
+    const { core, client, check } = await mindWith(
+      [SUPPORTED, CONTRADICTED, UNSUPPORTED],
+      checkingModel(PLANS),
+      [],
+      {
+        now: () => {
+          const stack = new Error().stack ?? "";
+          if (failOutcome && stack.includes("onOutcome") && !stack.includes("recordCheck")) {
+            failOutcome = false;
+            throw new Error("mark write failed");
+          }
+          return clock.now();
+        },
+      },
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(check()).rejects.toThrow("mark write failed");
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    const checks = await shownChecks(core, client);
+    expect(checks).toHaveLength(3);
+    expect(checks.every((each) => each.check.state !== "checking")).toBe(true);
+    expect(checks.map((each) => [each.sentence, each.shown])).toEqual([
+      [SUPPORTED, { state: "not-checked", reason: "stopped" }],
+      [CONTRADICTED, { state: "contradicted" }],
+      [UNSUPPORTED, { state: "unsupported" }],
+    ]);
+  });
+
   test("a sentence only part selected is checked whole, and the others aren't", async () => {
     const { core, client, block, check } = await mindWith([SUPPORTED, UNSUPPORTED]);
     const inSecond = SUPPORTED.length + 5;

@@ -457,7 +457,8 @@ async function run(
       for (const found of passage.text.matchAll(HANDLE)) {
         const handle = found[1] ?? "";
         const index = Number(found[2]);
-        const quoted = passageCites.lookup("pairing", handle, index);
+        const resolved = passageCites.resolve("pairing", handle, index);
+        const quoted = resolved.status === "ok" ? resolved : null;
         const after = passage.text.slice((found.index ?? 0) + found[0].length);
         if (quoted?.passageId !== passage.passageId || !after.startsWith(quoted.quote)) {
           problems.push(`${name}: ${found[0].trim()} doesn't quote what follows it`);
@@ -481,7 +482,8 @@ async function run(
     let start = 0;
     let passageId: string | null = null;
     for (const found of text.matchAll(HANDLE)) {
-      const at = passageCites.lookup("pairing", found[1] ?? "", Number(found[2]))?.passageId;
+      const resolved = passageCites.resolve("pairing", found[1] ?? "", Number(found[2]));
+      const at = resolved.status === "ok" ? resolved.passageId : undefined;
       if (at === undefined || at === passageId) continue;
       if (passageId !== null) {
         pieces.push({ passageId, location: null, text: text.slice(start, found.index) });
@@ -980,8 +982,8 @@ async function run(
     // past the plan (grown ends, Documents read again) took the read past the handles one
     // connection keeps, when citing one says to read it again.
     const lost = given.filter((each) => {
-      const now = passageCites.lookup("pairing", each.handle, each.index);
-      return now?.passageId !== each.passageId || now.quote !== each.quote;
+      const now = passageCites.resolve("pairing", each.handle, each.index);
+      return now.status !== "ok" || now.passageId !== each.passageId || now.quote !== each.quote;
     });
     const passagesGiven = new Set(given.map((each) => each.passageId)).size;
     if (lost.length > 0 && passagesGiven <= MAX_ENTRIES_PER_PAIRING) {

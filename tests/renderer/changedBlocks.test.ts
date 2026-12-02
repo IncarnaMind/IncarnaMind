@@ -2,7 +2,7 @@ import { getSchema, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, test } from "vitest";
-import { textBlocksChanged } from "../../src/renderer/src/editor/changedBlocks";
+import { changedTextBlocks, textBlocksChanged } from "../../src/renderer/src/editor/changedBlocks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 
 /*
@@ -99,5 +99,20 @@ describe("The text blocks a change to a Note touched", () => {
     const turned = before.tr.setBlockType(0, 1, heading, { level: 2 }).doc;
     expect(turned.firstChild?.type).toBe(heading);
     expect(textBlocksChanged(before.doc, turned)).toEqual([0]);
+  });
+
+  test("changedTextBlocks reports exact before and after spans for each changed text block", () => {
+    const before = state();
+    const pos = textAt(before.doc, "Ferry") + 5;
+    const after = before.tr.insertText(" boat", pos).doc;
+    const blocks = changedTextBlocks(before.doc, after);
+    expect(blocks).toHaveLength(1);
+    const [entry] = blocks ?? [];
+    expect(entry?.beforeFrom).toBe(blockOf(before.doc, "Ferry"));
+    expect(entry?.afterFrom).toBe(blockOf(after, "Ferry"));
+    expect(entry ? entry.afterTo - entry.afterFrom : 0).toBe(
+      (entry ? entry.beforeTo - entry.beforeFrom : 0) + " boat".length,
+    );
+    expect(entry?.block.textContent).toBe("Ferry boat at 6.");
   });
 });
