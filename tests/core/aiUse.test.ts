@@ -14,6 +14,7 @@ import {
   type UsageDataSender,
   type UsageEventMessage,
 } from "../../src/core";
+import { createAiUse } from "../../src/core/aiUse";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
 import { createTempDataFolder, nextEvent, queryDatabase, startCore } from "../helpers/core";
@@ -107,6 +108,72 @@ describe("The record of AI use", () => {
     const entries = await core.listAiUse(mind.id);
     expect(outcomes(entries)).toEqual(["kept", "kept", "rejected"]);
     expect(entries[2]?.blockIds).toEqual([]);
+  });
+
+  // protects=internal recordAll writes >500 AI-use entries in one SQLite transaction (all rows or none) and notifies/tracks only after commit; fails_when=chunked transactions commit the first 500 rows before a later row fails
+  test("recordAll writes >500 entries in one transaction and rolls back all rows on failure", async () => {
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    migrate(db, migrations);
+    const now = "2026-11-01T09:00:00.000Z";
+    db.run("INSERT INTO minds (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)", [
+      "m-1",
+      "Essay",
+      now,
+      now,
+    ]);
+    const doc = new Y.Doc();
+    const fragment = doc.getXmlFragment("blocks");
+    const changed = [] as { entries: number }[];
+    let failInsert = false;
+    let inserts = 0;
+    const wrappedDb: typeof db = {
+      ...db,
+      run(sql, params) {
+        if (sql.includes("INSERT INTO ai_use")) {
+          inserts += 1;
+          if (failInsert && inserts === 505) throw new Error("simulated disk full");
+        }
+        return db.run(sql, params);
+      },
+    };
+    const aiUse = createAiUse({
+      db: wrappedDb,
+      now: () => now,
+      content: {
+        peek: (_id, look) => look(fragment),
+      } as Parameters<typeof createAiUse>[0]["content"],
+      requireMind: () => undefined,
+      changed: (status) => {
+        changed.push(status);
+      },
+      reportError: () => undefined,
+    });
+
+    const inputs: RecordAiUseInput[] = Array.from({ length: 520 }, () => ({
+      mindId: "m-1",
+      kind: "outside-agent-change-accepted",
+      agent: "Codex",
+      characters: 10,
+      blockIds: [randomUUID()],
+    }));
+
+    failInsert = true;
+    expect(() => aiUse.recordAll(inputs)).toThrow("simulated disk full");
+    expect(aiUse.status().entries).toBe(0);
+    expect(aiUse.list("m-1")).toEqual([]);
+    expect(changed).toEqual([]);
+
+    failInsert = false;
+    inserts = 0;
+    const recorded = aiUse.recordAll(inputs);
+    expect(recorded).toHaveLength(520);
+    expect(aiUse.status().entries).toBe(520);
+    expect(changed).toEqual([{ entries: 520 }]);
+
+    aiUse.close();
+    db.close();
+    doc.destroy();
   });
 
   test("a later edit marks the entry edited, and deleting its Block marks it deleted", async () => {

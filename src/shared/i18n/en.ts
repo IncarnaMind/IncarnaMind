@@ -8783,6 +8783,22 @@ export const en = {
     "{count} more uncited sentences weren’t listed: read_mind with mindId “{mindId}” reads the note.",
   "agents.mind.left":
     "Not the whole note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+  "agents.mind.leftNamed":
+    "Not the whole note: {count} of its {total} characters remain from {from}. Read on with named: true and from “{from}”.",
+  "agents.mind.leftNamedTo":
+    "Not the whole range: read on with named: true, from “{from}” and to “{to}”.",
+  "agents.mind.leftNamedMid":
+    "Not the whole note: {count} of its {total} characters remain inside {paragraph}. Read on with named: true and offset {offset} (without from or to).",
+  "agents.mind.leftNamedMidTo":
+    "Not the whole range: {count} characters remain inside {paragraph}. Read on with named: true, offset {offset} and to “{to}” (without from).",
+  "agents.mind.leftNamedOffset":
+    "Not the whole note: {count} of its {total} characters remain. Read on with named: true and offset {offset} (without from or to).",
+  "agents.mind.offsetUsed":
+    "offset {offset} is a character position, so this starts at {paragraph}: with named: true, pass paragraph names in from and to.",
+  "agents.mind.offsetUsedMid":
+    "offset {offset} is a character position inside {paragraph}, so this starts mid-paragraph (with named: true, use from and to for whole paragraphs, or offset alone to continue inside a long paragraph).",
+  "agents.mind.offsetUsedEnd":
+    "offset {offset} is past the end of the note ({last} is its last paragraph): with named: true, pass paragraph names in from and to.",
   "agents.canvas.left":
     "Not the whole Canvas: {count} of its {total} characters are still to read. Read on with offset {offset}.",
   "agents.request.left":
@@ -8809,7 +8825,7 @@ export const en = {
   "agents.mind.afterUnknown":
     "No page in this list matches that cursor: call list_minds without after, then pass the cursor its left line names.",
   "agents.create.tooLong":
-    "The markdown is longer than {max} characters. Write the first {max} with create_mind, then add the rest with propose_changes (¶+), {change} characters a change.",
+    "The markdown is longer than {max} characters. Write the first {max} with create_mind, then add the rest with propose_changes (¶+), up to {max} characters a call.",
   "agents.handOver.left.one":
     "One more item from the check isn’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check note.",
   "agents.handOver.left.other":
@@ -9068,6 +9084,12 @@ export const en = {
     "Your own change gave this note a new version after you read it. Use the version propose_changes returned, or read the note again with named, then make this change again.",
   "agents.problem.changedByUser":
     "The User changed this note after you read it. Read it again with named, then make your changes again.",
+  "agents.problem.changedByAnotherAgent":
+    "Another AI changed this note after you read it. Read it again with named, then make your changes again.",
+  "agents.problem.versionOutOfDate":
+    "This note is at a newer version now. Read it again with named, then make your changes again.",
+  "agents.problem.wrongNoteVersion":
+    "That version is from another note. Read this note with read_mind (named: true) first, then pass the version it returns.",
   "agents.problem.too-many":
     "This agent has written {max} notes in the last hour, which is the most it may. Try again later.",
   // An outside agent has a figure worked out by IncarnaMind (#3363).
@@ -9201,6 +9223,14 @@ export const en = {
     "Below is the next of this check’s {total} sentences, numbered {numbers} under its own task {task}.",
   "agents.check.nextOfCheck.other":
     "Below are the next {count} of this check’s {total} sentences, numbered {numbers} under their own task {task}.",
+  "agents.check.nextOfCheck.more.one":
+    "Below is the next of this check’s {total} sentences, numbered {numbers} under its own task {task} ({left} left after it): judge it and report it with report_check using this task.",
+  "agents.check.nextOfCheck.more.other":
+    "Below are the next {count} of this check’s {total} sentences, numbered {numbers} under their own task {task} ({left} left after them): judge them and report them with report_check using this task.",
+  "agents.check.nextOfCheck.last.one":
+    "Below is the last of this check’s {total} sentences, numbered {numbers} under its own task {task}: judge it and report it with report_check using this task before replying, and nothing is left after it.",
+  "agents.check.nextOfCheck.last.other":
+    "Below are the last {count} of this check’s {total} sentences, numbered {numbers} under their own task {task}: judge them and report them with report_check using this task before replying, and nothing is left after them.",
   "agents.check.againOver.one":
     "The check of this note in progress gave out 1 sentence under task {task} and holds its result, which stands. again: true, as in this call, judges every sentence again: it is for when the User asks for the note to be checked again. To carry on with the check in progress instead, call check_mind_yourself without again.",
   "agents.check.againOver.other":
@@ -9331,14 +9361,14 @@ export const en = {
   "agents.propose.list":
     "List 1 to {max} changes. Send the rest in another propose_changes call, on the version this one returns.",
   "agents.propose.name":
-    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it, or ¶+ to add after the change before.",
+    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it, ¶end+ to add at the end, or ¶+ to add after the change before.",
   "agents.propose.name.last":
-    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it (the last in this note is {last}), or ¶+ to add after the change before.",
+    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it (the last in this note is {last}), ¶end+ to add at the end, or ¶+ to add after the change before.",
   "agents.propose.removeChoice": "remove must be true or false.",
   "agents.propose.removeOnly": "To take {name} out, give remove and no text.",
   "agents.propose.text": "Give the text for {name}.",
   "agents.propose.textTooLong":
-    "The text for {name} is longer than {max} characters. Send at most {max} characters a change and the rest as more changes, each ¶+ after the one before, up to {changes} changes a call.",
+    "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
   "agents.propose.version": "Give the version read_mind returned with named.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
@@ -9375,17 +9405,49 @@ export const en = {
     "It waits for the User in the note, and so do your earlier changes in this request: together they rewrite most of their own text, so they can choose Apply or Discard.",
   "agents.propose.windowGoneWithEarlier":
     "It waits for the User in the note, and so do your earlier changes in this request: the window they asked from has closed or reloaded, so they accept or reject them there.",
-  "agents.propose.moved.on.higher": "Names you read from {from} on are now {count} higher.",
-  "agents.propose.moved.on.lower": "Names you read from {from} on are now {count} lower.",
-  "agents.propose.moved.range.higher": "Names you read from {from} to {to} are now {count} higher.",
-  "agents.propose.moved.range.lower": "Names you read from {from} to {to} are now {count} lower.",
-  "agents.propose.moved.one": "The paragraph you read as {from} is now {now}.",
+  "agents.propose.bareAddWaiting":
+    "Your last change on this note is still waiting for the User, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.bareAddDeclined":
+    "Your last change on this note was declined, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.bareAddAcceptedUnknown":
+    "IncarnaMind can’t tell where your accepted change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.bareAddNoRecord":
+    "IncarnaMind has no record of your last call on this note, so ¶+ has no place to continue from: read it first with read_mind (named: true), or use ¶0+ at the top or ¶end+ at the end.",
+  "agents.propose.bareAddUnknown":
+    "IncarnaMind can’t find the paragraph where your last change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.placedAtEnd":
+    "Added at the end (after {last}), because your last call on this note was a read.",
+  "agents.propose.placedAtEnd.empty":
+    "Added at the end of this empty note, because your last call on this note was a read.",
+  "agents.propose.placedAtEndWaiting":
+    "Placed at the end (after {last}), waiting for the User, because your last call on this note was a read.",
+  "agents.propose.placedAtEndWaiting.empty":
+    "Placed at the end of this empty note, waiting for the User, because your last call on this note was a read.",
+  "agents.propose.placedAfterAccepted": "Added after your accepted change (after {after}).",
+  "agents.propose.placedAfterAccepted.top": "Added at the top, after your accepted change.",
+  "agents.propose.placedAfterAcceptedWaiting":
+    "Placed after your accepted change (after {after}), waiting for the User.",
+  "agents.propose.placedAfterAcceptedWaiting.top":
+    "Placed at the top, after your accepted change, waiting for the User.",
+  "agents.propose.movedUnknown":
+    "Names after {after} moved with your change: read there first (from: {from}, to: {to}).",
+  "agents.propose.movedUnknown.start":
+    "Names from {startFrom} moved with your change: read there first (from: {from}, to: {to}).",
+  "agents.propose.unreadName":
+    "You haven’t read {names} at this version yet: read there first (from: {from}, to: {to}).",
+  "agents.propose.namesNoRecordFrom":
+    "IncarnaMind has no record of which paragraph names you read on this note: read there first with read_mind (named: true, from: {from}, to: {to}).",
+  "agents.propose.namesNoRecord":
+    "IncarnaMind has no record of which paragraph names you read on this note: read it first with read_mind (named: true).",
+  "agents.propose.wroteWaiting": "Waiting for the User ({names})",
+  "agents.propose.outlineLeft.headings":
+    "{shown} of {total} headings: use read_mind with named: true and from/to to see the rest.",
+  "agents.propose.outlineLeft.tables":
+    "{shown} of {total} tables: use read_mind with named: true and from/to to see the rest.",
+  "agents.propose.outlineLeft.both":
+    "{shown} of {total} headings and tables: use read_mind with named: true and from/to to see the rest.",
   "agents.propose.ownOutsideSelection":
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
-  "agents.propose.firstAdd":
-    "¶+ adds after the change before it: name a paragraph first, or write at the top of the note, as into an empty one, with ¶0+.",
-  "agents.propose.firstAdd.after":
-    "¶+ adds after the change before it: name a paragraph first (the last is {last}, so {last}+ adds at the end), or write at the top of the note with ¶0+.",
   "agents.propose.firstWaiting":
     "The first paragraphs are already waiting for review. Let the user review them before proposing more.",
   "agents.propose.noParagraphs":
@@ -9481,6 +9543,13 @@ export const en = {
   "agents.read.unchecked":
     "{count} sentences of this note hold no check result yet: to tell the User whether they are right, check them with check_mind_yourself, which gives them.",
   "agents.mind.namedChoice": "named must be true or false.",
+  "agents.mind.rangeNeedsNamed": "from and to name paragraphs, so pass named: true with them.",
+  "agents.mind.fromOrOffset": "Pass either from or offset, not both.",
+  "agents.mind.paragraphName": "{field} must be a paragraph name such as ¶12.",
+  "agents.mind.emptyRange": "This note is empty: it has no paragraphs to read from {from}.",
+  "agents.mind.fromOutOfRange": "{from} isn’t in this note: its paragraphs are {first} to {last}.",
+  "agents.mind.rangeOrder":
+    "from ({from}) comes after to ({to}): pass the earlier paragraph in from and the later one in to.",
   // Settings → AI → Your AI (#351, #3645): plain words for people who never edit a settings file.
   "agents.settings.intro": "Let the AI tool you use read your Documents.",
   "agents.settings.switch": "Connect AI agents",

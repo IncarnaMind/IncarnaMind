@@ -14228,6 +14228,8 @@ export type NoteDoing =
   | { kind: "writing"; tool: AgentToolName; text: string }
   /** The Document of the quote the AI is writing, by its name (#3677). */
   | { kind: "quoting"; document: string }
+  /** Checking a Note's sentences, counting across hand-overs (#4057). */
+  | { kind: "checking"; done: number; total: number }
   | { kind: "compacting" }
   /**
    * It answered with `reply`, and waits on work it put in the background (#3903): `command`, that

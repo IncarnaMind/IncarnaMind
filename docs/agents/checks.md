@@ -22,12 +22,11 @@ The machinery behind [`testing.md`](testing.md). Read the section you need when 
 
 | Job | What it checks |
 |---|---|
-| Packaged app (macOS) | Ad-hoc signed: every engine module loads the way the app runs it (#1239), the real OCR reads upright and rotated scans (#1819), the real speech engine and model transcribe a meeting, and every other packaged spec below runs |
+| Packaged app (macOS) | Ad-hoc signed: every engine module loads the way the app runs it (#1239), the real OCR reads upright and rotated scans (#1819), the real speech engine and model transcribe a meeting, and every other packaged spec below runs. In the same job (even when an earlier packaged step fails), **The sweep and the OS sandbox (macOS)** runs the tests of the sweep and the Seatbelt profile, which run only on macOS (`INCARNAMIND_TEST_ATTACH_VOLUME=1` lets the sandbox test attach a disk image; it is off by default, so a local run never mounts anything) |
 | Packaged app (Windows) | `npm run check:package`; the engines load; speech runs on the app's own ONNX Runtime library (#2152); an outside agent connects; secrets are kept; the first start adds the app to the login items (#3758); and, before packaging, the unit tests of how a write to Claude Code's own settings is known as Windows spells it (8.3 names, dots at a name's end, streams), which the Linux shards can't try (#3653) |
 | Packaged app (Linux) | The engines load, an outside agent connects, and the first start adds the app to the login items (#3758) |
 | Packaged startup, quit and updates (Windows) | One instance, startup, quitting and the update between two packaged versions (below) |
 | run_code with its real Python (Linux) | `run_code` on the Python built as the release builds it; the OS sandbox's tests, with the sandbox required to start (the unit shards' newer image can't start it, so they skip them); and the Python and pandas the app bundles |
-| The sweep and the OS sandbox (macOS) | The tests of the sweep and the Seatbelt profile, which run only on macOS. `INCARNAMIND_TEST_ATTACH_VOLUME=1` lets the sandbox test attach a disk image; it is off by default, so a local run never mounts anything |
 | A red night shows itself | Keeps the "Nightly is red" issue true (below) |
 
 No check runs the smoke specs on macOS or Windows: run the ones a change needs there with [Run named specs](#run-named-specs).

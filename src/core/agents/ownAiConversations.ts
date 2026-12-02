@@ -29,6 +29,11 @@ import type {
   OwnAiStatus,
 } from "../adapters";
 import {
+  type CheckNumbering,
+  type CheckShare,
+  newCheckNumbering,
+} from "../answers/checks/judgedOutside";
+import {
   addCitedUnit,
   addCitedVersion,
   type CitationFields,
@@ -75,6 +80,7 @@ import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } fro
 import { isNoteConversationClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
+import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { ONE_READ_TOKENS } from "./readParts";
 
 /**
@@ -228,6 +234,15 @@ export interface OwnAiConversationsOptions {
   language?(): string;
   /** Whether Settings › AI checks what the AI writes as it lands. */
   checksWritten?(): boolean;
+  /** Acquires the Note's active shared check so the Check control and conversations never overlap (#4057). */
+  acquireShare?(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease;
+  /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result (#4057). */
+  checkProgress?(
+    mindId: string,
+    share: CheckShare,
+  ): { done: number; total: number; pending?: number };
+  /** Marks sentences left unrepaired from unretainable evidence as not checked when a turn ends (#4057). */
+  finalizeUnkept?(mindId: string, share: CheckShare | undefined, runPrefix: string): number;
   newId(): string;
   now(): string;
   /** Whether usage data is being collected right now, checked at start and finish (#4048). */
@@ -616,6 +631,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const { db } = options;
   /** Active runs, keyed by conversationId: at most one run per conversation at a time. */
   const running = new Map<string, Running>();
+  /** Per-conversation, per-Note sentence numbering kept across turns for as long as the conversation lives (#4057). */
+  const checkNumberings = new Map<string, Map<string, CheckNumbering>>();
+  const checkNumberingFor = (conversationId: string, targetMindId: string): CheckNumbering => {
+    let byMind = checkNumberings.get(conversationId);
+    if (!byMind) {
+      byMind = new Map();
+      checkNumberings.set(conversationId, byMind);
+    }
+    let numbering = byMind.get(targetMindId);
+    if (!numbering) {
+      numbering = newCheckNumbering();
+      byMind.set(targetMindId, numbering);
+    }
+    return numbering;
+  };
+  let checkRunSeq = 0;
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
   /** By turn, until it ends: the window that asked, while it is open (#3901). */
@@ -1033,7 +1064,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
       if (deletedTurnIds.length > 0) options.stopReplyChecks?.(deletedTurnIds);
       for (const id of deletedIds) {
-        for (const kept of [chosenModes, ownModes, modeBefore, refusedModes, ranOn])
+        for (const kept of [
+          chosenModes,
+          ownModes,
+          modeBefore,
+          refusedModes,
+          ranOn,
+          checkNumberings,
+        ])
           kept.delete(id);
         held.delete(id);
         lastEnded.delete(id);
@@ -1503,13 +1541,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // `ask` runs only a pairing it has a client for.
     const client = clientOf(pairing) ?? "claude-code";
     const signal = AbortSignal.any([options.lifetime, stop.signal]);
+    const checkRunPrefix = `conv-${++checkRunSeq}:`;
+    const newTurnChecks = () =>
+      createTurnChecks({
+        acquireShare: options.acquireShare,
+        numberingFor: (targetMindId) => checkNumberingFor(conversation.id, targetMindId),
+        checkProgress: options.checkProgress,
+        finalizeUnkept: options.finalizeUnkept,
+        log: options.log,
+      });
     const callStop = new AbortController();
     const callSignal = AbortSignal.any([signal, callStop.signal]);
     // The request its AI works on now: the first, then each sent meanwhile as its AI takes it; none
     // between a request's end and the taking of the next (#3765). Widened with `as`, as this and
     // `lastEnd` change in the callbacks below, which the compiler's narrowing doesn't follow.
     const initial = turn.live.usage();
-    let latest = taking(turnId, initial.startedAt, initial.tracked);
+    let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks());
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; the end
     // of the last request ended, told again while those wait for the next to be taken.
@@ -1715,6 +1762,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         translate(lang, key, params),
       );
     };
+    const checkingDoing = (of: Taken): NoteDoing | null => {
+      const p = of.turnChecks.current();
+      return p ? { kind: "checking", ...p } : null;
+    };
     const doingCall = (
       of: Taken,
       tool: AgentToolName,
@@ -1735,7 +1786,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         count = seen.size;
       }
       of.calledSince = true;
-      of.doing = {
+      of.doing = (CHECKING_TOOLS.has(tool) ? checkingDoing(of) : null) ?? {
         kind: "call",
         tool,
         summary,
@@ -1803,6 +1854,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       endedAtAsk = false,
       newest?: string,
     ) => {
+      const checkEnds = of.turnChecks.finish(!signal.aborted && !lost, checkRunPrefix);
       if (current === of) current = null;
       if (outcome.state === "failed" || outcome.problem !== null) {
         options.log.warn("agents.ownAiConversation.ended", {
@@ -1841,7 +1893,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
         const endedAt = Date.parse(options.now());
-        for (const entry of of.checks.values()) {
+        for (const [checkedId, entry] of of.checks) {
+          const settled = checkEnds.get(checkedId);
+          if (settled && settled.unkept > 0) entry.verdicts.addUnkept(settled.unkept);
           options.onCheckRun?.(
             checkRunFields({
               startedBy: "conversation",
@@ -1850,7 +1904,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 outcome.state === "stopped"
                   ? "stopped"
                   : entry.hadReport && outcome.state === "landed"
-                    ? "done"
+                    ? settled?.hasRemaining
+                      ? "stopped"
+                      : "done"
                     : "failed",
               durationMs: endedAt - entry.startedAt,
               verdicts: entry.verdicts.summary(),
@@ -1892,7 +1948,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (taken.fixAsk) front.fixAsk = true;
         else delete front.fixAsk;
       }
-      latest = taking(id, options.now(), options.usageEnabled?.() ?? true);
+      latest = taking(id, options.now(), options.usageEnabled?.() ?? true, newTurnChecks());
       current = latest;
       try {
         db.run(
@@ -1990,7 +2046,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "compacting" || step.kind === "compacted") {
         compacting = step.kind === "compacting";
         if (current) {
-          current.doing = compacting ? { kind: "compacting" } : { kind: "thinking" };
+          current.doing = compacting
+            ? { kind: "compacting" }
+            : (checkingDoing(current) ?? { kind: "thinking" });
         }
         tellWorking();
         return;
@@ -2137,25 +2195,27 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (!document) return;
         now.doing = { kind: "quoting", document };
       } else if (now.doing?.kind !== "said" || now.calledSince) {
-        now.doing = { kind: "thinking" };
+        now.doing = checkingDoing(now) ?? { kind: "thinking" };
       }
       tellWorking();
     };
     const remainingDoing = (of: Taken): NoteDoing | null => {
       const runningCall = of.activeCalls.at(-1);
       if (runningCall) {
-        return {
-          kind: "call",
-          tool: runningCall.tool,
-          summary: runningCall.summary,
-          count:
-            runningCall.tool === "read_passages"
-              ? of.readDocIds.size
-              : (of.named.get(runningCall.tool)?.size ?? 0),
-          ...(runningCall.documentIds &&
-            runningCall.documentIds.length > 0 && { documentIds: runningCall.documentIds }),
-          ...(runningCall.readBatch && { readBatch: runningCall.readBatch }),
-        };
+        return (
+          (CHECKING_TOOLS.has(runningCall.tool) ? checkingDoing(of) : null) ?? {
+            kind: "call",
+            tool: runningCall.tool,
+            summary: runningCall.summary,
+            count:
+              runningCall.tool === "read_passages"
+                ? of.readDocIds.size
+                : (of.named.get(runningCall.tool)?.size ?? 0),
+            ...(runningCall.documentIds &&
+              runningCall.documentIds.length > 0 && { documentIds: runningCall.documentIds }),
+            ...(runningCall.readBatch && { readBatch: runningCall.readBatch }),
+          }
+        );
       }
       for (let index = of.steps.length - 1; index >= 0; index -= 1) {
         const step = of.steps[index];
@@ -2163,7 +2223,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           return step.action.kind === "other" ? null : { kind: "own", action: step.action };
         }
       }
-      return { kind: "thinking" };
+      return checkingDoing(of) ?? { kind: "thinking" };
     };
     /** The step of the agent's own call `id`, begun now in `of` if it wasn't heard yet. */
     const ownStep = (of: Taken, id: string | null, action: NoteAction) => {
@@ -2377,18 +2437,41 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (
         call.outcome === "done" &&
         call.tool === "check_mind_yourself" &&
-        (call.count ?? 0) > 0 &&
+        ((call.count ?? 0) > 0 || (call.checkReport?.verdicts.length ?? 0) > 0) &&
         of.usageTracked &&
         (options.usageEnabled?.() ?? true)
       ) {
         const target = call.effects.find(({ scope }) => scope.kind === "mind")?.scope;
-        const checkedId = target?.kind === "mind" && target.mindId !== "" ? target.mindId : null;
-        if (checkedId !== null && !of.checks.has(checkedId)) {
-          of.checks.set(checkedId, {
-            startedAt: Date.parse(options.now()),
-            verdicts: createCheckVerdictTracker(),
-            hadReport: false,
-          });
+        const checkedId =
+          call.checkReport?.mindId ??
+          (target?.kind === "mind" && target.mindId !== "" ? target.mindId : null);
+        if (checkedId !== null) {
+          let entry = of.checks.get(checkedId);
+          if (!entry) {
+            entry = {
+              startedAt: Date.parse(options.now()),
+              verdicts: createCheckVerdictTracker(),
+              hadReport: false,
+            };
+            of.checks.set(checkedId, entry);
+          }
+          if (call.checkReport) {
+            entry.verdicts.record(call.checkReport.verdicts);
+            if (call.checkReport.finished) {
+              of.checks.delete(checkedId);
+              if (!options.lifetime.aborted) {
+                options.onCheckRun?.(
+                  checkRunFields({
+                    startedBy: "conversation",
+                    program: aiProgramOf(pairing.client),
+                    outcome: "done",
+                    durationMs: Date.parse(options.now()) - entry.startedAt,
+                    verdicts: entry.verdicts.summary(),
+                  }),
+                );
+              }
+            }
+          }
         }
       }
       if (
@@ -2485,11 +2568,30 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(call.handed && call.outcome === "done" && { handed: call.handed }),
         });
       }
-      tellWorking();
+      let checkAdvanced = false;
+      if (
+        call.outcome === "done" &&
+        (call.tool === "check_mind_yourself" || call.tool === "report_check") &&
+        mind?.kind === "mind"
+      ) {
+        checkAdvanced = of.turnChecks.advance(mind.mindId);
+        const now = checkingDoing(of);
+        if (now) of.doing = now;
+      }
+      if (checkAdvanced && current === of) {
+        if (pending !== null) {
+          clearTimeout(pending);
+          pending = null;
+        }
+        tell(event(of, { state: "working" }));
+      } else {
+        tellWorking();
+      }
     };
     // Only this run's own calls and changes: another run of the connection, or the User's own
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
+      checkRunPrefix,
       calling: (tool, summary = "") => {
         const of = current ?? latest;
         const entry = of.pendingSummaries.get(tool)?.shift();
@@ -2514,6 +2616,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           signal: callSignal,
           unshared: () => lost === "access",
           applies: () => !windowless.has(of.turnId),
+          checkShare: (targetMindId, create) => of.turnChecks.share(targetMindId, create),
+          checkNumbering: (targetMindId) => of.turnChecks.numbering(targetMindId),
+          onShareTask: (targetMindId, task) => of.turnChecks.claim(targetMindId, task),
+          onCheckRepeated: (targetMindId, detail) => of.turnChecks.repeated(targetMindId, detail),
           called: (call) => heardCall(of, call),
           ended: () => {
             calls -= 1;
@@ -2567,7 +2673,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
-    const runOnce = (resume: boolean, sessionId: string) =>
+    const runOnce = (resume: boolean, sid: string) =>
       options.runner
         ? options.runner
             .run({
@@ -2588,7 +2694,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 options.checksWritten?.() ?? false,
                 options.noteFolderParts?.(pairing.id, mindId) ?? null,
               ),
-              conversation: { key: conversation.id, sessionId, resume },
+              conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),
               ...(options.runner?.choosesModes(client) && {
                 modes: modesFor(chosenModes.get(conversation.id)),
@@ -2649,6 +2755,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (running.get(conversation.id)?.live === turn.live) running.delete(conversation.id);
       // A call that never ended keeps no request from its end.
       for (const of of closingLater) closeLater(of);
+      current?.turnChecks.finish(!signal.aborted && !lost, checkRunPrefix);
     }
     // A message sent into the run that its AI never took isn't refused once the reply ends or the
     // User stops it: the next run begins with it (#3765). Failed or held back, it stays never sent.
@@ -3492,6 +3599,7 @@ interface Taken {
   closing: (() => void) | null;
   /** The changes it applied in the Note asked from, by their request ids. */
   own: Set<string>;
+  turnChecks: ReturnType<typeof createTurnChecks>;
   /** Whether usage data was enabled when this turn started and stayed enabled (#4048). */
   usageTracked: boolean;
   /** Whether `propose_changes` succeeded during this turn (#4048). */
@@ -3502,7 +3610,12 @@ interface Taken {
   checks: Map<string, { startedAt: number; verdicts: CheckVerdictTracker; hadReport: boolean }>;
 }
 
-const taking = (turnId: string, startedAt: string, usageTracked: boolean): Taken => ({
+const taking = (
+  turnId: string,
+  startedAt: string,
+  usageTracked: boolean,
+  turnChecks: ReturnType<typeof createTurnChecks>,
+): Taken => ({
   turnId,
   startedAt,
   doing: null,
@@ -3523,6 +3636,7 @@ const taking = (turnId: string, startedAt: string, usageTracked: boolean): Taken
   pendingSummaries: new Map(),
   closing: null,
   own: new Set(),
+  turnChecks,
   usageTracked,
   wroteNote: false,
   wroteCitations: false,
