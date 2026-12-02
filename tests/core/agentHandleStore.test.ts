@@ -1344,4 +1344,214 @@ describe("persistent sentence Citation handles (#4040)", () => {
       db.close();
     }
   });
+
+  // protects=flush upserts on (pairing_id, handle) so a pre-existing live or tombstoned row never poisons later flushes or blocks subsequent recordActivity calls (#4040); fails_when=a conflicting (pairing_id, handle) row fails every subsequent flush and activity write
+  it("upserts conflicting live or tombstoned (pairing_id, handle) rows so flush and later recordActivity succeed", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const openCore = async () =>
+      startCore(dataDir, {
+        keychain,
+        agents: await agentsAdapter(dataDir),
+      });
+
+    // Direct registry test: pre-existing LIVE row and TOMBSTONED row on the same (pairing_id, handle).
+    const unitDir = await createTempDataFolder();
+    const db = openDatabase(join(unitDir, DATABASE_FILE));
+    try {
+      migrate(db);
+      let tick = 20_000;
+      let seq = 1;
+      const now = () => new Date(tick++).toISOString();
+      const newId = () => `00000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
+      const liveText = new Map<string, { contentHash: string; text: string }>([
+        ["p-new-live", { contentHash: "h-new-live", text: "Fresh live passage." }],
+        ["p-new-tomb", { contentHash: "h-new-tomb", text: "Fresh tomb passage." }],
+      ]);
+
+      const reg = createPassageCiteRegistry({
+        maxPerPairing: 10,
+        runPrefix: "ee",
+        storage: { db, now, newId },
+      });
+      const eLive = reg.indexPassage("pair-u", "p-new-live", "h-new-live", "Fresh live passage.", {
+        documentId: "d-live",
+        position: 0,
+      });
+      const eTomb = reg.indexPassage("pair-u", "p-new-tomb", "h-new-tomb", "Fresh tomb passage.", {
+        documentId: "d-tomb",
+        position: 1,
+      });
+
+      // Seed colliding rows directly in SQLite (one live, one tombstoned) BEFORE flush().
+      db.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        [
+          "seed-live-id",
+          "pair-u",
+          eLive.handle,
+          "p-old-live",
+          "h-old-live",
+          "th-old-live",
+          "d-old",
+          BigInt(0),
+          null,
+          BigInt(1),
+          now(),
+          now(),
+        ],
+      );
+      db.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          "seed-tomb-id",
+          "pair-u",
+          eTomb.handle,
+          "p-old-tomb",
+          "h-old-tomb",
+          "th-old-tomb",
+          "d-old",
+          BigInt(0),
+          null,
+          BigInt(1),
+          now(),
+          now(),
+          now(),
+        ],
+      );
+
+      // Upsert replaces both rows with the batch's values and clears deleted_at.
+      expect(() => reg.flush()).not.toThrow();
+
+      const reloaded = createPassageCiteRegistry({
+        maxPerPairing: 10,
+        runPrefix: "ff",
+        storage: { db, now, newId },
+      });
+      const lookup = (id: string) => liveText.get(id) ?? null;
+      const resLive = reloaded.resolve("pair-u", eLive.handle, 1, lookup);
+      expect(resLive.status).toBe("ok");
+      if (resLive.status === "ok") expect(resLive.passageId).toBe("p-new-live");
+      const resTomb = reloaded.resolve("pair-u", eTomb.handle, 1, lookup);
+      expect(resTomb.status).toBe("ok");
+      if (resTomb.status === "ok") expect(resTomb.passageId).toBe("p-new-tomb");
+    } finally {
+      db.close();
+    }
+
+    // End-to-end Tool test: a conflicting row in agent_passage_handles does not fail recordActivity
+    // or block subsequent Tool calls after restart.
+    const core1 = await openCore();
+    const coast = await core1.createLibraryGroup({ name: "Coast", description: "The sea." });
+    const filePath = await writeSourceFile(sources, "Tides.md", TIDES);
+    const [doc] = await addAndProcess(core1, [filePath]);
+    if (!doc) throw new Error("Tides wasn't added.");
+    await core1.assignDocumentGroup(doc.id, coast.id);
+    await core1.setAgentsEnabled(true);
+    const { pairing, launch } = await core1.connectAgent({
+      name: "Claude Code",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    const agent1 = await connectLegacyAgent(launch);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      // Fail the first write, seed a conflicting tombstoned row with that exact handle, then drop
+      // the trigger and run another Tool call so recordActivity flushes the kept batch via upsert.
+      const blocker = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        blocker.exec(
+          `CREATE TRIGGER fail_once_upsert BEFORE INSERT ON agent_passage_handles
+           BEGIN
+             SELECT RAISE(ABORT, 'first write fails');
+           END`,
+        );
+      } finally {
+        blocker.close();
+      }
+
+      const found = structured<SearchOut>(
+        await agent1.callTool({
+          name: "search",
+          arguments: { query: "spring tides", cited: true },
+        }),
+      );
+      const fullTag = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
+      const rawHandle = /^\[cite:([a-z2-9]{6})\.\d+\]$/.exec(fullTag)?.[1] ?? "";
+      expect(rawHandle).toHaveLength(6);
+
+      const seeder = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        seeder.exec("DROP TRIGGER fail_once_upsert");
+        const ts = "2026-04-15T10:00:00.000Z";
+        seeder.run(
+          `INSERT INTO agent_passage_handles (
+             id, pairing_id, handle, passage_id, content_hash, text_hash,
+             document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            "conflicting-tombstone",
+            pairing.id,
+            rawHandle,
+            "stale-passage",
+            "stale-hash",
+            "stale-text-hash",
+            doc.id,
+            BigInt(0),
+            null,
+            BigInt(1),
+            ts,
+            ts,
+            ts,
+          ],
+        );
+      } finally {
+        seeder.close();
+      }
+      errorSpy.mockClear();
+
+      // Next Tool call triggers recordActivity + passageCites.flush() — upsert succeeds with zero error!
+      await agent1.callTool({ name: "list_minds", arguments: {} });
+      expect(errorSpy).not.toHaveBeenCalled();
+      const recordedTools = queryDatabase<{ tool: string }>(
+        dataDir,
+        "SELECT tool FROM agent_activity WHERE pairing_id = ? AND deleted_at IS NULL",
+        [pairing.id],
+      ).map((row) => row.tool);
+      expect(recordedTools).toContain("list_minds");
+
+      await agent1.close();
+      await core1.close();
+
+      // After restart, the handle resolves to the real Tides Passage (not the stale tombstoned row).
+      const core2 = await openCore();
+      const agent2 = await connectLegacyAgent(launch);
+      try {
+        const checked = structured<CheckCitationsOut>(
+          await agent2.callTool({
+            name: "check_citations",
+            arguments: { text: `Spring tides ${fullTag}.` },
+          }),
+        );
+        expect(checked.citations[0]).toMatchObject({
+          cite: fullTag,
+          check: "found",
+          document: "Tides",
+          changed: false,
+        });
+      } finally {
+        await agent2.close();
+        await core2.close();
+      }
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });
