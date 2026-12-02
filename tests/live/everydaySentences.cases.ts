@@ -154,6 +154,28 @@ export const EVERYDAY_PAIRS: readonly EverydayPair[] = [
     wrong: "The audit committee approved the budget on 4 March.",
   },
   {
+    id: "en-e16",
+    shape: "figure",
+    language: "en",
+    document:
+      "Yarrowby Terminal: operating income was GBP 10,525,000, operating costs were GBP 10,037,500, resulting in an operating surplus of GBP 607,500.",
+    right:
+      "Yarrowby operating costs (GBP): 10037500 (operating income 10525000, operating surplus 607500).",
+    wrong:
+      "Yarrowby operating costs (GBP): 9917500 (operating income 10525000, operating surplus 607500).",
+  },
+  {
+    id: "en-e17",
+    shape: "figure",
+    language: "en",
+    document:
+      "In 2025 the ferry network recorded 7 severe weather cancellations across the outer crossings, while scheduled sailings totalled 8,420 and punctuality reached 91.4%.",
+    right:
+      "Across the outer crossings in 2025, the network operated 8,420 scheduled sailings with 91.4% punctuality and 7 severe weather cancellations.",
+    wrong:
+      "Across the outer crossings in 2025, the network operated 8,420 scheduled sailings with 91.4% punctuality and 3 severe weather cancellations.",
+  },
+  {
     id: "zh-e01",
     shape: "says-less",
     language: "zh-CN",
