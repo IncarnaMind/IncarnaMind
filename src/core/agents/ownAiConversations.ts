@@ -2062,8 +2062,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (step.kind === "own") {
         const taken = ownStep(now, step.id, step.action);
-        if (step.state === "refused") taken.by = "refused";
-        if (step.state === "done" || step.state === "failed") {
+        if (step.state === "refused") {
+          taken.by = "refused";
+          delete taken.going;
+          now.doing = remainingDoing(now);
+        } else if (step.state === "done" || step.state === "failed") {
           delete taken.going;
           if (
             step.state === "failed" &&
@@ -2108,9 +2111,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           if (named === null) return;
           const matching = [...now.activeCalls]
             .reverse()
-            .find((each) => each.tool === step.name && each.summary === "");
+            .find((each) => each.tool === step.name && !each.streamMatched);
           if (matching) {
-            matching.summary = named.summary;
+            matching.streamMatched = true;
+            if (matching.summary === "") matching.summary = named.summary;
             if (named.readBatch) matching.readBatch = named.readBatch;
             if (named.documentIds) matching.documentIds = named.documentIds;
           } else {
@@ -2488,16 +2492,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const grant = options.conversationGrant(pairing.id, front, {
       calling: (tool, summary = "") => {
         const of = current ?? latest;
-        const queued = of.pendingSummaries.get(tool);
-        let entry: PendingCallSummary | undefined;
-        if (summary === "") {
-          entry = queued?.shift();
-        } else if (queued && queued[0]?.summary === summary) {
-          entry = queued.shift();
-        }
+        const entry = of.pendingSummaries.get(tool)?.shift();
         const active: ActiveCall = {
           tool,
           summary: summary !== "" ? summary : (entry?.summary ?? ""),
+          ...(entry && { streamMatched: true as const }),
           ...(entry?.readBatch && { readBatch: entry.readBatch }),
           ...(entry?.documentIds && { documentIds: entry.documentIds }),
         };
@@ -3464,6 +3463,7 @@ interface PendingCallSummary {
 
 interface ActiveCall extends PendingCallSummary {
   tool: AgentToolName;
+  streamMatched?: true;
 }
 
 /** A request of a run as its AI works on it, the first or one sent meanwhile and taken (#3765). */

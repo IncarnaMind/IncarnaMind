@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { NoteAnswer } from "../../src/core/api";
+import { runCodexConversation } from "../../src/main/codexConversation";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
 import { processRunning } from "../helpers/processRunning";
@@ -886,4 +887,133 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       reply: "Handled failed subagent.",
     });
   });
+
+  // protects=Codex clears pending throttled thinking at mcpToolCall/agentMessage/contextCompaction start so a stale timer never fires after tool or reply starts, and emits done:true when our own mcpToolCall completes (and never for another server's tool) (#4046); fails_when=a throttled thought fires after tool/message/compaction start or completing our mcpToolCall omits done:true
+  it("clears pending throttled thought at tool/message/compaction start and emits done:true when our mcpToolCall completes (#4046)", async () => {
+    const script = join(bin, "scripted-codex-4046.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+rl.on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [] } });
+    return;
+  }
+  if (msg.method === "thread/memoryMode/set") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-1", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // 1. Emit initial thought (fires immediately) then a second delta (< 1s, schedules throttled timer)
+    //    followed immediately by our mcpToolCall start -> timer MUST be cancelled!
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "reasoning", id: "r-1" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-1", delta: "First thought. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-1", delta: "Stale before tool." } });
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "our-1", server: "incarnamind_note", tool: "propose_changes", arguments: { mindId: "m1" } } } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "our-1", server: "incarnamind_note", tool: "propose_changes", status: "completed" } } });
+    // Another server's mcpToolCall completing MUST NOT emit { kind: "tool", done: true }.
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "other-1", server: "other_server", tool: "propose_changes", arguments: {} } } });
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "mcpToolCall", id: "other-1", server: "other_server", tool: "propose_changes", status: "completed" } } });
+    // 2. Throttled thought right before contextCompaction start -> timer MUST be cancelled!
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "reasoning", id: "r-2" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-2", delta: "Second thought. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-2", delta: "Stale before compact." } });
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "contextCompaction", id: "c-1" } } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "contextCompaction", id: "c-1" } } });
+    // 3. Throttled thought right before agentMessage start -> timer MUST be cancelled!
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "reasoning", id: "r-3" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-3", delta: "Third thought. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-1", turnId: "turn-1", itemId: "r-3", delta: "Stale before reply." } });
+    send({ method: "item/started", params: { threadId: "th-1", turnId: "turn-1", item: { type: "agentMessage", id: "msg-1" } } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-1", turnId: "turn-1", itemId: "msg-1", delta: "Done." } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "agentMessage", id: "msg-1", text: "Done." } } });
+    send({ method: "turn/completed", params: { threadId: "th-1", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+    const steps: OwnAiProgress[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+
+    const doneTools = steps.filter(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && step.done === true,
+    );
+    expect(doneTools).toHaveLength(1);
+
+    const toolStartIdx = steps.findIndex(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && !step.done,
+    );
+    const toolDoneIdx = steps.findIndex(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && step.done === true,
+    );
+    expect(toolStartIdx).toBeGreaterThanOrEqual(0);
+    expect(toolDoneIdx).toBeGreaterThan(toolStartIdx);
+    // No stale throttled thought fired while our tool ran.
+    expect(steps.slice(toolStartIdx, toolDoneIdx).some((step) => step.kind === "thinking")).toBe(
+      false,
+    );
+
+    const compactStartIdx = steps.findIndex((step) => step.kind === "compacting");
+    const compactDoneIdx = steps.findIndex((step) => step.kind === "compacted");
+    expect(compactStartIdx).toBeGreaterThan(toolDoneIdx);
+    expect(
+      steps.slice(compactStartIdx, compactDoneIdx).some((step) => step.kind === "thinking"),
+    ).toBe(false);
+
+    const saidIdx = steps.findIndex((step) => step.kind === "said");
+    expect(saidIdx).toBeGreaterThan(compactDoneIdx);
+    expect(steps.slice(saidIdx).some((step) => step.kind === "thinking")).toBe(false);
+  }, 15_000);
 });

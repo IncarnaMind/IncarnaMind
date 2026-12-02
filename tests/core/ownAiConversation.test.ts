@@ -1936,6 +1936,79 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(afterSecondRead.at(-1)?.doing).toEqual({ kind: "thinking" });
   });
 
+  // protects=calling() drains pendingSummaries by position even when the server start summary differs in form (such as trimmed create_mind titles), and an in-flight call whose stream input arrives second binds without queuing an orphan entry (#4046); fails_when=a form-mismatched summary remains queued and leaks onto a later call in the same turn
+  it("drains pendingSummaries by position when server summary differs in form (#4046)", async () => {
+    const run = runner(async (agent, request) => {
+      // Stream input has untrimmed title while server passes trimmed title to calling().
+      request.progress?.({
+        kind: "tool",
+        name: "create_mind",
+        input: { title: "  First Draft  " },
+      });
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "  First Draft  ", markdown: "Opening note." },
+      });
+      await pause(250);
+      // Second call in the same turn has no stream input and an empty title (refused by server):
+      // calling() receives summary "" and MUST NOT pull the already-drained "  First Draft  ".
+      await agent.callTool({ name: "create_mind", arguments: { title: "", markdown: "Bad." } });
+      await pause(250);
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter);
+
+    await core.askInNote({ mindId, words: "create drafts" });
+    await ended(1);
+
+    const working = turns.filter((turn) => turn.state === "working");
+    const afterFirstCreated = working.filter((turn) => turn.steps.length >= 1);
+    const secondCallDoings = afterFirstCreated
+      .map((turn) => turn.doing)
+      .filter((doing) => doing?.kind === "call" && doing.tool === "create_mind");
+    expect(
+      secondCallDoings.some(
+        (doing) => doing?.kind === "call" && doing.summary === "  First Draft  ",
+      ),
+    ).toBe(false);
+    expect(working.at(-1)?.doing).toEqual({ kind: "thinking" });
+  });
+
+  // protects=a refused agent-owned step clears its going state immediately so finishing a parallel Tool call never restores the refused step as live activity (#4046); fails_when=remainingDoing restores a refused own step
+  it("does not restore a refused agent-owned step when a parallel Tool call finishes (#4046)", async () => {
+    let reportDocId = "";
+    const run = runner(async (agent, request) => {
+      request.progress?.({
+        kind: "own",
+        id: "own-refused-1",
+        action: { kind: "command", value: "ls -la" },
+        state: "going",
+      });
+      request.progress?.({
+        kind: "own",
+        id: "own-refused-1",
+        action: { kind: "command", value: "ls -la" },
+        state: "refused",
+      });
+      await agent.callTool({ name: "read_passages", arguments: { documentId: reportDocId } });
+      await pause(250);
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, reportId, turns, ended } = await written(run.adapter);
+    reportDocId = reportId;
+
+    await core.askInNote({ mindId, words: "run and read" });
+    await ended(1);
+
+    const working = turns.filter((turn) => turn.state === "working");
+    const afterRead = working.filter((turn) =>
+      turn.steps.some((step) => step.kind === "call" && step.tool === "read_passages"),
+    );
+    expect(afterRead.length).toBeGreaterThan(0);
+    expect(afterRead.at(-1)?.doing).toEqual({ kind: "thinking" });
+    expect(afterRead.some((turn) => turn.doing?.kind === "own")).toBe(false);
+  });
+
   // protects=a request asks Claude Code's sign-in before each run: signed out, nothing starts and the line says so at once, which a run ending as signed out takes twice as long to say (#3677); fails_when=a signed-out request starts a run first, or the sign-in is asked once and then taken as given
   it("asks the sign-in before each request, and starts nothing while signed out", async () => {
     let status: OwnAiStatus = { kind: "signed-out" };
