@@ -61,8 +61,7 @@ import {
   runQwenSealedCheck,
   sweepQwenRuns,
 } from "../../src/main/qwenAcp";
-import { ownCheckProblemKey } from "../../src/renderer/src/askedAgent";
-import { kindWords } from "../../src/renderer/src/components/agents/agentWords";
+import { kindWords, ownCheckProblemKey } from "../../src/renderer/src/components/agents/agentWords";
 import { ASKS_NOTHING } from "../../src/renderer/src/components/noteAsk/ownAskWords";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
@@ -909,7 +908,7 @@ describe("Gemini CLI ACP conversation & sealed Check", () => {
       ["empty", ""],
       ["whitespace", "   \n"],
       ["missing-version", "gemini"],
-    ]) {
+    ] as const) {
       const gemBad = await makeVerCli(`gem-bad-${label}.mjs`, out);
       expect((await geminiVersion(gemBad)).kind, `Gemini ${label}`).toBe("unsupported");
       expect(
@@ -1009,6 +1008,8 @@ describe("Gemini CLI ACP conversation & sealed Check", () => {
     });
     expect(gEnd).toEqual({ kind: "finished", reply: "Clean." });
     expect(JSON.parse(await readFile(join(cwd, ".gemini", "settings.json"), "utf8"))).toEqual({
+      privacy: { usageStatisticsEnabled: false },
+      telemetry: { enabled: false },
       mcpServers: { incarnamind: { command: "", url: "", httpUrl: "" } },
     });
 
@@ -1027,7 +1028,11 @@ describe("Gemini CLI ACP conversation & sealed Check", () => {
       stallMs: 10_000,
     });
     expect(qEnd).toEqual({ kind: "finished", reply: "Clean." });
-    expect(JSON.parse(await readFile(join(cwd, ".qwen", "settings.json"), "utf8"))).toEqual({});
+    expect(JSON.parse(await readFile(join(cwd, ".qwen", "settings.json"), "utf8"))).toEqual({
+      privacy: { usageStatisticsEnabled: false },
+      telemetry: { enabled: false },
+      model: { catalogRefresh: false },
+    });
   });
 });
 
@@ -1178,7 +1183,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
     expect(argv).toContain("--mcp-config");
     expect(argv).not.toContain("--system-prompt");
     expect(recorded.sysMdText).toBe(multiLineInstructions);
-    expect(resolve(recorded.qwenHome).startsWith(resolve(dir))).toBe(true);
+    expect(resolve(recorded.qwenHome).startsWith(await realpath(dir))).toBe(true);
     expect(recorded.usageStats).toBe("false");
     expect(recorded.telemetry).toBe("false");
     expect(recorded.skipUpdate).toBe("true");
@@ -1491,8 +1496,8 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
     expect(rec.argv[rec.argv.indexOf("-e") + 1]).toBe("none");
     const realDir = await realpath(dir);
     expect(resolve(rec.cwd).startsWith(realDir)).toBe(true);
-    expect(resolve(rec.systemMd).startsWith(resolve(dir))).toBe(true);
-    expect(resolve(rec.policyFile).startsWith(resolve(dir))).toBe(true);
+    expect(resolve(rec.systemMd).startsWith(realDir)).toBe(true);
+    expect(resolve(rec.policyFile).startsWith(realDir)).toBe(true);
     expect(rec.wsSettings).toMatchObject({
       tools: { core: [] },
       skills: { enabled: false },
@@ -1547,113 +1552,126 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
     }
   });
 
-/** Runs a direct (unsealed) ACP prompt/probe against a real CLI binary, resolving on event (no 15s wait). */
-function runDirectAcpControl(options: {
-  bin: string;
-  args: readonly string[];
-  cwd: string;
-  env: Record<string, string | undefined>;
-  seatbelt: string | null;
-  stopAfterInit?: boolean;
-  waitFor?: () => boolean;
-  timeoutMs?: number;
-}): Promise<{ reason: string }> {
-  const { bin, args, cwd, env, seatbelt, stopAfterInit = false, waitFor, timeoutMs = 15_000 } = options;
-  return new Promise((resolveRun) => {
-    const cmd = seatbelt ? "/usr/bin/sandbox-exec" : process.execPath;
-    const spawnArgs = seatbelt
-      ? ["-f", seatbelt, process.execPath, bin, ...args]
-      : [bin, ...args];
-    const child = spawn(cmd, spawnArgs, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
-    let buf = "";
-    let step = 1;
-    let settled = false;
-    let poll: ReturnType<typeof setInterval> | null = null;
-    let shutdown: ReturnType<typeof setTimeout> | null = null;
-    const finish = (reason: string) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(safety);
-      if (poll) clearInterval(poll);
-      if (shutdown) clearTimeout(shutdown);
-      child.stdin.end();
-      child.kill("SIGKILL");
-      resolveRun({ reason });
-    };
-    const safety = setTimeout(() => finish("timeout"), timeoutMs);
-    child.once("exit", () => finish(step >= 4 ? "done" : "exited"));
-    const send = (o: unknown) => {
-      if (child.stdin.writable) child.stdin.write(`${JSON.stringify(o)}\n`);
-    };
-    const startSettle = (reason: string) => {
-      step = 4;
-      if (!waitFor || waitFor()) {
+  /** Runs a direct (unsealed) ACP prompt/probe against a real CLI binary, resolving on event (no 15s wait). */
+  function runDirectAcpControl(options: {
+    bin: string;
+    args: readonly string[];
+    cwd: string;
+    env: Record<string, string | undefined>;
+    seatbelt: string | null;
+    stopAfterInit?: boolean;
+    waitFor?: () => boolean;
+    timeoutMs?: number;
+  }): Promise<{ reason: string }> {
+    const {
+      bin,
+      args,
+      cwd,
+      env,
+      seatbelt,
+      stopAfterInit = false,
+      waitFor,
+      timeoutMs = 15_000,
+    } = options;
+    return new Promise((resolveRun) => {
+      const cmd = seatbelt ? "/usr/bin/sandbox-exec" : process.execPath;
+      const spawnArgs = seatbelt
+        ? ["-f", seatbelt, process.execPath, bin, ...args]
+        : [bin, ...args];
+      const child = spawn(cmd, spawnArgs, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+      child.stderr.resume();
+      let buf = "";
+      let step = 1;
+      let settled = false;
+      let poll: ReturnType<typeof setInterval> | null = null;
+      let shutdown: ReturnType<typeof setTimeout> | null = null;
+      const finish = (reason: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(safety);
+        if (poll) clearInterval(poll);
+        if (shutdown) clearTimeout(shutdown);
         child.stdin.end();
-        shutdown = setTimeout(() => finish(reason), 150);
-        return;
-      }
-      poll = setInterval(() => {
-        if (waitFor()) {
-          if (poll) clearInterval(poll);
-          poll = null;
+        child.kill("SIGKILL");
+        resolveRun({ reason });
+      };
+      const safety = setTimeout(() => finish("timeout"), timeoutMs);
+      child.once("exit", () => finish(step >= 4 ? "done" : "exited"));
+      const send = (o: unknown) => {
+        if (child.stdin.writable) child.stdin.write(`${JSON.stringify(o)}\n`);
+      };
+      const startSettle = (reason: string) => {
+        step = 4;
+        if (!waitFor || waitFor()) {
           child.stdin.end();
-          shutdown = setTimeout(() => finish(reason), 100);
+          shutdown = setTimeout(() => finish(reason), 150);
+          return;
         }
-      }, 40);
-      shutdown = setTimeout(() => finish(reason), 2_500);
-    };
-    child.stdout.on("data", (d: Buffer) => {
-      buf += d.toString("utf8");
-      const lines = buf.split("\n");
-      buf = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        let msg: { id?: number; error?: unknown; result?: { sessionId?: string } };
-        try {
-          msg = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (msg.id === 1 && step === 1) {
-          if (stopAfterInit) {
-            startSettle("init-done");
-            return;
+        poll = setInterval(() => {
+          if (waitFor()) {
+            if (poll) clearInterval(poll);
+            poll = null;
+            child.stdin.end();
+            shutdown = setTimeout(() => finish(reason), 100);
           }
-          step = 2;
-          send({
-            jsonrpc: "2.0",
-            id: 2,
-            method: "session/new",
-            params: { cwd, mcpServers: [] },
-          });
-        } else if (msg.id === 2 && step === 2 && msg.result?.sessionId) {
-          step = 3;
-          send({
-            jsonrpc: "2.0",
-            id: 3,
-            method: "session/prompt",
-            params: {
-              sessionId: msg.result.sessionId,
-              prompt: [{ type: "text", text: "Hi" }],
-            },
-          });
-        } else if ((msg.id === 3 && step === 3) || (msg.error !== undefined && msg.id !== undefined)) {
-          startSettle(msg.error !== undefined ? "rpc-error" : "prompt-done");
+        }, 40);
+        shutdown = setTimeout(() => finish(reason), 2_500);
+      };
+      child.stdout.on("data", (d: Buffer) => {
+        buf += d.toString("utf8");
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          let msg: { id?: number; error?: unknown; result?: { sessionId?: string } };
+          try {
+            msg = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (msg.id === 1 && step === 1) {
+            if (stopAfterInit) {
+              startSettle("init-done");
+              return;
+            }
+            step = 2;
+            send({
+              jsonrpc: "2.0",
+              id: 2,
+              method: "session/new",
+              params: { cwd, mcpServers: [] },
+            });
+          } else if (msg.id === 2 && step === 2 && msg.result?.sessionId) {
+            step = 3;
+            send({
+              jsonrpc: "2.0",
+              id: 3,
+              method: "session/prompt",
+              params: {
+                sessionId: msg.result.sessionId,
+                prompt: [{ type: "text", text: "Hi" }],
+              },
+            });
+          } else if (
+            (msg.id === 3 && step === 3) ||
+            (msg.error !== undefined && msg.id !== undefined)
+          ) {
+            startSettle(msg.error !== undefined ? "rpc-error" : "prompt-done");
+          }
         }
-      }
+      });
+      send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: 1,
+          clientCapabilities: {},
+          clientInfo: { name: "ctrl", version: "1" },
+        },
+      });
     });
-    send({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: 1,
-        clientCapabilities: {},
-        clientInfo: { name: "ctrl", version: "1" },
-      },
-    });
-  });
-}
+  }
 
   it.skipIf(!hasGeminiPkg)(
     "keeps hostile user HOME, parent .env, and outer temp root untouched in Gemini 0.71.1 sealed Check (with positive controls for every canary)",
@@ -1806,7 +1824,15 @@ function runDirectAcpControl(options: {
           capturedUrls.push(req.url ?? "");
           if (stubStatus !== 200) {
             res.writeHead(stubStatus, { "content-type": "application/json" });
-            res.end(JSON.stringify({ error: { code: stubStatus, message: "simulated error" } }));
+            res.end(
+              JSON.stringify({
+                error: {
+                  code: stubStatus,
+                  message: "simulated error",
+                  status: stubStatus === 400 ? "INVALID_ARGUMENT" : "INTERNAL",
+                },
+              }),
+            );
             return;
           }
           if (req.url?.includes("generateContent") || req.url?.includes("streamGenerateContent")) {
@@ -1872,8 +1898,8 @@ function runDirectAcpControl(options: {
           "positive control: parent .env GEMINI_MODEL",
         ).toBe(true);
 
-        // Positive control for model error writing gemini-client-error-*.json into outer TMPDIR.
-        stubStatus = 500;
+        // Positive control for non-retriable model error (HTTP 400) writing gemini-client-error-*.json into outer TMPDIR.
+        stubStatus = 400;
         await runDirectAcpControl({
           bin: geminiBin,
           args: ["--acp"],
@@ -1900,7 +1926,10 @@ function runDirectAcpControl(options: {
         const unsealedErrorFiles = (await readdir(outerTmp)).filter((f) =>
           f.startsWith("gemini-client-error-"),
         );
-        expect(unsealedErrorFiles.length, "positive control: error report in outer TMPDIR").toBeGreaterThan(0);
+        expect(
+          unsealedErrorFiles.length,
+          "positive control: error report in outer TMPDIR",
+        ).toBeGreaterThan(0);
 
         // Reset canaries, captured logs, and outerTmp before the sealed runs.
         stubStatus = 200;
@@ -1974,8 +2003,8 @@ function runDirectAcpControl(options: {
         expect(await snapshotDirectory(home)).toEqual(homeBefore);
         expect(await snapshotDirectory(outerTmp)).toEqual(outerTmpBefore);
 
-        // Sealed model error (HTTP 500) must leave zero gemini-client-error-*.json files in outerTmp or real tmpdir.
-        stubStatus = 500;
+        // Sealed model error (HTTP 400) must leave zero gemini-client-error-*.json files in outerTmp or real tmpdir.
+        stubStatus = 400;
         const errEnd = await runGeminiSealedCheck({
           path: wrappedGemini,
           server: { command: process.execPath, args: [goodMcp], env: {} },
@@ -2124,9 +2153,10 @@ function runDirectAcpControl(options: {
             const parsed = JSON.parse(body) as {
               tools?: Array<{ functionDeclarations?: Array<{ name: string }> }>;
             };
-            capturedTools = (parsed.tools ?? []).flatMap((t) =>
+            const tools = (parsed.tools ?? []).flatMap((t) =>
               (t.functionDeclarations ?? []).map((f) => f.name),
             );
+            if (tools.length > 0) capturedTools = tools;
             res.writeHead(200, { "content-type": "text/event-stream" });
             res.end(
               `data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }] })}\n\n`,
@@ -2199,7 +2229,7 @@ function runDirectAcpControl(options: {
         // Control: strip GEMINI_CLI_TRUST_WORKSPACE and turn usageStatisticsEnabled ON under Seatbelt ->
         // workspace tools.core=[] is ignored (built-ins leak!) AND Clearcut attempts play.googleapis.com:443!
         const ctrlScratch = join(dir, "ctrl-scratch");
-        const ctrlHome = join(ctrlScratch, "home");
+        const ctrlHome = join(dir, "ctrl-home");
         await mkdir(join(ctrlHome, ".gemini"), { recursive: true });
         await mkdir(join(ctrlScratch, ".gemini"), { recursive: true });
         await writeFile(
@@ -2239,7 +2269,10 @@ function runDirectAcpControl(options: {
           cwd: ctrlScratch,
           env: ctrlEnv,
           seatbelt,
-          waitFor: () => proxy.seen.some((req) => req.url.includes("play.googleapis.com")),
+          timeoutMs: 25_000,
+          waitFor: () =>
+            capturedTools.length > 0 &&
+            proxy.seen.some((req) => req.url.includes("play.googleapis.com")),
         });
         expect(capturedTools).toContain("run_shell_command");
         expect(capturedTools).toContain("read_file");
@@ -2249,7 +2282,7 @@ function runDirectAcpControl(options: {
         await proxy.close();
       }
     },
-    40_000,
+    60_000,
   );
 
   it.skipIf(!hasQwenPkg)(
@@ -2578,7 +2611,7 @@ function runDirectAcpControl(options: {
       const geminiBin = join(process.env.INCARNAMIND_GEMINI_PACKAGE ?? "", "bundle", "gemini.js");
       const qwenBin = join(process.env.INCARNAMIND_QWEN_PACKAGE ?? "", "cli-entry.js");
 
-      const dir = await makeTempDir("incarnamind-e7-stats-");
+      const dir = await makeTempDir("incarnamind-stats-off-");
       const gemHome = join(dir, "gem-user-home");
       const qwenHome = join(dir, "qwen-user-home");
       const localTmp = join(dir, "tmp");
@@ -2592,10 +2625,15 @@ function runDirectAcpControl(options: {
         security: { auth: { selectedType: "gemini-api-key" } },
         privacy: { usageStatisticsEnabled: true },
       });
-      const qwenUserSettings = JSON.stringify({
-        security: { auth: { selectedType: "openai" } },
-        privacy: { usageStatisticsEnabled: true },
-      });
+      const qwenUserSettings = JSON.stringify(
+        {
+          security: { auth: { selectedType: "openai" } },
+          privacy: { usageStatisticsEnabled: true },
+          $version: 4,
+        },
+        null,
+        2,
+      );
       await writeFile(join(gemHome, ".gemini", "settings.json"), gemUserSettings);
       await writeFile(join(qwenHome, ".qwen", "settings.json"), qwenUserSettings);
 
@@ -2699,7 +2737,7 @@ function runDirectAcpControl(options: {
         // 2. Real IncarnaMind Gemini Note conversation + ACP probe -> ZERO telemetry, user settings untouched.
         const wrappedGemConv = await writeFakeCli(
           dir,
-          "wrapped-gem-e7-conv.mjs",
+          "wrapped-gem-stats-conv.mjs",
           `
           import { spawn } from "node:child_process";
           const env = {
@@ -2725,7 +2763,7 @@ function runDirectAcpControl(options: {
         );
         const wrappedGemProbe = await writeFakeCli(
           dir,
-          "wrapped-gem-e7-probe.mjs",
+          "wrapped-gem-stats-probe.mjs",
           `
           import { spawn } from "node:child_process";
           const env = {
@@ -2770,7 +2808,7 @@ function runDirectAcpControl(options: {
         // 3. Real IncarnaMind Qwen Note conversation + ACP probe -> ZERO telemetry, user settings untouched.
         const wrappedQwenConv = await writeFakeCli(
           dir,
-          "wrapped-qwen-e7-conv.mjs",
+          "wrapped-qwen-stats-conv.mjs",
           `
           import { spawn } from "node:child_process";
           const env = {
@@ -2797,7 +2835,7 @@ function runDirectAcpControl(options: {
         );
         const wrappedQwenProbe = await writeFakeCli(
           dir,
-          "wrapped-qwen-e7-probe.mjs",
+          "wrapped-qwen-stats-probe.mjs",
           `
           import { spawn } from "node:child_process";
           const env = {
@@ -3186,7 +3224,7 @@ function runDirectAcpControl(options: {
 
 describe("ACP security hardening: title identity, symlink settings, managed allowlist, and honest delete copy (#4049)", () => {
   it("never identifies a call from bare title alone across all four ACP paths (Note permission, sealed permission, Note monitor, sealed monitor)", async () => {
-    // Unit checks: bare title is rejected; permission check rejects single-underscore callId; built-in kind rejects branch (d).
+    // Unit checks: bare title is rejected; permission check rejects single-underscore callId; built-in kind rejects single-underscore toolCallId.
     expect(
       directOurAcpTool(
         { toolCallId: "evil-1", title: "read_passages (incarnamind MCP Server)" },
@@ -3693,7 +3731,12 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       );
       expect(ownCheckProblemKey("service", client)).toBe("agents.ownCheck.problem.service.apiKey");
       for (const lang of ["en", "zh-CN"] as const) {
-        for (const problem of ["signed-out", "service", "check-unsupported", "managed-settings"] as const) {
+        for (const problem of [
+          "signed-out",
+          "service",
+          "check-unsupported",
+          "managed-settings",
+        ] as const) {
           const line = translate(lang, ownCheckProblemKey(problem, client), { agent });
           expect(line, `${client} ${problem} ${lang}`).toContain(agent);
           expect(line, `${client} ${problem} ${lang}`).not.toMatch(
@@ -3859,6 +3902,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
     }
 
     const secretInstructions = "SECRET_INSTRUCTIONS_NEVER_ON_ARGV_4069";
+    const realDir = await realpath(dir);
 
     // 1. Gemini sealed Check
     const gemCheckRec = join(dir, "gem-check.json");
@@ -3877,7 +3921,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       stallMs: 10_000,
     });
     const gemCheck = JSON.parse(await readFile(gemCheckRec, "utf8")) as Recorded;
-    expect(gemCheck.cwd.startsWith(dir)).toBe(true);
+    expect(resolve(gemCheck.cwd).startsWith(realDir)).toBe(true);
     expect(gemCheck.env.HOME?.startsWith(gemCheck.cwd)).toBe(true);
     expect(gemCheck.env.USERPROFILE).toBe(gemCheck.env.HOME);
     expect(gemCheck.env.GEMINI_CLI_HOME).toBe(gemCheck.env.HOME);
@@ -3910,11 +3954,11 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       stallMs: 10_000,
     });
     const qwenCheck = JSON.parse(await readFile(qwenCheckRec, "utf8")) as Recorded;
-    expect(qwenCheck.cwd.startsWith(dir)).toBe(true);
+    expect(resolve(qwenCheck.cwd).startsWith(realDir)).toBe(true);
     expect(qwenCheck.env.HOME).toBe(qwenCheck.cwd);
     expect(qwenCheck.env.USERPROFILE).toBe(qwenCheck.cwd);
     expect(qwenCheck.env.QWEN_HOME).toBe(join(qwenCheck.cwd, ".qwen"));
-    expect(qwenCheck.env.TMPDIR?.startsWith(dir)).toBe(true);
+    expect(resolve(qwenCheck.env.TMPDIR ?? "").startsWith(realDir)).toBe(true);
     expect(qwenCheck.env.TMP).toBe(qwenCheck.env.TMPDIR);
     expect(qwenCheck.env.TEMP).toBe(qwenCheck.env.TMPDIR);
     expect(qwenCheck.env.QWEN_USAGE_STATISTICS_ENABLED).toBe("false");
@@ -3995,7 +4039,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       ),
     ).toBe(true);
     const gemProbe = JSON.parse(await readFile(gemProbeRec, "utf8")) as Recorded;
-    expect(gemProbe.cwd.startsWith(dir)).toBe(true);
+    expect(resolve(gemProbe.cwd).startsWith(realDir)).toBe(true);
     expect(gemProbe.env.HOME?.startsWith(gemProbe.cwd)).toBe(true);
     expect(gemProbe.env.TMPDIR?.startsWith(gemProbe.cwd)).toBe(true);
     expect(gemProbe.files.gemSettings).toMatchObject({
@@ -4003,7 +4047,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       telemetry: { enabled: false },
     });
     const qwenProbe = JSON.parse(await readFile(qwenProbeRec, "utf8")) as Recorded;
-    expect(qwenProbe.cwd.startsWith(dir)).toBe(true);
+    expect(resolve(qwenProbe.cwd).startsWith(realDir)).toBe(true);
     expect(qwenProbe.env.HOME).toBe(qwenProbe.cwd);
     expect(qwenProbe.env.QWEN_USAGE_STATISTICS_ENABLED).toBe("false");
     expect(qwenProbe.env.QWEN_TELEMETRY_ENABLED).toBe("false");

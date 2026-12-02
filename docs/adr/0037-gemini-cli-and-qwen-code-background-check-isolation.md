@@ -69,7 +69,7 @@ IncarnaMind waits for `tools/list` on the Check grant server before sending `ses
 - Qwen Code connect consent: "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks."
 - Managed settings blocking sealed Checks: "Settings on this computer limit {agent} to note conversations; ask for a check in the note’s conversation."
 - Missing shell API key on sealed Check: "{agent} has no API key for background checks here. Ask for a check in this note’s conversation."
-- Unverified version on sealed Check: "This version of {agent} can’t run background checks here. Ask for a check in this note’s conversation."
+- Unverified version on sealed Check: "This version of {agent} can’t run background checks. Ask for a check in this note’s conversation."
 
 ## Measured, and not
 

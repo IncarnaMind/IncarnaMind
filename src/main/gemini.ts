@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
@@ -84,7 +84,9 @@ export async function probeGeminiAcp(
   notedProcesses?: string,
   scratchRoot?: string,
 ): Promise<boolean> {
-  const scratch = await mkdtemp(join(scratchRoot ?? tmpdir(), `incarnamind-gemini-probe-`));
+  const scratch = await realpath(
+    await mkdtemp(join(scratchRoot ?? tmpdir(), `incarnamind-gemini-probe-`)),
+  );
   try {
     await chmod(scratch, 0o700);
     const probeHome = join(scratch, "home");

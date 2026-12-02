@@ -153,9 +153,9 @@ import { withoutOverlap } from "./answers/documentText";
 import type { AnswerSearchOptions } from "./answers/engine";
 import type { LiveTranscript } from "./answers/liveTranscript";
 import {
-  AGENT_CLIENT_IDS,
   type AddDocumentsResult,
   type AddedToNote,
+  AGENT_CLIENT_IDS,
   type AgentClientId,
   type AgentOpened,
   type AgentPairing,
@@ -8123,7 +8123,7 @@ export function createCore(adapters: CoreAdapters): Core {
       agents.settings().pairings.find((each) => each.id === pairingId)?.name ?? "Claude Code",
     agentClient: (pairingId) => {
       const client = agents.settings().pairings.find((each) => each.id === pairingId)?.client;
-      return client !== undefined && (AGENT_CLIENT_IDS as readonly string[]).includes(client)
+      return typeof client === "string" && (AGENT_CLIENT_IDS as readonly string[]).includes(client)
         ? (client as AgentClientId)
         : null;
     },

@@ -10002,9 +10002,9 @@ export const en = {
   "agents.ownCheck.problem.tools-unavailable":
     "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was checked. Try again.",
   "agents.ownCheck.problem.check-unsupported":
-    "This version of {agent} can’t run background checks here. Ask for a check in this note’s conversation.",
+    "This version of {agent} can’t run background checks. Ask for a check in this note’s conversation.",
   "agents.ownCheck.problem.managed-settings":
-    "Settings on this computer limit {agent} to note conversations. Ask for a check in this note’s conversation.",
+    "Settings here limit {agent} to note conversations. Ask for a check in this note’s conversation.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
@@ -10234,7 +10234,7 @@ export const en = {
   "noteColumn.delete.body":
     "Its requests and replies go from IncarnaMind and from {agent}. This can’t be undone.",
   "noteColumn.delete.body.localOnly":
-    "IncarnaMind removes its copy of this conversation; {agent} keeps its own record. This can’t be undone.",
+    "Removes IncarnaMind’s copy; {agent} keeps its own conversation record. This can’t be undone.",
   "noteColumn.changed.one": "Changed 1 paragraph",
   "noteColumn.changed.other": "Changed {count} paragraphs",
   "noteColumn.historyCommand": "Conversation history",
@@ -10442,7 +10442,7 @@ export const en = {
   "noteAsk.problem.bad-config":
     "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON.",
   "noteAsk.problem.unsafe-settings":
-    "{agent} didn’t start: a settings file in this conversation’s folder is a link or couldn’t be replaced safely.",
+    "{agent} didn’t start: the conversation’s settings file is a link or couldn’t be replaced safely.",
   "noteAsk.problem.folder":
     "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
   "noteAsk.problem.unmoved":

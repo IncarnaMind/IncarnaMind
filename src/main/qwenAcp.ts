@@ -2,7 +2,7 @@
  * Qwen Code settings for the general ACP adapter (./acpAdapter; #4049, ADR-0026, ADR-0032,
  * ADR-0034, ADR-0037).
  */
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
@@ -119,8 +119,8 @@ async function prepareQwenSealedCheck(
     return { kind: "failed", reason: "managed-settings" };
   }
 
-  const scratch = await mkdtemp(
-    join(run.scratchRoot ?? tmpdir(), `${CHECK_FOLDER_PREFIX}${process.pid}-`),
+  const scratch = await realpath(
+    await mkdtemp(join(run.scratchRoot ?? tmpdir(), `${CHECK_FOLDER_PREFIX}${process.pid}-`)),
   );
   const cleanup = () =>
     rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {

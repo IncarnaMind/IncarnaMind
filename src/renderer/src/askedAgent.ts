@@ -27,7 +27,7 @@ import {
   type OwnAiCheckProgress,
   type OwnAiCheckStarted,
 } from "../../core/api";
-import { hasListName } from "./components/agents/agentWords";
+import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
 import { useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
@@ -431,37 +431,7 @@ const WORKING = {
   explain: "agents.asked.changing",
 } as const;
 
-/**
- * Translation key for a background check problem, accounting for per-client sign-in vs. API-key
- * wording (Gemini CLI and Qwen Code never prompt to sign in; ADR-0026, ADR-0037) and counts.
- */
-export function ownCheckProblemKey(
-  problem: NonNullable<AgentAsked["problem"]>["problem"],
-  client: string | null,
-  options: { background?: boolean; count?: number } = {},
-) {
-  const { background = true, count } = options;
-  const sealedApiKeyClient = client === "gemini-cli" || client === "qwen-code";
-  if (problem === "signed-out") {
-    if (sealedApiKeyClient) return "agents.ownCheck.problem.signed-out.apiKey" as const;
-    if (client !== "claude-code") return "agents.ownCheck.problem.signed-out.other" as const;
-  }
-  if (problem === "service" && sealedApiKeyClient) {
-    return "agents.ownCheck.problem.service.apiKey" as const;
-  }
-  if (problem === "timeout" && !background) return "agents.asked.problem.timeout" as const;
-  if ((problem === "evidence-unkept" || problem === "partly-checked") && count === 1) {
-    return `agents.ownCheck.problem.${problem}.one` as const;
-  }
-  if (
-    (problem === "evidence-unkept" || problem === "partly-checked") &&
-    count !== undefined &&
-    count > 1
-  ) {
-    return `agents.ownCheck.problem.${problem}.many` as const;
-  }
-  return `agents.ownCheck.problem.${problem}` as const;
-}
+export { ownCheckProblemKey };
 
 /**
  * What was asked of the User's own AI about this Note or Document, and what it says now: `words`

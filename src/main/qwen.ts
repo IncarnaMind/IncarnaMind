@@ -5,7 +5,7 @@
  * tool list has been verified (`--safe-mode` ignores `--core-tools`, so unknown future versions
  * fall back to Note conversations only and never run an unverified denylist).
  */
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
@@ -178,7 +178,9 @@ export async function probeQwenAcp(
   notedProcesses?: string,
   scratchRoot?: string,
 ): Promise<boolean> {
-  const scratch = await mkdtemp(join(scratchRoot ?? tmpdir(), `incarnamind-qwen-probe-`));
+  const scratch = await realpath(
+    await mkdtemp(join(scratchRoot ?? tmpdir(), `incarnamind-qwen-probe-`)),
+  );
   try {
     await chmod(scratch, 0o700);
     const probeHome = join(scratch, "home");
