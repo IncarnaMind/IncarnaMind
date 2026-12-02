@@ -1399,6 +1399,7 @@ export function createAgents(options: AgentsOptions) {
       onRepeated?: CheckRun["onRepeated"],
       runPrefix?: string,
       stoppedFor?: CheckRun["stoppedFor"],
+      onShareTask?: (task: string) => void,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       askedChecks.withdraw(mindId);
       return grantFor(pairingId, {
@@ -1408,6 +1409,7 @@ export function createAgents(options: AgentsOptions) {
         ...(stopped && { stopped }),
         ...(stoppedFor && { stoppedFor }),
         ...(share && { share }),
+        ...(onShareTask && { onShareTask }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
         ...(runPrefix && { runPrefix }),

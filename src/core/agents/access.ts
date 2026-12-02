@@ -77,6 +77,8 @@ import type { AnalysisRuntime, NamedFile, OpenNoteEditor, Pictures } from "../ad
 import type { OutsideAnswer } from "../answers";
 import type {
   ChangeNotKept,
+  CheckDraw,
+  CheckNumbering,
   CheckShare,
   CheckTask,
   Judged,
@@ -138,7 +140,7 @@ import type { NoteTranscript } from "../meetings/oneItem";
 import { isKnownKind } from "../mindAccess";
 import type { Footnote } from "../mindText";
 import { insertBlocks } from "../noteAdding";
-import type { CheckReportUsage, OutsideCallInfo } from "../ownAiUsage";
+import type { CheckReportUsage, CheckVerdictEntry, OutsideCallInfo } from "../ownAiUsage";
 import { callMarkupIn } from "../tools/callMarkup";
 import type { AiRequestPlace } from "../usageEvents";
 import { type Looking, lookingParts } from "./ask";
@@ -1036,9 +1038,13 @@ interface DrawnTask {
   task: string;
   frames?: AgentCheckFrame[];
   sentences: AgentCheckSentence[];
-  passages: AgentCheckPassage[];
+  passages?: AgentCheckPassage[];
   /** How to judge them: the rules, or that they were given (#3948). */
   how?: string;
+  facts?: string;
+  redoLead?: string;
+  tooLongCount?: number;
+  tooLongVerdicts?: readonly CheckVerdictEntry[];
   /** None of them fits beside the rules or a report, though each fits a page of its own (#3948). */
   waits?: boolean;
   sheets?: string[];
@@ -1059,9 +1065,11 @@ interface DrawnPart {
   task: string;
   frames?: AgentCheckFrame[];
   sentences: AgentCheckSentence[];
-  passages: AgentCheckPassage[];
+  passages?: AgentCheckPassage[];
   left: number;
   how?: string;
+  facts?: string;
+  redoLead?: string;
   sheets?: string[];
   sheetsNext?: number;
   /** Sheets whose rows past the cap are left to read with `sheetsFrom`, one line each. */
@@ -1350,6 +1358,8 @@ const callFor = (again: boolean) =>
  */
 const FIRST_DRAW = 3;
 const NEXT_DRAW = 10;
+/** Most sentences handed on one conversation check page, beside the 32,000-byte result bound (#4057). */
+export const CONVERSATION_CHECK_PAGE_SENTENCES = 90;
 /** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
 const SEARCHED_PASSAGES = 3;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
@@ -1698,7 +1708,7 @@ export interface AgentAccessDeps {
     documentIds: ReadonlySet<string>,
     every?: boolean,
     libraryVersion?: string | null,
-    draw?: { share: CheckShare; most: number },
+    draw?: CheckDraw,
     peek?: boolean,
     runKey?: string,
     apart?: string,
@@ -1731,7 +1741,7 @@ export interface AgentAccessDeps {
   /** Clears per-run refusal history when a new check starts on the same connection (#3961). */
   clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
-  giveBack(task: string, share: CheckShare): void;
+  giveBack(task: string, share: CheckShare, redoIds?: ReadonlySet<string>): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
   trim(mindId: string, task: string, share: CheckShare, kept: number): void;
   /** Keeps only the listed sentence numbers on an own-check task (for bounded pages, #3941). */
@@ -5341,7 +5351,11 @@ export function createAgentAccess(
         .map((passage) => asResult(pairing, passage, terms, true));
       const { cited, cites } = ofCitations[at] ?? { cited: [], cites: [] };
       const { id: _id, ...publicSentence } = sentence;
-      return { sentence: publicSentence, passages: [...cited, ...searched], cites };
+      return {
+        sentence: publicSentence,
+        passages: [...cited, ...searched],
+        cites,
+      };
     });
   };
 
@@ -5436,10 +5450,20 @@ export function createAgentAccess(
   };
 
   /**
-   * The task this connection was last given in a check IncarnaMind started: asking again for
-   * sentences gives back those of it that have no result yet, so none is left with no run.
+   * The task this connection was last given per Note in a shared check: asking again for sentences
+   * gives back those of it that have no result yet, so none is left unjudged.
    */
-  let heldTask: string | null = null;
+  const heldTasks = new Map<string, string>();
+  const shareOf = (
+    hears: CallHears | null,
+    mindId: string,
+    create: boolean,
+  ): CheckShare | undefined =>
+    grant?.kind === "check"
+      ? grant.share
+      : grant?.kind === "conversation"
+        ? hears?.checkShare?.(mindId, create)
+        : undefined;
   /** Direct (non-shared) check task this connection last received per Note, for `sheetsFrom` continuations (#3974). */
   const lastDirectTaskByMind = new Map<string, string>();
   /** This connection, in the record of each task's sheet parts it was given (#3974). */
@@ -5519,7 +5543,7 @@ export function createAgentAccess(
     task: part.task,
     ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
     sentences: part.sentences,
-    passages: part.passages,
+    ...(part.passages !== undefined && { passages: part.passages }),
     left: part.left,
     how: withSheetNotes(part.how ?? RULES_GIVEN, part.sheetsNext, part.sheetNotes),
     ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
@@ -5749,7 +5773,7 @@ export function createAgentAccess(
    */
   const checkFacts = (
     held: readonly { task: string; numbers: readonly number[] }[],
-    page: { task: string; numbers: readonly number[]; total: number } | null,
+    page: { task: string; numbers: readonly number[]; total: number; left?: number } | null,
   ): string | undefined => {
     const language = deps.language();
     const count = held.reduce((sum, each) => sum + each.numbers.length, 0);
@@ -5780,6 +5804,16 @@ export function createAgentAccess(
         ? t("agents.check.holdsCounted", { count, sentences: counted })
         : t("agents.check.holdsOfTasks", { count, tasks: held.length });
     };
+    const nextKey = (numbers: readonly number[], left: number | undefined): MessageKey => {
+      const one = numbers.length === 1;
+      if (left === undefined) {
+        return one ? "agents.check.nextOfCheck.one" : "agents.check.nextOfCheck.other";
+      }
+      if (left === 0) {
+        return one ? "agents.check.nextOfCheck.last.one" : "agents.check.nextOfCheck.last.other";
+      }
+      return one ? "agents.check.nextOfCheck.more.one" : "agents.check.nextOfCheck.more.other";
+    };
     const lines = [
       ...(count > 0
         ? [
@@ -5789,17 +5823,13 @@ export function createAgentAccess(
         : []),
       ...(page && page.numbers.length > 0
         ? [
-            t(
-              page.numbers.length === 1
-                ? "agents.check.nextOfCheck.one"
-                : "agents.check.nextOfCheck.other",
-              {
-                count: page.numbers.length,
-                total: page.total,
-                numbers: numberRuns(page.numbers),
-                task: page.task,
-              },
-            ),
+            t(nextKey(page.numbers, page.left), {
+              count: page.numbers.length,
+              total: page.total,
+              numbers: numberRuns(page.numbers),
+              task: page.task,
+              ...(page.left !== undefined && page.left > 0 && { left: page.left }),
+            }),
           ]
         : []),
     ];
@@ -5857,6 +5887,84 @@ export function createAgentAccess(
       numbers: part.sentences.map((each) => each.n),
       total: share.all.size,
     });
+  };
+  /**
+   * The standing results and live sentence total for a conversation check's share, read from the
+   * Note once per drawn page (#4057), matching `directPage`'s live `standsAmong` check (#3948).
+   */
+  const standingShareState = (
+    pairing: AdmittedPairing,
+    mindId: string,
+    scopeMindId: string,
+    runKey: string,
+    share: CheckShare,
+    pending: readonly Parameters<typeof sentenceIdOf>[0][],
+  ) => {
+    const drawn = new Map<string, Map<number, string>>();
+    for (const [task, entry] of share.tasks) {
+      if (entry.numbers.length === 0) continue;
+      const numbers = new Map<number, string>();
+      entry.numbers.forEach((n, at) => {
+        const line = entry.lines[at];
+        if (line !== undefined) numbers.set(n, line);
+      });
+      if (numbers.size > 0) drawn.set(task, numbers);
+    }
+    const inNote = sentencesNow(pairing, mindId, true, scopeMindId, runKey);
+    const now = inNote ? resultsNow(inNote) : null;
+    const toJudge = now
+      ? (sentencesNow(pairing, mindId, false, scopeMindId, runKey)?.sentences ?? null)
+      : null;
+    const stands = now && toJudge ? standsAmong(now, toJudge, share.landedResults) : () => true;
+    const held = heldIn(drawn, share.landedResults.keys(), stands);
+    const skippedNow = new Set(inNote?.skippedIds ?? []);
+    const total = new Set([
+      ...[...share.all].filter(
+        (id) =>
+          now === null ||
+          (now.has(id) && (!skippedNow.has(id) || share.landedResults.get(id) === null)),
+      ),
+      ...pending.map(sentenceIdOf),
+    ]).size;
+    return { held, total };
+  };
+  /** Lines naming sentences to report again first, by their numbers on this page (#3948). */
+  const redoLeadOf = (
+    redo: Redo | undefined,
+    entries: readonly { n: number; id: string }[],
+  ): string | undefined => {
+    if (!redo) return undefined;
+    const line = (why: "unreported" | "unconfirmed", keys: readonly [MessageKey, MessageKey]) => {
+      const ns = entries.flatMap((each) => (redo.why.get(each.id) === why ? [each.n] : []));
+      return ns.length === 0
+        ? []
+        : [
+            t(ns.length === 1 ? keys[0] : keys[1], {
+              sentences: unitsOf(ns.map(String), deps.language()),
+            }),
+          ];
+    };
+    const lines = [
+      ...line("unreported", [
+        "agents.check.redoUnreported.one",
+        "agents.check.redoUnreported.other",
+      ]),
+      ...line("unconfirmed", [
+        "agents.check.redoUnconfirmed.one",
+        "agents.check.redoUnconfirmed.other",
+      ]),
+      ...citeLines(
+        entries.flatMap((each) => {
+          const documents = redo.changedCites.get(each.id);
+          return documents ? [{ n: each.n, documents }] : [];
+        }),
+        entries.flatMap((each) => (redo.unknownCites.has(each.id) ? [each.n] : [])),
+      ),
+      ...entries.flatMap((each) =>
+        (redo.problems.get(each.id) ?? []).map((problem) => `${each.n}: ${problem}`),
+      ),
+    ];
+    return lines.length > 0 ? lines.join("\n") : undefined;
   };
   /** A report's sentences to report again, by the ids its task gave them (`byNumber`). */
   const redoOf = (
@@ -5930,26 +6038,21 @@ export function createAgentAccess(
     page: (part: DrawnPart) => object,
     howOf: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => string,
     includeUnchangedSheets = false,
+    onTask?: (task: string) => void,
+    conversation?: {
+      scopeMindId: string;
+      runKey: string;
+      handed: boolean;
+      afterAlone: boolean;
+      redo?: Redo;
+      numbering?: CheckNumbering;
+    },
   ): Promise<Judged<DrawnTask>> => {
-    const take = (most: number) =>
-      deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
-        share,
-        most,
-      });
-    for (;;) {
-      const drawn = take(draws === 0 ? FIRST_DRAW : NEXT_DRAW);
-      if (!drawn.ok || drawn.value.sentences.length === 0) {
-        return drawn.ok
-          ? { ok: true, value: { task: drawn.value.task, sentences: [], passages: [] } }
-          : drawn;
-      }
-      draws += 1;
-      const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
-      const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
-      if (!sheets || sheets.length === 0) {
-        fallbackNonWorkbookTasks.add(task);
-      }
-      const sheetsKey = sheets && sheets.length > 0 ? JSON.stringify(sheets) : null;
+    const buildRequiredForOf = (
+      sheets: readonly string[] | undefined,
+      framingSheets: readonly string[] | undefined,
+      sheetFraming: readonly SheetFramingInput[] | undefined,
+    ) => {
       const buildRequiredFor = (sentencesToCheck: readonly { cell?: string }[]) => {
         if (!sheets || sheets.length === 0) return null;
         const priorities = prioritySheetsFor(sentencesToCheck);
@@ -5973,12 +6076,346 @@ export function createAgentAccess(
           totalEntries: entries.length,
         };
       };
+      const sheetsKey = sheets && sheets.length > 0 ? JSON.stringify(sheets) : null;
       const isCoveredUnderLastKey = (sentencesToCheck: readonly { cell?: string }[]): boolean => {
         if (sheetsKey === null || sheetsKey !== lastSheetsKey) return false;
         const req = buildRequiredFor(sentencesToCheck);
         if (!req || req.required.length === 0) return true;
         return sheetEntryKeys(req.required).every((key) => deliveredEntryKeys.has(key));
       };
+      return { sheetsKey, buildRequiredFor, isCoveredUnderLastKey };
+    };
+
+    const party =
+      grant?.kind === "check"
+        ? (grant.runPrefix ?? "check")
+        : grant?.kind === "conversation"
+          ? (grant.checkRunPrefix ?? "conversation")
+          : undefined;
+
+    if (conversation) {
+      const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
+      const prioritize = redo && redo.why.size > 0 ? new Set(redo.why.keys()) : undefined;
+      let tooLongTotal = 0;
+      const tooLongVerdicts: CheckVerdictEntry[] = [];
+      for (;;) {
+        const peeked = deps.checkTask(
+          mindId,
+          checkReach(pairing),
+          every,
+          libraryVersionOf(pairing, scopeMindId),
+          {
+            share,
+            most: Number.MAX_SAFE_INTEGER,
+            ...(prioritize && { prioritize }),
+            ...(party !== undefined && { party }),
+            ...(numbering && { numbering }),
+          },
+          true,
+        );
+        if (!peeked.ok || peeked.value.sentences.length === 0) {
+          return peeked.ok
+            ? {
+                ok: true,
+                value: {
+                  task: peeked.value.task,
+                  sentences: [],
+                  ...(tooLongTotal > 0 && { tooLongCount: tooLongTotal }),
+                  ...(tooLongVerdicts.length > 0 && { tooLongVerdicts }),
+                  ...(peeked.value.sheets && { sheets: peeked.value.sheets }),
+                  ...(peeked.value.framingSheets && {
+                    framingSheets: peeked.value.framingSheets,
+                  }),
+                  ...(peeked.value.sheetFraming && { sheetFraming: peeked.value.sheetFraming }),
+                },
+              }
+            : peeked;
+        }
+        const allPending = peeked.value.sentences;
+        const pageCap = Math.min(allPending.length, CONVERSATION_CHECK_PAGE_SENTENCES);
+        const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
+        const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
+        const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
+          sheets,
+          framingSheets,
+          sheetFraming,
+        );
+        const sentSheets =
+          sheets &&
+          sheets.length > 0 &&
+          (includeUnchangedSheets || !isCoveredUnderLastKey(allPending))
+            ? sheets
+            : undefined;
+        const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
+        const sentSheetFraming = sentSheets ? sheetFraming : undefined;
+        const how = howOf({
+          framed: peeked.value.framed === true,
+          sheets: sheets !== undefined && sheets.length > 0,
+          rows: rowsAsked(sentSheets, sentSheetFraming),
+        });
+        const suffixDigits = String(share.tasks.size + 2).length;
+        const provisionalTask = `${peeked.value.task.split(".")[0]}.${"9".repeat(suffixDigits)}`;
+        const framesOf = (list: readonly AgentCheckSentence[]) => {
+          const seen = new Set<number>();
+          const kept: AgentCheckFrame[] = [];
+          for (const each of list) {
+            if (each.frame === undefined || seen.has(each.frame)) continue;
+            seen.add(each.frame);
+            const found = frameById.get(each.frame);
+            if (found) kept.push(found);
+          }
+          return kept;
+        };
+        const sheetNotes = sentSheets
+          ? omittedSheetLines(
+              sentSheetFraming && sentSheetFraming.length > 0
+                ? buildSheetFramingPlan(sentSheetFraming, prioritySheetsFor(allPending))
+                : undefined,
+            )
+          : [];
+        const pagedSheets: Pick<DrawnPart, "sheets" | "sheetsNext" | "sheetNotes"> = sentSheets
+          ? { sheets: [], sheetsNext: Number.MAX_SAFE_INTEGER, sheetNotes }
+          : {};
+        const tooLongIds: string[] = [];
+        for (const candidate of allPending.slice(0, pageCap)) {
+          const { id: _id, ...own } = candidate;
+          const ownFrames = framesOf([own]);
+          const ok = resultFits(
+            page({
+              task: provisionalTask,
+              ...(ownFrames.length > 0 && { frames: ownFrames }),
+              sentences: [own],
+              left: Number.MAX_SAFE_INTEGER,
+              how: RULES_GIVEN,
+              ...pagedSheets,
+            }),
+          );
+          if (!ok) tooLongIds.push(sentenceIdOf(candidate));
+        }
+        if (tooLongIds.length > 0) {
+          const longIds = new Set(tooLongIds);
+          const claimedLong = deps.checkTask(
+            mindId,
+            checkReach(pairing),
+            every,
+            libraryVersionOf(pairing, scopeMindId),
+            {
+              share,
+              most: longIds.size,
+              onlyIds: longIds,
+              ...(party !== undefined && { party }),
+              ...(numbering && { numbering }),
+            },
+          );
+          if (!claimedLong.ok) return claimedLong;
+          if (claimedLong.value.sentences.length > 0) {
+            const markedLong = deps.markTooLong(
+              mindId,
+              checkReach(pairing),
+              pairing.name,
+              claimedLong.value.task,
+              claimedLong.value.sentences.map((each) => each.n),
+              libraryVersionOf(pairing, scopeMindId),
+              share,
+            );
+            if (!markedLong.ok) {
+              deps.giveBack(claimedLong.value.task, share);
+              return markedLong;
+            }
+            tooLongTotal += markedLong.value;
+            for (const each of claimedLong.value.sentences.slice(0, markedLong.value)) {
+              tooLongVerdicts.push({ id: sentenceIdOf(each), verdict: "not_checked" });
+            }
+          }
+          continue;
+        }
+        const standing = afterAlone
+          ? null
+          : standingShareState(pairing, mindId, scopeMindId, runKey, share, allPending);
+        const factsFor = (
+          taskId: string,
+          numbers: readonly number[],
+          leftNow: number,
+        ): string | undefined => {
+          if (!standing) return undefined;
+          if (!handed && standing.held.length === 0) return undefined;
+          return checkFacts(
+            standing.held,
+            numbers.length > 0
+              ? { task: taskId, numbers, total: standing.total, left: leftNow }
+              : null,
+          );
+        };
+        const pageOf = (
+          count: number,
+          sheetsPart: Pick<DrawnPart, "sheets" | "sheetsNext" | "sheetNotes">,
+        ) => {
+          const slice = allPending.slice(0, count);
+          const sentences: AgentCheckSentence[] = slice.map(({ id: _id, ...pub }) => pub);
+          const sentFrames = framesOf(sentences);
+          const leftNow = Math.max(0, allPending.length - count);
+          const redoLead = redoLeadOf(
+            redo,
+            slice.map((each) => ({ n: each.n, id: sentenceIdOf(each) })),
+          );
+          const facts = factsFor(
+            provisionalTask,
+            sentences.map((each) => each.n),
+            leftNow,
+          );
+          return build({
+            task: provisionalTask,
+            ...(sentFrames.length > 0 && { frames: sentFrames }),
+            sentences,
+            left: leftNow,
+            how,
+            ...(facts !== undefined && { facts }),
+            ...(redoLead !== undefined && { redoLead }),
+            ...sheetsPart,
+          });
+        };
+        let shownCount: number;
+        if (sentSheets) {
+          const beside = sentencesBesideSheets(pageOf(0, pagedSheets), sentSheets);
+          shownCount = beside.whole
+            ? fitWhile(pageCap, (count) => pageOf(count, { sheets: sentSheets, sheetNotes })).count
+            : fitWhileBound(pageCap, (count) => pageOf(count, pagedSheets), beside.within).count;
+          // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
+          if (shownCount === 0) {
+            shownCount = fitWhile(pageCap, (count) => pageOf(count, pagedSheets)).count;
+          }
+        } else {
+          shownCount = fitWhile(pageCap, (count) => pageOf(count, {})).count;
+        }
+        if (shownCount === 0) {
+          if (every) share.everyParties.add(party ?? "");
+          const emptyFacts = factsFor(provisionalTask, [], allPending.length);
+          return {
+            ok: true,
+            value: {
+              task: provisionalTask,
+              sentences: [],
+              how,
+              ...(emptyFacts !== undefined && { facts: emptyFacts }),
+              ...(tooLongTotal > 0 && { tooLongCount: tooLongTotal }),
+              ...(tooLongVerdicts.length > 0 && { tooLongVerdicts }),
+              waits: true,
+            },
+          };
+        }
+        const keptIds = allPending.slice(0, shownCount).map(sentenceIdOf);
+        const keptSet = new Set(keptIds);
+        const claimed = deps.checkTask(
+          mindId,
+          checkReach(pairing),
+          every,
+          libraryVersionOf(pairing, scopeMindId),
+          {
+            share,
+            most: keptIds.length,
+            ...(prioritize && { prioritize }),
+            onlyIds: keptSet,
+            ...(party !== undefined && { party }),
+            ...(numbering && { numbering }),
+          },
+        );
+        if (!claimed.ok) return claimed;
+        if (claimed.value.sentences.length === 0) continue;
+        const claimedTask = claimed.value.task;
+        if (!sheets || sheets.length === 0) {
+          fallbackNonWorkbookTasks.add(claimedTask);
+        }
+        const finalSentences: AgentCheckSentence[] = claimed.value.sentences.map((each) => {
+          const { id: _id, ...pub } = each;
+          return pub;
+        });
+        const finalIds = claimed.value.sentences.map(sentenceIdOf);
+        const finalFrames = claimed.value.frames;
+        heldTasks.set(mindId, claimedTask);
+        tasksGiven.push(claimedTask);
+        onTask?.(claimedTask);
+        const finalFacts = factsFor(
+          claimedTask,
+          finalSentences.map((each) => each.n),
+          share.left,
+        );
+        const finalRedoLead = redoLeadOf(
+          redo,
+          finalSentences.map((each, index) => ({ n: each.n, id: finalIds[index] ?? "" })),
+        );
+        const inherited =
+          !sentSheets && sheetsKey !== null
+            ? (() => {
+                const req = buildRequiredFor(finalSentences);
+                return req
+                  ? {
+                      sheetsKey,
+                      framingSheets: req.framingSheets,
+                      plan: req.plan,
+                      requiredEnd: req.requiredEnd,
+                      totalEntries: req.totalEntries,
+                    }
+                  : undefined;
+              })()
+            : undefined;
+        return {
+          ok: true,
+          value: {
+            task: claimedTask,
+            ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
+            sentences: finalSentences,
+            how,
+            ...(finalFacts !== undefined && { facts: finalFacts }),
+            ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
+            ...(tooLongTotal > 0 && { tooLongCount: tooLongTotal }),
+            ...(tooLongVerdicts.length > 0 && { tooLongVerdicts }),
+            ...(sentSheets && { sheets: sentSheets }),
+            ...(sentFramingSheets && { framingSheets: sentFramingSheets }),
+            ...(sentSheetFraming && { sheetFraming: sentSheetFraming }),
+            ...(inherited && { inheritedSheets: inherited }),
+          },
+        };
+      }
+    }
+
+    const take = (count: number) =>
+      deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
+        share,
+        most: count,
+        ...(party !== undefined && { party }),
+      });
+    const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
+    for (;;) {
+      const drawn = take(draws === 0 ? FIRST_DRAW : NEXT_DRAW);
+      if (!drawn.ok || drawn.value.sentences.length === 0) {
+        return drawn.ok
+          ? {
+              ok: true,
+              value: {
+                task: drawn.value.task,
+                sentences: [],
+                passages: [],
+                ...(buttonTooLongVerdicts.length > 0 && {
+                  tooLongVerdicts: buttonTooLongVerdicts,
+                }),
+                ...(drawn.value.sheets && { sheets: drawn.value.sheets }),
+                ...(drawn.value.framingSheets && { framingSheets: drawn.value.framingSheets }),
+                ...(drawn.value.sheetFraming && { sheetFraming: drawn.value.sheetFraming }),
+              },
+            }
+          : drawn;
+      }
+      draws += 1;
+      const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
+      const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
+      if (!sheets || sheets.length === 0) {
+        fallbackNonWorkbookTasks.add(task);
+      }
+      const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
+        sheets,
+        framingSheets,
+        sheetFraming,
+      );
       const sentSheets =
         sheets &&
         sheets.length > 0 &&
@@ -5992,15 +6429,16 @@ export function createAgentAccess(
         sheets: sheets !== undefined && sheets.length > 0,
         rows: rowsAsked(sentSheets, sentSheetFraming),
       });
-      heldTask = task;
+      heldTasks.set(mindId, task);
       tasksGiven.push(task);
+      onTask?.(task);
       let read: Awaited<ReturnType<typeof withPassages>>;
       try {
         read = await withPassages(mindId, drawn.value);
       } catch (error) {
         // A draw that can't be sent leaves its sentences to another run (#3946).
         deps.giveBack(task, share);
-        if (heldTask === task) heldTask = null;
+        if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
         throw error;
       }
       const fitWith = (
@@ -6071,8 +6509,17 @@ export function createAgentAccess(
         );
         if (!markedLong.ok) {
           deps.giveBack(task, share);
-          if (heldTask === task) heldTask = null;
+          if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
           return markedLong;
+        }
+        if (markedLong.value > 0) {
+          const longNumbers = new Set(fit.tooLong);
+          const markedLongSentences = drawn.value.sentences
+            .filter((each) => longNumbers.has(each.n))
+            .slice(0, markedLong.value);
+          for (const each of markedLongSentences) {
+            buttonTooLongVerdicts.push({ id: sentenceIdOf(each), verdict: "not_checked" });
+          }
         }
       }
       if (fit.sentences.length > 0) {
@@ -6099,6 +6546,9 @@ export function createAgentAccess(
             sentences: fit.sentences,
             passages: fit.passages,
             how,
+            ...(buttonTooLongVerdicts.length > 0 && {
+              tooLongVerdicts: buttonTooLongVerdicts,
+            }),
             ...(sentSheets && { sheets: sentSheets }),
             ...(sentFramingSheets && { framingSheets: sentFramingSheets }),
             ...(sentSheetFraming && { sheetFraming: sentSheetFraming }),
@@ -6108,12 +6558,24 @@ export function createAgentAccess(
       }
       if (fit.tooLong.length === 0) {
         deps.giveBack(task, share);
-        if (heldTask === task) heldTask = null;
+        if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
         // A draw that gave none isn't counted, so a run's first draw stays small.
         draws -= 1;
-        return { ok: true, value: { task, sentences: [], passages: [], how, waits: true } };
+        return {
+          ok: true,
+          value: {
+            task,
+            sentences: [],
+            passages: [],
+            how,
+            ...(buttonTooLongVerdicts.length > 0 && {
+              tooLongVerdicts: buttonTooLongVerdicts,
+            }),
+            waits: true,
+          },
+        };
       }
-      if (heldTask === task) heldTask = null;
+      if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
     }
   };
 
@@ -6270,45 +6732,11 @@ export function createAgentAccess(
       );
       const rules: { how: string; sent?: JudgingRules } = howTo.sent ? howTo : { how: pointer };
       // Named by their numbers on this page, so a model that left them out sees them (#3948).
-      const redoLead = (list: typeof pendingSentences): string | undefined => {
-        if (!redo) return undefined;
-        const line = (
-          why: "unreported" | "unconfirmed",
-          keys: readonly [MessageKey, MessageKey],
-        ) => {
-          const ns = list.flatMap((each) =>
-            redo.why.get(sentenceIdOf(each)) === why ? [each.n] : [],
-          );
-          return ns.length === 0
-            ? []
-            : [
-                t(ns.length === 1 ? keys[0] : keys[1], {
-                  sentences: unitsOf(ns.map(String), deps.language()),
-                }),
-              ];
-        };
-        const lines = [
-          ...line("unreported", [
-            "agents.check.redoUnreported.one",
-            "agents.check.redoUnreported.other",
-          ]),
-          ...line("unconfirmed", [
-            "agents.check.redoUnconfirmed.one",
-            "agents.check.redoUnconfirmed.other",
-          ]),
-          ...citeLines(
-            list.flatMap((each) => {
-              const documents = redo.changedCites.get(sentenceIdOf(each));
-              return documents ? [{ n: each.n, documents }] : [];
-            }),
-            list.flatMap((each) => (redo.unknownCites.has(sentenceIdOf(each)) ? [each.n] : [])),
-          ),
-          ...list.flatMap((each) =>
-            (redo.problems.get(sentenceIdOf(each)) ?? []).map((problem) => `${each.n}: ${problem}`),
-          ),
-        ];
-        return lines.length > 0 ? lines.join("\n") : undefined;
-      };
+      const redoLead = (list: typeof pendingSentences): string | undefined =>
+        redoLeadOf(
+          redo,
+          list.map((each) => ({ n: each.n, id: sentenceIdOf(each) })),
+        );
       const tooLongText = (count: number) =>
         count > 0
           ? t(
@@ -6564,11 +6992,13 @@ export function createAgentAccess(
     build: (part: DrawnPart) => R,
   ): R => {
     const { sentences, passages, sheets, framingSheets, sheetFraming, inheritedSheets } = drawn;
-    const { task, frames, how } = drawn;
+    const { task, frames, how, facts, redoLead } = drawn;
     const head = {
       task,
       ...(frames && frames.length > 0 && { frames }),
       ...(how !== undefined && { how }),
+      ...(facts !== undefined && { facts }),
+      ...(redoLead !== undefined && { redoLead }),
     };
     if (sheets && sheets.length > 0) {
       const priorities = prioritySheetsFor(sentences);
@@ -6585,7 +7015,15 @@ export function createAgentAccess(
         withoutFigures: rowsWithoutFiguresOf(sheetFraming),
         from: undefined,
         buildResult: (partSheets, sheetsNext) =>
-          build({ ...head, sentences, passages, left, sheets: partSheets, sheetsNext, sheetNotes }),
+          build({
+            ...head,
+            sentences,
+            ...(passages !== undefined && { passages }),
+            left,
+            sheets: partSheets,
+            sheetsNext,
+            sheetNotes,
+          }),
         maxTokens: bound.tokens,
         maxBytes: bound.bytes,
       });
@@ -6603,7 +7041,7 @@ export function createAgentAccess(
       return build({
         ...head,
         sentences,
-        passages,
+        ...(passages !== undefined && { passages }),
         left,
         sheets: packed.sheets,
         sheetsNext: packed.sheetsNext,
@@ -6625,13 +7063,14 @@ export function createAgentAccess(
         stale: false,
       });
     }
-    return build({ ...head, sentences, passages, left });
+    return build({ ...head, sentences, ...(passages !== undefined && { passages }), left });
   };
 
   /**
    * Refuses, whole, a report in a check IncarnaMind started that names a task this connection
-   * wasn't given, or a sentence its task doesn't hold: a sentence's number names one sentence in
-   * the whole check, and a result meant for another lands on none (#3946).
+   * wasn't given, or a sentence its task doesn't hold: across parties sharing a `CheckShare`, a
+   * task and a sentence number together name one sentence, each party sees only its own numbers,
+   * and a result meant for another lands on none (#3946, #4057).
    */
   const inItsTask = (share: CheckShare, task: string, numbers: readonly number[]) => {
     const holds = (each: string) => share.tasks.get(each);
@@ -6640,11 +7079,10 @@ export function createAgentAccess(
       mine
         .map((each) => {
           const held = holds(each)?.numbers ?? [];
-          const first = held[0];
-          const last = held[held.length - 1];
-          return first === last
-            ? t("agents.check.taskHolds.one", { task: each, sentences: String(first) })
-            : t("agents.check.taskHolds", { task: each, sentences: `${first}–${last}` });
+          return t(held.length === 1 ? "agents.check.taskHolds.one" : "agents.check.taskHolds", {
+            task: each,
+            sentences: numberRuns(held),
+          });
         })
         .join(deps.language() === "zh-CN" ? "；" : "; ");
     const entry = holds(task);
@@ -7483,9 +7921,11 @@ export function createAgentAccess(
   };
   const reportRunScopeFor = (pairingId: string, targetId: string): string => {
     const runId = checkRunIdFor(targetId);
-    return grant?.kind === "check"
-      ? `${grant.runPrefix ?? ""}${runId}`
-      : `${deps.askedChecks.runId?.(pairingId, targetId) ?? "own"}:${runId}`;
+    if (grant?.kind === "check") return `${grant.runPrefix ?? ""}${runId}`;
+    if (grant?.kind === "conversation" && grant.checkRunPrefix) {
+      return `${grant.checkRunPrefix}${runId}`;
+    }
+    return `${deps.askedChecks.runId?.(pairingId, targetId) ?? "own"}:${runId}`;
   };
   /**
    * By Note, this connection's check run that hasn't ended, by its scope, and whether its last
@@ -7585,6 +8025,12 @@ export function createAgentAccess(
               grant.onRepeated?.({
                 cause,
                 tasks: [...tasksGiven],
+                numbers: numericSentenceNumbers,
+              });
+            } else if (grant?.kind === "conversation") {
+              hears?.onCheckRepeated?.(targetId, {
+                cause,
+                tasks: taskKey !== "" && tasksGiven.includes(taskKey) ? [taskKey] : [...tasksGiven],
                 numbers: numericSentenceNumbers,
               });
             }
@@ -12193,14 +12639,14 @@ export function createAgentAccess(
             if (sheetsNow?.ok && sheetsNow.value.sheets.length === 0) {
               throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNotWorkbook"));
             }
-            const share = grant?.kind === "check" ? grant.share : undefined;
+            const share = shareOf(hears, mind.id, false);
             const requestedTask =
               typeof input?.task === "string" && input.task.trim() !== ""
                 ? input.task.trim()
                 : undefined;
             let activeDelivery: SheetDeliveryRecord | undefined;
             if (share) {
-              const targetTask = requestedTask ?? heldTask;
+              const targetTask = requestedTask ?? heldTasks.get(mind.id) ?? null;
               if (!targetTask || !tasksGiven.includes(targetTask)) {
                 throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
               }
@@ -12294,13 +12740,100 @@ export function createAgentAccess(
           const checkNotRead = notReadOfCheck(pairing, mind);
           // The call just after a check's rules came alone gives the page they had no room for.
           const afterAlone = rulesAlone.delete(mind.id);
-          const share = grant?.kind === "check" ? grant.share : undefined;
+          const shareTask = (drawnTaskId: string) => {
+            if (grant?.kind === "check") grant.onShareTask?.(drawnTaskId);
+            else if (grant?.kind === "conversation") hears?.onShareTask?.(mind.id, drawnTaskId);
+          };
+          const nothingLeftOf = async (
+            taskId: string,
+            clippedTitle: string,
+            sheets: readonly string[] | undefined,
+            sheetFraming: readonly SheetFramingInput[] | undefined,
+            tooLongNotice: string | undefined,
+            packSheets: <P extends object>(
+              listed: readonly { cell?: string }[],
+              build: SheetsBuild<P>,
+              track?: boolean,
+            ) => P,
+          ) => {
+            const given = {
+              mindId: mind.id,
+              title: clippedTitle,
+              task: taskId,
+              sentences: [] as AgentCheckTask["sentences"],
+              ...(checkNotRead !== null && { notRead: checkNotRead }),
+            };
+            const doneHow =
+              joinLeft(tooLongNotice, t("agents.check.nothingLeft")) ??
+              t("agents.check.nothingLeft");
+            const doneWith =
+              (checked?: AgentCheckedNote) =>
+              (
+                useSheets: string[] | undefined,
+                sheetsNext: number | undefined,
+                sheetNotes: readonly string[],
+              ): AgentCheckTask => ({
+                ...given,
+                how: withSheetNotes(doneHow, sheetsNext, sheetNotes),
+                ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
+                ...(sheetsNext !== undefined && { sheetsNext }),
+                ...(checked && { checked }),
+              });
+            if (grant?.kind === "check" && grant.reply) {
+              return {
+                result: packSheets([], doneWith(), false),
+                count: 0,
+                documentIds: [],
+                effects,
+              };
+            }
+            // A Note checked already, in this chat or another: what the User asks is answered from its marks (#3465).
+            const { note, listed, read } = await checkedNote(mind.id);
+            notStopped(hears);
+            // Its marks come first: the sheets have what room the marks leave.
+            const inParts = sheets && sheets.length > 0;
+            const marksFirst = fitChecked(note, listed, (fitted) =>
+              doneWith(fitted)(
+                inParts ? [] : undefined,
+                inParts ? Number.MAX_SAFE_INTEGER : undefined,
+                inParts && sheetFraming && sheetFraming.length > 0
+                  ? omittedSheetLines(buildSheetFramingPlan(sheetFraming, []))
+                  : [],
+              ),
+            );
+            return {
+              result: packSheets([], doneWith(marksFirst.checked), false),
+              count: 0,
+              documentIds: read,
+              effects: [...effects, READ_DOCUMENTS],
+              usageMeta: { mindId: mind.id, askedCheckHolds },
+            };
+          };
+          const share = shareOf(hears, mind.id, true);
           if (share) {
-            if (heldTask) deps.giveBack(heldTask, share);
-            heldTask = null;
+            for (const prev of tasksGiven) {
+              const entry = share.tasks.get(prev);
+              if (
+                entry &&
+                !entry.givenBack &&
+                entry.lines.some(
+                  (id) =>
+                    share.held.get(id) === prev && !share.landed.has(id) && !share.refused.has(id),
+                )
+              ) {
+                deps.giveBack(prev, share);
+              }
+            }
+            heldTasks.delete(mind.id);
             const title = mindName(mind);
+            const isConversation = grant?.kind === "conversation";
+            const checkRunKey = reportRunScopeFor(pairing.id, mind.id);
             const buildDrawn = (part: DrawnPart) => {
-              const facts = afterAlone ? undefined : sharedFacts(share, part, false);
+              const facts = afterAlone
+                ? undefined
+                : isConversation
+                  ? part.facts
+                  : sharedFacts(share, part, false);
               return drawnTask(
                 mind,
                 facts === undefined
@@ -12321,7 +12854,7 @@ export function createAgentAccess(
                 const rules = howFor(
                   mind.id,
                   {
-                    given: true,
+                    given: !isConversation,
                     folderId: mind.folderId,
                     ...holds,
                     notRead: checkNotRead !== null,
@@ -12332,22 +12865,35 @@ export function createAgentAccess(
                 return rules.how;
               },
               true,
+              shareTask,
+              isConversation
+                ? {
+                    scopeMindId,
+                    runKey: checkRunKey,
+                    handed: false,
+                    afterAlone,
+                    numbering: hears?.checkNumbering?.(mind.id),
+                  }
+                : undefined,
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
             workOut.checks(pairing.id, mind.id);
-            const { task, sentences, passages } = drawn.value;
+            const { task, sentences, passages, sheets, framingSheets, sheetFraming } = drawn.value;
             if (drawn.value.waits) {
               return {
                 result: {
                   ...buildDrawn({
                     task,
                     sentences,
-                    passages,
+                    ...(passages !== undefined && { passages }),
                     left: share.left,
                     how: drawn.value.how,
+                    ...(drawn.value.facts !== undefined && { facts: drawn.value.facts }),
                   }),
-                  more: t("agents.check.rulesAlone", { call: callFor(false) }),
+                  more: t("agents.check.rulesAlone", {
+                    call: callFor(isConversation && input?.again === true),
+                  }),
                 },
                 count: 0,
                 documentIds: [],
@@ -12357,19 +12903,89 @@ export function createAgentAccess(
             }
             // Rules drawn for sentences that all turned out too long were never given.
             if (sentences.length === 0) sent = undefined;
+            const othersHold = [...share.held.keys()].some(
+              (line) => !share.landed.has(line) && !share.refused.has(line),
+            );
+            const tooLongVerdicts = drawn.value.tooLongVerdicts;
             // A Note with nothing to check is answered from its marks, below, as by the link.
-            if (sentences.length > 0 || share.all.size > 0) {
+            if (
+              sentences.length > 0 ||
+              othersHold ||
+              (grant?.kind === "check" && share.all.size > 0)
+            ) {
               return {
                 result:
                   sentences.length > 0
                     ? packDrawn(mind.id, pairing.id, drawn.value, share.left, buildDrawn)
                     : { mindId: mind.id, title, task, sentences, how: t("agents.check.allGiven") },
                 count: sentences.length,
-                documentIds: [...new Set(passages.map((each) => each.documentId))],
-                effects: [...effects, READ_DOCUMENTS],
+                documentIds: [...new Set((passages ?? []).map((each) => each.documentId))],
+                effects: isConversation ? effects : [...effects, READ_DOCUMENTS],
                 rules: { mindId: mind.id, sent },
+                ...(tooLongVerdicts &&
+                  tooLongVerdicts.length > 0 && {
+                    checkReport: {
+                      mindId: mind.id,
+                      verdicts: tooLongVerdicts,
+                      finished: false,
+                      unkept: 0,
+                    },
+                  }),
               };
             }
+            const longCount = drawn.value.tooLongCount ?? 0;
+            const tooLongNotice =
+              longCount > 0
+                ? t(
+                    longCount === 1
+                      ? "agents.check.sentenceTooLong.one"
+                      : "agents.check.sentenceTooLong.other",
+                    { count: longCount },
+                  )
+                : undefined;
+            // Nothing is left to check and no run holds any sentence: never fall through to a
+            // direct task while this turn holds a share (#4057).
+            const nothingLeft = await nothingLeftOf(
+              task,
+              clipLabel(title),
+              sheets,
+              sheetFraming,
+              tooLongNotice,
+              (listed, build) => {
+                if (!sheets || sheets.length === 0) return build(undefined, undefined, []);
+                const priorities = prioritySheetsFor(listed);
+                const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+                const plan =
+                  sheetFraming && sheetFraming.length > 0
+                    ? buildSheetFramingPlan(sheetFraming, priorities)
+                    : undefined;
+                const sheetNotes = omittedSheetLines(plan);
+                const packed = packWorkbookSheets({
+                  sheets: [...sheets],
+                  framingSheets: orderedFraming,
+                  plan,
+                  withoutFigures: rowsWithoutFiguresOf(sheetFraming),
+                  from: undefined,
+                  buildResult: (partSheets, sheetsNext) =>
+                    build(partSheets, sheetsNext, sheetNotes),
+                  maxTokens: bound.tokens,
+                  maxBytes: bound.bytes,
+                });
+                return build(packed.sheets, packed.sheetsNext, sheetNotes);
+              },
+            );
+            if (tooLongVerdicts && tooLongVerdicts.length > 0) {
+              return {
+                ...nothingLeft,
+                checkReport: {
+                  mindId: mind.id,
+                  verdicts: tooLongVerdicts,
+                  finished: grant?.kind !== "check",
+                  unkept: 0,
+                },
+              };
+            }
+            return nothingLeft;
           }
           // A check of every sentence again that is going on goes on for any call of this AI, so a
           // plain call from another chat gets what is left of it instead of dropping it, unless it
@@ -12427,59 +13043,14 @@ export function createAgentAccess(
           if (next.kind === "waits") {
             throw new Error("Only a report's result leaves a page to the next call.");
           }
-          const { task, title, tooLongNotice, sheets, sheetFraming } = next;
-          const packDirectSheets = next.packSheets;
-          const given = {
-            mindId: mind.id,
-            title,
-            task,
-            sentences: [] as AgentCheckTask["sentences"],
-            ...(checkNotRead !== null && { notRead: checkNotRead }),
-          };
-          const doneHow =
-            joinLeft(tooLongNotice, t("agents.check.nothingLeft")) ?? t("agents.check.nothingLeft");
-          const doneWith =
-            (checked?: AgentCheckedNote) =>
-            (
-              useSheets: string[] | undefined,
-              sheetsNext: number | undefined,
-              sheetNotes: readonly string[],
-            ): AgentCheckTask => ({
-              ...given,
-              how: withSheetNotes(doneHow, sheetsNext, sheetNotes),
-              ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
-              ...(sheetsNext !== undefined && { sheetsNext }),
-              ...(checked && { checked }),
-            });
-          if (grant?.kind === "check" && grant.reply) {
-            return {
-              result: packDirectSheets([], doneWith(), false),
-              count: 0,
-              documentIds: [],
-              effects,
-            };
-          }
-          // A Note checked already, in this chat or another: what the User asks is answered from its marks (#3465).
-          const { note, listed, read } = await checkedNote(mind.id);
-          notStopped(hears);
-          // Its marks come first: the sheets have what room the marks leave.
-          const inParts = sheets && sheets.length > 0;
-          const marksFirst = fitChecked(note, listed, (fitted) =>
-            doneWith(fitted)(
-              inParts ? [] : undefined,
-              inParts ? Number.MAX_SAFE_INTEGER : undefined,
-              inParts && sheetFraming && sheetFraming.length > 0
-                ? omittedSheetLines(buildSheetFramingPlan(sheetFraming, []))
-                : [],
-            ),
+          return nothingLeftOf(
+            next.task,
+            next.title,
+            next.sheets,
+            next.sheetFraming,
+            next.tooLongNotice,
+            next.packSheets,
           );
-          return {
-            result: packDirectSheets([], doneWith(marksFirst.checked), false),
-            count: 0,
-            documentIds: read,
-            effects: [...effects, READ_DOCUMENTS],
-            usageMeta: { mindId: mind.id, askedCheckHolds },
-          };
         },
       );
     },
@@ -12499,7 +13070,8 @@ export function createAgentAccess(
         async (pairing, hears, reportRunKey) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
-          const share = grant?.kind === "check" ? grant.share : undefined;
+          const share = shareOf(hears, mind.id, false);
+          if (grant?.kind === "conversation" && !share) throw notJudged("changed", mind);
           const task = text(input?.task, "task", 200);
           if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
             throw new AgentRefusedError(
@@ -12699,12 +13271,13 @@ export function createAgentAccess(
               },
             ];
           });
-          if (share)
+          if (share) {
             inItsTask(
               share,
               task,
               judged.map((each) => each.n),
             );
+          }
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
           // A report that can land no verdict, as on the task of a Note with nothing left, has no
@@ -12716,7 +13289,7 @@ export function createAgentAccess(
           if (pendingSheets?.stale) {
             if (share) {
               deps.giveBack(task, share);
-              if (heldTask === task) heldTask = null;
+              if (heldTasks.get(mind.id) === task) heldTasks.delete(mind.id);
             }
             throw notJudged("changed", mind);
           }
@@ -12769,9 +13342,10 @@ export function createAgentAccess(
               };
             }
           }
-          const held = share
-            ? undefined
-            : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
+          const held =
+            share || grant?.kind === "conversation"
+              ? undefined
+              : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
           // The task's check: this one, or one it came after. A report of an earlier one lands in
           // it but never carries it on in place of this one, which would end on its verdicts.
           const checks = held ? [held, ...held.before] : [];
@@ -12823,7 +13397,7 @@ export function createAgentAccess(
           if (!landed.ok) {
             if (share && (landed.reason === "changed" || landed.reason === "unknown-task")) {
               deps.giveBack(task, share);
-              if (heldTask === task) heldTask = null;
+              if (heldTasks.get(mind.id) === task) heldTasks.delete(mind.id);
             }
             throw notJudged(landed.reason, mind);
           }
@@ -13008,7 +13582,7 @@ export function createAgentAccess(
             ...(changed.length > 0
               ? [
                   t(
-                    share
+                    share && grant?.kind !== "conversation"
                       ? changed.length === 1
                         ? "agents.check.framingChanged.shared.one"
                         : "agents.check.framingChanged.shared"
@@ -13176,14 +13750,23 @@ export function createAgentAccess(
             return fitWhile(nextMax, (n) => buildReported(uKept, rKept, n, cKept)).result;
           };
           const baseReport = reportOf(lines);
+          const isConversation = grant?.kind === "conversation";
           const checkNotRead = notReadOfCheck(pairing, mind);
+          // A check asked for in chat hands its next page on here too, unless the report asks for
+          // something else first. Sentences given no result, or one IncarnaMind couldn't confirm,
+          // come first on it, named, so a model that left them out once doesn't again (#3948).
+          const asksFirst =
+            explainIn !== null || changed.length > 0 || evidenceUnkept.some((each) => !each.ended);
+          let shareRedo: Redo | undefined;
+          let shareReportBase = baseReport;
           const withDraw = (part: DrawnPart): AgentReported => ({
-            ...baseReport,
+            ...shareReportBase,
             next:
               joinLeft(
-                share ? sharedFacts(share, part, true) : undefined,
-                baseReport.next ?? undefined,
-                t("agents.check.more"),
+                isConversation ? part.facts : share ? sharedFacts(share, part, true) : undefined,
+                part.redoLead,
+                shareReportBase.next ?? undefined,
+                isConversation ? undefined : t("agents.check.more"),
                 part.sheetsNext !== undefined
                   ? t("agents.check.sheetsMore", { from: part.sheetsNext })
                   : undefined,
@@ -13193,7 +13776,7 @@ export function createAgentAccess(
             ...(part.how !== undefined && { how: part.how }),
             ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
             sentences: part.sentences,
-            passages: part.passages,
+            ...(part.passages !== undefined && { passages: part.passages }),
             left: part.left,
             ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
             ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
@@ -13205,7 +13788,26 @@ export function createAgentAccess(
           // this report into a refusal or count toward the repeat rule (#3961).
           let more: Awaited<ReturnType<typeof drawShared>> | null = null;
           let drawError: string | null = null;
-          if (share && task === heldTask) {
+          if (share && task === heldTasks.get(mind.id) && (!isConversation || !asksFirst)) {
+            if (isConversation && (again || changedCites.length > 0 || unknownCites.length > 0)) {
+              const shareEntry = share.tasks.get(task);
+              const shareByNumber = shareEntry
+                ? new Map(
+                    shareEntry.numbers.flatMap((n, index) => {
+                      const line = shareEntry.lines[index];
+                      return line === undefined ? [] : [[n, line] as const];
+                    }),
+                  )
+                : undefined;
+              shareRedo = redoOf(shareByNumber, unreported, unconfirmed, workings, {
+                changed: changedOf(changedCites),
+                unknown: unknownCites,
+              });
+              if (shareRedo.why.size > 0) {
+                deps.giveBack(task, share, new Set(shareRedo.why.keys()));
+                shareReportBase = reportOf(linesOf(false));
+              }
+            }
             try {
               more = await drawShared(
                 pairing,
@@ -13218,7 +13820,7 @@ export function createAgentAccess(
                   const rules = howFor(
                     mind.id,
                     {
-                      given: true,
+                      given: !isConversation,
                       folderId: mind.folderId,
                       ...holds,
                       notRead: checkNotRead !== null,
@@ -13228,6 +13830,22 @@ export function createAgentAccess(
                   sent = rules.sent;
                   return rules.how;
                 },
+                false,
+                (drawnTaskId) => {
+                  if (grant?.kind === "check") grant.onShareTask?.(drawnTaskId);
+                  else if (grant?.kind === "conversation")
+                    hears?.onShareTask?.(mind.id, drawnTaskId);
+                },
+                isConversation
+                  ? {
+                      scopeMindId,
+                      runKey: reportRunKey,
+                      handed: true,
+                      afterAlone: false,
+                      redo: shareRedo,
+                      numbering: hears?.checkNumbering?.(mind.id),
+                    }
+                  : undefined,
               );
             } catch (error) {
               if (error instanceof StoppedCall) throw error;
@@ -13239,13 +13857,8 @@ export function createAgentAccess(
               }
             }
           }
-          // A check asked for in chat hands its next page on here too, unless the report asks for
-          // something else first. Sentences given no result, or one IncarnaMind couldn't confirm,
-          // come first on it, named, so a model that left them out once doesn't again (#3948).
-          const asksFirst =
-            explainIn !== null || changed.length > 0 || evidenceUnkept.some((each) => !each.ended);
           let page: DirectPage<AgentReported> | null = null;
-          if (!share && !asksFirst && morePending && !againUntracked) {
+          if (!share && !isConversation && !asksFirst && morePending && !againUntracked) {
             const redo = again
               ? redoOf(byNumber, unreported, unconfirmed, workings, {
                   changed: changedOf(changedCites),
@@ -13283,15 +13896,41 @@ export function createAgentAccess(
           if (page?.kind === "alone") {
             throw new Error("A report's result never carries the rules alone.");
           }
+          const drawProblem =
+            drawError ?? (more !== null && !more.ok ? notJudged(more.reason, mind).message : null);
+          const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
+          const drawnWaits = more?.ok === true && more.value.waits === true;
+          if (
+            share &&
+            !next &&
+            task === heldTasks.get(mind.id) &&
+            (isConversation ? !asksFirst : !again)
+          ) {
+            heldTasks.delete(mind.id);
+          }
           // What was left may all have been too long to give.
           const askedCheckHolds = deps.askedChecks.holds(pairing.id, mind.id);
-          const ended = !againUntracked && (!morePending || page?.kind === "none");
-          const checkEnds = !again && changed.length === 0 && explainIn === null && ended;
+          const shareHasMore =
+            share !== undefined &&
+            (next !== null ||
+              drawnWaits ||
+              drawProblem !== null ||
+              share.left > 0 ||
+              [...share.held.keys()].some(
+                (line) => !share.landed.has(line) && !share.refused.has(line),
+              ));
+          const ended = share
+            ? !shareHasMore
+            : !againUntracked && (!morePending || page?.kind === "none");
+          const checkEnds = isConversation
+            ? !asksFirst && ended
+            : !again && changed.length === 0 && explainIn === null && ended;
           let finalizedUnkept = 0;
           if (checkEnds) {
-            const unkept = share
-              ? 0
-              : (deps.finalizeUnkept?.(mind.id, undefined, reportRunKey) ?? 0);
+            const unkept =
+              grant?.kind === "check"
+                ? 0
+                : (deps.finalizeUnkept?.(mind.id, share, reportRunKey) ?? 0);
             finalizedUnkept = unkept;
             checkRuns.delete(mind.id);
             // An ended check stays known, for a report of it heard late.
@@ -13311,9 +13950,9 @@ export function createAgentAccess(
           const end = record && checkEnd(record);
           // A model that lost its context told the User its earlier pages' results were in doubt, from
           // the last result alone, which its reply is written after (#3948).
-          const pagesGiven = [...(held?.tasks.values() ?? [])].filter(
-            (numbers) => numbers.size > 0,
-          ).length;
+          const pagesGiven = share
+            ? [...share.tasks.values()].filter((entry) => entry.numbers.length > 0).length
+            : [...(held?.tasks.values() ?? [])].filter((numbers) => numbers.size > 0).length;
           const standsLine = pagesGiven > 1 ? [t("agents.check.countedStands")] : [];
           // What the User checked against Documents this AI can't read counts as not checked here,
           // though their page shows its result (#3465): the line says so, so no count is contradicted.
@@ -13328,18 +13967,23 @@ export function createAgentAccess(
                   { count: unseen },
                 );
           notStopped(hears);
-          const drawProblem =
-            drawError ?? (more !== null && !more.ok ? notJudged(more.reason, mind).message : null);
-          const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
-          if (share && !again && !next && task === heldTask) heldTask = null;
           const endedUnkept = evidenceUnkept.filter((each) => each.ended).length;
           const shown = page?.kind === "page" ? page : null;
-          const drawnWaits = more?.ok === true && more.value.waits === true;
           // Rules drawn for sentences that all turned out too long, or left to the next call, were
           // never given.
           const given = shown ? shown.sent : next ? sent : undefined;
+          const drawnTooLongCount = more?.ok ? (more.value.tooLongCount ?? 0) : 0;
+          const drawnTooLong =
+            !next && drawnTooLongCount > 0
+              ? t(
+                  drawnTooLongCount === 1
+                    ? "agents.check.sentenceTooLong.one"
+                    : "agents.check.sentenceTooLong.other",
+                  { count: drawnTooLongCount },
+                )
+              : undefined;
           const marksTooLong =
-            page?.kind === "waits" || page?.kind === "none" ? page.tooLongNotice : undefined;
+            page?.kind === "waits" || page?.kind === "none" ? page.tooLongNotice : drawnTooLong;
           const after = marksTooLong !== undefined ? [...lines, marksTooLong] : lines;
           const result = end
             ? reportOf([...after, countedLine, ...standsLine], end)
@@ -13369,13 +14013,16 @@ export function createAgentAccess(
                   each.kind === "found" ? [each.citation.documentId] : [],
                 ),
                 ...worked,
-                ...(next?.passages.map((each) => each.documentId) ?? []),
+                ...(next?.passages?.map((each) => each.documentId) ?? []),
               ]),
             ],
             checkReport: {
               mindId: mind.id,
-              verdicts: landed.value.verdicts ?? [],
-              finished: !share && checkEnds,
+              verdicts: [
+                ...(landed.value.verdicts ?? []),
+                ...(more?.ok ? (more.value.tooLongVerdicts ?? []) : []),
+              ],
+              finished: grant?.kind !== "check" && checkEnds,
               unkept: finalizedUnkept,
             },
             usageMeta: { mindId: mind.id, askedCheckHolds },

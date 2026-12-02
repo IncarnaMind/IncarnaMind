@@ -7,12 +7,7 @@
  * all, leaves the check to the link.
  */
 import type { Logger, OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
-import {
-  type CheckShare,
-  markRefused,
-  newCheckShare,
-  releaseUnlanded,
-} from "../answers/checks/judgedOutside";
+import { type CheckShare, markRefused } from "../answers/checks/judgedOutside";
 import type {
   AgentLaunch,
   AgentPairing,
@@ -33,6 +28,12 @@ import {
   type RunCall,
   replyTargetId,
 } from "./askedChecks";
+import {
+  monotonicProgress,
+  type NoteCheckShareLease,
+  type ProgressFloor,
+  standaloneNoteCheckShare,
+} from "./noteCheckShares";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
 const INSTRUCTIONS = [
@@ -101,7 +102,10 @@ export interface OwnAiChecksOptions {
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
     stoppedFor?: CheckRun["stoppedFor"],
+    onShareTask?: (task: string) => void,
   ): { launch: AgentLaunch; end(): Promise<void> };
+  /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
+  acquireShare?(mindId: string): NoteCheckShareLease;
   replyCheckGrant?(
     pairingId: string,
     turnId: string,
@@ -126,7 +130,7 @@ export interface OwnAiChecksOptions {
   /** About how many of the Note's sentences hold no result yet. */
   toJudge?(mindId: string): number;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
-  progress(mindId: string, share: CheckShare): { done: number; total: number };
+  progress(mindId: string, share: CheckShare): { done: number; total: number; pending?: number };
   /**
    * Marks the sentences its runs, by `runPrefix`, left unrepaired from unretainable evidence as not
    * checked, and returns the count (#3961).
@@ -322,7 +326,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       begun: false,
     };
     running.set(target.targetId, active);
-    const share = target.kind === "note" ? newCheckShare() : undefined;
+    const shareLease =
+      target.kind === "note"
+        ? (options.acquireShare?.(target.scopeMindId) ?? standaloneNoteCheckShare())
+        : undefined;
+    const share = shareLease?.share;
     launched += 1;
     const runPrefix = `pressed-${launched}:`;
     const runGrants = new Set<{ end(): Promise<void> }>();
@@ -338,6 +346,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     });
     let runs = 0;
     let live = 0;
+    let progressFloor: ProgressFloor | undefined;
     let firstEnd: OwnAiEnd | null = null;
     let failed: OwnAiFailure | null = null;
     const rank = (reason: OwnAiFailure) => {
@@ -360,6 +369,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     // Only the check's own calls count for it: the agent's other connections, the User's own
     // session among them, may check the same Note meanwhile (#3955).
     const called = (call: RunCall) => {
+      if (call.tool === "check_mind_yourself" && call.outcome === "done" && call.checkReport) {
+        verdicts.record(call.checkReport.verdicts);
+      }
       if (
         call.tool === "report_check" &&
         call.outcome === "done" &&
@@ -385,7 +397,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       ) {
         const now = progressOf();
         if (now) {
-          options.progressed?.({ mindId: target.scopeMindId, pairingId: pairing.id, ...now });
+          progressFloor = monotonicProgress(progressFloor, now);
+          options.progressed?.({
+            mindId: target.scopeMindId,
+            pairingId: pairing.id,
+            done: progressFloor.done,
+            total: progressFloor.total,
+          });
           if (share.left > 0) runsFor(now.total);
         }
       }
@@ -404,13 +422,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
      * result for them, which go back to be drawn again, or never drawn. A run that stops early so
      * leaves them to one more run, up to a bound.
      */
-    const orphansLeft = (): boolean =>
-      share !== undefined &&
-      !stopped() &&
-      !lost &&
-      !halted() &&
-      runs < MOST_RUNS * 2 &&
-      releaseUnlanded(share);
+    const orphansLeft = (): boolean => {
+      if (shareLease === undefined || stopped() || lost || halted() || runs >= MOST_RUNS * 2) {
+        return false;
+      }
+      const released = shareLease.releaseOwn();
+      const now = progressOf();
+      return now?.pending !== undefined ? now.pending > 0 : released;
+    };
 
     /** Starts runs beside those running, one for each few of `total` sentences, up to a bound. */
     const runsFor = (total: number) => {
@@ -435,95 +454,109 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     async function finish(): Promise<void> {
       over = true;
       activeUsage.delete(dropUsage);
-      offReach();
-      await Promise.all([...runGrants].map(endGrant));
-      runGrants.clear();
-      running.delete(target.targetId);
-      const unkept =
-        !signal.aborted && !lost
-          ? (options.finalizeUnkept?.(target.targetId, share, runPrefix) ?? 0)
-          : 0;
-      if (unkept > 0) {
-        landed = true;
-        verdicts.addUnkept(unkept);
-      }
-      const now = progressOf();
-      const remaining = now ? Math.max(0, now.total - now.done) : 0;
-      const notChecked = remaining + unkept;
-      // A check that judged every sentence is done whatever limit ended its runs, its own clock
-      // too; one stopped part way keeps the marks that landed, and its line says so (#3955).
-      const marked = marks ? { marked: true as const } : {};
-      const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked"> = lost
-        ? { outcome: "failed", problem: lost }
-        : signal.aborted && !outOfTime()
-          ? { outcome: "stopped", problem: null }
-          : landed && judgedAll()
-            ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
-            : outOfTime()
-              ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
-              : failed
-                ? { outcome: "failed", problem: PROBLEM_OF[failed], ...marked }
-                : landed && anyRefused
-                  ? {
-                      outcome: "failed",
-                      problem: "partly-checked",
-                      ...(notChecked > 0 && { unkept: notChecked }),
-                    }
-                  : landed
-                    ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
-                    : anyRefused
-                      ? { outcome: "failed", problem: refusedProblem ?? "failed" }
-                      : { outcome: "failed", problem: "no-marks" };
-      if (!begun) {
-        // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
-        // is leaves the check to the link with nothing said; any other says why in the press's line.
-        if (firstEnd?.kind === "failed" && firstEnd.reason === "unsupported" && !lost) {
-          options.log.info("agents.ownCheckByLink", { client });
-          told({ kind: "link" });
-        } else {
-          options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
-          if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
-            options.onCheckRun?.(
-              checkRunFields({
-                startedBy: "button",
-                program: aiProgramOf(pairing.client),
-                outcome: "failed",
-                durationMs: clock() - startedAtMs,
-                verdicts: verdicts.summary(),
-              }),
-            );
+      try {
+        offReach();
+        await Promise.all([...runGrants].map(endGrant));
+        runGrants.clear();
+        running.delete(target.targetId);
+        let unkept = 0;
+        if (!signal.aborted && !lost && options.finalizeUnkept) {
+          try {
+            unkept = options.finalizeUnkept(target.targetId, share, runPrefix);
+          } catch (error) {
+            options.log.warn("agents.ownCheckFinalizeUnkeptFailed", {
+              mindId: target.scopeMindId,
+              error: error instanceof Error ? error.name : "unknown",
+            });
           }
-          told({ kind: "problem", pairing, problem: outcome.problem ?? "failed" });
         }
-        return;
-      }
-      if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
-        options.onCheckRun?.(
-          checkRunFields({
-            startedBy: "button",
-            program: aiProgramOf(pairing.client),
-            outcome: outcome.outcome === "landed" ? "done" : outcome.outcome,
-            durationMs: clock() - startedAtMs,
-            verdicts: verdicts.summary(),
-          }),
-        );
-      }
-      if (outcome.outcome === "failed" || failed !== null) {
-        options.log.warn("agents.ownCheckEnded", {
-          problem: outcome.problem ?? (failed ? PROBLEM_OF[failed] : "failed"),
-          runs,
-        });
-      }
-      if (target.kind === "reply") {
-        options.replyEnded?.({
-          turnId: target.turnId,
-          conversationId: target.conversationId,
-          mindId: target.scopeMindId,
-          pairingId: pairing.id,
-          ...outcome,
-        });
-      } else {
-        options.ended({ mindId: target.scopeMindId, pairingId: pairing.id, ...outcome });
+        if (unkept > 0) {
+          landed = true;
+          verdicts.addUnkept(unkept);
+        }
+        shareLease?.end();
+        const sharedStillHeld = shareLease?.otherHeld() ?? false;
+        const now = progressOf();
+        const remaining = now ? Math.max(0, now.total - now.done) : 0;
+        const notChecked = remaining + unkept;
+        // A check that judged every sentence is done whatever limit ended its runs, its own clock
+        // too; one stopped part way keeps the marks that landed, and its line says so (#3955).
+        const marked = marks ? { marked: true as const } : {};
+        const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked"> = lost
+          ? { outcome: "failed", problem: lost }
+          : signal.aborted && !outOfTime()
+            ? { outcome: "stopped", problem: null }
+            : (landed || sharedStillHeld) && judgedAll()
+              ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
+              : outOfTime()
+                ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
+                : failed
+                  ? { outcome: "failed", problem: PROBLEM_OF[failed], ...marked }
+                  : landed && anyRefused
+                    ? {
+                        outcome: "failed",
+                        problem: "partly-checked",
+                        ...(notChecked > 0 && { unkept: notChecked }),
+                      }
+                    : landed || sharedStillHeld
+                      ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
+                      : anyRefused
+                        ? { outcome: "failed", problem: refusedProblem ?? "failed" }
+                        : { outcome: "failed", problem: "no-marks" };
+        if (!begun) {
+          // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
+          // is leaves the check to the link with nothing said; any other says why in the press's line.
+          if (firstEnd?.kind === "failed" && firstEnd.reason === "unsupported" && !lost) {
+            options.log.info("agents.ownCheckByLink", { client });
+            told({ kind: "link" });
+          } else {
+            options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
+            if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
+              options.onCheckRun?.(
+                checkRunFields({
+                  startedBy: "button",
+                  program: aiProgramOf(pairing.client),
+                  outcome: "failed",
+                  durationMs: clock() - startedAtMs,
+                  verdicts: verdicts.summary(),
+                }),
+              );
+            }
+            told({ kind: "problem", pairing, problem: outcome.problem ?? "failed" });
+          }
+          return;
+        }
+        if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
+          options.onCheckRun?.(
+            checkRunFields({
+              startedBy: "button",
+              program: aiProgramOf(pairing.client),
+              outcome: outcome.outcome === "landed" ? "done" : outcome.outcome,
+              durationMs: clock() - startedAtMs,
+              verdicts: verdicts.summary(),
+            }),
+          );
+        }
+        if (outcome.outcome === "failed" || failed !== null) {
+          options.log.warn("agents.ownCheckEnded", {
+            problem: outcome.problem ?? (failed ? PROBLEM_OF[failed] : "failed"),
+            runs,
+          });
+        }
+        if (target.kind === "reply") {
+          options.replyEnded?.({
+            turnId: target.turnId,
+            conversationId: target.conversationId,
+            mindId: target.scopeMindId,
+            pairingId: pairing.id,
+            ...outcome,
+          });
+        } else {
+          options.ended({ mindId: target.scopeMindId, pairingId: pairing.id, ...outcome });
+        }
+      } finally {
+        running.delete(target.targetId);
+        shareLease?.end();
       }
     }
 
@@ -561,6 +594,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               onRunRepeated,
               runPrefix,
               stoppedFor,
+              shareLease?.claim,
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
@@ -617,7 +651,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           ) {
             runOne();
           } else if (live === 0) {
-            void finish();
+            finish().catch((error: unknown) => {
+              options.log.warn("agents.ownCheckFinishFailed", {
+                mindId: target.scopeMindId,
+                error: error instanceof Error ? error.name : "unknown",
+              });
+            });
           }
         });
     }

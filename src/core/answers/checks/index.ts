@@ -126,7 +126,12 @@ import {
 } from "./claimCheck";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { createFastPaths } from "./fastPaths";
-import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
+import {
+  type CheckDraw,
+  type CheckShare,
+  createJudgedOutside,
+  retainedEvidenceOf,
+} from "./judgedOutside";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import {
@@ -1929,7 +1934,7 @@ export function createChecks(options: ChecksOptions) {
       reach: ReadonlySet<string>,
       every = false,
       agentLibraryVersion?: string | null,
-      draw?: { share: CheckShare; most: number },
+      draw?: CheckDraw,
       peek = false,
       runKey?: string,
       apart?: string,
@@ -1959,7 +1964,8 @@ export function createChecks(options: ChecksOptions) {
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
     clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),
-    giveBackOutside: (task: string, share: CheckShare) => judgedOutside.giveBack(task, share),
+    giveBackOutside: (task: string, share: CheckShare, redoIds?: ReadonlySet<string>) =>
+      judgedOutside.giveBack(task, share, redoIds),
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
     keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>
