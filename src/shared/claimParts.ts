@@ -35,7 +35,7 @@ import { citationAttributesOf, parseQuotedWordsCheck } from "./citations";
 import { aggregateFigureResults, readFigureFinding } from "./figureChecks";
 import { graphemeBoundary } from "./graphemes";
 import { type InlineTextProjection, inlineRange, inlineSpan } from "./inlineText";
-import { LIBRARY_FACTS, parseLibrarySource } from "./libraryFacts";
+import { isLibraryDocumentId, parseLibrarySource } from "./libraryFacts";
 import { parseLocation } from "./locations";
 import { hasSearchScope, storedSearchScope } from "./searchScope";
 
@@ -687,22 +687,26 @@ function coverageOf(value: unknown): ClaimPartCoverage | null {
   };
 }
 
-/** Document ids read for a Part beyond its stored evidence (#4050); null when malformed. */
+/** Document ids read for a Part beyond its stored versions and evidence (#4050); null when malformed. */
 function readBeyondEvidenceIds(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
   const ids = new Set<string>();
   for (const each of value) {
     if (typeof each !== "string" || each === "") return null;
-    if (each !== LIBRARY_FACTS) ids.add(each);
+    if (!isLibraryDocumentId(each)) ids.add(each);
   }
   return [...ids];
 }
 
-/** Unique Document ids read for a Part that are not already stored on any Citation of that Part (#4050). */
+/**
+ * Unique prompt-only Document ids read for a Part that are not already stored in `part.versions`,
+ * on any Citation of that Part, or in its `correction` / `working` (#4050).
+ */
 function beyondEvidenceIds(
   readIds: readonly string[],
   part: Pick<
     ClaimCheckPart,
+    | "versions"
     | "evidence"
     | "unsupported"
     | "calculation"
@@ -715,7 +719,16 @@ function beyondEvidenceIds(
 ): string[] {
   if (readIds.length === 0) return [];
   const stored = new Set<string>();
-  for (const citation of partCitations(part as ClaimCheckPart)) {
+  for (const version of part.versions) {
+    if (
+      typeof version.documentId === "string" &&
+      version.documentId !== "" &&
+      !isLibraryDocumentId(version.documentId)
+    ) {
+      stored.add(version.documentId);
+    }
+  }
+  for (const citation of partCitations(part)) {
     if (typeof citation.documentId === "string" && citation.documentId !== "") {
       stored.add(citation.documentId);
     }
@@ -732,7 +745,7 @@ function beyondEvidenceIds(
   }
   const beyond = new Set<string>();
   for (const id of readIds) {
-    if (id !== "" && id !== LIBRARY_FACTS && !stored.has(id)) beyond.add(id);
+    if (id !== "" && !isLibraryDocumentId(id) && !stored.has(id)) beyond.add(id);
   }
   return [...beyond];
 }
@@ -1065,12 +1078,12 @@ export function pendingPart(plan: ClaimPartPlan): ClaimCheckPart {
 }
 
 /** Strips `readBeyondEvidence` from a nested figure or remainder judgment so ids are stored once on the Part (#4050). */
-function withoutReadBeyond<T extends ClaimPartJudgment>(judgment: T): T {
-  if (!("readBeyondEvidence" in judgment) || judgment.readBeyondEvidence === undefined) {
+function withoutReadBeyond(judgment: ClaimPartJudgment): ClaimPartJudgment {
+  if (judgment.verdict === "checking" || judgment.readBeyondEvidence === undefined) {
     return judgment;
   }
   const { readBeyondEvidence: _rolled, ...rest } = judgment;
-  return rest as T;
+  return rest;
 }
 
 export function partWithResult(
@@ -1222,6 +1235,7 @@ export function checkedCitation(citation: CitationAttributes | undefined): Citat
     quotedWords,
     unsure: _unsure,
     pageChecked: _pageChecked,
+    verdictDocuments: _verdictDocuments,
     ...rest
   } = citation;
   return {
@@ -1545,7 +1559,12 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
   };
 }
 
-export function partCitations(part: ClaimCheckPart): (CitationAttributes | Citation)[] {
+export function partCitations(
+  part: Pick<
+    ClaimCheckPart,
+    "evidence" | "unsupported" | "calculation" | "coverage" | "figures" | "remainder"
+  >,
+): (CitationAttributes | Citation)[] {
   return [
     ...part.evidence,
     ...(part.unsupported?.quoted ? [part.unsupported.quoted] : []),

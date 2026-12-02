@@ -482,7 +482,6 @@ export function createFirstReading(deps: Dependencies) {
       verdict: ClaimVerdict,
       rests: Awaited<ReturnType<typeof restsOn>>,
     ): FirstReading => {
-      const readDocumentIds = [...new Set(passages.map((each) => each.documentId))];
       const part = partWithResult(plan, {
         verdict,
         evidence: rests?.citation ?? null,
@@ -492,7 +491,6 @@ export function createFirstReading(deps: Dependencies) {
         citedCaseUnchecked: false,
         citedCaseFound: false,
         ...results.facts(),
-        ...(readDocumentIds.length > 0 && { readBeyondEvidence: readDocumentIds }),
       });
       const result = resultFromParts([
         { ...part, ...reader.model, ...(rests && !rests.quoted && { restsOnPassage: true }) },

@@ -7,6 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
+import { recordCheckReach } from "../../../shared/checkReach";
 import { type ChangeProblem, changeProblem, givenChange } from "../../../shared/claimChange";
 import { restsOn } from "../../../shared/claimChecks";
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
@@ -14,6 +15,7 @@ import { emptyFigureFinding } from "../../../shared/figureChecks";
 import {
   GRANT_LIBRARY_FACTS,
   isLibraryCitation,
+  isLibraryDocumentId,
   LIBRARY_FACTS,
   versionsWithLibrary,
 } from "../../../shared/libraryFacts";
@@ -2253,6 +2255,22 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           landedResult.add(item.each.n);
           clearUnrepaired(item.id);
           runPrevInvalid?.delete(item.id);
+        }
+
+        if (marked > 0 && blocks.doc) {
+          const docVersions = options.documentVersions();
+          const reachVersions: CheckedVersion[] = [...reach]
+            .filter((id) => id !== "" && !isLibraryDocumentId(id))
+            .map((documentId) => ({
+              documentId,
+              contentHash: docVersions.get(documentId) ?? "",
+            }));
+          const liveOutsideRequests = new Set(
+            markedSentences(blocks)
+              .filter(({ check }) => check.outside === true && check.providerId === null)
+              .map(({ check }) => check.request),
+          );
+          recordCheckReach(blocks.doc, request, reachVersions, liveOutsideRequests);
         }
 
         if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);

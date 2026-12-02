@@ -1258,6 +1258,13 @@ export const MIND_BLOCK_TIMES_FIELD = "blockTimes";
 export const MIND_CHECK_UNREAD_FIELD = "checkUnread";
 
 /**
+ * The name of the Y.Map, beside a Mind's Blocks, that keeps the Document versions a connected AI
+ * could reach when it reported check marks (`ClaimCheckAttributes.outside === true` with
+ * `providerId === null`), keyed by `ClaimCheckAttributes.request` (#4050).
+ */
+export const MIND_CHECK_REACH_FIELD = "checkReach";
+
+/**
  * A Question's Search scope (CONTEXT.md): the Folders, Tags and individual
  * Documents its Document search is limited to. It covers every Document in
  * one of the Folders or their sub-Folders (at any depth), every Document with
@@ -3198,6 +3205,8 @@ export interface CitationAttributes {
   pageChecked?: boolean | null;
   /** One line on what the evidence says, when a claim check has one ("The agreement says 31 October 2026, p. 7"). */
   verdict?: string | null;
+  /** Document ids read in the batch (and any scope look) that wrote `verdict`, for check-record walling (#4050). */
+  verdictDocuments?: string[] | null;
   /**
    * The Answer's quoted words the check didn't find, when that is why `check` is "not-found"
    * (#483), or the page they were found running on to (#2504).
@@ -3252,6 +3261,8 @@ export interface Citation {
   quotedWordsFound?: string[];
   /** "unsupported" and "contradicted": what the Documents say of its sentence, in one plain sentence. */
   verdict?: string | null;
+  /** Document ids read in the batch (and any scope look) that wrote `verdict` (#4050). */
+  verdictDocuments?: string[];
   /**
    * The check of its sentence found its Passage in the Answer's scope and made it a Citation
    * (#3020): its card says so, in the Answer and in a Note made from it.

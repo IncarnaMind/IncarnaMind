@@ -7,6 +7,7 @@
  */
 import * as Y from "yjs";
 import { tableShownIn } from "../../shared/analysisTables";
+import { checkReachOf } from "../../shared/checkReach";
 import {
   citationAttributesOf,
   citationState,
@@ -41,7 +42,7 @@ import {
 import { keptBinding } from "../../shared/figureRuns";
 import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
-import { LIBRARY_FACTS, versionsWithLibrary } from "../../shared/libraryFacts";
+import { isLibraryDocumentId, LIBRARY_FACTS, versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
 import { mindCheckOf, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
@@ -54,7 +55,7 @@ import {
   emptyHealth,
 } from "../../shared/noteHealth";
 import { readOpinionSentences, resolveOpinions } from "../../shared/opinions";
-import { workingAddsUp, writtenNumbers, writtenValue } from "../../shared/plainFigures";
+import { workingAddsUp } from "../../shared/plainFigures";
 import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
 import {
   citationSignOffBasis,
@@ -86,13 +87,13 @@ import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
+  type CheckedVersion,
   type CitationAttributes,
   type CitationCheck,
   type ClaimCheckAttributes,
   type ClaimCheckFailure,
   type ClaimCheckPart,
   type ClaimCheckScope,
-  type ClaimCorrection,
   type Document,
   GENERATED_MARK,
   type KeptCitationText,
@@ -318,10 +319,11 @@ function canShowPassage(
   const ids = resolvedDocumentIds(citation, sources.documents);
   if (sources.reach != null) {
     if (ids.length === 0) return false;
-    if (ids.some((id) => id !== LIBRARY_FACTS && !sources.reach?.has(id))) return false;
+    if (ids.some((id) => !isLibraryDocumentId(id) && !sources.reach?.has(id))) return false;
   }
   if (sources.keptInside) {
-    if (ids.some((id) => id !== LIBRARY_FACTS && sources.keptInside?.(id) !== null)) return false;
+    if (ids.some((id) => !isLibraryDocumentId(id) && sources.keptInside?.(id) !== null))
+      return false;
   }
   return (
     ids.length > 0 || (typeof citation.documentName === "string" && citation.documentName !== "")
@@ -339,23 +341,48 @@ function walledFolderOf(
 ): string | null {
   if (!sources.keptInside) return null;
   for (const id of resolvedDocumentIds(citation, sources.documents)) {
-    if (id === LIBRARY_FACTS) continue;
+    if (isLibraryDocumentId(id)) continue;
     const folder = sources.keptInside(id);
     if (folder !== null) return folder;
   }
   return null;
 }
 
-function extraReadDocumentIds(part: ClaimCheckPart): string[] {
+function resolvedVersionIds(
+  version: CheckedVersion,
+  documents: RecordSources["documents"],
+): string[] {
+  if (typeof version.documentId !== "string" || version.documentId === "") return [];
+  if (isLibraryDocumentId(version.documentId)) return [];
+  const ids = new Set<string>([version.documentId]);
+  const live = liveDocumentOf(
+    { documentId: version.documentId, contentHash: version.contentHash },
+    documents,
+  );
+  if (live) ids.add(live.id);
+  return [...ids];
+}
+
+function extraReadDocumentIds(
+  part: ClaimCheckPart,
+  documents: RecordSources["documents"],
+): string[] {
   const ids = new Set<string>();
   const addId = (id: string | undefined) => {
-    if (typeof id === "string" && id !== "" && id !== LIBRARY_FACTS) ids.add(id);
+    if (typeof id === "string" && id !== "" && !isLibraryDocumentId(id)) ids.add(id);
   };
+  const addVersions = (versions: readonly CheckedVersion[] | undefined) => {
+    for (const version of versions ?? []) {
+      for (const id of resolvedVersionIds(version, documents)) ids.add(id);
+    }
+  };
+  addVersions(part.versions);
   for (const id of part.readBeyondEvidence ?? []) addId(id);
   for (const read of part.readDocuments ?? []) addId(read.documentId);
   for (const row of part.working?.rows ?? []) addId(row.citation.documentId);
   for (const figure of part.figures ?? []) {
     const result = figure.result;
+    addVersions(result.versions);
     if ("readBeyondEvidence" in result && result.readBeyondEvidence) {
       for (const id of result.readBeyondEvidence) addId(id);
     }
@@ -368,6 +395,7 @@ function extraReadDocumentIds(part: ClaimCheckPart): string[] {
   }
   if (part.remainder) {
     const remainder = part.remainder;
+    addVersions(remainder.versions);
     if ("readBeyondEvidence" in remainder && remainder.readBeyondEvidence) {
       for (const id of remainder.readBeyondEvidence) addId(id);
     }
@@ -381,6 +409,39 @@ function extraReadDocumentIds(part: ClaimCheckPart): string[] {
   return [...ids];
 }
 
+function checkLevelReadIds(
+  check: ClaimCheckAttributes,
+  documents: RecordSources["documents"],
+): string[] {
+  const ids = new Set<string>();
+  for (const version of check.versions) {
+    for (const id of resolvedVersionIds(version, documents)) ids.add(id);
+  }
+  for (const read of check.readDocuments ?? []) {
+    if (
+      typeof read.documentId === "string" &&
+      read.documentId !== "" &&
+      !isLibraryDocumentId(read.documentId)
+    ) {
+      ids.add(read.documentId);
+    }
+  }
+  return [...ids];
+}
+
+function readerSeesAllDocuments(
+  sources: Pick<RecordSources, "documents" | "keptInside" | "reach">,
+): boolean {
+  for (const doc of sources.documents) {
+    if (sources.keptInside && sources.keptInside(doc.id) !== null) return false;
+    if (sources.reach != null && !sources.reach.has(doc.id)) return false;
+  }
+  return true;
+}
+
+const isReportedOutside = (check: ClaimCheckAttributes): boolean =>
+  check.outside === true && check.providerId === null;
+
 function walledFoldersOf(
   candidates: readonly PassageCandidate[],
   sources: Pick<RecordSources, "documents" | "keptInside">,
@@ -393,7 +454,7 @@ function walledFoldersOf(
   }
   if (sources.keptInside) {
     for (const id of extraDocumentIds) {
-      if (id === "" || id === LIBRARY_FACTS) continue;
+      if (id === "" || isLibraryDocumentId(id)) continue;
       const folder = sources.keptInside(id);
       if (folder !== null) folders.add(folder.trim());
     }
@@ -403,7 +464,7 @@ function walledFoldersOf(
 
 function outsideReachOf(ids: readonly string[], reach: RecordSources["reach"]): boolean {
   if (reach == null) return false;
-  return ids.some((id) => id !== "" && id !== LIBRARY_FACTS && !reach.has(id));
+  return ids.some((id) => id !== "" && !isLibraryDocumentId(id) && !reach.has(id));
 }
 
 const withheldDocument = (folder: string, t: RecordSources["t"]): RecordDocument => ({
@@ -470,7 +531,7 @@ function resolvePassages(
   const candidatesWalled = walledFolders.size > 0;
   const candidatesOutsideReach = hasOutsideReach;
   for (const id of extraDocumentIds) {
-    if (id === "" || id === LIBRARY_FACTS) continue;
+    if (id === "" || isLibraryDocumentId(id)) continue;
     if (sources.keptInside) {
       const folder = sources.keptInside(id);
       if (folder !== null) walledFolders.add(folder.trim());
@@ -582,105 +643,11 @@ function shownWorkedOut(
   return workingAddsUp(worked, quotes) === true ? worked : null;
 }
 
-const WORD_OR_DIGIT = /[\p{L}\p{N}]/u;
-const DIGIT = /\d/;
-const STANDALONE_AMOUNT = /^([+-])?(?:([£$€¥])\s*)?(\d+(?:,\d{3})*(?:\.\d+)?)(%)?$/;
-
-function normalizeQuoteText(text: string): string {
-  return text
-    .replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0))
-    .replace(/[‘’]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/[–—]/g, "-")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-}
-
-function containsBounded(haystack: string, needle: string): boolean {
-  if (needle === "") return false;
-  const startsWord = WORD_OR_DIGIT.test(needle[0] ?? "");
-  const endsWord = WORD_OR_DIGIT.test(needle.at(-1) ?? "");
-  const startsDigit = DIGIT.test(needle[0] ?? "");
-  const endsDigit = DIGIT.test(needle.at(-1) ?? "");
-  for (let from = 0; ; ) {
-    const at = haystack.indexOf(needle, from);
-    if (at < 0) return false;
-    const before = at > 0 ? (haystack[at - 1] ?? "") : "";
-    const beforeTwo = at > 1 ? (haystack[at - 2] ?? "") : "";
-    const after = haystack[at + needle.length] ?? "";
-    const afterTwo = haystack[at + needle.length + 1] ?? "";
-    const badStart =
-      (startsWord && WORD_OR_DIGIT.test(before)) ||
-      (startsDigit && (before === "." || before === ",") && DIGIT.test(beforeTwo));
-    const badEnd =
-      (endsWord && WORD_OR_DIGIT.test(after)) ||
-      (endsDigit && (after === "." || after === ",") && DIGIT.test(afterTwo));
-    if (!badStart && !badEnd) return true;
-    from = at + 1;
-  }
-}
-
 /**
- * Confirms that a correction's replacement wording stands verbatim in the visible quote (with
- * grouping-comma equivalence for standalone numbers only), so a value drawn from another walled
- * Document can never enter a Contradicted fallback (#4050).
+ * Under a wall, a Contradicted mark whose shown evidence is visible says only what that visible
+ * Passage says (its verbatim quote), with no judge free text and no correction wording (#4050).
  */
-function wordingInQuote(wording: string, quote: string): boolean {
-  const normWording = normalizeQuoteText(wording);
-  const normQuote = normalizeQuoteText(quote);
-  if (normWording === "" || normQuote === "") return false;
-  if (containsBounded(normQuote, normWording)) return true;
-  const match = STANDALONE_AMOUNT.exec(normWording);
-  if (!match) return false;
-  const [, sign, currency, digits, percent] = match;
-  if (!digits) return false;
-  const target = writtenValue(digits);
-  if (!Number.isFinite(target)) return false;
-  for (const found of writtenNumbers(normQuote)) {
-    if (writtenValue(found.chars) !== target) continue;
-    const prefix = normQuote.slice(Math.max(0, found.start - 4), found.start);
-    const suffix = normQuote.slice(
-      found.start + found.chars.length,
-      found.start + found.chars.length + 2,
-    );
-    if (sign && !prefix.trimEnd().endsWith(sign)) continue;
-    if (currency && !prefix.includes(currency)) continue;
-    if (percent && !suffix.startsWith("%")) continue;
-    return true;
-  }
-  return false;
-}
-
-/**
- * When a Contradicted mark's cited evidence is visible and only an extra read Document
- * (`readBeyondEvidence`, `working.rows`, or legacy `readDocuments`) sits behind a wall or outside
- * reach, replace the judge's free text strictly with what code can stand behind from the visible
- * quote alone (#4050).
- */
-function contradictedVisibleFallback(
-  sentenceText: string,
-  correction: ClaimCorrection | undefined,
-  evidence: RecordDocument | null,
-  sources: RecordSources,
-  staleForReach: boolean,
-): string | null {
-  if (correction && correction.from.trim() !== "" && correction.choices.length === 1) {
-    const choice = correction.choices[0];
-    const choiceQuote = choice ? sources.readQuote(choice.evidence) : null;
-    if (
-      choice &&
-      choiceQuote !== null &&
-      sentenceText.includes(correction.from) &&
-      canShowPassage(choice.evidence, sources, staleForReach) &&
-      wordingInQuote(choice.wording, choiceQuote)
-    ) {
-      return sources.t("claim.says.correction", {
-        from: correction.from,
-        to: choice.wording,
-      });
-    }
-  }
+function visibleQuoteFallback(evidence: RecordDocument | null): string | null {
   const quote = evidence?.quote?.trim() ?? "";
   return quote !== "" ? quote : null;
 }
@@ -691,7 +658,9 @@ function buildPartItem(
   check: ClaimCheckAttributes,
   sources: RecordSources,
   staleForReach: boolean,
-  checkLevelExtraIds: readonly string[],
+  extraIds: readonly string[],
+  markWithhold: boolean,
+  canFallbackContradicted: boolean,
 ): { item: SentencePartItem; hasWalled: boolean; hasOutsideReach: boolean } {
   const {
     evidence,
@@ -702,20 +671,21 @@ function buildPartItem(
     hasWalled,
     hasOutsideReach,
   } = resolvePassages(candidatesOfPart(part), sources, staleForReach, [
-    ...extraReadDocumentIds(part),
-    ...checkLevelExtraIds,
+    ...extraReadDocumentIds(part, sources.documents),
+    ...extraIds,
   ]);
   const supported = part.verdict === "supported";
   let says: string | null;
   if (staleForReach || supported || part.verdict === null) {
     says = null;
-  } else if (hasWalled || hasOutsideReach) {
+  } else if (markWithhold || hasWalled || hasOutsideReach) {
     says =
       part.verdict === "contradicted" &&
+      canFallbackContradicted &&
       !candidatesWalled &&
       !candidatesOutsideReach &&
       judgedOn !== null
-        ? contradictedVisibleFallback(check.text, part.correction, evidence, sources, staleForReach)
+        ? visibleQuoteFallback(evidence)
         : null;
   } else {
     says =
@@ -927,31 +897,44 @@ export function readRecord(sources: RecordSources): {
         : (headUnsupportedWord(shown, check, cited.length) ?? undefined);
     const partRows = staleForReach || staleResult ? null : sentencePartRows(check);
     const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
+    const reportedOutside = isReportedOutside(check);
+    const reportedReach = reportedOutside ? checkReachOf(fragment.doc, check.request) : null;
+    const outsideReachIds =
+      reportedReach !== null
+        ? reportedReach.flatMap((version) => resolvedVersionIds(version, documents))
+        : [];
+    const outsideUnproven =
+      reportedOutside && reportedReach === null && !readerSeesAllDocuments(sources);
     const checkLevelExtraIds = [
-      ...new Set(
-        (check.readDocuments ?? [])
-          .map((each) => each.documentId)
-          .filter((id) => id !== "" && id !== LIBRARY_FACTS),
-      ),
+      ...new Set([...checkLevelReadIds(check, documents), ...outsideReachIds]),
     ];
     const markExtraIds = [
       ...new Set([
-        ...(check.parts ?? []).flatMap((part) => extraReadDocumentIds(part)),
+        ...(check.parts ?? []).flatMap((part) => extraReadDocumentIds(part, documents)),
         ...checkLevelExtraIds,
       ]),
     ];
-    const markWalled = walledFoldersOf(
-      [...soleCandidates(check, solePart), ...(check.parts ?? []).flatMap(candidatesOfPart)],
-      sources,
-      markExtraIds,
-    );
+    const allMarkCandidates = [
+      ...soleCandidates(check, solePart),
+      ...(check.parts ?? []).flatMap(candidatesOfPart),
+    ];
+    const markCandidatesWalled = walledFoldersOf(allMarkCandidates, sources).size > 0;
+    const markCandidatesOutsideReach =
+      !staleForReach &&
+      sources.reach != null &&
+      allMarkCandidates.some((candidate) => {
+        const ids = resolvedDocumentIds(candidate.citation, documents);
+        return ids.length === 0 || outsideReachOf(ids, sources.reach);
+      });
+    const markWalled = walledFoldersOf(allMarkCandidates, sources, markExtraIds);
     let evidence: RecordDocument | null = null;
     let judgedOn: Partial<CitationAttributes> | null = null;
     let moreEvidence: RecordDocument[] = [];
     let says: string | null = null;
     let parts: SentencePartItem[] | undefined;
     let hasWalled = markWalled.size > 0;
-    let hasOutsideReach = !staleForReach && outsideReachOf(markExtraIds, sources.reach);
+    let hasOutsideReach =
+      !staleForReach && (markCandidatesOutsideReach || outsideReachOf(markExtraIds, sources.reach));
     if (staleResult) {
       // Needs re-check and Edited since check stay on check.evidence and check.says only, with no fallback.
       const resolved = resolvePassages(
@@ -976,7 +959,7 @@ export function readRecord(sources: RecordSources): {
           moreEvidence.push(...extra);
         }
       }
-      says = staleForReach || hasWalled || hasOutsideReach ? null : check.says;
+      says = staleForReach || hasWalled || hasOutsideReach || outsideUnproven ? null : check.says;
     } else if (partRows !== null) {
       const head = check.evidence
         ? resolvePassages(
@@ -985,11 +968,28 @@ export function readRecord(sources: RecordSources): {
             staleForReach,
           )
         : null;
-      // Each Part is judged in its own isolated checkClaim session with nothing of another Part's
-      // reading in its prompt, so each Part's reason is gated only by what that Part (plus legacy
-      // check-level readDocuments) read (#4050).
+      const markWithhold =
+        hasWalled ||
+        hasOutsideReach ||
+        outsideUnproven ||
+        (head?.hasWalled ?? false) ||
+        (head?.hasOutsideReach ?? false);
+      const canFallbackContradicted =
+        !markCandidatesWalled &&
+        !markCandidatesOutsideReach &&
+        !(head?.candidatesWalled ?? false) &&
+        !(head?.candidatesOutsideReach ?? false);
       const builtParts = partRows.map(({ part, label }) =>
-        buildPartItem(part, label, check, sources, staleForReach, checkLevelExtraIds),
+        buildPartItem(
+          part,
+          label,
+          check,
+          sources,
+          staleForReach,
+          checkLevelExtraIds,
+          markWithhold,
+          canFallbackContradicted,
+        ),
       );
       hasWalled =
         hasWalled || (head?.hasWalled ?? false) || builtParts.some((each) => each.hasWalled);
@@ -997,7 +997,7 @@ export function readRecord(sources: RecordSources): {
         hasOutsideReach ||
         (head?.hasOutsideReach ?? false) ||
         builtParts.some((each) => each.hasOutsideReach);
-      const withholdReason = hasWalled || hasOutsideReach;
+      const withholdReason = hasWalled || hasOutsideReach || outsideUnproven;
       evidence = head?.evidence ?? null;
       judgedOn = head?.judgedOn ?? null;
       parts = builtParts.map((each) => each.item);
@@ -1015,19 +1015,13 @@ export function readRecord(sources: RecordSources): {
       hasOutsideReach = hasOutsideReach || resolved.hasOutsideReach;
       if (staleForReach) {
         says = null;
-      } else if (hasWalled || hasOutsideReach) {
+      } else if (hasWalled || hasOutsideReach || outsideUnproven) {
         says =
           result === "contradicted" &&
           !resolved.candidatesWalled &&
           !resolved.candidatesOutsideReach &&
           resolved.judgedOn !== null
-            ? contradictedVisibleFallback(
-                sentence,
-                solePart?.correction ?? check.correction,
-                evidence,
-                sources,
-                staleForReach,
-              )
+            ? visibleQuoteFallback(evidence)
             : null;
       } else {
         says = soleSentenceSays(
@@ -1058,6 +1052,7 @@ export function readRecord(sources: RecordSources): {
     const toCiteWalled =
       hasWalled ||
       hasOutsideReach ||
+      outsideUnproven ||
       (toCite !== null && walledFolderOf(toCite.passage, sources) !== null);
     sentences.push({
       kind: "sentence",
@@ -1274,13 +1269,14 @@ export function readRecord(sources: RecordSources): {
   const inlineIds = new Set(idOf.values());
   for (const [id, { sentence, citation, element }] of signedOff) {
     if (inlineIds.has(id) || isProposed(topOf(fragment, element))) continue;
+    const { says, evidence } = citationRecordFields(citation, sources);
     citations.push({
       kind: "citation",
       text: recordSentence(sentence),
       result: citationState(citation, sources.documents, sources.kept).check,
       origin: blockOrigin(fragment, element) ?? "user",
-      says: citation.verdict ?? null,
-      evidence: documentOf(citation, sources),
+      says,
+      evidence,
       signOff: signOffOfCitation(id, citation),
     });
   }
@@ -1297,6 +1293,37 @@ export function readRecord(sources: RecordSources): {
     });
   }
   return { sentences, citations, recordCites, requests, notChecked };
+}
+
+function citationRecordFields(
+  citation: Partial<CitationAttributes>,
+  sources: RecordSources,
+): { evidence: RecordDocument | null; says: string | null } {
+  const folder = walledFolderOf(citation, sources);
+  const ids = resolvedDocumentIds(citation, sources.documents);
+  const outsideReach =
+    sources.reach != null && (ids.length === 0 || outsideReachOf(ids, sources.reach));
+  if (folder !== null || outsideReach) {
+    return {
+      evidence:
+        folder !== null && sources.reach == null ? withheldDocument(folder, sources.t) : null,
+      says: null,
+    };
+  }
+  const evidence = documentOf(citation, sources);
+  const verdict = citation.verdict ?? null;
+  if (verdict === null) return { evidence, says: null };
+  const batchDocs = citation.verdictDocuments;
+  if (batchDocs && batchDocs.length > 0) {
+    const blocked = batchDocs.some((id) => {
+      if (id === "" || isLibraryDocumentId(id)) return false;
+      if (sources.keptInside && sources.keptInside(id) !== null) return true;
+      if (sources.reach != null && !sources.reach.has(id)) return true;
+      return false;
+    });
+    return { evidence, says: blocked ? null : verdict };
+  }
+  return { evidence, says: readerSeesAllDocuments(sources) ? verdict : null };
 }
 
 function citationsIn(
@@ -1341,13 +1368,14 @@ function citationsIn(
   return placed.map(({ offset, attributes, signOff }): CitationItem => {
     const span = spans.find((each) => each.from <= offset && offset < each.to) ??
       spans.filter((each) => each.from <= offset).at(-1) ?? { from: 0, to: aiAt.length };
+    const { says, evidence } = citationRecordFields(attributes, sources);
     return {
       kind: "citation",
       text: comparableSentence(plain.slice(span.from, span.to)),
       result: citationState(attributes, sources.documents, sources.kept).check,
       origin: origin ?? (aiAt.slice(span.from, span.to).some(Boolean) ? "ai" : "user"),
-      says: attributes.verdict ?? null,
-      evidence: documentOf(attributes, sources),
+      says,
+      evidence,
       signOff,
     };
   });

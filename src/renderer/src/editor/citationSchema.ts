@@ -129,6 +129,26 @@ export const Citation = Node.create<CitationOptions>({
       },
       // Only a claim check sets it, so a Citation without one stores nothing.
       verdict: { ...dataAttribute("verdict"), default: undefined },
+      verdictDocuments: {
+        default: undefined,
+        parseHTML: (element: HTMLElement) => {
+          const raw = element.getAttribute("data-verdict-documents");
+          if (raw === null) return undefined;
+          try {
+            const ids: unknown = JSON.parse(raw);
+            return Array.isArray(ids) &&
+              ids.every((id): id is string => typeof id === "string" && id !== "")
+              ? ids
+              : undefined;
+          } catch {
+            return undefined;
+          }
+        },
+        renderHTML: (attributes: Record<string, unknown>) =>
+          Array.isArray(attributes.verdictDocuments) && attributes.verdictDocuments.length > 0
+            ? { "data-verdict-documents": JSON.stringify(attributes.verdictDocuments) }
+            : {},
+      },
       // Only an Answer whose quoted words weren't found (#483), or ran on past the cited page
       // (#2504), sets it, as JSON in the HTML.
       quotedWords: {

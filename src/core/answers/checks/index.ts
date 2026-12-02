@@ -1777,6 +1777,7 @@ export function createChecks(options: ChecksOptions) {
         return [
           {
             passageId,
+            documentId: source.documentId,
             documentName: source.documentName,
             location,
             text: source.text,
