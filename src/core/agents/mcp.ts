@@ -18,7 +18,13 @@
  * when the first agent connects.
  */
 import { type Duplex, PassThrough } from "node:stream";
-import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import {
+  type CallToolResult,
+  McpServer,
+  type StandardSchemaWithJSON,
+  type ToolAnnotations,
+  type ToolCallback,
+} from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import {
@@ -296,6 +302,31 @@ export interface AgentServer {
   modelChanged(ready: boolean): void;
 }
 
+/**
+ * Wraps a Standard Schema input shape so `tools/list` omits the repeated top-level `"$schema"` URI
+ * while keeping Zod validation (`~standard.validate`) identical (#4043).
+ */
+function withoutDollarSchema<T extends StandardSchemaWithJSON>(schema: T): T {
+  const std = schema["~standard"];
+  const jsonSchema = std.jsonSchema;
+  const wrapped = Object.create(schema) as T;
+  Object.defineProperty(wrapped, "~standard", {
+    value: {
+      ...std,
+      jsonSchema: {
+        ...jsonSchema,
+        input(options: Parameters<typeof jsonSchema.input>[0]) {
+          const out = { ...jsonSchema.input.call(jsonSchema, options) };
+          delete out.$schema;
+          return out;
+        },
+      },
+    },
+    enumerable: true,
+  });
+  return wrapped;
+}
+
 /** The MCP server for one connection, its Tools calling `access`; `modelReady`: one is ready now. */
 export function createAgentServer(
   access: AgentAccess,
@@ -307,7 +338,26 @@ export function createAgentServer(
     { name: SERVER_NAME, title: "IncarnaMind", version },
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
-  const tool = (name: AgentToolName) => name;
+  const registerTool = <
+    OutputArgs extends StandardSchemaWithJSON,
+    InputArgs extends StandardSchemaWithJSON,
+  >(
+    name: AgentToolName,
+    config: {
+      title?: string;
+      description?: string;
+      inputSchema: InputArgs;
+      outputSchema?: OutputArgs;
+      annotations?: ToolAnnotations;
+      _meta?: Record<string, unknown>;
+    },
+    cb: ToolCallback<InputArgs>,
+  ) =>
+    server.registerTool(
+      name,
+      { ...config, inputSchema: withoutDollarSchema(config.inputSchema) },
+      cb,
+    );
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
   const declaredPartBound = access.partBound ?? bound;
   const answer = async (
@@ -328,8 +378,8 @@ export function createAgentServer(
     return ok(result);
   };
 
-  server.registerTool(
-    tool("search"),
+  registerTool(
+    "search",
     {
       title: "Search Documents",
       description:
@@ -395,8 +445,8 @@ export function createAgentServer(
       ),
   );
 
-  server.registerTool(
-    tool("read_passages"),
+  registerTool(
+    "read_passages",
     {
       title: "Read Passages",
       description: `Read a Document: whole up to ~${READ_PART_TOKENS.toLocaleString("en")} tokens, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for Notes/replies for \`[cite:…]\` tokens (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, every \`part\` at once with the \`plan\` list_minds or part 1 gives, in its \`cited\`.`,
@@ -473,8 +523,8 @@ export function createAgentServer(
         : answer("read_passages", () => access.readPassages(input)),
   );
 
-  server.registerTool(
-    tool("cite"),
+  registerTool(
+    "cite",
     {
       title: "Cite quotes",
       description:
@@ -510,8 +560,8 @@ export function createAgentServer(
     (input) => answer("cite", () => access.cite(input)),
   );
 
-  server.registerTool(
-    tool("check_citations"),
+  registerTool(
+    "check_citations",
     {
       title: "Check Citations",
       description:
@@ -532,8 +582,8 @@ export function createAgentServer(
     (input) => answer("check_citations", () => access.checkCitations(input)),
   );
 
-  server.registerTool(
-    tool("show_citation"),
+  registerTool(
+    "show_citation",
     {
       title: "Show in IncarnaMind",
       description:
@@ -557,8 +607,8 @@ export function createAgentServer(
   );
 
   const choice = z.object({ id: z.string(), name: z.string() });
-  server.registerTool(
-    tool("list_sorting"),
+  registerTool(
+    "list_sorting",
     {
       title: "List Documents to organize",
       description:
@@ -586,8 +636,8 @@ export function createAgentServer(
     },
     ({ after }) => answer("list_sorting", () => access.listSorting(after)),
   );
-  server.registerTool(
-    tool("propose_sorting"),
+  registerTool(
+    "propose_sorting",
     {
       title: "Suggest Folders and Tags",
       description:
@@ -612,8 +662,8 @@ export function createAgentServer(
     ({ proposals }) => answer("propose_sorting", () => access.proposeSorting(proposals)),
   );
 
-  server.registerTool(
-    tool("list_minds"),
+  registerTool(
+    "list_minds",
     {
       title: "List Notes",
       description:
@@ -670,8 +720,8 @@ export function createAgentServer(
     (input) => answer("list_minds", () => access.listMinds(input)),
   );
 
-  server.registerTool(
-    tool("read_mind"),
+  registerTool(
+    "read_mind",
     {
       title: "Read a Note",
       description:
@@ -700,8 +750,8 @@ export function createAgentServer(
     (input) => answer("read_mind", () => access.readMind(input)),
   );
 
-  const askTool = server.registerTool(
-    tool("ask"),
+  const askTool = registerTool(
+    "ask",
     {
       title: "Ask IncarnaMind",
       description:
@@ -722,8 +772,8 @@ export function createAgentServer(
     (input, ctx) => answer("ask", () => access.ask(input, ctx.mcpReq.signal)),
   );
 
-  server.registerTool(
-    tool("propose_changes"),
+  registerTool(
+    "propose_changes",
     {
       title: "Change a Note",
       description: `Change Note with version from read_mind (named) or last propose_changes. ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after a read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send a table whole to its name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
@@ -773,8 +823,8 @@ export function createAgentServer(
     (input) => answer("propose_changes", () => access.proposeChanges(input)),
   );
 
-  server.registerTool(
-    tool("create_mind"),
+  registerTool(
+    "create_mind",
     {
       title: "Write a new Note",
       description: `Write a new Note (report, meeting summary, draft), marked yours; use for a new Note or outside a Note's conversation with no Note named, not chat only. Up to ${MAX_DRAFT_CHARS.toLocaleString("en")} chars (append more with propose_changes). Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown: headings; compared figures in a table (labels col 1, figure + \`[cite:…]\` per cell); for change over periods or against a limit, add a \`\`\`chart block right under it, {"kind": "bar", "title": "…"} (or "line"), "leaveOut": ["Total"] to skip rows. Keep short answers short. Picture: ![alt](full path or data: URL) on its own line. Tabs only if asked: \`\`\`tab block of title. Returns unconfirmed Citations and uncited sentences (read_mind reads it). Refused unless write allowed.`,
@@ -807,8 +857,8 @@ export function createAgentServer(
     (input) => answer("create_mind", () => access.createMind(input)),
   );
 
-  const checkMindTool = server.registerTool(
-    tool("check_mind"),
+  const checkMindTool = registerTool(
+    "check_mind",
     {
       title: "IncarnaMind's own check of a Note you wrote",
       description:
@@ -832,8 +882,8 @@ export function createAgentServer(
     (input) => answer("check_mind", () => access.checkMind(input)),
   );
 
-  server.registerTool(
-    tool("check_mind_yourself"),
+  registerTool(
+    "check_mind_yourself",
     {
       title: "Check a Note with your own model",
       description:
@@ -887,8 +937,8 @@ export function createAgentServer(
     (input) => answer("check_mind_yourself", () => access.checkMindYourself(input)),
   );
 
-  server.registerTool(
-    tool("report_check"),
+  registerTool(
+    "report_check",
     {
       title: "Hand back your check of a Note",
       description:
@@ -1026,8 +1076,8 @@ export function createAgentServer(
     (input) => answer("report_check", () => access.reportCheck(input)),
   );
 
-  server.registerTool(
-    tool("run_analysis"),
+  registerTool(
+    "run_analysis",
     {
       title: "Run code over a file or the Library's lists",
       description: `Run Python in IncarnaMind, on this computer, for a figure no Passage states: a total, average or count over a whole sheet or CSV file, or a count of the Documents, Folders or Notes you may read. An input is {name, documentId} of the file, or {name, passageId} of a Passage of it (either reads the whole sheet, row 1 its headings), or {name, library}: "documents" (name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path, tags), "folders" (name, inside, path, documents) or "notes" (name, folder, folder_path), rows you never see. The code reads inputs["name"], a pandas DataFrame, and gives each figure with result("name", value). Returns the run's id, to name in report_check.`,
@@ -1081,8 +1131,8 @@ export function createAgentServer(
     openWorldHint: false,
   } as const;
 
-  server.registerTool(
-    tool("publish_canvas"),
+  registerTool(
+    "publish_canvas",
     {
       title: "Publish a Canvas",
       description:
@@ -1099,8 +1149,8 @@ export function createAgentServer(
     (input) => answer("publish_canvas", () => access.publishCanvas(input)),
   );
 
-  server.registerTool(
-    tool("read_canvas"),
+  registerTool(
+    "read_canvas",
     {
       title: "Read a Canvas",
       description: "Read a Canvas's HTML and version, in parts: pass nextOffset as offset.",
@@ -1124,8 +1174,8 @@ export function createAgentServer(
     (input) => answer("read_canvas", () => access.readCanvas(input)),
   );
 
-  server.registerTool(
-    tool("update_canvas"),
+  registerTool(
+    "update_canvas",
     {
       title: "Change a Canvas",
       description: "Publish a Canvas's next version, built on the version you read.",
@@ -1178,8 +1228,8 @@ export function createAgentServer(
     openWorldHint: true,
   } as const;
 
-  server.registerTool(
-    tool("hand_over_file"),
+  registerTool(
+    "hand_over_file",
     {
       title: "Hand over a file you made",
       description:
@@ -1194,8 +1244,8 @@ export function createAgentServer(
     (input) => answer("hand_over_file", () => access.handOverFile(input)),
   );
 
-  server.registerTool(
-    tool("save_as_word"),
+  registerTool(
+    "save_as_word",
     {
       title: "Save as a Word file",
       description:
@@ -1218,8 +1268,8 @@ export function createAgentServer(
     (input) => answer("save_as_word", () => access.saveAsWord(input)),
   );
 
-  server.registerTool(
-    tool("read_deck"),
+  registerTool(
+    "read_deck",
     {
       title: "Read a deck",
       description:
@@ -1235,8 +1285,8 @@ export function createAgentServer(
     (input) => answer("read_deck", () => access.readDeck(input)),
   );
 
-  server.registerTool(
-    tool("propose_deck_changes"),
+  registerTool(
+    "propose_deck_changes",
     {
       title: "Propose deck changes",
       description:
@@ -1267,8 +1317,8 @@ export function createAgentServer(
     (input) => answer("propose_deck_changes", () => access.proposeDeckChanges(input)),
   );
 
-  server.registerTool(
-    tool("read_request"),
+  registerTool(
+    "read_request",
     {
       title: "Read the User's request",
       description:
