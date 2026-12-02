@@ -1643,6 +1643,8 @@ export interface AgentAccessDeps {
   documentsNamed(
     documentIds: readonly string[],
   ): { id: string; name: string; kind: string; notRead?: string }[];
+  /** Exact stored filenames for unrenamed non-web Documents in `documentIds` (#4043). */
+  documentFileNames?(documentIds: readonly string[]): ReadonlyMap<string, string>;
   /** Live non-missing Documents among `documentIds` with unread visible parts, in one query (#3962). */
   unreadPartial?(documentIds?: readonly string[]): { id: string; name: string; notRead: string }[];
   /** The Documents among `documentIds` with no Passages to read, in that order (#3970). */
@@ -4089,6 +4091,77 @@ export function createAgentAccess(
     };
   };
 
+  const DOCUMENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const MAX_NAME_CANDIDATES = 20;
+
+  type NamedReadable = { id: string; name: string; fileName?: string };
+
+  /** Validates a Document id or exact name without trimming surrounding spaces (#4043). */
+  const rawDocumentRef = (value: unknown, what: string): string => {
+    if (typeof value !== "string" || value.trim() === "") {
+      throw new AgentRefusedError("invalid", `${what} must be text.`);
+    }
+    if (value.length > 200) {
+      throw new AgentRefusedError("invalid", `${what} is longer than 200 characters.`);
+    }
+    return value;
+  };
+
+  const formatNameCandidates = (docs: readonly NamedReadable[]): string => {
+    const shown = docs
+      .slice(0, MAX_NAME_CANDIDATES)
+      .map((doc) => `“${clipLabel(doc.name)}” (${doc.id})`);
+    const joined = shown.join(", ");
+    const extra = docs.length - shown.length;
+    if (extra <= 0) return joined;
+    return t(extra === 1 ? "agents.read.moreCandidates.one" : "agents.read.moreCandidates.other", {
+      candidates: joined,
+      count: extra,
+    });
+  };
+
+  /**
+   * Resolves a `read_passages` Document reference (#4043): UUIDs are strictly ids (never matched
+   * as names), existing non-UUID ids in `reach` keep working, and any other string is looked up by
+   * exact stored name (case and surrounding spaces preserved) among readable Documents in `reach`.
+   */
+  const resolveDocumentRef = (
+    raw: string,
+    reach: ReadonlySet<string>,
+    cache?: { docs?: NamedReadable[] },
+  ): string => {
+    if (DOCUMENT_UUID.test(raw)) {
+      if (reach.has(raw)) return raw;
+      throw new NotReachedError(t("agents.problem.not-found"));
+    }
+    if (reach.has(raw)) return raw;
+    let readable = cache?.docs;
+    if (!readable) {
+      const ids = [...reach];
+      const files = deps.documentFileNames?.(ids);
+      readable = deps
+        .documentsNamed(ids)
+        .map((doc) => ({ id: doc.id, name: doc.name, fileName: files?.get(doc.id) }))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      if (cache) cache.docs = readable;
+    }
+    const matches = readable.filter((doc) => doc.name === raw || doc.fileName === raw);
+    if (matches.length === 1 && matches[0]) return matches[0].id;
+    if (matches.length > 1) {
+      throw new AgentRefusedError(
+        "invalid",
+        t("agents.read.ambiguousName", {
+          count: matches.length,
+          candidates: formatNameCandidates(matches),
+        }),
+      );
+    }
+    if (readable.length === 0) throw new NotReachedError(t("agents.problem.not-found"));
+    throw new NotReachedError(
+      t("agents.read.unknownName", { candidates: formatNameCandidates(readable) }),
+    );
+  };
+
   /** The first part of a Document the pairing reaches. */
   const readStart = async (
     pairing: AdmittedPairing,
@@ -4096,8 +4169,7 @@ export function createAgentAccess(
     given: unknown,
     cited: boolean,
   ): Promise<AgentReadResult> => {
-    const documentId = text(given, "passageId or documentId", 200);
-    if (!reach.has(documentId)) throw new NotReachedError(t("agents.problem.not-found"));
+    const documentId = resolveDocumentRef(rawDocumentRef(given, "passageId or documentId"), reach);
     const refresh = deps.refreshLiveTranscripts([documentId]);
     if (refresh) {
       await refresh;
@@ -4596,14 +4668,29 @@ export function createAgentAccess(
     // another reader's count of the same Documents, would drop or repeat text unsaid (#3970).
     const named = input.plan === undefined ? undefined : text(input.plan, "plan", 40);
     let kept = named === undefined ? undefined : planNamed(named);
+    const nameCache: { docs?: NamedReadable[] } = {};
+    const resolveInPart = (raw: string): string =>
+      DOCUMENT_UUID.test(raw) || reach.has(raw) || kept?.names.has(raw)
+        ? raw
+        : resolveDocumentRef(raw, reach, nameCache);
     let given: PartsAsked | undefined =
       input.folderId !== undefined
         ? { folderId: text(input.folderId, "folderId", 200) }
         : input.documentIds !== undefined
-          ? { documentIds: idsAsked(input.documentIds) }
+          ? {
+              documentIds: [
+                ...new Set(
+                  idsAsked(input.documentIds).map((each) =>
+                    resolveInPart(rawDocumentRef(each, "documentIds")),
+                  ),
+                ),
+              ],
+            }
           : undefined;
     const explicitOne =
-      input.documentId === undefined ? undefined : text(input.documentId, "documentId", 200);
+      input.documentId === undefined
+        ? undefined
+        : resolveInPart(rawDocumentRef(input.documentId, "documentId"));
     if (explicitOne !== undefined) {
       if (given !== undefined) {
         if ("folderId" in given && !reachedFolders(deps, pairing).has(given.folderId)) {

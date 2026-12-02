@@ -9004,6 +9004,12 @@ export const en = {
     "documentId names one Document, and folderId or documentIds names others with it: send read_passages with documentId and part to read that one, or with folderId or documentIds and part, and no documentId, to read them all.",
   "agents.read.partOfWhat":
     "part is a part of what folderId, documentIds or documentId names: send read_passages with one of them and part.",
+  "agents.read.ambiguousName":
+    "More than one readable Document has that exact name ({count}). Pass the id you want: {candidates}.",
+  "agents.read.unknownName":
+    "No readable Document matches that exact name. Readable Documents: {candidates}.",
+  "agents.read.moreCandidates.one": "{candidates}, and 1 more (call list_minds to browse)",
+  "agents.read.moreCandidates.other": "{candidates}, and {count} more (call list_minds to browse)",
   "agents.read.notInPart":
     "Part {part} of plan {plan} holds none of “{document}”: it is in {parts}.",
   "agents.read.alone.other":

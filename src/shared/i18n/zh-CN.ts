@@ -8428,6 +8428,10 @@ export const zhCN = {
     "documentId 指定一篇文档，而 folderId 或 documentIds 还指定了其他文档：要读这一篇，用 documentId 加 part 调用 read_passages；要全部读取，用 folderId 或 documentIds 加 part 调用，不带 documentId。",
   "agents.read.partOfWhat":
     "part 是 folderId、documentIds 或 documentId 所指内容的一部分：请用其中一个加 part 调用 read_passages。",
+  "agents.read.ambiguousName": "有 {count} 个可读文档同名。传入需要的文档 id：{candidates}。",
+  "agents.read.unknownName": "没有与该名称完全一致的可读文档。可读文档：{candidates}。",
+  "agents.read.moreCandidates.one": "{candidates}，以及另外 1 个（调用 list_minds 查看）",
+  "agents.read.moreCandidates.other": "{candidates}，以及另外 {count} 个（调用 list_minds 查看）",
   "agents.read.notInPart": "plan {plan} 的第 {part} 部分没有“{document}”的内容：它在{parts}。",
   "agents.read.alone.other":
     "plan {plan} 读取的是其他文档：这是“{document}”{parts} 部分中的第 {part} 部分，按它自己的 plan {own}。请用这个 plan 继续读。",
