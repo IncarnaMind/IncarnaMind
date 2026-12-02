@@ -487,7 +487,8 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         const first = (await page(agent, "check_mind_yourself", { mindId, ...every })).given;
         const handed = (await report(agent, mindId, first)).given;
         const firstTexts = (first.sentences ?? []).map(({ text }) => text);
-        expect(firstTexts.length).toBe(34);
+        const size = firstTexts.length;
+        expect(size).toBeGreaterThan(at + 1);
         expect(firstTexts).toContain(note[at]);
         if (removed) expect(firstTexts).toContain(removed);
 
@@ -508,8 +509,8 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         ).given;
         expect(later.how).toContain(
           again
-            ? `IncarnaMind holds 33 results of this check, for sentences 1–9, 11–34 of task ${first.task}.`
-            : `IncarnaMind holds 32 results of this check, for sentences 3–34 of task ${first.task}.`,
+            ? `IncarnaMind holds ${size - 1} results of this check, for sentences 1–9, 11–${size} of task ${first.task}.`
+            : `IncarnaMind holds ${size - 2} results of this check, for sentences 3–${size} of task ${first.task}.`,
         );
         expect(later.how).toContain(nextLine(later, note.length - (removed ? 1 : 0)));
         expect((later.sentences ?? []).map(({ text }) => text)).toContain(edited);

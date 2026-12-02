@@ -71,6 +71,7 @@ interface Found {
   more: boolean;
   nextFrom?: number;
   unread?: string;
+  left?: string;
 }
 interface Listed {
   folders: {
@@ -1327,6 +1328,97 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     ]);
     expect(some.found.flatMap((each) => each.missing ?? [])).toEqual([]);
     expect(some.texts.join("").split("harbour office planned").length - 1).toBe(2);
+    await agent.close();
+  });
+
+  // protects=a search given more phrases than one call takes searches the first 8 and names the rest by place on every page, each page within its bound, and another call with those finds them (#4033); fails_when=the call is refused whole after the AI waited to write it, a phrase past the eighth is searched or left unsaid, or the phrases left grow the answer past its bound
+  it("searches the first 8 of 9 or 20 phrases and names the rest by place", async () => {
+    const { agent, folder } = await reports(37);
+    const first = [
+      "passengers in 2025",
+      "left on time",
+      "harbour office counted",
+      "duty manager noted",
+      "since the spring review",
+      "percent of the planned",
+      "Key figures",
+      "terminal carried",
+    ];
+    const quotes = (pages: Awaited<ReturnType<typeof searchAll>>) =>
+      pages.found.map((each) => [
+        each.document,
+        (each.sentences ?? []).map((sentence) => sentence.quote),
+      ]);
+
+    const nine = await searchAll(agent, {
+      phrases: [...first, "safety incidents"],
+      folderIds: [folder.id],
+    });
+    expect(nine.pages.length).toBeGreaterThan(1);
+    for (const page of nine.pages) {
+      expect(page.phrases.map((each) => each.phrase)).toEqual(first);
+      expect(page.left).toContain(
+        "Phrase 9 of the 9 given was not searched: one call searches 8 phrases, 16 sentences in all. Search it in another call.",
+      );
+    }
+    expect(nine.found).toHaveLength(37);
+    expect(nine.texts.join("")).not.toContain("safety incidents");
+
+    const long = Array.from(
+      { length: 11 },
+      (_, at) => `${"the harbour office counted berth checks and fog holds ".repeat(7)}${at}`,
+    );
+    const twenty = await searchAll(agent, {
+      phrases: [...first, "safety incidents", ...long],
+      folderIds: [folder.id],
+    });
+    for (const page of twenty.pages) {
+      expect(page.phrases.map((each) => each.phrase)).toEqual(first);
+      expect(page.left).toContain(
+        "Phrases 9 to 20 of the 20 given were not searched: one call searches 8 phrases, 16 sentences in all. Search them in another call.",
+      );
+    }
+    expect(quotes(twenty)).toEqual(quotes(nine));
+    expect(twenty.texts.join("")).not.toContain("fog holds the harbour");
+
+    const left = await call<Found>(agent, "search", {
+      phrases: ["safety incidents"],
+      folderIds: [folder.id],
+    });
+    expect(left.out.phrases).toEqual([{ phrase: "safety incidents", documents: 35, without: 2 }]);
+    expect(left.out.left).toBeUndefined();
+    await agent.close();
+  });
+
+  // protects=phrases that come apart into more than 16 sentences are searched whole up to 16 sentences, and of a first phrase that alone has more, its first 16; the rest is named by place (#4033); fails_when=the call is refused whole, or a phrase is searched in part without saying so
+  it("searches phrases up to 16 sentences in all, and names what is left", async () => {
+    const gauges = Array.from({ length: 20 }, (_, at) => `Gauge ${at + 1} read steady.`);
+    const agent = await inNoFolder({ "Gauges.md": `# Gauges\n\n${gauges.join(" ")}` });
+    const sentences = (from: number, to: number) =>
+      gauges.slice(from, to).map((each) => each.slice(0, -1));
+    const shown = (found: Found) =>
+      found.documents.flatMap((each) => (each.sentences ?? []).map((sentence) => sentence.quote));
+
+    const five = await call<Found>(agent, "search", {
+      phrases: [0, 4, 8, 12, 16].map((from) => gauges.slice(from, from + 4).join(" ")),
+    });
+    expect(five.out.phrases.map((each) => each.phrase)).toEqual(sentences(0, 16));
+    expect(shown(five.out)).toEqual(gauges.slice(0, 16));
+    expect(five.out.left).toBe(
+      "Phrase 5 of the 5 given was not searched: one call searches 8 phrases, 16 sentences in all. Search it in another call.",
+    );
+
+    const long = await call<Found>(agent, "search", {
+      phrases: [gauges.slice(0, 18).join(" "), "Gauge 20 read steady"],
+    });
+    expect(long.out.phrases.map((each) => each.phrase)).toEqual(sentences(0, 16));
+    expect(shown(long.out)).toEqual(gauges.slice(0, 16));
+    expect(long.out.left).toBe(
+      [
+        "Only the first 16 sentences of phrase 1 were searched: one call searches 16 sentences in all. Search the rest of it in another call.",
+        "Phrase 2 of the 2 given was not searched: one call searches 8 phrases, 16 sentences in all. Search it in another call.",
+      ].join("\n"),
+    );
     await agent.close();
   });
 
