@@ -537,10 +537,17 @@ describe("Every encoding threshold constant is pinned by a boundary test (#4032)
     });
   });
 
-  test("single-accent Western prose (German, Dutch) and lower-trigram languages (Finnish, Hungarian, Estonian) override GB18030 sure", () => {
-    const cases: [string, string][] = [
+  test("single-accent Western prose (German, Italian curly quotes, Dutch) and lower-trigram languages (Finnish, Hungarian, Estonian) override GB18030", () => {
+    const sureCases: [string, string][] = [
       ["windows-1252", "Die Ergebnisse zeigen eine deutliche Steigerung beim Umsatz im März.\n"],
-      ["windows-1252", "We bespreken morgen nieuwe ideeën voor het komende kwartaal.\n"],
+      [
+        "windows-1252",
+        "Dell’Orto e l’hotel della stazione aprono domani mattina per la riunione del gruppo locale.\n",
+      ],
+      [
+        "windows-1252",
+        "We bespreken morgen nieuwe ideeën en één duidelijk voorstel voor het komende kwartaal.\n",
+      ],
       [
         "windows-1252",
         "Huominen kokous alkaa kello kolme iltapäivän istunnossa salissa. Käsittelemme tämän neljänneksen myyntiluvut ja uudet suunnitelmat. Tuokaa mukananne tuotekuvaus ja päivitetyt hinnat kokoukseen. Lasku lähetettiin asiakkaalle eilen illalla sähköpostitse.\n",
@@ -554,11 +561,21 @@ describe("Every encoding threshold constant is pinned by a boundary test (#4032)
         "Homne koosolek algab kell kolm pärastlõunal saalis. Arutame selle kvartali müügiprognoosi ja järgmise aasta plaani. Palun võtke kaasa toodete kirjeldus ja uued hinnad. Arve saadeti kliendile eile õhtul tähtajaks.\n",
       ],
     ];
-    for (const [encoding, text] of cases) {
+    for (const [encoding, text] of sureCases) {
       const bytes = encode(encoding, text);
       expect(() => new TextDecoder("gb18030", { fatal: true }).decode(bytes)).not.toThrow();
       expect(readText(bytes), text).toEqual({ text, unsure: false, encoding });
     }
+    // Single accented letter where another fitting page reads it differently (0xEB = ë in 1252,
+    // ė in 1257) reads right text with the unsure note rather than silent certainty.
+    const nlOneAccent = "We bespreken morgen nieuwe ideeën voor het komende kwartaal.\n";
+    const nlBytes = encode("windows-1252", nlOneAccent);
+    expect(() => new TextDecoder("gb18030", { fatal: true }).decode(nlBytes)).not.toThrow();
+    expect(readText(nlBytes)).toEqual({
+      text: nlOneAccent,
+      unsure: true,
+      encoding: "windows-1252",
+    });
   });
 
   test("GB_COLLISION_MIN_WORDS (4): two- or three-word colliding Latin stays gb18030; 4+ words override sure", () => {
@@ -580,24 +597,20 @@ describe("Every encoding threshold constant is pinned by a boundary test (#4032)
 
   test("every remaining GB18030 override check has a concrete Chinese witness that stays gb18030", () => {
     const witnesses: [string, string][] = [
-      // 1. runLen <= 2: multi-character Chinese run fails Latin-word byte shape immediately.
-      ["runLen <= 2", "使用 Station 数据\n"],
-      // 2. isGbCjkPunctPair: GB18030 full-width '？' (0xA3 0xBF) reads as Polish "Łż" in 1250.
+      // 1. isGbCjkPunctPair: GB18030 full-width '？' (0xA3 0xBF) reads as Polish "Łż" in 1250.
       ["isGbCjkPunctPair", "Wszystkie zmiany ？opisano bardzo dobrze w nowym raporcie firmy.\n"],
-      // 3. touchesLetter: single Han char after digit/space does not touch an ASCII letter.
+      // 2. touchesLetter: single Han char after digit/space does not touch an ASCII letter.
       ["touchesLetter (digit)", "2与 note over table before order order.\n"],
       ["touchesLetter (code)", "B2项 order after list document note.\n"],
       ["touchesLetter (space)", "schedule amount 里 review with value document team.\n"],
-      // 4. symbolsInPlace: GB18030 '块' (0xBF 0xE9) reads as Spanish "¿é" without closing '?'.
+      // 3. symbolsInPlace: GB18030 '块' (0xBF 0xE9) reads as Spanish "¿é" without closing '?'.
       [
         "symbolsInPlace",
         "El proyecto 块ahora tiene cuatro nuevas etapas en la lista del equipo.\n",
       ],
-      // 5. beyondLetters >= 1: GB18030 '營' (0xA0 0x49) reads as NBSP + ASCII 'I' (0 non-ASCII letters).
-      ["beyondLetters >= 1", "monday floor grade file 營team with\n"],
-      // 6. longWords >= 4: short mixed Latin + single Han has fewer than 4 long words.
+      // 4. longWords >= 4: short mixed Latin + single Han has fewer than 4 long words.
       ["longWords >= 4", "A轮\n"],
-      // 7. score - scoreEnglishTrigrams >= 15: English prose with glued GBK Han or kana.
+      // 5. score - scoreEnglishTrigrams >= 15: English prose with glued GBK Han or kana.
       [
         "leadOverEn (Han)",
         "Total and 控after Deploy Build under Node with Final 控before Report.\n",
@@ -612,6 +625,44 @@ describe("Every encoding threshold constant is pinned by a boundary test (#4032)
         encoding: "gb18030",
       });
       expect(readText(bytes)?.text, label).toBe(text);
+    }
+  });
+
+  test("GB18030 override stays unsure whenever another fitting Latin page reads the same bytes differently without >= 2 accented letters and a 25-point lead", () => {
+    const unsureCases: [string, Uint8Array][] = [
+      // Exact 1252 "Søren sekali banyak zaijian\n" (read as 1250 "Sřren...").
+      [
+        "soren-indonesian",
+        new Uint8Array([
+          0x53, 0xf8, 0x72, 0x65, 0x6e, 0x20, 0x73, 0x65, 0x6b, 0x61, 0x6c, 0x69, 0x20, 0x62, 0x61,
+          0x6e, 0x79, 0x61, 0x6b, 0x20, 0x7a, 0x61, 0x69, 0x6a, 0x69, 0x61, 0x6e, 0x0a,
+        ]),
+      ],
+      // Exact 1252 "François kasih xiexie monday\n" (read as 1257 "Franēois...").
+      ["francois-indonesian", encode("windows-1252", "François kasih xiexie monday\n")],
+      // CSV "María" row (1250 vs 1257).
+      ["csv-maria", encode("windows-1250", "1,María,Brno,kasih,aktivni\n")],
+      // Code comment "Brňo" (1250 read as 1252 "Bròo").
+      ["code-comment-brno", encode("windows-1250", "// Brňo: route para cliente de zona\n")],
+      // Swahili prose with "Søren" (1252 read as 1257 "Sųren").
+      [
+        "swahili-soren",
+        encode(
+          "windows-1252",
+          "Habari za asubuhi ndugu yangu Søren tunakutana kesho ofisini kujadili mpango mpya wa kazi na bajeti ya mwaka huu katika mji wetu mkubwa sana.\n",
+        ),
+      ],
+      // Witness for GB_COLLISION_COMPETING_MIN_BEYOND_LETTERS (2): 1257 leads 1252 by 44 points
+      // (55 vs 11) on only 1 accented letter (ç -> ē).
+      ["witness-min-2-accents", encode("windows-1252", "100,François,Brno,kasih,Anna\n")],
+      // Witness for SINGLE_COMPETING_MARGIN (25) in override: 2 accented letters, 1257 leads 1252
+      // by only 15 points (30 vs 15).
+      ["witness-margin-25", encode("windows-1252", "François François kasih xiexie monday\n")],
+    ];
+    for (const [label, bytes] of unsureCases) {
+      expect(() => new TextDecoder("gb18030", { fatal: true }).decode(bytes), label).not.toThrow();
+      const read = readText(bytes);
+      expect(read?.unsure, label).toBe(true);
     }
   });
 

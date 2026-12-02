@@ -57,6 +57,7 @@ export const SINGLE_THAI_MIN_LETTERS = 12;
 
 export const GB_COLLISION_MIN_WORDS = 4;
 export const GB_COLLISION_MIN_LEAD_OVER_EN = 15;
+export const GB_COLLISION_COMPETING_MIN_BEYOND_LETTERS = 2;
 
 const isAsciiLetterByte = (byte: number) =>
   (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a);
@@ -73,11 +74,11 @@ function isGbCjkPunctPair(b0: number, b1: number): boolean {
 }
 
 /**
- * Whether every contiguous non-ASCII byte run across all of `bytes` is 1–2 bytes touching an ASCII
- * letter and never a GB18030 full-width CJK punctuation mark (the byte shape of Western
- * single-byte accented letters inside Latin words that happen to decode as strict GB18030).
- * Scans the whole input so a Chinese line past the 64 KB sample window cannot be misread as
- * single-byte Latin; real Chinese text exits in one pass on its first multi-character run or mark.
+ * Whether every contiguous non-ASCII byte run across all of `bytes` touches an ASCII letter and is
+ * never a GB18030 full-width CJK punctuation mark (the byte shape of Western single-byte accented
+ * letters or punctuation inside Latin words that happen to decode as strict GB18030). Scans the
+ * whole input so a Chinese line past the 64 KB sample window cannot be misread as single-byte
+ * Latin; real Chinese text exits in one pass on its first free-standing run or CJK punctuation.
  */
 export function hasLatinWordGbShape(bytes: Uint8Array): boolean {
   let hasRun = false;
@@ -89,9 +90,7 @@ export function hasLatinWordGbShape(bytes: Uint8Array): boolean {
     }
     let j = i + 1;
     while (j < bytes.length && (bytes[j] as number) >= 0x80) j++;
-    const len = j - i;
-    if (len > 2) return false;
-    if (len === 2 && isGbCjkPunctPair(bytes[i] as number, bytes[i + 1] as number)) return false;
+    if (j - i === 2 && isGbCjkPunctPair(bytes[i] as number, bytes[i + 1] as number)) return false;
     const leftLetter = i > 0 && isAsciiLetterByte(bytes[i - 1] as number);
     const rightLetter = j < bytes.length && isAsciiLetterByte(bytes[j] as number);
     if (!leftLetter && !rightLetter) return false;
@@ -103,32 +102,38 @@ export function hasLatinWordGbShape(bytes: Uint8Array): boolean {
 
 /**
  * Single-byte override for strict GB18030 bytes that actually hold Western Latin prose (#4032).
- * Applies only when every non-ASCII run across the file matches Western accented-letter byte shape
- * and the winning single-byte reading holds real non-ASCII letter evidence, symbols in ordinary
- * positions, at least four words, and trigrams clearly ahead of English.
+ * Applies only when every non-ASCII run across the file matches Latin-word byte shape and the
+ * winning single-byte reading has symbols in ordinary positions, at least four words, and trigrams
+ * clearly ahead of English. Stays unsure whenever another fitting page decodes the same bytes to
+ * different letters without at least two accented letters and a clear trigram lead separating them.
  */
 export function chooseGb18030Override(bytes: Uint8Array): EncodingChoice | null {
   if (!hasLatinWordGbShape(bytes)) return null;
 
   const { sample, whole } = sampleWindow(bytes);
-  const best = scoreSingleByte(sample, whole)
-    .filter((reading) => reading.fits)
-    .sort((a, b) => b.score - a.score)[0];
-  if (!best) return null;
+  const scored = scoreSingleByte(sample, whole).sort((a, b) => b.score - a.score);
+  const best = scored[0];
   if (
-    !best.symbolsInPlace ||
-    best.beyondLetters < 1 ||
+    !best?.symbolsInPlace ||
     best.longWords < GB_COLLISION_MIN_WORDS ||
     best.score - scoreEnglishTrigrams(sample) < GB_COLLISION_MIN_LEAD_OVER_EN
   ) {
     return null;
   }
 
+  // `scoreSingleByte` merges readings with identical decoded text, so any other fitting reading
+  // decodes the same bytes to different letters.
+  const rival = scored.find((reading) => reading.fits && reading !== best);
+  const sure =
+    !rival ||
+    (best.beyondLetters >= GB_COLLISION_COMPETING_MIN_BEYOND_LETTERS &&
+      best.score - rival.score >= SINGLE_COMPETING_MARGIN);
+
   const full = whole && sample === bytes;
   return {
     encoding: best.encoding,
     text: full ? best.sample : null,
-    sure: true,
+    sure,
     ...(full ? {} : { strict: true }),
   };
 }
@@ -245,23 +250,17 @@ export function chooseEncoding(
     const lone = fitting.length === 1;
     const margin = secondSingle ? bestSingle.score - secondSingle.score : bestSingle.score;
     const isNonLatin = bestSingle.encoding in NON_LATIN_SCRIPT_OF;
-    // Thai writes no spaces between words, so judge it by Thai letter count/share, vowel marks in
-    // order (`hasThaiVowel` + `inspectThai`), and Thai bigram score. On every other page (Latin
+    // Thai writes no spaces between words, so judge it by Thai letter count, vowel marks in order
+    // (`hasThaiVowel` + `inspectThai`), and Thai bigram score. On every other page (Latin
     // included), any reading holding a multi-letter word wholly beyond ASCII needs three such
     // words of at least three letters to be sure (#4032).
     const enoughBeyondWords =
       bestSingle.encoding === "windows-874"
         ? bestSingle.beyondLetters >= SINGLE_THAI_MIN_LETTERS &&
-          bestSingle.beyondLetters * 2 >= bestSingle.letters &&
           bestSingle.hasThaiVowel &&
           bestSingle.score >= SINGLE_COMPETING_SURE_SCORE
         : !(isNonLatin || bestSingle.beyondOnlyLongWords > 0) ||
           bestSingle.beyondOnlyLongWords >= SINGLE_NON_LATIN_MIN_WORDS;
-    // A symbol is never evidence: symbol-only text must carry real word evidence and every symbol
-    // or punctuation mark must stand in its ordinary position.
-    const symbolOk =
-      bestSingle.symbolsInPlace &&
-      (bestSingle.beyondLetters > 0 || bestSingle.longWords >= SINGLE_NON_LATIN_MIN_WORDS);
     // A non-Western Latin page (1250/1254/1257/1258) does not write English, so English text with
     // one damaged byte (e.g. "Fridaž") must not become sure as 1250 when English trigrams beat it.
     const englishBeatsNonWesternLatin =
@@ -271,7 +270,7 @@ export function chooseEncoding(
       bestSingle.beyondLetters > 0 &&
       scoreEnglishTrigrams(sample) >= bestSingle.score;
     const singleLeads =
-      symbolOk &&
+      bestSingle.symbolsInPlace &&
       enoughBeyondWords &&
       !englishBeatsNonWesternLatin &&
       (lone

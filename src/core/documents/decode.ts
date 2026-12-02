@@ -82,8 +82,8 @@ export function readText(bytes: Uint8Array): ReadText | null {
       if (override !== null) {
         const single =
           override.text !== null
-            ? readDecoded(override.text, true, override.encoding)
-            : tryDecodeStrict(bytes, override.encoding, true);
+            ? readDecoded(override.text, override.sure, override.encoding)
+            : tryDecodeStrict(bytes, override.encoding, override.sure);
         if (single !== null) return single;
       }
       return { text: normalizeLineEndings(gbStrict), unsure: false, encoding: "gb18030" };

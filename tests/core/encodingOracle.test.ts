@@ -418,7 +418,7 @@ describe("Strict default oracle invariant and rival sure inventory (#4032)", () 
           const singleText = decodeDocumentText(bytes, override.encoding);
           if (
             read === null ||
-            read.unsure !== false ||
+            read.unsure !== !override.sure ||
             read.encoding !== override.encoding ||
             read.text !== singleText ||
             entry.expected === undefined ||
