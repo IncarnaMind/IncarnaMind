@@ -128,6 +128,8 @@ export interface ConversationHears {
   called?(call: RunCall): void;
   /** Records Document ids shown to this conversation through our Tools (#4050). */
   noteDocumentsRead?(documentIds: readonly string[]): void;
+  /** Marks this conversation's read set as unknown (safe side under a wall, #4050). */
+  markReadsUnknown?(): void;
   /**
    * Document ids shown to this conversation so far in this session, or null when the session
    * resumed with earlier reads unknown (#4050).

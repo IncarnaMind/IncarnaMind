@@ -1,0 +1,313 @@
+/**
+ * Shared wall-gating primitives for check records, `check_mind`, and handed-file checks (#4050).
+ * Memoizes `keptInside` per call and skips scanning live Documents when `hasWall` already settles
+ * whether any kept-inside Folder exists outside the Note.
+ */
+
+import type * as Y from "yjs";
+import { checkReadOf } from "../../shared/checkRead";
+import { liveDocumentOf } from "../../shared/citations";
+import { isLibraryDocumentId } from "../../shared/libraryFacts";
+import type { SourceDocument } from "../../shared/sources";
+import type {
+  CheckedVersion,
+  CitationAttributes,
+  ClaimCheckAttributes,
+  ClaimCheckFailure,
+  ClaimCheckPart,
+} from "../api";
+
+/**
+ * Fixed `not-checked` reasons that involve no Document or Passage reading and carry no detail
+ * slot (other than `{cap}` on `too-many`), so they stay visible even under a wall (#4050).
+ */
+export const NO_READING_REASONS: ReadonlySet<ClaimCheckFailure> = new Set([
+  "too-long",
+  "consent-revoked",
+  "local-mode",
+  "consent-widened",
+  "cost-cap",
+  "plan-limit",
+  "out-of-credit",
+  "rate-limit",
+  "stopped",
+  "answer-failed",
+  "too-many",
+  "working-not-sent",
+  "sentence-figures-not-read",
+  "evidence-unkept",
+  "library-unsettled",
+]);
+
+export interface ExtraReadRef {
+  id: string;
+  contentHash?: string;
+}
+
+export interface WallCheckOutcome {
+  walledFolder: string | null;
+  outsideReach: boolean;
+  goneUnderWall: boolean;
+}
+
+export interface WallGate {
+  readonly hasWall: boolean;
+  readonly seesAllDocuments: boolean;
+  keptInside(id: string): string | null;
+  checkId(id: string, contentHash?: string): WallCheckOutcome;
+  checkCitation(citation: Partial<CitationAttributes>): WallCheckOutcome & { hasIdentity: boolean };
+}
+
+export interface WallGateSources {
+  documents: readonly SourceDocument[];
+  reach?: ReadonlySet<string> | null;
+  keptInside?: ((documentId: string) => string | null) | null;
+  hasWall?: boolean;
+}
+
+export function createWallGate(sources: WallGateSources): WallGate {
+  const cache = new Map<string, string | null>();
+  const rawKeptInside = sources.keptInside ?? null;
+  const keptInside = (id: string): string | null => {
+    if (!rawKeptInside || id === "" || isLibraryDocumentId(id)) return null;
+    if (cache.has(id)) return cache.get(id) ?? null;
+    const folder = rawKeptInside(id);
+    cache.set(id, folder);
+    return folder;
+  };
+  let anyDocOutsideReach = false;
+  if (sources.reach != null) {
+    for (const doc of sources.documents) {
+      if (!sources.reach.has(doc.id)) {
+        anyDocOutsideReach = true;
+        break;
+      }
+    }
+  }
+  // When `hasWall` is explicitly provided (`workWall.hasWallOutside`), skip scanning every live
+  // Document through `keptInside`: `true` already settles that a wall exists, and `false` guarantees
+  // no kept-inside Folder exists outside the Mind (#4050).
+  let anyDocWalled = false;
+  if (sources.hasWall === undefined && rawKeptInside) {
+    for (const doc of sources.documents) {
+      if (keptInside(doc.id) !== null) {
+        anyDocWalled = true;
+        break;
+      }
+    }
+  }
+  const hasWall = sources.reach != null || sources.hasWall === true || anyDocWalled;
+  const seesAllDocuments = !anyDocWalled && !anyDocOutsideReach && sources.hasWall !== true;
+
+  const checkId = (id: string, contentHash?: string): WallCheckOutcome => {
+    if (id === "" || isLibraryDocumentId(id)) {
+      return { walledFolder: null, outsideReach: false, goneUnderWall: false };
+    }
+    const live = liveDocumentOf(
+      { documentId: id, ...(contentHash ? { contentHash } : {}) },
+      sources.documents,
+    );
+    if (live) {
+      const folder = keptInside(live.id) ?? (live.id !== id ? keptInside(id) : null);
+      const outsideReach = sources.reach != null && !sources.reach.has(live.id);
+      return { walledFolder: folder, outsideReach, goneUnderWall: false };
+    }
+    const folder = keptInside(id);
+    const outsideReach = sources.reach != null && !sources.reach.has(id);
+    return { walledFolder: folder, outsideReach, goneUnderWall: hasWall };
+  };
+
+  const checkCitation = (
+    citation: Partial<CitationAttributes>,
+  ): WallCheckOutcome & { hasIdentity: boolean } => {
+    const rawId = typeof citation.documentId === "string" ? citation.documentId : "";
+    if (rawId !== "" && isLibraryDocumentId(rawId)) {
+      return { walledFolder: null, outsideReach: false, goneUnderWall: false, hasIdentity: true };
+    }
+    const live = liveDocumentOf(citation, sources.documents);
+    if (live) {
+      const folder =
+        keptInside(live.id) ?? (rawId !== "" && live.id !== rawId ? keptInside(rawId) : null);
+      const outsideReach = sources.reach != null && !sources.reach.has(live.id);
+      return { walledFolder: folder, outsideReach, goneUnderWall: false, hasIdentity: true };
+    }
+    const folder = rawId !== "" ? keptInside(rawId) : null;
+    const outsideReach = sources.reach != null && (rawId === "" || !sources.reach.has(rawId));
+    const hasIdentity =
+      rawId !== "" || (typeof citation.documentName === "string" && citation.documentName !== "");
+    return {
+      walledFolder: folder,
+      outsideReach,
+      goneUnderWall: hasWall,
+      hasIdentity,
+    };
+  };
+
+  return { hasWall, seesAllDocuments, keptInside, checkId, checkCitation };
+}
+
+export function addRef(
+  refs: Map<string, ExtraReadRef>,
+  id: string | null | undefined,
+  contentHash?: string | null,
+): void {
+  if (typeof id !== "string" || id === "" || isLibraryDocumentId(id)) return;
+  const hash = typeof contentHash === "string" && contentHash !== "" ? contentHash : undefined;
+  const key = `${id}\u0000${hash ?? ""}`;
+  if (!refs.has(key)) refs.set(key, hash ? { id, contentHash: hash } : { id });
+}
+
+export function extraReadRefs(part: ClaimCheckPart): ExtraReadRef[] {
+  const refs = new Map<string, ExtraReadRef>();
+  const addVersions = (versions: readonly CheckedVersion[] | undefined) => {
+    for (const version of versions ?? []) addRef(refs, version.documentId, version.contentHash);
+  };
+  const addJudgment = (judgment: {
+    versions?: readonly CheckedVersion[];
+    evidence?: CitationAttributes | readonly CitationAttributes[] | null;
+    readBeyondEvidence?: readonly string[];
+    readDocuments?: readonly { documentId: string }[];
+    working?: { rows: readonly { citation: Partial<CitationAttributes> }[] };
+  }) => {
+    addVersions(judgment.versions);
+    const ev = judgment.evidence;
+    if (Array.isArray(ev)) {
+      for (const cite of ev) addRef(refs, cite.documentId, cite.contentHash);
+    } else if (ev && "documentId" in ev) {
+      addRef(refs, ev.documentId, ev.contentHash);
+    }
+    for (const id of judgment.readBeyondEvidence ?? []) addRef(refs, id);
+    for (const read of judgment.readDocuments ?? []) addRef(refs, read.documentId);
+    for (const row of judgment.working?.rows ?? []) {
+      addRef(refs, row.citation.documentId, row.citation.contentHash);
+    }
+  };
+  addJudgment(part);
+  if (part.coverage) {
+    for (const cite of part.coverage.domainEvidence) {
+      addRef(refs, cite.documentId, cite.contentHash);
+    }
+    for (const member of part.coverage.members) {
+      for (const cite of member.evidence) addRef(refs, cite.documentId, cite.contentHash);
+    }
+  }
+  for (const figure of part.figures ?? []) addJudgment(figure.result);
+  if (part.remainder) addJudgment(part.remainder);
+  return [...refs.values()];
+}
+
+export function checkLevelReadRefs(check: ClaimCheckAttributes): ExtraReadRef[] {
+  const refs = new Map<string, ExtraReadRef>();
+  const addBasis = (basis: {
+    evidence?: Partial<CitationAttributes> | null;
+    versions?: readonly CheckedVersion[];
+    readBeyondEvidence?: readonly string[];
+    readDocuments?: readonly { documentId: string }[];
+    working?: { rows: readonly { citation: Partial<CitationAttributes> }[] };
+  }) => {
+    if (basis.evidence) addRef(refs, basis.evidence.documentId, basis.evidence.contentHash);
+    for (const version of basis.versions ?? []) {
+      addRef(refs, version.documentId, version.contentHash);
+    }
+    for (const id of basis.readBeyondEvidence ?? []) addRef(refs, id);
+    for (const read of basis.readDocuments ?? []) addRef(refs, read.documentId);
+    for (const row of basis.working?.rows ?? []) {
+      addRef(refs, row.citation.documentId, row.citation.contentHash);
+    }
+  };
+  addBasis(check);
+  for (const figure of check.figures ?? []) addBasis(figure);
+  if (check.remainder) addBasis(check.remainder);
+  return [...refs.values()];
+}
+
+export const isReportedOutside = (check: ClaimCheckAttributes): boolean =>
+  check.outside === true && check.providerId === null;
+
+export function evaluateWall(
+  candidates: readonly { citation: Partial<CitationAttributes> }[],
+  gate: WallGate,
+  extraRefs: readonly ExtraReadRef[] = [],
+): {
+  walledFolders: Set<string>;
+  candidatesBlocked: boolean;
+  hasOutsideReach: boolean;
+  hasGoneUnderWall: boolean;
+} {
+  const walledFolders = new Set<string>();
+  let candidatesBlocked = false;
+  let hasOutsideReach = false;
+  let hasGoneUnderWall = false;
+  for (const candidate of candidates) {
+    const outcome = gate.checkCitation(candidate.citation);
+    if (outcome.walledFolder !== null) {
+      walledFolders.add(outcome.walledFolder.trim());
+      candidatesBlocked = true;
+    }
+    if (outcome.outsideReach) {
+      hasOutsideReach = true;
+      candidatesBlocked = true;
+    }
+    if (outcome.goneUnderWall) {
+      hasGoneUnderWall = true;
+      candidatesBlocked = true;
+    }
+  }
+  for (const ref of extraRefs) {
+    const outcome = gate.checkId(ref.id, ref.contentHash);
+    if (outcome.walledFolder !== null) walledFolders.add(outcome.walledFolder.trim());
+    if (outcome.outsideReach) hasOutsideReach = true;
+    if (outcome.goneUnderWall) hasGoneUnderWall = true;
+  }
+  return { walledFolders, candidatesBlocked, hasOutsideReach, hasGoneUnderWall };
+}
+
+/**
+ * Under a wall, a Contradicted mark whose shown evidence is visible says only what that visible
+ * Passage says (its verbatim quote), with no judge free text and no correction wording (#4050).
+ */
+export function visibleQuoteFallback(quote: string | null | undefined): string | null {
+  const trimmed = quote?.trim() ?? "";
+  return trimmed !== "" ? trimmed : null;
+}
+
+/**
+ * Every non-Library Document id read when `check` was produced, and whether the mark's own read
+ * set is unknown (an older outside-AI mark without recorded reads or an older `fromAnswer` mark
+ * without `readBeyondEvidence`), for second-order session tracking (#4050).
+ */
+export function markReadSet(
+  doc: Y.Doc | null | undefined,
+  check: ClaimCheckAttributes,
+  documents: readonly SourceDocument[],
+  fixedNoReading = false,
+): { documentIds: string[]; unknown: boolean } {
+  const reportedOutside = isReportedOutside(check);
+  const outsideIds = reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
+  const outsideUnknown = reportedOutside && !fixedNoReading && outsideIds === null;
+  const fromAnswerUnknown =
+    check.fromAnswer !== undefined && check.readBeyondEvidence === undefined;
+  const ids = new Set<string>();
+  const recordId = (rawId: string | null | undefined, contentHash?: string | null) => {
+    if (typeof rawId !== "string" || rawId === "" || isLibraryDocumentId(rawId)) return;
+    const hash = typeof contentHash === "string" && contentHash !== "" ? contentHash : undefined;
+    const live = liveDocumentOf(
+      { documentId: rawId, ...(hash ? { contentHash: hash } : {}) },
+      documents,
+    );
+    ids.add(live?.id ?? rawId);
+  };
+  if (check.evidence) {
+    recordId(check.evidence.documentId, check.evidence.contentHash);
+  }
+  for (const ref of checkLevelReadRefs(check)) recordId(ref.id, ref.contentHash);
+  for (const part of check.parts ?? []) {
+    for (const cite of part.evidence ?? []) recordId(cite.documentId, cite.contentHash);
+    for (const ref of extraReadRefs(part)) recordId(ref.id, ref.contentHash);
+  }
+  for (const id of outsideIds ?? []) recordId(id);
+  return {
+    documentIds: [...ids],
+    unknown: outsideUnknown || fromAnswerUnknown,
+  };
+}

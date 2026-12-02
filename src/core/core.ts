@@ -228,6 +228,7 @@ import { createCanvases } from "./canvases";
 import { describeModel } from "./chatModelNames";
 import { createCheckpoints } from "./checkpoints";
 import { createCheckRecord } from "./checkRecord";
+import { markReadSet, NO_READING_REASONS } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
 import { COMPARISON_TASK, createComparisons } from "./comparisons";
@@ -7200,6 +7201,8 @@ export function createCore(adapters: CoreAdapters): Core {
         reach,
         title: mindName(minds.get(mindId)),
       });
+      const liveDocs = documents.list();
+      const allLiveInReach = reach === null || liveDocs.every((doc) => reach.has(doc.id));
       let supported = 0;
       let checking = 0;
       let judged = 0;
@@ -7232,6 +7235,15 @@ export function createCore(adapters: CoreAdapters): Core {
         const page = typeof id === "string" ? pages[id] : undefined;
         const sheet = typeof id === "string" ? sheets.get(id) : undefined;
         const row = element.parent instanceof Y.XmlElement ? element.parent.parent : null;
+        const fixedNoReading =
+          shown.state === "not-checked" &&
+          shown.reason !== null &&
+          NO_READING_REASONS.has(shown.reason);
+        const readSet = markReadSet(fragment.doc, check, liveDocs, fixedNoReading);
+        const rawSays =
+          shown.state === "needs-recheck"
+            ? null
+            : (check.says ?? check.unsupported?.reason ?? null);
         needLook.push({
           where:
             kind === "xlsx" && sheet
@@ -7249,22 +7261,10 @@ export function createCore(adapters: CoreAdapters): Core {
                   .join(" | ")
               : sentence,
           result,
-          says:
-            shown.state === "needs-recheck"
-              ? null
-              : (check.says ?? check.unsupported?.reason ?? null),
-          // The Documents its result rests on: what it says is told only to an agent that reaches them.
-          documents: [
-            ...new Set(
-              [
-                check.evidence?.documentId,
-                ...check.versions.map((each) => each.documentId),
-                ...(check.parts ?? []).flatMap((part) =>
-                  (part.evidence ?? []).map((each) => each.documentId),
-                ),
-              ].filter((id): id is string => typeof id === "string"),
-            ),
-          ],
+          says: readSet.unknown && !allLiveInReach ? null : rawSays,
+          // Every Document the mark's reason rests on: what it says is told only to an agent that reaches them.
+          documents: readSet.documentIds,
+          ...(readSet.unknown && { readSetUnknown: true as const }),
           checkId: check.id,
         });
       }

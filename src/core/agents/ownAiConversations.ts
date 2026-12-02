@@ -15,6 +15,7 @@
 
 import { clockTime } from "../../shared/clock";
 import { translate } from "../../shared/i18n";
+import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import type {
@@ -66,6 +67,7 @@ import type { Database } from "../storage";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
+import { createConversationSessions } from "./sessionState";
 
 /**
  * A control character in a model's name, which reaches the agent's command line as `--model`: on
@@ -569,11 +571,34 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const { db } = options;
   /** Active runs, keyed by conversationId: at most one run per conversation at a time. */
   const running = new Map<string, Running>();
-  /**
-   * Document ids shown through our Tools per conversation in this app lifetime (#4050). Absent for
-   * a resumed conversation from an earlier app session, which marks earlier reads as unknown.
-   */
-  const conversationReads = new Map<string, Set<string>>();
+  /** Per-conversation live session state shared across reads and checks (#4050). */
+  const sessions = createConversationSessions();
+  const notePromptDisclosures = (
+    conversationId: string,
+    meeting: OwnAiLiveMeeting | null,
+    folder: AgentNoteFolderParts | null = null,
+  ) => {
+    if (meeting) {
+      if (
+        typeof meeting.documentId === "string" &&
+        meeting.documentId !== "" &&
+        !isLibraryDocumentId(meeting.documentId)
+      ) {
+        sessions.noteRead(conversationId, [meeting.documentId]);
+      } else if (
+        !meeting.stopped &&
+        (meeting.transcript !== null || meeting.unconfirmed.some((each) => each.text.trim() !== ""))
+      ) {
+        sessions.markUnknown(conversationId);
+      }
+    }
+    if (folder?.unreadDocumentIds && folder.unreadDocumentIds.length > 0) {
+      sessions.noteRead(
+        conversationId,
+        folder.unreadDocumentIds.filter((id) => id !== "" && !isLibraryDocumentId(id)),
+      );
+    }
+  };
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
   /** By turn, until it ends: the window that asked, while it is open (#3901). */
@@ -970,7 +995,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           kept.delete(id);
         held.delete(id);
         lastEnded.delete(id);
-        conversationReads.delete(id);
+        sessions.delete(id);
       }
       for (const id of deletedIds) await purged(id);
       return deletedIds;
@@ -2076,13 +2101,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     turn.live.send = (id, words) => {
       // About the whole Note, as the record keeps it: the selection was the first request's.
+      const meeting = options.liveMeeting?.(mindId) ?? null;
+      notePromptDisclosures(conversation.id, meeting);
       const prompt = promptOf(
         options.titleOf(mindId),
         mindId,
         words,
         "",
         "",
-        options.liveMeeting?.(mindId) ?? null,
+        meeting,
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
       );
@@ -2229,8 +2256,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     if (unbegun) renewId();
     const willResume = !unbegun && hasEarlierTurns(conversation.id, turnId);
-    let earlierReadsUnknown = willResume && !conversationReads.has(conversation.id);
-    if (!willResume) conversationReads.set(conversation.id, new Set());
+    sessions.begin(conversation.id, willResume);
     // Only this run's own calls and changes: another run of the connection, or the User's own
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
@@ -2262,12 +2288,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         };
       },
       called: (call) => heardCall(current ?? latest, call),
-      noteDocumentsRead: (ids) => {
-        const seen = conversationReads.get(conversation.id);
-        if (seen) for (const id of ids) seen.add(id);
-      },
-      sessionReads: () =>
-        earlierReadsUnknown ? null : [...(conversationReads.get(conversation.id) ?? [])],
+      noteDocumentsRead: (ids) => sessions.noteRead(conversation.id, ids),
+      markReadsUnknown: () => sessions.markUnknown(conversation.id),
+      sessionReads: () => sessions.reads(conversation.id),
     });
     // Every window hears it started: one that sends another meanwhile sends it into this run.
     if (current) tell(event(current, { state: "working" }));
@@ -2303,8 +2326,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
-    const runOnce = (resume: boolean, sessionId: string) =>
-      options.runner
+    const runOnce = (resume: boolean, sessionId: string) => {
+      const meeting = options.liveMeeting?.(mindId) ?? null;
+      const folderParts = options.noteFolderParts?.(pairing.id, mindId) ?? null;
+      notePromptDisclosures(conversation.id, meeting, folderParts);
+      return options.runner
         ? options.runner
             .run({
               client,
@@ -2319,10 +2345,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 turn.request,
                 turn.quote,
                 turn.caret,
-                options.liveMeeting?.(mindId) ?? null,
+                meeting,
                 options.language?.() ?? null,
                 options.checksWritten?.() ?? false,
-                options.noteFolderParts?.(pairing.id, mindId) ?? null,
+                folderParts,
               ),
               conversation: { key: conversation.id, sessionId, resume },
               ...(turn.model !== undefined && { model: turn.model }),
@@ -2345,6 +2371,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               send = null;
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
+    };
 
     let end: OwnAiEnd;
     let listening: ReturnType<typeof setInterval> | undefined;
@@ -2355,8 +2382,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
         fresh = true;
-        earlierReadsUnknown = false;
-        conversationReads.set(conversation.id, new Set());
+        sessions.restart(conversation.id);
         renewId();
         end = await runOnce(false, sessionId);
       }

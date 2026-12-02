@@ -86,6 +86,8 @@ export interface HandedClaim {
 /** A claim as its check found it, with the Documents its result rests on. */
 export interface FoundClaim extends HandedClaim {
   documents: readonly string[];
+  /** True when the check's own read set is unknown (safe side under a wall, #4050). */
+  readSetUnknown?: true;
 }
 
 /** How a version's check stands. */
@@ -186,6 +188,8 @@ export interface HandedFileToolContext {
       result: T;
       count: number | null;
       documentIds: string[];
+      disclosedDocumentIds?: string[];
+      readsUnknown?: boolean;
       saved?: AgentSavedFile;
     }>,
   ): Promise<T>;
@@ -344,16 +348,23 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         }
         planned.stillAllowed?.(granted);
         const inScope = context.documentsIn(granted);
-        const allClaims = check.claims
+        const claimEntries = check.claims
           .slice(0, MAX_LISTED)
-          .map(({ documents, ...claim }): HandedClaim => {
+          .map(({ documents, readSetUnknown, ...claim }) => {
             const allowed = documents.every((id) => inScope.has(id));
+            const says = allowed && claim.says !== null ? clip(claim.says, CLAIM_SAYS_CHARS) : null;
             return {
-              ...claim,
-              text: clip(claim.text, CLAIM_TEXT_CHARS),
-              says: allowed && claim.says !== null ? clip(claim.says, CLAIM_SAYS_CHARS) : null,
+              claim: {
+                ...claim,
+                text: clip(claim.text, CLAIM_TEXT_CHARS),
+                says,
+              } satisfies HandedClaim,
+              documents,
+              readSetUnknown: readSetUnknown === true,
+              showedSays: says !== null,
             };
           });
+        const allClaims = claimEntries.map((each) => each.claim);
         const allDiffer = check.formulas?.differ ?? [];
         const base: Omit<AgentHandedFile, "claims" | "formulas" | "left"> = {
           fileId: done.file.id,
@@ -415,6 +426,14 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         }
         const { also, saved } = await planned.kept();
         done.settle();
+        const shownEntries = claimEntries.slice(0, handed.claims.length);
+        const disclosedFromClaims: string[] = [];
+        let readsUnknown = false;
+        for (const entry of shownEntries) {
+          if (!entry.showedSays) continue;
+          for (const id of entry.documents) disclosedFromClaims.push(id);
+          if (entry.readSetUnknown) readsUnknown = true;
+        }
         return {
           ...(saved && { saved }),
           result: {
@@ -426,6 +445,8 @@ export function createHandedFileTool(context: HandedFileToolContext) {
             ...(done.file.documentId === null ? [] : [done.file.documentId]),
             ...documentIds,
           ],
+          ...(disclosedFromClaims.length > 0 && { disclosedDocumentIds: disclosedFromClaims }),
+          ...(readsUnknown && { readsUnknown: true }),
         };
       } catch (error) {
         if (error instanceof AgentRefusedError) await done.undo();

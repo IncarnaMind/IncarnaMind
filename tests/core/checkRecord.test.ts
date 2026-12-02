@@ -6,15 +6,29 @@ import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import {
+  AGENT_TOOLS,
+  type AgentToolName,
   type CheckRecordFormat,
   type CitationCheck,
   type ClaimCheckAttributes,
+  DATABASE_FILE,
   type Document,
   GENERATED_MARK,
   MIND_CHECK_READ_FIELD,
+  MIND_CONTENT_FIELD,
+  type NoteTurnEvent,
   PROPOSAL_ATTRIBUTE,
   type RecordCiteResult,
 } from "../../src/core";
+import type { OwnAiRunner } from "../../src/core/adapters";
+import { CONVERSATION_TOOLS, type ConversationRun } from "../../src/core/agents/askedChecks";
+import { createOwnAiConversations } from "../../src/core/agents/ownAiConversations";
+import { createConversationSessions } from "../../src/core/agents/sessionState";
+import {
+  AGENT_TOOL_DISCLOSURE,
+  assertToolDeclared,
+  recordToolDisclosure,
+} from "../../src/core/agents/toolDisclosure";
 import {
   createFirstReading,
   type DecisionReader,
@@ -22,8 +36,10 @@ import {
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { translatorFor } from "../../src/core/checkRecord/labels";
 import { readRecord } from "../../src/core/checkRecord/read";
+import { createWallGate, NO_READING_REASONS } from "../../src/core/checkRecord/wallGate";
 import { setProposal } from "../../src/core/proposals/write";
 import { resolveCapabilities } from "../../src/core/providers/capabilities";
+import { migrate, openDatabase } from "../../src/core/storage";
 import { pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { checkReadOf } from "../../src/shared/checkRead";
@@ -31,7 +47,10 @@ import { checkWithParts, partWithResult, pendingPart } from "../../src/shared/cl
 import { emptyFigureFinding } from "../../src/shared/figureChecks";
 import { readFigures } from "../../src/shared/figures";
 import { FORMULA_VERSION } from "../../src/shared/formula";
+import { en } from "../../src/shared/i18n/en";
+import { zhCN } from "../../src/shared/i18n/zh-CN";
 import { LIBRARY_FACTS } from "../../src/shared/libraryFacts";
+import { recordNoteWriter } from "../../src/shared/noteWriter";
 import { addSignOff, citationSignOffBasis } from "../../src/shared/signOffs";
 import { setTextOrigin } from "../../src/shared/textOrigins";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -41,9 +60,11 @@ import { answerJudged, shownPassages } from "../helpers/citations";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { parseCsv, recordRows } from "../helpers/csv";
 import { addAndProcess, linkAndProcess, writeSourceFile } from "../helpers/documents";
+import { accessAnswering } from "../helpers/fakeAgentAccess";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
+import { plainDeck } from "../helpers/pptx";
 import { fakePrinter } from "../helpers/printer";
 
 /*
@@ -6199,14 +6220,139 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     }
   });
 
-  // protects=a connected AI's reported explanation is gated on the Document ids it read or was handed through our Tools in that session (ids only, no hashes) rather than its whole reach: unread walled Documents never withhold an Open-A reason, read walled/out-of-reach Documents withhold the reason (Contradicted -> visible quote only), older/unknown-session marks take the safe side, and fixed no-reading lines (too-long) stay shown to every reader (#4050); fails_when=a connected AI's session-read Document leaks, unread walled Documents falsely withhold, hashes are stored in checkRead, or too-long is blanked under a wall.
-  test("gates a connected AI's reported explanation on session-read Document ids (not whole reach) and keeps fixed no-reading lines (#4050)", async () => {
+  // protects=an IncarnaMind-started conversation's reported explanation is gated on the Document ids it read or was handed through our Tools in that session (ids only, no hashes) rather than its whole reach: unread walled Documents never withhold an Open-A reason, read walled/out-of-reach Documents withhold the reason (Contradicted -> visible quote only), older/unknown-session marks take the safe side, and fixed no-reading lines (too-long) stay shown to every reader (#4050); fails_when=a conversation's session-read Document leaks, unread walled Documents falsely withhold, hashes are stored in checkRead, or too-long is blanked under a wall.
+  test("gates a conversation AI's reported explanation on session-read Document ids (not whole reach) and keeps fixed no-reading lines (#4050)", async () => {
     const { printed, printer } = fakePrinter();
-    const { core } = await startAgentsCore(checkingModel({}), { printer });
+    const quoteA = "Port A logged 412 sailings in spring.";
+    const sOpenOnly = "Port A logged 450 sailings in spring.";
+    const sContra = "Port A logged 500 sailings in spring.";
+    const sOver = "Port A doubled its spring sailings.";
+    const sOldOutside = "Port A tripled its spring sailings.";
+    const sTooLong = "Port A logged an overly long sentence that could not be checked.";
+    const openOnlyReason = "Open A alone puts spring sailings at 412, not 450.";
+    let createdMindId = "";
+    let passageIdA = "";
+    let folderAId = "";
+    let folderBId = "";
+
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      choosesModes: (client) => client === "claude-code",
+      async run(request) {
+        request.started?.();
+        const convAgent = await connectLegacyAgent(request.server);
+        try {
+          const created = (await convAgent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Outside AI session-read wall",
+              folderId: folderAId,
+              markdown: `${sOpenOnly}\n\n${sContra}\n\n${sOver}`,
+            },
+          })) as { structuredContent?: { mindId?: string } };
+          createdMindId = created.structuredContent?.mindId ?? "";
+          if (!createdMindId) throw new Error("Expected mindId");
+
+          // Step A: Conversation searches ONLY Open A (never reads Ledger B) and reports sOpenOnly.
+          const taskRes1 = (await convAgent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: createdMindId },
+          })) as {
+            isError?: boolean;
+            structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
+          };
+          expect(taskRes1.isError ?? false).toBe(false);
+          const task1 = taskRes1.structuredContent?.task;
+          const sents1 = taskRes1.structuredContent?.sentences ?? [];
+          const nOpenOnly = sents1.find((s) => s.text === sOpenOnly)?.n;
+          if (!task1 || !nOpenOnly) throw new Error("Expected task1 and nOpenOnly");
+
+          const searchA = (await convAgent.callTool({
+            name: "search",
+            arguments: { query: "Port A logged 412 sailings", folderIds: [folderAId] },
+          })) as { structuredContent?: { passages?: { passageId?: string }[] } };
+          passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
+          if (!passageIdA) throw new Error("Expected passageId for Open A");
+          const citeRes = (await convAgent.callTool({
+            name: "cite",
+            arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
+          })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
+          const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
+          if (!citeTokenA) throw new Error("Expected cite token for Open A");
+
+          const report1 = (await convAgent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: createdMindId,
+              task: task1,
+              results: [
+                {
+                  n: nOpenOnly,
+                  verdict: "contradicted",
+                  cites: [citeTokenA],
+                  explanation: openOnlyReason,
+                },
+              ],
+            },
+          })) as { isError?: boolean; structuredContent?: { marked?: number } };
+          expect(report1.isError ?? false).toBe(false);
+          expect(report1.structuredContent?.marked).toBe(1);
+
+          // Step B: Now the conversation ALSO reads Ledger B in this session, then reports sContra
+          // & sOver citing ONLY Open A while smuggling Ledger B's 991 into its explanations.
+          await convAgent.callTool({
+            name: "search",
+            arguments: { query: "Private harbour logged 991 sailings", folderIds: [folderBId] },
+          });
+          const taskRes2 = (await convAgent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: createdMindId },
+          })) as {
+            isError?: boolean;
+            structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
+          };
+          const task2 = taskRes2.structuredContent?.task;
+          const sents2 = taskRes2.structuredContent?.sentences ?? [];
+          const nContra = sents2.find((s) => s.text === sContra)?.n;
+          const nOver = sents2.find((s) => s.text === sOver)?.n;
+          if (!task2 || !nContra || !nOver) throw new Error("Expected task2 and sentence numbers");
+
+          const report2 = (await convAgent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: createdMindId,
+              task: task2,
+              results: [
+                {
+                  n: nContra,
+                  verdict: "contradicted",
+                  cites: [citeTokenA],
+                  explanation: "Open A says 412 sailings while Ledger B says 991 sailings.",
+                },
+                {
+                  n: nOver,
+                  verdict: "overstated",
+                  cites: [citeTokenA],
+                  explanation: "Ledger B puts spring sailings at 991, not doubled.",
+                },
+              ],
+            },
+          })) as { isError?: boolean; structuredContent?: { marked?: number } };
+          expect(report2.isError ?? false).toBe(false);
+          expect(report2.structuredContent?.marked).toBe(2);
+          return { kind: "finished", reply: "Checked." };
+        } finally {
+          await convAgent.close();
+        }
+      },
+    };
+
+    const { core } = await startAgentsCore(checkingModel({}), { printer, ownAi });
     const out = await createTempDataFolder();
     await core.setOutputLocation(out);
     const sources = await createTempDataFolder();
-    const quoteA = "Port A logged 412 sailings in spring.";
     const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
     const fileB = await writeSourceFile(
       sources,
@@ -6218,6 +6364,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
 
     const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
     const folderB = await core.createLibraryGroup({ name: "Folder B", description: "" });
+    folderAId = folderA.id;
+    folderBId = folderB.id;
     await core.assignDocumentGroup(openA.id, folderA.id);
     await core.assignDocumentGroup(ledgerB.id, folderB.id);
     await core.setAgentsEnabled(true);
@@ -6229,113 +6377,18 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       folderIds: [folderA.id, folderB.id],
       propose: true,
     });
+    const hostMind = await core.createMind({ title: "Host", folderId: folderA.id });
+    const turns: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (turn) => turns.push(turn));
+    await core.askInNote({ mindId: hostMind.id, words: "Write and check the note." });
+    await expect
+      .poll(() => turns.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
+      .toBe("landed");
+
+    const mindId = createdMindId;
+    if (!mindId) throw new Error("Expected created mindId");
     const wideAgent = await connectLegacyAgent(pair1.launch);
     try {
-      const sOpenOnly = "Port A logged 450 sailings in spring.";
-      const sContra = "Port A logged 500 sailings in spring.";
-      const sOver = "Port A doubled its spring sailings.";
-      const sOldOutside = "Port A tripled its spring sailings.";
-      const sTooLong = "Port A logged an overly long sentence that could not be checked.";
-      const created = (await wideAgent.callTool({
-        name: "create_mind",
-        arguments: {
-          title: "Outside AI session-read wall",
-          folderId: folderA.id,
-          markdown: `${sOpenOnly}\n\n${sContra}\n\n${sOver}`,
-        },
-      })) as { structuredContent?: { mindId?: string } };
-      const mindId = created.structuredContent?.mindId;
-      if (!mindId) throw new Error("Expected mindId");
-
-      // Step A: Wide Agent searches ONLY Open A (never reads Ledger B) and reports sOpenOnly.
-      const taskRes1 = (await wideAgent.callTool({
-        name: "check_mind_yourself",
-        arguments: { mindId },
-      })) as {
-        isError?: boolean;
-        structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
-      };
-      expect(taskRes1.isError ?? false).toBe(false);
-      const task1 = taskRes1.structuredContent?.task;
-      const sents1 = taskRes1.structuredContent?.sentences ?? [];
-      const nOpenOnly = sents1.find((s) => s.text === sOpenOnly)?.n;
-      if (!task1 || !nOpenOnly) throw new Error("Expected task1 and nOpenOnly");
-
-      const searchA = (await wideAgent.callTool({
-        name: "search",
-        arguments: { query: "Port A logged 412 sailings", folderIds: [folderA.id] },
-      })) as { structuredContent?: { passages?: { passageId?: string }[] } };
-      const passageIdA = searchA.structuredContent?.passages?.[0]?.passageId;
-      if (!passageIdA) throw new Error("Expected passageId for Open A");
-      const citeRes = (await wideAgent.callTool({
-        name: "cite",
-        arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
-      })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
-      const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
-      if (!citeTokenA) throw new Error("Expected cite token for Open A");
-
-      const openOnlyReason = "Open A alone puts spring sailings at 412, not 450.";
-      const report1 = (await wideAgent.callTool({
-        name: "report_check",
-        arguments: {
-          mindId,
-          task: task1,
-          results: [
-            {
-              n: nOpenOnly,
-              verdict: "contradicted",
-              cites: [citeTokenA],
-              explanation: openOnlyReason,
-            },
-          ],
-        },
-      })) as { isError?: boolean; structuredContent?: { marked?: number } };
-      expect(report1.isError ?? false).toBe(false);
-      expect(report1.structuredContent?.marked).toBe(1);
-
-      // Step B: Now Wide Agent ALSO reads Ledger B in this session, then reports sContra & sOver
-      // citing ONLY Open A while smuggling Ledger B's 991 into its explanations.
-      await wideAgent.callTool({
-        name: "search",
-        arguments: { query: "Private harbour logged 991 sailings", folderIds: [folderB.id] },
-      });
-      const taskRes2 = (await wideAgent.callTool({
-        name: "check_mind_yourself",
-        arguments: { mindId },
-      })) as {
-        isError?: boolean;
-        structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
-      };
-      const task2 = taskRes2.structuredContent?.task;
-      const sents2 = taskRes2.structuredContent?.sentences ?? [];
-      const nContra = sents2.find((s) => s.text === sContra)?.n;
-      const nOver = sents2.find((s) => s.text === sOver)?.n;
-      if (!task2 || !nContra || !nOver) throw new Error("Expected task2 and sentence numbers");
-
-      const report2 = (await wideAgent.callTool({
-        name: "report_check",
-        arguments: {
-          mindId,
-          task: task2,
-          results: [
-            {
-              n: nContra,
-              verdict: "contradicted",
-              cites: [citeTokenA],
-              explanation: "Open A says 412 sailings while Ledger B says 991 sailings.",
-            },
-            {
-              n: nOver,
-              verdict: "overstated",
-              cites: [citeTokenA],
-              explanation: "Ledger B puts spring sailings at 991, not doubled.",
-            },
-          ],
-        },
-      })) as { isError?: boolean; structuredContent?: { marked?: number } };
-      expect(report2.isError ?? false).toBe(false);
-      expect(report2.structuredContent?.marked).toBe(2);
-
       // Verify MIND_CHECK_READ_FIELD stores Document ids ONLY (zero content hashes) and
       // report1 recorded ONLY Open A (not unread Ledger B), while report2 recorded Open A + Ledger B.
       const client = await connectToMind(core, mindId);
@@ -6853,5 +6906,1343 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     } finally {
       await agent.close();
     }
+  });
+
+  // protects=Rule 1 (#4050): a standing connection opened by the User's own AI app is always unknown across reconnects so anything smuggled from an earlier connection is withheld under a wall; fails_when=a standing connection records a partial read list and leaks a figure read before reconnect.
+  test("standing connection is always unknown across reconnects and goes the safe side under a wall (#4050)", async () => {
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(checkingModel({}), { printer });
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const sources = await createTempDataFolder();
+    const quoteA = "Port A logged 412 sailings in spring.";
+    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+    const fileB = await writeSourceFile(
+      sources,
+      "Ledger B.md",
+      "# Ledger B\n\nPrivate harbour logged 991 sailings in spring.",
+    );
+    const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
+    if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
+
+    const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
+    const folderB = await core.createLibraryGroup({ name: "Folder B", description: "" });
+    await core.assignDocumentGroup(openA.id, folderA.id);
+    await core.assignDocumentGroup(ledgerB.id, folderB.id);
+    await core.setAgentsEnabled(true);
+
+    const pair = await core.connectAgent({
+      name: "Standalone AI",
+      client: "claude-code",
+      folderIds: [folderA.id, folderB.id],
+      propose: true,
+    });
+
+    // Connection 1 searches Ledger B and sees 991, then disconnects.
+    const conn1 = await connectLegacyAgent(pair.launch);
+    try {
+      const searchB = (await conn1.callTool({
+        name: "search",
+        arguments: { query: "Private harbour logged 991 sailings", folderIds: [folderB.id] },
+      })) as { structuredContent?: { passages?: { text?: string }[] } };
+      expect(searchB.structuredContent?.passages?.[0]?.text).toContain("991");
+    } finally {
+      await conn1.close();
+    }
+
+    // Connection 2 reconnects (same pairing), cites ONLY Open A, and smuggles 991 from memory.
+    const sContra = "Port A logged 500 sailings in spring.";
+    const sOver = "Port A doubled its spring sailings.";
+    let mindId = "";
+    const conn2 = await connectLegacyAgent(pair.launch);
+    try {
+      const created = (await conn2.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Reconnect leak",
+          folderId: folderA.id,
+          markdown: `${sContra}\n\n${sOver}`,
+        },
+      })) as { structuredContent?: { mindId?: string } };
+      mindId = created.structuredContent?.mindId ?? "";
+      if (!mindId) throw new Error("Expected mindId");
+
+      const searchA = (await conn2.callTool({
+        name: "search",
+        arguments: { query: "Port A logged 412 sailings", folderIds: [folderA.id] },
+      })) as { structuredContent?: { passages?: { passageId?: string }[] } };
+      const passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
+      const citeRes = (await conn2.callTool({
+        name: "cite",
+        arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
+      })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
+      const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
+      if (!citeTokenA) throw new Error("Expected citeTokenA");
+
+      const taskRes = (await conn2.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId },
+      })) as { structuredContent?: { task?: string; sentences?: { n: number; text: string }[] } };
+      const task = taskRes.structuredContent?.task ?? "";
+      const sents = taskRes.structuredContent?.sentences ?? [];
+      const nContra = sents.find((s) => s.text === sContra)?.n;
+      const nOver = sents.find((s) => s.text === sOver)?.n;
+      if (!task || !nContra || !nOver) throw new Error("Expected task and sentence numbers");
+
+      const reported = (await conn2.callTool({
+        name: "report_check",
+        arguments: {
+          mindId,
+          task,
+          results: [
+            {
+              n: nContra,
+              verdict: "contradicted",
+              cites: [citeTokenA],
+              explanation: "Open A says 412 sailings while Ledger B says 991 sailings.",
+            },
+            {
+              n: nOver,
+              verdict: "overstated",
+              cites: [citeTokenA],
+              explanation: "Ledger B says 991 sailings.",
+            },
+          ],
+        },
+      })) as { isError?: boolean; structuredContent?: { marked?: number } };
+      expect(reported.isError ?? false).toBe(false);
+      expect(reported.structuredContent?.marked).toBe(2);
+    } finally {
+      await conn2.close();
+    }
+
+    // Standing connection recorded NO read set (unknown, null).
+    const client = await connectToMind(core, mindId);
+    const marks = markedSentences(client.blocks);
+    expect(marks).toHaveLength(2);
+    for (const m of marks) {
+      expect(checkReadOf(client.doc, m.check.request)).toBeNull();
+    }
+
+    // Without any walled Folder, reasons show as before.
+    const savedOpen = await core.saveCheckRecord(mindId);
+    if (savedOpen.status !== "saved") throw new Error("Expected saved without wall");
+    const csvOpen = readFileSync(
+      join(out, `${savedOpen.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+      "utf8",
+    );
+    expect(csvOpen).toContain("991");
+
+    // Move Ledger B into a Folder kept inside: CSV and PDF hide 991 and Ledger B.
+    const walledFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+    const savedWalled = await core.saveCheckRecord(mindId);
+    if (savedWalled.status !== "saved") throw new Error("Expected saved with wall");
+    const csvWalled = readFileSync(
+      join(out, `${savedWalled.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+      "utf8",
+    );
+    const htmlWalled = printed.at(-1)?.body ?? "";
+    expect(csvWalled).not.toContain("991");
+    expect(htmlWalled).not.toContain("991");
+    expect(csvWalled).not.toContain("Ledger B");
+    expect(htmlWalled).not.toContain("Ledger B");
+    const rowsWalled = recordRows(csvWalled);
+    expect(
+      rowsWalled.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
+    ).toBe(quoteA);
+    expect(
+      rowsWalled.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"],
+    ).toBe("");
+  });
+
+  // protects=Rule 2 (#4050): every Tool registered in AGENT_TOOLS and served by MCP declares either "records" or "shows-nothing", and an undeclared Tool makes the session unknown; fails_when=a new Tool is added without a disclosure declaration or fails open.
+  test("every MCP Tool declares its Document disclosure and an undeclared Tool makes the session unknown (#4050)", async () => {
+    const { core } = await startAgentsCore(checkingModel({}));
+    const folder = await core.createLibraryGroup({ name: "Coast", description: "" });
+    await core.setAgentsEnabled(true);
+    const pair = await core.connectAgent({
+      name: "Registry Agent",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(pair.launch);
+    try {
+      const { tools } = await agent.listTools();
+      expect(tools.length).toBeGreaterThan(0);
+      for (const tool of tools) {
+        expect(AGENT_TOOLS).toContain(tool.name);
+        const declared = AGENT_TOOL_DISCLOSURE[tool.name as AgentToolName];
+        expect(declared === "records" || declared === "shows-nothing").toBe(true);
+      }
+      for (const name of AGENT_TOOLS) {
+        const declared = AGENT_TOOL_DISCLOSURE[name];
+        expect(declared === "records" || declared === "shows-nothing").toBe(true);
+      }
+    } finally {
+      await agent.close();
+    }
+
+    expect(() => assertToolDeclared("future_undeclared_tool" as AgentToolName)).toThrow(
+      /no Document disclosure declaration/,
+    );
+
+    const recorded: string[] = [];
+    let unknown = false;
+    recordToolDisclosure(
+      "propose_sorting",
+      { documentIds: ["doc-a"] },
+      {
+        noteRead: (ids) => recorded.push(...ids),
+        markUnknown: () => {
+          unknown = true;
+        },
+      },
+    );
+    expect(recorded).toEqual([]);
+    expect(unknown).toBe(false);
+
+    recordToolDisclosure(
+      "future_undeclared_tool",
+      { documentIds: ["doc-a"] },
+      {
+        noteRead: (ids) => recorded.push(...ids),
+        markUnknown: () => {
+          unknown = true;
+        },
+      },
+    );
+    expect(recorded).toEqual([]);
+    expect(unknown).toBe(true);
+  });
+
+  // protects=Rule 2 (#4050): read_deck records the deck in a conversation's session reads so walling the deck hides smuggled figures in CSV and PDF; fails_when=read_deck is omitted from session read tracking.
+  test("read_deck records the deck in a conversation's session reads so walling it hides smuggled figures (#4050)", async () => {
+    const { printed, printer } = fakePrinter();
+    const quoteA = "Port A logged 412 sailings in spring.";
+    const sContra = "Port A logged 500 sailings in spring.";
+    const sOver = "Port A doubled its spring sailings.";
+    let folderAId = "";
+    let deckId = "";
+    let createdMindId = "";
+
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      choosesModes: (client) => client === "claude-code",
+      async run(request) {
+        request.started?.();
+        const convAgent = await connectLegacyAgent(request.server);
+        try {
+          const deckRes = (await convAgent.callTool({
+            name: "read_deck",
+            arguments: { documentId: deckId },
+          })) as { isError?: boolean; structuredContent?: unknown };
+          expect(deckRes.isError ?? false).toBe(false);
+          expect(JSON.stringify(deckRes.structuredContent)).toContain("991");
+
+          const created = (await convAgent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Deck read wall",
+              folderId: folderAId,
+              markdown: `${sContra}\n\n${sOver}`,
+            },
+          })) as { structuredContent?: { mindId?: string } };
+          createdMindId = created.structuredContent?.mindId ?? "";
+
+          const searchA = (await convAgent.callTool({
+            name: "search",
+            arguments: { query: "Port A logged 412 sailings", folderIds: [folderAId] },
+          })) as { structuredContent?: { passages?: { passageId?: string }[] } };
+          const passageIdA = searchA.structuredContent?.passages?.[0]?.passageId ?? "";
+          const citeRes = (await convAgent.callTool({
+            name: "cite",
+            arguments: { citations: [{ passageId: passageIdA, quote: quoteA }] },
+          })) as { structuredContent?: { citations?: { cite?: string | null }[] } };
+          const citeTokenA = citeRes.structuredContent?.citations?.[0]?.cite;
+          if (!citeTokenA) throw new Error("Expected citeTokenA");
+
+          const taskRes = (await convAgent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: createdMindId },
+          })) as {
+            structuredContent?: { task?: string; sentences?: { n: number; text: string }[] };
+          };
+          const task = taskRes.structuredContent?.task ?? "";
+          const sents = taskRes.structuredContent?.sentences ?? [];
+          const nContra = sents.find((s) => s.text === sContra)?.n;
+          const nOver = sents.find((s) => s.text === sOver)?.n;
+          if (!task || !nContra || !nOver) throw new Error("Expected task and sentence numbers");
+
+          const reported = (await convAgent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: createdMindId,
+              task,
+              results: [
+                {
+                  n: nContra,
+                  verdict: "contradicted",
+                  cites: [citeTokenA],
+                  explanation: "Open A says 412 while Ledger Deck says 991.",
+                },
+                {
+                  n: nOver,
+                  verdict: "overstated",
+                  cites: [citeTokenA],
+                  explanation: "Ledger Deck says 991 sailings.",
+                },
+              ],
+            },
+          })) as { isError?: boolean; structuredContent?: { marked?: number } };
+          expect(reported.isError ?? false).toBe(false);
+          expect(reported.structuredContent?.marked).toBe(2);
+          return { kind: "finished", reply: "Checked." };
+        } finally {
+          await convAgent.close();
+        }
+      },
+    };
+
+    const { core } = await startAgentsCore(checkingModel({}), { printer, ownAi });
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const sources = await createTempDataFolder();
+    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+    const deckPath = join(sources, "Ledger Deck.pptx");
+    await writeFile(
+      deckPath,
+      plainDeck([
+        {
+          title: "Ledger Deck",
+          lines: ["Private harbour logged 991 sailings in spring."],
+        },
+      ]),
+    );
+    const [openA, deckDoc] = await addAndProcess(core, [fileA, deckPath]);
+    if (!openA || !deckDoc) throw new Error("Expected Open A and Ledger Deck");
+    deckId = deckDoc.id;
+
+    const folderA = await core.createLibraryGroup({ name: "Folder A", description: "" });
+    const folderB = await core.createLibraryGroup({ name: "Folder B", description: "" });
+    folderAId = folderA.id;
+    await core.assignDocumentGroup(openA.id, folderA.id);
+    await core.assignDocumentGroup(deckDoc.id, folderB.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Deck Agent",
+      client: "claude-code",
+      folderIds: [folderA.id, folderB.id],
+      propose: true,
+    });
+
+    const hostMind = await core.createMind({ title: "Deck host", folderId: folderA.id });
+    const turns: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (turn) => turns.push(turn));
+    await core.askInNote({ mindId: hostMind.id, words: "Read the deck and check." });
+    await expect
+      .poll(() => turns.find((t) => t.state !== "working")?.state, { timeout: 10_000 })
+      .toBe("landed");
+
+    const client = await connectToMind(core, createdMindId);
+    const marks = markedSentences(client.blocks);
+    expect(marks).toHaveLength(2);
+    expect(checkReadOf(client.doc, marks[0]?.check.request ?? "")).toEqual(
+      [openA.id, deckDoc.id].sort(),
+    );
+
+    // Move Ledger Deck into a kept-inside Folder: CSV & PDF hide 991 and Ledger Deck.
+    const walledFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(deckDoc.id, walledFolder.id);
+    const saved = await core.saveCheckRecord(createdMindId);
+    if (saved.status !== "saved") throw new Error("Expected saved");
+    const csv = readFileSync(
+      join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+      "utf8",
+    );
+    const html = printed.at(-1)?.body ?? "";
+    expect(csv).not.toContain("991");
+    expect(html).not.toContain("991");
+    expect(csv).not.toContain("Ledger Deck");
+    expect(html).not.toContain("Ledger Deck");
+    const rows = recordRows(csv);
+    expect(
+      rows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
+    ).toBe(quoteA);
+    expect(rows.find((r) => r.Kind === "Sentence" && r.Sentence === sOver)?.["What it says"]).toBe(
+      "",
+    );
+  });
+
+  // protects=Rule 2 (#4050): every declared Tool records its disclosed Document ids (list_sorting, create_mind/propose_changes excerpts & path-cite names, hand_over_file/save_as_word, read_request, list_minds, read_canvas, check_citations, read_mind unverified cites, ask uncited reads, second-order check_mind known & unknown, and live meeting opening prompt); fails_when=any Tool shows Document text, names, excerpts or reasons without recording them or flipping unknown.
+  test("every declared Tool records disclosed Documents in a conversation session, including live meetings and second-order check reasons (#4050)", async () => {
+    const makeConvAccess = (overrides: Parameters<typeof accessAnswering>[1] = {}) => {
+      const sessions = createConversationSessions();
+      sessions.begin("conv-1", false);
+      const grant: ConversationRun = {
+        kind: "conversation",
+        tools: CONVERSATION_TOOLS,
+        front: { mindId: "mind-1", selection: null, words: "check", folder: "/conv" },
+        noteDocumentsRead: (ids) => sessions.noteRead("conv-1", ids),
+        markReadsUnknown: () => sessions.markUnknown("conv-1"),
+        sessionReads: () => sessions.reads("conv-1"),
+      };
+      const baseAdmit = (id: string) => ({
+        id,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-10-01T00:00:00.000Z",
+        propose: true,
+      });
+      const access = accessAnswering(
+        { asked: false, reason: "not-ready" },
+        {
+          admit: baseAdmit,
+          reachOf: baseAdmit,
+          documentsIn: () => ["doc-a", "doc-b"],
+          documentsNamed: (ids) =>
+            ids.map((id) => ({
+              id,
+              name: id === "doc-b" ? "Ledger B" : "Open A",
+              kind: "markdown",
+            })),
+          liveDocuments: () => [
+            { id: "doc-a", name: "Open A", contentHash: "hash-a" },
+            { id: "doc-b", name: "Ledger B", contentHash: "hash-b" },
+          ],
+          libraryLists: () => ({
+            source: { kind: "library" },
+            documents: { columns: [], rows: [] },
+            folders: { columns: [], rows: [] },
+            notes: { columns: [], rows: [] },
+          }),
+          mindBlocks: (_id, read) => read(new Y.Doc().getXmlFragment(MIND_CONTENT_FIELD)),
+          reportError: (error) => {
+            throw error;
+          },
+          ...overrides,
+        },
+        grant,
+      );
+      return { access, reads: () => sessions.reads("conv-1") };
+    };
+
+    // 1. list_sorting records listed Document ids.
+    {
+      const { access, reads } = makeConvAccess({
+        sorting: {
+          list: () => ({
+            documents: [
+              {
+                id: "doc-b",
+                name: "Ledger B",
+                kind: "pdf",
+                folderId: "coast",
+                text: "991",
+                version: "v1",
+              },
+            ],
+            total: 1,
+            folders: [],
+            tags: [],
+            next: null,
+          }),
+          submit: () => ({ taken: { waiting: 0 }, documentIds: [] }),
+        },
+      });
+      await access.listSorting();
+      expect(reads()).toEqual(["doc-b"]);
+    }
+
+    // 2. list_minds records documentList and unread Document ids.
+    {
+      const { access, reads } = makeConvAccess({
+        withoutPassages: () => [{ id: "doc-u", name: "Pending B", status: "queued" }],
+      });
+      await access.listMinds();
+      expect(reads()).toEqual(expect.arrayContaining(["doc-a", "doc-b", "doc-u"]));
+    }
+
+    // 3. read_canvas records cited Document ids.
+    {
+      const { access, reads } = makeConvAccess({
+        canvases: {
+          list: () => [],
+          get: () => ({
+            id: "canvas-1",
+            title: "Board Chart",
+            folderId: "coast",
+            pairingId: "pairing",
+            agent: "Codex",
+            version: 1,
+            createdAt: CHECKED,
+            updatedAt: CHECKED,
+          }),
+          version: async () => ({
+            number: 1,
+            title: "Board Chart",
+            html: "<p>991 sailings</p>",
+            files: [],
+            citations: [
+              {
+                token: "tok-b",
+                passageId: "p-b",
+                documentId: "doc-b",
+                documentName: "Ledger B",
+                contentHash: "hash-b",
+                pageFrom: 1,
+                pageTo: 1,
+                location: null,
+                quote: "991 sailings",
+              },
+            ],
+          }),
+          publish: async () => {
+            throw new Error("unused");
+          },
+          update: async () => {
+            throw new Error("unused");
+          },
+        },
+      });
+      await access.readCanvas({ canvasId: "canvas-1" });
+      expect(reads()).toEqual(["doc-b"]);
+    }
+
+    // 4. create_mind records Passage excerpt on not-found inline Passage quote.
+    {
+      const { access, reads } = makeConvAccess({
+        passage: (id) =>
+          id === "p-b"
+            ? {
+                passageId: "p-b",
+                documentId: "doc-b",
+                documentName: "Ledger B",
+                documentKind: "markdown",
+                contentHash: "hash-b",
+                pageFrom: 1,
+                pageTo: 1,
+                location: null,
+                position: 0,
+                seq: 0,
+                windowFrom: 0,
+                windowTo: 36,
+                text: "Private harbour logged 991 sailings.",
+              }
+            : null,
+        citing: {
+          citeQuote: () => ({
+            passageId: "p-b",
+            documentId: "doc-b",
+            documentName: "Ledger B",
+            contentHash: "hash-b",
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: "wrong quote",
+            check: "not-found",
+            checkReason: "quote-not-on-pages",
+          }),
+          locate: () => null,
+        },
+        createMind: (title, folderId) => ({
+          id: "mind-new",
+          title,
+          autoTitle: "",
+          kind: "note",
+          folderId,
+          createdAt: NOW,
+          updatedAt: NOW,
+        }),
+        editMind: (_id, edit) => edit(new Y.Doc().getXmlFragment(MIND_CONTENT_FIELD)),
+        checkTask: () => ({ ok: true, value: { task: "t", sentences: [] } }),
+      });
+      const made = await access.createMind({
+        title: "Probe",
+        folderId: "coast",
+        markdown: "Claim [cite:p-b: wrong quote].",
+      });
+      expect(JSON.stringify(made)).toContain("991");
+      expect(reads()).toEqual(["doc-b"]);
+    }
+
+    // 4b. propose_changes records Passage excerpt on not-found inline Passage quote.
+    {
+      const ydoc = new Y.Doc();
+      const blocks = ydoc.getXmlFragment(MIND_CONTENT_FIELD);
+      const p = new Y.XmlElement("paragraph");
+      p.setAttribute("id", "blk-1");
+      p.insert(0, [new Y.XmlText("Seed.")]);
+      blocks.insert(0, [p]);
+      const { access, reads } = makeConvAccess({
+        minds: () => [
+          {
+            id: "mind-edit",
+            title: "Editable",
+            autoTitle: "",
+            kind: "note",
+            folderId: "coast",
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ],
+        mindBlocks: (_id, read) => read(blocks),
+        editMind: (_id, edit) => edit(blocks),
+        passage: (id) =>
+          id === "p-b"
+            ? {
+                passageId: "p-b",
+                documentId: "doc-b",
+                documentName: "Ledger B",
+                documentKind: "markdown",
+                contentHash: "hash-b",
+                pageFrom: 1,
+                pageTo: 1,
+                location: null,
+                position: 0,
+                seq: 0,
+                windowFrom: 0,
+                windowTo: 36,
+                text: "Private harbour logged 991 sailings.",
+              }
+            : null,
+        citing: {
+          citeQuote: () => ({
+            passageId: "p-b",
+            documentId: "doc-b",
+            documentName: "Ledger B",
+            contentHash: "hash-b",
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: "wrong quote",
+            check: "not-found",
+            checkReason: "quote-not-on-pages",
+          }),
+          locate: () => null,
+        },
+        checkTask: () => ({ ok: true, value: { task: "t", sentences: [] } }),
+      });
+      const read = await access.readMind({ mindId: "mind-edit", named: true });
+      const proposed = await access.proposeChanges({
+        mindId: "mind-edit",
+        version: read.version ?? "",
+        changes: [{ paragraph: "¶1", text: "Updated [cite:p-b: wrong quote]." }],
+      });
+      expect(JSON.stringify(proposed)).toContain("991");
+      expect(reads()).toEqual(["doc-b"]);
+    }
+
+    // 5. read_mind (markdown mode) records unverified Citation Document ids.
+    {
+      const { access, reads } = makeConvAccess({
+        minds: () => [
+          {
+            id: "mind-1",
+            title: "Note",
+            autoTitle: "",
+            kind: "note",
+            folderId: "coast",
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ],
+        mindMarkdown: (_id, renderCite) => {
+          const rendered = renderCite({
+            passageId: "p-b",
+            documentId: "doc-b",
+            documentName: "Ledger B",
+            contentHash: "hash-b",
+            quote: "991",
+            check: "not-found",
+          });
+          return `Claim (${rendered.source}).`;
+        },
+        checkTask: () => ({ ok: true, value: { task: "t", sentences: [] } }),
+      });
+      const read = await access.readMind({ mindId: "mind-1" });
+      expect(read.markdown).toContain("Ledger B");
+      expect(reads()).toEqual(["doc-b"]);
+    }
+
+    // 6. check_citations records checked Document ids.
+    {
+      const { access, reads } = makeConvAccess({
+        citations: {
+          find: (_p, tok) =>
+            tok === "bbbbbbbb"
+              ? {
+                  pairingId: "pairing",
+                  token: "bbbbbbbb",
+                  passageId: "p-b",
+                  documentId: "doc-b",
+                  documentName: "Ledger B",
+                  contentHash: "hash-b",
+                  pageFrom: 1,
+                  pageTo: 1,
+                  location: null,
+                  quote: "991",
+                }
+              : null,
+          mint: () => {
+            throw new Error("unused");
+          },
+          documentsOf: () => new Set(),
+        },
+        recheck: () => ({
+          check: "found",
+          checkReason: null,
+          contentHash: "hash-b",
+          passageId: "p-b",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+        }),
+      });
+      await access.checkCitations({ text: "Harbour [cite:bbbbbbbb]." });
+      expect(reads()).toEqual(["doc-b"]);
+    }
+
+    // 7. read_request records open/selected Documents and marks check-fix requests unknown.
+    {
+      const { access, reads } = makeConvAccess({
+        requests: {
+          ofPairing: () => [
+            {
+              id: "req-1",
+              pairingId: "pairing",
+              mindId: null,
+              title: "Ledger B",
+              text: "Check selected text: 991 sailings.",
+              sentences: [],
+              named: { open: ["doc-b"], folders: [], documents: ["doc-a"] },
+              createdAt: NOW,
+              readAt: null,
+            },
+          ],
+          markRead: () => ({
+            id: "req-1",
+            pairingId: "pairing",
+            mindId: null,
+            title: "Ledger B",
+            text: "Check selected text: 991 sailings.",
+            sentences: [],
+            named: { open: ["doc-b"], folders: [], documents: ["doc-a"] },
+            createdAt: NOW,
+            readAt: NOW,
+          }),
+          forMind: () => [],
+        },
+      });
+      await access.readRequest({});
+      expect(reads()).toEqual(expect.arrayContaining(["doc-b", "doc-a"]));
+
+      const fixReq = makeConvAccess({
+        minds: () => [
+          {
+            id: "mind-1",
+            title: "Note",
+            autoTitle: "",
+            kind: "note",
+            folderId: "coast",
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ],
+        requests: {
+          ofPairing: () => [
+            {
+              id: "req-fix",
+              pairingId: "pairing",
+              mindId: "mind-1",
+              title: "Note",
+              text: "Fix 1 sentence: Ledger B says 991.",
+              sentences: [{ sentence: "Port A logged 500 sailings.", checkId: "c1" }],
+              named: null,
+              createdAt: NOW,
+              readAt: null,
+            },
+          ],
+          markRead: () => ({
+            id: "req-fix",
+            pairingId: "pairing",
+            mindId: "mind-1",
+            title: "Note",
+            text: "Fix 1 sentence: Ledger B says 991.",
+            sentences: [{ sentence: "Port A logged 500 sailings.", checkId: "c1" }],
+            named: null,
+            createdAt: NOW,
+            readAt: NOW,
+          }),
+          forMind: () => [],
+        },
+      });
+      await fixReq.access.readRequest({});
+      expect(fixReq.reads()).toBeNull();
+    }
+
+    // 8. hand_over_file records claim backing Documents AND flips unknown when claim readSetUnknown is true.
+    {
+      const baseHandOver: Parameters<typeof accessAnswering>[1] = {
+        readNamed: async () => ({
+          kind: "read",
+          path: "/conv/file.pdf",
+          bytes: new Uint8Array([1, 2, 3]),
+        }),
+        handOver: async () => ({
+          file: {
+            id: "hf-1",
+            pairingId: "pairing",
+            agent: "Codex",
+            title: "file",
+            kind: "pdf",
+            folderId: "coast",
+            documentId: "doc-handed",
+            version: 1,
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+          version: 1,
+          mindId: "mind-handed",
+          unread: null,
+          undo: async () => undefined,
+          settle: () => undefined,
+        }),
+        minds: () => [
+          {
+            id: "mind-handed",
+            title: "file",
+            autoTitle: "",
+            kind: "note",
+            folderId: "coast",
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ],
+      };
+      const knownHanded = makeConvAccess({
+        ...baseHandOver,
+        handedCheck: async () => ({
+          status: "checked",
+          why: null,
+          supported: 0,
+          needLook: 1,
+          claims: [
+            {
+              where: "page 1",
+              text: "Claim",
+              result: "contradicted",
+              says: "Ledger B says 991.",
+              documents: ["doc-a", "doc-b"],
+            },
+          ],
+          formulas: null,
+        }),
+      });
+      await knownHanded.access.handOverFile({ path: "/conv/file.pdf", folderId: "coast" });
+      expect(knownHanded.reads()).toEqual(expect.arrayContaining(["doc-handed", "doc-a", "doc-b"]));
+
+      const unknownHanded = makeConvAccess({
+        ...baseHandOver,
+        handedCheck: async () => ({
+          status: "checked",
+          why: null,
+          supported: 0,
+          needLook: 1,
+          claims: [
+            {
+              where: "page 1",
+              text: "Claim",
+              result: "contradicted",
+              says: "Older mark says 991.",
+              documents: ["doc-a"],
+              readSetUnknown: true,
+            },
+          ],
+          formulas: null,
+        }),
+      });
+      await unknownHanded.access.handOverFile({ path: "/conv/file.pdf", folderId: "coast" });
+      expect(unknownHanded.reads()).toBeNull();
+
+      // 8b. save_as_word records handed claim backing Documents too.
+      const savedWord = makeConvAccess({
+        ...baseHandOver,
+        wordFile: async () => ({
+          kind: "made",
+          fileName: "Report.docx",
+          data: new Uint8Array([1, 2, 3]),
+          unreached: () => null,
+        }),
+        saveWordFile: async () => ({
+          kind: "saved",
+          file: { name: "Report.docx", path: "/out/Report.docx" },
+        }),
+        handedCheck: async () => ({
+          status: "checked",
+          why: null,
+          supported: 0,
+          needLook: 1,
+          claims: [
+            {
+              where: "page 1",
+              text: "Claim",
+              result: "contradicted",
+              says: "Ledger B says 991.",
+              documents: ["doc-b"],
+            },
+          ],
+          formulas: null,
+        }),
+      });
+      await savedWord.access.saveAsWord({
+        title: "Report",
+        folderId: "coast",
+        markdown: "Harbour report.",
+      });
+      expect(savedWord.reads()).toEqual(expect.arrayContaining(["doc-handed", "doc-b"]));
+    }
+
+    // 9. ask records uncited outcome.read Documents, not just outcome.citations.
+    {
+      const sessions = createConversationSessions();
+      sessions.begin("conv-ask", false);
+      const grant: ConversationRun = {
+        kind: "conversation",
+        tools: CONVERSATION_TOOLS,
+        front: { mindId: "mind-1", selection: null, words: "ask", folder: null },
+        noteDocumentsRead: (ids) => sessions.noteRead("conv-ask", ids),
+        markReadsUnknown: () => sessions.markUnknown("conv-ask"),
+        sessionReads: () => sessions.reads("conv-ask"),
+      };
+      const access = accessAnswering(
+        {
+          asked: true,
+          status: "done",
+          markdown: "Port A logged 412 sailings [^1].",
+          citations: [
+            {
+              marker: 1,
+              passageId: "p-a",
+              documentId: "doc-a",
+              documentName: "Open A",
+              contentHash: "hash-a",
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: "412 sailings",
+              check: "found",
+              checkReason: null,
+            },
+          ],
+          read: ["doc-a", "doc-b"],
+          error: null,
+          service: null,
+        },
+        {
+          documentsIn: () => ["doc-a", "doc-b"],
+          citations: {
+            find: () => null,
+            mint: (pairingId, c) => ({ pairingId, token: "aaaaaaaa", ...c }),
+            documentsOf: () => new Set(),
+          },
+        },
+        grant,
+      );
+      await access.ask({ question: "How many sailings?" });
+      expect(sessions.reads("conv-ask")).toEqual(expect.arrayContaining(["doc-a", "doc-b"]));
+    }
+
+    // 10. Second-order check_mind: records full readDocumentIds of shown reasons AND flips unknown on readSetUnknown.
+    {
+      const baseNote: Parameters<typeof accessAnswering>[1] = {
+        minds: () => [
+          {
+            id: "mind-1",
+            title: "Checked",
+            autoTitle: "",
+            kind: "note",
+            folderId: "coast",
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ],
+        mindBlocks: (_id, read) => {
+          const doc = new Y.Doc();
+          const frag = doc.getXmlFragment(MIND_CONTENT_FIELD);
+          recordNoteWriter(doc, {
+            source: "outside-agent",
+            agent: "Codex",
+            pairingId: "pairing",
+            mindId: "mind-1",
+            createdAt: NOW,
+          });
+          return read(frag);
+        },
+        checkNote: async () => ({
+          asked: true,
+          result: { kind: "checked", sentences: 1, checked: 1, smallModel: false, stop: null },
+        }),
+        recheck: () => ({
+          check: "found",
+          checkReason: null,
+          contentHash: "hash-a",
+          passageId: "p-a",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+        }),
+        citations: {
+          find: () => null,
+          mint: (pairingId, c) => ({ pairingId, token: "aaaaaaaa", ...c }),
+          documentsOf: () => new Set(),
+        },
+      };
+      const secondKnown = makeConvAccess({
+        ...baseNote,
+        checkRecord: async () => ({
+          models: [],
+          sentences: [
+            {
+              kind: "sentence",
+              text: "Port A logged 500 sailings.",
+              result: "contradicted",
+              reason: null,
+              scope: { folderId: "coast", widened: false },
+              row: "look",
+              toCite: null,
+              origin: "ai",
+              says: "Open A says 412 while Ledger B says 991.",
+              evidence: {
+                name: "Open A",
+                file: "Open A.md",
+                deleted: false,
+                size: 100,
+                sha256: "hash-a",
+                location: null,
+                quote: "412 sailings",
+              },
+              judgedOn: {
+                passageId: "p-a",
+                documentId: "doc-a",
+                documentName: "Open A",
+                contentHash: "hash-a",
+                quote: "412 sailings",
+              },
+              readDocumentIds: ["doc-a", "doc-b"],
+              check: null,
+            },
+          ],
+        }),
+      });
+      await secondKnown.access.checkMind({ mindId: "mind-1" });
+      expect(secondKnown.reads()).toEqual(expect.arrayContaining(["doc-a", "doc-b"]));
+
+      const secondUnknown = makeConvAccess({
+        ...baseNote,
+        checkRecord: async () => ({
+          models: [],
+          sentences: [
+            {
+              kind: "sentence",
+              text: "Port A logged 500 sailings.",
+              result: "contradicted",
+              reason: null,
+              scope: { folderId: "coast", widened: false },
+              row: "look",
+              toCite: null,
+              origin: "ai",
+              says: "Older mark mentions 991.",
+              evidence: {
+                name: "Open A",
+                file: "Open A.md",
+                deleted: false,
+                size: 100,
+                sha256: "hash-a",
+                location: null,
+                quote: "412 sailings",
+              },
+              judgedOn: {
+                passageId: "p-a",
+                documentId: "doc-a",
+                documentName: "Open A",
+                contentHash: "hash-a",
+                quote: "412 sailings",
+              },
+              readDocumentIds: ["doc-a"],
+              readSetUnknown: true,
+              check: null,
+            },
+          ],
+        }),
+      });
+      await secondUnknown.access.checkMind({ mindId: "mind-1" });
+      expect(secondUnknown.reads()).toBeNull();
+    }
+
+    // 11. Live meeting opening prompt records Transcript documentId, or marks session unknown if unconfirmed speech has no documentId.
+    {
+      const runMeetingCase = async (liveMeeting: {
+        transcript: string | null;
+        documentId?: string | null;
+        unconfirmed: readonly { startMs: number; text: string; speaker: string | null }[];
+      }) => {
+        const db = openDatabase(":memory:");
+        try {
+          migrate(db);
+          let observedReads: readonly string[] | null | undefined;
+          let seq = 0;
+          const pairing = {
+            id: "pair-1",
+            name: "Claude Code",
+            client: "claude-code" as const,
+            folderIds: ["coast"],
+            propose: true,
+            createdAt: NOW,
+            lastUsedAt: NOW,
+          };
+          const controller = new AbortController();
+          const conv = createOwnAiConversations({
+            db,
+            runner: {
+              installed: async () => true,
+              status: async () => ({ kind: "ready" }),
+              purge: async () => true,
+              choosesModes: () => false,
+              run: async (req) => {
+                req.started?.();
+                return { kind: "finished", reply: "Noted." };
+              },
+            },
+            askable: () => [pairing],
+            citationsOf: () => [],
+            conversationGrant: (_pairingId, _front, hears) => ({
+              launch: { command: "noop", args: [], env: {} },
+              end: async () => {
+                observedReads = hears.sessionReads?.();
+              },
+            }),
+            consented: async () => true,
+            heldBack: () => null,
+            onReachChange: () => () => undefined,
+            turned: () => undefined,
+            moded: () => undefined,
+            titleOf: () => "Board call",
+            noteStatus: () => () => ({ title: "Board call", deleted: false }),
+            agentName: () => "Claude Code",
+            liveMeeting: () => liveMeeting,
+            newId: () => `id-${++seq}`,
+            now: () => NOW,
+            lifetime: controller.signal,
+            log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+          });
+          const started = await conv.ask({ mindId: "mind-meeting", words: "What was decided?" });
+          expect(started.kind).toBe("started");
+          await expect.poll(() => observedReads !== undefined, { timeout: 5_000 }).toBe(true);
+          controller.abort();
+          return observedReads;
+        } finally {
+          db.close();
+        }
+      };
+
+      const withDocId = await runMeetingCase({
+        transcript: "Board Call Transcript",
+        documentId: "doc-transcript",
+        unconfirmed: [{ startMs: 1000, text: "Revenue is 991.", speaker: "Me" }],
+      });
+      expect(withDocId).toEqual(["doc-transcript"]);
+
+      const withoutDocId = await runMeetingCase({
+        transcript: null,
+        documentId: null,
+        unconfirmed: [{ startMs: 1000, text: "Revenue is 991.", speaker: "Me" }],
+      });
+      expect(withoutDocId).toBeNull();
+    }
+  });
+
+  // protects=Item 3 (#4050): createWallGate skips scanning live Documents when hasWall is already known, keeping 1,500 Documents with an empty kept-inside Folder fast through the real SQLite lookup; fails_when=createWallGate calls keptInside on all 1,500 Documents or export slows down.
+  test("skips scanning 1,500 live Documents when hasWall is known, through real SQLite keptInside (#4050)", async () => {
+    const { printer } = fakePrinter();
+    const dataDir = await createTempDataFolder();
+    const sources = await createTempDataFolder();
+    const out = await createTempDataFolder();
+    const core = startCore(dataDir, { now: manualClock(NOW).now, printer });
+    const file = await writeSourceFile(sources, "Tides.txt", QUOTE);
+    const [tides] = await addAndProcess(core, [file]);
+    if (!tides) throw new Error("Expected tides");
+    const local = await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    const localModel = { providerId: local.id, modelId: "local-model" };
+    const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
+    await core.assignDocumentGroup(tides.id, openFolder.id);
+    // Empty kept-inside Folder: establishes a real wall while holding zero Documents.
+    await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.setOutputLocation(out);
+
+    // Batch-insert 1,500 live Documents directly into real SQLite so documents.list() returns 1,501 live rows.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.transaction(() => {
+        for (let i = 0; i < 1500; i++) {
+          db.run(
+            `INSERT INTO documents (id, content_hash, name, kind, size, status, path,
+               linked_folder_id, folder_id, source_kind, relative_path, file_status, file_mtime_ms,
+               created_at, updated_at)
+             VALUES (?, ?, ?, 'markdown', 100, 'ready', ?, NULL, ?, 'data-folder', ?, 'available', 0, ?, ?)`,
+            [
+              `bulk-doc-${i}`,
+              `bulk-hash-${i}`,
+              `Bulk ${i}.md`,
+              `/bulk/${i}.md`,
+              openFolder.id,
+              `bulk/${i}.md`,
+              NOW,
+              NOW,
+            ],
+          );
+        }
+      });
+    } finally {
+      db.close();
+    }
+
+    const allDocs = await core.listDocuments();
+    expect(allDocs.length).toBeGreaterThanOrEqual(1501);
+
+    // Direct gate verification: with hasWall already settled, createWallGate makes ZERO keptInside calls.
+    let gateScanCalls = 0;
+    const gate = createWallGate({
+      documents: allDocs,
+      keptInside: () => {
+        gateScanCalls += 1;
+        return null;
+      },
+      hasWall: true,
+    });
+    expect(gate.hasWall).toBe(true);
+    expect(gateScanCalls).toBe(0);
+
+    // Real SQLite path through core.saveCheckRecord (real workWall.keptInside + hasWallOutside).
+    const mind = await core.createMind({ title: "1500 docs empty wall", folderId: openFolder.id });
+    const client = await connectToMind(core, mind.id);
+    const paragraphs = Array.from({ length: 50 }, (_, i) => {
+      const sentence = `Harbour sentence ${i + 1} reports ${100 + i} sailings.`;
+      return paragraph(
+        randomUUID(),
+        text(sentence, {
+          type: "claimCheck",
+          attrs: checked(tides, sentence, "contradicted", localModel, {
+            scope: { folderId: openFolder.id, widened: false },
+            says: `Tides says ${200 + i} sailings.`,
+            versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+          }),
+        }),
+      );
+    });
+    writeMind(client, paragraphs);
+    await client.settled();
+
+    const t0 = performance.now();
+    const saved = await core.saveCheckRecord(mind.id);
+    const elapsedMs = performance.now() - t0;
+    expect(saved.status).toBe("saved");
+    expect(elapsedMs).toBeLessThan(2000);
+  });
+
+  // protects=Item 5 (#4050): every reason in NO_READING_REASONS carries no detail interpolation slot in en or zh-CN (other than {cap} on too-many), and evidence-unkept and library-unsettled stay visible under a wall; fails_when=a reason with a {detail} slot enters NO_READING_REASONS or evidence-unkept/library-unsettled is blanked under a wall.
+  test("every allowlisted no-reading reason carries no detail slot other than too-many cap and stays visible under a wall (#4050)", async () => {
+    expect(NO_READING_REASONS.has("evidence-unkept")).toBe(true);
+    expect(NO_READING_REASONS.has("library-unsettled")).toBe(true);
+
+    for (const reason of NO_READING_REASONS) {
+      const key = `claim.reason.${reason}` as keyof typeof en;
+      const enText = en[key];
+      const zhText = zhCN[key];
+      expect(typeof enText, `Missing en key ${key}`).toBe("string");
+      expect(typeof zhText, `Missing zh-CN key ${key}`).toBe("string");
+      const enSlots = [...enText.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
+      const zhSlots = [...zhText.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
+      const expectedSlots = reason === "too-many" ? ["cap"] : [];
+      expect(enSlots, `Unexpected en slots on ${key}`).toEqual(expectedSlots);
+      expect(zhSlots, `Unexpected zh-CN slots on ${key}`).toEqual(expectedSlots);
+    }
+
+    const setup = await setUp();
+    const { client, tides, folderId, localModel } = setup;
+    const sUnkept = "Evidence could not be kept for this sentence.";
+    const sUnsettled = "Only Library counts and names can be checked here.";
+    writeMind(client, [
+      paragraph(
+        randomUUID(),
+        text(sUnkept, {
+          type: "claimCheck",
+          attrs: {
+            ...checked(tides, sUnkept, "not-checked", localModel, {
+              providerId: null,
+              modelId: "Agent",
+              scope: { folderId, widened: false },
+              reason: "evidence-unkept",
+              outside: true,
+              versions: [],
+            }),
+          },
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(sUnsettled, {
+          type: "claimCheck",
+          attrs: {
+            ...checked(tides, sUnsettled, "not-checked", localModel, {
+              providerId: null,
+              modelId: "Agent",
+              scope: { folderId, widened: false },
+              reason: "library-unsettled",
+              outside: true,
+              versions: [],
+            }),
+          },
+        }),
+      ),
+    ]);
+    await client.settled();
+
+    const record = readRecord({
+      fragment: client.blocks,
+      language: "en",
+      documents: await setup.core.listDocuments(),
+      kept: [],
+      folderId,
+      title: "Fixed lines",
+      t: translatorFor("en"),
+      model: () => null,
+      readQuote: (attrs) => attrs.quote ?? null,
+      personId: null,
+      reach: null,
+      keptInside: () => "Private Folder",
+      hasWall: true,
+    });
+    expect(record.sentences.find((s) => s.text === sUnkept)?.says).toBe(
+      en["claim.reason.evidence-unkept"],
+    );
+    expect(record.sentences.find((s) => s.text === sUnsettled)?.says).toBe(
+      en["claim.reason.library-unsettled"],
+    );
   });
 });

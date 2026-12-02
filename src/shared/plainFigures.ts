@@ -261,13 +261,49 @@ export function workingAddsUp(line: string, quotes: readonly string[]): boolean 
     const isRatioToPercent =
       /[%％]/.test(line.slice(equals + 1)) &&
       part.some((token) => token.kind === "sign" && token.text === "/");
+    // A power of ten is exempt only as a factor or divisor of a multiplicative term that holds
+    // a figure which is not itself a power of ten (#4050).
     const isScaleFactorOrDivisor = (index: number) => {
       const prev = part[index - 1];
       const next = part[index + 1];
-      return (
+      const attached =
         (prev?.kind === "sign" && (prev.text === "*" || prev.text === "/")) ||
-        (next?.kind === "sign" && next.text === "*")
-      );
+        (next?.kind === "sign" && next.text === "*");
+      if (!attached) return false;
+      let depth = 0;
+      let start = index;
+      while (start > 0) {
+        const tok = part[start - 1];
+        if (!tok) break;
+        if (tok.kind === "sign" && tok.text === ")") depth += 1;
+        else if (tok.kind === "sign" && tok.text === "(") {
+          if (depth === 0) break;
+          depth -= 1;
+        } else if (depth === 0 && tok.kind === "sign" && (tok.text === "+" || tok.text === "-")) {
+          break;
+        }
+        start -= 1;
+      }
+      depth = 0;
+      let end = index;
+      while (end + 1 < part.length) {
+        const tok = part[end + 1];
+        if (!tok) break;
+        if (tok.kind === "sign" && tok.text === "(") depth += 1;
+        else if (tok.kind === "sign" && tok.text === ")") {
+          if (depth === 0) break;
+          depth -= 1;
+        } else if (depth === 0 && tok.kind === "sign" && (tok.text === "+" || tok.text === "-")) {
+          break;
+        }
+        end += 1;
+      }
+      for (let i = start; i <= end; i++) {
+        if (i === index) continue;
+        const tok = part[i];
+        if (tok?.kind === "number" && !powerOfTen(tok.value)) return true;
+      }
+      return false;
     };
     const quoted = part.every(
       (token, index) =>
