@@ -275,6 +275,45 @@ function westernProseInputs(): { bytes: Uint8Array; expected: string }[] {
         "Wszystkie zmiany uwzględniono w najnowszej wersji.",
       ],
     ],
+    [
+      "windows-1252",
+      [
+        "Huominen kokous alkaa kello kolme iltapäivällä salissa.",
+        "Käsittelemme tämän neljänneksen myyntiä ja uutta suunnitelmaa.",
+        "Tuokaa mukananne tuotekuvaus ja päivitetyt hinnat kokoukseen.",
+        "Lasku lähetettiin asiakkaalle eilen illalla sähköpostitse.",
+        "Odotamme vahvistustanne ennen tämän viikon loppua.",
+        "Talousosasto on tarkistanut kaikki tarvittavat asiakirjat.",
+        "Uusi aikataulu tulee voimaan ensi maanantaina kaikissa toimistoissa.",
+        "Kaikki muutokset on sisällytetty viimeisimpään versioon.",
+      ],
+    ],
+    [
+      "windows-1252",
+      [
+        "We bespreken morgen nieuwe ideeën voor het komende kwartaal.",
+        "Het financiële overzicht van maart is gisteren goedgekeurd door het team.",
+        "Alle deelnemers ontvangen de definitieve agenda vóór vrijdagmiddag.",
+        "De afdeling heeft één duidelijk voorstel opgesteld voor de directie.",
+        "Onze cliënten waarderen de snelle en zorgvuldige afhandeling van aanvragen.",
+        "Het nieuwe rooster gaat volgende week maandag in op alle locaties.",
+        "De resultaten tonen een gestage groei over het hele eerste kwartaal.",
+        "Alle wijzigingen zijn verwerkt in de meest recente versie van het verslag.",
+      ],
+    ],
+    [
+      "windows-1257",
+      [
+        "Homne koosolek algab kell kolm pärastlõunal saalis.",
+        "Arutame selle kvartali müüki ja järgmise aasta plaani.",
+        "Palun võtke kaasa toodete kirjeldus ja uued hinnad.",
+        "Arve saadeti kliendile eile õhtul tähtajaks.",
+        "Ootame teie kinnitust enne selle nädala lõppu.",
+        "Finantsosakond kontrollis kõik vajalikud dokumendid üle.",
+        "Uus ajakava hakkab kehtima alates järgmisest esmaspäevast.",
+        "Kõik muudatused on lisatud kõige uuemasse versiooni.",
+      ],
+    ],
   ];
   const out: { bytes: Uint8Array; expected: string }[] = [];
   for (const [encoding, sentences] of bank) {
@@ -294,45 +333,57 @@ function westernProseInputs(): { bytes: Uint8Array; expected: string }[] {
   return out;
 }
 
+interface OracleEntry {
+  bytes: Uint8Array;
+  expected?: string;
+}
+
+const normalize = (text: string) => text.replace(/\r\n?/g, "\n");
+const fromCorpus = (file: { bytes: Uint8Array; text: string }): OracleEntry => ({
+  bytes: file.bytes,
+  expected: normalize(file.text),
+});
+
 describe("Strict default oracle invariant and rival sure inventory (#4032)", () => {
   test("every strict oracle input matches to the bit except named GB18030 Latin-word overrides, and viewer matches Passages everywhere", () => {
     const before = readRightBefore(2000);
     const western = westernProseInputs();
-    const chineseInputs: Uint8Array[] = [
-      ...everydayGbkCorpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
-      ...before.gbk.map((f) => f.bytes),
-      ...hanBetweenLatin(1000).map((f) => f.bytes),
-      ...gbkWithKana(1000).map((f) => f.bytes),
-      ...namedReviewBytes(),
+    const chineseInputs: OracleEntry[] = [
+      ...everydayGbkCorpora(HELDOUT_SEED).flatMap((c) => c.files.map(fromCorpus)),
+      ...before.gbk.map(fromCorpus),
+      ...hanBetweenLatin(1000).map(fromCorpus),
+      ...gbkWithKana(1000).map(fromCorpus),
+      ...namedReviewBytes().map((bytes) => ({ bytes })),
     ];
-    const otherCorpora: Uint8Array[] = [
-      ...everydayUtf8Corpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
-      ...everydayWin1252Corpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
-      ...everydayEdgeCorpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
-      ...before.utf8.map((f) => f.bytes),
-      ...utf8WithOneBadByte(400).map((f) => f.bytes),
-      ...probeEncodingsCorpora(HELDOUT_SEED).flatMap((c) => c.files.map((f) => f.bytes)),
+    const otherCorpora: OracleEntry[] = [
+      ...everydayUtf8Corpora(HELDOUT_SEED).flatMap((c) => c.files.map(fromCorpus)),
+      ...everydayWin1252Corpora(HELDOUT_SEED).flatMap((c) => c.files.map(fromCorpus)),
+      ...everydayEdgeCorpora(HELDOUT_SEED).flatMap((c) => c.files.map(fromCorpus)),
+      ...before.utf8.map(fromCorpus),
+      ...utf8WithOneBadByte(400).map(fromCorpus),
+      ...probeEncodingsCorpora(HELDOUT_SEED).flatMap((c) => c.files.map(fromCorpus)),
       ...Object.keys(SINGLE_BYTE_WORDS).flatMap((lang) =>
-        singleByteWords(lang, 500).map((f) => f.bytes),
+        singleByteWords(lang, 500).map(fromCorpus),
       ),
-      ...kanjiOnly(3, 200).map((f) => f.bytes),
-      ...kanjiOnly(4, 200).map((f) => f.bytes),
-      ...kanjiOnly(8, 200).map((f) => f.bytes),
-      ...kanjiOnly(15, 200).map((f) => f.bytes),
-      ...twoCharacterGbkValidUtf8().map((f) => f.bytes),
-      ...controlDelimited().map((f) => f.bytes),
-      ...oneByteFiles().map((f) => f.bytes),
+      ...kanjiOnly(3, 200).map(fromCorpus),
+      ...kanjiOnly(4, 200).map(fromCorpus),
+      ...kanjiOnly(8, 200).map(fromCorpus),
+      ...kanjiOnly(15, 200).map(fromCorpus),
+      ...twoCharacterGbkValidUtf8().map(fromCorpus),
+      ...controlDelimited().map(fromCorpus),
+      ...oneByteFiles().map(fromCorpus),
     ];
-    const randomInputs = randomAndMixedInputs(RANDOM_COUNT, RANDOM_SEED);
-    const corpusInputs: Uint8Array[] = [
+    const randomInputs: OracleEntry[] = randomAndMixedInputs(RANDOM_COUNT, RANDOM_SEED).map(
+      (bytes) => ({ bytes }),
+    );
+    const corpusInputs: OracleEntry[] = [
       ...chineseInputs,
       ...otherCorpora,
-      ...western.map((w) => w.bytes),
+      ...western,
       ...randomInputs,
     ];
 
     const chineseEnd = chineseInputs.length;
-    const westernStart = chineseEnd + otherCorpora.length;
     const corpusCount = corpusInputs.length - RANDOM_COUNT;
     let strictChecked = 0;
     let strictDiffs = 0;
@@ -347,7 +398,8 @@ describe("Strict default oracle invariant and rival sure inventory (#4032)", () 
     let viewerMismatches = 0;
 
     for (let idx = 0; idx < corpusInputs.length; idx++) {
-      const bytes = corpusInputs[idx] as Uint8Array;
+      const entry = corpusInputs[idx] as OracleEntry;
+      const bytes = entry.bytes;
       const oracle = previousDefaultOracle(bytes);
       const read = readText(bytes);
       if (read !== null && decodeDocumentText(bytes, read.encoding) !== read.text) {
@@ -364,16 +416,13 @@ describe("Strict default oracle invariant and rival sure inventory (#4032)", () 
           if (idx < chineseEnd) chineseOverrides++;
           if (idx >= corpusCount) randomOverrides++;
           const singleText = decodeDocumentText(bytes, override.encoding);
-          const expectedText =
-            idx >= westernStart && idx < corpusCount
-              ? western[idx - westernStart]?.expected
-              : undefined;
           if (
             read === null ||
             read.unsure !== false ||
             read.encoding !== override.encoding ||
             read.text !== singleText ||
-            (expectedText !== undefined && read.text !== expectedText)
+            entry.expected === undefined ||
+            read.text !== entry.expected
           ) {
             gbOverrideMismatches++;
           }
@@ -413,7 +462,7 @@ describe("Strict default oracle invariant and rival sure inventory (#4032)", () 
       `Non-strict sure corpora=${fmt(nonStrictSureCorpora)} random=${fmt(nonStrictSureRandom)}`,
     );
     expect(strictChecked).toBeGreaterThan(100_000);
-    expect(gbOverrideExceptions).toBeGreaterThan(0);
+    expect(gbOverrideExceptions).toBe(100);
     expect(gbOverrideMismatches).toBe(0);
     expect(chineseOverrides).toBe(0);
     expect(randomOverrides).toBe(0);

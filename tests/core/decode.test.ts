@@ -511,9 +511,21 @@ describe("Every encoding threshold constant is pinned by a boundary test (#4032)
     });
   });
 
-  test("SINGLE_THAI_MIN_LETTERS (12): short Thai stays flagged; 12+ Thai letters without spaces read sure as windows-874", () => {
+  test("SINGLE_THAI_MIN_LETTERS (12), hasThaiVowel and Thai score (50): short, vowelless or low-score Thai stays flagged", () => {
     expect(readText(encode("windows-874", "การประชุม\n"))).toEqual({
       text: "การประชุม\n",
+      unsure: true,
+      encoding: "windows-874",
+    });
+    // Consonant-only Thai with >= 12 letters and score >= 50 stays flagged without a vowel mark.
+    expect(readText(encode("windows-874", "กรงคนทรมนกรงคนทรมนกรงคนทรมน\n"))).toEqual({
+      text: "กรงคนทรมนกรงคนทรมนกรงคนทรมน\n",
+      unsure: true,
+      encoding: "windows-874",
+    });
+    // Lone Thai with a vowel and >= 12 letters but score < 50 (42) stays flagged.
+    expect(readText(encode("windows-874", "การประชุมกขคฆงจฉชซฌญฎฏฐฑฒณด\n"))).toEqual({
+      text: "การประชุมกขคฆงจฉชซฌญฎฏฐฑฒณด\n",
       unsure: true,
       encoding: "windows-874",
     });
@@ -525,31 +537,39 @@ describe("Every encoding threshold constant is pinned by a boundary test (#4032)
     });
   });
 
-  test("GB_COLLISION_MIN_RUNS (2): strict GB18030 with 1 accented letter stays gb18030; 2+ runs in prose override sure", () => {
-    const oneAccent = encode(
-      "windows-1252",
-      "Die Ergebnisse zeigen eine deutliche Steigerung beim Umsatz im März.\n",
-    );
-    expect(readText(oneAccent)).toEqual({
-      text: decodeDefaultOrder(oneAccent),
-      unsure: false,
-      encoding: "gb18030",
-    });
-    const twoAccents = "Alle Änderungen sind in der aktuellen Fassung übersichtlich enthalten.\n";
-    expect(readText(encode("windows-1252", twoAccents))).toEqual({
-      text: twoAccents,
-      unsure: false,
-      encoding: "windows-1252",
-    });
+  test("single-accent Western prose (German, Dutch) and lower-trigram languages (Finnish, Hungarian, Estonian) override GB18030 sure", () => {
+    const cases: [string, string][] = [
+      ["windows-1252", "Die Ergebnisse zeigen eine deutliche Steigerung beim Umsatz im März.\n"],
+      ["windows-1252", "We bespreken morgen nieuwe ideeën voor het komende kwartaal.\n"],
+      [
+        "windows-1252",
+        "Huominen kokous alkaa kello kolme iltapäivän istunnossa salissa. Käsittelemme tämän neljänneksen myyntiluvut ja uudet suunnitelmat. Tuokaa mukananne tuotekuvaus ja päivitetyt hinnat kokoukseen. Lasku lähetettiin asiakkaalle eilen illalla sähköpostitse.\n",
+      ],
+      [
+        "windows-1250",
+        "A holnapi értekezlet három órakor kezdődik a teremben. Megbeszéljük az őszi értékesítést és az új terveket. Kérjük hozzák el a termékek leírását és az árakat. A számlát tegnap délután elküldtük az ügyfélnek.\n",
+      ],
+      [
+        "windows-1257",
+        "Homne koosolek algab kell kolm pärastlõunal saalis. Arutame selle kvartali müügiprognoosi ja järgmise aasta plaani. Palun võtke kaasa toodete kirjeldus ja uued hinnad. Arve saadeti kliendile eile õhtul tähtajaks.\n",
+      ],
+    ];
+    for (const [encoding, text] of cases) {
+      const bytes = encode(encoding, text);
+      expect(() => new TextDecoder("gb18030", { fatal: true }).decode(bytes)).not.toThrow();
+      expect(readText(bytes), text).toEqual({ text, unsure: false, encoding });
+    }
   });
 
-  test("GB_COLLISION_MIN_WORDS (4): strict GB18030 with fewer than 4 words stays gb18030; 4+ words override sure", () => {
-    const shortGerman = encode("windows-1252", "Übermorgen Prüfungsberichte durchführen\n");
-    expect(readText(shortGerman)).toEqual({
-      text: decodeDefaultOrder(shortGerman),
-      unsure: false,
-      encoding: "gb18030",
-    });
+  test("GB_COLLISION_MIN_WORDS (4): two- or three-word colliding Latin stays gb18030; 4+ words override sure", () => {
+    for (const shortLatin of ["Prüfung März\n", "Übermorgen Prüfungsberichte durchführen\n"]) {
+      const bytes = encode("windows-1252", shortLatin);
+      expect(readText(bytes), shortLatin).toEqual({
+        text: decodeDefaultOrder(bytes),
+        unsure: false,
+        encoding: "gb18030",
+      });
+    }
     const germanSentence = "Die Prüfung der Bücher für März ist abgeschlossen.\n";
     expect(readText(encode("windows-1252", germanSentence))).toEqual({
       text: germanSentence,
@@ -558,16 +578,60 @@ describe("Every encoding threshold constant is pinned by a boundary test (#4032)
     });
   });
 
-  test("GB_COLLISION_MIN_LEAD_OVER_EN (15): English text with glued GBK Han chars stays gb18030", () => {
-    const englishWithHan = encode(
-      "gb18030",
-      "Total and 控after Deploy Build under Node with Final 控before Report.\n",
+  test("every remaining GB18030 override check has a concrete Chinese witness that stays gb18030", () => {
+    const witnesses: [string, string][] = [
+      // 1. runLen <= 2: multi-character Chinese run fails Latin-word byte shape immediately.
+      ["runLen <= 2", "使用 Station 数据\n"],
+      // 2. isGbCjkPunctPair: GB18030 full-width '？' (0xA3 0xBF) reads as Polish "Łż" in 1250.
+      ["isGbCjkPunctPair", "Wszystkie zmiany ？opisano bardzo dobrze w nowym raporcie firmy.\n"],
+      // 3. touchesLetter: single Han char after digit/space does not touch an ASCII letter.
+      ["touchesLetter (digit)", "2与 note over table before order order.\n"],
+      ["touchesLetter (code)", "B2项 order after list document note.\n"],
+      ["touchesLetter (space)", "schedule amount 里 review with value document team.\n"],
+      // 4. symbolsInPlace: GB18030 '块' (0xBF 0xE9) reads as Spanish "¿é" without closing '?'.
+      [
+        "symbolsInPlace",
+        "El proyecto 块ahora tiene cuatro nuevas etapas en la lista del equipo.\n",
+      ],
+      // 5. beyondLetters >= 1: GB18030 '營' (0xA0 0x49) reads as NBSP + ASCII 'I' (0 non-ASCII letters).
+      ["beyondLetters >= 1", "monday floor grade file 營team with\n"],
+      // 6. longWords >= 4: short mixed Latin + single Han has fewer than 4 long words.
+      ["longWords >= 4", "A轮\n"],
+      // 7. score - scoreEnglishTrigrams >= 15: English prose with glued GBK Han or kana.
+      [
+        "leadOverEn (Han)",
+        "Total and 控after Deploy Build under Node with Final 控before Report.\n",
+      ],
+      ["leadOverEn (kana)", "report after before and the スdocument schedule size with\n"],
+    ];
+    for (const [label, text] of witnesses) {
+      const bytes = encode("gb18030", text);
+      expect(readText(bytes), label).toEqual({
+        text: decodeDefaultOrder(bytes),
+        unsure: false,
+        encoding: "gb18030",
+      });
+      expect(readText(bytes)?.text, label).toBe(text);
+    }
+  });
+
+  test("whole-file shape scan keeps a Chinese line past 64 KB intact even after German 1252 prose", () => {
+    const germanLine = encode(
+      "windows-1252",
+      "Die Prüfung der Bücher für März ist abgeschlossen. Alle Änderungen sind in der aktuellen Fassung übersichtlich enthalten.\n",
     );
-    expect(readText(englishWithHan)).toEqual({
-      text: decodeDefaultOrder(englishWithHan),
-      unsure: false,
-      encoding: "gb18030",
-    });
+    const chineseLineText = "备注：第三季度结算完成，财务部已复核全部数据。\n";
+    const chineseLine = encode("gb18030", chineseLineText);
+    const reps = Math.ceil(70_000 / germanLine.length);
+    const combined = new Uint8Array(reps * germanLine.length + chineseLine.length);
+    for (let i = 0; i < reps; i++) combined.set(germanLine, i * germanLine.length);
+    combined.set(chineseLine, reps * germanLine.length);
+
+    expect(hasLatinWordGbShape(combined)).toBe(false);
+    const read = readText(combined);
+    expect(read?.encoding).toBe("gb18030");
+    expect(read?.unsure).toBe(false);
+    expect(read?.text.endsWith(chineseLineText)).toBe(true);
   });
 });
 
@@ -665,8 +729,140 @@ describe("Strict GB18030 Chinese zero-diff bar and Western Latin collision overr
     // Full-width CJK punctuation fails the Latin-word shape check immediately.
     for (const text of ["Word（.docx）", "Markdown（.md）"]) {
       const bytes = encode("gb18030", text);
-      expect(hasLatinWordGbShape(bytes, true), text).toBe(0);
+      expect(hasLatinWordGbShape(bytes), text).toBe(false);
     }
+  });
+
+  test("GB18030 pinyin tone letters, GBK kana/Greek/Cyrillic next to Latin, and single Han after codes/digits have 0 diffs from main", () => {
+    let state = 40379911;
+    const rng = () => {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state / 0x100000000;
+    };
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(rng() * items.length)] as T;
+    const pinyinSyllables = [
+      "zhōng",
+      "guó",
+      "běi",
+      "jīng",
+      "shàng",
+      "hǎi",
+      "nǚ",
+      "lǜ",
+      "xué",
+      "shēng",
+      "gōng",
+      "zuò",
+      "bào",
+      "gào",
+      "míng",
+      "tiān",
+      "xià",
+      "wǔ",
+      "dà",
+      "jiā",
+      "hǎo",
+      "xiè",
+      "xie",
+      "qǐng",
+      "wèn",
+      "duō",
+      "shǎo",
+      "qián",
+    ];
+    const gbkKana = [
+      ..."あいうえおかきくけこさしすせそたちつてとなにぬねのアイウエオカキクケコサシスセソタチツテト",
+    ];
+    const gbkGreek = [..."αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"];
+    const gbkCyrillic = [..."абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"];
+    const singleHan = [
+      ..."项类版第个条行列表值号级层组段章页份件次轮股盘光会人部赛制和或与里上中下前后左右",
+    ];
+    const asciiWords = [
+      "report",
+      "schedule",
+      "document",
+      "table",
+      "order",
+      "note",
+      "team",
+      "value",
+      "review",
+      "status",
+      "budget",
+      "client",
+      "update",
+      "project",
+      "summary",
+      "before",
+      "after",
+      "with",
+      "from",
+      "over",
+      "under",
+      "list",
+      "item",
+      "size",
+      "amount",
+    ];
+    const codes = ["A1", "B2", "C3", "D4", "V1", "V2", "V3", "Q1", "Q2", "1", "2", "3", "10", "25"];
+    const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+    let checked = 0;
+    let diffs = 0;
+    for (let i = 0; i < 4_000; i++) {
+      const kind = i % 4;
+      let text = "";
+      if (kind === 0) {
+        // Pinyin with GBK tone letters inside Latin words.
+        const n = 4 + Math.floor(rng() * 10);
+        text = Array.from({ length: n }, () =>
+          rng() < 0.65 ? pick(pinyinSyllables) : pick(asciiWords),
+        ).join(" ");
+      } else if (kind === 1) {
+        // GBK kana, Greek, or Cyrillic glued to Latin words.
+        const pool = i % 12 === 1 ? gbkKana : i % 12 === 5 ? gbkGreek : gbkCyrillic;
+        const words = Array.from({ length: 6 + Math.floor(rng() * 8) }, () => pick(asciiWords));
+        const count = 1 + Math.floor(rng() * 3);
+        for (let k = 0; k < count; k++) {
+          const idx = Math.floor(rng() * words.length);
+          const ch = pick(pool);
+          words[idx] = rng() < 0.5 ? `${ch}${words[idx]}` : `${words[idx]}${ch}`;
+        }
+        text = words.join(" ");
+      } else if (kind === 2) {
+        // Single Han after Latin codes or digits in lists.
+        const n = 4 + Math.floor(rng() * 8);
+        text = Array.from({ length: n }, (_, k) =>
+          k % 2 === 0 ? `${pick(codes)}${pick(singleHan)}` : pick(asciiWords),
+        ).join(" ");
+      } else {
+        // Space-separated single Han mixed with ASCII words.
+        const words = Array.from({ length: 6 + Math.floor(rng() * 8) }, () => pick(asciiWords));
+        words[Math.floor(rng() * words.length)] = pick(singleHan);
+        text = words.join(" ");
+      }
+      const bytes = encode("gb18030", `${text}\n`);
+      let validUtf8 = false;
+      try {
+        strictUtf8.decode(bytes);
+        validUtf8 = true;
+      } catch {
+        // Expected for GB18030.
+      }
+      checked++;
+      const read = readText(bytes);
+      const expected = decodeDefaultOrder(bytes);
+      if (
+        read === null ||
+        read.text !== expected ||
+        read.unsure !== false ||
+        read.encoding !== (validUtf8 ? "utf-8" : "gb18030")
+      ) {
+        diffs++;
+      }
+    }
+    expect(checked).toBe(4_000);
+    expect(diffs).toBe(0);
   });
 
   test("10,000 generated Chinese GB18030/GBK files across Simplified, Traditional, mixed English, 1-char cells and rare names have 0 diffs from main", () => {
@@ -877,11 +1073,12 @@ describe("Control-delimited files, mixed-script boundaries, damaged ASCII and la
         new Uint8Array([...ascii("The service restarted after the updat"), 0xb2, 0x2e, 0x0a]),
       ],
       ["Fridaž.", new Uint8Array([...ascii("Please send the invoice by Frida"), 0x9e, 0x2e, 0x0a])],
-      ["Fridaž bare", encode("windows-1252", "Fridaž")],
-      ["duÿ", new Uint8Array([...ascii("Payment du"), 0xff, ...ascii(" on Friday.\n")])],
-      ["duÿ bare", encode("windows-1252", "duÿ")],
-      ["Tßtal … ¸", new Uint8Array([0x54, 0xdf, 0x74, 0x61, 0x6c, 0x20, 0x85, 0x20, 0xb8, 0x0a])],
-      ["envoyeœ", new Uint8Array([...ascii("Message envoye"), 0x9c, ...ascii(" today.\n")])],
+      ["Fridaž exact", new Uint8Array([0x46, 0x72, 0x69, 0x64, 0x61, 0x9e])],
+      ["duÿ exact", new Uint8Array([0x64, 0x75, 0xff])],
+      ["Tßtal … ¸ exact", new Uint8Array([0x54, 0xdf, 0x74, 0x61, 0x6c, 0x20, 0x85, 0x20, 0xb8])],
+      ["envoyeœ exact", new Uint8Array([0x65, 0x6e, 0x76, 0x6f, 0x79, 0x65, 0x9c])],
+      ["74 68 85 20", new Uint8Array([0x74, 0x68, 0x85, 0x20])],
+      ["6c 92 20", new Uint8Array([0x6c, 0x92, 0x20])],
       ["c8 ff 92 eb ec", new Uint8Array([0xc8, 0xff, 0x92, 0xeb, 0xec])],
       ["e0 ec c3 e6 d6", new Uint8Array([0xe0, 0xec, 0xc3, 0xe6, 0xd6])],
       ["ec e5 e0 cd ef", new Uint8Array([0xec, 0xe5, 0xe0, 0xcd, 0xef])],
@@ -900,6 +1097,25 @@ describe("Control-delimited files, mixed-script boundaries, damaged ASCII and la
       expect(read, label).not.toBeNull();
       expect(read?.unsure, label).toBe(true);
     }
+
+    // Exact-byte short literals pinned to their current readings without special-case rules.
+    expect(readText(new Uint8Array([0x74, 0x68, 0x85, 0x20]))).toEqual({
+      text: "th… ",
+      unsure: true,
+      encoding: "windows-1252",
+    });
+    expect(readText(new Uint8Array([0x6c, 0x92, 0x20]))).toEqual({
+      text: "l’ ",
+      unsure: true,
+      encoding: "windows-1252",
+    });
+    expect(
+      readText(new Uint8Array([0x20, 0x73, 0x6f, 0xed, 0x0a, 0x2a, 0x38, 0x0a, 0xe1, 0xed, 0x79])),
+    ).toEqual({
+      text: " soí\n*8\náíy",
+      unsure: false,
+      encoding: "windows-1252",
+    });
 
     // Legitimate everyday symbols in place still read sure in English Windows-1252 prose.
     for (const text of [
@@ -976,6 +1192,11 @@ describe("Control-delimited files, mixed-script boundaries, damaged ASCII and la
         "windows-1250",
         "Sutrašnji sastanak počinje u tri sata poslijepodne. Raspravit ćemo o prodaji u ovom tromjesečju i planu. Molimo donesite opis proizvoda i ažurirane cijene. Račun je poslan klijentu jučer poslijepodne. Čekamo vašu potvrdu prije kraja ovoga tjedna.\n",
       ],
+      [
+        "Bulgarian with word-initial ъ (windows-1251)",
+        "windows-1251",
+        "Новият ъгъл на сградата е завършен и проверен от екипа. Ъгловата маса в залата е подготвена за утрешната среща. Инженерът измери всеки ъгъл с новия ъгломер преди проверката. Всички промени са включени в последната версия на доклада.\n",
+      ],
     ];
     for (const [label, encoding, text] of families) {
       expect(readText(encode(encoding, text)), label).toEqual({
@@ -984,6 +1205,9 @@ describe("Control-delimited files, mixed-script boundaries, damaged ASCII and la
         encoding,
       });
     }
+    // Russian (KOI8-R) still rejects word-initial hard sign ъ while Bulgarian windows-1251 accepts it.
+    const koi8BadStart = encode("koi8-r", "Новый ъгъл плана проверен.\n");
+    expect(readText(koi8BadStart)?.encoding).not.toBe("koi8-r");
 
     // Short Italian must never be misread as Windows-1250/1257 ("caffč č").
     const shortItalian = [

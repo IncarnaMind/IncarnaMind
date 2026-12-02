@@ -201,7 +201,9 @@ const LATIN = /\p{Script=Latin}/u;
 const COMBINING = /\p{M}/u;
 const FORMAT_CHAR = /\p{Cf}/u;
 const SLOVAK_BAD_SYLLABIC = /(?:^|[^\p{L}])[ŕĺ]|[ŕĺ](?:$|[^\p{L}])/iu;
-const CYRILLIC_BAD_START = /(?:^|[^\p{L}])[ъьы]/iu;
+const CYRILLIC_BAD_START = /(?:^|[^\p{L}])[ьы]/iu;
+// Russian never starts a word with ъ, whereas Bulgarian does (e.g. ъгъл, ъгломер).
+const RUSSIAN_BAD_START = /(?:^|[^\p{L}])ъ/iu;
 const HEBREW_BAD_FINAL = /[ךםןףץ][\p{L}]/u;
 
 const isAsciiUpper = (code: number) => code >= 0x41 && code <= 0x5a;
@@ -1905,8 +1907,14 @@ function inspectSingleByte(
 
   const other = OTHER_ALPHABETS[encoding];
   if (other) {
+    const russianBadStart =
+      encoding === "windows-1251" || encoding === "koi8-r" ? RUSSIAN_BAD_START.test(text) : false;
     const matched = other
-      .filter(({ letters: alphabet }) => [...letters].every((letter) => alphabet.includes(letter)))
+      .filter(
+        ({ lang, letters: alphabet }) =>
+          !(lang === "ru" && russianBadStart) &&
+          [...letters].every((letter) => alphabet.includes(letter)),
+      )
       .map(({ lang }) => lang);
     return {
       fits: matched.length > 0,

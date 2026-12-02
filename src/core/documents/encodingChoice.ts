@@ -18,7 +18,7 @@ import {
   scoreEnglishTrigrams,
   scoreSingleByte,
 } from "./encodingSingleByte";
-import { sampleWindow, UTF8_SINGLE_SURE_MAX_SHARE, utf8HighByteShare } from "./encodingUtf8";
+import { sampleWindow } from "./encodingUtf8";
 
 export {
   DAMAGED_GB_MIN_BITS,
@@ -55,7 +55,6 @@ export const SINGLE_COMPETING_LATIN_MIN_BEYOND = 4;
 export const SINGLE_NON_LATIN_MIN_WORDS = 3;
 export const SINGLE_THAI_MIN_LETTERS = 12;
 
-export const GB_COLLISION_MIN_RUNS = 2;
 export const GB_COLLISION_MIN_WORDS = 4;
 export const GB_COLLISION_MIN_LEAD_OVER_EN = 15;
 
@@ -74,70 +73,56 @@ function isGbCjkPunctPair(b0: number, b1: number): boolean {
 }
 
 /**
- * Counts contiguous non-ASCII byte runs in `sample` when every run is 1–2 bytes touching an ASCII
- * letter and not a GB18030 full-width CJK punctuation mark (the byte shape of Western single-byte
- * accented letters inside Latin words that happen to decode as strict GB18030). Returns 0 on the
- * first run longer than 2 bytes, full-width CJK punctuation, or a run not touching an ASCII letter,
- * so real Chinese text exits in one pass on its first multi-character word or symbol.
+ * Whether every contiguous non-ASCII byte run across all of `bytes` is 1–2 bytes touching an ASCII
+ * letter and never a GB18030 full-width CJK punctuation mark (the byte shape of Western
+ * single-byte accented letters inside Latin words that happen to decode as strict GB18030).
+ * Scans the whole input so a Chinese line past the 64 KB sample window cannot be misread as
+ * single-byte Latin; real Chinese text exits in one pass on its first multi-character run or mark.
  */
-export function hasLatinWordGbShape(sample: Uint8Array, whole: boolean): number {
-  let runs = 0;
+export function hasLatinWordGbShape(bytes: Uint8Array): boolean {
+  let hasRun = false;
   let i = 0;
-  while (i < sample.length) {
-    if ((sample[i] as number) < 0x80) {
+  while (i < bytes.length) {
+    if ((bytes[i] as number) < 0x80) {
       i++;
       continue;
     }
-    let j = i;
-    while (j < sample.length && (sample[j] as number) >= 0x80) j++;
+    let j = i + 1;
+    while (j < bytes.length && (bytes[j] as number) >= 0x80) j++;
     const len = j - i;
-    if (len > 2) return 0;
-    if (len === 2 && isGbCjkPunctPair(sample[i] as number, sample[i + 1] as number)) return 0;
-    const atCutEnd = !whole && j === sample.length;
-    if (!atCutEnd) {
-      const leftLetter = i > 0 && isAsciiLetterByte(sample[i - 1] as number);
-      const rightLetter = j < sample.length && isAsciiLetterByte(sample[j] as number);
-      if (!leftLetter && !rightLetter) return 0;
-      runs++;
-    }
+    if (len > 2) return false;
+    if (len === 2 && isGbCjkPunctPair(bytes[i] as number, bytes[i + 1] as number)) return false;
+    const leftLetter = i > 0 && isAsciiLetterByte(bytes[i - 1] as number);
+    const rightLetter = j < bytes.length && isAsciiLetterByte(bytes[j] as number);
+    if (!leftLetter && !rightLetter) return false;
+    hasRun = true;
     i = j;
   }
-  return runs;
+  return hasRun;
 }
 
 /**
  * Single-byte override for strict GB18030 bytes that actually hold Western Latin prose (#4032).
- * Applies only when both hold:
- * 1. Shape: every non-ASCII run in the sample is 1–2 bytes touching an ASCII letter (at least two
- *    runs, never full-width CJK punctuation, one letter, or real Chinese character runs).
- * 2. Evidence: a Latin single-byte reading clears strong language word evidence (multiple real
- *    words, multiple accented letters, strong non-English trigram score beating both rival pages
- *    and English itself — never the `lone` shortcut).
+ * Applies only when every non-ASCII run across the file matches Western accented-letter byte shape
+ * and the winning single-byte reading holds real non-ASCII letter evidence, symbols in ordinary
+ * positions, at least four words, and trigrams clearly ahead of English.
  */
 export function chooseGb18030Override(bytes: Uint8Array): EncodingChoice | null {
-  const { sample, whole } = sampleWindow(bytes);
-  if (hasLatinWordGbShape(sample, whole) < GB_COLLISION_MIN_RUNS) return null;
-  if (utf8HighByteShare(sample, whole) >= UTF8_SINGLE_SURE_MAX_SHARE) return null;
+  if (!hasLatinWordGbShape(bytes)) return null;
 
-  const latin = scoreSingleByte(sample, whole)
-    .filter((reading) => reading.fits && !(reading.encoding in NON_LATIN_SCRIPT_OF))
-    .sort((a, b) => b.score - a.score);
-  const best = latin[0];
+  const { sample, whole } = sampleWindow(bytes);
+  const best = scoreSingleByte(sample, whole)
+    .filter((reading) => reading.fits)
+    .sort((a, b) => b.score - a.score)[0];
   if (!best) return null;
-  const second = latin[1];
-  const margin = second ? best.score - second.score : best.score;
   if (
     !best.symbolsInPlace ||
-    best.beyondOnlyLongWords > 0 ||
-    best.beyondLetters < GB_COLLISION_MIN_RUNS ||
+    best.beyondLetters < 1 ||
     best.longWords < GB_COLLISION_MIN_WORDS ||
-    best.letters < SINGLE_COMPETING_MIN_LETTERS ||
-    best.score < SINGLE_COMPETING_SURE_SCORE ||
-    margin < SINGLE_COMPETING_MARGIN
+    best.score - scoreEnglishTrigrams(sample) < GB_COLLISION_MIN_LEAD_OVER_EN
   ) {
     return null;
   }
-  if (best.score - scoreEnglishTrigrams(sample) < GB_COLLISION_MIN_LEAD_OVER_EN) return null;
 
   const full = whole && sample === bytes;
   return {
