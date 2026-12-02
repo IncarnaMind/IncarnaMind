@@ -10,6 +10,9 @@ export function consentPurposeKey(flow: ConsentRequest["flow"]): MessageKey {
     if (flow.service.agentClient === "opencode") {
       return "consent.flow.hosted-agents.purpose.opencode";
     }
+    if (flow.service.agentClient === "kimi-code") {
+      return "consent.flow.hosted-agents.purpose.kimi";
+    }
     if (flow.service.agentClient === "qwen-code") {
       return "consent.flow.hosted-agents.purpose.noteAndCheck";
     }

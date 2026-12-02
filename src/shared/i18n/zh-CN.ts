@@ -3759,6 +3759,10 @@ export const zhCN = {
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Qwen Code 会在它自己的文件夹（~/.qwen/projects）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
   "consent.data.own-ai-context.qwen-code":
     "在笔记的对话里，Qwen Code 按它自己的设置加入的内容：你的 QWEN.md 文件、技能、记忆，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
+  "consent.data.note-requests.kimi-code":
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Kimi Code 会在它自己的文件夹（~/.kimi-code/sessions）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
+  "consent.data.own-ai-context.kimi-code":
+    "在笔记的对话里，Kimi Code 按它自己的设置加入的内容：你的 AGENTS.md 文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.own-ai-context":
     "在笔记的对话里，Claude Code 按它自己的设置加入的内容：你的 CLAUDE.md 文件、它的记忆、你的技能，以及你自己的服务器、连接器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.source-quotes":
@@ -8170,6 +8174,7 @@ export const zhCN = {
   "consent.flow.hosted-agents.purpose":
     "在你点“核对”、在笔记底部提问或在通话中使用通话助手时，在这台电脑上启动你自己的 AI",
   "consent.flow.hosted-agents.purpose.opencode": "在你于笔记底部提问时，在这台电脑上启动 OpenCode",
+  "consent.flow.hosted-agents.purpose.kimi": "在你于笔记底部提问时，在这台电脑上启动 Kimi Code",
   "consent.flow.hosted-agents.purpose.noteAndCheck":
     "在你点“核对”或在笔记底部提问时，在这台电脑上启动你自己的 AI",
   "consent.flow.agent-install": "安装 Claude Code",
@@ -9224,6 +9229,8 @@ export const zhCN = {
     "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
   "agents.connect.background.qwen":
     "笔记请求在笔记的对话里运行 Qwen Code；可以直接在对话里让它核对，后台核对仅在已验证版本且有 API 密钥时可用。",
+  "agents.connect.background.kimi":
+    "笔记请求在笔记的对话里运行 Kimi Code；可以直接在对话里让它核对。",
   "agents.connect.background.managedSettings":
     "这台电脑上的设置使 {agent} 只能用于笔记对话，请在笔记的对话里让它核对。",
   "agents.connect.details": "详情",

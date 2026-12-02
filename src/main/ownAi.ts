@@ -48,6 +48,7 @@ import {
   CONVERSATION_KEY,
   createMover,
   isOwnFolder,
+  KIMI_SESSIONS,
   OPENCODE_SESSIONS,
   type OwnAiPlaces,
   QWEN_SESSIONS,
@@ -57,6 +58,8 @@ import {
   removeEmpty,
 } from "./conversationsFolder";
 import { keptBytes, told } from "./keptBytes";
+import { findKimi, kimiStatus, kimiVersion } from "./kimi";
+import { runKimiConversation } from "./kimiAcp";
 import {
   findOpenCode,
   inspectOpenCodePermissions,
@@ -69,6 +72,7 @@ import { modelsIn } from "./ownAiModels";
 import {
   codexHomeOf,
   expandHome,
+  kimiHomeOf,
   opencodeConfigFileOf,
   opencodeConfigOf,
   opencodeDataOf,
@@ -369,6 +373,7 @@ export function createOwnAi({
   codexCommand = "codex",
   opencodeCommand = "opencode",
   qwenCommand = "qwen",
+  kimiCommand = "kimi",
   conversations,
   formerConversations,
   runMs = RUN_MS,
@@ -388,6 +393,7 @@ export function createOwnAi({
   codexCommand?: string | null;
   opencodeCommand?: string | null;
   qwenCommand?: string | null;
+  kimiCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
   /** How long each request may take before it is stopped. */
@@ -448,7 +454,7 @@ export function createOwnAi({
     });
     return move;
   };
-  const RECORD_STORES = [CODEX_THREADS, OPENCODE_SESSIONS, QWEN_SESSIONS] as const;
+  const RECORD_STORES = [CODEX_THREADS, OPENCODE_SESSIONS, QWEN_SESSIONS, KIMI_SESSIONS] as const;
   /** IncarnaMind's records the data folder kept, moved out first: each request needs its own. */
   const recordsMoved = (async () => {
     for (const records of [RUNNING, ...RECORD_STORES]) await within(moveMs, moveOf(records));
@@ -1027,7 +1033,7 @@ export function createOwnAi({
   };
 
   async function runSimpleAcpOwn(
-    agent: "Qwen Code",
+    agent: "Qwen Code" | "Kimi Code",
     records: string,
     what: string,
     runnerFn: typeof runQwenConversation,
@@ -1178,6 +1184,32 @@ export function createOwnAi({
     return runSimpleAcpCheck("Qwen Code", runQwenSealedCheck, request, path);
   }
 
+  async function runOnKimi(
+    request: Parameters<OwnAiRunner["run"]>[0],
+  ): ReturnType<OwnAiRunner["run"]> {
+    if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
+    const path = await kimi();
+    if (path === null) return { kind: "failed", reason: "unsupported" };
+    const identity = await identityOf(path);
+    let version = identity !== null && kimiPassed?.identity === identity ? kimiPassed.version : "";
+    if (version === "") {
+      const checked = await kimiVersion(path, request.signal);
+      if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
+      version = checked.version;
+    }
+    return runSimpleAcpOwn(
+      "Kimi Code",
+      KIMI_SESSIONS,
+      "sessions in Kimi Code",
+      runKimiConversation,
+      request,
+      path,
+      version,
+      request.conversation,
+      request.own,
+    );
+  }
+
   // A run's folder that outlived its app holds what Codex logged of a Note or an ACP run's scratch files.
   sweepCodexRuns().catch((error: unknown) =>
     console.warn("Could not look for Codex runs' folders left behind:", error),
@@ -1205,8 +1237,11 @@ export function createOwnAi({
   const opencode = () =>
     opencodeCommand === null ? Promise.resolve(null) : findOpenCode(opencodeCommand);
   const qwen = () => (qwenCommand === null ? Promise.resolve(null) : findQwen(qwenCommand));
+  const kimi = () => (kimiCommand === null ? Promise.resolve(null) : findKimi(kimiCommand));
   const qwenSessionsOf = async (key: string): Promise<string[]> =>
     idsIn(await recordFiles(QWEN_SESSIONS, key), "sessions in Qwen Code");
+  const kimiSessionsOf = async (key: string): Promise<string[]> =>
+    idsIn(await recordFiles(KIMI_SESSIONS, key), "sessions in Kimi Code");
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
   // The executable whose version last passed: it is asked again only once Claude Code is replaced,
@@ -1214,6 +1249,7 @@ export function createOwnAi({
   let versionPassed: string | null = null;
   let opencodePassed: { identity: string; version: string } | null = null;
   let qwenPassed: { identity: string; version: string } | null = null;
+  let kimiPassed: { identity: string; version: string } | null = null;
   const opencodeModeCache = new Map<
     string,
     { cacheKey: string; mode: typeof OPENCODE_UNASKED_MODE | null }
@@ -1231,6 +1267,8 @@ export function createOwnAi({
           return (await opencode()) !== null;
         case "qwen-code":
           return (await qwen()) !== null;
+        case "kimi-code":
+          return (await kimi()) !== null;
         case "claude-code":
           return command !== null && (await resolveCommand(command)) !== null;
       }
@@ -1259,6 +1297,17 @@ export function createOwnAi({
         handled = true;
       } else if (qwenSessions.length > 0) {
         await removeRecords(QWEN_SESSIONS, key);
+        handled = true;
+      }
+      const kimiSessions = await kimiSessionsOf(key).catch((error: unknown) => {
+        console.warn("Could not read a conversation's Kimi Code sessions to delete them:", error);
+        return null;
+      });
+      if (kimiSessions === null) {
+        ok = false;
+        handled = true;
+      } else if (kimiSessions.length > 0) {
+        await removeRecords(KIMI_SESSIONS, key);
         handled = true;
       }
       const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
@@ -1360,6 +1409,17 @@ export function createOwnAi({
         }
         return checked.status;
       }
+      if (client === "kimi-code") {
+        const path = await kimi();
+        if (path === null) return { kind: "missing" };
+        const identity = await identityOf(path);
+        if (identity !== null && kimiPassed?.identity === identity) return { kind: "ready" };
+        const checked = await kimiStatus(path, undefined, noted, acpScratchRoot);
+        if (checked.status.kind === "ready" && identity !== null && checked.version) {
+          kimiPassed = { identity, version: checked.version };
+        }
+        return checked.status;
+      }
       if (client !== "claude-code") {
         const unhandled: never = client;
         return unhandled;
@@ -1388,6 +1448,7 @@ export function createOwnAi({
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
       if (request.client === "qwen-code") return runOnQwen(request);
+      if (request.client === "kimi-code") return runOnKimi(request);
       if (request.client !== "claude-code") {
         const unhandled: never = request.client;
         return unhandled;
@@ -1663,6 +1724,7 @@ export function createOwnAi({
             opencodeData: opencodeDataOf(environment),
             opencodeConfigFile: opencodeConfigFileOf(environment),
             opencodeDb: opencodeDbOf(environment),
+            kimiHome: kimiHomeOf(environment),
           };
         }
         const configFile = join(scratch, "mcp.json");

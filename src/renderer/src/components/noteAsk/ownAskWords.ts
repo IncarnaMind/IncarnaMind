@@ -240,6 +240,7 @@ const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
   codex: "Codex",
   opencode: "OpenCode",
   "qwen-code": "Qwen Code",
+  "kimi-code": "Kimi Code",
 };
 
 /**

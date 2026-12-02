@@ -3979,6 +3979,10 @@ export const en = {
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Qwen Code keeps each conversation’s session files on this computer in its own folder (~/.qwen/projects) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
   "consent.data.own-ai-context.qwen-code":
     "In a note’s conversation, what Qwen Code adds by its own settings: your QWEN.md files, skills, memory, and what your own tool servers, commands, files and web pages give it, as its settings allow",
+  "consent.data.note-requests.kimi-code":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Kimi Code keeps each conversation’s session files on this computer in its own folder (~/.kimi-code/sessions) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
+  "consent.data.own-ai-context.kimi-code":
+    "In a note’s conversation, what Kimi Code adds by its own settings: your AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context":
     "In a note’s conversation, what Claude Code adds by its own settings: your CLAUDE.md files, its memory, your skills, and what your own servers, connectors, commands, files and web pages give it, as its settings allow",
   "consent.data.source-quotes":
@@ -8721,6 +8725,8 @@ export const en = {
     "start your own AI on this computer when you press Check, ask in a note, or ask call help",
   "consent.flow.hosted-agents.purpose.opencode":
     "start OpenCode on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.kimi":
+    "start Kimi Code on this computer when you ask in a note",
   "consent.flow.hosted-agents.purpose.noteAndCheck":
     "start your own AI on this computer when you press Check or ask in a note",
   "consent.flow.agent-install": "Install Claude Code",
@@ -9864,6 +9870,8 @@ export const en = {
     "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
   "agents.connect.background.qwen":
     "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks.",
+  "agents.connect.background.kimi":
+    "Note requests run Kimi Code in the note’s conversation; ask for a check there.",
   "agents.connect.background.managedSettings":
     "Settings on this computer limit {agent} to note conversations; ask for a check in the note’s conversation.",
   "agents.connect.details": "Details",

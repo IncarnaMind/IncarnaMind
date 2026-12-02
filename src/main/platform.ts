@@ -208,6 +208,9 @@ const testOwnOpenCode =
 /** Test-only launch flag: the same for the User's Qwen Code (#4049). */
 const testOwnQwen =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_QWEN : undefined;
+/** Test-only launch flag: the same for the User's Kimi Code (#4049). */
+const testOwnKimi =
+  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_KIMI : undefined;
 /** Test-only launch flag: the run's time bound, in ms, so a spec sees a run end at it without waiting 15 minutes. */
 const testOwnAiRunMs =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_RUN_MS ?? 0) : 0;
@@ -1251,6 +1254,7 @@ export async function createElectronAdapters(
             testOwnCodex ||
             testOwnOpenCode ||
             testOwnQwen ||
+            testOwnKimi ||
             testOwnAiInstalledMs > 0) && {
             ownAi: (() => {
               const runner = createOwnAiWhenPlaced(ownAiPlaces, {
@@ -1258,6 +1262,7 @@ export async function createElectronAdapters(
                 codexCommand: testOwnCodex ?? null,
                 opencodeCommand: testOwnOpenCode ?? null,
                 qwenCommand: testOwnQwen ?? null,
+                kimiCommand: testOwnKimi ?? null,
                 ...(testOwnAiStallMs > 0 && {
                   stallMs: testOwnAiStallMs,
                   codexStallMs: testOwnAiStallMs,

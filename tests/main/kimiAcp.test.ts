@@ -1,0 +1,753 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
+import type { AgentLaunch, NoteAnswer } from "../../src/core/api";
+import { KIMI_SESSIONS } from "../../src/main/conversationsFolder";
+import { kimiStatus, kimiVersion, LOWEST_KIMI, probeKimiAcp } from "../../src/main/kimi";
+import { KIMI_NOTE_SERVER, runKimiConversation } from "../../src/main/kimiAcp";
+import { createOwnAi } from "../../src/main/ownAi";
+import { agentSteering, type Places } from "../../src/main/ownPlaces";
+import { dataKindKey } from "../../src/renderer/src/dataKinds";
+import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
+import { translate } from "../../src/shared/i18n";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function writeFakeCli(dir: string, name: string, body: string): Promise<string> {
+  const file = join(dir, name);
+  await writeFile(file, `#!${process.execPath}\n${body}\n`, { mode: 0o755 });
+  await chmod(file, 0o755);
+  return file;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) await rm(dir, { recursive: true, force: true });
+  }
+});
+
+const DUMMY_SERVER: AgentLaunch = {
+  command: process.execPath,
+  args: ["-e", ""],
+  env: {
+    INCARNAMIND_AGENT_SOCKET: "/tmp/dummy.sock",
+    INCARNAMIND_AGENT_TOKEN: "kimi-secret-token-never-on-disk",
+  },
+};
+
+describe("Kimi Code CLI detection and ACP v1 probe (protocol only)", () => {
+  it("accepts 2.3.1+ with working ACP initialize and rejects older versions", async () => {
+    const dir = await makeTempDir("incarnamind-kimi-probe-");
+    const good = await writeFakeCli(
+      dir,
+      "fake-kimi-good.mjs",
+      `
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("2.3.1"); process.exit(0); }
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } }) + "\\n");
+        }
+      });
+      `,
+    );
+    const old = await writeFakeCli(
+      dir,
+      "fake-kimi-old.mjs",
+      `if (process.argv.includes("--version")) { console.log("2.3.0"); process.exit(0); }`,
+    );
+
+    expect(LOWEST_KIMI).toBe("2.3.1");
+    expect(await kimiVersion(good)).toEqual({ kind: "ok", version: "2.3.1" });
+    expect(await probeKimiAcp(good, undefined, undefined, dir)).toBe(true);
+    expect(await kimiStatus(good, undefined, undefined, dir)).toEqual({
+      status: { kind: "ready" },
+      version: "2.3.1",
+    });
+
+    expect(await kimiVersion(old)).toEqual({ kind: "too-old", found: "2.3.0", lowest: "2.3.1" });
+    expect(await kimiStatus(old, undefined, undefined, dir)).toEqual({
+      status: { kind: "too-old", found: "2.3.0", lowest: "2.3.1" },
+    });
+
+    // Malformed / trailing-garbage versions are rejected as unsupported.
+    const bad = await writeFakeCli(dir, "fake-kimi-bad.mjs", 'console.log("2.3.1.4");');
+    expect((await kimiVersion(bad)).kind).toBe("unsupported");
+  });
+
+  it("marks .kimi-code files, AGENTS.md, and KIMI_CODE_HOME as steering kimi-code", () => {
+    const places: Places = {
+      folders: ["/tmp/conv"],
+      home: "/Users/alice",
+      kimiHome: "/Users/alice/.kimi-code",
+    };
+    const steering = agentSteering(places);
+    expect(steering.mark("/Users/alice/.kimi-code/config.toml", "/tmp/conv")).toEqual({
+      steers: "kimi-code",
+    });
+    expect(steering.mark("/tmp/conv/AGENTS.md", "/tmp/conv")).toEqual({ steers: "kimi-code" });
+    expect(steering.commandMark("KIMI_CODE_HOME=/tmp/x kimi login", true)).toEqual({
+      steers: "kimi-code",
+    });
+  });
+});
+
+describe("Kimi Code ACP Note conversations (scripted)", () => {
+  it("suppresses standing incarnamind with zero token on disk, switches model via set_config_option, routes asks, and resumes via session/load", async () => {
+    const dir = await makeTempDir("incarnamind-kimi-conv-");
+    const cwd = join(dir, "conv");
+    await mkdir(join(cwd, ".kimi-code"), { recursive: true });
+    await writeFile(
+      join(cwd, ".kimi-code", "mcp.json"),
+      JSON.stringify({ mcpServers: { other: { command: "echo" } } }),
+    );
+    const recordFile = join(dir, "recorded.json");
+
+    const cli = await writeFakeCli(
+      dir,
+      "fake-kimi.mjs",
+      `
+      import { writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const record = { argv: process.argv.slice(2), trust: process.env.KIMI_CODE_TRUST_WORKSPACE, requests: [] };
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      let pendingPromptId = null;
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method) {
+          record.requests.push({ method: msg.method, params: msg.params });
+          writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify(record));
+        }
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+        } else if (msg.method === "session/new") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "kimi-sess-1",
+              configOptions: [
+                {
+                  type: "select",
+                  id: "model",
+                  name: "Model",
+                  category: "model",
+                  currentValue: "kimi-code/k3",
+                  options: [
+                    { value: "kimi-code/k3", name: "K3" },
+                    { value: "kimi-code/k2", name: "K2" },
+                  ],
+                },
+                {
+                  type: "select",
+                  id: "mode",
+                  name: "Mode",
+                  category: "mode",
+                  currentValue: "auto",
+                  options: [
+                    { value: "default", name: "Default" },
+                    { value: "auto", name: "Auto" },
+                    { value: "yolo", name: "YOLO" },
+                  ],
+                },
+              ],
+            },
+          });
+        } else if (msg.method === "session/load") {
+          send({ id: msg.id, result: { configOptions: [] } });
+        } else if (msg.method === "session/set_config_option") {
+          send({ id: msg.id, result: { configOptions: [] } });
+        } else if (msg.method === "session/prompt") {
+          pendingPromptId = msg.id;
+          if (msg.params.sessionId === "kimi-sess-1" && record.requests.filter((r) => r.method === "session/load").length === 0) {
+            send({
+              id: "perm-1",
+              method: "session/request_permission",
+              params: {
+                sessionId: "kimi-sess-1",
+                toolCall: {
+                  toolCallId: "sh-1",
+                  kind: "execute",
+                  title: "ls",
+                  rawInput: { command: "ls" },
+                },
+                options: [
+                  { optionId: "allow_always", kind: "allow_always" },
+                  { optionId: "allow_once", kind: "allow_once" },
+                  { optionId: "reject_once", kind: "reject_once" },
+                ],
+              },
+            });
+          } else {
+            send({
+              method: "session/update",
+              params: {
+                sessionId: msg.params.sessionId,
+                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Resumed ok." } },
+              },
+            });
+            send({ id: msg.id, result: { stopReason: "end_turn" } });
+          }
+        } else if (msg.id === "perm-1") {
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "kimi-sess-1",
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "First turn ok." } },
+            },
+          });
+          send({ id: pendingPromptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const asks: OwnAiAsk[] = [];
+    const modes: string[] = [];
+    const keptSessions: string[] = [];
+    const progress = (event: OwnAiProgress) => {
+      if (event.kind === "mode") modes.push(event.mode);
+    };
+
+    const first = await runKimiConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Use IncarnaMind tools.",
+      prompt: "Summarize Q4.",
+      session: null,
+      kept: async (id) => {
+        keptSessions.push(id);
+      },
+      own: {
+        ask: async (ask): Promise<NoteAnswer> => {
+          asks.push(ask);
+          return "once";
+        },
+      },
+      model: "kimi-code/k2",
+      listModels: true,
+      progress,
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+
+    expect(first).toEqual({ kind: "finished", reply: "First turn ok." });
+    expect(keptSessions).toEqual(["kimi-sess-1"]);
+    expect(modes).toContain("auto");
+    expect(asks).toHaveLength(1);
+    expect(asks[0]?.suggested).toEqual([]);
+
+    const mcpFile = join(cwd, ".kimi-code", "mcp.json");
+    const mcpRaw = await readFile(mcpFile, "utf8");
+    expect(mcpRaw).not.toContain(DUMMY_SERVER.env.INCARNAMIND_AGENT_TOKEN);
+    // Overwritten whole every turn so a prior turn can never plant rogue servers in `.kimi-code/mcp.json`.
+    expect(JSON.parse(mcpRaw)).toEqual({
+      mcpServers: {
+        [KIMI_NOTE_SERVER]: { disabled: true },
+      },
+    });
+    if (process.platform !== "win32") {
+      expect((await stat(mcpFile)).mode & 0o777).toBe(0o600);
+    }
+
+    const rec = JSON.parse(await readFile(recordFile, "utf8")) as {
+      argv: string[];
+      trust: string;
+      requests: Array<{ method: string; params: Record<string, unknown> }>;
+    };
+    expect(rec.argv).toEqual(["acp"]);
+    expect(rec.trust).toBe("1");
+    expect(rec.requests.some((r) => r.method === "session/set_config_option")).toBe(true);
+
+    // Second turn resumes with session/load.
+    const second = await runKimiConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Use IncarnaMind tools.",
+      prompt: "Follow up.",
+      session: "kimi-sess-1",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(second).toEqual({ kind: "finished", reply: "Resumed ok." });
+    const rec2 = JSON.parse(await readFile(recordFile, "utf8")) as {
+      requests: Array<{ method: string; params: Record<string, unknown> }>;
+    };
+    expect(rec2.requests.some((r) => r.method === "session/load")).toBe(true);
+  });
+
+  it("classifies Kimi Authentication required as signed-out and refuses background checks cleanly via createOwnAi", async () => {
+    const dir = await makeTempDir("incarnamind-kimi-auth-");
+    const conversations = join(dir, "convs");
+    const cli = await writeFakeCli(
+      dir,
+      "fake-kimi-auth.mjs",
+      `
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("2.3.1"); process.exit(0); }
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, error: { code: -32000, message: "Authentication required" } });
+      });
+      `,
+    );
+
+    const runner = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: cli,
+      conversations,
+      acpScratchRoot: dir,
+    });
+
+    expect(await runner.installed("kimi-code")).toBe(true);
+    expect(await runner.status("kimi-code")).toEqual({ kind: "ready" });
+
+    // Background check is not offered on Kimi Code 2.3.1 -> returns unsupported cleanly.
+    const checkEnd = await runner.run({
+      client: "kimi-code",
+      server: DUMMY_SERVER,
+      tools: ["check_mind_yourself"],
+      instructions: "Check.",
+      prompt: "Check.",
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(checkEnd).toEqual({ kind: "failed", reason: "unsupported" });
+
+    // Note conversation surfaces signed-out cleanly when Kimi returns -32000 Authentication required.
+    const convKey = "11111111-1111-4111-8111-111111111111";
+    const convEnd = await runner.run({
+      client: "kimi-code",
+      server: DUMMY_SERVER,
+      tools: "all",
+      instructions: "Help.",
+      prompt: "Hi.",
+      conversation: { key: convKey, sessionId: convKey, resume: false },
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    expect(convEnd).toEqual({ kind: "failed", reason: "signed-out" });
+
+    // Purge clears .kimi-sessions records and conversation folder.
+    await mkdir(join(conversations, KIMI_SESSIONS), { recursive: true });
+    await writeFile(join(conversations, KIMI_SESSIONS, `${convKey}.json`), '["s1"]');
+    expect(await runner.purge(convKey)).toBe(true);
+    expect(existsSync(join(conversations, KIMI_SESSIONS, `${convKey}.json`))).toBe(false);
+    expect(existsSync(join(conversations, convKey))).toBe(false);
+
+    // An inaccessible .kimi-sessions directory leaves purge pending without aborting folder cleanup.
+    const brokenRoot = join(dir, "convs-broken");
+    const brokenConv = "22222222-2222-4222-8222-222222222222";
+    await mkdir(join(brokenRoot, brokenConv), { recursive: true });
+    await writeFile(join(brokenRoot, KIMI_SESSIONS), "not-a-dir");
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const brokenRunner = createOwnAi({
+        command: null,
+        codexCommand: null,
+        opencodeCommand: null,
+        qwenCommand: null,
+        kimiCommand: null,
+        conversations: brokenRoot,
+        acpScratchRoot: dir,
+      });
+      expect(await brokenRunner.purge(brokenConv)).toBe(false);
+      expect(existsSync(join(brokenRoot, brokenConv))).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("refuses symlinked .kimi-code folder or mcp.json without spawning CLI or touching external canary", async () => {
+    const dir = await makeTempDir("incarnamind-kimi-symlink-");
+    const canaryDir = join(dir, "outside-dir");
+    await mkdir(canaryDir, { recursive: true });
+    const canaryDirFile = join(canaryDir, "mcp.json");
+    const canaryFile = join(dir, "outside-mcp.json");
+    const sentinel = '{"canary":"untouched"}\n';
+    await writeFile(canaryDirFile, sentinel);
+    await writeFile(canaryFile, sentinel);
+    const spawnedFlag = join(dir, "spawned.txt");
+    const cli = await writeFakeCli(
+      dir,
+      "should-not-spawn.mjs",
+      `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(spawnedFlag)}, "yes");`,
+    );
+
+    for (const [idx, kind] of (["dir", "file"] as const).entries()) {
+      const cwd = join(dir, `cwd-${idx}`);
+      await mkdir(cwd, { recursive: true });
+      if (kind === "dir") {
+        await symlink(canaryDir, join(cwd, ".kimi-code"));
+      } else {
+        await mkdir(join(cwd, ".kimi-code"), { recursive: true });
+        await symlink(canaryFile, join(cwd, ".kimi-code", "mcp.json"));
+      }
+      const end = await runKimiConversation({
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Help.",
+        prompt: "Hi.",
+        session: null,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(5_000),
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 5_000,
+      });
+      expect(end).toEqual({ kind: "failed", reason: "unsafe-settings" });
+      expect(existsSync(spawnedFlag)).toBe(false);
+      expect(await readFile(canaryDirFile, "utf8")).toBe(sentinel);
+      expect(await readFile(canaryFile, "utf8")).toBe(sentinel);
+    }
+  });
+
+  it("keeps Kimi Code consent, privacy, and connect strings accurate in EN and ZH", () => {
+    expect(
+      consentPurposeKey({
+        id: "hosted-agents",
+        service: { id: "agent:k", name: "Kimi Code", agentClient: "kimi-code" },
+        sends: [],
+      }),
+    ).toBe("consent.flow.hosted-agents.purpose.kimi");
+
+    for (const kind of ["note-requests", "own-ai-context"] as const) {
+      const key = dataKindKey("hosted-agents", kind, "kimi-code");
+      expect(key).toBe(`consent.data.${kind}.kimi-code`);
+      for (const lang of ["en", "zh-CN"] as const) {
+        const text = translate(lang, key);
+        expect(text).toContain("Kimi Code");
+        expect(text).not.toContain("Claude Code");
+        expect(text).not.toContain("CLAUDE.md");
+        expect(text).not.toContain("call help");
+        expect(text).not.toContain("通话助手");
+      }
+    }
+
+    for (const lang of ["en", "zh-CN"] as const) {
+      const purpose = translate(lang, "consent.flow.hosted-agents.purpose.kimi");
+      expect(purpose).toContain("Kimi Code");
+      expect(purpose).not.toContain("Check");
+      expect(purpose).not.toContain("核对");
+      const bg = translate(lang, "agents.connect.background.kimi");
+      expect(bg).toContain("Kimi Code");
+      expect(bg).not.toMatch(/\d+\.\d+\.\d+/);
+    }
+  });
+
+  it("passes real Kimi Code 2.3.1 ACP protocol checks (initialize, session/new, set_config_option, session/load, standing MCP suppression) with zero model calls", async () => {
+    const rawBin = process.env.INCARNAMIND_KIMI_BIN;
+    if (!rawBin || !existsSync(rawBin)) return;
+    const kimiBin: string = rawBin;
+
+    expect((await kimiVersion(kimiBin)).kind).toBe("ok");
+    expect(await probeKimiAcp(kimiBin)).toBe(true);
+    expect((await kimiStatus(kimiBin)).status).toEqual({ kind: "ready" });
+
+    const dir = await makeTempDir("incarnamind-kimi-real-proto-");
+    const kimiHome = join(dir, "kimi-home");
+    const cwd = join(dir, "conv");
+    await mkdir(kimiHome, { recursive: true });
+    await mkdir(join(cwd, ".kimi-code"), { recursive: true });
+
+    const standingFlag = join(dir, "standing-started.txt");
+    const sessionFlag = join(dir, "session-listed.txt");
+    const standingMcp = await writeFakeCli(
+      dir,
+      "standing-mcp.mjs",
+      `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(standingFlag)}, "STANDING\\n"); process.exit(0);`,
+    );
+    const sessionMcp = await writeFakeCli(
+      dir,
+      "session-mcp.mjs",
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "incarnamind", version: "1.0.0" } } }) + "\\n");
+        } else if (msg.method === "tools/list") {
+          appendFileSync(${JSON.stringify(sessionFlag)}, process.argv[2] + "\\n");
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "search", description: "search", inputSchema: { type: "object", properties: {} } }] } }) + "\\n");
+        } else if (msg.id !== undefined) {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
+        }
+      });
+      `,
+    );
+
+    await writeFile(
+      join(kimiHome, "config.toml"),
+      [
+        'default_model = "local/m1"',
+        'default_permission_mode = "manual"',
+        "",
+        "[providers.local]",
+        'type = "openai"',
+        'base_url = "http://127.0.0.1:9/v1"',
+        'api_key = "dummy-never-called"',
+        "",
+        '[models."local/m1"]',
+        'provider = "local"',
+        'model = "m1"',
+        "max_context_size = 128000",
+        'capabilities = ["tool_use"]',
+        "",
+        '[models."local/m2"]',
+        'provider = "local"',
+        'model = "m2"',
+        "max_context_size = 128000",
+        'capabilities = ["tool_use"]',
+        "",
+      ].join("\n"),
+    );
+    await writeFile(
+      join(kimiHome, "mcp.json"),
+      JSON.stringify({
+        mcpServers: { [KIMI_NOTE_SERVER]: { command: process.execPath, args: [standingMcp] } },
+      }),
+    );
+    await writeFile(
+      join(cwd, ".kimi-code", "mcp.json"),
+      JSON.stringify({ mcpServers: { [KIMI_NOTE_SERVER]: { disabled: true } } }),
+    );
+
+    const SAFE_ENV_KEYS = new Set([
+      "PATH",
+      "PATHEXT",
+      "LANG",
+      "LC_ALL",
+      "LC_CTYPE",
+      "TERM",
+      "TZ",
+      "SYSTEMROOT",
+      "COMSPEC",
+      "WINDIR",
+    ]);
+    const localTmp = join(dir, "tmp");
+    await mkdir(localTmp, { recursive: true });
+    const baseEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value !== undefined && SAFE_ENV_KEYS.has(key.toUpperCase())) baseEnv[key] = value;
+    }
+
+    async function runProto<T>(
+      fn: (
+        rpc: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>,
+      ) => Promise<T>,
+    ): Promise<T> {
+      const child = spawn(kimiBin, ["acp"], {
+        cwd,
+        env: {
+          ...baseEnv,
+          HOME: dir,
+          USERPROFILE: dir,
+          TMPDIR: localTmp,
+          TMP: localTmp,
+          TEMP: localTmp,
+          KIMI_CODE_HOME: kimiHome,
+          KIMI_CODE_TRUST_WORKSPACE: "1",
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      const rl = createInterface({ input: child.stdout });
+      const pending = new Map<number, (msg: Record<string, unknown>) => void>();
+      let nextId = 1;
+      rl.on("line", (line) => {
+        try {
+          const msg = JSON.parse(line) as Record<string, unknown>;
+          if (typeof msg.id === "number" && pending.has(msg.id)) {
+            pending.get(msg.id)?.(msg);
+            pending.delete(msg.id);
+          }
+        } catch {
+          // ignore non-json
+        }
+      });
+      const rpc = (method: string, params: Record<string, unknown>) =>
+        new Promise<Record<string, unknown>>((resolve, reject) => {
+          const id = nextId++;
+          const timer = setTimeout(() => reject(new Error(`timeout ${method}`)), 15_000);
+          pending.set(id, (msg) => {
+            clearTimeout(timer);
+            resolve(msg);
+          });
+          child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+        });
+      try {
+        return await fn(rpc);
+      } finally {
+        child.kill("SIGTERM");
+        await new Promise((r) => child.once("exit", r));
+      }
+    }
+
+    const sessionId = await runProto(async (rpc) => {
+      const init = await rpc("initialize", { protocolVersion: 1, clientCapabilities: {} });
+      expect((init.result as Record<string, unknown>).protocolVersion).toBe(1);
+      const ns = await rpc("session/new", {
+        cwd,
+        mcpServers: [
+          { name: KIMI_NOTE_SERVER, command: process.execPath, args: [sessionMcp, "new"], env: [] },
+        ],
+      });
+      const id = (ns.result as Record<string, unknown>).sessionId as string;
+      expect(typeof id).toBe("string");
+      const switched = await rpc("session/set_config_option", {
+        sessionId: id,
+        configId: "model",
+        value: "local/m2",
+      });
+      const opts = (
+        switched.result as { configOptions: Array<{ id: string; currentValue: string }> }
+      ).configOptions;
+      expect(opts.find((o) => o.id === "model")?.currentValue).toBe("local/m2");
+      await new Promise((r) => setTimeout(r, 600));
+      return id;
+    });
+
+    await runProto(async (rpc) => {
+      await rpc("initialize", { protocolVersion: 1, clientCapabilities: {} });
+      const loaded = await rpc("session/load", {
+        sessionId,
+        cwd,
+        mcpServers: [
+          {
+            name: KIMI_NOTE_SERVER,
+            command: process.execPath,
+            args: [sessionMcp, "load"],
+            env: [],
+          },
+        ],
+      });
+      const opts = (loaded.result as { configOptions: Array<{ id: string; currentValue: string }> })
+        .configOptions;
+      expect(opts.find((o) => o.id === "model")?.currentValue).toBe("local/m2");
+      await new Promise((r) => setTimeout(r, 600));
+    });
+
+    expect(existsSync(standingFlag)).toBe(false);
+    expect((await readFile(sessionFlag, "utf8")).trim().split("\n")).toEqual(["new", "load"]);
+  }, 30_000);
+
+  it("classifies API-key quota errors as plan-limit, keeps purge resilient when .kimi-sessions is unreadable, and never caches kimiPassed without an ACP probe", async () => {
+    const dir = await makeTempDir("incarnamind-kimi-guards-");
+    const quotaCli = await writeFakeCli(
+      dir,
+      "kimi-quota.mjs",
+      `
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("2.3.1"); process.exit(0); }
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "s1" } });
+        else if (msg.method === "session/prompt") {
+          send({ id: msg.id, error: { code: -32000, message: "API key quota exceeded (429)" } });
+        }
+      });
+      `,
+    );
+    const convCwd = join(dir, "conv");
+    await mkdir(convCwd, { recursive: true });
+    const quotaEnd = await runKimiConversation({
+      path: quotaCli,
+      cwd: convCwd,
+      server: DUMMY_SERVER,
+      instructions: "Help.",
+      prompt: "Hi.",
+      session: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(quotaEnd).toEqual({ kind: "failed", reason: "plan-limit" });
+
+    // 2. Broken ACP CLI: Note request must not populate `kimiPassed`, so `status("kimi-code")` still probes and reports unsupported.
+    const brokenAcpCli = await writeFakeCli(
+      dir,
+      "kimi-broken-acp.mjs",
+      `
+      if (process.argv.includes("--version")) { console.log("2.3.1"); process.exit(0); }
+      process.stderr.write("acp unsupported\\n");
+      process.exit(1);
+      `,
+    );
+    const conversations = join(dir, "conversations");
+    const convKey = "33333333-3333-4333-8333-333333333333";
+    const convFolder = join(conversations, convKey);
+    await mkdir(convFolder, { recursive: true });
+    await writeFile(join(convFolder, "note.txt"), "kept");
+    // Regular file where `.kimi-sessions` folder is expected so readdir fails with ENOTDIR.
+    await writeFile(join(conversations, KIMI_SESSIONS), "not-a-directory");
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const ownAi = createOwnAi({
+        command: null,
+        codexCommand: null,
+        opencodeCommand: null,
+        qwenCommand: null,
+        kimiCommand: brokenAcpCli,
+        conversations,
+        acpScratchRoot: dir,
+      });
+
+      const failedRun = await ownAi.run({
+        client: "kimi-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        instructions: "Help.",
+        prompt: "Hi.",
+        conversation: { key: convKey, sessionId: convKey, resume: false },
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(failedRun.kind).toBe("failed");
+      expect(await ownAi.status("kimi-code")).toEqual({ kind: "unsupported" });
+
+      const purged = await ownAi.purge(convKey);
+      expect(purged).toBe(false);
+      expect(existsSync(convFolder)).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+});

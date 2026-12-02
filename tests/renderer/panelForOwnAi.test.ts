@@ -960,12 +960,12 @@ describe("the line about words handed over (#3612)", () => {
 });
 
 describe("NoteFootAsk tells where to ask for a CLI program that doesn't run in a Note (#4049)", () => {
-  test("shows one line for Kimi Code (EN and ZH) and keeps desktop chat apps on the pill alone", async () => {
-    const kimi: AgentPairing = {
+  test("shows one line for Cursor (EN and ZH) and keeps desktop chat apps on the pill alone", async () => {
+    const cursor: AgentPairing = {
       ...CLAUDE,
-      id: "pairing-kimi",
-      name: "Kimi Code",
-      client: "kimi-code",
+      id: "pairing-cursor",
+      name: "Cursor",
+      client: "cursor",
     };
     const desktop: AgentPairing = {
       ...CLAUDE,
@@ -1000,25 +1000,26 @@ describe("NoteFootAsk tells where to ask for a CLI program that doesn't run in a
     };
 
     try {
-      const enKimi = await mountFoot(kimi, "en");
-      expect(enKimi.hasPill).toBe(true);
-      expect(enKimi.line).toBe("Kimi Code doesn’t run in a note — ask it in its own window.");
+      const enCursor = await mountFoot(cursor, "en");
+      expect(enCursor.hasPill).toBe(true);
+      expect(enCursor.line).toBe("Cursor doesn’t run in a note — ask it in its own window.");
 
-      const zhKimi = await mountFoot(kimi, "zh-CN");
-      expect(zhKimi.hasPill).toBe(true);
-      expect(zhKimi.line).toBe("Kimi Code 不能在笔记里运行，请在它自己的窗口中提问。");
+      const zhCursor = await mountFoot(cursor, "zh-CN");
+      expect(zhCursor.hasPill).toBe(true);
+      expect(zhCursor.line).toBe("Cursor 不能在笔记里运行，请在它自己的窗口中提问。");
 
       const enDesktop = await mountFoot(desktop, "en");
       expect(enDesktop.hasPill).toBe(true);
       expect(enDesktop.line).toBeNull();
 
-      // A program that runs in a Note (Claude Code, Codex, OpenCode, Qwen Code) never
+      // A program that runs in a Note (Claude Code, Codex, OpenCode, Qwen Code, Kimi Code) never
       // reads "doesn't run in a note" even when its command is missing (`runsHere = []`).
       for (const [client, name] of [
         ["claude-code", "Claude Code"],
         ["codex", "Codex"],
         ["opencode", "OpenCode"],
         ["qwen-code", "Qwen Code"],
+        ["kimi-code", "Kimi Code"],
       ] as const) {
         const missingNoteRunner: AgentPairing = {
           ...CLAUDE,

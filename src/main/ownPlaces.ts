@@ -36,6 +36,8 @@ export interface Places {
   opencodeConfigFile?: string;
   /** OpenCode's explicit database path (`OPENCODE_DB`), if set in the login shell environment. */
   opencodeDb?: string;
+  /** Kimi Code's home folder (`KIMI_CODE_HOME`, else `~/.kimi-code`). */
+  kimiHome?: string;
 }
 
 // On Windows the system's own resolver also gives a short 8.3 name (CLAUDE~1) its long one.
@@ -558,6 +560,10 @@ export const opencodeDbOf = (
   environment: Readonly<Record<string, string | undefined>>,
 ): string | undefined => environment.OPENCODE_DB?.trim() || undefined;
 
+/** Kimi Code's home folder: `KIMI_CODE_HOME`, else `~/.kimi-code`. */
+export const kimiHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
+  environment.KIMI_CODE_HOME || join(environment.HOME || homedir(), ".kimi-code");
+
 export const expandHome = (value: string, home: string): string =>
   value === "~"
     ? home
@@ -591,6 +597,7 @@ const steeringLists = (
   opencodeData: string,
   opencodeConfigFile: string | undefined,
   opencodeDb: string | undefined,
+  kimiHome: string,
 ): [Steered, SteeringNames][] => [
   [
     "claude-code",
@@ -687,6 +694,24 @@ const steeringLists = (
       ),
     },
   ],
+  [
+    "kimi-code",
+    {
+      files: new Set(["agents.md"]),
+      folders: new Set([".kimi-code"]),
+      near: ["AGENTS.md", ".kimi-code"],
+      own: () => [...new Set([kimiHome, join(home, ".kimi-code")])],
+      named: new RegExp(
+        [
+          String.raw`agents\.md|\.kimi-code(?:$|[^\w.-])`,
+          "KIMI_CODE_HOME",
+          String.raw`\bkimi\s+(?:provider|login|migrate)\b`,
+          asPattern(kimiHome),
+        ].join("|"),
+        "i",
+      ),
+    },
+  ],
 ];
 
 function allSteering(
@@ -696,6 +721,7 @@ function allSteering(
   opencodeData: string,
   opencodeConfigFile: string | undefined,
   opencodeDb: string | undefined,
+  kimiHome: string,
 ) {
   const lists = steeringLists(
     home,
@@ -704,6 +730,7 @@ function allSteering(
     opencodeData,
     opencodeConfigFile,
     opencodeDb,
+    kimiHome,
   ).map(([agent, names]) => [agent, steeringOf(names)] as const);
   const steering = (path: string, cwd: string) => {
     const found = lists.map(([agent, each]) => [agent, each.steering(path, cwd)] as const);
@@ -740,6 +767,7 @@ export function agentSteering(places: Places) {
   const opencodeData = places.opencodeData || join(home, ".local", "share", "opencode");
   const opencodeConfigFile = places.opencodeConfigFile?.trim() || undefined;
   const opencodeDb = places.opencodeDb?.trim() || undefined;
+  const kimiHome = places.kimiHome || join(home, ".kimi-code");
   const at = [
     home,
     codexHome,
@@ -747,6 +775,7 @@ export function agentSteering(places: Places) {
     opencodeData,
     opencodeConfigFile ?? "",
     opencodeDb ?? "",
+    kimiHome,
   ].join("\u0000");
   const found = kept.get(at);
   if (found) return found;
@@ -757,6 +786,7 @@ export function agentSteering(places: Places) {
     opencodeData,
     opencodeConfigFile,
     opencodeDb,
+    kimiHome,
   );
   kept.set(at, steering);
   return steering;

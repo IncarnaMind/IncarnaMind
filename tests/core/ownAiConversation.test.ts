@@ -1005,6 +1005,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "codex",
       "opencode",
       "qwen-code",
+      "kimi-code",
     ]);
     const away = await written({ ...run.adapter, installed: async () => false });
     expect(await away.core.ownAiRunsHere()).toEqual([]);
@@ -4823,7 +4824,13 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       return { kind: "finished", reply: "Counted." };
     });
     const { core, mindId, ended, consents } = await written(run.adapter, { client: "codex" });
-    expect(await core.ownAiRunsHere()).toEqual(["claude-code", "codex", "opencode", "qwen-code"]);
+    expect(await core.ownAiRunsHere()).toEqual([
+      "claude-code",
+      "codex",
+      "opencode",
+      "qwen-code",
+      "kimi-code",
+    ]);
     const firstStart = await core.askInNote({ mindId, words: "count the late crossings" });
     expect(firstStart.kind).toBe("started");
     const convId = convOf(firstStart);

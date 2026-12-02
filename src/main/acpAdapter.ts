@@ -23,6 +23,7 @@ import { keptBytes, told } from "./keptBytes";
 import {
   agentSteering,
   codexHomeOf,
+  kimiHomeOf,
   opencodeConfigFileOf,
   opencodeConfigOf,
   opencodeDataOf,
@@ -544,6 +545,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       opencodeData: opencodeDataOf(environment),
       opencodeConfigFile: opencodeConfigFileOf(environment),
       opencodeDb: opencodeDbOf(environment),
+      kimiHome: kimiHomeOf(environment),
     };
     const steering = agentSteering(places);
 
