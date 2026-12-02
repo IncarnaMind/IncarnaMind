@@ -192,11 +192,7 @@ export interface CheckTask {
   drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
 }
 
-/**
- * One check's sentences shared out to the runs that judge them side by side (#3946): each draw
- * takes the next sentences in the Note's order that no task holds, numbered on from the last
- * draw's, so a number names one sentence in the whole check.
- */
+/** Per-conversation, per-Note sentence numbering carried across turns and into a CheckShare (#4057). */
 export interface CheckNumbering {
   /** Number first handed to each sentence line in this conversation on this Note (#4057). */
   readonly numberOf: Map<string, number>;
@@ -209,6 +205,12 @@ export const newCheckNumbering = (): CheckNumbering => ({
   next: 1,
 });
 
+/**
+ * One check's sentences shared out to the runs that judge them side by side (#3946): each draw
+ * takes the next sentences in the Note's order that no task holds. Across parties sharing one
+ * `CheckShare`, a task and a sentence number together name one sentence, and each party sees only
+ * its own numbers (#4057).
+ */
 export interface CheckDraw {
   share: CheckShare;
   most: number;

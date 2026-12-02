@@ -7105,8 +7105,9 @@ export function createAgentAccess(
 
   /**
    * Refuses, whole, a report in a check IncarnaMind started that names a task this connection
-   * wasn't given, or a sentence its task doesn't hold: a sentence's number names one sentence in
-   * the whole check, and a result meant for another lands on none (#3946).
+   * wasn't given, or a sentence its task doesn't hold: across parties sharing a `CheckShare`, a
+   * task and a sentence number together name one sentence, each party sees only its own numbers,
+   * and a result meant for another lands on none (#3946, #4057).
    */
   const inItsTask = (share: CheckShare, task: string, numbers: readonly number[]) => {
     const holds = (each: string) => share.tasks.get(each);

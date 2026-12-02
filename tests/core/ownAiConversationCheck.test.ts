@@ -3107,4 +3107,162 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       cleanup();
     }
   }, 60_000);
+
+  // Outer `finally` in `noteCheckShares.ts` ends every remaining Note's lease when an earlier Note
+  // throws during `finish`, and `ownRun.ts` `finally` clears `running` when `offReach` or `endGrant`
+  // throws so the Check button can start again (#4057).
+  it("releases remaining Note leases when finish throws on the first Note, and clears running on offReach/endGrant throw", async () => {
+    // 1. Two Notes held on one turn: throw on the first Note inside finish -> second Note's lease ends.
+    const convShares = createNoteCheckShares();
+    const convBaseLog = captureLog();
+    const throwingConvLog: Logger = {
+      ...convBaseLog,
+      warn: (event, fields) => {
+        if (event === "agents.ownAiConversation.finalizeUnkeptFailed") {
+          throw new Error("first-note-boom");
+        }
+        convBaseLog.warn(event, fields);
+      },
+    };
+    const turnChecks = createTurnChecks({
+      acquireShare: (id, numbering) => convShares.acquire(id, numbering),
+      finalizeUnkept: (id) => {
+        if (id === "mind-outer-1") throw new Error("boom-1");
+        return 0;
+      },
+      log: throwingConvLog,
+    });
+    const share1 = turnChecks.share("mind-outer-1", true);
+    const share2 = turnChecks.share("mind-outer-2", true);
+    expect(share1).toBeDefined();
+    expect(share2).toBeDefined();
+    if (!share1 || !share2) return;
+    share1.all.add("line-1");
+    share1.held.set("line-1", "task-1");
+    turnChecks.claim("mind-outer-1", "task-1");
+    share2.all.add("line-2");
+    share2.held.set("line-2", "task-2");
+    turnChecks.claim("mind-outer-2", "task-2");
+
+    expect(() => turnChecks.finish(true, "conv-outer:")).toThrow("first-note-boom");
+    // Second Note's lease was ended by the outer finally, so its next check starts with a fresh share.
+    const nextLease2 = convShares.acquire("mind-outer-2");
+    expect(nextLease2.share.held.size).toBe(0);
+    expect(nextLease2.share.all.size).toBe(0);
+    nextLease2.end();
+
+    // 2. Throw from `offReach` before `running.delete` inside try -> Check button can still start
+    //    again because `finally` deletes `target.targetId` from `running`.
+    const shares = createNoteCheckShares();
+    const baseLog = captureLog();
+    const endedEvents: OwnAiCheckEnd[] = [];
+    let throwInOffReach = true;
+    const pairing = {
+      id: "p-offReach",
+      name: "Claude Code",
+      client: "claude-code" as const,
+      folderIds: ["f-1"],
+      propose: true,
+      lastUsedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const fakeOwnAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      folder: async () => "/tmp/unused",
+      choosesModes: () => false,
+      purge: async () => true,
+      run: async ({ started }) => {
+        started?.();
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+    const checks = createOwnAiChecks({
+      runner: fakeOwnAi,
+      askable: () => [pairing],
+      consented: async () => true,
+      stillReading: () => false,
+      checkGrant: () => ({
+        launch: { command: "noop", args: [], env: {} },
+        end: async () => undefined,
+      }),
+      acquireShare: (id) => shares.acquire(id),
+      titleOf: () => "Throw in offReach",
+      progress: (_id, activeShare) => ({
+        done: activeShare.landed.size,
+        total: activeShare.all.size,
+        pending: 0,
+      }),
+      heldBack: () => null,
+      onReachChange: () => () => {
+        if (throwInOffReach) throw new Error("off-reach-boom");
+      },
+      ended: (ev) => endedEvents.push(ev),
+      lifetime: new AbortController().signal,
+      log: baseLog,
+    });
+    const mindId = "mind-offReach";
+    expect((await checks.check(mindId)).kind).toBe("started");
+    await expect
+      .poll(() => baseLog.lines.some((line) => line.includes("ownCheckFinishFailed")), {
+        timeout: 5_000,
+      })
+      .toBe(true);
+    throwInOffReach = false;
+    const retry = await checks.check(mindId);
+    expect(retry.kind).toBe("started");
+    await expect.poll(() => endedEvents.length, { timeout: 5_000 }).toBe(1);
+  });
+
+  // Deleting a conversation clears its per-Note sentence numbering, so a new conversation on that
+  // Note starts numbering again from 1 (#4057).
+  it("clears conversation sentence numbering when the conversation is deleted", async () => {
+    let turn = 0;
+    const drawnNumbers: number[][] = [];
+    const { adapter } = runner(async (agent, request) => {
+      turn += 1;
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const cites = new Map<string, string>();
+      const drawn = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      drawnNumbers.push(drawn.sentences.map((s) => s.n));
+      if (turn === 1) {
+        // Report only sentence 1 (n=1), leaving sentence 2 (n=2) unchecked.
+        await reportBatch(
+          agent,
+          mindId,
+          drawn.task,
+          drawn.sentences.slice(0, 1),
+          drawn.passages,
+          cites,
+        );
+        return { kind: "finished", reply: "Checked sentence 1 only." };
+      }
+      await reportBatch(agent, mindId, drawn.task, drawn.sentences, drawn.passages, cites);
+      return { kind: "finished", reply: "Checked remaining sentence." };
+    });
+
+    const { core, mindId, ended, cleanup } = await setupNote(adapter, {
+      sentenceCount: 2,
+      client: "claude-code",
+    });
+    try {
+      const first = await core.askInNote({ mindId, words: "Check sentence 1." });
+      expect(first.kind).toBe("started");
+      if (first.kind !== "started") return;
+      await ended(1);
+      expect(drawnNumbers[0]).toEqual([1, 2]);
+
+      await core.deleteNoteConversation(first.conversationId);
+
+      const second = await core.askInNote({ mindId, words: "Check the rest." });
+      expect(second.kind).toBe("started");
+      await ended(2);
+      // New conversation on the same Note starts fresh from 1 rather than keeping n=2.
+      expect(drawnNumbers[1]).toEqual([1]);
+    } finally {
+      cleanup();
+    }
+  });
 });
