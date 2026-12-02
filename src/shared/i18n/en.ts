@@ -9633,7 +9633,7 @@ export const en = {
   "agents.connect.background.gemini":
     "Checks and note requests run Gemini CLI in the background on your Gemini CLI sign-in or API key.",
   "agents.connect.background.qwen":
-    "Note requests run Qwen Code in the background; background checks run only on verified versions (0.29.1).",
+    "Note requests run Qwen Code in the background; background checks run only on versions IncarnaMind has checked.",
   "agents.connect.details": "Details",
   "agents.connect.fileChange": "IncarnaMind adds these lines to {path}:",
   "agents.connect.backup":

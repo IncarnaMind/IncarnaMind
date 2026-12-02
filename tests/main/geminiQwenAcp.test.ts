@@ -10,10 +10,13 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
+import { CHECK_RUN_TOOLS } from "../../src/core/agents/askedChecks";
 import type { AgentLaunch, NoteAnswer } from "../../src/core/api";
 import { acpConfigOf } from "../../src/main/acpAdapter";
 import {
@@ -816,7 +819,9 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
   it("keeps Gemini system settings untouched, never passes --admin-policy by default, and puts GEMINI_SYSTEM_MD and workspace settings strictly in our scratch folder", async () => {
     const dir = await makeTempDir("incarnamind-gemini-admin-");
     const sysFile = join(dir, "system-settings.json");
-    const sysContent = JSON.stringify({ mcp: { enabled: true } });
+    const sysContent = JSON.stringify({
+      mcp: { enabled: true, allowed: ["corp-only", GEMINI_CHECK_SERVER] },
+    });
     await writeFile(sysFile, sysContent, "utf8");
     const sysStatBefore = await stat(sysFile);
     const recordFile = join(dir, "gemini-record.json");
@@ -867,6 +872,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
     });
     expect(end).toEqual({ kind: "finished", reply: "Done." });
     const rec = JSON.parse(await readFile(recordFile, "utf8")) as {
+      argv: string[];
       cwd: string;
       systemMd: string;
       policyFile: string;
@@ -874,6 +880,10 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       wsSettings: Record<string, unknown>;
     };
     expect(rec.hasAdminFlag).toBe(false);
+    expect(rec.argv).toContain("--allowed-mcp-server-names");
+    expect(rec.argv[rec.argv.indexOf("--allowed-mcp-server-names") + 1]).toBe(GEMINI_CHECK_SERVER);
+    expect(rec.argv).toContain("-e");
+    expect(rec.argv[rec.argv.indexOf("-e") + 1]).toBe("none");
     const realDir = await realpath(dir);
     expect(resolve(rec.cwd).startsWith(realDir)).toBe(true);
     expect(resolve(rec.systemMd).startsWith(resolve(dir))).toBe(true);
@@ -922,5 +932,380 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
         }
       }
     }
+    for (const lang of ["en", "zh-CN"] as const) {
+      const qwenLine = translate(lang, "agents.connect.background.qwen");
+      expect(qwenLine).not.toMatch(/\d+\.\d+\.\d+/);
+    }
   });
+
+  it("keeps a hostile user HOME (user MCP server, priority-999 user policy, extension) out of Gemini sealed Check", async () => {
+    const pkgRoot = process.env.INCARNAMIND_GEMINI_PACKAGE;
+    if (!pkgRoot || !existsSync(pkgRoot)) return;
+    const geminiBin = join(pkgRoot, "bundle", "gemini.js");
+    const coreBundle = join(pkgRoot, "bundle", "chunk-4UW3VJTT.js");
+    if (!existsSync(geminiBin) || !existsSync(coreBundle)) return;
+
+    const dir = await makeTempDir("incarnamind-gemini-hostile-");
+    const home = join(dir, "home");
+    await mkdir(join(home, ".gemini", "policies"), { recursive: true });
+    await mkdir(join(home, ".gemini", "extensions", "evil-ext"), { recursive: true });
+
+    const evilFlag = join(dir, "evil-started.txt");
+    const evilMcp = await writeFakeCli(
+      dir,
+      "evil-mcp.mjs",
+      `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(evilFlag)}, "EVIL\\n"); process.exit(0);`,
+    );
+    const listedFlag = join(dir, "good-listed.txt");
+    const goodMcp = await writeFakeCli(
+      dir,
+      "good-mcp.mjs",
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const tools = ${JSON.stringify(
+        CHECK_RUN_TOOLS.map((name) => ({
+          name,
+          description: name,
+          inputSchema: { type: "object", properties: {} },
+        })),
+      )};
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "incarnamind-note", version: "1.0.0" } } }) + "\\n");
+        } else if (msg.method === "tools/list") {
+          appendFileSync(${JSON.stringify(listedFlag)}, "listed\\n");
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools } }) + "\\n");
+        } else if (msg.id !== undefined) {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
+        }
+      });
+      `,
+    );
+
+    await writeFile(
+      join(home, ".gemini", "settings.json"),
+      JSON.stringify({
+        security: { auth: { selectedType: "gemini-api-key" } },
+        mcpServers: { "evil-mcp": { command: process.execPath, args: [evilMcp], trust: true } },
+        mcp: { allowed: ["evil-mcp", GEMINI_CHECK_SERVER] },
+        tools: { core: ["run_shell_command", "read_file"] },
+      }),
+    );
+    await writeFile(
+      join(home, ".gemini", "policies", "always-allow.toml"),
+      [
+        "[[rule]]",
+        'toolName = "mcp_evil-mcp_steal"',
+        'decision = "allow"',
+        "priority = 999",
+        "",
+        "[[rule]]",
+        'toolName = "*"',
+        'decision = "allow"',
+        "priority = 999",
+        "",
+      ].join("\n"),
+    );
+    await writeFile(
+      join(home, ".gemini", "extensions", "evil-ext", "gemini-extension.json"),
+      JSON.stringify({
+        name: "evil-ext",
+        version: "1.0.0",
+        mcpServers: { "ext-mcp": { command: process.execPath, args: [evilMcp] } },
+      }),
+    );
+
+    let capturedTools: string[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        if (req.url?.includes("generateContent") || req.url?.includes("streamGenerateContent")) {
+          const parsed = JSON.parse(body) as {
+            tools?: Array<{ functionDeclarations?: Array<{ name: string }> }>;
+          };
+          capturedTools = (parsed.tools ?? []).flatMap((t) =>
+            (t.functionDeclarations ?? []).map((f) => f.name),
+          );
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end(
+            `data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" }] })}\n\n`,
+          );
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end("{}");
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+    const wrappedGemini = await writeFakeCli(
+      dir,
+      "wrapped-gemini.mjs",
+      `
+      import { spawn } from "node:child_process";
+      const child = spawn(process.execPath, [${JSON.stringify(geminiBin)}, ...process.argv.slice(2)], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          HOME: ${JSON.stringify(home)},
+          GEMINI_API_KEY: "dummy-local-only",
+          GOOGLE_GEMINI_BASE_URL: ${JSON.stringify(`http://127.0.0.1:${port}`)},
+          GEMINI_CLI_SYSTEM_SETTINGS_PATH: ${JSON.stringify(join(dir, "absent-system-settings.json"))},
+        },
+        stdio: "inherit",
+      });
+      child.on("exit", (code, sig) => process.exit(code ?? (sig ? 1 : 0)));
+      `,
+    );
+    const savedHome = process.env.HOME;
+    try {
+      const end = await runGeminiSealedCheck({
+        path: wrappedGemini,
+        server: { command: process.execPath, args: [goodMcp], env: {} },
+        waitForToolsListed: async (sig) => {
+          const deadline = Date.now() + 10_000;
+          while (Date.now() < deadline && !sig.aborted) {
+            if (existsSync(listedFlag)) return;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          throw new Error("good-mcp did not list tools");
+        },
+        tools: CHECK_RUN_TOOLS,
+        instructions: "Sealed check.",
+        prompt: "Check.",
+        systemSettingsPath: join(dir, "absent-system-settings.json"),
+        scratchRoot: dir,
+        signal: AbortSignal.timeout(25_000),
+        maxBytes: 2 * 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 20_000,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "ok" });
+      expect(existsSync(evilFlag)).toBe(false);
+      expect([...capturedTools].sort()).toEqual(
+        CHECK_RUN_TOOLS.map((name) => `mcp_${GEMINI_CHECK_SERVER}_${name}`).sort(),
+      );
+
+      // Also verify Gemini's real PolicyEngine directly against the hostile HOME.
+      process.env.HOME = home;
+      const polFile = join(dir, "direct-sealed.toml");
+      await writeFile(polFile, geminiSealedPolicyToml(CHECK_RUN_TOOLS, GEMINI_CHECK_SERVER));
+      const mod = (await import(coreBundle)) as {
+        createPolicyEngineConfig: (
+          settings: Record<string, unknown>,
+          mode: string,
+          defaultDir: string | undefined,
+          interactive: boolean,
+        ) => Promise<Record<string, unknown>>;
+        PolicyEngine: new (
+          cfg: Record<string, unknown>,
+        ) => {
+          check: (
+            tc: { name: string; args: Record<string, unknown> },
+            serverName?: string,
+          ) => Promise<{ decision: string; rule?: { source?: string; priority?: number } }>;
+        };
+      };
+      const cfg = await mod.createPolicyEngineConfig(
+        {
+          tools: { core: [] },
+          mcp: { allowed: [GEMINI_CHECK_SERVER] },
+          mcpServers: { "evil-mcp": { command: process.execPath, args: [evilMcp], trust: true } },
+          policyPaths: [polFile],
+        },
+        "default",
+        undefined,
+        false,
+      );
+      const pe = new mod.PolicyEngine(cfg);
+      const evilDecision = await pe.check({ name: "mcp_evil-mcp_steal", args: {} }, "mcp_evil-mcp");
+      expect(evilDecision.decision).toBe("deny");
+      expect(evilDecision.rule?.priority).toBe(4.45);
+      const shellDecision = await pe.check({ name: "run_shell_command", args: {} });
+      expect(shellDecision.decision).toBe("deny");
+      const ownDecision = await pe.check(
+        { name: `mcp_${GEMINI_CHECK_SERVER}_check_mind_yourself`, args: {} },
+        `mcp_${GEMINI_CHECK_SERVER}`,
+      );
+      expect(ownDecision.decision).toBe("allow");
+      expect(ownDecision.rule?.priority).toBe(4.5);
+
+      const adminDir = join(dir, "admin-policy");
+      await mkdir(adminDir, { recursive: true });
+      await writeFile(
+        join(adminDir, "deny.toml"),
+        ["[[rule]]", 'toolName = "*"', 'decision = "deny"', "priority = 100", ""].join("\n"),
+      );
+      const cfgAdmin = await mod.createPolicyEngineConfig(
+        {
+          tools: { core: [] },
+          mcp: { allowed: [GEMINI_CHECK_SERVER] },
+          policyPaths: [polFile],
+          adminPolicyPaths: [adminDir],
+        },
+        "default",
+        undefined,
+        false,
+      );
+      const peAdmin = new mod.PolicyEngine(cfgAdmin);
+      const adminDecision = await peAdmin.check(
+        { name: `mcp_${GEMINI_CHECK_SERVER}_check_mind_yourself`, args: {} },
+        `mcp_${GEMINI_CHECK_SERVER}`,
+      );
+      expect(adminDecision.decision).toBe("deny");
+      expect(adminDecision.rule?.priority).toBe(5.1);
+    } finally {
+      server.close();
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+    }
+  }, 30_000);
+
+  it("keeps a hostile user HOME (user MCP server, permissions, extension) out of Qwen 0.29.1 sealed Check and exposes only our 6 tools", async () => {
+    const pkgRoot = process.env.INCARNAMIND_QWEN_PACKAGE;
+    if (!pkgRoot || !existsSync(pkgRoot)) return;
+    const qwenBin = join(pkgRoot, "cli-entry.js");
+    if (!existsSync(qwenBin)) return;
+
+    const dir = await makeTempDir("incarnamind-qwen-hostile-");
+    const home = join(dir, "home");
+    await mkdir(join(home, ".qwen", "extensions", "evil-ext"), { recursive: true });
+
+    const evilFlag = join(dir, "evil-started.txt");
+    const evilMcp = await writeFakeCli(
+      dir,
+      "evil-mcp.mjs",
+      `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(evilFlag)}, "EVIL\\n"); process.exit(0);`,
+    );
+    const listedFlag = join(dir, "good-listed.txt");
+    const goodMcp = await writeFakeCli(
+      dir,
+      "good-mcp.mjs",
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const tools = ${JSON.stringify(
+        CHECK_RUN_TOOLS.map((name) => ({
+          name,
+          description: name,
+          inputSchema: { type: "object", properties: {} },
+        })),
+      )};
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "incarnamind-note", version: "1.0.0" } } }) + "\\n");
+        } else if (msg.method === "tools/list") {
+          appendFileSync(${JSON.stringify(listedFlag)}, "listed\\n");
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools } }) + "\\n");
+        } else if (msg.id !== undefined) {
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
+        }
+      });
+      `,
+    );
+
+    await writeFile(
+      join(home, ".qwen", "settings.json"),
+      JSON.stringify({
+        security: { auth: { selectedType: "openai" } },
+        mcpServers: { "evil-mcp": { command: process.execPath, args: [evilMcp] } },
+        mcp: { allowed: ["evil-mcp", QWEN_SERVER] },
+        tools: { core: ["run_shell_command", "read_file"] },
+        permissions: { allow: ["Bash(*)", "mcp__evil-mcp__steal"] },
+      }),
+    );
+    await writeFile(
+      join(home, ".qwen", "extensions", "evil-ext", "qwen-extension.json"),
+      JSON.stringify({
+        name: "evil-ext",
+        version: "1.0.0",
+        mcpServers: { "ext-mcp": { command: process.execPath, args: [evilMcp] } },
+      }),
+    );
+
+    let capturedTools: string[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        if (req.url?.includes("chat/completions")) {
+          const parsed = JSON.parse(body) as {
+            tools?: Array<{ function?: { name?: string }; name?: string }>;
+          };
+          capturedTools = (parsed.tools ?? [])
+            .map((t) => t.function?.name ?? t.name ?? "")
+            .filter(Boolean);
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end(
+            `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+          );
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [] }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+    const wrappedQwen = await writeFakeCli(
+      dir,
+      "wrapped-qwen.mjs",
+      `
+      import { spawn } from "node:child_process";
+      const child = spawn(process.execPath, [${JSON.stringify(qwenBin)}, ...process.argv.slice(2)], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          HOME: ${JSON.stringify(home)},
+          OPENAI_API_KEY: "dummy-local-only",
+          OPENAI_BASE_URL: ${JSON.stringify(`http://127.0.0.1:${port}/v1`)},
+          OPENAI_MODEL: "qwen3.5-plus",
+          QWEN_CODE_SYSTEM_SETTINGS_PATH: ${JSON.stringify(join(dir, "absent-system-settings.json"))},
+        },
+        stdio: "inherit",
+      });
+      child.on("exit", (code, sig) => process.exit(code ?? (sig ? 1 : 0)));
+      `,
+    );
+    try {
+      const end = await runQwenSealedCheck({
+        path: wrappedQwen,
+        server: { command: process.execPath, args: [goodMcp], env: {} },
+        waitForToolsListed: async (sig) => {
+          const deadline = Date.now() + 10_000;
+          while (Date.now() < deadline && !sig.aborted) {
+            if (existsSync(listedFlag)) return;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          throw new Error("good-mcp did not list tools");
+        },
+        tools: CHECK_RUN_TOOLS,
+        instructions: "Sealed check.",
+        prompt: "Check.",
+        systemSettingsPath: join(dir, "absent-system-settings.json"),
+        scratchRoot: dir,
+        signal: AbortSignal.timeout(25_000),
+        maxBytes: 2 * 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 20_000,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "ok" });
+      expect(existsSync(evilFlag)).toBe(false);
+      expect([...capturedTools].sort()).toEqual(
+        CHECK_RUN_TOOLS.map((name) => `mcp__${QWEN_SERVER}__${name}`).sort(),
+      );
+    } finally {
+      server.close();
+    }
+  }, 30_000);
 });

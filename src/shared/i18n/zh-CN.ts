@@ -9004,7 +9004,7 @@ export const zhCN = {
   "agents.connect.background.gemini":
     "核对和笔记请求在后台运行 Gemini CLI，用你的 Gemini CLI 账号或 API 密钥。",
   "agents.connect.background.qwen":
-    "笔记请求在后台运行 Qwen Code；后台核对仅支持已验证的版本（0.29.1）。",
+    "笔记请求在后台运行 Qwen Code；后台核对仅支持 IncarnaMind 已验证的版本。",
   "agents.connect.details": "详情",
   "agents.connect.fileChange": "IncarnaMind 会在 {path} 中添加以下内容：",
   "agents.connect.backup": "它会把该文件现在的样子保留一份在 {path}，直到你断开连接。",

@@ -197,9 +197,8 @@ async function prepareGeminiSealedCheck(
       "none",
       "--policy",
       policyFile,
-      ...(managed.kind === "allow" && managed.hasMcpAllowed
-        ? []
-        : ["--allowed-mcp-server-names", GEMINI_CHECK_SERVER]),
+      "--allowed-mcp-server-names",
+      GEMINI_CHECK_SERVER,
       ...(run.extraAdminPolicyPaths ?? []).flatMap((dir) => ["--admin-policy", dir]),
     ];
 
