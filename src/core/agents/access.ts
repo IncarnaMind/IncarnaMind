@@ -3379,7 +3379,8 @@ export function createAgentAccess(
       }
       throw error;
     }
-    const initial = starting?.(pairing);
+    const initial =
+      grant?.kind === "conversation" && grant.calling ? starting?.(pairing) : undefined;
     const startSummary = initial?.summary ?? summary;
     hears =
       (grant?.kind === "conversation" &&
@@ -3390,7 +3391,7 @@ export function createAgentAccess(
         })) ||
       null;
     try {
-      await deps.beforeCall?.(tool, startSummary);
+      if (deps.beforeCall) await deps.beforeCall(tool, startSummary);
       const done = await run(pairing, hears);
       const bounded = RAW_BEFORE_TELL.has(tool)
         ? done.result
@@ -8979,6 +8980,7 @@ export function createAgentAccess(
   const resolveReadNamed = (
     pairing: AdmittedPairing,
     { documentId, documentIds, passageId, folderId }: AgentReadNamedRef,
+    readPassageFallback = true,
   ): AgentReadNamed | null => {
     const reach = new Set(scopeOf(pairing, undefined));
     if (passageId !== undefined) {
@@ -8989,7 +8991,9 @@ export function createAgentAccess(
       if (!reach.has(documentId)) return null;
       const name =
         deps.documentsNamed([documentId])[0]?.name ??
-        deps.passagesBetween(documentId, 0, 0)[0]?.documentName ??
+        (readPassageFallback
+          ? deps.passagesBetween(documentId, 0, 0)[0]?.documentName
+          : undefined) ??
         "";
       return { items: [{ id: documentId, name }] };
     }
@@ -9006,7 +9010,12 @@ export function createAgentAccess(
       const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
       const items = reached.map((id, at) => ({
         id,
-        name: at < 2 ? (byId.get(id) ?? deps.passagesBetween(id, 0, 0)[0]?.documentName ?? "") : "",
+        name:
+          at < 2
+            ? (byId.get(id) ??
+              (readPassageFallback ? deps.passagesBetween(id, 0, 0)[0]?.documentName : undefined) ??
+              "")
+            : "",
       }));
       return { items };
     }
@@ -9065,7 +9074,7 @@ export function createAgentAccess(
       }
     }
     if (!ref) return {};
-    const found = resolveReadNamed(pairing, ref);
+    const found = resolveReadNamed(pairing, ref, false);
     if (!found) return {};
     const named = summarizeNoteRead(found.items, found.folder, t);
     return {
