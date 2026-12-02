@@ -98,6 +98,23 @@ export function isWorkbookTextFigure(shown: string): boolean {
   return NUMBER_TEXT.test(trimmed) || CURRENCY_TEXT.test(trimmed) || QUANTITY_TEXT.test(trimmed);
 }
 
+const BARE_GROUPABLE_NUMBER = /^(-?)([1-9]\d{3,})(\.\d+)?$/;
+
+/**
+ * A bare numeric cell's figure written with thousands separators ("9917500" → "9,917,500",
+ * "-421000" → "-421,000"), or null when the text is not a plain 4+-digit number or is a
+ * 4-digit calendar year ("1900"–"2099") (#4038).
+ */
+export function groupedWorkbookFigure(text: string): string | null {
+  const match = BARE_GROUPABLE_NUMBER.exec(text.trim());
+  if (!match) return null;
+  const sign = match[1] ?? "";
+  const digits = match[2] ?? "";
+  const fraction = match[3] ?? "";
+  if (!sign && !fraction && FOUR_DIGIT_YEAR.test(digits)) return null;
+  return `${sign}${digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${fraction}`;
+}
+
 /**
  * Whether a workbook cell holds a year, date, period, or scale/qualifier value (by its content or
  * its column heading): editing one invalidates sibling figure verdicts in the same row (#3920).

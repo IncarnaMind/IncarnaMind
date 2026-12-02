@@ -9,8 +9,15 @@ import type {
   Document,
 } from "../../src/core";
 import { ChatNotReadyError } from "../../src/core";
+import { howToJudge } from "../../src/core/agents/ownCheck";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
-import { checkInstructions, citeReply, readVerdict } from "../../src/core/answers/checks/prompt";
+import {
+  checkInstructions,
+  citeReply,
+  judgingRules,
+  readVerdict,
+} from "../../src/core/answers/checks/prompt";
+import { sentenceBatchInstructions } from "../../src/core/answers/checks/sentenceBatch";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
 import { reasonText } from "../../src/renderer/src/cost";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -2639,5 +2646,47 @@ describe("Library field in check prompts and replies (#2525)", () => {
     expect(
       withoutCite.reply([{ verdict: "not found", units: "none", library: "unsettled" }], [1]),
     ).not.toContain("Library:");
+  });
+
+  test("shares the figure-comparison principle across every check path (#4038)", () => {
+    const plainHowVariants = [
+      howToJudge(null, false, false, false),
+      howToJudge("folder-1", false, false, false),
+      howToJudge(null, true, false, false),
+      howToJudge("folder-1", true, false, false),
+      howToJudge(null, false, true, false),
+      howToJudge(null, true, true, false),
+    ];
+    const sheetHowVariants = [
+      howToJudge(null, false, false, false, true),
+      howToJudge(null, true, false, false, true),
+      howToJudge(null, false, false, true),
+      howToJudge(null, true, false, true),
+      howToJudge("folder-1", true, true, true),
+    ];
+    const shared = [
+      checkInstructions("tools", "en"),
+      checkInstructions("structured-output", "en"),
+      judgingRules(),
+      sentenceBatchInstructions("en"),
+      ...plainHowVariants,
+      ...sheetHowVariants,
+    ];
+    for (const instructions of shared) {
+      expect(instructions).toContain(
+        "When the sentence gives a figure the Document also states, read the two figure by figure, never a row at a glance",
+      );
+      expect(instructions).toContain(
+        "they must be the same amount at the precision the sentence writes it",
+      );
+    }
+    for (const how of plainHowVariants) {
+      expect(how).not.toContain("When `sheets` are included");
+      expect(how).not.toContain("when a numeric cell carries `grouped`");
+    }
+    for (const how of sheetHowVariants) {
+      expect(how).toContain("When `sheets` are included");
+      expect(how).toContain("when a numeric cell carries `grouped`");
+    }
   });
 });
