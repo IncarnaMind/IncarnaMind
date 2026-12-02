@@ -4967,11 +4967,7 @@ export function createAgentAccess(
       if (
         sentences.length > 0 &&
         !fits(
-          build(
-            [...sentences, given],
-            [...passages, ...added.map((each) => each.item)],
-            withFrame,
-          ),
+          build([...sentences, given], [...passages, ...added.map((each) => each.item)], withFrame),
         )
       ) {
         break;

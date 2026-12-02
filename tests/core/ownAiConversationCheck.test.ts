@@ -56,7 +56,13 @@ interface DrawnTaskResult {
   how?: string;
   sentences: DrawnSentence[];
   passages?: DrawnPassage[];
-  checked?: { total?: number; supported?: number; canBeCited?: number; needLook?: number; notChecked?: number };
+  checked?: {
+    total?: number;
+    supported?: number;
+    canBeCited?: number;
+    needLook?: number;
+    notChecked?: number;
+  };
 }
 
 interface ReportResult {
