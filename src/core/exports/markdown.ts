@@ -86,10 +86,19 @@ export function renderMarkdown(
   options: MarkdownOptions = {},
 ): MarkdownExport {
   const footnotes: Written[] = [];
+  const sourceNumbers = options.agent ? new Map<string, number>() : null;
   const pictures: MarkdownPicture[] = [];
   const writer = new MarkdownWriter(
     labels,
     (footnote) => {
+      if (sourceNumbers && footnote.kind === "citation") {
+        const source = citationSource(footnote.footnote, labels, false);
+        const existing = sourceNumbers.get(source);
+        if (existing !== undefined) return existing;
+        footnotes.push({ kind: "note", text: source });
+        sourceNumbers.set(source, footnotes.length);
+        return footnotes.length;
+      }
       footnotes.push(footnote);
       return footnotes.length;
     },
@@ -509,8 +518,14 @@ class MarkdownWriter {
         continue;
       }
       if (item.kind !== "text") {
-        // A Citation in a footnote's text is a word of it, apart from the one before.
-        if (item.kind === "citation" && context.note && /\S$/.test(out)) out += " ";
+        // A Citation in a footnote's text, or an inline agent token, sits apart from the word before.
+        if (
+          item.kind === "citation" &&
+          (context.note || (this.agent && item.footnote.agentCite !== undefined)) &&
+          /\S$/.test(out)
+        ) {
+          out += " ";
+        }
         out += this.atom(item, context);
         continue;
       }
@@ -539,10 +554,14 @@ class MarkdownWriter {
         return `$${item.latex}$`;
       case "figure":
         return escapeMarkdownText(item.figure.shown, context.table);
-      case "citation":
+      case "citation": {
         if (!this.citations) return "";
         if (context.note) return citationSource(item.footnote, this.labels);
-        return `[^${this.number({ kind: "citation", footnote: item.footnote })}]`;
+        const n = this.number({ kind: "citation", footnote: item.footnote });
+        return this.agent && item.footnote.agentCite
+          ? `${item.footnote.agentCite}[^${n}]`
+          : `[^${n}]`;
+      }
       case "footnote": {
         const text = this.inline(item.content, { table: false, note: true });
         if (!item.endnote) return `[^${this.number({ kind: "note", text })}]`;
@@ -571,9 +590,9 @@ class MarkdownWriter {
 }
 
 /** A Citation's source, as its footnote says it, e.g. "Tides, p. 2 [unverified]". */
-function citationSource(footnote: Footnote, labels: MarkdownLabels): string {
+function citationSource(footnote: Footnote, labels: MarkdownLabels, withCite = true): string {
   const marker = footnote.unverified ? ` ${labels.unverified}` : "";
-  const cite = footnote.agentCite ? `${footnote.agentCite} ` : "";
+  const cite = withCite && footnote.agentCite ? `${footnote.agentCite} ` : "";
   return `${cite}${escapeMarkdownText(footnote.source, false)}${marker}`;
 }
 

@@ -58,7 +58,12 @@ import { INLINE_NODE } from "../../shared/sentences";
 import { citationElementId } from "../../shared/signOffs";
 import { type ChangedParagraph, sentenceWords, uncitedSpans } from "../../shared/uncitedSentences";
 import { createElement, nodeOf } from "../answers/blocks";
-import { emphasisOf, markdownToBlocks, withoutEmphasisEscapes } from "../answers/markdown";
+import {
+  closingDollar,
+  emphasisOf,
+  markdownToBlocks,
+  withoutEmphasisEscapes,
+} from "../answers/markdown";
 import {
   BLOCK_ID_ATTRIBUTE,
   CALCULATED_FIGURE_NODE,
@@ -148,6 +153,8 @@ export interface NamedParagraph {
   users: "wrote" | "changed" | null;
   /** A picture or a chart (#3429): its rewrite replaces it whole. */
   visual?: true;
+  /** A heading Block (including the Note's title ¶0). */
+  heading?: true;
   /**
    * A table, named on the line before its rows (#3958): a table sent to it replaces it cell by
    * cell, and taking it out takes the table out.
@@ -176,6 +183,12 @@ export interface NamedParagraph {
   gone?: true;
 }
 
+export interface NamedOutlineItem {
+  readonly blockId: string;
+  readonly kind: "heading" | "table";
+  readonly line: string;
+}
+
 export interface NamedNote {
   paragraphs: NamedParagraph[];
   /** The Note as the agent reads it: a paragraph to a line, each after its name. */
@@ -184,6 +197,8 @@ export interface NamedNote {
   version: string;
   /** Each named table by its Block id: its rows and cells as the agent read them (#3958). */
   tables: ReadonlyMap<string, ReadTable>;
+  /** Headings and tables in Note order, each in the named read's own form (#4033). */
+  outline: readonly NamedOutlineItem[];
 }
 
 /** How the agent reads what isn't words. */
@@ -267,25 +282,46 @@ const keepRemovedTag = (text: string) => text.replace(/(?<!\\)<(?=\/?removed[\s/
  * How Edit with AI's reading finds a marker in a paragraph's plain words (../proposals/write),
  * and a calculated figure's ("[=1]", ADR-0021), which a later reading could take for one.
  */
-const MARKER = /\[\^(\d+)\]|\[(\d+)\]|\[=(\d+)\]|\$([^$\n]+)\$|\n/g;
+const MARKER = /\[\^(\d+)\]|\[(\d+)\]|\[=(\d+)\]|\$|\n/g;
 
 /**
  * The markers a rewrite reads as, as Edit with AI's reading finds them in each paragraph and
  * each line's plain words: what would become a Citation or footnote, or read as a figure.
  */
-function markersRead(text: string): string[] {
+function markersRead(text: string, formulas: ReadonlySet<string> = new Set()): string[] {
   const said = readRemovals(text, true).text;
-  const found = (part: string) =>
-    [...(emphasisOf(part)?.plain ?? withoutEmphasisEscapes(part)).matchAll(MARKER)].flatMap(
-      (match) =>
-        match[1] !== undefined
-          ? [`[^${match[1]}]`]
-          : match[2] !== undefined
-            ? [`[${match[2]}]`]
-            : match[3] !== undefined
-              ? [`[=${match[3]}]`]
-              : [],
-    );
+  const found = (part: string) => {
+    const plain = emphasisOf(part)?.plain ?? withoutEmphasisEscapes(part);
+    const regex = new RegExp(MARKER.source, "g");
+    const out: string[] = [];
+    for (let match = regex.exec(plain); match !== null; match = regex.exec(plain)) {
+      if (match[0] === "$") {
+        const at = match.index + 1;
+        const nl = plain.indexOf("\n", at);
+        const exactClose = formulas.size > 0 ? plain.indexOf("$", at) : -1;
+        if (
+          exactClose > at &&
+          (nl === -1 || exactClose < nl) &&
+          formulas.has(plain.slice(at, exactClose))
+        ) {
+          regex.lastIndex = exactClose + 1;
+          continue;
+        }
+        const next = plain[at];
+        if (next !== undefined && !/\s/.test(next)) {
+          const mathClose = closingDollar(plain, at);
+          if (mathClose >= 0 && (nl === -1 || mathClose < nl)) {
+            regex.lastIndex = mathClose + 1;
+          }
+        }
+        continue;
+      }
+      if (match[1] !== undefined) out.push(`[^${match[1]}]`);
+      else if (match[2] !== undefined) out.push(`[${match[2]}]`);
+      else if (match[3] !== undefined) out.push(`[=${match[3]}]`);
+    }
+    return out;
+  };
   const byParagraph = said.split(/\n[ \t]*\n+/).flatMap(found);
   const byLine = said.split("\n").flatMap(found);
   return byParagraph.length >= byLine.length ? byParagraph : byLine;
@@ -871,6 +907,7 @@ export function namedNote(
       text,
       held,
       users: options.users && !title ? usersWordsIn(element) : null,
+      ...(element.nodeName === "heading" && { heading: true as const }),
       ...(yours && { yours }),
       ...takes,
     };
@@ -915,6 +952,8 @@ export function namedNote(
   );
   const emittedTables = new Set<Y.XmlElement>();
   const shown: { at: number; text: string }[] = [];
+  const outlineItems: { at: number; blockId: string; kind: "heading" | "table"; line: string }[] =
+    [];
   const placeOf = new Map(paragraphs.map((paragraph, index) => [paragraph, index]));
   const tables = new Map<string, ReadTable>();
   paragraphs.forEach((paragraph, index) => {
@@ -922,7 +961,17 @@ export function namedNote(
       ? tableElements.get(paragraph.blockId)
       : tableFor.get(paragraph.blockId);
     if (!table) {
-      shown.push({ at: places[index] ?? 0, text: line(paragraph) });
+      const rendered = line(paragraph);
+      const place = places[index] ?? 0;
+      shown.push({ at: place, text: rendered });
+      if (paragraph.heading && paragraph.yours !== "removed") {
+        outlineItems.push({
+          at: place,
+          blockId: paragraph.blockId,
+          kind: "heading",
+          line: rendered,
+        });
+      }
       return;
     }
     if (emittedTables.has(table)) return;
@@ -942,20 +991,85 @@ export function namedNote(
       tables.set(head.blockId, { at, rows: rendered.rows, merged: rendered.merged, labels });
     }
     const what = rendered.text === "" ? undefined : words.table?.(rowsShown(rendered.rows));
-    const text = [
-      head && [named(head), status(head), what].filter(Boolean).join(" "),
-      rendered.text,
-    ]
-      .filter(Boolean)
-      .join("\n");
-    if (text !== "") shown.push({ at: places[index] ?? 0, text });
+    const headLine = head ? [named(head), status(head), what].filter(Boolean).join(" ") : "";
+    const text = [headLine, rendered.text].filter(Boolean).join("\n");
+    const place = places[index] ?? 0;
+    if (text !== "") shown.push({ at: place, text });
+    if (head && headLine !== "" && head.yours !== "removed") {
+      outlineItems.push({ at: place, blockId: head.blockId, kind: "table", line: headLine });
+    }
   });
   if (words.untitledTab) shown.push(...tabLines(blocks, words.untitledTab));
   const text = shown
     .sort((a, b) => a.at - b.at)
     .map((each) => each.text)
     .join("\n\n");
-  return { paragraphs, text, version, tables };
+  const outline = outlineItems
+    .sort((a, b) => a.at - b.at)
+    .map(({ blockId, kind, line: itemLine }) => ({ blockId, kind, line: itemLine }));
+  return { paragraphs, text, version, tables, outline };
+}
+
+export interface WrittenSummary {
+  /** Paragraph names this call wrote (newly added or rewritten), in Note order. */
+  readonly names: readonly string[];
+  /** Headings and tables this call wrote, in the named read's form, at most `maxOutline`. */
+  readonly outline: readonly string[];
+  /** Total headings and tables written by this call, before `maxOutline` clipping (#4033). */
+  readonly outlineTotal: number;
+  /** Whether the written outline contains headings, tables, or both (#4033). */
+  readonly outlineKinds: "headings" | "tables" | "both";
+}
+
+/**
+ * The paragraph names and headings/tables a `propose_changes` call wrote, as they stand in `now`
+ * (#4033): newly added Blocks plus rewritten targets (and their cells for a rewritten table).
+ */
+export function writtenByChange(
+  beforeIds: ReadonlySet<string>,
+  rewrittenIds: ReadonlySet<string>,
+  now: NamedNote,
+  maxOutline = 12,
+): WrittenSummary {
+  const rewrittenTables = new Set<string>();
+  for (const [tableId, table] of now.tables) {
+    if (!rewrittenIds.has(tableId)) continue;
+    rewrittenTables.add(tableId);
+    for (const row of table.rows) {
+      for (const cell of row.cells) {
+        for (const at of cell.at) {
+          const id = now.paragraphs[at]?.blockId;
+          if (id !== undefined) rewrittenTables.add(id);
+        }
+      }
+    }
+  }
+  const writtenIds = new Set<string>();
+  const names: string[] = [];
+  for (const paragraph of now.paragraphs) {
+    if (paragraph.yours === "removed" || paragraph.gone) continue;
+    const wrote =
+      !beforeIds.has(paragraph.blockId) ||
+      rewrittenIds.has(paragraph.blockId) ||
+      rewrittenTables.has(paragraph.blockId);
+    if (!wrote) continue;
+    writtenIds.add(paragraph.blockId);
+    names.push(paragraph.name);
+  }
+  const outline: string[] = [];
+  let outlineTotal = 0;
+  let hasHeadings = false;
+  let hasTables = false;
+  for (const entry of now.outline) {
+    if (!writtenIds.has(entry.blockId)) continue;
+    outlineTotal += 1;
+    if (entry.kind === "heading") hasHeadings = true;
+    else hasTables = true;
+    if (outline.length < maxOutline) outline.push(entry.line);
+  }
+  const outlineKinds =
+    hasHeadings && hasTables ? "both" : hasTables ? "tables" : ("headings" as const);
+  return { names, outline, outlineTotal, outlineKinds };
 }
 
 /** What a paragraph must still hold for a change to it built on an older reading: see `settledOf`. */
@@ -1559,9 +1673,20 @@ function rewriteText(
   );
   refuseFigureShown(name, selection.figures, written);
   refuseFigureAsWords(name, figuresLeft(selection.figures, sentHandles), selection.text, written);
+  const formulas = new Set(
+    selection.segments.flatMap((segment) =>
+      segment.tokens.flatMap((token) =>
+        token.node?.name === "inlineMath" && typeof token.node.attributes.latex === "string"
+          ? [token.node.attributes.latex]
+          : [],
+      ),
+    ),
+  );
   let rewrite = attempt(inertBeforeNumbers);
-  if (!sameMarkers(markersRead(rewrite.text), rewrite.placed)) rewrite = attempt(inertBrackets);
-  const read = markersRead(rewrite.text);
+  if (!sameMarkers(markersRead(rewrite.text, formulas), rewrite.placed)) {
+    rewrite = attempt(inertBrackets);
+  }
+  const read = markersRead(rewrite.text, formulas);
   if (!rewrite.placed.every((marker) => read.includes(marker))) {
     throw new ChangeRefused("agents.propose.formula", name);
   }
@@ -2118,13 +2243,20 @@ function openOwn(blocks: Y.XmlFragment, own: ReadonlySet<string>): Opened[] {
  * Puts what Proposal `id` takes out with it into `into`: a Block that change put new Blocks in the
  * place of, when a later change takes those out or puts others there, goes with the later one.
  */
-function movedTakingOut(blocks: Y.XmlFragment, id: string, into: ProposalAttribute): void {
+function movedTakingOut(
+  blocks: Y.XmlFragment,
+  id: string,
+  into: ProposalAttribute,
+  keep: (child: Y.XmlElement) => boolean,
+): void {
   const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
     for (const child of parent.toArray()) {
       if (!(child instanceof Y.XmlElement)) continue;
       const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
       if (proposal?.kind === "delete" && proposal.id === id) {
-        setProposal(child, { ...proposal, id: into.id, request: into.request });
+        if (!keep(child)) {
+          setProposal(child, { ...proposal, id: into.id, request: into.request });
+        }
         continue;
       }
       if (!TEXT_BLOCKS.has(child.nodeName)) visit(child);
@@ -2171,7 +2303,20 @@ function closeOwn(
       now.request === request &&
       (parent instanceof Y.XmlElement || parent instanceof Y.XmlFragment)
     ) {
-      movedTakingOut(blocks, proposal.id, now);
+      movedTakingOut(blocks, proposal.id, now, (child) => {
+        const next = child.nextSibling;
+        return (
+          next instanceof Y.XmlElement &&
+          next !== element &&
+          opened.some(
+            ({ element: other, proposal: otherProp }) =>
+              other === next &&
+              otherProp.id === proposal.id &&
+              !removedFromNote(other) &&
+              readProposalAttribute(other.getAttribute(PROPOSAL_ATTRIBUTE))?.kind !== "delete",
+          )
+        );
+      });
       parent.delete(parent.toArray().indexOf(element), 1);
       parts = null;
       continue;

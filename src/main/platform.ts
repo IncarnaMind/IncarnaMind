@@ -214,6 +214,11 @@ const testOwnQwen =
 /** Test-only launch flag: the run's time bound, in ms, so a spec sees a run end at it without waiting 15 minutes. */
 const testOwnAiRunMs =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_RUN_MS ?? 0) : 0;
+/** Test-only launch flag: artificial delay, in ms, on `ownAi.installed()` so a spec can test slow PATH checks (#1741). */
+const testOwnAiInstalledMs =
+  import.meta.env.MODE === "test"
+    ? Number(process.env.INCARNAMIND_TEST_OWN_AI_INSTALLED_MS ?? 0)
+    : 0;
 
 function ollamaApp(): OllamaApp {
   if (import.meta.env.MODE === "test") {
@@ -1245,19 +1250,34 @@ export async function createElectronAdapters(
           }),
         }
       : {
-          ...((testOwnAi || testOwnCodex || testOwnOpenCode || testOwnGemini || testOwnQwen) && {
-            ownAi: createOwnAiWhenPlaced(ownAiPlaces, {
-              command: testOwnAi ?? null,
-              codexCommand: testOwnCodex ?? null,
-              opencodeCommand: testOwnOpenCode ?? null,
-              geminiCommand: testOwnGemini ?? null,
-              qwenCommand: testOwnQwen ?? null,
-              ...(testOwnAiStallMs > 0 && {
-                stallMs: testOwnAiStallMs,
-                codexStallMs: testOwnAiStallMs,
-              }),
-              ...(testOwnAiRunMs > 0 && { runMs: testOwnAiRunMs }),
-            }),
+          ...((testOwnAi ||
+            testOwnCodex ||
+            testOwnOpenCode ||
+            testOwnGemini ||
+            testOwnQwen ||
+            testOwnAiInstalledMs > 0) && {
+            ownAi: (() => {
+              const runner = createOwnAiWhenPlaced(ownAiPlaces, {
+                command: testOwnAi ?? null,
+                codexCommand: testOwnCodex ?? null,
+                opencodeCommand: testOwnOpenCode ?? null,
+                geminiCommand: testOwnGemini ?? null,
+                qwenCommand: testOwnQwen ?? null,
+                ...(testOwnAiStallMs > 0 && {
+                  stallMs: testOwnAiStallMs,
+                  codexStallMs: testOwnAiStallMs,
+                }),
+                ...(testOwnAiRunMs > 0 && { runMs: testOwnAiRunMs }),
+              });
+              if (testOwnAiInstalledMs <= 0) return runner;
+              return {
+                ...runner,
+                async installed(client) {
+                  await new Promise((resolve) => setTimeout(resolve, testOwnAiInstalledMs));
+                  return runner.installed(client);
+                },
+              };
+            })(),
           }),
           claudeCodeInstaller: testClaudeCodeInstaller(
             process.env.INCARNAMIND_TEST_CLAUDE_INSTALLER,

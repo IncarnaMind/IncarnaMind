@@ -1583,6 +1583,12 @@ export function createAgents(options: AgentsOptions) {
     /** Local mode was turned on or off: pairings are paused or go on. */
     localModeChanged: changed,
 
+    /** Drops told Note versions for Notes no longer live, so delete-and-restore cannot keep stale place state (#4033). */
+    mindsChanged(): void {
+      const live = new Set(accessDeps.minds().map((mind) => mind.id));
+      forgetTold(accessDeps.versions, (_, mindId) => !live.has(mindId));
+    },
+
     /** A model of IncarnaMind's own became ready, or none is now: each connection's Tool list follows (#3533). */
     modelChanged(ready: boolean): void {
       for (const open of connections.values()) {

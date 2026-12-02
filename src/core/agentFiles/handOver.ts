@@ -271,10 +271,19 @@ export interface HandOverInput {
 }
 
 /**
+ * How far a file's modified time may trail `connectedAt` and still count as written after the
+ * connection: filesystem time is coarser than the wall clock (the kernel tick on Linux, and 1 s
+ * or 2 s file systems such as HFS+, SMB and FAT/exFAT). Erring towards the agent's side ensures a
+ * file the agent wrote right after connecting is never mistaken for the User's own source.
+ */
+export const FILE_MTIME_SKEW_MS = 2_000;
+
+/**
  * Whether the Document a hand-over finds in a Linked folder is the agent's file, Not cited until
  * the User cites it (#3499). Handing it over is the agent saying it made it; its word stands unless
  * what IncarnaMind recorded says otherwise: the Library held the file before that agent was first
- * connected, or the file was last modified before then. Then it is the User's, and stays a source.
+ * connected, or the file was last modified before then (allowing `FILE_MTIME_SKEW_MS` for coarser
+ * filesystem timestamps). Then it is the User's, and stays a source.
  */
 export function agentMadeIt(
   document: Pick<Document, "createdAt" | "modifiedAt">,
@@ -282,7 +291,10 @@ export function agentMadeIt(
 ): boolean {
   const connected = Date.parse(connectedAt);
   if (Date.parse(document.createdAt) < connected) return false;
-  return document.modifiedAt === null || Date.parse(document.modifiedAt) >= connected;
+  return (
+    document.modifiedAt === null ||
+    Date.parse(document.modifiedAt) + FILE_MTIME_SKEW_MS >= connected
+  );
 }
 
 /**

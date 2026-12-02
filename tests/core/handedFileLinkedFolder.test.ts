@@ -638,7 +638,7 @@ describe("where the agent doesn't reach, it changes nothing (#3458, #3499)", () 
 
 describe("whether a file in a Linked folder is the agent's (#3499)", () => {
   const connectedAt = "2026-11-20T10:00:00.000Z";
-  // protects=the agent's word stands unless a recorded fact says the User had the file first: the Library held it before the connection, or it was last modified before then; a file whose modified time isn't known is the agent's
+  // protects=the agent's word stands unless a recorded fact says the User had the file first: the Library held it before the connection, or it was last modified more than FILE_MTIME_SKEW_MS before then; a file whose modified time isn't known is the agent's
   it("takes the agent's word unless the Library held it first or it was modified before", () => {
     expect(
       agentMadeIt(
@@ -651,13 +651,35 @@ describe("whether a file in a Linked folder is the agent's (#3499)", () => {
     ).toBe(true);
     expect(
       agentMadeIt(
-        { createdAt: "2026-11-20T09:00:00.000Z", modifiedAt: "2026-11-20T10:30:00.000Z" },
+        { createdAt: "2026-11-20T09:59:59.999Z", modifiedAt: "2026-11-20T10:30:00.000Z" },
         connectedAt,
       ),
     ).toBe(false);
     expect(
       agentMadeIt(
         { createdAt: "2026-11-20T10:05:00.000Z", modifiedAt: "2024-03-01T09:00:00.000Z" },
+        connectedAt,
+      ),
+    ).toBe(false);
+  });
+
+  // protects=a file stamped within FILE_MTIME_SKEW_MS before connectedAt still counts as the agent's (coarse filesystem mtime), while one stamped past the boundary stays the User's (#1741)
+  it("allows coarser filesystem modified times up to the 2 s boundary", () => {
+    expect(
+      agentMadeIt(
+        { createdAt: "2026-11-20T10:00:00.005Z", modifiedAt: "2026-11-20T09:59:58.001Z" },
+        connectedAt,
+      ),
+    ).toBe(true);
+    expect(
+      agentMadeIt(
+        { createdAt: "2026-11-20T10:00:00.005Z", modifiedAt: "2026-11-20T09:59:58.000Z" },
+        connectedAt,
+      ),
+    ).toBe(true);
+    expect(
+      agentMadeIt(
+        { createdAt: "2026-11-20T10:00:00.005Z", modifiedAt: "2026-11-20T09:59:57.999Z" },
         connectedAt,
       ),
     ).toBe(false);
