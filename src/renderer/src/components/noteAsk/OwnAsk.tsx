@@ -1476,15 +1476,13 @@ function useFit(
     // nothing it gives up for open Details: the answers show once what it would do has been drawn
     // in view, as it scrolls by (#3988).
     const short = !reach && (tight === levels.at(-1) || opened > 0);
-    const cardWholeInOuter = at.top >= top - 1 && at.bottom <= bottom + 1;
-    const pinned = bodyMax !== null && cardWholeInOuter;
     const next = {
-      shown: shows(0) || short || (read && pinned),
+      shown: shows(0) || short || (read && bodyMax !== null),
       reachable:
         short ||
         (row !== undefined &&
           row.bottom - row.top <= bottom - top &&
-          ((shows(0) && shows(by)) || (read && pinned && by === 0))),
+          ((shows(0) && shows(by)) || (read && bodyMax !== null))),
       short,
     };
     setSeen((was) =>
