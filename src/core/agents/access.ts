@@ -74,7 +74,6 @@ import {
 import { shownSpeaker } from "../../shared/speakers";
 import { setTextOrigin } from "../../shared/textOrigins";
 import type { AnalysisRuntime, NamedFile, OpenNoteEditor, Pictures } from "../adapters";
-import { MAX_AI_USE_INPUTS } from "../aiUse";
 import type { OutsideAnswer } from "../answers";
 import type {
   ChangeNotKept,
@@ -182,8 +181,10 @@ import {
   SENTENCE_REF_TAG,
 } from "./inlineCitations";
 import {
+  type ChangeEnd,
   changeEndOf,
   fittedNamedPage,
+  type KnownReason,
   mergeReadKnown,
   namedNumbersIn,
   nextKnownNames,
@@ -191,9 +192,9 @@ import {
   resolveChangeEnd,
   safeInlineBreak,
   TOP_ENDED_AT,
-  type ToldAct,
   type ToldVersionsState,
   unknownMovedRange,
+  versionFromOtherAgent,
   versionFromOtherNote,
 } from "./namedNotePlaces";
 import {
@@ -7776,7 +7777,6 @@ export function createAgentAccess(
     pipeTableAt,
     fitWhile,
     resultFits,
-    fittedPage,
     t,
   };
 
@@ -7794,6 +7794,19 @@ export function createAgentAccess(
 
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 
+  const reportHookError = (
+    hook: string,
+    mindId: string,
+    pairing: AdmittedPairing,
+    error: unknown,
+  ) => {
+    deps.reportError(
+      new Error(`Post-commit hook ${hook} failed for Mind ${mindId} (pairing ${pairing.id})`, {
+        cause: error,
+      }),
+    );
+  };
+
   /** Keeps the version a pairing is told of a Note, the Blocks it names and its settled version. */
   const told = (
     key: string,
@@ -7802,9 +7815,17 @@ export function createAgentAccess(
     update:
       | { act: "read"; readNumbers: readonly number[] | null }
       | {
-          act: Exclude<ToldAct, "read">;
+          act: "applied";
           endedAt: string | null;
-          known: ReadonlySet<number> | null;
+          known: ReadonlySet<number>;
+          knownReason: KnownReason;
+        }
+      | {
+          act: "waiting";
+          waitingRequest: string;
+          waitingEnd: ChangeEnd | null;
+          known: ReadonlySet<number>;
+          knownReason: KnownReason;
         },
   ) => {
     const live = new Set(deps.minds().map((mind) => mind.id));
@@ -7813,8 +7834,7 @@ export function createAgentAccess(
     const blocks = new Map(
       note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
     );
-    const endedAt = update.act === "read" ? null : update.endedAt;
-    const known =
+    const knownInfo =
       update.act === "read"
         ? mergeReadKnown({
             existing: kept,
@@ -7823,7 +7843,7 @@ export function createAgentAccess(
             blocks,
             readNumbers: update.readNumbers,
           })
-        : update.known;
+        : { known: update.known, knownReason: update.knownReason };
     deps.versions.set(key, {
       wrote: update.act === "read" ? (kept?.wrote ?? null) : settled.version,
       told: [
@@ -7834,8 +7854,13 @@ export function createAgentAccess(
           kept: settled.kept,
           blocks,
           act: update.act,
-          ...(endedAt !== null && { endedAt }),
-          known,
+          ...(update.act === "applied" && update.endedAt !== null && { endedAt: update.endedAt }),
+          ...(update.act === "waiting" && {
+            waitingRequest: update.waitingRequest,
+            ...(update.waitingEnd !== null && { waitingEnd: update.waitingEnd }),
+          }),
+          known: knownInfo.known,
+          knownReason: knownInfo.knownReason,
         },
       ].slice(-MAX_TOLD),
     });
@@ -10889,7 +10914,6 @@ export function createAgentAccess(
           const folder = deps.folders().find((each) => each.id === mind.folderId);
           const result = fittedNamedPage(
             namedPagingHost,
-            mind,
             {
               mindId: mind.id,
               title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
@@ -11201,7 +11225,9 @@ export function createAgentAccess(
           changes: AskedChange[];
           read: readonly { name: string; blockId: string }[];
           prevKnown: ReadonlySet<number> | null;
+          prevKnownReason: KnownReason;
           placedAtEndFromRead: boolean;
+          placedAfterAccepted: string | null;
         } => {
           const kept = deps.versions.get(key);
           const then = kept?.told.find((each) => each.version === version);
@@ -11210,13 +11236,40 @@ export function createAgentAccess(
             firstAsked?.kind === "add" && !firstAsked.end && firstAsked.n === null;
           if (!then && note.version === version) {
             if (opensWithBareAdd) {
-              throw new AgentRefusedError("invalid", t("agents.propose.bareAddUnknown"));
+              throw new AgentRefusedError("invalid", t("agents.propose.bareAddNoRecord"));
+            }
+            const currentBlocks = new Map(
+              note.paragraphs.map((paragraph) => [
+                Number(paragraph.name.slice(1)),
+                paragraph.blockId,
+              ]),
+            );
+            let lowestUnknown: number | null = null;
+            let anyUnknown = false;
+            for (const change of resolvedAsked) {
+              if (change.kind === "add" && change.end) continue;
+              if (change.n === null) continue;
+              if (change.kind === "add" && change.n === 0) continue;
+              anyUnknown = true;
+              if (currentBlocks.has(change.n)) {
+                if (lowestUnknown === null || change.n < lowestUnknown) lowestUnknown = change.n;
+              }
+            }
+            if (anyUnknown) {
+              throw new AgentRefusedError(
+                "changed",
+                lowestUnknown !== null
+                  ? t("agents.propose.namesNoRecordFrom", { from: `¶${lowestUnknown}` })
+                  : t("agents.propose.namesNoRecord"),
+              );
             }
             return {
               changes: resolvedAsked,
-              read: note.paragraphs,
-              prevKnown: null,
+              read: [],
+              prevKnown: new Set<number>(),
+              prevKnownReason: "unread",
               placedAtEndFromRead: false,
+              placedAfterAccepted: null,
             };
           }
           const settled = settledOf(blocks, pairing.id, reaches);
@@ -11225,8 +11278,36 @@ export function createAgentAccess(
             if (!then && versionFromOtherNote(deps.versions, pairing.id, mind.id, version)) {
               throw new AgentRefusedError("invalid", t("agents.problem.wrongNoteVersion"));
             }
+            const doc = blocks.doc;
+            const otherAgent =
+              kept?.wrote !== settled.version &&
+              versionFromOtherAgent(
+                deps.versions,
+                pairing.id,
+                mind.id,
+                settled.version,
+                (otherPairingId) => {
+                  if (
+                    !doc ||
+                    !pendingProposals(blocks).some((ref) => {
+                      const made = proposalRequestOf(doc, ref.request);
+                      return made?.source === "outside-agent" && made.pairingId === otherPairingId;
+                    })
+                  ) {
+                    return null;
+                  }
+                  return settledOf(blocks, otherPairingId, reaches).version;
+                },
+              );
             // Its own last change left the Note's words as they are now: nothing else changed them.
-            const cause = kept?.wrote === settled.version ? "changedByYou" : "changedByUser";
+            const cause =
+              kept?.wrote === settled.version
+                ? "changedByYou"
+                : otherAgent
+                  ? "changedByAnotherAgent"
+                  : !then
+                    ? "versionOutOfDate"
+                    : "changedByUser";
             throw new AgentRefusedError("changed", t(`agents.problem.${cause}`));
           }
           const now = new Map(
@@ -11236,15 +11317,40 @@ export function createAgentAccess(
             ]),
           );
           const titled = then.blocks.has(0);
+          const noteTitled = note.paragraphs[0]?.name === "¶0";
           const latest = kept?.told.at(-1);
           const effective = latest && latest.settled === settled.version ? latest : then;
           let goesOn: number | undefined;
           let placedAtEndFromRead = false;
+          let placedAfterAccepted: string | null = null;
           if (opensWithBareAdd) {
             if (effective.act === "waiting") {
-              throw new AgentRefusedError("invalid", t("agents.propose.bareAddWaiting"));
-            }
-            if (effective.act === "read") {
+              const stillWaiting =
+                effective.waitingRequest !== undefined &&
+                pendingProposals(blocks).some((ref) => ref.request === effective.waitingRequest);
+              if (stillWaiting) {
+                throw new AgentRefusedError("invalid", t("agents.propose.bareAddWaiting"));
+              }
+              const accepted =
+                effective.settled === settled.version &&
+                (effective.waitingRequest === undefined ||
+                  !blocks.doc ||
+                  decisionsOn(blocks.doc, effective.waitingRequest).rejected === 0);
+              if (!accepted) {
+                throw new AgentRefusedError("invalid", t("agents.propose.bareAddDeclined"));
+              }
+              const ended = effective.waitingEnd
+                ? resolveChangeEnd(effective.waitingEnd, note)
+                : null;
+              const resolvedEnd =
+                ended === null ? undefined : ended === TOP_ENDED_AT ? 0 : now.get(ended);
+              if (resolvedEnd === undefined) {
+                throw new AgentRefusedError("invalid", t("agents.propose.bareAddAcceptedUnknown"));
+              }
+              goesOn = resolvedEnd;
+              placedAfterAccepted =
+                resolvedEnd === 0 ? (noteTitled ? "¶0" : "top") : `¶${resolvedEnd}`;
+            } else if (effective.act === "read") {
               placedAtEndFromRead = true;
             } else {
               const resolvedEnd =
@@ -11259,40 +11365,53 @@ export function createAgentAccess(
               goesOn = resolvedEnd;
             }
           }
+          for (const change of resolvedAsked) {
+            if ((change.kind === "add" && change.end) || change.n === null) continue;
+            if (change.n === 0 && change.kind === "add") continue;
+            if (then.blocks.get(change.n) !== undefined) continue;
+            throw new AgentRefusedError(
+              "invalid",
+              then.blocks.size === 0
+                ? t("agents.propose.noParagraphs", { name: change.name })
+                : titled && then.blocks.size === 1
+                  ? t("agents.propose.outOfRange.titleOnly", { name: change.name })
+                  : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
+                      name: change.name,
+                      count: then.blocks.size - (titled ? 1 : 0),
+                    }),
+            );
+          }
+          if (then.known !== null) {
+            let lowestUnknown: number | null = null;
+            for (const change of resolvedAsked) {
+              if ((change.kind === "add" && change.end) || change.n === null) continue;
+              if (change.n === 0 && change.kind === "add") continue;
+              if (then.known.has(change.n)) continue;
+              if (lowestUnknown === null || change.n < lowestUnknown) lowestUnknown = change.n;
+            }
+            if (lowestUnknown !== null) {
+              if (then.knownReason === "moved") {
+                const { after, from } = unknownMovedRange(lowestUnknown, then.known, then.blocks);
+                throw new AgentRefusedError(
+                  "changed",
+                  after !== null
+                    ? t("agents.propose.movedUnknown", { after, from })
+                    : t("agents.propose.movedUnknown.start", { from }),
+                );
+              }
+              throw new AgentRefusedError(
+                "changed",
+                t("agents.propose.unreadName", { name: `¶${lowestUnknown}` }),
+              );
+            }
+          }
           const changes = resolvedAsked.map((change, index) => {
             if (change.kind === "add" && change.end) return change;
             if (change.n === null) {
               return index === 0 && goesOn !== undefined ? { ...change, n: goesOn } : change;
             }
             const blockId = then.blocks.get(change.n);
-            if (blockId === undefined) {
-              // "¶0+" adds at the top, in a Note with no title as in one with nothing yet (#3747).
-              if (change.n === 0 && change.kind === "add") return change;
-              throw new AgentRefusedError(
-                "invalid",
-                then.blocks.size === 0
-                  ? t("agents.propose.noParagraphs", { name: change.name })
-                  : titled && then.blocks.size === 1
-                    ? t("agents.propose.outOfRange.titleOnly", { name: change.name })
-                    : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
-                        name: change.name,
-                        count: then.blocks.size - (titled ? 1 : 0),
-                      }),
-              );
-            }
-            if (
-              !(change.n === 0 && change.kind === "add") &&
-              then.known !== null &&
-              !then.known.has(change.n)
-            ) {
-              const { after, from } = unknownMovedRange(change.n, then.known, then.blocks);
-              throw new AgentRefusedError(
-                "changed",
-                after !== null
-                  ? t("agents.propose.movedUnknown", { after, from })
-                  : t("agents.propose.movedUnknown.start", { from }),
-              );
-            }
+            if (blockId === undefined) return change;
             if (change.kind !== "add") {
               const was = then.kept.get(blockId);
               const is = settled.kept.get(blockId);
@@ -11310,16 +11429,38 @@ export function createAgentAccess(
             return { ...change, n };
           });
           const read = [...then.blocks].map(([n, blockId]) => ({ name: `¶${n}`, blockId }));
-          return { changes, read, prevKnown: then.known, placedAtEndFromRead };
+          return {
+            changes,
+            read,
+            prevKnown: then.known,
+            prevKnownReason: then.knownReason ?? "unread",
+            placedAtEndFromRead,
+            placedAfterAccepted,
+          };
         };
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
-          const { changes, read, prevKnown, placedAtEndFromRead } = builtOnTold(blocks, note);
+          const {
+            changes,
+            read,
+            prevKnown,
+            prevKnownReason,
+            placedAtEndFromRead,
+            placedAfterAccepted,
+          } = builtOnTold(blocks, note);
           if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) {
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
           const placed = placeChanges(changes, note, t);
-          return { note, placed, read, prevKnown, placedAtEndFromRead };
+          return {
+            note,
+            placed,
+            read,
+            prevKnown,
+            prevKnownReason,
+            placedAtEndFromRead,
+            placedAfterAccepted,
+          };
         };
         /** The Note as the call leaves it, as it tells the agent so. */
         const leftAs = (blocks: Y.XmlFragment) => ({
@@ -11370,8 +11511,15 @@ export function createAgentAccess(
           blocks: Y.XmlFragment,
           mode: "core-accept" | "editor-stage" | "held" | "standard",
         ) => {
-          const { note, placed, read, prevKnown, placedAtEndFromRead } =
-            assertVersionAndPlace(blocks);
+          const {
+            note,
+            placed,
+            read,
+            prevKnown,
+            prevKnownReason,
+            placedAtEndFromRead,
+            placedAfterAccepted,
+          } = assertVersionAndPlace(blocks);
           askedHere =
             mode === "standard" &&
             front !== null &&
@@ -11476,7 +11624,9 @@ export function createAgentAccess(
             stateVector,
             readBefore: read,
             prevKnown,
+            prevKnownReason,
             placedAtEndFromRead,
+            placedAfterAccepted,
             beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,
             beforeIds: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)),
             rewrittenIds: new Set(
@@ -11630,23 +11780,36 @@ export function createAgentAccess(
             : undefined;
         const nextKnown = nextKnownNames({
           prevKnown: written.prevKnown,
+          prevKnownReason: written.prevKnownReason,
           before: written.readBefore,
           now: written.now,
           wroteNames: wroteStretch?.shown ?? [],
           outlineLines: writtenInfo.outline,
         });
-        told(key, written.now, written.settled, {
-          act: applied ? "applied" : "waiting",
-          endedAt: applied && written.adds ? resolveChangeEnd(written.adds, written.now) : null,
-          known: nextKnown,
-        });
+        told(
+          key,
+          written.now,
+          written.settled,
+          applied
+            ? {
+                act: "applied",
+                endedAt: written.adds ? resolveChangeEnd(written.adds, written.now) : null,
+                known: nextKnown.known,
+                knownReason: nextKnown.knownReason,
+              }
+            : {
+                act: "waiting",
+                waitingRequest: request,
+                waitingEnd: written.adds,
+                known: nextKnown.known,
+                knownReason: nextKnown.knownReason,
+              },
+        );
         if (appliedNow && !appliedInEditor && written.aiUse.length > 0) {
           try {
-            for (let at = 0; at < written.aiUse.length; at += MAX_AI_USE_INPUTS) {
-              deps.recordAiUse?.(written.aiUse.slice(at, at + MAX_AI_USE_INPUTS));
-            }
+            deps.recordAiUse?.(written.aiUse);
           } catch (error) {
-            deps.reportError?.(error);
+            reportHookError("recordAiUse", mind.id, pairing, error);
           }
         }
         // A Note the agent wrote, asked from at its foot, took the change already: the line counts it.
@@ -11661,7 +11824,7 @@ export function createAgentAccess(
               ...(ownFront && { own: true as const }),
             });
           } catch (error) {
-            deps.reportError?.(error);
+            reportHookError("hears.asked", mind.id, pairing, error);
           }
         }
         if (appliedNow && (step !== null || appliedInEditor)) {
@@ -11686,7 +11849,7 @@ export function createAgentAccess(
               step,
             });
           } catch (error) {
-            deps.reportError?.(error);
+            reportHookError("noteChanged", mind.id, pairing, error);
           }
         }
         const citations = [
@@ -11698,7 +11861,7 @@ export function createAgentAccess(
           try {
             left = deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id));
           } catch (error) {
-            deps.reportError?.(error);
+            reportHookError("checkTask", mind.id, pairing, error);
           }
         }
         const unchecked = left?.ok ? left.value.sentences.length : 0;
@@ -11717,7 +11880,17 @@ export function createAgentAccess(
             : written.beforeLastParagraph !== null
               ? t("agents.propose.placedAtEndWaiting", { last: written.beforeLastParagraph })
               : t("agents.propose.placedAtEndWaiting.empty")
-          : undefined;
+          : written.placedAfterAccepted !== null
+            ? applied
+              ? written.placedAfterAccepted === "top"
+                ? t("agents.propose.placedAfterAccepted.top")
+                : t("agents.propose.placedAfterAccepted", { after: written.placedAfterAccepted })
+              : written.placedAfterAccepted === "top"
+                ? t("agents.propose.placedAfterAcceptedWaiting.top")
+                : t("agents.propose.placedAfterAcceptedWaiting", {
+                    after: written.placedAfterAccepted,
+                  })
+            : undefined;
         const paragraphByBlock = new Map(
           written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
         );
@@ -11857,19 +12030,19 @@ export function createAgentAccess(
             step: null,
           });
         } catch (error) {
-          deps.reportError?.(error);
+          reportHookError("noteChanged", mind.id, pairing, error);
         }
         try {
           opened({ kind: "mind", mindId: mind.id });
         } catch (error) {
-          deps.reportError?.(error);
+          reportHookError("opened", mind.id, pairing, error);
         }
         const listed = deps.minds().find((each) => each.id === mind.id);
         let left: ReturnType<typeof deps.checkTask> | null = null;
         try {
           left = deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id));
         } catch (error) {
-          deps.reportError?.(error);
+          reportHookError("checkTask", mind.id, pairing, error);
         }
         const { listed: uncited, more: uncitedMore } = uncitedIn(
           [proseOf(written)],

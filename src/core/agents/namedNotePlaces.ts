@@ -1,5 +1,4 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
-import type { Mind } from "../api";
 import { type KeptParagraph, movedNames, type NamedChange, type NamedNote } from "./proposals";
 import { AgentRefusedError } from "./refusals";
 
@@ -7,6 +6,9 @@ type Say = (key: MessageKey, params?: MessageParams) => string;
 
 /** What last produced or read a told Note version for a pairing (#4033). */
 export type ToldAct = "read" | "applied" | "waiting";
+
+/** Why some paragraph numbers on a version are not in `known` (#4033). */
+export type KnownReason = "moved" | "unread";
 
 export interface ToldVersionEntry {
   version: string;
@@ -16,8 +18,12 @@ export interface ToldVersionEntry {
   act: ToldAct;
   /** Block the pairing's applied change that returned this version ended on (`TOP_ENDED_AT` for top). */
   endedAt?: string;
-  /** Paragraph numbers whose current numbering the pairing has seen; null means every number in `blocks`. */
+  /** When `act === "waiting"`, the proposal request id and end anchor so accept lets `¶+` continue. */
+  waitingRequest?: string;
+  waitingEnd?: ChangeEnd;
+  /** Paragraph numbers whose current numbering the pairing has seen; null only after a whole named read. */
   known: ReadonlySet<number> | null;
+  knownReason?: KnownReason;
 }
 
 export interface ToldVersionsState {
@@ -111,18 +117,20 @@ const numberOfName = (name: string): number | null => {
 };
 
 /**
- * Paragraph numbers whose numbering the agent still holds after a `propose_changes` call (#4033):
- * when names shifted, only the untouched prefix before the first shift plus what was returned in
- * `wrote` and `outline`. Returns `null` when every paragraph in `now` is known.
+ * Paragraph numbers whose numbering this pairing still holds after a `propose_changes` call (#4033):
+ * only paragraphs still at the same number (before any shift) that were already known, plus what
+ * this call returned in `wrote` and `outline`. Never returns `null` ("every name known" belongs
+ * strictly to a whole named read of that version).
  */
 export function nextKnownNames(options: {
   prevKnown: ReadonlySet<number> | null;
+  prevKnownReason?: KnownReason;
   before: readonly { name: string; blockId: string }[];
   now: NamedNote;
   wroteNames: readonly string[];
   outlineLines: readonly string[];
-}): ReadonlySet<number> | null {
-  const { prevKnown, before, now, wroteNames, outlineLines } = options;
+}): { known: ReadonlySet<number>; knownReason: KnownReason } {
+  const { prevKnown, prevKnownReason, before, now, wroteNames, outlineLines } = options;
   const currentNums = new Set(now.paragraphs.map((paragraph) => Number(paragraph.name.slice(1))));
   const wroteNums = new Set<number>();
   for (const name of wroteNames) {
@@ -134,32 +142,45 @@ export function nextKnownNames(options: {
     if (n !== null && currentNums.has(n)) wroteNums.add(n);
   }
   const shifted = movedNames(before, now.paragraphs).length > 0;
-  if (!shifted) {
-    if (prevKnown === null) return null;
-    const known = new Set<number>();
-    for (const n of prevKnown) {
-      if (currentNums.has(n)) known.add(n);
-    }
-    for (const n of wroteNums) known.add(n);
-    return known.size >= currentNums.size ? null : known;
-  }
   const known = new Set<number>(wroteNums);
+  if (!shifted) {
+    const beforeByNum = new Map<number, string>();
+    for (const prev of before) {
+      const n = numberOfName(prev.name);
+      if (n !== null) beforeByNum.set(n, prev.blockId);
+    }
+    for (const curr of now.paragraphs) {
+      const n = Number(curr.name.slice(1));
+      const prevId = beforeByNum.get(n);
+      if (prevId === undefined) continue;
+      const sameBlock = curr.blockId === prevId || curr.takes === prevId;
+      if (sameBlock && (prevKnown === null || prevKnown.has(n))) known.add(n);
+    }
+    return { known, knownReason: prevKnownReason ?? "unread" };
+  }
   const limit = Math.min(before.length, now.paragraphs.length);
   for (let i = 0; i < limit; i++) {
     const prev = before[i];
     const curr = now.paragraphs[i];
-    if (!prev || !curr) break;
-    const sameBlock = curr.blockId === prev.blockId || curr.takes === prev.blockId;
-    if (!sameBlock || curr.name !== prev.name) break;
+    if (!prev || !curr || curr.name !== prev.name) break;
     const n = Number(curr.name.slice(1));
-    if (prevKnown === null || prevKnown.has(n)) known.add(n);
+    const sameBlock = curr.blockId === prev.blockId || curr.takes === prev.blockId;
+    if (sameBlock) {
+      if (prevKnown === null || prevKnown.has(n)) known.add(n);
+      continue;
+    }
+    // An in-place block-kind rewrite before the first shift keeps the untouched prefix intact.
+    if (wroteNums.has(n)) continue;
+    break;
   }
-  return known.size >= currentNums.size ? null : known;
+  return { known, knownReason: "moved" };
 }
 
 /**
- * Updates `known` after a named `read_mind` call: a whole-Note read makes every paragraph known,
- * while a ranged or paged read on a Note whose names had shifted unions the paragraphs just read.
+ * Updates `known` after a named `read_mind` call: a whole-Note read makes every paragraph known
+ * (`null`), while a ranged or paged read keeps strictly the names shown on this version (plus any
+ * names already known for the same Block at the same number on this version). No earlier record
+ * means only what this read showed, never all names.
  */
 export function mergeReadKnown(options: {
   existing: ToldVersionsState | undefined;
@@ -167,21 +188,26 @@ export function mergeReadKnown(options: {
   settled: string;
   blocks: ReadonlyMap<number, string>;
   readNumbers: readonly number[] | null;
-}): ReadonlySet<number> | null {
+}): { known: ReadonlySet<number> | null; knownReason: KnownReason } {
   const { existing, version, settled, blocks, readNumbers } = options;
-  if (readNumbers === null) return null;
+  if (readNumbers === null) return { known: null, knownReason: "unread" };
   const prior =
     existing?.told.find((each) => each.version === version) ??
     [...(existing?.told ?? [])].reverse().find((each) => each.settled === settled);
-  if (!prior || prior.known === null) return null;
   const known = new Set<number>();
-  for (const n of prior.known) {
-    if (blocks.has(n)) known.add(n);
+  if (prior) {
+    for (const [n, id] of prior.blocks) {
+      if (blocks.get(n) === id && (prior.known === null || prior.known.has(n))) {
+        known.add(n);
+      }
+    }
   }
   for (const n of readNumbers) {
     if (blocks.has(n)) known.add(n);
   }
-  return known.size >= blocks.size ? null : known;
+  const knownReason: KnownReason =
+    prior?.version === version && prior.knownReason === "moved" ? "moved" : "unread";
+  return { known, knownReason };
 }
 
 /**
@@ -213,6 +239,26 @@ export function versionFromOtherNote(
   for (const [entryKey, state] of versions) {
     if (!entryKey.startsWith(prefix) || entryKey === selfKey) continue;
     if (state.told.some((each) => each.version === version)) return true;
+  }
+  return false;
+}
+
+/** Whether another pairing wrote the current Note state (#4033). */
+export function versionFromOtherAgent(
+  versions: ReadonlyMap<string, ToldVersionsState>,
+  pairingId: string,
+  mindId: string,
+  settledVersion: string,
+  settledForOther?: (otherPairingId: string) => string | null,
+): boolean {
+  const suffix = `\u0000${mindId}`;
+  const selfKey = `${pairingId}${suffix}`;
+  for (const [entryKey, state] of versions) {
+    if (!entryKey.endsWith(suffix) || entryKey === selfKey) continue;
+    if (state.wrote === null) continue;
+    if (state.wrote === settledVersion) return true;
+    const otherPairingId = entryKey.slice(0, entryKey.length - suffix.length);
+    if (settledForOther && settledForOther(otherPairingId) === state.wrote) return true;
   }
   return false;
 }
@@ -332,7 +378,7 @@ export function namedUnitsOf(
               maxN,
               firstName: minN === null ? null : `¶${minN}`,
               tableHeader: null,
-              tableName: null,
+              tableName: table.name || null,
             });
             firstRow = false;
           } else if (rowNums.length === 0 && units.length > 0) {
@@ -411,12 +457,6 @@ export interface NamedPagingHost {
     build: (count: number) => T,
   ) => { count: number; result: T };
   resultFits: (value: object) => boolean;
-  fittedPage: <R extends object>(
-    mind: Mind,
-    markdown: string,
-    offset: number,
-    wrap: (part: NamedPageResult) => R,
-  ) => R;
   t: Say;
 }
 
@@ -456,7 +496,7 @@ export function pageNamedSlice(
                 total: markdown.length,
                 from: nextFrom,
               })
-            : host.t("agents.mind.left", {
+            : host.t("agents.mind.leftNamedOffset", {
                 count: markdown.length - nextOffset,
                 total: markdown.length,
                 offset: nextOffset,
@@ -510,9 +550,145 @@ export function pageNamedSlice(
   return null;
 }
 
+/**
+ * One page inside an oversized named unit (longer than a single page), keeping any leading
+ * nameless unit (such as a tab divider) attached to the first piece of the paragraph after it and
+ * emitting only read-on calls that work in `named: true` mode (#4033).
+ */
+function pageOversizedUnit(
+  host: NamedPagingHost,
+  base: Pick<NamedPageResult, "mindId" | "title" | "folder" | "version"> & {
+    next: string | null;
+  },
+  markdown: string,
+  slice: readonly NamedUnit[],
+  options: {
+    fromPos?: number;
+    offsetNote: string | null;
+    toLabel: string | null;
+  },
+): NamedPageResult {
+  const first = slice[0];
+  if (!first) return { ...base, markdown: "", offset: 0, nextOffset: null };
+  const namedIdx =
+    options.fromPos === undefined ? slice.findIndex((each) => each.minN !== null) : 0;
+  const unitIdx = namedIdx >= 0 ? namedIdx : 0;
+  const unit = slice[unitIdx] ?? first;
+  const fromPos = options.fromPos ?? unit.start;
+  const leadText = options.fromPos === undefined ? markdown.slice(first.start, unit.start) : "";
+  const pageOffset = options.fromPos ?? first.start;
+  const nameFloor =
+    fromPos === unit.start && unit.firstName !== null
+      ? Math.min(unit.end, unit.start + unit.firstName.length + 1)
+      : Math.min(unit.end, fromPos + 1);
+  const rest = slice.slice(unitIdx + 1);
+  const nextUnitAfter = rest[0];
+  const nextFromAfter = rest.find((each) => each.firstName !== null)?.firstName ?? undefined;
+
+  const tryWith = (repeatHeader: boolean): { count: number; result: NamedPageResult } => {
+    const pastTableName =
+      unit.tableHeader === null &&
+      unit.tableName !== null &&
+      fromPos > unit.start &&
+      fromPos >= unit.start + unit.tableName.length;
+    const repeated =
+      unit.tableHeader !== null
+        ? repeatHeader
+          ? unit.tableHeader
+          : (unit.tableName ?? "")
+        : pastTableName
+          ? (unit.tableName ?? "")
+          : "";
+    const bodyStart = repeated !== "" && markdown[fromPos] === "\n" ? fromPos + 1 : fromPos;
+    const headerPrefix = repeated ? `${repeated}\n` : "";
+    const prefix = `${leadText}${headerPrefix}`;
+    const remaining = Math.max(0, unit.end - bodyStart);
+    const maxChars = Math.min(remaining, Math.max(1, host.pageChars - prefix.length));
+
+    const build = (chars: number): NamedPageResult => {
+      const rawEnd = Math.min(unit.end, bodyStart + Math.max(1, chars));
+      let cut = rawEnd;
+      if (rawEnd < unit.end) {
+        const floor = Math.max(nameFloor, bodyStart + 1);
+        const lineEnd = markdown.lastIndexOf("\n", rawEnd);
+        if (lineEnd > floor) {
+          cut = lineEnd;
+        } else {
+          const safe = safeInlineBreak(markdown, floor, rawEnd);
+          cut = safe > bodyStart ? safe : rawEnd;
+        }
+        if (cut < unit.end && cut > floor) {
+          const guarded = safeInlineBreak(markdown, floor, cut, false);
+          if (guarded > bodyStart) cut = guarded;
+        }
+      }
+      if (cut < unit.end) {
+        const moreLine =
+          unit.firstName !== null
+            ? host.t("agents.mind.leftNamedMid", {
+                paragraph: unit.firstName,
+                count: markdown.length - cut,
+                total: markdown.length,
+                offset: cut,
+              })
+            : host.t("agents.mind.leftNamedOffset", {
+                count: markdown.length - cut,
+                total: markdown.length,
+                offset: cut,
+              });
+        const leftText = [options.offsetNote, moreLine].filter(Boolean).join(" ");
+        return {
+          ...base,
+          markdown: `${prefix}${markdown.slice(bodyStart, cut)}`,
+          offset: pageOffset,
+          nextOffset: cut,
+          ...(leftText !== "" && { left: leftText }),
+        };
+      }
+      const nextOffset = nextUnitAfter ? nextUnitAfter.start : null;
+      const moreLine =
+        nextOffset !== null
+          ? options.toLabel !== null && nextFromAfter !== undefined
+            ? host.t("agents.mind.leftNamedTo", { from: nextFromAfter, to: options.toLabel })
+            : nextFromAfter !== undefined
+              ? host.t("agents.mind.leftNamed", {
+                  count: markdown.length - nextOffset,
+                  total: markdown.length,
+                  from: nextFromAfter,
+                })
+              : host.t("agents.mind.leftNamedOffset", {
+                  count: markdown.length - nextOffset,
+                  total: markdown.length,
+                  offset: nextOffset,
+                })
+          : null;
+      const leftText = [options.offsetNote, moreLine].filter(Boolean).join(" ");
+      return {
+        ...base,
+        markdown: `${prefix}${markdown.slice(bodyStart, cut)}`,
+        offset: pageOffset,
+        nextOffset,
+        ...(nextFromAfter !== undefined && { nextFrom: nextFromAfter }),
+        ...(leftText !== "" && { left: leftText }),
+      };
+    };
+
+    if (remaining === 0) return { count: 1, result: build(0) };
+    return host.fitWhile(maxChars, build);
+  };
+
+  const withHeader = tryWith(true);
+  if (withHeader.count > 0 && host.resultFits(withHeader.result)) return withHeader.result;
+  if (unit.tableHeader !== null) {
+    const nameOnly = tryWith(false);
+    if (nameOnly.count > 0 && host.resultFits(nameOnly.result)) return nameOnly.result;
+    return nameOnly.result;
+  }
+  return withHeader.result;
+}
+
 export function fittedNamedPage(
   host: NamedPagingHost,
-  mind: Mind,
   base: Pick<NamedPageResult, "mindId" | "title" | "folder" | "version"> & {
     next: string | null;
   },
@@ -536,18 +712,7 @@ export function fittedNamedPage(
   ): NamedPageResult => {
     const whole = pageNamedSlice(host, base, markdown, slice, { offsetNote, toLabel });
     if (whole !== null) return whole;
-    const first = slice[0];
-    const last = slice.at(-1);
-    const bounded = last ? markdown.slice(0, last.end) : markdown;
-    return host.fittedPage(mind, bounded, first?.start ?? 0, (part) => {
-      const leftText = [offsetNote, part.left].filter(Boolean).join(" ");
-      return {
-        ...part,
-        version: note.version,
-        next: base.next,
-        ...(leftText !== "" && { left: leftText }),
-      };
-    });
+    return pageOversizedUnit(host, base, markdown, slice, { offsetNote, toLabel });
   };
 
   if (options.from !== undefined || options.to !== undefined) {
@@ -653,12 +818,11 @@ export function fittedNamedPage(
           offset: options.offset,
           paragraph: holdingName,
         });
-        return host.fittedPage(mind, markdown, options.offset, (part) => ({
-          ...part,
-          version: note.version,
-          next: base.next,
-          left: [midNote, part.left].filter(Boolean).join(" "),
-        }));
+        return pageOversizedUnit(host, base, markdown, units.slice(idx), {
+          fromPos: options.offset,
+          offsetNote: midNote,
+          toLabel: null,
+        });
       }
     }
     return serveSlice(units.slice(idx), offsetNote, null);

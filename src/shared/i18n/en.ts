@@ -8787,10 +8787,14 @@ export const en = {
     "Not the whole note: {count} of its {total} characters remain from {from}. Read on with named: true and from “{from}”.",
   "agents.mind.leftNamedTo":
     "Not the whole range: read on with named: true, from “{from}” and to “{to}”.",
+  "agents.mind.leftNamedMid":
+    "Not the whole note: {count} of its {total} characters remain inside {paragraph}. Read on with named: true and offset {offset} (without from or to).",
+  "agents.mind.leftNamedOffset":
+    "Not the whole note: {count} of its {total} characters remain. Read on with named: true and offset {offset} (without from or to).",
   "agents.mind.offsetUsed":
     "offset {offset} is a character position, so this starts at {paragraph}: with named: true, pass paragraph names in from and to.",
   "agents.mind.offsetUsedMid":
-    "offset {offset} is a character position inside {paragraph}, so this starts mid-paragraph: with named: true, pass paragraph names in from and to.",
+    "offset {offset} is a character position inside {paragraph}, so this starts mid-paragraph (with named: true, use from and to for whole paragraphs, or offset alone to continue inside a long paragraph).",
   "agents.mind.offsetUsedEnd":
     "offset {offset} is past the end of the note ({last} is its last paragraph): with named: true, pass paragraph names in from and to.",
   "agents.canvas.left":
@@ -9078,6 +9082,10 @@ export const en = {
     "Your own change gave this note a new version after you read it. Use the version propose_changes returned, or read the note again with named, then make this change again.",
   "agents.problem.changedByUser":
     "The User changed this note after you read it. Read it again with named, then make your changes again.",
+  "agents.problem.changedByAnotherAgent":
+    "Another AI changed this note after you read it. Read it again with named, then make your changes again.",
+  "agents.problem.versionOutOfDate":
+    "This note is at a newer version now. Read it again with named, then make your changes again.",
   "agents.problem.wrongNoteVersion":
     "That version is from another note. Read this note with read_mind (named: true) first, then pass the version it returns.",
   "agents.problem.too-many":
@@ -9389,20 +9397,38 @@ export const en = {
     "It waits for the User in the note, and so do your earlier changes in this request: the window they asked from has closed or reloaded, so they accept or reject them there.",
   "agents.propose.bareAddWaiting":
     "Your last change on this note is still waiting for the User, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.bareAddDeclined":
+    "Your last change on this note was declined, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.bareAddAcceptedUnknown":
+    "IncarnaMind can’t tell where your accepted change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.bareAddNoRecord":
+    "IncarnaMind has no record of your last call on this note, so ¶+ has no place to continue from: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.bareAddUnknown":
-    "IncarnaMind no longer holds where your last change ended: name the place (¶N+) or use ¶end+.",
+    "IncarnaMind can’t find the paragraph where your last change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.placedAtEnd":
     "Added at the end (after {last}), because your last call on this note was a read.",
   "agents.propose.placedAtEnd.empty":
     "Added at the end of this empty note, because your last call on this note was a read.",
   "agents.propose.placedAtEndWaiting":
-    "Placed at the end (after {last}), because your last call on this note was a read.",
+    "Placed at the end (after {last}), waiting for the User, because your last call on this note was a read.",
   "agents.propose.placedAtEndWaiting.empty":
-    "Placed at the end of this empty note, because your last call on this note was a read.",
+    "Placed at the end of this empty note, waiting for the User, because your last call on this note was a read.",
+  "agents.propose.placedAfterAccepted": "Added after your accepted change (after {after}).",
+  "agents.propose.placedAfterAccepted.top": "Added at the top, after your accepted change.",
+  "agents.propose.placedAfterAcceptedWaiting":
+    "Placed after your accepted change (after {after}), waiting for the User.",
+  "agents.propose.placedAfterAcceptedWaiting.top":
+    "Placed at the top, after your accepted change, waiting for the User.",
   "agents.propose.movedUnknown":
     "Names after {after} moved with your change: read there first (from: {from}).",
   "agents.propose.movedUnknown.start":
     "Names from {from} moved with your change: read there first (from: {from}).",
+  "agents.propose.unreadName":
+    "You haven’t read {name} at this version yet: read there first (from: {name}).",
+  "agents.propose.namesNoRecordFrom":
+    "IncarnaMind has no record of which paragraph names you read on this note: read there first with read_mind (named: true, from: {from}).",
+  "agents.propose.namesNoRecord":
+    "IncarnaMind has no record of which paragraph names you read on this note: read it first with read_mind (named: true).",
   "agents.propose.wroteWaiting": "Waiting for the User ({names})",
   "agents.propose.outlineLeft.headings":
     "{shown} of {total} headings: use read_mind with named: true and from/to to see the rest.",

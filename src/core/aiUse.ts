@@ -36,9 +36,8 @@ import type { Database } from "./storage";
 
 /** How long a Mind must stay unchanged before its Blocks are compared with the record. */
 const QUIET_MS = 2_000;
-/** The most entries one call records. */
-export const MAX_AI_USE_INPUTS = 500;
-const MAX_INPUTS = MAX_AI_USE_INPUTS;
+/** The most entries one external `recordAiUse` call records. */
+const MAX_INPUTS = 500;
 const MAX_NAME_CHARACTERS = 200;
 
 interface TrackedBlock {
@@ -300,6 +299,80 @@ export function createAiUse(options: AiUseOptions) {
     timer = undefined;
   };
 
+  const insertAll = (inputs: unknown, limit: number | null): AiUseEntry[] => {
+    if (!Array.isArray(inputs) || (limit !== null && inputs.length > limit)) {
+      throw new InvalidInputError(`Record up to ${limit ?? MAX_INPUTS} uses of AI at a time.`);
+    }
+    const parsed = inputs.map(parseInput);
+    for (const mindId of new Set(parsed.map((each) => each.mindId))) options.requireMind(mindId);
+
+    const wanted = new Map<string, Set<string>>();
+    for (const each of parsed) {
+      const ids = wanted.get(each.mindId) ?? new Set<string>();
+      for (const id of each.blockIds) ids.add(id);
+      wanted.set(each.mindId, ids);
+    }
+    // As inserted: the Mind's update comes before the record, so the Blocks are normally here.
+    const present = new Map<string, Map<string, string>>();
+    for (const [mindId, ids] of wanted) {
+      if (ids.size > 0)
+        present.set(
+          mindId,
+          content.peek(mindId, (b) => hashBlocks(b, ids)),
+        );
+    }
+
+    const at = options.now();
+    const entries = db.transaction(() =>
+      parsed.map((each): AiUseEntry => {
+        const id = randomUUID();
+        const hashes = present.get(each.mindId);
+        const blocks: TrackedBlock[] = each.blockIds.map((blockId) => ({
+          id: blockId,
+          hash: hashes?.get(blockId) ?? null,
+        }));
+        const outcome: AiUseOutcome =
+          each.kind === "assistant-change-rejected" ? "rejected" : "kept";
+        const occurredAt = each.occurredAt ?? at;
+        db.run(
+          `INSERT INTO ai_use
+             (id, mind_id, kind, outcome, provider_id, model_id, agent, characters, blocks,
+              occurred_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            each.mindId,
+            each.kind,
+            outcome,
+            each.providerId,
+            each.modelId,
+            each.agent,
+            each.characters,
+            JSON.stringify(blocks),
+            occurredAt,
+            at,
+            at,
+          ],
+        );
+        return {
+          id,
+          mindId: each.mindId,
+          kind: each.kind,
+          outcome,
+          providerId: each.providerId,
+          modelId: each.modelId,
+          agent: each.agent,
+          characters: each.characters,
+          blockIds: each.blockIds,
+          occurredAt,
+        };
+      }),
+    );
+    for (const each of parsed) if (each.blockIds.length > 0) followed.add(each.mindId);
+    if (entries.length > 0) announce();
+    return entries;
+  };
+
   return {
     /** A Mind's content was stored. Only notes it; the comparison waits for quiet. */
     contentStored(mindId: string): void {
@@ -315,77 +388,12 @@ export function createAiUse(options: AiUseOptions) {
     },
 
     record(inputs: unknown): AiUseEntry[] {
-      if (!Array.isArray(inputs) || inputs.length > MAX_INPUTS) {
-        throw new InvalidInputError(`Record up to ${MAX_INPUTS} uses of AI at a time.`);
-      }
-      const parsed = inputs.map(parseInput);
-      for (const mindId of new Set(parsed.map((each) => each.mindId))) options.requireMind(mindId);
+      return insertAll(inputs, MAX_INPUTS);
+    },
 
-      const wanted = new Map<string, Set<string>>();
-      for (const each of parsed) {
-        const ids = wanted.get(each.mindId) ?? new Set<string>();
-        for (const id of each.blockIds) ids.add(id);
-        wanted.set(each.mindId, ids);
-      }
-      // As inserted: the Mind's update comes before the record, so the Blocks are normally here.
-      const present = new Map<string, Map<string, string>>();
-      for (const [mindId, ids] of wanted) {
-        if (ids.size > 0)
-          present.set(
-            mindId,
-            content.peek(mindId, (b) => hashBlocks(b, ids)),
-          );
-      }
-
-      const at = options.now();
-      const entries = db.transaction(() =>
-        parsed.map((each): AiUseEntry => {
-          const id = randomUUID();
-          const hashes = present.get(each.mindId);
-          const blocks: TrackedBlock[] = each.blockIds.map((blockId) => ({
-            id: blockId,
-            hash: hashes?.get(blockId) ?? null,
-          }));
-          const outcome: AiUseOutcome =
-            each.kind === "assistant-change-rejected" ? "rejected" : "kept";
-          const occurredAt = each.occurredAt ?? at;
-          db.run(
-            `INSERT INTO ai_use
-               (id, mind_id, kind, outcome, provider_id, model_id, agent, characters, blocks,
-                occurred_at, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              id,
-              each.mindId,
-              each.kind,
-              outcome,
-              each.providerId,
-              each.modelId,
-              each.agent,
-              each.characters,
-              JSON.stringify(blocks),
-              occurredAt,
-              at,
-              at,
-            ],
-          );
-          return {
-            id,
-            mindId: each.mindId,
-            kind: each.kind,
-            outcome,
-            providerId: each.providerId,
-            modelId: each.modelId,
-            agent: each.agent,
-            characters: each.characters,
-            blockIds: each.blockIds,
-            occurredAt,
-          };
-        }),
-      );
-      for (const each of parsed) if (each.blockIds.length > 0) followed.add(each.mindId);
-      if (entries.length > 0) announce();
-      return entries;
+    /** Records all inputs from an internal core write in one transaction (all rows or none). */
+    recordAll(inputs: readonly unknown[]): AiUseEntry[] {
+      return insertAll(inputs, null);
     },
 
     list(mindId?: unknown): AiUseEntry[] {

@@ -113,7 +113,7 @@ import { createAgentSorting } from "./agents/sorting";
 import { withTabFences } from "./agents/tabs";
 import { textTitleOf, wordItemOf } from "./agents/wordFiles";
 import type { AgentReach } from "./agents/workings";
-import { createAiUse, MAX_AI_USE_INPUTS } from "./aiUse";
+import { createAiUse } from "./aiUse";
 import { createAiUseStatement } from "./aiUseStatement";
 import { createAnnotations } from "./annotations";
 import { createAiSdkAnswerEngine, createAnswers } from "./answers";
@@ -1167,9 +1167,7 @@ export function createCore(adapters: CoreAdapters): Core {
     reportError: (error) => console.error(error),
   });
   const recordAiUseBatched = (inputs: readonly RecordAiUseInput[]) => {
-    for (let at = 0; at < inputs.length; at += MAX_AI_USE_INPUTS) {
-      aiUse.record(inputs.slice(at, at + MAX_AI_USE_INPUTS));
-    }
+    aiUse.recordAll(inputs);
   };
   // A writing suggestion the User accepted (#282). It holds no Block ids: the words went into
   // the paragraph being written, so there is nothing to follow, only the use to record.

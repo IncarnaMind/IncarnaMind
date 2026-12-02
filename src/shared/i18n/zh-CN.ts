@@ -8223,10 +8223,14 @@ export const zhCN = {
     "这不是整篇笔记：从 {from} 起还有 {count} 个字符（共 {total} 个）未读。请带 named: true，把 from 设为“{from}”接着读。",
   "agents.mind.leftNamedTo":
     "未读完所选范围：请带 named: true，把 from 设为“{from}”、to 设为“{to}”接着读。",
+  "agents.mind.leftNamedMid":
+    "这不是整篇笔记：{paragraph} 内还有 {count} 个字符（共 {total} 个）未读。请带 named: true 并单独传入 offset {offset}（不要传 from 或 to）接着读。",
+  "agents.mind.leftNamedOffset":
+    "这不是整篇笔记：还有 {count} 个字符（共 {total} 个）未读。请带 named: true 并单独传入 offset {offset}（不要传 from 或 to）接着读。",
   "agents.mind.offsetUsed":
     "offset {offset} 是字符位置，已从所在段落 {paragraph} 开始读取：带 named: true 时，请用 from 和 to 传入段落名称。",
   "agents.mind.offsetUsedMid":
-    "offset {offset} 位于 {paragraph} 段落中间，已从该位置开始读取：带 named: true 时，请用 from 和 to 传入段落名称。",
+    "offset {offset} 位于 {paragraph} 段落中间，已从该位置开始读取（带 named: true 时，整段读取请用 from 和 to，长段落内续读可单独传入 offset）。",
   "agents.mind.offsetUsedEnd":
     "offset {offset} 已超出笔记末尾（最后一段为 {last}）：带 named: true 时，请用 from 和 to 传入段落名称。",
   "agents.canvas.left":
@@ -8495,6 +8499,10 @@ export const zhCN = {
     "你读取这篇笔记后，你自己的修改让它有了新版本。用 propose_changes 返回的 version，或用 named 重新读取笔记，再做这次修改。",
   "agents.problem.changedByUser":
     "你读取这篇笔记后，用户修改了它。用 named 重新读取，再做你的修改。",
+  "agents.problem.changedByAnotherAgent":
+    "你读取这篇笔记后，另一个 AI 修改了它。用 named 重新读取，再做你的修改。",
+  "agents.problem.versionOutOfDate":
+    "这篇笔记现在已是更新的版本。用 named 重新读取，再做你的修改。",
   "agents.problem.wrongNoteVersion":
     "这个 version 来自另一篇笔记。请先对这篇笔记带 named: true 调用 read_mind，再用返回的 version。",
   "agents.problem.too-many": "这个智能体在过去一小时内已新建 {max} 篇笔记，达到上限。稍后再试。",
@@ -8750,17 +8758,34 @@ export const zhCN = {
     "它和你在本次请求中先前的修改一起在笔记里等用户确认：用户提出请求的窗口已经关闭或重新加载，由用户在笔记里接受或拒绝这些修订。",
   "agents.propose.bareAddWaiting":
     "上一处修改仍在等待用户确认，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.bareAddDeclined":
+    "上一处修改已被用户拒绝，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.bareAddAcceptedUnknown":
+    "IncarnaMind 无法确定已接受的上一处修改结束的位置：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.bareAddNoRecord":
+    "IncarnaMind 没有记录你在这篇笔记上的上一次调用，无法确定 ¶+ 应接在哪里：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddUnknown":
-    "IncarnaMind 已不再记录上一处修改结束的位置：请写明位置（¶N+）或用 ¶end+。",
+    "IncarnaMind 找不到上一处修改结束的段落：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.placedAtEnd": "因上一次操作为读取这篇笔记，已添加在末尾（{last} 之后）。",
   "agents.propose.placedAtEnd.empty": "因上一次操作为读取这篇空笔记，已添加在末尾。",
   "agents.propose.placedAtEndWaiting":
     "因上一次操作为读取这篇笔记，已安排在末尾（{last} 之后）等待确认。",
   "agents.propose.placedAtEndWaiting.empty": "因上一次操作为读取这篇空笔记，已安排在末尾等待确认。",
+  "agents.propose.placedAfterAccepted": "已添加在已接受的上一处修改之后（{after} 之后）。",
+  "agents.propose.placedAfterAccepted.top": "已添加在开头（接在已接受的上一处修改之后）。",
+  "agents.propose.placedAfterAcceptedWaiting":
+    "已安排在已接受的上一处修改之后（{after} 之后）等待确认。",
+  "agents.propose.placedAfterAcceptedWaiting.top":
+    "已安排在开头（接在已接受的上一处修改之后）等待确认。",
   "agents.propose.movedUnknown":
-    "{after} 之后的段落编号已随刚才的修改变动：请先从这里读取（from: {from}）。",
+    "{after} 之后的段落名称已随刚才的修改变动：请先从这里读取（from: {from}）。",
   "agents.propose.movedUnknown.start":
-    "从 {from} 起的段落编号已随刚才的修改变动：请先从这里读取（from: {from}）。",
+    "从 {from} 起的段落名称已随刚才的修改变动：请先从这里读取（from: {from}）。",
+  "agents.propose.unreadName": "你还没有读取过这一版中的 {name}：请先从这里读取（from: {name}）。",
+  "agents.propose.namesNoRecordFrom":
+    "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 从这里读取（from: {from}）。",
+  "agents.propose.namesNoRecord":
+    "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取这篇笔记。",
   "agents.propose.wroteWaiting": "等待用户确认（{names}）",
   "agents.propose.outlineLeft.headings":
     "已列出 {shown}/{total} 个标题：如需查看其余部分，请带 named: true 和 from/to 调用 read_mind。",
