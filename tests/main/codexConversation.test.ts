@@ -1016,4 +1016,103 @@ rl.on("line", async (line) => {
     expect(saidIdx).toBeGreaterThan(compactDoneIdx);
     expect(steps.slice(saidIdx).some((step) => step.kind === "thinking")).toBe(false);
   }, 15_000);
+
+  // protects=Codex cancels a pending throttled thought timer when an own tool (commandExecution/fileChange/webSearch/foreign mcpToolCall) starts and never emits done:true for a prior turn's mcpToolCall after mid-turn steering (#4046); fails_when=throttled thinking overwrites a running own step or a prior turn's tool completion emits done:true against the new turn
+  it("cancels pending thought timer on own tool start and ignores prior-turn mcpToolCall completion after steering (#4046)", async () => {
+    const script = join(bin, "scripted-codex-4046-own.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+rl.on("line", async (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [] } });
+    return;
+  }
+  if (msg.method === "thread/memoryMode/set") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-own", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // Throttled thought right before commandExecution start -> timer MUST be cancelled.
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "reasoning", id: "r-cmd" } } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-own", turnId: "turn-1", itemId: "r-cmd", delta: "First. " } });
+    send({ method: "item/reasoning/summaryTextDelta", params: { threadId: "th-own", turnId: "turn-1", itemId: "r-cmd", delta: "Stale before cmd." } });
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "commandExecution", id: "cmd-1", command: "ls -la" } } });
+    await wait(1150);
+    send({ method: "item/completed", params: { threadId: "th-own", turnId: "turn-1", item: { type: "commandExecution", id: "cmd-1", command: "ls -la", exitCode: 0, status: "completed" } } });
+    // Mid-turn steering: turn 1 started read_passages, turn 2 is taken, then turn 1's read_passages completes.
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "mcpToolCall", id: "old-tool", server: "incarnamind_note", tool: "read_passages", arguments: {} } } });
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "userMessage", id: "u-2", clientId: "turn-2" } } });
+    send({ method: "item/completed", params: { threadId: "th-own", turnId: "turn-1", item: { type: "mcpToolCall", id: "old-tool", server: "incarnamind_note", tool: "read_passages", status: "completed" } } });
+    send({ method: "item/started", params: { threadId: "th-own", turnId: "turn-1", item: { type: "agentMessage", id: "msg-2" } } });
+    send({ method: "item/completed", params: { threadId: "th-own", turnId: "turn-1", item: { type: "agentMessage", id: "msg-2", text: "Steered." } } });
+    send({ method: "turn/completed", params: { threadId: "th-own", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+    const steps: OwnAiProgress[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Steered." });
+    const cmdStartIdx = steps.findIndex((step) => step.kind === "own" && step.state === "going");
+    const cmdDoneIdx = steps.findIndex((step) => step.kind === "own" && step.state === "done");
+    expect(cmdStartIdx).toBeGreaterThan(-1);
+    expect(cmdDoneIdx).toBeGreaterThan(cmdStartIdx);
+    expect(
+      steps.slice(cmdStartIdx + 1, cmdDoneIdx).filter((step) => step.kind === "thinking"),
+    ).toEqual([]);
+    const takenIdx = steps.findIndex((step) => step.kind === "taken" && step.id === "turn-2");
+    expect(takenIdx).toBeGreaterThan(-1);
+    expect(
+      steps.slice(takenIdx + 1).filter((step) => step.kind === "tool" && step.done === true),
+    ).toEqual([]);
+  }, 15_000);
 });

@@ -147,6 +147,7 @@ import { type Looking, lookingParts } from "./ask";
 import {
   type AskedChecks,
   type CallHears,
+  type CallStarting,
   type CheckRefusalCause,
   type RunGrant,
   replyTurnIdOf,
@@ -1679,6 +1680,8 @@ export interface AgentAccessDeps {
   noteChanged(change: AgentNoteChange): void;
   /** Reaches a mounted editable Note editor in the host window for lossless immediate writes (#3839). */
   openNoteEditor?: OpenNoteEditor;
+  /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
+  beforeCall?(tool: AgentToolName, summary: string): Promise<void> | void;
   /** A Mind as Markdown, each Citation's footnote as `footnote` words it (see ../exports). */
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
   /** A new, empty Mind in a Folder, or in none; with no `title`, its text names it. */
@@ -3287,6 +3290,7 @@ export function createAgentAccess(
     effects: Effect[],
     run: (pairing: AdmittedPairing, hears: CallHears | null) => Promise<Done<T>> | Done<T>,
     failureSummary?: () => string,
+    starting?: (pairing: AdmittedPairing) => CallStarting,
   ): Promise<T> {
     const started = deps.clock();
     // A conversation's run hears the rest of a call it started through what it gave as it started.
@@ -3375,8 +3379,18 @@ export function createAgentAccess(
       }
       throw error;
     }
-    hears = (grant?.kind === "conversation" && grant.calling?.(tool, summary)) || null;
+    const initial = starting?.(pairing);
+    const startSummary = initial?.summary ?? summary;
+    hears =
+      (grant?.kind === "conversation" &&
+        grant.calling?.(tool, {
+          summary: startSummary,
+          ...(initial?.readBatch && { readBatch: initial.readBatch }),
+          ...(initial?.documentIds && { documentIds: initial.documentIds }),
+        })) ||
+      null;
     try {
+      await deps.beforeCall?.(tool, startSummary);
       const done = await run(pairing, hears);
       const bounded = RAW_BEFORE_TELL.has(tool)
         ? done.result
@@ -8962,6 +8976,105 @@ export function createAgentAccess(
       });
     }).result;
 
+  const resolveReadNamed = (
+    pairing: AdmittedPairing,
+    { documentId, documentIds, passageId, folderId }: AgentReadNamedRef,
+  ): AgentReadNamed | null => {
+    const reach = new Set(scopeOf(pairing, undefined));
+    if (passageId !== undefined) {
+      const found = findPassageInScope(pairing, reach, passageId);
+      return found ? { items: [{ id: found.documentId, name: found.documentName }] } : null;
+    }
+    if (documentId !== undefined) {
+      if (!reach.has(documentId)) return null;
+      const name =
+        deps.documentsNamed([documentId])[0]?.name ??
+        deps.passagesBetween(documentId, 0, 0)[0]?.documentName ??
+        "";
+      return { items: [{ id: documentId, name }] };
+    }
+    if (documentIds !== undefined) {
+      const seen = new Set<string>();
+      const reached: string[] = [];
+      for (const id of documentIds) {
+        if (seen.has(id) || !reach.has(id)) continue;
+        seen.add(id);
+        reached.push(id);
+      }
+      if (reached.length === 0) return null;
+      const firstTwo = reached.slice(0, 2);
+      const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
+      const items = reached.map((id, at) => ({
+        id,
+        name: at < 2 ? (byId.get(id) ?? deps.passagesBetween(id, 0, 0)[0]?.documentName ?? "") : "",
+      }));
+      return { items };
+    }
+    if (folderId !== undefined) {
+      if (!reachedFolders(deps, pairing).has(folderId)) return null;
+      const folderName = (
+        deps.folders().find((folder) => folder.id === folderId)?.name ?? ""
+      ).trim();
+      const held = new Set(deps.noteTranscripts().map((each) => each.documentId));
+      const inFolder = deps.documentsIn([folderId]).filter((id) => reach.has(id) && !held.has(id));
+      const unreadIds = new Set(unreadOf(inFolder).map((each) => each.id));
+      const readable = inFolder.filter((id) => !unreadIds.has(id));
+      if (readable.length === 0 && folderName === "") return null;
+      if (folderName !== "" && readable.length > 2) {
+        const firstTwo = readable.slice(0, 2);
+        const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
+        return {
+          items: readable.map((id, at) => ({ id, name: at < 2 ? (byId.get(id) ?? "") : "" })),
+          folder: { id: folderId, name: folderName },
+        };
+      }
+      const ordered = deps
+        .documentsNamed(readable)
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      return {
+        items: ordered.map((each) => ({ id: each.id, name: each.name })),
+        folder: { id: folderId, name: folderName },
+      };
+    }
+    return null;
+  };
+
+  const readStarting = (
+    pairing: AdmittedPairing,
+    input: AgentReadInput | undefined,
+  ): CallStarting => {
+    if (!input) return {};
+    const passageId = [input.passageId, input.from].find((each) => typeof each === "string");
+    let ref: AgentReadNamedRef | null = null;
+    if (typeof passageId === "string") ref = { passageId };
+    else if (typeof input.documentId === "string") ref = { documentId: input.documentId };
+    else if (Array.isArray(input.documentIds)) {
+      const ids = input.documentIds.filter(
+        (id): id is string => typeof id === "string" && id !== "",
+      );
+      if (ids.length > 0) ref = { documentIds: ids };
+    } else if (typeof input.folderId === "string") {
+      ref = { folderId: input.folderId };
+    } else if (typeof input.plan === "string") {
+      const kept = planNamed(input.plan.trim());
+      if (kept) {
+        ref =
+          "folderId" in kept.asked
+            ? { folderId: kept.asked.folderId }
+            : { documentIds: kept.asked.documentIds };
+      }
+    }
+    if (!ref) return {};
+    const found = resolveReadNamed(pairing, ref);
+    if (!found) return {};
+    const named = summarizeNoteRead(found.items, found.folder, t);
+    return {
+      summary: named.summary,
+      ...(named.readBatch && { readBatch: named.readBatch }),
+      ...(named.documentIds.length > 0 && { documentIds: named.documentIds }),
+    };
+  };
+
   return {
     resultBound: bound,
     partBound,
@@ -8976,23 +9089,30 @@ export function createAgentAccess(
     },
 
     readParts(input) {
-      return call("read_passages", "", [READ_DOCUMENTS], async (pairing) => {
-        const reach = new Set(scopeOf(pairing, undefined));
-        const { result, passages, folder } = await readPart(pairing, reach, input);
-        const named = summarizeNoteRead(
-          result.documents.map((each) => ({ id: each.documentId, name: each.document })),
-          folder,
-          t,
-        );
-        return {
-          result,
-          bound: partBound,
-          count: passages,
-          documentIds: [...named.documentIds],
-          summary: named.summary,
-          ...(named.readBatch && { readBatch: named.readBatch }),
-        };
-      });
+      return call(
+        "read_passages",
+        "",
+        [READ_DOCUMENTS],
+        async (pairing) => {
+          const reach = new Set(scopeOf(pairing, undefined));
+          const { result, passages, folder } = await readPart(pairing, reach, input);
+          const named = summarizeNoteRead(
+            result.documents.map((each) => ({ id: each.documentId, name: each.document })),
+            folder,
+            t,
+          );
+          return {
+            result,
+            bound: partBound,
+            count: passages,
+            documentIds: [...named.documentIds],
+            summary: named.summary,
+            ...(named.readBatch && { readBatch: named.readBatch }),
+          };
+        },
+        undefined,
+        (pairing) => readStarting(pairing, input),
+      );
     },
 
     search(input) {
@@ -9293,6 +9413,7 @@ export function createAgentAccess(
           };
         },
         () => failedSummary,
+        (pairing) => readStarting(pairing, input),
       );
     },
 
@@ -9950,68 +10071,8 @@ export function createAgentAccess(
       return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
     },
 
-    readNamed({ documentId, documentIds, passageId, folderId }) {
-      const pairing = deps.reachOf(pairingId);
-      const reach = new Set(scopeOf(pairing, undefined));
-      if (passageId !== undefined) {
-        const found = findPassageInScope(pairing, reach, passageId);
-        return found ? { items: [{ id: found.documentId, name: found.documentName }] } : null;
-      }
-      if (documentId !== undefined) {
-        if (!reach.has(documentId)) return null;
-        const name =
-          deps.documentsNamed([documentId])[0]?.name ??
-          deps.passagesBetween(documentId, 0, 0)[0]?.documentName ??
-          "";
-        return { items: [{ id: documentId, name }] };
-      }
-      if (documentIds !== undefined) {
-        const seen = new Set<string>();
-        const reached: string[] = [];
-        for (const id of documentIds) {
-          if (seen.has(id) || !reach.has(id)) continue;
-          seen.add(id);
-          reached.push(id);
-        }
-        if (reached.length === 0) return null;
-        const firstTwo = reached.slice(0, 2);
-        const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
-        const items = reached.map((id, at) => ({
-          id,
-          name:
-            at < 2 ? (byId.get(id) ?? deps.passagesBetween(id, 0, 0)[0]?.documentName ?? "") : "",
-        }));
-        return { items };
-      }
-      if (folderId !== undefined) {
-        if (!reachedFolders(deps, pairing).has(folderId)) return null;
-        const folderName = (
-          deps.folders().find((folder) => folder.id === folderId)?.name ?? ""
-        ).trim();
-        const held = new Set(deps.noteTranscripts().map((each) => each.documentId));
-        const inFolder = deps
-          .documentsIn([folderId])
-          .filter((id) => reach.has(id) && !held.has(id));
-        const unreadIds = new Set(unreadOf(inFolder).map((each) => each.id));
-        const readable = inFolder.filter((id) => !unreadIds.has(id));
-        if (readable.length === 0 && folderName === "") return null;
-        if (folderName !== "" && readable.length > 2) {
-          const firstTwo = readable.slice(0, 2);
-          const byId = new Map(deps.documentsNamed(firstTwo).map((each) => [each.id, each.name]));
-          return {
-            items: readable.map((id, at) => ({ id, name: at < 2 ? (byId.get(id) ?? "") : "" })),
-            folder: { id: folderId, name: folderName },
-          };
-        }
-        const ordered = deps
-          .documentsNamed(readable)
-          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-        return {
-          items: ordered.map((each) => ({ id: each.id, name: each.name })),
-          folder: { id: folderId, name: folderName },
-        };
-      }
-      return null;
+    readNamed(ref) {
+      return resolveReadNamed(deps.reachOf(pairingId), ref);
     },
 
     checkCitations(input) {

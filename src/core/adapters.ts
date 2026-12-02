@@ -27,6 +27,7 @@ import type { NoteConversationClientId } from "./agents/clients";
 import type { AnswerEngine } from "./answers/engine";
 import type {
   AgentLaunch,
+  AgentToolName,
   AudioSource,
   CallWatchProblem,
   CopilotProfileId,
@@ -1403,6 +1404,8 @@ export interface CoreAdapters {
     openLink?(url: string): Promise<void>;
     /** Reaches a mounted editable Note editor in the host window for lossless agent writes (#3839). */
     openNoteEditor?: OpenNoteEditor;
+    /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
+    beforeCall?(tool: AgentToolName, summary: string): Promise<void> | void;
   };
   /** Runs the built-in embedding model (see `Embedder`). */
   embedder: Embedder;
@@ -1528,6 +1531,11 @@ export interface CoreAdapters {
    * it is still waiting for it (#3677). Defaults to 30 seconds; tests shorten it.
    */
   ownAiQuietMs?: number;
+  /**
+   * How often windows hear working updates of a Note's conversation at most. Defaults to 200 ms;
+   * tests shorten it.
+   */
+  ownAiTellMs?: number;
   /**
    * How long a Note's check on the User's own AI may take, all its runs side by side together
    * (#3946). Defaults to 15 minutes, as long as one run may; tests shorten it.

@@ -209,6 +209,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
   const written = new Map<string, string>();
+  const ourTools = new Set<string>();
   const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
   let thought = "";
@@ -257,6 +258,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     reply = "";
     openSubagents.clear();
     openCommands.clear();
+    ourTools.clear();
     rpc.request(
       "turn/start",
       {
@@ -440,6 +442,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       const client = text(item.clientId);
       if (client === "") return;
       steered.delete(client);
+      ourTools.clear();
       if (knownSent.has(client)) run.resetTime?.(client);
       progress?.({ kind: "taken", id: client });
       return;
@@ -466,6 +469,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     if (item.type === "mcpToolCall" && item.server === SERVER) {
       tellThought(null);
       going.set(id, performance.now());
+      if (id !== "") ourTools.add(id);
       const name = text(item.tool);
       progress?.({ kind: "tool", name });
       progress?.({ kind: "tool", name, input: object(item.arguments) });
@@ -486,6 +490,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     if (item.type === "fileChange") fileItems.set(id, item);
     const action = itemActionOf(item, places, asking.steering, SERVER);
     if (!action || id === "") return;
+    tellThought(null);
     ownSteps.set(id, action);
     going.set(id, performance.now());
     progress?.({ kind: "own", id, action, state: "going" });
@@ -528,8 +533,9 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     going.delete(id);
     fileItems.delete(id);
     if (item.type === "mcpToolCall" && item.server === SERVER) {
+      const wasCurrentTurn = id === "" || ourTools.delete(id);
       const name = text(item.tool);
-      if (name !== "") progress?.({ kind: "tool", name, done: true });
+      if (wasCurrentTurn && name !== "") progress?.({ kind: "tool", name, done: true });
       return;
     }
     const action = ownSteps.get(id);
@@ -551,6 +557,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     const hadBackground = openSubagents.size > 0 || openCommands.size > 0;
     openSubagents.clear();
     openCommands.clear();
+    ourTools.clear();
     const end: OwnAiEnd =
       turn.status === "completed"
         ? {

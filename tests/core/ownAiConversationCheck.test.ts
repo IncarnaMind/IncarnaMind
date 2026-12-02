@@ -3513,4 +3513,53 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       }
     }
   }, 30_000);
+
+  // protects=reporting the final sentence via report_check never emits a working event naming report_check before switching to thinking (#4046); fails_when=the last report_check call emits doing.tool==="report_check"
+  it("never emits a working event naming report_check when reporting the final sentence (#4046)", async () => {
+    const afterLastReport = gate();
+    const release = gate();
+    const { adapter } = runner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const cites = new Map<string, string>();
+      const first = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      expect(first.sentences).toHaveLength(2);
+      const [s1, s2] = first.sentences;
+      if (!s1 || !s2) throw new Error("Expected 2 sentences");
+      const r1 = await reportBatch(agent, mindId, first.task, [s1], first.passages, cites);
+      await reportBatch(
+        agent,
+        mindId,
+        r1.task ?? first.task,
+        r1.sentences ?? [s2],
+        r1.passages,
+        cites,
+      );
+      afterLastReport.reached();
+      await release.shut;
+      return { kind: "finished", reply: "Checked both." };
+    });
+    const { core, mindId, turns, ended, cleanup } = await setupNote(adapter, {
+      sentenceCount: 2,
+      client: "claude-code",
+    });
+    try {
+      await core.askInNote({ mindId, words: "Check this Note." });
+      await afterLastReport.at;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "thinking" });
+      release.open();
+      await ended(1);
+      const reportCheckDoings = turns
+        .filter((turn) => turn.state === "working")
+        .map((turn) => turn.doing)
+        .filter((doing) => doing?.kind === "call" && doing.tool === "report_check");
+      expect(reportCheckDoings).toEqual([]);
+    } finally {
+      release.open();
+      cleanup();
+    }
+  }, 30_000);
 });

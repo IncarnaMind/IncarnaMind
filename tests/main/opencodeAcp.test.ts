@@ -1859,4 +1859,44 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       done: true,
     });
   });
+
+  // protects=duplicate/empty tool updates and whitespace/non-text message chunks never flush a stale thinking event onto a running tool (#4046); fails_when=spurious thinking fires on ignored tool updates or whitespace/non-text chunks
+  it("never flushes buffered thinking on ignored tool updates or whitespace/non-text message chunks (#4046)", async () => {
+    await mode("conv-thought-no-spurious-flush");
+    const flushRun = converse();
+    expect(await flushRun.ended).toEqual({ kind: "finished", reply: "Done." });
+    const thinkingTexts = flushRun.steps
+      .filter(
+        (step): step is Extract<OwnAiProgress, { kind: "thinking" }> => step.kind === "thinking",
+      )
+      .map((step) => step.text ?? "");
+    expect(thinkingTexts.some((text) => text.includes("Buffered second thought"))).toBe(false);
+  });
+
+  // protects=a permission ask cancels any pending throttled thought timer so Thinking never fires during the ask (#4046); fails_when=a throttled thought fires after handlePermission starts an own step
+  it("cancels pending thought timer when a permission ask arrives (#4046)", async () => {
+    await mode("conv-thought-before-permission");
+    const permRun = converse({
+      answer: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1150));
+        return "once";
+      },
+    });
+    expect(await permRun.ended).toEqual({ kind: "finished", reply: "Done." });
+    const ownIdx = permRun.steps.findIndex((step) => step.kind === "own" && step.state === "going");
+    expect(ownIdx).toBeGreaterThan(-1);
+    expect(permRun.steps.slice(ownIdx + 1).filter((step) => step.kind === "thinking")).toEqual([]);
+  });
+
+  // protects=an ACP tool_call_update with status:"cancelled" terminates the tool and emits done:true for direct IncarnaMind calls (#4046); fails_when=cancelled leaves the tool open with no done:true
+  it("treats ACP tool status cancelled as terminal and emits done:true for direct calls (#4046)", async () => {
+    await mode("conv-tool-cancelled");
+    const cancelRun = converse();
+    expect(await cancelRun.ended).toEqual({ kind: "finished", reply: "Cancelled." });
+    expect(cancelRun.steps).toContainEqual({
+      kind: "tool",
+      name: "read_passages",
+      done: true,
+    });
+  });
 });

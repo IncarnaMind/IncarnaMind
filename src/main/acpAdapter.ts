@@ -594,8 +594,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       thoughtTold = saying;
       progress?.({ kind: "thinking", text: saying });
     };
-    const flushThought = () => {
-      tellThought(thought.trim() || null);
+    const clearThought = () => {
+      tellThought(null);
       thought = "";
       thoughtTold = "";
     };
@@ -867,6 +867,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         writer.respond(id, asks.refusal(params));
         return;
       }
+      clearThought();
       const rawTool = object(params.toolCall);
       const callId = text(rawTool.toolCallId);
       const merged = callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
@@ -947,7 +948,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
 
     const handleToolUpdate = (update: Record<string, unknown>, isChild: boolean) => {
-      if (!isChild) flushThought();
       if (!isChild && partText !== "") resetPart = true;
       const callId = text(update.toolCallId);
       if (callId === "" || finished.has(callId)) return;
@@ -955,7 +955,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       keepCall(callId, merged);
       const status = text(merged.status);
 
-      if (status === "completed" || status === "failed") {
+      if (status === "completed" || status === "failed" || status === "cancelled") {
+        if (!isChild) clearThought();
         dropCall(callId);
         finished.add(callId);
         kept.add(callId);
@@ -973,7 +974,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             kind: "own",
             id: callId,
             action: withBg(existing),
-            state: status === "failed" ? "failed" : "done",
+            state: status === "completed" ? "done" : "failed",
           });
         } else if (asks.isOnlyOurServer(merged, serverName)) {
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
@@ -988,7 +989,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               kind: "own",
               id: callId,
               action: withBg(action),
-              state: status === "failed" ? "failed" : "done",
+              state: status === "completed" ? "done" : "failed",
             });
           }
         }
@@ -1005,6 +1006,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       helpers.cancelSettle();
       const directTool = asks.directOurTool(merged, serverName);
       if (directTool !== null) {
+        if (!isChild) clearThought();
         const rawInput = object(merged.rawInput);
         const hasInput = Object.keys(rawInput).length > 0;
         if (
@@ -1029,6 +1031,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       if (ownSteps.has(callId)) return;
       const action = asks.actionOfTool(merged, places, steering, serverName);
       if (!action) return;
+      if (!isChild) clearThought();
       ownSteps.set(callId, action);
       progress?.({ kind: "own", id: callId, action, state: "going" });
     };
@@ -1052,7 +1055,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       };
       if (kind === "agent_message_chunk") {
         if (childSession) return;
-        flushThought();
         const content = object(update.content);
         if (content.type !== "text" || typeof content.text !== "string") return;
         const substantive = content.text.trim() !== "";
@@ -1064,7 +1066,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         partText = `${partText}${content.text}`.slice(0, run.maxReplyChars);
         reply = partText;
         if (substantive) helpers.onParentReply();
-        if (partText.trim() !== "") progress?.({ kind: "said", text: partText });
+        if (partText.trim() !== "") {
+          clearThought();
+          progress?.({ kind: "said", text: partText });
+        }
         return;
       }
       if (kind === "agent_thought_chunk") {

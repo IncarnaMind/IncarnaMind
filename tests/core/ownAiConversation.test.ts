@@ -22,6 +22,7 @@ import { agentSocketPath } from "../../src/core/agents";
 import { estimateTokens } from "../../src/core/answers/context";
 import {
   type AgentLaunch,
+  type AgentToolName,
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
   type ConsentRequest,
@@ -401,20 +402,51 @@ const CODEX_MODEL = {
  * Claude Code connected, allowed to propose changes unless `readOnly`. `cited`: the Note's first
  * sentence rests on the report with a Citation after it.
  */
+/** Holds admitted MCP calls open by `(tool, summary)` or next call of `tool` so tests inspect live `doing` mid-call. */
+function holdCalls() {
+  const byKey = new Map<string, Gate[]>();
+  const byTool = new Map<string, Gate[]>();
+  const push = (map: Map<string, Gate[]>, key: string) => {
+    const g = gate();
+    const list = map.get(key) ?? [];
+    list.push(g);
+    map.set(key, list);
+    return g;
+  };
+  return {
+    hold(tool: AgentToolName, summary: string): Gate {
+      return push(byKey, `${tool}:${summary}`);
+    },
+    holdNext(tool: AgentToolName): Gate {
+      return push(byTool, tool);
+    },
+    beforeCall: async (tool: AgentToolName, summary: string) => {
+      const g = byKey.get(`${tool}:${summary}`)?.shift() ?? byTool.get(tool)?.shift();
+      if (!g) return;
+      g.reached();
+      await g.shut;
+    },
+  };
+}
+
 async function written(
   ownAi: OwnAiRunner,
   {
     readOnly = false,
     cited = false,
     quietMs,
+    tellMs,
     held,
+    beforeCall,
     client: agentClient = "claude-code",
     pictures,
   }: {
     readOnly?: boolean;
     cited?: boolean;
     quietMs?: number;
+    tellMs?: number;
     held?: Gate;
+    beforeCall?: (tool: AgentToolName, summary: string) => Promise<void> | void;
     client?: "claude-code" | "codex" | "opencode";
     pictures?: Pictures;
   } = {},
@@ -437,6 +469,8 @@ async function written(
       canvasFiles,
       ownAi,
       ...(quietMs !== undefined && { ownAiQuietMs: quietMs }),
+      ...(tellMs !== undefined && { ownAiTellMs: tellMs }),
+      ...(beforeCall && { agents: { beforeCall } }),
       ...(pictures && { pictures }),
     },
     { modelSetUp: false },
@@ -1010,26 +1044,31 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=while a request runs, every window hears when it started and structured step labels for what it is doing (never raw intermediate prose or thinking), with the Document a reading read (#3918); fails_when=raw prose appears in doing, a call is suppressed by earlier prose, or no Document is named
   it("tells what the run is doing as it goes", async () => {
-    const pause = () => new Promise((resolve) => setTimeout(resolve, 300));
+    const holds = holdCalls();
+    const readHeld = holds.hold("read_passages", "Report");
     const run = runner(async (agent, request) => {
       request.progress?.({ kind: "said", text: "I" });
       request.progress?.({ kind: "said", text: "Reading the report" });
-      await pause();
+      await pause(20);
       const found = structured<{ passages: { documentId: string }[] }>(
         await agent.callTool({ name: "search", arguments: { query: "ferry passengers" } }),
       ).passages[0];
-      await pause();
+      await pause(20);
       request.progress?.({ kind: "thinking" });
-      await pause();
-      // As Claude Code's stream gives a call's input, whole, before IncarnaMind runs it.
+      await pause(20);
       const read = { documentId: found?.documentId };
-      request.progress?.({ kind: "tool", name: "read_passages", input: read });
-      await pause();
-      await agent.callTool({ name: "read_passages", arguments: read });
-      await pause();
+      const reading = agent.callTool({ name: "read_passages", arguments: read });
+      await readHeld.at;
+      await pause(20);
+      readHeld.open();
+      await reading;
+      await pause(20);
       return { kind: "finished", reply: "The ferry carried 212,000 passengers." };
     });
-    const { core, mindId, turns, ended } = await written(run.adapter);
+    const { core, mindId, turns, ended } = await written(run.adapter, {
+      tellMs: 0,
+      beforeCall: holds.beforeCall,
+    });
     await core.askInNote({ mindId, words: "what does the report say about the ferry?" });
     await ended();
     const working = turns.filter((turn) => turn.state === "working");
@@ -1065,32 +1104,46 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=multi-Document read_passages calls name the Folder or Documents in live doing (never leaking unshared Folders or Documents), count every read Document in documentsFound, and never attach a single documentId/part to a multi-Document step (#3977); fails_when=doing is blank for folderId/documentIds, only the first Document is counted, or multi-Document steps claim one documentId
   it("names folderId and documentIds reads live and counts every read Document", async () => {
-    const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+    const holds = holdCalls();
+    const privateHeld = holds.holdNext("read_passages");
+    const idsHeld = holds.holdNext("read_passages");
+    const folderHeld = holds.holdNext("read_passages");
     let otherFolderId = "";
     let unsharedDocId = "";
     let secondDocId = "";
     let firstDocId = "";
     const run = runner(async (agent, request) => {
       const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
-      request.progress?.({ kind: "tool", name: "read_passages", input: { folderId } });
-      await pause();
-      request.progress?.({
-        kind: "tool",
+      const readPrivate = agent.callTool({
         name: "read_passages",
-        input: { folderId: otherFolderId },
+        arguments: { folderId: otherFolderId, part: 1 },
       });
-      await pause();
-      request.progress?.({
-        kind: "tool",
+      await privateHeld.at;
+      await pause(20);
+      privateHeld.open();
+      await readPrivate;
+
+      const readIds = agent.callTool({
         name: "read_passages",
-        input: { documentIds: [firstDocId, secondDocId, unsharedDocId, secondDocId] },
+        arguments: {
+          documentIds: [firstDocId, secondDocId, unsharedDocId, secondDocId],
+          part: 1,
+        },
       });
-      await pause();
-      await agent.callTool({
+      await idsHeld.at;
+      await pause(20);
+      idsHeld.open();
+      await readIds;
+
+      const readFolder = agent.callTool({
         name: "read_passages",
         arguments: { folderId, part: 1 },
       });
-      await pause();
+      await folderHeld.at;
+      await pause(20);
+      folderHeld.open();
+      await readFolder;
+      await pause(20);
       return { kind: "finished", reply: "Read both reports." };
     });
     const {
@@ -1102,7 +1155,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       sources,
       turns,
       ended,
-    } = await written(run.adapter);
+    } = await written(run.adapter, { tellMs: 0, beforeCall: holds.beforeCall });
     firstDocId = reportId;
     const [second] = await addAndProcess(core, [
       await writeSourceFile(sources, "Second.md", "# Second\n\nSecond ferry report.\n"),
@@ -1166,7 +1219,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const last = working.at(-1);
     expect(last?.documentsFound).toBe(2);
     const readStep = last?.steps?.find(
-      (step) => step.kind === "call" && step.tool === "read_passages",
+      (step) => step.kind === "call" && step.tool === "read_passages" && step.done,
     );
     expect(readStep).toEqual({
       kind: "call",
@@ -1227,26 +1280,28 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   ])(
     "bounds read_passages(documentIds) step names at 1, 2, 3 and 40 Documents in $language",
     async ({ language, expected }) => {
-      const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+      const holds = holdCalls();
       let docIds: string[] = [];
-      const run = runner(async (agent, request) => {
+      const run = runner(async (agent) => {
         for (const size of [1, 2, 3, 40]) {
           const subset = docIds.slice(0, size);
-          request.progress?.({
-            kind: "tool",
-            name: "read_passages",
-            input: { documentIds: subset },
-          });
-          await pause();
-          await agent.callTool({
+          const g = holds.holdNext("read_passages");
+          const reading = agent.callTool({
             name: "read_passages",
             arguments: { documentIds: subset, part: 1 },
           });
-          await pause();
+          await g.at;
+          await pause(20);
+          g.open();
+          await reading;
+          await pause(20);
         }
         return { kind: "finished", reply: "Read all sets." };
       });
-      const { core, mindId, harbourId, claude, sources, turns, ended } = await written(run.adapter);
+      const { core, mindId, harbourId, claude, sources, turns, ended } = await written(
+        run.adapter,
+        { tellMs: 0, beforeCall: holds.beforeCall },
+      );
       await core.updateSettings({ user: { language } });
       const paths = await Promise.all(
         Array.from({ length: 40 }, (_, index) => {
@@ -1304,28 +1359,28 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=same-named Documents (3 named "Meeting", 40 with 20 distinct names) and whitespace-only/nameless Documents are counted by id on live doing, finished steps, and agent_activity (#3977); fails_when=deduplication collapses by name or drops nameless Documents
   it("counts same-named and nameless Documents by id in live doing, steps and activity", async () => {
-    const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+    const holds = holdCalls();
     let meetingIds: string[] = [];
     let fortyIds: string[] = [];
     let blankIds: string[] = [];
-    const run = runner(async (agent, request) => {
+    const run = runner(async (agent) => {
       for (const batch of [meetingIds, fortyIds, blankIds]) {
-        request.progress?.({
-          kind: "tool",
-          name: "read_passages",
-          input: { documentIds: batch },
-        });
-        await pause();
-        await agent.callTool({
+        const g = holds.holdNext("read_passages");
+        const reading = agent.callTool({
           name: "read_passages",
           arguments: { documentIds: batch, part: 1 },
         });
-        await pause();
+        await g.at;
+        await pause(20);
+        g.open();
+        await reading;
+        await pause(20);
       }
       return { kind: "finished", reply: "Read all." };
     });
     const { core, dataDir, mindId, harbourId, claude, sources, turns, ended } = await written(
       run.adapter,
+      { tellMs: 0, beforeCall: holds.beforeCall },
     );
     const meetingFiles = await Promise.all(
       [1, 2, 3].map((n) => writeSourceFile(sources, `m-${n}.md`, `# Meeting ${n}\n\nBody ${n}.\n`)),
@@ -1430,22 +1485,28 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=live read_passages(documentIds) progress with 1,000 ids in a 1,002-Document Library computes scope once and batches the first two names instead of looping per id (#3977); fails_when=1,000 ids rebuild scope 1,000 times and stall the main process
   it("resolves 1,000 documentIds in a 1,002-Document Library in one pass without leaking unshared names", async () => {
-    const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+    const holds = holdCalls();
+    const bulkHeld = holds.holdNext("read_passages");
     const thousandIds: string[] = [];
     const unsharedIds: string[] = [];
     let progressMs = -1;
-    const run = runner(async (_agent, request) => {
+    const run = runner(async (agent) => {
       const started = performance.now();
-      request.progress?.({
-        kind: "tool",
+      const reading = agent.callTool({
         name: "read_passages",
-        input: { documentIds: [...thousandIds, ...unsharedIds] },
+        arguments: { documentIds: [...thousandIds, ...unsharedIds], part: 1 },
       });
+      await bulkHeld.at;
       progressMs = performance.now() - started;
-      await pause();
+      await pause(20);
+      bulkHeld.open();
+      await reading;
       return { kind: "finished", reply: "Done." };
     });
-    const { core, dataDir, mindId, harbourId, turns, ended } = await written(run.adapter);
+    const { core, dataDir, mindId, harbourId, turns, ended } = await written(run.adapter, {
+      tellMs: 0,
+      beforeCall: holds.beforeCall,
+    });
     const secret = await core.createLibraryGroup({ name: "Vault", description: "" });
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     const now = "2026-11-30T10:00:00.000Z";
@@ -1556,38 +1617,44 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
   });
 
-  // protects=with no words of the AI's own between its steps, the line moves with each step it takes, from the step itself: a call as it starts, what it names once its input is whole, thinking once it has ended, then writing the reply; and the AI isn't asked to write a line before each step, which made each request slower (#3753, #3918); fails_when=the line stands on one step while the AI takes the next, or the instructions ask for a line before each step again
+  // protects=with no words of the AI's own between its steps, the line moves with each step it takes, from the step itself: a call as it starts, what it names once the server starts it, thinking once it has ended, then writing the reply; and the AI isn't asked to write a line before each step, which made each request slower (#3753, #3918); fails_when=the line stands on one step while the AI takes the next, or the instructions ask for a line before each step again
   it("moves the line with each step when the AI writes nothing between them", async () => {
+    const holds = holdCalls();
+    const readHeld = holds.hold("read_mind", "Ferry notes");
+    const proposeHeld = holds.hold("propose_changes", "Ferry notes");
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
       request.progress?.({ kind: "thinking" });
-      await pause(300);
+      await pause(20);
       request.progress?.({ kind: "tool", name: "read_mind" });
-      await pause(300);
-      request.progress?.({ kind: "tool", name: "read_mind", input: { mindId, named: true } });
-      await pause(300);
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      await pause(300);
-      request.progress?.({ kind: "thinking" });
-      await pause(300);
+      await pause(20);
+      const reading = agent.callTool({ name: "read_mind", arguments: { mindId, named: true } });
+      await readHeld.at;
+      await pause(20);
+      readHeld.open();
+      const read = structured<{ version: string }>(await reading);
+      await pause(20);
       request.progress?.({ kind: "tool", name: "propose_changes" });
-      await pause(300);
+      await pause(20);
       const change = {
         mindId,
         version: read.version,
         changes: [{ paragraph: "¶2", text: "Fares rose by twelve percent." }],
       };
-      request.progress?.({ kind: "tool", name: "propose_changes", input: change });
-      await pause(300);
-      await agent.callTool({ name: "propose_changes", arguments: change });
-      await pause(300);
+      const proposing = agent.callTool({ name: "propose_changes", arguments: change });
+      await proposeHeld.at;
+      await pause(20);
+      proposeHeld.open();
+      await proposing;
+      await pause(20);
       request.progress?.({ kind: "said", text: "I changed the fares to twelve percent." });
-      await pause(300);
+      await pause(20);
       return { kind: "finished", reply: "I changed the fares to twelve percent." };
     });
-    const { core, mindId, turns, ended } = await written(run.adapter);
+    const { core, mindId, turns, ended } = await written(run.adapter, {
+      tellMs: 0,
+      beforeCall: holds.beforeCall,
+    });
     await core.askInNote({ mindId, words: "the fares rose by twelve percent" });
     await ended();
     const lines = turns
@@ -1847,27 +1914,248 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await ended();
   });
 
-  // protects=pendingSummaries lives per Taken turn and starts empty on the next turn so an unmatched stream tool summary in turn 1 never leaks onto a call in turn 2 (#4046); fails_when=a second turn inherits a stale queued summary from the turn before
-  it("clears queued call summaries when a turn ends so the next turn starts fresh (#4046)", async () => {
+  // protects=a stream tool call that never reaches the server (such as an MCP schema rejection) never shifts the live name of later read_passages calls because the server names each running call from its own input (#4046); fails_when=later reads display the rejected call's Document name or fail to name themselves while running
+  it("never shifts later read_passages names when an earlier call never reaches the server (#4046)", async () => {
+    const holds = holdCalls();
+    const reportHeld = holds.hold("read_passages", "Report");
+    const southHeld = holds.hold("read_passages", "South Pier");
+    let reportDocId = "";
+    let northDocId = "";
+    let southDocId = "";
+    const run = runner(async (agent, request) => {
+      // Stream reports a call that MCP schema rejects (never reaches calling()), with no done event (Claude Code).
+      request.progress?.({ kind: "tool", name: "read_passages" });
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: northDocId, before: -1 },
+      });
+      await pause(20);
+      // Real read 1: Report. Must show "Report" with count 1 while running, never "North Pier".
+      const readingReport = agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: reportDocId },
+      });
+      await reportHeld.at;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report",
+          count: 1,
+          documentIds: [reportDocId],
+        });
+      reportHeld.open();
+      await readingReport;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "thinking" });
+
+      // Real read 2: South Pier. Must show "South Pier" with count 2 while running, never "Report".
+      const readingSouth = agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: southDocId },
+      });
+      await southHeld.at;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({
+          kind: "call",
+          tool: "read_passages",
+          summary: "South Pier",
+          count: 2,
+          documentIds: [southDocId],
+        });
+      southHeld.open();
+      await readingSouth;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "thinking" });
+      return { kind: "finished", reply: "Read Report and South Pier." };
+    });
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
+      run.adapter,
+      { tellMs: 0, beforeCall: holds.beforeCall },
+    );
+    const [north, south] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "North Pier.md",
+        "# North Pier\n\nNorth pier ran 900 trips.\n",
+      ),
+      await writeSourceFile(
+        sources,
+        "South Pier.md",
+        "# South Pier\n\nSouth pier ran 800 trips.\n",
+      ),
+    ]);
+    if (!north || !south) throw new Error("Expected North Pier and South Pier");
+    await core.assignDocumentGroup(north.id, harbourId);
+    await core.assignDocumentGroup(south.id, harbourId);
+    reportDocId = reportId;
+    northDocId = north.id;
+    southDocId = south.id;
+
+    await core.askInNote({ mindId, words: "read report and south pier" });
+    await ended(1);
+    for (const turn of turns.filter((t) => t.state === "working")) {
+      expect(JSON.stringify(turn.doing)).not.toContain("North Pier");
+    }
+  });
+
+  // protects=when two read_passages calls run in flight simultaneously, finishing either one first immediately restores the still-running sibling by its own Document name and switches to thinking only after both return (#4046); fails_when=finishing either read swaps names, leaves the finished read on the line, or drops prematurely to thinking
+  it.each(["first-finishes-first", "second-finishes-first"] as const)(
+    "names the still-running read when two parallel read_passages calls finish (%s) (#4046)",
+    async (order) => {
+      const holds = holdCalls();
+      const northHeld = holds.hold("read_passages", "North Pier");
+      const southHeld = holds.hold("read_passages", "South Pier");
+      let northDocId = "";
+      let southDocId = "";
+      const run = runner(async (agent) => {
+        const readNorth = agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: northDocId },
+        });
+        await northHeld.at;
+        await expect
+          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+          .toEqual({
+            kind: "call",
+            tool: "read_passages",
+            summary: "North Pier",
+            count: 1,
+            documentIds: [northDocId],
+          });
+
+        const readSouth = agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: southDocId },
+        });
+        await southHeld.at;
+        await expect
+          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+          .toEqual({
+            kind: "call",
+            tool: "read_passages",
+            summary: "South Pier",
+            count: 2,
+            documentIds: [southDocId],
+          });
+
+        if (order === "first-finishes-first") {
+          northHeld.open();
+          await readNorth;
+          await expect
+            .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+            .toEqual({
+              kind: "call",
+              tool: "read_passages",
+              summary: "South Pier",
+              count: 2,
+              documentIds: [southDocId],
+            });
+          southHeld.open();
+          await readSouth;
+        } else {
+          southHeld.open();
+          await readSouth;
+          await expect
+            .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+            .toEqual({
+              kind: "call",
+              tool: "read_passages",
+              summary: "North Pier",
+              count: 2,
+              documentIds: [northDocId],
+            });
+          northHeld.open();
+          await readNorth;
+        }
+
+        await expect
+          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+          .toEqual({ kind: "thinking" });
+        return { kind: "finished", reply: "Read both piers." };
+      });
+      const { core, mindId, harbourId, sources, turns, ended } = await written(run.adapter, {
+        tellMs: 0,
+        beforeCall: holds.beforeCall,
+      });
+      const [north, south] = await addAndProcess(core, [
+        await writeSourceFile(
+          sources,
+          "North Pier.md",
+          "# North Pier\n\nNorth pier ran 900 trips.\n",
+        ),
+        await writeSourceFile(
+          sources,
+          "South Pier.md",
+          "# South Pier\n\nSouth pier ran 800 trips.\n",
+        ),
+      ]);
+      if (!north || !south) throw new Error("Expected North Pier and South Pier");
+      await core.assignDocumentGroup(north.id, harbourId);
+      await core.assignDocumentGroup(south.id, harbourId);
+      northDocId = north.id;
+      southDocId = south.id;
+
+      await core.askInNote({ mindId, words: "read both piers" });
+      await ended(1);
+    },
+  );
+
+  // protects=an unmatched stream tool input in turn 1 never leaks onto a held read_passages call in turn 2, and a late stream tool completion (`done: true`) after a fast MCP call clears a stream-started tool cleanly (#4046); fails_when=turn 2 inherits turn 1's stream summary or a stream-only call stays stuck after done:true
+  it("isolates turns and clears a stream-started tool when done:true arrives without a server call (#4046)", async () => {
+    const holds = holdCalls();
+    const reportHeld = holds.hold("read_passages", "Report");
     let reportDocId = "";
     let northDocId = "";
     let turnNum = 0;
     const run = runner(async (agent, request) => {
       turnNum += 1;
       if (turnNum === 1) {
-        // Stream emits a tool input that never executes in MCP; its summary must not survive into turn 2.
+        request.progress?.({ kind: "tool", name: "read_passages" });
         request.progress?.({
           kind: "tool",
           name: "read_passages",
           input: { documentId: northDocId },
         });
+        await expect
+          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+          .toEqual({ kind: "call", tool: "read_passages", summary: "", count: 0 });
+        request.progress?.({ kind: "tool", name: "read_passages", done: true });
+        await expect
+          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+          .toEqual({ kind: "thinking" });
         return { kind: "finished", reply: "Turn 1 done." };
       }
-      await agent.callTool({ name: "read_passages", arguments: { documentId: reportDocId } });
-      await pause(300);
+      const reading = agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: reportDocId },
+      });
+      await reportHeld.at;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report",
+          count: 1,
+          documentIds: [reportDocId],
+        });
+      reportHeld.open();
+      await reading;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "thinking" });
       return { kind: "finished", reply: "Turn 2 done." };
     });
-    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(run.adapter);
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
+      run.adapter,
+      { tellMs: 0, beforeCall: holds.beforeCall },
+    );
     const [north] = await addAndProcess(core, [
       await writeSourceFile(
         sources,
@@ -1893,85 +2181,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       expect(JSON.stringify(turn.doing)).not.toContain("North Pier");
     }
     expect(turn2Working.at(-1)?.doing).toEqual({ kind: "thinking" });
-  });
-
-  // protects=when a stream tool input arrives after a fast MCP call has already ended and its stream completion (`done: true`) follows, doing switches immediately back to thinking and the stale queued summary is dropped (#4046); fails_when=doing stays stuck naming the already-finished Tool or leaks its queued summary to a later call
-  it("clears a late stream tool summary when stream completion follows a fast MCP call (#4046)", async () => {
-    let reportDocId = "";
-    let northDocId = "";
-    const run = runner(async (agent, request) => {
-      await agent.callTool({ name: "read_passages", arguments: { documentId: northDocId } });
-      // Stream input arrives after MCP already finished, followed by stream completion (`done: true`).
-      request.progress?.({
-        kind: "tool",
-        name: "read_passages",
-        input: { documentId: northDocId },
-      });
-      request.progress?.({ kind: "tool", name: "read_passages", done: true });
-      await pause(300);
-      await agent.callTool({ name: "read_passages", arguments: { documentId: reportDocId } });
-      await pause(300);
-      return { kind: "finished", reply: "Both done." };
-    });
-    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(run.adapter);
-    const [north] = await addAndProcess(core, [
-      await writeSourceFile(
-        sources,
-        "North Pier.md",
-        "# North Pier\n\nNorth pier ran 900 trips.\n",
-      ),
-    ]);
-    if (!north) throw new Error("Expected North Pier Document");
-    await core.assignDocumentGroup(north.id, harbourId);
-    reportDocId = reportId;
-    northDocId = north.id;
-
-    await core.askInNote({ mindId, words: "read both" });
-    await ended(1);
-
-    const working = turns.filter((turn) => turn.state === "working");
-    const afterFirstRead = working.filter((turn) => turn.steps.length === 1);
-    expect(afterFirstRead.at(-1)?.doing).toEqual({ kind: "thinking" });
-    const afterSecondRead = working.filter((turn) => turn.steps.length === 2);
-    expect(afterSecondRead.at(-1)?.doing).toEqual({ kind: "thinking" });
-  });
-
-  // protects=calling() drains pendingSummaries by position even when the server start summary differs in form (such as trimmed create_mind titles), and an in-flight call whose stream input arrives second binds without queuing an orphan entry (#4046); fails_when=a form-mismatched summary remains queued and leaks onto a later call in the same turn
-  it("drains pendingSummaries by position when server summary differs in form (#4046)", async () => {
-    const run = runner(async (agent, request) => {
-      // Stream input has untrimmed title while server passes trimmed title to calling().
-      request.progress?.({
-        kind: "tool",
-        name: "create_mind",
-        input: { title: "  First Draft  " },
-      });
-      await agent.callTool({
-        name: "create_mind",
-        arguments: { title: "  First Draft  ", markdown: "Opening note." },
-      });
-      await pause(250);
-      // Second call in the same turn has no stream input and an empty title (refused by server):
-      // calling() receives summary "" and MUST NOT pull the already-drained "  First Draft  ".
-      await agent.callTool({ name: "create_mind", arguments: { title: "", markdown: "Bad." } });
-      await pause(250);
-      return { kind: "finished", reply: "Done." };
-    });
-    const { core, mindId, turns, ended } = await written(run.adapter);
-
-    await core.askInNote({ mindId, words: "create drafts" });
-    await ended(1);
-
-    const working = turns.filter((turn) => turn.state === "working");
-    const afterFirstCreated = working.filter((turn) => turn.steps.length >= 1);
-    const secondCallDoings = afterFirstCreated
-      .map((turn) => turn.doing)
-      .filter((doing) => doing?.kind === "call" && doing.tool === "create_mind");
-    expect(
-      secondCallDoings.some(
-        (doing) => doing?.kind === "call" && doing.summary === "  First Draft  ",
-      ),
-    ).toBe(false);
-    expect(working.at(-1)?.doing).toEqual({ kind: "thinking" });
   });
 
   // protects=a refused agent-owned step clears its going state immediately so finishing a parallel Tool call never restores the refused step as live activity (#4046); fails_when=remainingDoing restores a refused own step
@@ -2007,6 +2216,310 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(afterRead.length).toBeGreaterThan(0);
     expect(afterRead.at(-1)?.doing).toEqual({ kind: "thinking" });
     expect(afterRead.some((turn) => turn.doing?.kind === "own")).toBe(false);
+  });
+
+  // protects=thinking and compacted events do not overwrite a running server call or going own step (#4046); fails_when=a parallel thinking or compacted progress event wipes an active tool call back to thinking
+  it("keeps a running tool call on the line when thinking or compacted arrives during it (#4046)", async () => {
+    const held = gate();
+    const afterThinking = gate();
+    const afterCompacted = gate();
+    const finishHeld = gate();
+    const run = runner(async (agent, request) => {
+      const publishing = agent.callTool({ name: "publish_canvas", arguments: PAGE });
+      await held.at;
+      request.progress?.({ kind: "thinking" });
+      await pause(250);
+      afterThinking.reached();
+      request.progress?.({ kind: "compacting" });
+      await pause(250);
+      request.progress?.({ kind: "compacted" });
+      await pause(250);
+      afterCompacted.reached();
+      await finishHeld.shut;
+      held.open();
+      await publishing;
+      await pause(250);
+      return { kind: "finished", reply: "Published." };
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter, { held });
+    await core.askInNote({ mindId, words: "publish" });
+    await afterThinking.at;
+    expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
+      kind: "call",
+      tool: "publish_canvas",
+      summary: PAGE.title,
+    });
+    await afterCompacted.at;
+    expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
+      kind: "call",
+      tool: "publish_canvas",
+      summary: PAGE.title,
+    });
+    finishHeld.open();
+    await ended(1);
+    expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+      kind: "thinking",
+    });
+  });
+
+  // protects=a going "other" own step (ToolSearch) never hides an earlier running command (#4046); fails_when=ToolSearch blanks out a still-running command behind null doing
+  it("keeps an earlier running command visible when ToolSearch is also going (#4046)", async () => {
+    const afterToolSearch = gate();
+    const releaseToolSearch = gate();
+    const run1 = runner(async (agent, request) => {
+      request.progress?.({
+        kind: "own",
+        id: "cmd-1",
+        action: { kind: "command", value: "npm test" },
+        state: "going",
+      });
+      request.progress?.({
+        kind: "own",
+        id: "ts-1",
+        action: { kind: "other", value: "ToolSearch" },
+        state: "going",
+      });
+      await agent.callTool({ name: "list_minds", arguments: {} });
+      await pause(250);
+      afterToolSearch.reached();
+      await releaseToolSearch.shut;
+      return { kind: "finished", reply: "Done 1." };
+    });
+    const env1 = await written(run1.adapter);
+    await env1.core.askInNote({ mindId: env1.mindId, words: "run tests" });
+    await afterToolSearch.at;
+    expect(env1.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+      kind: "own",
+      action: { kind: "command", value: "npm test" },
+    });
+    releaseToolSearch.open();
+    await env1.ended(1);
+  });
+
+  // protects=denying or withdrawing a permission card recomputes doing immediately off the denied action (#4046); fails_when=a denied or withdrawn action remains on the live line
+  it("recomputes doing when a permission card is denied or withdrawn (#4046)", async () => {
+    const deniedObserved = gate();
+    const withdrawnObserved = gate();
+    const run2 = runner(async (_agent, request) => {
+      const ask1 = request.own?.ask(
+        {
+          step: "ask-deny",
+          action: { kind: "command", value: "rm -rf build" },
+          suggested: [],
+        },
+        new AbortController().signal,
+      );
+      request.progress?.({
+        kind: "own",
+        id: "ask-deny",
+        action: { kind: "command", value: "rm -rf build" },
+        state: "going",
+      });
+      await ask1;
+      await pause(250);
+      deniedObserved.reached();
+
+      const withdraw = new AbortController();
+      const ask2 = request.own?.ask(
+        {
+          step: "ask-withdraw",
+          action: { kind: "command", value: "curl example.com" },
+          suggested: [],
+        },
+        withdraw.signal,
+      );
+      request.progress?.({
+        kind: "own",
+        id: "ask-withdraw",
+        action: { kind: "command", value: "curl example.com" },
+        state: "going",
+      });
+      await pause(50);
+      withdraw.abort();
+      await ask2?.catch(() => undefined);
+      await pause(250);
+      withdrawnObserved.reached();
+      return { kind: "finished", reply: "Done 2." };
+    });
+    const env2 = await written(run2.adapter);
+    const start2 = await env2.core.askInNote({ mindId: env2.mindId, words: "clean up" });
+    await expect
+      .poll(() => env2.turns.filter((turn) => turn.state === "working").at(-1)?.questions.length)
+      .toBe(1);
+    const q = env2.turns.filter((turn) => turn.state === "working").at(-1)?.questions[0];
+    if (!q) throw new Error("Expected question");
+    await env2.core.answerInNote(convOf(start2), q.id, "deny");
+    await deniedObserved.at;
+    expect(env2.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+      kind: "thinking",
+    });
+    await withdrawnObserved.at;
+    expect(env2.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+      kind: "thinking",
+    });
+    await env2.ended(1);
+  });
+
+  // protects=late tool done and own done/failed/refused events never overwrite Writing reply (said) or Background (#4046); fails_when=a late completion clobbers said or background back to thinking
+  it("does not overwrite said or background when a late tool or own completion arrives (#4046)", async () => {
+    const afterSaidDone = gate();
+    const afterBgDone = gate();
+    const run3 = runner(async (_agent, request) => {
+      request.progress?.({
+        kind: "own",
+        id: "bg-1",
+        action: { kind: "command", value: "sleep 1" },
+        state: "going",
+      });
+      request.progress?.({ kind: "said", text: "Here is my answer." });
+      request.progress?.({ kind: "tool", name: "read_passages", done: true });
+      request.progress?.({
+        kind: "own",
+        id: "bg-1",
+        action: { kind: "command", value: "sleep 1" },
+        state: "done",
+      });
+      await pause(250);
+      afterSaidDone.reached();
+
+      request.progress?.({
+        kind: "own",
+        id: "bg-2",
+        action: { kind: "command", value: "sleep 2", background: true },
+        state: "going",
+      });
+      request.progress?.({ kind: "background", reply: "Running in background." });
+      request.progress?.({
+        kind: "own",
+        id: "bg-2",
+        action: { kind: "command", value: "sleep 2", background: true },
+        state: "done",
+      });
+      await pause(250);
+      afterBgDone.reached();
+      return { kind: "finished", reply: "Done 3." };
+    });
+    const env3 = await written(run3.adapter);
+    await env3.core.askInNote({ mindId: env3.mindId, words: "answer" });
+    await afterSaidDone.at;
+    expect(env3.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+      kind: "said",
+      text: "",
+    });
+    await afterBgDone.at;
+    expect(env3.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
+      kind: "background",
+      reply: "Running in background.",
+    });
+    await env3.ended(1);
+  });
+
+  // protects=after mid-turn steering (take), a late own or tool completion from the previous turn never clobbers the new turn's doing (#4046, #3765); fails_when=a late completion from turn 1 resets turn 2's doing to thinking
+  it("ignores late previous-turn completions against the new turn after mid-turn steering (#4046)", async () => {
+    const steerSent = gate();
+    const afterLateOld = gate();
+    const releaseSteer = gate();
+    const run4 = runner(async (_agent, request) => {
+      const queued = meanwhileOf(request);
+      request.progress?.({
+        kind: "own",
+        id: "old-cmd",
+        action: { kind: "command", value: "sleep 1" },
+        state: "going",
+      });
+      await steerSent.at;
+      const next = queued[0];
+      if (!next) throw new Error("Expected steered request");
+      request.progress?.({ kind: "taken", id: next.id });
+      request.progress?.({ kind: "tool", name: "search" });
+      request.progress?.({
+        kind: "own",
+        id: "old-cmd",
+        action: { kind: "command", value: "sleep 1" },
+        state: "done",
+      });
+      request.progress?.({ kind: "tool", name: "read_passages", done: true });
+      await pause(250);
+      afterLateOld.reached();
+      await releaseSteer.shut;
+      return { kind: "finished", reply: "Steered reply." };
+    });
+    const env4 = await written(run4.adapter);
+    const start4 = await env4.core.askInNote({ mindId: env4.mindId, words: "first request" });
+    await expect
+      .poll(() => env4.turns.filter((turn) => turn.state === "working").length)
+      .toBeGreaterThan(0);
+    const later = idOf(
+      await env4.core.askInNote({ mindId: env4.mindId, words: "second steered request" }),
+    );
+    await env4.core.sendNowInNote(convOf(start4), later);
+    steerSent.reached();
+    await afterLateOld.at;
+    expect(env4.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
+      kind: "call",
+      tool: "search",
+    });
+    releaseSteer.open();
+    await env4.ended(2);
+  });
+
+  // protects=a refused or never-executed read_passages call never poisons readDocIds or inflates the document count for later reads (#4046); fails_when=a refused stream input or refused server read inflates doing.count on a subsequent read
+  it("does not inflate readDocIds count when an earlier read_passages call is refused or never reaches the server (#4046)", async () => {
+    const holds = holdCalls();
+    const reportHeld = holds.hold("read_passages", "Report");
+    let reportDocId = "";
+    let northDocId = "";
+    const run = runner(async (agent, request) => {
+      // 1. Stream input for a call that never reaches the server.
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: northDocId, before: -1 },
+      });
+      // 2. Server read_passages call on an in-scope Document that is refused (part: 2 with no plan).
+      refusal(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: northDocId, part: 2 },
+        }),
+      );
+      // 3. Subsequent real read of Report must show count: 1 (never 2).
+      const readingReport = agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: reportDocId },
+      });
+      await reportHeld.at;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report",
+          count: 1,
+          documentIds: [reportDocId],
+        });
+      reportHeld.open();
+      await readingReport;
+      return { kind: "finished", reply: "Read Report." };
+    });
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
+      run.adapter,
+      { tellMs: 0, beforeCall: holds.beforeCall },
+    );
+    const [north] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "North Pier.md",
+        "# North Pier\n\nNorth pier ran 900 trips.\n",
+      ),
+    ]);
+    if (!north) throw new Error("Expected North Pier");
+    await core.assignDocumentGroup(north.id, harbourId);
+    reportDocId = reportId;
+    northDocId = north.id;
+
+    await core.askInNote({ mindId, words: "read report" });
+    await ended(1);
   });
 
   // protects=a request asks Claude Code's sign-in before each run: signed out, nothing starts and the line says so at once, which a run ending as signed out takes twice as long to say (#3677); fails_when=a signed-out request starts a run first, or the sign-in is asked once and then taken as given

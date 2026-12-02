@@ -1356,19 +1356,21 @@ export function createOwnAi({
             if (call.input) kept.called(call.input);
           }
         }
-        if (event.type === "content_block_start" && block.type === "tool_use" && ours(block.name)) {
+        if (event.type === "content_block_start" && block.type === "tool_use") {
           tellThought(null);
-          const name = String(block.name).slice(`mcp__${SERVER}__`.length);
-          const id = typeof block.id === "string" ? block.id : "";
-          writing.set(index, {
-            id,
-            name,
-            json: "",
-            bytes: 0,
-            told: "",
-            at: Number.NEGATIVE_INFINITY,
-          });
-          progress?.({ kind: "tool", name });
+          if (ours(block.name)) {
+            const name = String(block.name).slice(`mcp__${SERVER}__`.length);
+            const id = typeof block.id === "string" ? block.id : "";
+            writing.set(index, {
+              id,
+              name,
+              json: "",
+              bytes: 0,
+              told: "",
+              at: Number.NEGATIVE_INFINITY,
+            });
+            progress?.({ kind: "tool", name });
+          }
         } else if (event.type === "content_block_start" && block.type === "text") {
           tellThought(null);
           written = "";
@@ -1645,6 +1647,7 @@ export function createOwnAi({
                 commands.set(String(part.id), { wait, until: performance.now() + wait });
               const action = actionOf(String(part.name ?? ""), part.input, places);
               if (action) {
+                tellThought(null);
                 ownCalls.set(String(part.id), action);
                 progress?.({ kind: "own", id: String(part.id), action, state: "going" });
               }
