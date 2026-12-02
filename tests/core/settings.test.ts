@@ -85,6 +85,7 @@ describe("Settings", () => {
       },
       device: {
         sidebarWidth: 248,
+        noteColumnWidth: 360,
         sidebarHidden: false,
         sandboxNoticeDismissed: false,
         openedBefore: false,
@@ -230,6 +231,7 @@ describe("Settings", () => {
     });
     expect(settings.device).toEqual({
       sidebarWidth: 320,
+      noteColumnWidth: 360,
       sidebarHidden: false,
       sandboxNoticeDismissed: false,
       openedBefore: false,
@@ -539,6 +541,7 @@ describe("Settings", () => {
     const before = startCore(dataDir);
     const device = {
       sidebarWidth: 300,
+      noteColumnWidth: 480,
       sidebarHidden: true,
       sandboxNoticeDismissed: true,
       openedBefore: true,
@@ -646,6 +649,11 @@ describe("Settings", () => {
     { name: "an unknown group", patch: { secrets: { apiKey: "sk-…" } } },
     { name: "a negative width", patch: { device: { sidebarWidth: -1 } } },
     { name: "a width that isn't a number", patch: { device: { sidebarWidth: "wide" } } },
+    { name: "a negative conversation width", patch: { device: { noteColumnWidth: -1 } } },
+    {
+      name: "a conversation width that isn't a number",
+      patch: { device: { noteColumnWidth: "wide" } },
+    },
     {
       name: "a new Mind style with a font that isn't a preset or a family",
       patch: { user: { newMindStyle: { font: "comic", size: "default" } } },

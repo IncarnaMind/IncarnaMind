@@ -119,8 +119,11 @@ export function sameContent(a: CitedPlace, b: CitedPlace): boolean {
 export function overlapsCitation(cited: CitedPlace, found: CitedPlace): boolean {
   if (!sameContent(cited, found)) return false;
   if (!samePlace(cited, found)) return false;
-  const a = { quote: cited.quote ?? "", words: wordsOf(cited.quote ?? "") };
-  const b = { quote: found.quote ?? "", words: wordsOf(found.quote ?? "") };
+  const citedQuote = cited.quote ?? "";
+  const foundQuote = found.quote ?? "";
+  if (citedQuote === foundQuote) return true;
+  const a = { quote: citedQuote, words: wordsOf(citedQuote) };
+  const b = { quote: foundQuote, words: wordsOf(foundQuote) };
   if (a.words.length === 0 || b.words.length === 0) return true;
   const [short, long] = a.words.length <= b.words.length ? [a, b] : [b, a];
   // Clauses of a contract or an accounts note share most of their words: a figure or a date is
@@ -140,9 +143,12 @@ export function overlapsCitation(cited: CitedPlace, found: CitedPlace): boolean 
  * already stands.
  */
 export function continuesCitation(cited: CitedPlace, found: CitedPlace, sentence: string): boolean {
+  const citedQuote = cited.quote ?? "";
+  const foundQuote = found.quote ?? "";
+  if (citedQuote === foundQuote) return false;
   if (!overlapsCitation(cited, found)) return false;
-  const citedWords = wordsOf(cited.quote ?? "");
-  const foundWords = wordsOf(found.quote ?? "");
+  const citedWords = wordsOf(citedQuote);
+  const foundWords = wordsOf(foundQuote);
   if (citedWords.length === 0 || foundWords.length === 0) return false;
   if (sharedInOrder(citedWords, foundWords) < citedWords.length) return false;
   const beyond = wordsBeyond(citedWords, foundWords);

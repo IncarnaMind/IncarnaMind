@@ -616,6 +616,122 @@ export const FirstReadingIcon = ({
   </Stroke>
 );
 
+const MARGIN_CLAIM_ICONS: Record<ClaimMarkState | "supported-own", JSX.Element> = {
+  checking: (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="margin-check-icon">
+      <circle cx="12" cy="12" r="4" />
+    </svg>
+  ),
+  supported: (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={3}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="margin-check-icon"
+    >
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </svg>
+  ),
+  "supported-own": (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="margin-check-icon"
+    >
+      <rect x="3.5" y="3.5" width="17" height="17" rx="3" />
+      <path d="m7.5 12 3 3 6-7" />
+    </svg>
+  ),
+  unsupported: (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={3}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="margin-check-icon"
+    >
+      <path d="M12 6v8" />
+      <path d="M12 18.5v.01" />
+    </svg>
+  ),
+  contradicted: (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="margin-check-icon"
+    >
+      <path d="M6 9.5h12" />
+      <path d="M6 14.5h12" />
+      <path d="m15 5-6 14" />
+    </svg>
+  ),
+  "own-view": (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={3}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="margin-check-icon"
+    >
+      <path d="M7 12h10" />
+    </svg>
+  ),
+  "not-checked": (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="margin-check-icon"
+    >
+      <circle cx="12" cy="12" r="6.5" />
+    </svg>
+  ),
+  "needs-recheck": (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="margin-check-icon"
+    >
+      <path d="M18.5 12a6.5 6.5 0 1 1-1.9-4.6" />
+      <path d="M17.5 3.5v4h-4" />
+    </svg>
+  ),
+};
+
+/** Direct `<svg>` element for `MarginClaimButton`, avoiding nested icon component fibers per mark (#3943). */
+export function marginClaimMarkIcon(state: ClaimMarkState, ownNoteOnly = false): JSX.Element {
+  return MARGIN_CLAIM_ICONS[ownNoteOnly && state === "supported" ? "supported-own" : state];
+}
+
 /** A sentence check's mark, as small as a Citation's, for the margin and its card. */
 export function ClaimMarkIcon({
   state,

@@ -21,7 +21,17 @@ let movedAt = Number.NEGATIVE_INFINITY;
 let pressed = false;
 let heldBack = false;
 const droppers = new Set<(taker: unknown) => void>();
-let listening = false;
+let listenedDocument: Document | null = null;
+
+export function ensureListening(): void {
+  if (typeof document === "undefined" || listenedDocument === document) return;
+  listenedDocument = document;
+  for (const type of ["pointermove", "pointerdown", "pointerup", "pointercancel", "pointerover"]) {
+    document.addEventListener(type, (event) => trackPointer(event as PointerEvent), true);
+  }
+}
+
+ensureListening();
 
 /**
  * Notes where the pointer is: a changed place, or a press, is the User using it. A cancelled
@@ -40,13 +50,17 @@ export function trackPointer(event: PointerLike): void {
 }
 
 /** Whether a pointer event may ask for a card: false for a pointer at rest the keyboard took over from. */
-export const pointerMayAsk = (): boolean => !heldBack;
+export const pointerMayAsk = (): boolean => {
+  ensureListening();
+  return !heldBack;
+};
 
 /**
  * The keyboard's focus went to `taker`, a control that shows its card: the cards the pointer only
  * rests over go, and the pointer asks for none again until it moves.
  */
 export function keyboardTakesOver(taker: unknown, now = performance.now()): void {
+  ensureListening();
   if (pressed || now - movedAt < MOVING_MS) return;
   heldBack = true;
   for (const drop of droppers) drop(taker);
@@ -54,18 +68,7 @@ export function keyboardTakesOver(taker: unknown, now = performance.now()): void
 
 /** Registers a card's owner, which lets go of what the pointer holds when another control takes over. */
 export function onKeyboardTakesOver(drop: (taker: unknown) => void): () => void {
-  if (!listening && typeof document !== "undefined") {
-    listening = true;
-    for (const type of [
-      "pointermove",
-      "pointerdown",
-      "pointerup",
-      "pointercancel",
-      "pointerover",
-    ]) {
-      document.addEventListener(type, (event) => trackPointer(event as PointerEvent), true);
-    }
-  }
+  ensureListening();
   droppers.add(drop);
   return () => {
     droppers.delete(drop);
@@ -78,4 +81,5 @@ export function resetPointer(): void {
   movedAt = Number.NEGATIVE_INFINITY;
   pressed = false;
   heldBack = false;
+  listenedDocument = null;
 }

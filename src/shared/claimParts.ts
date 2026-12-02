@@ -46,6 +46,7 @@ const FAILURES: Record<ClaimCheckFailure, true> = {
   malformed: true,
   empty: true,
   "no-evidence": true,
+  "no-quote": true,
   "number-unquoted": true,
   "number-not-worked-out": true,
   unread: true,
@@ -117,6 +118,7 @@ const SAYS_WHAT_TO_DO: ReadonlySet<ClaimCheckFailure> = new Set([
 const ANSWERED: ReadonlySet<ClaimCheckFailure> = new Set([
   ...SAYS_WHAT_TO_DO,
   "no-evidence",
+  "no-quote",
   "malformed",
 ]);
 const EXCLUSIONS: readonly EvidenceExclusion[] = [

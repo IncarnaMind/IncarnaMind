@@ -82,6 +82,8 @@ interface LoadedMind {
    * for good, and are stored deleted with it, so Restore brings them back.
    */
   deletedAt: string | null;
+  /** Whole-doc state bytes while no update has been emitted since load/compact/encode (#3943). */
+  cachedState: Uint8Array | null;
 }
 
 /** A Mind's changes storage refused (#1119): kept in memory as one update, and tried again. */
@@ -182,6 +184,7 @@ export function createMindContent(
       if (before !== null) options.compacted?.(mindId, { before, after });
     });
     mind.storedRows = 1;
+    mind.cachedState = state;
   };
 
   const unload = (mindId: string) => {
@@ -234,7 +237,11 @@ export function createMindContent(
   /** A new document holding what is stored for the Mind, and how many rows that took. */
   const fromStorage = (mindId: string, deleted = false) => {
     const rows = storedRows(mindId, deleted);
-    return { doc: docOf(rows), rows: rows.length };
+    return {
+      doc: docOf(rows),
+      rows: rows.length,
+      singleRow: rows.length === 1 && rows[0] ? Uint8Array.from(rows[0].data) : null,
+    };
   };
 
   const peekStored = <T>(
@@ -252,11 +259,12 @@ export function createMindContent(
     }
   };
 
-  const load = (mindId: string): LoadedMind => {
-    const existing = loaded.get(mindId);
-    if (existing) return existing;
-
-    const { doc, rows } = fromStorage(mindId);
+  const adopt = (
+    mindId: string,
+    doc: Y.Doc,
+    rows: number,
+    singleRow: Uint8Array | null = null,
+  ): LoadedMind => {
     const upgraded = upgradeLoaded(mindId, doc);
     const mind: LoadedMind = {
       doc,
@@ -266,10 +274,12 @@ export function createMindContent(
       cause: undefined,
       unsaved: null,
       deletedAt: null,
+      cachedState: upgraded === 0 ? singleRow : null,
     };
     // Listening only after loading, so the stored rows aren't stored again. The
     // listener must not throw: Yjs calls it while finishing a transaction.
     doc.on("update", (update: Uint8Array) => {
+      mind.cachedState = null;
       mind.outbox.push({ update, cause: mind.cause });
       mind.stored = false;
     });
@@ -277,6 +287,13 @@ export function createMindContent(
     // A Mind a newer version wrote is left exactly as stored.
     if (contentVersionOf(doc) <= CONTENT_SCHEMA_VERSION) compact(mindId, mind);
     return mind;
+  };
+
+  const load = (mindId: string): LoadedMind => {
+    const existing = loaded.get(mindId);
+    if (existing) return existing;
+    const { doc, rows, singleRow } = fromStorage(mindId);
+    return adopt(mindId, doc, rows, singleRow);
   };
 
   /**
@@ -395,7 +412,9 @@ export function createMindContent(
   return {
     /** The Mind's whole document, encoded as one update. */
     state(mindId: string): Uint8Array {
-      return Y.encodeStateAsUpdate(load(mindId).doc);
+      const mind = load(mindId);
+      if (mind.cachedState === null) mind.cachedState = Y.encodeStateAsUpdate(mind.doc);
+      return mind.cachedState;
     },
 
     stateVector(mindId: string): Uint8Array {
@@ -415,6 +434,35 @@ export function createMindContent(
       } finally {
         doc.destroy();
       }
+    },
+
+    /**
+     * Checks a Mind's access from its content version in one decode: a read-only Mind stays
+     * unloaded and returns its stored bytes; an editable Mind is adopted into memory at once so
+     * opening a Note does not decode storage twice (#3943).
+     */
+    prepareOpen<A extends string>(
+      mindId: string,
+      accessForVersion: (version: number) => A,
+    ): { access: A; state?: Uint8Array } {
+      const existing = loaded.get(mindId);
+      if (existing) {
+        const access = accessForVersion(contentVersionOf(existing.doc));
+        return access === "edit"
+          ? { access }
+          : { access, state: Y.encodeStateAsUpdate(existing.doc) };
+      }
+      const { doc, rows, singleRow } = fromStorage(mindId);
+      const access = accessForVersion(contentVersionOf(doc));
+      if (access !== "edit") {
+        try {
+          return { access, state: singleRow ?? Y.encodeStateAsUpdate(doc) };
+        } finally {
+          doc.destroy();
+        }
+      }
+      adopt(mindId, doc, rows, singleRow);
+      return { access };
     },
 
     /**
@@ -457,6 +505,16 @@ export function createMindContent(
     storedHolds(mindId: string, text: string): boolean {
       const part = new TextEncoder().encode(text);
       return storedRows(mindId, false).some((row) => holdsBytes(row.data, part));
+    },
+
+    /**
+     * Whether the loaded Mind's cached whole-doc bytes contain `text`, or null if no cached bytes
+     * are available (fast byte check before walking a large Yjs document, #3943).
+     */
+    cachedStateHolds(mindId: string, text: string): boolean | null {
+      const state = loaded.get(mindId)?.cachedState;
+      if (!state) return null;
+      return holdsBytes(state, new TextEncoder().encode(text));
     },
 
     /**

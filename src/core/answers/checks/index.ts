@@ -136,7 +136,7 @@ import {
   withRecordCites,
 } from "./recordCites";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
-import { type EarlierCheck, earlierOf, notCheckedMark } from "./runChecks";
+import { type EarlierCheck, earlierOf, notCheckedMark, settleUnfinishedCheck } from "./runChecks";
 import type { BatchCall } from "./sentenceBatch";
 import {
   markedSentences as allMarks,
@@ -145,6 +145,7 @@ import {
   checkText,
   citedQuoteOf,
   everySentence,
+  hasCheckingMark,
   markedSentences,
   markSentence,
   marksASourceName,
@@ -248,10 +249,12 @@ export interface ChecksOptions
   language(): Language;
   /** What a check reads of the Library as it runs, as text that differs whenever that does. */
   libraryState(): string;
-  content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> &
+    Partial<Pick<MindContent, "cachedStateHolds">>;
   /** Note conversation replies checked through the same outside-agent checker (#3889). */
   replyTarget?: {
-    content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+    content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> &
+      Partial<Pick<MindContent, "cachedStateHolds">>;
     scopeMindId(turnId: string): string | null;
   };
   /** What contradiction watch needs besides (#112). */
@@ -1366,53 +1369,61 @@ export function createChecks(options: ChecksOptions) {
 
     let checked = 0;
     const ran = checkRunOf(options, ready.prepared, signal, mindId);
-    const { outcomeError } = await runClaimChecks(
-      queued,
-      (sentence, attempt) =>
-        attempt(claimCheck, checkRequest(sentence, evidenceScope, ready.prepared, mindId, signal)),
-      {
-        ...ran,
-        ...(options.waiting && {
-          onPause: waitLine(ran.timers.now, (until) => options.waiting?.(input.requestId, until)),
-        }),
-        onOutcome(sentence, outcome) {
-          if (signal.aborted) return;
-          if ("result" in outcome && outcome.result.verdict !== "not-checked") checked++;
-          const at = options.now().toISOString();
-          const kept = content.edit(mindId, (blocks) =>
-            updateCheck(blocks, sentence.id, (check) =>
-              "result" in outcome
-                ? noteResult(
-                    check,
-                    outcome.result,
-                    at,
-                    blocks,
-                    mindId,
-                    sentence.claim,
-                    sentence.priorParts,
-                    sentence.before,
-                    sentence.previous,
-                  )
-                : notCheckedMark(
-                    check,
-                    blocks,
-                    { withResult: noteResult, mindId, at },
-                    outcome.reason,
-                    outcome.detail,
-                  ),
-            ),
-          );
-          if (kept) retainEvidence(mindId);
+    let runFailure: unknown = null;
+    try {
+      const { outcomeError } = await runClaimChecks(
+        queued,
+        (sentence, attempt) =>
+          attempt(
+            claimCheck,
+            checkRequest(sentence, evidenceScope, ready.prepared, mindId, signal),
+          ),
+        {
+          ...ran,
+          ...(options.waiting && {
+            onPause: waitLine(ran.timers.now, (until) => options.waiting?.(input.requestId, until)),
+          }),
+          onOutcome(sentence, outcome) {
+            if (signal.aborted) return;
+            if ("result" in outcome && outcome.result.verdict !== "not-checked") checked++;
+            const at = options.now().toISOString();
+            const kept = content.edit(mindId, (blocks) =>
+              updateCheck(blocks, sentence.id, (check) =>
+                "result" in outcome
+                  ? noteResult(
+                      check,
+                      outcome.result,
+                      at,
+                      blocks,
+                      mindId,
+                      sentence.claim,
+                      sentence.priorParts,
+                      sentence.before,
+                      sentence.previous,
+                    )
+                  : notCheckedMark(
+                      check,
+                      blocks,
+                      { withResult: noteResult, mindId, at },
+                      outcome.reason,
+                      outcome.detail,
+                    ),
+              ),
+            );
+            if (kept) retainEvidence(mindId);
+          },
         },
-      },
-    );
-    if (outcomeError !== null) {
-      console.error(`A mark for Note ${mindId} couldn't be written:`, outcomeError.error);
-      throw outcomeError.error;
-    }
-    if (signal.aborted) {
-      settleStopped(mindId, input.requestId);
-      return { kind: "cancelled" };
+      );
+      if (outcomeError !== null) {
+        console.error(`A mark for Note ${mindId} couldn't be written:`, outcomeError.error);
+        throw outcomeError.error;
+      }
+      if (signal.aborted) return { kind: "cancelled" };
+    } catch (error) {
+      runFailure = error;
+      throw error;
+    } finally {
+      settleUnfinishedCheck(() => settleStopped(mindId, input.requestId), mindId, runFailure);
     }
     return {
       kind: "checked",
@@ -2200,13 +2211,16 @@ export function createChecks(options: ChecksOptions) {
 
     /** Marks "stopped" the sentences a request that is no longer running left "checking", e.g. after a crash. */
     settleStale(mindId: string): void {
+      if (content.cachedStateHolds?.(mindId, "checking") === false) return;
       const live = new Set(
         [...running].filter(([, run]) => run.mindId === mindId).map(([id]) => id),
       );
       const stale = content.read(mindId, (blocks) =>
-        markedSentences(blocks).filter(
-          ({ check }) => check.state === "checking" && !live.has(check.request),
-        ),
+        hasCheckingMark(blocks)
+          ? markedSentences(blocks).filter(
+              ({ check }) => check.state === "checking" && !live.has(check.request),
+            )
+          : [],
       );
       if (stale.length === 0) return;
       const ids = stale.map(({ check }) => check.id);
