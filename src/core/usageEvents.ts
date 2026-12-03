@@ -156,6 +156,8 @@ const ANSWER_ERRORS = [
 ] as const;
 const DOCUMENT_ERRORS = [
   "unreadable",
+  "binary",
+  "misnamed",
   "password-protected",
   "too-large",
   "picture-unreadable",

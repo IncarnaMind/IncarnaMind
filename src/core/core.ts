@@ -76,6 +76,7 @@ import { RESEARCH_TASK } from "../shared/research";
 import { folderScope, hasSearchScope, NO_SCOPE, type ScopeKind } from "../shared/searchScope";
 import { SPEAKER_ME, SPEAKER_THEM } from "../shared/speakers";
 import { cueTarget } from "../shared/units";
+import { isOlderOffice, newerFormatOf } from "../shared/unreadFiles";
 import { readVerification, verificationOf, writeVerification } from "../shared/verification";
 import { wordFileOf } from "../shared/wordFiles";
 import { wordFontsOf, wordLookOf } from "../shared/wordLook";
@@ -275,6 +276,7 @@ import { hashBytes, isGone, kindOf, statIdentity } from "./documents/files";
 import { openWordPackage } from "./documents/formats/docxPackage";
 import { readPageSetup } from "./documents/formats/docxPages";
 import { extractPptx } from "./documents/formats/pptx";
+import { contentKindOf } from "./documents/formats/sniff";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
 import { createOwnFiles } from "./documents/ownFiles";
@@ -8298,6 +8300,24 @@ export function createCore(adapters: CoreAdapters): Core {
     ".odp": "pptx",
   };
 
+  /**
+   * The newer format a Word, Excel or PowerPoint 97–2003 file under a newer one's name converts
+   * to (#4032), told from its bytes; null for any other file, or one that can't be read.
+   */
+  const olderOfficeTarget = async (path: string): Promise<"docx" | "xlsx" | "pptx" | null> => {
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await readFile(path));
+    } catch (error) {
+      (adapters.log ?? silentLogger).warn("documents.convert.unreadable", {
+        code: (error as NodeJS.ErrnoException).code ?? "unknown",
+      });
+      return null;
+    }
+    const kind = contentKindOf(bytes);
+    return kind && isOlderOffice(kind) ? newerFormatOf(kind) : null;
+  };
+
   /** A file path a call gave: an absolute path, as `addDocuments` takes. */
   const filePathOf = (path: unknown): string => {
     if (typeof path !== "string" || !isAbsolute(path)) {
@@ -8441,7 +8461,7 @@ export function createCore(adapters: CoreAdapters): Core {
     }),
     convertWithOffice: async (pathInput) => {
       const path = filePathOf(pathInput);
-      const target = CONVERTIBLE[extname(path).toLowerCase()];
+      const target = CONVERTIBLE[extname(path).toLowerCase()] ?? (await olderOfficeTarget(path));
       if (!target) return { outcome: "problem", problem: "unsupported" };
       const copy = await convertedCopy(path, target);
       if ("problem" in copy) return { outcome: "problem", problem: copy.problem };
