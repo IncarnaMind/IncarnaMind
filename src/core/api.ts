@@ -13703,11 +13703,13 @@ export type OwnAiCheckProblem =
 /**
  * How a Check pressed with no model set up went to the User's own AI (ADR-0032): "started", in the
  * background on that agent, its end told by "agents.ownCheck"; "link", no agent can run it so, and
- * the User's AI is asked by its link as before; "problem", the agent that would run it can't now.
+ * the User's AI is asked by its link as before; "stopped", the User pressed Stop before it began;
+ * "problem", the agent that would run it can't now.
  */
 export type OwnAiCheckStart =
   | { kind: "started"; pairing: AgentPairing }
   | { kind: "link" }
+  | { kind: "stopped" }
   | {
       kind: "problem";
       pairing: AgentPairing;

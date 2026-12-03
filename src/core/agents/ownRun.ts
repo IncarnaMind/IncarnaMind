@@ -192,12 +192,26 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       mindId: string;
       at: string;
       begun: boolean;
+      stopping(): boolean;
+      ended: Promise<void>;
     }
   >();
   /** A press still deciding how the check goes, by Note: a second press waits for its answer. */
-  const pressing = new Map<string, Promise<OwnAiCheckStart>>();
+  const pressing = new Map<
+    string,
+    { promise: Promise<OwnAiCheckStart>; cancel: AbortController }
+  >();
   const activeUsage = new Set<() => void>();
   let launched = 0;
+
+  function stopTarget(targetId: string): void {
+    const queued = pressing.get(targetId);
+    if (queued) {
+      pressing.delete(targetId);
+      queued.cancel.abort();
+    }
+    running.get(targetId)?.stop.abort();
+  }
 
   /**
    * The first agent that can run the check in the background, in the order the Ask pill lists
@@ -239,21 +253,28 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     // Another press is still deciding: this one goes as it goes, so no line waits for an end
     // that never comes.
     const deciding = pressing.get(target.targetId);
-    if (deciding) return deciding;
+    if (deciding) return deciding.promise;
     const already = running.get(target.targetId);
-    if (already) return { kind: "started", pairing: already.pairing };
-    const press = decide(target, pairingId);
-    pressing.set(target.targetId, press);
+    if (already && !already.stopping()) return { kind: "started", pairing: already.pairing };
+    const cancel = new AbortController();
+    const promise = (async () => {
+      if (already) await already.ended;
+      if (cancel.signal.aborted) return { kind: "stopped" as const };
+      return decide(target, pairingId, cancel.signal);
+    })();
+    const entry = { promise, cancel };
+    pressing.set(target.targetId, entry);
     try {
-      return await press;
+      return await promise;
     } finally {
-      pressing.delete(target.targetId);
+      if (pressing.get(target.targetId) === entry) pressing.delete(target.targetId);
     }
   }
 
   async function decide(
     target: CheckTarget,
     pairingId: string | undefined,
+    canceled: AbortSignal,
   ): Promise<OwnAiCheckStart> {
     const { runner } = options;
     if (!runner) return { kind: "link" };
@@ -261,7 +282,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const tried = new Set<string>();
     let checkUnsupported: OwnAiCheckStart | null = null;
     for (;;) {
+      if (canceled.aborted) return { kind: "stopped" };
       const picked = await pick(runner, target.scopeMindId, pairingId, tried);
+      if (canceled.aborted) return { kind: "stopped" };
       if ("kind" in picked)
         return picked.kind === "link" && checkUnsupported ? checkUnsupported : picked;
       const { pairing, client } = picked;
@@ -284,10 +307,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           return { kind: "link" };
         }
       }
+      if (canceled.aborted) return { kind: "stopped" };
       // The consent can wait as long as the User does: what it found may no longer hold.
       if (options.lifetime.aborted || options.heldBack(pairing, target.scopeMindId))
         return { kind: "link" };
-      const start = await launch(runner, target, pairing, client);
+      const start = await launch(runner, target, pairing, client, canceled);
       if (
         start.kind === "problem" &&
         (start.problem === "check-unsupported" || start.problem === "managed-settings") &&
@@ -325,7 +349,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     target: CheckTarget,
     pairing: AgentPairing,
     client: OwnAiClient,
+    canceled: AbortSignal,
   ): Promise<OwnAiCheckStart> {
+    if (canceled.aborted) return Promise.resolve({ kind: "stopped" });
     const stop = new AbortController();
     const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
     const signal = AbortSignal.any([options.lifetime, stop.signal, deadline]);
@@ -339,6 +365,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     if (trackUsage) activeUsage.add(dropUsage);
     let over = false;
     const stopped = () => signal.aborted || over;
+    let markEnded: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => {
+      markEnded = resolve;
+    });
     const at = new Date().toISOString();
     const active = {
       pairing,
@@ -347,6 +377,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       mindId: target.scopeMindId,
       at,
       begun: false,
+      stopping: stopped,
+      ended,
     };
     running.set(target.targetId, active);
     const shareLease =
@@ -481,7 +513,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         offReach();
         await Promise.all([...runGrants].map(endGrant));
         runGrants.clear();
-        running.delete(target.targetId);
+        if (running.get(target.targetId) === active) running.delete(target.targetId);
         let unkept = 0;
         if (!signal.aborted && !lost && options.finalizeUnkept) {
           try {
@@ -529,7 +561,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         if (!begun) {
           // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
           // is leaves the check to the link with nothing said; any other says why in the press's line.
-          if (firstEnd?.kind === "failed" && firstEnd.reason === "unsupported" && !lost) {
+          if (outcome.outcome === "stopped") {
+            told({ kind: "stopped" });
+          } else if (firstEnd?.kind === "failed" && firstEnd.reason === "unsupported" && !lost) {
             options.log.info("agents.ownCheckByLink", { client });
             told({ kind: "link" });
           } else {
@@ -578,8 +612,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           options.ended({ mindId: target.scopeMindId, pairingId: pairing.id, ...outcome });
         }
       } finally {
-        running.delete(target.targetId);
+        if (running.get(target.targetId) === active) running.delete(target.targetId);
         shareLease?.end();
+        markEnded();
       }
     }
 
@@ -697,7 +732,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       return startTarget({ kind: "note", targetId: mindId, scopeMindId: mindId }, pairingId);
     },
     stop(mindId: string): void {
-      running.get(mindId)?.stop.abort();
+      stopTarget(mindId);
     },
     runningChecks(): OwnAiCheckStarted[] {
       const list: OwnAiCheckStarted[] = [];
@@ -724,7 +759,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       );
     },
     stopReply(turnId: string): void {
-      running.get(replyTargetId(turnId))?.stop.abort();
+      stopTarget(replyTargetId(turnId));
     },
     clearUsage(): void {
       for (const drop of activeUsage) drop();
