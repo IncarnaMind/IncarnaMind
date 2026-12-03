@@ -7,7 +7,7 @@
  *   `.kimi-code/mcp.json` (project wins by server name) and only loads project-level MCP overrides
  *   when the workspace is trusted, IncarnaMind atomically replaces `.kimi-code/mcp.json` whole on
  *   every turn (`replaceWorkspaceSettingsFile`, refusing symlinks without spawning) with
- *   `{ mcpServers: { incarnamind: { disabled: true } } }` (zero grant token on disk) and sets
+ *   `{ mcpServers: { incarnamind: { enabled: false } } }` (zero grant token on disk) and sets
  *   `KIMI_CODE_TRUST_WORKSPACE=1` for that conversation folder only, then attaches the per-session
  *   grant server over ACP `session/new` / `session/load`.
  * - Sealed background Checks are not offered on Kimi Code 2.3.1: `kimi acp` exposes no allowlist or
@@ -37,7 +37,11 @@ function classifyKimiError(error: unknown): OwnAiFailure {
   if (base !== "service") return base;
   const raw = object(error);
   const message = text(raw.message);
-  if (/authentication required|not authenticated|login|api key/i.test(message)) {
+  if (
+    /authentication required|not authenticated|login required|please log ?in|log ?in to continue|missing.*api key|no api key/i.test(
+      message,
+    )
+  ) {
     return "signed-out";
   }
   return "service";
@@ -49,7 +53,7 @@ function classifyKimiError(error: unknown): OwnAiFailure {
  * in `~/.kimi-code/mcp.json` with zero secrets written to disk.
  */
 async function writeNoteWorkspaceMcp(cwd: string) {
-  const content = `${JSON.stringify({ mcpServers: { [SERVER_KEY]: { disabled: true } } }, null, 2)}\n`;
+  const content = `${JSON.stringify({ mcpServers: { [SERVER_KEY]: { enabled: false } } }, null, 2)}\n`;
   return replaceWorkspaceSettingsFile(cwd, ".kimi-code", "mcp.json", content);
 }
 

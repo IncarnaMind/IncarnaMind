@@ -3760,7 +3760,7 @@ export const zhCN = {
   "consent.data.own-ai-context.qwen-code":
     "在笔记的对话里，Qwen Code 按它自己的设置加入的内容：你的 QWEN.md 文件、技能、记忆，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.note-requests.kimi-code":
-    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Kimi Code 会在它自己的文件夹（~/.kimi-code/sessions）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Kimi Code 会在它自己的数据文件夹里的 sessions 子文件夹保存每段对话的会话文件（默认为 ~/.kimi-code/sessions；设置了 KIMI_CODE_HOME 时，为该变量指向的文件夹下的 sessions），直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
   "consent.data.own-ai-context.kimi-code":
     "在笔记的对话里，Kimi Code 按它自己的设置加入的内容：你的 AGENTS.md 文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.own-ai-context":

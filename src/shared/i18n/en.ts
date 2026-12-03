@@ -3980,7 +3980,7 @@ export const en = {
   "consent.data.own-ai-context.qwen-code":
     "In a note’s conversation, what Qwen Code adds by its own settings: your QWEN.md files, skills, memory, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.note-requests.kimi-code":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Kimi Code keeps each conversation’s session files on this computer in its own folder (~/.kimi-code/sessions) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Kimi Code keeps each conversation’s session files on this computer in its own sessions folder (~/.kimi-code/sessions by default, or under KIMI_CODE_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
   "consent.data.own-ai-context.kimi-code":
     "In a note’s conversation, what Kimi Code adds by its own settings: your AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context":

@@ -264,6 +264,21 @@ export function acpConfigOf(
   return { models, currentModel, modelConfigId, activeMode };
 }
 
+/** Reads an explicit permission mode from a `current_mode_update` or `config_option_update`, or `""` if none is present. */
+function explicitModeOf(update: Record<string, unknown>): string {
+  const direct = text(update.currentModeId);
+  if (direct !== "") return direct;
+  const options = Array.isArray(update.configOptions) ? update.configOptions.map(object) : [];
+  const modeOption =
+    options.find((option) => text(option.category) === "mode") ??
+    options.find((option) => text(option.id) === "mode");
+  if (modeOption) {
+    const value = text(modeOption.currentValue);
+    if (value !== "") return value;
+  }
+  return text(object(update.modes).currentModeId);
+}
+
 export interface AcpQuestion extends OwnAiAsk {
   answer(answer: NoteAnswer): Record<string, unknown>;
 }
@@ -822,6 +837,34 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       });
     };
 
+    let lastObservedMode = "";
+    let lastReportedMode: string | null = null;
+    let modeSeq = 0;
+
+    const inspectModeUpdate = (nextMode: string, signal: AbortSignal) => {
+      if (!prepared.inspectMode || nextMode === "" || nextMode === lastObservedMode) return;
+      lastObservedMode = nextMode;
+      const seq = ++modeSeq;
+      void prepared
+        .inspectMode(nextMode, version, signal)
+        .catch((error: unknown) => {
+          console.warn(`Could not inspect ${agent} permissions:`, error);
+          return null;
+        })
+        .then((unaskedMode) => {
+          if (seq !== modeSeq || signal.aborted) return;
+          if (unaskedMode !== null) {
+            if (unaskedMode !== lastReportedMode) {
+              lastReportedMode = unaskedMode;
+              progress?.({ kind: "mode", mode: unaskedMode });
+            }
+          } else if (lastReportedMode !== null) {
+            lastReportedMode = null;
+            progress?.({ kind: "mode", mode: nextMode });
+          }
+        });
+    };
+
     const finishSetupAndPrompt = (
       openedId: string,
       activeMode: string,
@@ -830,6 +873,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       hasModelSwitch: boolean,
     ) => {
       const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
+      lastObservedMode = activeMode;
+      const openingModeSeq = ++modeSeq;
       const inspectPromise = prepared.inspectMode
         ? prepared.inspectMode(activeMode, version, setupSignal).catch((error: unknown) => {
             console.warn(`Could not inspect ${agent} permissions:`, error);
@@ -840,7 +885,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const finishPrompt = (modelName: string, unaskedMode: string | null) => {
         if (setupSignal.aborted) return;
         if (modelName !== "") progress?.({ kind: "model", model: modelName });
-        if (unaskedMode) progress?.({ kind: "mode", mode: unaskedMode });
+        if (openingModeSeq === modeSeq && unaskedMode) {
+          lastReportedMode = unaskedMode;
+          progress?.({ kind: "mode", mode: unaskedMode });
+        }
         const promptText =
           run.session === null && prepared.instructions.kind === "prompt"
             ? prepared.instructions.format(run.instructions, run.prompt)
@@ -1173,6 +1221,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const wait = thoughtAt + SAY_EVERY_MS - performance.now();
         if (wait <= 0) tellThought(sayingNow(thought));
         else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
+        return;
+      }
+      if (kind === "current_mode_update" || kind === "config_option_update") {
+        if (childSession) return;
+        const nextMode = explicitModeOf(update);
+        if (nextMode !== "") {
+          inspectModeUpdate(
+            nextMode,
+            AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]),
+          );
+        }
         return;
       }
       if (kind !== "tool_call" && kind !== "tool_call_update") return;

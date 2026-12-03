@@ -55,7 +55,7 @@ export async function kimiVersion(path: string, signal?: AbortSignal): Promise<K
     const raw = result.stdout.trim();
     return { kind: "unsupported", ...(raw !== "" && { found: raw }) };
   }
-  if (older(parsed.core, LOWEST_KIMI)) {
+  if (older(parsed.core, LOWEST_KIMI) || (parsed.core === LOWEST_KIMI && parsed.prerelease)) {
     return { kind: "too-old", found: parsed.version, lowest: LOWEST_KIMI };
   }
   return { kind: "ok", version: parsed.version };
@@ -71,10 +71,10 @@ export async function probeKimiAcp(
   notedProcesses?: string,
   scratchRoot?: string,
 ): Promise<boolean> {
-  const scratch = await realpath(
-    await mkdtemp(join(scratchRoot ?? tmpdir(), "incarnamind-kimi-probe-")),
-  );
+  let rawScratch: string | null = null;
   try {
+    rawScratch = await mkdtemp(join(scratchRoot ?? tmpdir(), "incarnamind-kimi-probe-"));
+    const scratch = await realpath(rawScratch);
     await chmod(scratch, 0o700);
     const probeHome = join(scratch, "home");
     const probeTmp = join(scratch, "tmp");
@@ -93,8 +93,13 @@ export async function probeKimiAcp(
       ...(signal && { signal }),
       ...(notedProcesses && { notedProcesses }),
     });
+  } catch (error) {
+    console.warn("Could not prepare scratch folder for Kimi Code ACP probe:", error);
+    return false;
   } finally {
-    await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    if (rawScratch !== null) {
+      await rm(rawScratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    }
   }
 }
 

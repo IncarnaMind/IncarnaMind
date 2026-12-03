@@ -571,7 +571,11 @@ export const expandHome = (value: string, home: string): string =>
       ? join(home, value.slice(2))
       : value;
 
-const asPattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const asPattern = (text: string) =>
+  text
+    .split(/[/\\]/)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("[/\\\\]");
 
 type Steered = NonNullable<NoteAction["steers"]>;
 

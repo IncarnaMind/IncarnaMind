@@ -289,14 +289,16 @@ export function formatAcpFirstPrompt(instructions: string, prompt: string): stri
   return `<instructions>\n${trimmed}\n</instructions>\n\n${prompt}`;
 }
 
-const STRICT_SEMVER = /^(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const STRICT_SEMVER = /^(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 /**
  * Parses a whole semver token from `--version` stdout (allowing `"0.71.1"`, `"v0.71.1"`, or
  * `"<program> 0.71.1"`). Rejects non-semver suffixes such as `"0.71.1.4"` or `"0.71.1~rc1"` so a
  * partial prefix never passes the exact sealed-Check version gate (#4049).
  */
-export function parseWholeSemver(stdout: string): { version: string; core: string } | null {
+export function parseWholeSemver(
+  stdout: string,
+): { version: string; core: string; prerelease: boolean } | null {
   const firstLine = stdout
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -308,7 +310,7 @@ export function parseWholeSemver(stdout: string): { version: string; core: strin
   const stripped = candidate.startsWith("v") ? candidate.slice(1) : candidate;
   const match = STRICT_SEMVER.exec(stripped);
   if (!match?.[1]) return null;
-  return { version: stripped, core: match[1] };
+  return { version: stripped, core: match[1], prerelease: match[2] !== undefined };
 }
 
 /**

@@ -1238,10 +1238,6 @@ export function createOwnAi({
     opencodeCommand === null ? Promise.resolve(null) : findOpenCode(opencodeCommand);
   const qwen = () => (qwenCommand === null ? Promise.resolve(null) : findQwen(qwenCommand));
   const kimi = () => (kimiCommand === null ? Promise.resolve(null) : findKimi(kimiCommand));
-  const qwenSessionsOf = async (key: string): Promise<string[]> =>
-    idsIn(await recordFiles(QWEN_SESSIONS, key), "sessions in Qwen Code");
-  const kimiSessionsOf = async (key: string): Promise<string[]> =>
-    idsIn(await recordFiles(KIMI_SESSIONS, key), "sessions in Kimi Code");
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
   // The executable whose version last passed: it is asked again only once Claude Code is replaced,
@@ -1288,28 +1284,20 @@ export function createOwnAi({
       opencodeModeCache.delete(key);
       let ok = true;
       let handled = false;
-      const qwenSessions = await qwenSessionsOf(key).catch((error: unknown) => {
-        console.warn("Could not read a conversation's Qwen Code sessions to delete them:", error);
-        return null;
-      });
-      if (qwenSessions === null) {
-        ok = false;
-        handled = true;
-      } else if (qwenSessions.length > 0) {
-        await removeRecords(QWEN_SESSIONS, key);
-        handled = true;
-      }
-      const kimiSessions = await kimiSessionsOf(key).catch((error: unknown) => {
-        console.warn("Could not read a conversation's Kimi Code sessions to delete them:", error);
-        return null;
-      });
-      if (kimiSessions === null) {
-        ok = false;
-        handled = true;
-      } else if (kimiSessions.length > 0) {
-        await removeRecords(KIMI_SESSIONS, key);
-        handled = true;
-      }
+      const purgeLocalRecords = async (records: string, label: string): Promise<void> => {
+        try {
+          const files = await recordFiles(records, key);
+          if (files.length === 0) return;
+          handled = true;
+          for (const file of files) await rm(file, { force: true });
+        } catch (error: unknown) {
+          console.warn(`Could not delete a conversation's ${label} sessions:`, error);
+          ok = false;
+          handled = true;
+        }
+      };
+      await purgeLocalRecords(QWEN_SESSIONS, "Qwen Code");
+      await purgeLocalRecords(KIMI_SESSIONS, "Kimi Code");
       const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
         console.warn("Could not read a conversation's OpenCode sessions to delete them:", error);
         return null;
