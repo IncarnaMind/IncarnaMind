@@ -22,6 +22,10 @@ const CLIENT_WORDS: Readonly<Record<string, Partial<Record<DataKind, MessageKey>
     "note-requests": "consent.data.note-requests.qwen-code",
     "own-ai-context": "consent.data.own-ai-context.qwen-code",
   },
+  "kimi-code": {
+    "note-requests": "consent.data.note-requests.kimi-code",
+    "own-ai-context": "consent.data.own-ai-context.kimi-code",
+  },
 };
 
 /**

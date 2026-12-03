@@ -23,6 +23,7 @@ import { keptBytes, told } from "./keptBytes";
 import {
   agentSteering,
   codexHomeOf,
+  kimiHomeOf,
   opencodeConfigFileOf,
   opencodeConfigOf,
   opencodeDataOf,
@@ -263,6 +264,21 @@ export function acpConfigOf(
   return { models, currentModel, modelConfigId, activeMode };
 }
 
+/** Reads an explicit permission mode from a `current_mode_update` or `config_option_update`, or `""` if none is present. */
+function explicitModeOf(update: Record<string, unknown>): string {
+  const direct = text(update.currentModeId);
+  if (direct !== "") return direct;
+  const options = Array.isArray(update.configOptions) ? update.configOptions.map(object) : [];
+  const modeOption =
+    options.find((option) => text(option.category) === "mode") ??
+    options.find((option) => text(option.id) === "mode");
+  if (modeOption) {
+    const value = text(modeOption.currentValue);
+    if (value !== "") return value;
+  }
+  return text(object(update.modes).currentModeId);
+}
+
 export interface AcpQuestion extends OwnAiAsk {
   answer(answer: NoteAnswer): Record<string, unknown>;
 }
@@ -409,11 +425,16 @@ export type AcpPreparedRun =
       /** How `run.instructions` reaches the program, required so no adapter silently drops it. */
       instructions: AcpInstructionsDelivery;
       clientCapabilities?: Record<string, unknown>;
+      /**
+       * Optional permission-mode inspector called on open and on mode updates.
+       * Returns an unasked mode name to warn, `null` when confirmed asking, or `undefined` when
+       * inspection could not be completed (leaving any shown warning unchanged).
+       */
       inspectMode?(
         activeMode: string,
         reportedVersion: string,
         signal: AbortSignal,
-      ): Promise<string | null>;
+      ): Promise<string | null | undefined>;
       cleanup?(): Promise<void>;
     };
 
@@ -544,6 +565,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       opencodeData: opencodeDataOf(environment),
       opencodeConfigFile: opencodeConfigFileOf(environment),
       opencodeDb: opencodeDbOf(environment),
+      kimiHome: kimiHomeOf(environment),
     };
     const steering = agentSteering(places);
 
@@ -820,6 +842,51 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       });
     };
 
+    let lastObservedMode = "";
+    let lastReportedMode: string | null = null;
+    let modeSeq = 0;
+    let pendingModeCheck: Promise<void> = Promise.resolve();
+
+    const queueModeCheck = (nextMode: string, signal: AbortSignal): Promise<void> => {
+      if (!prepared.inspectMode || nextMode === "" || nextMode === lastObservedMode) {
+        return pendingModeCheck;
+      }
+      lastObservedMode = nextMode;
+      const seq = ++modeSeq;
+      const check = prepared
+        .inspectMode(nextMode, version, signal)
+        .catch((error: unknown) => {
+          console.warn(`Could not inspect ${agent} permissions:`, error);
+          return undefined;
+        })
+        .then((result) => {
+          if (seq !== modeSeq || signal.aborted) return;
+          if (result === undefined) {
+            if (lastObservedMode === nextMode) lastObservedMode = "";
+            return;
+          }
+          if (result !== null) {
+            if (result !== lastReportedMode) {
+              lastReportedMode = result;
+              progress?.({ kind: "mode", mode: result });
+            }
+          } else if (lastReportedMode !== null) {
+            lastReportedMode = null;
+            progress?.({ kind: "mode", mode: nextMode });
+          }
+        });
+      pendingModeCheck = check;
+      return check;
+    };
+
+    const waitPendingModeChecks = async (signal: AbortSignal): Promise<void> => {
+      while (!signal.aborted) {
+        const current = pendingModeCheck;
+        await current;
+        if (pendingModeCheck === current) return;
+      }
+    };
+
     const finishSetupAndPrompt = (
       openedId: string,
       activeMode: string,
@@ -828,17 +895,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       hasModelSwitch: boolean,
     ) => {
       const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
-      const inspectPromise = prepared.inspectMode
-        ? prepared.inspectMode(activeMode, version, setupSignal).catch((error: unknown) => {
-            console.warn(`Could not inspect ${agent} permissions:`, error);
-            return null;
-          })
-        : Promise.resolve(null);
+      void queueModeCheck(activeMode, setupSignal);
 
-      const finishPrompt = (modelName: string, unaskedMode: string | null) => {
+      const finishPrompt = (modelName: string) => {
         if (setupSignal.aborted) return;
         if (modelName !== "") progress?.({ kind: "model", model: modelName });
-        if (unaskedMode) progress?.({ kind: "mode", mode: unaskedMode });
         const promptText =
           run.session === null && prepared.instructions.kind === "prompt"
             ? prepared.instructions.format(run.instructions, run.prompt)
@@ -896,10 +957,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           if (keepingSession.pending === keep) keepingSession.pending = null;
         }
         if (setupSignal.aborted) return;
-        const unaskedMode = await inspectPromise;
-        if (setupSignal.aborted) return;
         if (!hasModelSwitch || !run.model || !rpc) {
-          finishPrompt(currentModel, unaskedMode);
+          await waitPendingModeChecks(setupSignal);
+          finishPrompt(currentModel);
           return;
         }
         const wanted = run.model;
@@ -914,8 +974,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             console.warn(`${agent} refused model selection:`, text(object(changed.error).message));
             return { kind: "failed", reason: failureOf(changed.error) };
           }
-          const updated = parseConfig(object(changed.result));
-          finishPrompt(updated.currentModel || wanted, unaskedMode);
+          const changedResult = object(changed.result);
+          const updated = parseConfig(changedResult);
+          const switchedMode = explicitModeOf(changedResult);
+          if (switchedMode !== "") void queueModeCheck(switchedMode, setupSignal);
+          void waitPendingModeChecks(setupSignal).then(() => {
+            finishPrompt(updated.currentModel || wanted);
+          });
           return undefined;
         });
       })();
@@ -1171,6 +1236,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const wait = thoughtAt + SAY_EVERY_MS - performance.now();
         if (wait <= 0) tellThought(sayingNow(thought));
         else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
+        return;
+      }
+      if (kind === "current_mode_update" || kind === "config_option_update") {
+        if (childSession) return;
+        const nextMode = explicitModeOf(update);
+        if (nextMode !== "") {
+          void queueModeCheck(
+            nextMode,
+            AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]),
+          );
+        }
         return;
       }
       if (kind !== "tool_call" && kind !== "tool_call_update") return;

@@ -53,6 +53,7 @@ export function YourAiConsent({
   const codex = connects.some((client) => client.id === "codex");
   const opencode = connects.some((client) => client.id === "opencode");
   const qwenCode = connects.find((client) => client.id === "qwen-code");
+  const kimiCode = connects.some((client) => client.id === "kimi-code");
   const said = one
     ? t(propose ? "setupPage.ai.consent.one.write" : "setupPage.ai.consent.one", { agent })
     : t(propose ? "setupPage.ai.consent.many.write" : "setupPage.ai.consent.many", { agents });
@@ -112,6 +113,11 @@ export function YourAiConsent({
                 agent: clientInSentence(qwenCode, t),
               })
             : t("agents.connect.background.qwen")}
+        </p>
+      )}
+      {kimiCode && (
+        <p data-testid="setup-consent-background-kimi" className={dialogTextClass}>
+          {t("agents.connect.background.kimi")}
         </p>
       )}
       {installs && <InstallDisclosure testId="setup-consent-install" />}

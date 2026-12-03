@@ -31,7 +31,15 @@ export const CODEX_THREADS = ".codex-threads";
 export const OPENCODE_SESSIONS = ".opencode-sessions";
 /** The same of each conversation's sessions in Qwen Code. */
 export const QWEN_SESSIONS = ".qwen-sessions";
-const RECORDS: readonly string[] = [RUNNING, CODEX_THREADS, OPENCODE_SESSIONS, QWEN_SESSIONS];
+/** The same of each conversation's sessions in Kimi Code. */
+export const KIMI_SESSIONS = ".kimi-sessions";
+const RECORDS: readonly string[] = [
+  RUNNING,
+  CODEX_THREADS,
+  OPENCODE_SESSIONS,
+  QWEN_SESSIONS,
+  KIMI_SESSIONS,
+];
 /** A file of IncarnaMind's records of a conversation, by its key: its own, or one a move kept beside it. */
 export const RECORD = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?\.json$/;
 /** A conversation's folder, by its key: its own, or one a move kept beside it. */
@@ -156,7 +164,12 @@ async function kindOf(path: string): Promise<Kind> {
 /** The conversation `at` in the conversations' folder `root` is of: by its folder, or the file of its records it is. */
 function conversationAt(root: string, at: string): string | null {
   const [first = "", second] = nodePath.relative(root, at).split(nodePath.sep);
-  if (first === CODEX_THREADS || first === OPENCODE_SESSIONS || first === QWEN_SESSIONS) {
+  if (
+    first === CODEX_THREADS ||
+    first === OPENCODE_SESSIONS ||
+    first === QWEN_SESSIONS ||
+    first === KIMI_SESSIONS
+  ) {
     return second === undefined ? null : (RECORD.exec(second)?.[1] ?? null);
   }
   return CONVERSATION.exec(first)?.[1] ?? null;

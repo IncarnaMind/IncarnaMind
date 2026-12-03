@@ -490,11 +490,15 @@ const CLIENT_DEFINITIONS = [
     name: "Kimi Code",
     otherNames: ["Kimi"],
     setup: "file",
+    noteConversation: true,
+    installUrl: "https://moonshotai.github.io/kimi-code/",
     // The Kimi CLI before it was also `kimi`, but its installer renames that one kimi-legacy.
     commands: ["kimi"],
     homePrograms: [
       [".kimi-code", "bin", "kimi"],
       [".kimi-code", "bin", "kimi.exe"],
+      [".local", "bin", "kimi"],
+      [".local", "bin", "kimi.exe"],
     ],
     files: [{ path: [".kimi-code", "mcp.json"], format: "mcp-servers-json" }],
     // https://www.kimi.com/code/docs/kimi-code-cli/customization/skills.html

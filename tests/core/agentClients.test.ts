@@ -180,6 +180,7 @@ describe("the agents IncarnaMind is set up in", () => {
       "codex",
       "opencode",
       "qwen-code",
+      "kimi-code",
     ]);
     expect(NOTE_CONVERSATION_CLIENTS).toEqual(noteCli.map((each) => each.id));
     expect(HOSTED_CLIENTS).toEqual(noteCli.map((each) => each.id));
@@ -451,12 +452,12 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(asksOutsideNote("codex")).toBe(false);
     expect(asksOutsideNote("opencode")).toBe(false);
     expect(asksOutsideNote("qwen-code")).toBe(false);
+    expect(asksOutsideNote("kimi-code")).toBe(false);
     expect(asksOutsideNote("claude-desktop")).toBe(false);
     expect(asksOutsideNote("workbuddy")).toBe(false);
     expect(asksOutsideNote("other")).toBe(false);
     expect(asksOutsideNote(null)).toBe(false);
     expect(asksOutsideNote("gemini-cli")).toBe(true);
-    expect(asksOutsideNote("kimi-code")).toBe(true);
     expect(asksOutsideNote("cursor")).toBe(true);
     expect(asksOutsideNote("cline")).toBe(true);
   });

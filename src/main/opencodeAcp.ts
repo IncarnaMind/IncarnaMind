@@ -24,12 +24,12 @@ import {
 import { object } from "./agentCommand";
 import {
   hasOpenCodeSubstitution,
-  inspectOpenCodePermissions,
   mergeOpenCodeConfig,
   OPENCODE_STANDALONE_ENV,
   type OPENCODE_UNASKED_MODE,
   openCodeMcpServerFor,
   opencodeVersion,
+  readOpenCodePermissions,
 } from "./opencode";
 import {
   actionOfOpenCodeTool,
@@ -86,7 +86,7 @@ export interface OpenCodeConversation extends AcpConversationRun {
     inheritedConfigContent: string,
     version: string,
     signal: AbortSignal,
-  ): Promise<typeof OPENCODE_UNASKED_MODE | null>;
+  ): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined>;
 }
 
 async function prepareOpenCodeRun(
@@ -174,7 +174,7 @@ async function prepareOpenCodeRun(
               reportedVersion,
               signal,
             )
-          : inspectOpenCodePermissions(
+          : readOpenCodePermissions(
               run.path,
               run.cwd,
               activeAgent,
