@@ -571,11 +571,13 @@ export const expandHome = (value: string, home: string): string =>
       ? join(home, value.slice(2))
       : value;
 
-const asPattern = (text: string) =>
-  text
-    .split(/[/\\]/)
+const asPattern = (text: string) => {
+  const windows = process.platform === "win32" || /^[A-Za-z]:[\\/]|^\\\\/.test(text);
+  return text
+    .split(windows ? /[/\\]/ : "/")
     .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("[/\\\\]");
+    .join(windows ? "[/\\\\]" : "/");
+};
 
 type Steered = NonNullable<NoteAction["steers"]>;
 

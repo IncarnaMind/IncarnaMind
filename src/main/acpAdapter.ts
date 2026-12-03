@@ -425,11 +425,16 @@ export type AcpPreparedRun =
       /** How `run.instructions` reaches the program, required so no adapter silently drops it. */
       instructions: AcpInstructionsDelivery;
       clientCapabilities?: Record<string, unknown>;
+      /**
+       * Optional permission-mode inspector called on open and on mode updates.
+       * Returns an unasked mode name to warn, `null` when confirmed asking, or `undefined` when
+       * inspection could not be completed (leaving any shown warning unchanged).
+       */
       inspectMode?(
         activeMode: string,
         reportedVersion: string,
         signal: AbortSignal,
-      ): Promise<string | null>;
+      ): Promise<string | null | undefined>;
       cleanup?(): Promise<void>;
     };
 
@@ -840,29 +845,46 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     let lastObservedMode = "";
     let lastReportedMode: string | null = null;
     let modeSeq = 0;
+    let pendingModeCheck: Promise<void> = Promise.resolve();
 
-    const inspectModeUpdate = (nextMode: string, signal: AbortSignal) => {
-      if (!prepared.inspectMode || nextMode === "" || nextMode === lastObservedMode) return;
+    const queueModeCheck = (nextMode: string, signal: AbortSignal): Promise<void> => {
+      if (!prepared.inspectMode || nextMode === "" || nextMode === lastObservedMode) {
+        return pendingModeCheck;
+      }
       lastObservedMode = nextMode;
       const seq = ++modeSeq;
-      void prepared
+      const check = prepared
         .inspectMode(nextMode, version, signal)
         .catch((error: unknown) => {
           console.warn(`Could not inspect ${agent} permissions:`, error);
-          return null;
+          return undefined;
         })
-        .then((unaskedMode) => {
+        .then((result) => {
           if (seq !== modeSeq || signal.aborted) return;
-          if (unaskedMode !== null) {
-            if (unaskedMode !== lastReportedMode) {
-              lastReportedMode = unaskedMode;
-              progress?.({ kind: "mode", mode: unaskedMode });
+          if (result === undefined) {
+            if (lastObservedMode === nextMode) lastObservedMode = "";
+            return;
+          }
+          if (result !== null) {
+            if (result !== lastReportedMode) {
+              lastReportedMode = result;
+              progress?.({ kind: "mode", mode: result });
             }
           } else if (lastReportedMode !== null) {
             lastReportedMode = null;
             progress?.({ kind: "mode", mode: nextMode });
           }
         });
+      pendingModeCheck = check;
+      return check;
+    };
+
+    const waitPendingModeChecks = async (signal: AbortSignal): Promise<void> => {
+      while (!signal.aborted) {
+        const current = pendingModeCheck;
+        await current;
+        if (pendingModeCheck === current) return;
+      }
     };
 
     const finishSetupAndPrompt = (
@@ -873,22 +895,11 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       hasModelSwitch: boolean,
     ) => {
       const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
-      lastObservedMode = activeMode;
-      const openingModeSeq = ++modeSeq;
-      const inspectPromise = prepared.inspectMode
-        ? prepared.inspectMode(activeMode, version, setupSignal).catch((error: unknown) => {
-            console.warn(`Could not inspect ${agent} permissions:`, error);
-            return null;
-          })
-        : Promise.resolve(null);
+      void queueModeCheck(activeMode, setupSignal);
 
-      const finishPrompt = (modelName: string, unaskedMode: string | null) => {
+      const finishPrompt = (modelName: string) => {
         if (setupSignal.aborted) return;
         if (modelName !== "") progress?.({ kind: "model", model: modelName });
-        if (openingModeSeq === modeSeq && unaskedMode) {
-          lastReportedMode = unaskedMode;
-          progress?.({ kind: "mode", mode: unaskedMode });
-        }
         const promptText =
           run.session === null && prepared.instructions.kind === "prompt"
             ? prepared.instructions.format(run.instructions, run.prompt)
@@ -946,10 +957,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           if (keepingSession.pending === keep) keepingSession.pending = null;
         }
         if (setupSignal.aborted) return;
-        const unaskedMode = await inspectPromise;
-        if (setupSignal.aborted) return;
         if (!hasModelSwitch || !run.model || !rpc) {
-          finishPrompt(currentModel, unaskedMode);
+          await waitPendingModeChecks(setupSignal);
+          finishPrompt(currentModel);
           return;
         }
         const wanted = run.model;
@@ -964,8 +974,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             console.warn(`${agent} refused model selection:`, text(object(changed.error).message));
             return { kind: "failed", reason: failureOf(changed.error) };
           }
-          const updated = parseConfig(object(changed.result));
-          finishPrompt(updated.currentModel || wanted, unaskedMode);
+          const changedResult = object(changed.result);
+          const updated = parseConfig(changedResult);
+          const switchedMode = explicitModeOf(changedResult);
+          if (switchedMode !== "") void queueModeCheck(switchedMode, setupSignal);
+          void waitPendingModeChecks(setupSignal).then(() => {
+            finishPrompt(updated.currentModel || wanted);
+          });
           return undefined;
         });
       })();
@@ -1227,7 +1242,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (childSession) return;
         const nextMode = explicitModeOf(update);
         if (nextMode !== "") {
-          inspectModeUpdate(
+          void queueModeCheck(
             nextMode,
             AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]),
           );

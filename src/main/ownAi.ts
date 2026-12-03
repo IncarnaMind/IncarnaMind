@@ -62,10 +62,10 @@ import { findKimi, kimiStatus, kimiVersion } from "./kimi";
 import { runKimiConversation } from "./kimiAcp";
 import {
   findOpenCode,
-  inspectOpenCodePermissions,
   type OPENCODE_UNASKED_MODE,
   opencodeStatus,
   opencodeVersion,
+  readOpenCodePermissions,
 } from "./opencode";
 import { deleteOpenCodeSessions, runOpenCodeConversation, sweepOpenCodeRuns } from "./opencodeAcp";
 import { modelsIn } from "./ownAiModels";
@@ -967,7 +967,7 @@ export function createOwnAi({
           ].join("\u0000");
           const cached = opencodeModeCache.get(conversation.key);
           if (cached && cached.cacheKey === cacheKey) return cached.mode;
-          const mode = await inspectOpenCodePermissions(
+          const mode = await readOpenCodePermissions(
             path,
             cwd,
             activeAgent,
@@ -976,7 +976,9 @@ export function createOwnAi({
             undefined,
             mergedConfigContent,
           );
-          if (!inspectSignal.aborted) opencodeModeCache.set(conversation.key, { cacheKey, mode });
+          if (!inspectSignal.aborted && mode !== undefined) {
+            opencodeModeCache.set(conversation.key, { cacheKey, mode });
+          }
           return mode;
         },
         ...(request.model && { model: request.model }),
@@ -1285,15 +1287,24 @@ export function createOwnAi({
       let ok = true;
       let handled = false;
       const purgeLocalRecords = async (records: string, label: string): Promise<void> => {
+        let files: string[];
         try {
-          const files = await recordFiles(records, key);
-          if (files.length === 0) return;
-          handled = true;
-          for (const file of files) await rm(file, { force: true });
+          files = await recordFiles(records, key);
         } catch (error: unknown) {
-          console.warn(`Could not delete a conversation's ${label} sessions:`, error);
+          console.warn(`Could not read a conversation's ${label} sessions to delete them:`, error);
           ok = false;
           handled = true;
+          return;
+        }
+        if (files.length === 0) return;
+        handled = true;
+        for (const file of files) {
+          try {
+            await rm(file, { force: true });
+          } catch (error: unknown) {
+            console.warn(`Could not delete a conversation's ${label} session record:`, error);
+            ok = false;
+          }
         }
       };
       await purgeLocalRecords(QWEN_SESSIONS, "Qwen Code");

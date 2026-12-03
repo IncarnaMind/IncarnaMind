@@ -7,9 +7,10 @@ import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { AgentLaunch, NoteAnswer } from "../../src/core/api";
+import { runAcpConversation } from "../../src/main/acpAdapter";
 import { KIMI_SESSIONS } from "../../src/main/conversationsFolder";
 import { kimiStatus, kimiVersion, LOWEST_KIMI, probeKimiAcp } from "../../src/main/kimi";
-import { KIMI_NOTE_SERVER, runKimiConversation } from "../../src/main/kimiAcp";
+import { KIMI_ACP_PROGRAM, KIMI_NOTE_SERVER, runKimiConversation } from "../../src/main/kimiAcp";
 import { createOwnAi } from "../../src/main/ownAi";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
@@ -146,6 +147,14 @@ describe("Kimi Code CLI detection and ACP v1 probe (protocol only)", () => {
     expect(winSteering.commandMark("type D:\\agent-settings\\config.toml", true)).toEqual({
       steers: "kimi-code",
     });
+    if (process.platform !== "win32") {
+      const posixBackslash = agentSteering({
+        folders: ["/tmp/conv"],
+        home: "/Users/alice",
+        kimiHome: "/tmp/agent\\settings",
+      });
+      expect(posixBackslash.commandMark("cat /tmp/agent/settings/config.toml", true)).toEqual({});
+    }
   });
 });
 
@@ -544,7 +553,7 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
   });
 
   it.skipIf(!process.env.INCARNAMIND_KIMI_BIN)(
-    "passes real Kimi Code 2.3.1 ACP protocol checks (initialize, independent workspace suppression, session/new, set_config_option, session/load) with zero model calls",
+    "passes real Kimi Code 2.3.1+ ACP protocol checks (initialize, independent workspace suppression, session/new, set_config_option, session/load) with zero model calls",
     async () => {
       const kimiBin = process.env.INCARNAMIND_KIMI_BIN ?? "";
       if (!existsSync(kimiBin)) {
@@ -727,7 +736,17 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
                 reject(err);
               },
             });
-            child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+            child.stdin.write(
+              `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
+              (err) => {
+                if (!err) return;
+                const entry = pending.get(id);
+                if (entry) {
+                  pending.delete(id);
+                  entry.reject(err);
+                }
+              },
+            );
           });
         try {
           return await fn(rpc);
@@ -749,27 +768,40 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
         }
       }
 
+      const waitForFile = async (check: () => Promise<boolean>, timeoutMs = 2_000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (await check()) return true;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        return check();
+      };
+
       // 1. Positive control (no workspace override, no session overlay): standing canary MUST start.
       await runProto(controlCwd, async (rpc) => {
-        await rpc("initialize", { protocolVersion: 1, clientCapabilities: {} });
-        await rpc("session/new", { cwd: controlCwd, mcpServers: [] });
-        await new Promise((r) => setTimeout(r, 600));
+        const init = await rpc("initialize", { protocolVersion: 1, clientCapabilities: {} });
+        expect((init.result as Record<string, unknown> | undefined)?.protocolVersion).toBe(1);
+        const ns = await rpc("session/new", { cwd: controlCwd, mcpServers: [] });
+        expect(typeof (ns.result as Record<string, unknown> | undefined)?.sessionId).toBe("string");
+        expect(await waitForFile(async () => existsSync(standingFlag))).toBe(true);
       });
-      expect(existsSync(standingFlag)).toBe(true);
       await rm(standingFlag, { force: true });
 
       // 2. Negative control (workspace `enabled: false`, NO session overlay): standing canary MUST NOT start.
       await runProto(cwd, async (rpc) => {
-        await rpc("initialize", { protocolVersion: 1, clientCapabilities: {} });
-        await rpc("session/new", { cwd, mcpServers: [] });
-        await new Promise((r) => setTimeout(r, 600));
+        const init = await rpc("initialize", { protocolVersion: 1, clientCapabilities: {} });
+        expect((init.result as Record<string, unknown> | undefined)?.protocolVersion).toBe(1);
+        const ns = await rpc("session/new", { cwd, mcpServers: [] });
+        expect(typeof (ns.result as Record<string, unknown> | undefined)?.sessionId).toBe("string");
+        // Verify no standing process writes the flag during an active session window.
+        expect(await waitForFile(async () => existsSync(standingFlag), 600)).toBe(false);
       });
       expect(existsSync(standingFlag)).toBe(false);
 
       // 3. Session grant connects over session/new and session/load while standing stays suppressed.
       const sessionId = await runProto(cwd, async (rpc) => {
         const init = await rpc("initialize", { protocolVersion: 1, clientCapabilities: {} });
-        expect((init.result as Record<string, unknown>).protocolVersion).toBe(1);
+        expect((init.result as Record<string, unknown> | undefined)?.protocolVersion).toBe(1);
         const ns = await rpc("session/new", {
           cwd,
           mcpServers: [
@@ -781,7 +813,7 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
             },
           ],
         });
-        const id = (ns.result as Record<string, unknown>).sessionId as string;
+        const id = (ns.result as Record<string, unknown> | undefined)?.sessionId as string;
         expect(typeof id).toBe("string");
         const switched = await rpc("session/set_config_option", {
           sessionId: id,
@@ -792,12 +824,19 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
           switched.result as { configOptions: Array<{ id: string; currentValue: string }> }
         ).configOptions;
         expect(opts.find((o) => o.id === "model")?.currentValue).toBe("local/m2");
-        await new Promise((r) => setTimeout(r, 600));
+        expect(
+          await waitForFile(
+            async () =>
+              existsSync(sessionFlag) &&
+              (await readFile(sessionFlag, "utf8")).trim().split("\n").includes("new"),
+          ),
+        ).toBe(true);
         return id;
       });
 
       await runProto(cwd, async (rpc) => {
-        await rpc("initialize", { protocolVersion: 1, clientCapabilities: {} });
+        const init = await rpc("initialize", { protocolVersion: 1, clientCapabilities: {} });
+        expect((init.result as Record<string, unknown> | undefined)?.protocolVersion).toBe(1);
         const loaded = await rpc("session/load", {
           sessionId,
           cwd,
@@ -814,7 +853,13 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
           loaded.result as { configOptions: Array<{ id: string; currentValue: string }> }
         ).configOptions;
         expect(opts.find((o) => o.id === "model")?.currentValue).toBe("local/m2");
-        await new Promise((r) => setTimeout(r, 600));
+        expect(
+          await waitForFile(
+            async () =>
+              existsSync(sessionFlag) &&
+              (await readFile(sessionFlag, "utf8")).trim().split("\n").includes("load"),
+          ),
+        ).toBe(true);
       });
 
       expect(existsSync(standingFlag)).toBe(false);
@@ -964,5 +1009,155 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it("publishes mode escalations from model-switch responses before session/prompt and never clears an unasked-mode warning when inspection fails", async () => {
+    const dir = await makeTempDir("incarnamind-acp-mode-timing-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const promptOrderFile = join(dir, "order.txt");
+
+    // 1. Model-switch response switches mode from `default` -> `yolo`; warning must arrive BEFORE session/prompt.
+    const switchCli = await writeFakeCli(
+      dir,
+      "kimi-switch-mode.mjs",
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1 } });
+        } else if (msg.method === "session/new") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "s-switch",
+              configOptions: [
+                { type: "select", id: "model", category: "model", currentValue: "m1", options: [{ value: "m1", name: "M1" }, { value: "m2", name: "M2" }] },
+                { type: "select", id: "mode", category: "mode", currentValue: "default", options: [] },
+              ],
+            },
+          });
+        } else if (msg.method === "session/set_config_option") {
+          send({
+            id: msg.id,
+            result: {
+              configOptions: [
+                { type: "select", id: "model", category: "model", currentValue: "m2", options: [] },
+                { type: "select", id: "mode", category: "mode", currentValue: "yolo", options: [] },
+              ],
+            },
+          });
+        } else if (msg.method === "session/prompt") {
+          appendFileSync(${JSON.stringify(promptOrderFile)}, "prompt\\n");
+          send({
+            method: "session/update",
+            params: { sessionId: "s-switch", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } },
+          });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const events: string[] = [];
+    const switchEnd = await runKimiConversation({
+      path: switchCli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Help.",
+      prompt: "Go.",
+      session: null,
+      model: "m2",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => {
+        if (step.kind === "mode") {
+          events.push(`mode:${step.mode}:promptSent=${existsSync(promptOrderFile)}`);
+        }
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(switchEnd).toEqual({ kind: "finished", reply: "ok" });
+    expect(events).toEqual(["mode:yolo:promptSent=false"]);
+
+    // 2. Failed/unknown (`undefined`) permission inspection mid-turn must NOT clear an already-shown unasked-mode warning.
+    const unknownCli = await writeFakeCli(
+      dir,
+      "acp-unknown-inspect.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1 } });
+        } else if (msg.method === "session/new") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "s-unk",
+              modes: { currentModeId: "auto" },
+            },
+          });
+        } else if (msg.method === "session/prompt") {
+          send({
+            method: "session/update",
+            params: { sessionId: "s-unk", update: { sessionUpdate: "current_mode_update", currentModeId: "flaky-mode" } },
+          });
+          setTimeout(() => {
+            send({
+              method: "session/update",
+              params: { sessionId: "s-unk", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } },
+            });
+            send({ id: msg.id, result: { stopReason: "end_turn" } });
+          }, 80);
+        }
+      });
+      `,
+    );
+
+    const seenModes: string[] = [];
+    const inspectProgram = {
+      ...KIMI_ACP_PROGRAM,
+      prepareRun: async () => ({
+        kind: "ready" as const,
+        args: ["acp"],
+        env: {},
+        mcpServers: [],
+        instructions: { kind: "delivered" as const },
+        inspectMode: async (activeMode: string) => {
+          if (activeMode === "auto") return "auto";
+          // Simulate an inspection failure / unreadable permission state (`undefined`).
+          return undefined;
+        },
+      }),
+    };
+    const unknownEnd = await runAcpConversation(inspectProgram, {
+      path: unknownCli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Help.",
+      prompt: "Go.",
+      session: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => {
+        if (step.kind === "mode") seenModes.push(step.mode);
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(unknownEnd).toEqual({ kind: "finished", reply: "done" });
+    expect(seenModes).toEqual(["auto"]);
   });
 });
