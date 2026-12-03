@@ -192,6 +192,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       mindId: string;
       at: string;
       begun: boolean;
+      stopping(): boolean;
+      ended: Promise<void>;
     }
   >();
   /** A press still deciding how the check goes, by Note: a second press waits for its answer. */
@@ -241,8 +243,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const deciding = pressing.get(target.targetId);
     if (deciding) return deciding;
     const already = running.get(target.targetId);
-    if (already) return { kind: "started", pairing: already.pairing };
-    const press = decide(target, pairingId);
+    if (already && !already.stopping()) return { kind: "started", pairing: already.pairing };
+    const press = (async () => {
+      if (already) await already.ended;
+      return decide(target, pairingId);
+    })();
     pressing.set(target.targetId, press);
     try {
       return await press;
@@ -339,6 +344,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     if (trackUsage) activeUsage.add(dropUsage);
     let over = false;
     const stopped = () => signal.aborted || over;
+    let markEnded: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => {
+      markEnded = resolve;
+    });
     const at = new Date().toISOString();
     const active = {
       pairing,
@@ -347,6 +356,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       mindId: target.scopeMindId,
       at,
       begun: false,
+      stopping: stopped,
+      ended,
     };
     running.set(target.targetId, active);
     const shareLease =
@@ -481,7 +492,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         offReach();
         await Promise.all([...runGrants].map(endGrant));
         runGrants.clear();
-        running.delete(target.targetId);
+        if (running.get(target.targetId) === active) running.delete(target.targetId);
         let unkept = 0;
         if (!signal.aborted && !lost && options.finalizeUnkept) {
           try {
@@ -578,8 +589,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           options.ended({ mindId: target.scopeMindId, pairingId: pairing.id, ...outcome });
         }
       } finally {
-        running.delete(target.targetId);
+        if (running.get(target.targetId) === active) running.delete(target.targetId);
         shareLease?.end();
+        markEnded();
       }
     }
 

@@ -2615,7 +2615,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             listener(wanted);
           }
           return () => {
-            if (modeHears.get(conversation.id) === listener) modeHears.delete(conversation.id);
+            if (modeHears.get(conversation.id) === listener) {
+              modeHears.delete(conversation.id);
+              modeAnswers.get(conversation.id)?.();
+            }
           };
         },
       };
@@ -3344,6 +3347,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (!hear || told === undefined) return;
       modeBefore.set(conversation.id, before);
       // A request running now answers at once, switched or not: what the input shows next is true.
+      modeAnswers.get(conversation.id)?.();
       await new Promise<void>((resolve) => {
         const done = () => {
           clearTimeout(timer);

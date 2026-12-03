@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Document, LibraryGroup } from "../../../core/api";
 import { askFirstAgent } from "../askYourAi";
@@ -161,7 +161,8 @@ export function LibraryPane() {
     () => (tagFilter.length ? { ...facetFilter, tag: tagFilter } : facetFilter),
     [facetFilter, tagFilter],
   );
-  const words = useMemo(() => queryWords(search), [search]);
+  const deferredSearch = useDeferredValue(search);
+  const words = useMemo(() => queryWords(deferredSearch), [deferredSearch]);
   const inside = useTextSearch(search);
   const matches = useMemo(
     () =>

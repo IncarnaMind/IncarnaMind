@@ -9,6 +9,7 @@ import { useLibraryFolds, useRevealed } from "../../libraryFolds";
 import {
   childrenOf,
   FIRST_ROWS,
+  NARROWING_FIRST_ROWS,
   NOT_IN_A_FOLDER,
   type SearchMatch,
   type LibrarySection as Section,
@@ -55,8 +56,8 @@ export const quietButtonClass =
  * One section of the Library page: a Folder's Documents, or those in no
  * Folder, under a head that folds it and remembers it. A Folder's sub-Folders
  * come first, each opening inline; a long list shows its first Documents, then
- * "Show all N"; while the page is narrowed it lists every match, opening the
- * sub-Folders that hold one.
+ * "Show all N"; while the page is narrowed it opens sub-Folders that hold a
+ * match and shows up to `NARROWING_FIRST_ROWS` matches before "Show all N".
  */
 export function LibrarySection({
   section,
@@ -96,9 +97,10 @@ export function LibrarySection({
   const count = section.folder
     ? (counts.get(section.folder.id) ?? documents.length)
     : documents.length;
-  // While a search narrows the page, the count is the matches, and those are all shown.
+  // While a search narrows the page, matching sub-Folders open inline so none stay counted as collapsed.
   const inSubfolders = narrowing ? 0 : Math.max(0, count - documents.length);
-  const listed = narrowing || showingAll ? documents : documents.slice(0, FIRST_ROWS);
+  const cap = narrowing ? NARROWING_FIRST_ROWS : FIRST_ROWS;
+  const listed = showingAll ? documents : documents.slice(0, cap);
   return (
     // biome-ignore lint/a11y/useSemanticElements: a group of rows in the page's grid, under its head.
     <div
@@ -219,7 +221,8 @@ function SubfolderRow({
         : drop.over
           ? dropIntoClass
           : "";
-  const listed = narrowing ? documents : documents.slice(0, FIRST_ROWS);
+  const cap = narrowing ? NARROWING_FIRST_ROWS : FIRST_ROWS;
+  const listed = documents.slice(0, cap);
   const showingAll = useLibraryFolds((state) => state.showingAll.has(folder.id));
   const shown = showingAll ? documents : listed;
   const deep = depth > 3 ? path.split(" › ").slice(-2).join(" › ") : null;
@@ -370,7 +373,7 @@ function SubfolderRow({
             path={narrowing ? pathOf(doc.id) : null}
           />
         ))}
-      {open && !narrowing && shown.length < documents.length && (
+      {open && shown.length < documents.length && (
         <div
           className="flex min-h-8 items-center border-b border-rule"
           style={{ paddingLeft: indent + 20 }}
