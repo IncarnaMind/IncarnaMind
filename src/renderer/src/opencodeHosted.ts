@@ -4,10 +4,15 @@ import { isOpenCodeHostedModel } from "../../shared/opencodeModel";
 
 type Translator = (key: MessageKey, params?: MessageParams) => string;
 
-/** Purpose line key for a consent flow, using OpenCode's note-only wording for OpenCode pairings. */
+/** Purpose line key for a consent flow, narrowed to what each hosted CLI client actually runs. */
 export function consentPurposeKey(flow: ConsentRequest["flow"]): MessageKey {
-  if (flow.id === "hosted-agents" && flow.service.agentClient === "opencode") {
-    return "consent.flow.hosted-agents.purpose.opencode";
+  if (flow.id === "hosted-agents") {
+    if (flow.service.agentClient === "opencode") {
+      return "consent.flow.hosted-agents.purpose.opencode";
+    }
+    if (flow.service.agentClient === "qwen-code") {
+      return "consent.flow.hosted-agents.purpose.noteAndCheck";
+    }
   }
   return `consent.flow.${flow.id}.purpose` as MessageKey;
 }

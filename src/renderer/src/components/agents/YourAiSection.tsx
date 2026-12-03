@@ -413,6 +413,9 @@ export function YourAiSection({
                       (each) => each.id === pairing.client && each.setup === "bundle",
                     ) ?? false
                   }
+                  sealedCheckBlocked={
+                    clients?.find((each) => each.id === pairing.client)?.sealedCheckBlocked
+                  }
                   folders={folders}
                   justSetUp={justSetUp}
                   onUndone={() => setJustSetUp(null)}

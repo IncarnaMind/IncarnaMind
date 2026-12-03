@@ -1,6 +1,6 @@
 /**
  * Pure agent client catalog (no Node built-ins so both main and renderer typechecks share the exact
- * derived `NoteConversationClientId` type; #351, ADR-0019, #4049).
+ * derived `NoteConversationClientId` and `SealedCheckClientId` types; #351, ADR-0019, #4049).
  */
 import type { AgentClientId, AgentLaunch, AgentSetupKind } from "../api";
 
@@ -87,6 +87,16 @@ export interface ClientDefinition {
    * asking in a Note needs no settings file or pasted line once the command is on this computer (#3968).
    */
   noteConversation?: true;
+  /**
+   * IncarnaMind can run a sealed background Check on this command-line AI with its own tools off
+   * and only IncarnaMind's Check Tools attached (ADR-0032, #4049).
+   */
+  sealedCheck?: true;
+  /**
+   * Sealed Checks on this client wait for our MCP server's initial `tools/list` before prompting,
+   * because its ACP session opens while MCP tool discovery connects asynchronously (#4049).
+   */
+  waitsForToolsListed?: true;
   /** Where the User gets this command-line AI when it isn't installed on this computer. */
   installUrl?: string;
 }
@@ -137,6 +147,7 @@ const CLIENT_DEFINITIONS = [
     name: "Claude Code",
     setup: "file",
     noteConversation: true,
+    sealedCheck: true,
     installUrl: "https://code.claude.com/docs/en/setup",
     command: claudeCodeCommand,
     files: [
@@ -174,6 +185,7 @@ const CLIENT_DEFINITIONS = [
     chat: true,
     setup: "file",
     noteConversation: true,
+    sealedCheck: true,
     installUrl: "https://learn.chatgpt.com/docs/",
     // https://learn.chatgpt.com/docs/reference/commands: `codex://new?prompt=` "doesn't send the
     // prompt automatically". It names no limit: held to Claude Code's, the strictest documented.
@@ -454,6 +466,10 @@ const CLIENT_DEFINITIONS = [
     name: "Qwen Code",
     otherNames: ["Qwen", "通义"],
     setup: "command",
+    noteConversation: true,
+    sealedCheck: true,
+    waitsForToolsListed: true,
+    installUrl: "https://github.com/QwenLM/qwen-code",
     command: (launch, platform) =>
       [
         "qwen mcp add --scope user",
@@ -542,6 +558,55 @@ export const isNoteConversationClient = (
   client: string | null | undefined,
 ): client is NoteConversationClientId =>
   typeof client === "string" && NOTE_CONVERSATION_CLIENT_SET.has(client);
+
+/** Command-line AIs whose definitions support sealed background Checks. */
+export type SealedCheckClientId = Extract<
+  (typeof CLIENT_DEFINITIONS)[number],
+  { readonly sealedCheck: true }
+>["id"];
+
+const SEALED_CHECK_CLIENT_SET: ReadonlySet<string> = new Set(
+  CLIENT_DEFINITIONS.flatMap((client) =>
+    "sealedCheck" in client && client.sealedCheck === true ? [client.id] : [],
+  ),
+);
+
+/** Whether `client` is a command-line AI whose definition supports sealed background Checks. */
+export const isSealedCheckClient = (
+  client: string | null | undefined,
+): client is SealedCheckClientId =>
+  typeof client === "string" && SEALED_CHECK_CLIENT_SET.has(client);
+
+const WAITS_FOR_TOOLS_LISTED_SET: ReadonlySet<string> = new Set(
+  CLIENT_DEFINITIONS.flatMap((client) =>
+    "waitsForToolsListed" in client && client.waitsForToolsListed === true ? [client.id] : [],
+  ),
+);
+
+/** Whether sealed Checks on `client` wait for our MCP server's initial `tools/list`. */
+export const clientWaitsForToolsListed = (client: string | null | undefined): boolean =>
+  typeof client === "string" && WAITS_FOR_TOOLS_LISTED_SET.has(client);
+
+const COMMAND_LINE_PROGRAM_SET: ReadonlySet<string> = new Set(
+  CLIENT_DEFINITIONS.flatMap((client) => {
+    const isChat = "chat" in client && client.chat === true;
+    const hasCli =
+      ("commands" in client && client.commands.length > 0) ||
+      ("homePrograms" in client && client.homePrograms.length > 0);
+    return !isChat && hasCli ? [client.id] : [];
+  }),
+);
+
+/** Non-chat programs with a command line (not desktop chat apps like Claude Desktop). */
+export const isCommandLineProgram = (client: string | null | undefined): boolean =>
+  typeof client === "string" && COMMAND_LINE_PROGRAM_SET.has(client);
+
+/**
+ * Whether the Note's foot should tell the User to ask `client` in its own window: true only for
+ * non-chat programs whose definition does not run in a Note's conversation (#4049).
+ */
+export const asksOutsideNote = (client: string | null | undefined): boolean =>
+  isCommandLineProgram(client) && !isNoteConversationClient(client);
 
 /** The server's entry, as most agents' `mcpServers` settings take it. */
 export const serverEntry = (launch: AgentLaunch) => ({

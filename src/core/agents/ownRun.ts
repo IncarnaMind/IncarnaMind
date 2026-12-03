@@ -28,6 +28,7 @@ import {
   type RunCall,
   replyTargetId,
 } from "./askedChecks";
+import { clientWaitsForToolsListed, isSealedCheckClient } from "./clients";
 import {
   monotonicProgress,
   type NoteCheckShareLease,
@@ -72,13 +73,16 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   stalled: "stalled",
   compaction: "compaction",
   unsupported: "failed",
+  "check-unsupported": "check-unsupported",
+  "managed-settings": "managed-settings",
+  "unsafe-settings": "failed",
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
   // A check's sealed run registers no hook and excludes OpenCode.
   update: "failed",
   "bad-config": "failed",
-  "tools-unavailable": "failed",
+  "tools-unavailable": "tools-unavailable",
   "unusable-path": "failed",
   // A check works in a folder of the run's own, never a conversation's.
   folder: "failed",
@@ -103,7 +107,11 @@ export interface OwnAiChecksOptions {
     runPrefix?: string,
     stoppedFor?: CheckRun["stoppedFor"],
     onShareTask?: (task: string) => void,
-  ): { launch: AgentLaunch; end(): Promise<void> };
+  ): {
+    launch: AgentLaunch;
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    end(): Promise<void>;
+  };
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
   acquireShare?(mindId: string): NoteCheckShareLease;
   replyCheckGrant?(
@@ -115,7 +123,11 @@ export interface OwnAiChecksOptions {
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
     stoppedFor?: CheckRun["stoppedFor"],
-  ): { launch: AgentLaunch; end(): Promise<void> };
+  ): {
+    launch: AgentLaunch;
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    end(): Promise<void>;
+  };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
   /**
@@ -166,9 +178,9 @@ type CheckTarget =
       scopeMindId: string;
     };
 
-/** The command line a pairing's agent runs on, if IncarnaMind can start it for a check. */
+/** The command line a pairing's agent runs on, if IncarnaMind can start it for a sealed check. */
 export const ownAiClientOf = (pairing: AgentPairing): OwnAiClient | null =>
-  pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
+  isSealedCheckClient(pairing.client) ? pairing.client : null;
 
 export function createOwnAiChecks(options: OwnAiChecksOptions) {
   const running = new Map<
@@ -247,9 +259,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     if (!runner) return { kind: "link" };
     if (target.kind === "reply" && !options.replyCheckGrant) return { kind: "link" };
     const tried = new Set<string>();
+    let checkUnsupported: OwnAiCheckStart | null = null;
     for (;;) {
       const picked = await pick(runner, target.scopeMindId, pairingId, tried);
-      if ("kind" in picked) return picked;
+      if ("kind" in picked)
+        return picked.kind === "link" && checkUnsupported ? checkUnsupported : picked;
       const { pairing, client } = picked;
       // A reply's Check doesn't wait for its Note's Documents as the Note's Check does (#3906):
       // it says they are being read, and starts nothing.
@@ -274,6 +288,15 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       if (options.lifetime.aborted || options.heldBack(pairing, target.scopeMindId))
         return { kind: "link" };
       const start = await launch(runner, target, pairing, client);
+      if (
+        start.kind === "problem" &&
+        (start.problem === "check-unsupported" || start.problem === "managed-settings") &&
+        pairingId === undefined
+      ) {
+        checkUnsupported ??= start;
+        tried.add(pairing.id);
+        continue;
+      }
       if (start.kind !== "link") return start;
       // An agent that can't be held to IncarnaMind's Tools here gives way to the next.
       tried.add(pairing.id);
@@ -602,10 +625,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         await endGrant(runGrant);
       };
       const runSignal = AbortSignal.any([signal, runStop.signal]);
+      const waitForToolsListed = clientWaitsForToolsListed(client)
+        ? runGrant.waitForToolsListed
+        : undefined;
       void runner
         .run({
           client,
           server: runGrant.launch,
+          ...(waitForToolsListed && { waitForToolsListed }),
           tools: CHECK_RUN_TOOLS,
           instructions: share ? NOTE_INSTRUCTIONS : INSTRUCTIONS,
           prompt,

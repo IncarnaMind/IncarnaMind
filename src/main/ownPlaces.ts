@@ -668,6 +668,25 @@ const steeringLists = (
       ),
     },
   ],
+  [
+    "qwen-code",
+    {
+      files: new Set(["qwen.md"]),
+      folders: new Set([".qwen"]),
+      near: ["QWEN.md", ".qwen"],
+      own: () => [join(home, ".qwen")],
+      named: new RegExp(
+        [
+          String.raw`qwen\.md|\.qwen(?:$|[^\w.-])`,
+          "QWEN_HOME",
+          "QWEN_CODE_SYSTEM_SETTINGS_PATH",
+          "QWEN_CODE_SYSTEM_DEFAULTS_PATH",
+          String.raw`\bqwen\s+(?:mcp|extensions?|skills?)\b`,
+        ].join("|"),
+        "i",
+      ),
+    },
+  ],
 ];
 
 function allSteering(

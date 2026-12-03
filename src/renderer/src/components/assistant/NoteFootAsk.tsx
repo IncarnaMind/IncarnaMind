@@ -1,3 +1,4 @@
+import { asksOutsideNote } from "../../../../core/agents/clientDefinitions";
 import {
   type AgentPairing,
   ALL_SHARED_ID,
@@ -48,8 +49,15 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   const folders = useAppStore((state) => state.library?.groups);
   const openSettings = useAppStore((state) => state.openSettings);
   if (pill) {
+    const first = pill.agents[0];
+    const elsewhere = first !== undefined && asksOutsideNote(first.client);
     return (
       <div data-testid="note-foot-ask" data-mind-id={mindId} className="mind-measure note-foot-ask">
+        {elsewhere && (
+          <p data-testid="note-foot-elsewhere" className="note-foot-elsewhere">
+            {t("noteAsk.askElsewhere", { agent: first.name })}
+          </p>
+        )}
         <OwnAiPill {...pill} />
       </div>
     );

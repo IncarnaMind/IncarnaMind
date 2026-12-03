@@ -156,6 +156,8 @@ import type { LiveTranscript } from "./answers/liveTranscript";
 import {
   type AddDocumentsResult,
   type AddedToNote,
+  AGENT_CLIENT_IDS,
+  type AgentClientId,
   type AgentOpened,
   type AgentPairing,
   type AnnotationColour,
@@ -8121,6 +8123,12 @@ export function createCore(adapters: CoreAdapters): Core {
     noteStatus: hostedNoteStatus,
     agentName: (pairingId) =>
       agents.settings().pairings.find((each) => each.id === pairingId)?.name ?? "Claude Code",
+    agentClient: (pairingId) => {
+      const client = agents.settings().pairings.find((each) => each.id === pairingId)?.client;
+      return typeof client === "string" && (AGENT_CLIENT_IDS as readonly string[]).includes(client)
+        ? (client as AgentClientId)
+        : null;
+    },
     liveMeeting: liveMeetingOf,
     language: () => LANGUAGE_NAMES[settings.get().language],
     checksWritten: () => settings.get().user.checkAssistantWrites,
@@ -10683,12 +10691,17 @@ export function createCore(adapters: CoreAdapters): Core {
       const hasBinary =
         adapters.claudeCodeInstaller !== undefined &&
         (await adapters.claudeCodeInstaller.findBinary()) !== null;
-      if (!hasBinary) return listed;
-      const marked = listed.map((client) =>
-        client.id === "claude-code"
-          ? { ...client, installed: true, noteConversationReady: true }
-          : client,
-      );
+      const checkBlocked = adapters.ownAi?.sealedCheckBlocked;
+      const qwenBlocked = checkBlocked ? await checkBlocked("qwen-code") : null;
+      const marked = listed.map((client) => {
+        if (client.id === "claude-code" && hasBinary) {
+          return { ...client, installed: true, noteConversationReady: true };
+        }
+        if (client.id === "qwen-code" && qwenBlocked !== null) {
+          return { ...client, sealedCheckBlocked: qwenBlocked };
+        }
+        return client;
+      });
       return [
         ...marked.filter((each) => each.installed),
         ...marked.filter((each) => !each.installed),
