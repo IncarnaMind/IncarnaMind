@@ -76,6 +76,7 @@ import { useTaggingService } from "./useTaggingService";
 
 const NO_GROUPS: readonly LibraryGroup[] = [];
 const NO_DOCUMENTS: readonly Document[] = [];
+const NO_SHOWN: ReadonlySet<string> = new Set();
 
 /** The Library's one order for every section, remembered on this computer. */
 const SORT_SCOPE = "library:all" as const;
@@ -163,7 +164,7 @@ export function LibraryPane() {
   );
   const deferredSearch = useDeferredValue(search);
   const words = useMemo(() => queryWords(deferredSearch), [deferredSearch]);
-  const inside = useTextSearch(search);
+  const inside = useTextSearch(deferredSearch);
   const matches = useMemo(
     () =>
       searchMatches(
@@ -200,6 +201,26 @@ export function LibraryPane() {
   );
   const headerCount = facetFilter.source?.length ? sourceCount : libraryDocuments.length;
   const narrowing = words.length > 0 || isFiltering(selection);
+  const narrowKey = useMemo(
+    () => JSON.stringify([deferredSearch, selection]),
+    [deferredSearch, selection],
+  );
+  const [narrowShowingAll, setNarrowShowingAll] = useState<{
+    key: string;
+    shown: ReadonlySet<string>;
+  }>(() => ({ key: "", shown: NO_SHOWN }));
+  const shownWhileNarrowing =
+    narrowShowingAll.key === narrowKey ? narrowShowingAll.shown : NO_SHOWN;
+  const showAllWhileNarrowing = useCallback(
+    (sectionKey: string) => {
+      setNarrowShowingAll((current) => {
+        const next = current.key === narrowKey ? new Set(current.shown) : new Set<string>();
+        next.add(sectionKey);
+        return { key: narrowKey, shown: next };
+      });
+    },
+    [narrowKey],
+  );
   const sections = useMemo(
     () => sectionsOf(folders, ordered, folderOf, narrowing),
     [folders, ordered, folderOf, narrowing],
@@ -312,11 +333,12 @@ export function LibraryPane() {
   useSelectionOrder("library", () => shownIds.map((id) => ({ kind: "document", id })));
   // What is selected stays in view: a search, a filter or a fold that hides it, or a deletion, drops it.
   useEffect(() => {
+    if (deferredSearch !== search) return;
     const held = useSelection.getState();
     if (held.surface !== "library") return;
     const visible = new Set(shownIds);
     held.keepOnly((ref) => visible.has(ref.id));
-  }, [shownIds]);
+  }, [shownIds, deferredSearch, search]);
   const selectingMany = useSelection(
     (state) => state.surface === "library" && state.items.length > 1,
   );
@@ -383,7 +405,7 @@ export function LibraryPane() {
   const emptyLibrary = documents.length === 0 && meetingHits.length === 0;
   const nothingMatches =
     narrowing && sections.length === 0 && !inside.waiting && meetingHits.length === 0;
-  const query = search.trim();
+  const query = deferredSearch.trim();
   /** Nothing in the Library matches what was typed: ask the assistant about it instead (#763). */
   const askAbout =
     nothingMatches && query !== ""
@@ -523,6 +545,8 @@ export function LibraryPane() {
                       key={section.key}
                       section={section}
                       narrowing={narrowing}
+                      narrowShowingAll={shownWhileNarrowing}
+                      onShowAllNarrowing={showAllWhileNarrowing}
                       matches={matches}
                       folders={folders}
                       counts={counts}

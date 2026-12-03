@@ -363,6 +363,7 @@ export async function checkInBackground(mindId: string, pairingId?: string): Pro
   const at = new Date().toISOString();
   const started = await core.checkWithOwnAi(mindId, pairingId);
   if (started.kind === "link") return false;
+  if (started.kind === "stopped") return true;
   listen();
   const asked: AgentAsked = {
     agent: started.pairing,

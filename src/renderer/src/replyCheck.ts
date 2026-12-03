@@ -73,6 +73,7 @@ function listen(): void {
 export async function startReplyCheck(turnId: string, pairingId?: string): Promise<boolean> {
   listen();
   const started = await core.checkReplyWithOwnAi(turnId, pairingId);
+  if (started.kind === "stopped") return false;
   if (started.kind === "link") {
     useReplyChecks.setState((state) => ({
       byTurn: {

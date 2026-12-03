@@ -167,6 +167,62 @@ describe("own-AI check stop followed immediately by recheck", () => {
     expect(replyEnded[1]).toMatchObject({ turnId: "turn-1", outcome: "landed", problem: null });
     expect(runCount).toBe(2);
   });
+
+  // protects=a Stop pressed after a Check was queued behind a stopping run cancels the queued Check before it launches; fails_when=the queued Check launches a second run after the User pressed Stop
+  it("cancels a queued Check when Stop arrives before the stopping run finishes", async () => {
+    const ended: OwnAiCheckEnd[] = [];
+    let releaseFirstExit = () => {};
+    let runCount = 0;
+
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      choosesModes: () => false,
+      status: async () => ({ kind: "ready" }),
+      run: async (request) => {
+        runCount += 1;
+        request.started?.();
+        await new Promise<void>((resolve) => {
+          request.signal.addEventListener("abort", () => {
+            releaseFirstExit = resolve;
+          });
+        });
+        return { kind: "failed", reason: "other" };
+      },
+      purge: async () => true,
+    };
+
+    const checks = createOwnAiChecks({
+      runner,
+      askable: () => [PAIRING],
+      checkGrant: () => ({
+        launch: { command: "incarnamind", args: [], env: {} },
+        end: async () => undefined,
+      }),
+      consented: async () => true,
+      heldBack: () => null,
+      stillReading: () => false,
+      progress: () => ({ done: 1, total: 1 }),
+      onReachChange: () => () => undefined,
+      ended: (end) => ended.push(end),
+      titleOf: () => "Tides",
+      lifetime: new AbortController().signal,
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    expect(await checks.check("mind-1")).toEqual({ kind: "started", pairing: PAIRING });
+    checks.stop("mind-1");
+
+    const queued = checks.check("mind-1");
+    await Promise.resolve();
+    checks.stop("mind-1");
+    releaseFirstExit();
+
+    expect(await queued).toEqual({ kind: "stopped" });
+    await vi.waitFor(() => expect(ended).toHaveLength(1));
+    expect(ended[0]).toMatchObject({ mindId: "mind-1", outcome: "stopped" });
+    expect(runCount).toBe(1);
+    expect(checks.runningChecks()).toEqual([]);
+  });
 });
 
 describe("turn check share lease after finish", () => {

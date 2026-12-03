@@ -62,6 +62,8 @@ export const quietButtonClass =
 export function LibrarySection({
   section,
   narrowing,
+  narrowShowingAll,
+  onShowAllNarrowing,
   matches,
   folders,
   counts,
@@ -72,6 +74,9 @@ export function LibrarySection({
 }: {
   section: Section;
   narrowing: boolean;
+  /** Sections and sub-Folders expanded with "Show all" for the current search or filter alone. */
+  narrowShowingAll: ReadonlySet<string>;
+  onShowAllNarrowing(key: string): void;
   /** How each Document matches the search, by its id, while there is one. */
   matches: ReadonlyMap<string, SearchMatch> | null;
   /** Every Folder, in the sidebar's order, its sub-Folders after it. */
@@ -91,7 +96,8 @@ export function LibrarySection({
   const t = useT();
   const language = useLanguage();
   const open = useLibraryFolds((state) => !state.folded.has(section.key));
-  const showingAll = useLibraryFolds((state) => state.showingAll.has(section.key));
+  const savedShowingAll = useLibraryFolds((state) => state.showingAll.has(section.key));
+  const showingAll = narrowing ? narrowShowingAll.has(section.key) : savedShowingAll;
   const element = useRevealed<HTMLDivElement>(section.key);
   const { documents } = section;
   const count = section.folder
@@ -129,6 +135,8 @@ export function LibrarySection({
               counts={counts}
               documentsOf={documentsOf}
               narrowing={narrowing}
+              narrowShowingAll={narrowShowingAll}
+              onShowAllNarrowing={onShowAllNarrowing}
               matches={matches}
               pathOf={pathOf}
               notSortedOf={notSortedOf}
@@ -151,7 +159,11 @@ export function LibrarySection({
           <button
             type="button"
             data-testid="library-show-all"
-            onClick={() => useLibraryFolds.getState().showAll(section.key)}
+            onClick={() =>
+              narrowing
+                ? onShowAllNarrowing(section.key)
+                : useLibraryFolds.getState().showAll(section.key)
+            }
             className={quietButtonClass}
           >
             {t("library.showAll", { count: formatCount(documents.length, language) })}
@@ -174,6 +186,8 @@ function SubfolderRow({
   counts,
   documentsOf,
   narrowing,
+  narrowShowingAll,
+  onShowAllNarrowing,
   matches,
   pathOf,
   notSortedOf,
@@ -186,6 +200,8 @@ function SubfolderRow({
   counts: ReadonlyMap<string, number>;
   documentsOf(folderId: string): readonly Document[];
   narrowing: boolean;
+  narrowShowingAll: ReadonlySet<string>;
+  onShowAllNarrowing(key: string): void;
   matches: ReadonlyMap<string, SearchMatch> | null;
   pathOf(documentId: string): string | null;
   notSortedOf(documentId: string): ReviewReason | null;
@@ -223,7 +239,8 @@ function SubfolderRow({
           : "";
   const cap = narrowing ? NARROWING_FIRST_ROWS : FIRST_ROWS;
   const listed = documents.slice(0, cap);
-  const showingAll = useLibraryFolds((state) => state.showingAll.has(folder.id));
+  const savedShowingAll = useLibraryFolds((state) => state.showingAll.has(folder.id));
+  const showingAll = narrowing ? narrowShowingAll.has(folder.id) : savedShowingAll;
   const shown = showingAll ? documents : listed;
   const deep = depth > 3 ? path.split(" › ").slice(-2).join(" › ") : null;
   return (
@@ -355,6 +372,8 @@ function SubfolderRow({
               counts={counts}
               documentsOf={documentsOf}
               narrowing={narrowing}
+              narrowShowingAll={narrowShowingAll}
+              onShowAllNarrowing={onShowAllNarrowing}
               matches={matches}
               pathOf={pathOf}
               notSortedOf={notSortedOf}
@@ -381,7 +400,11 @@ function SubfolderRow({
           <button
             type="button"
             data-testid="library-subfolder-show-all"
-            onClick={() => useLibraryFolds.getState().showAll(folder.id)}
+            onClick={() =>
+              narrowing
+                ? onShowAllNarrowing(folder.id)
+                : useLibraryFolds.getState().showAll(folder.id)
+            }
             className={quietButtonClass}
           >
             {t("library.showAll", { count: formatCount(documents.length, language) })}
