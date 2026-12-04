@@ -19,6 +19,7 @@ import { keptBytes, told } from "./keptBytes";
 import {
   agentSteering,
   codexHomeOf,
+  kimiHomeOf,
   opencodeConfigFileOf,
   opencodeConfigOf,
   opencodeDataOf,
@@ -156,6 +157,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     opencodeData: opencodeDataOf(environment),
     opencodeConfigFile: opencodeConfigFileOf(environment),
     opencodeDb: opencodeDbOf(environment),
+    kimiHome: kimiHomeOf(environment),
   };
   const asking: Asking = {
     places,

@@ -5,9 +5,6 @@
  * `EmbeddingModelFactory`: the AI SDK providers by default, AI SDK mock
  * models in tests.
  */
-import { createGoogle } from "@ai-sdk/google";
-import { createOpenAI } from "@ai-sdk/openai";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { EmbeddingModel, embedMany } from "ai";
 import {
   type EmbeddingProviderKind,
@@ -18,6 +15,7 @@ import {
 import { InvalidInputError, isRecord } from "../errors";
 import { parseApiKey as parseKey } from "./apiKey";
 import { normalizeBaseUrl, OLLAMA_DEFAULT_URL, serviceForUrl } from "./kinds";
+import { lazyEmbeddingModel } from "./lazyModel";
 
 /** The providers reached through an API: every kind but "off" and the built-in model. */
 export type ApiEmbeddingProviderKind = Exclude<EmbeddingProviderKind, "off" | "built-in">;
@@ -207,22 +205,43 @@ function requireBaseUrl(spec: EmbeddingModelSpec): string {
 /** The AI SDK provider for each kind. */
 export const createAiSdkEmbeddingModel: EmbeddingModelFactory = (spec) => {
   switch (spec.kind) {
-    case "openai":
-      return createOpenAI({ apiKey: requireKey(spec) }).embedding(spec.modelId);
-    case "google":
-      return createGoogle({ apiKey: requireKey(spec) }).embedding(spec.modelId);
-    case "openai-compatible":
-      return createOpenAICompatible({
-        name: "openai-compatible",
-        baseURL: requireBaseUrl(spec),
-        apiKey: spec.apiKey ?? undefined,
-      }).embeddingModel(spec.modelId);
-    case "ollama":
+    case "openai": {
+      const apiKey = requireKey(spec);
+      return lazyEmbeddingModel("openai.embedding", spec.modelId, async () => {
+        const { createOpenAI } = await import("@ai-sdk/openai");
+        return createOpenAI({ apiKey }).embedding(spec.modelId);
+      });
+    }
+    case "google": {
+      const apiKey = requireKey(spec);
+      return lazyEmbeddingModel("google.generative-ai", spec.modelId, async () => {
+        const { createGoogle } = await import("@ai-sdk/google");
+        return createGoogle({ apiKey }).embedding(spec.modelId);
+      });
+    }
+    case "openai-compatible": {
+      const baseURL = requireBaseUrl(spec);
+      const apiKey = spec.apiKey ?? undefined;
+      return lazyEmbeddingModel("openai-compatible.embedding", spec.modelId, async () => {
+        const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
+        return createOpenAICompatible({
+          name: "openai-compatible",
+          baseURL,
+          apiKey,
+        }).embeddingModel(spec.modelId);
+      });
+    }
+    case "ollama": {
+      const baseURL = `${requireBaseUrl(spec)}/v1`;
       // Ollama serves the OpenAI embeddings API (/v1/embeddings) beside its own /api/embed.
-      return createOpenAICompatible({
-        name: "ollama",
-        baseURL: `${requireBaseUrl(spec)}/v1`,
-      }).embeddingModel(spec.modelId);
+      return lazyEmbeddingModel("ollama.embedding", spec.modelId, async () => {
+        const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
+        return createOpenAICompatible({
+          name: "ollama",
+          baseURL,
+        }).embeddingModel(spec.modelId);
+      });
+    }
   }
 };
 

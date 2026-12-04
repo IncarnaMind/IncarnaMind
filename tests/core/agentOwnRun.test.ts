@@ -1347,4 +1347,97 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     expect(run.statuses).toEqual([]);
     expect(asked).toEqual([]);
   });
+
+  // protects=waitForToolsListed is scoped strictly to Qwen Code (0 overhead for Claude Code & Codex), tools-unavailable surfaces as its own problem, and an unverified Qwen Code version reports check-unsupported in plain words (#4049); fails_when=Claude Code or Codex receives waitForToolsListed, tools-unavailable degrades to generic failed, or Qwen 0.29.2 fails silently
+  it("scopes waitForToolsListed to Qwen, surfaces tools-unavailable, and reports Qwen check-unsupported in plain words", async () => {
+    const receivedWait: { client: OwnAiClient; hasWait: boolean }[] = [];
+    let qwenCall = 0;
+    const adapter: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      choosesModes: (client: string) => client === "claude-code",
+      async run(request) {
+        receivedWait.push({
+          client: request.client,
+          hasWait: typeof request.waitForToolsListed === "function",
+        });
+        if (request.client === "qwen-code") {
+          qwenCall += 1;
+          return {
+            kind: "failed",
+            reason: qwenCall === 1 ? "check-unsupported" : "tools-unavailable",
+          };
+        }
+        request.started?.();
+        return checks(await connectLegacyAgent(request.server), request);
+      },
+    };
+    const started = await written(adapter, { codex: true });
+    started.core.on("consent.requested", (request) => {
+      void started.core.respondToConsent(request.requestId, true);
+    });
+    const qwen = await started.core.connectAgent({
+      name: "Qwen Code",
+      client: "qwen-code",
+      folderIds: [started.coast.id],
+      propose: false,
+    });
+
+    // Explicitly choosing Qwen on an unverified version reports check-unsupported in plain words.
+    expect(await started.core.checkWithOwnAi(started.mindId, qwen.pairing.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: qwen.pairing.id },
+      problem: "check-unsupported",
+    });
+
+    // tools-unavailable surfaces as its own plain-words problem.
+    expect(await started.core.checkWithOwnAi(started.mindId, qwen.pairing.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: qwen.pairing.id },
+      problem: "tools-unavailable",
+    });
+
+    // Claude Code and Codex do NOT receive waitForToolsListed.
+    expect(
+      (await started.core.checkWithOwnAi(started.mindId, started.claude.pairing.id)).kind,
+    ).toBe("started");
+    expect((await started.ended())?.outcome).toBe("landed");
+
+    expect(receivedWait).toEqual([
+      { client: "qwen-code", hasWait: true },
+      { client: "qwen-code", hasWait: true },
+      { client: "claude-code", hasWait: false },
+    ]);
+  });
+
+  // protects=when checkWithOwnAi runs on a Note whose sentences are already checked and check_mind_yourself returns nothing left to judge, finishing without report_check lands cleanly instead of failing with no-marks; fails_when=ownRun treats nothing-left check_mind_yourself as no-marks
+  it("lands cleanly when check_mind_yourself finds nothing left to check", async () => {
+    let calls = 0;
+    const { core, mindId } = await written(
+      runner(async (agent, request) => {
+        calls += 1;
+        if (calls === 1) return checks(agent, request);
+        const given = await sentencesOf(agent, mindId);
+        expect(given.sentences).toEqual([]);
+        return { kind: "finished", reply: "Already checked." };
+      }).adapter,
+    );
+    const nextEnd = () =>
+      new Promise<OwnAiCheckEnd>((resolve) => {
+        const off = core.on("agents.ownCheck", (end) => {
+          off();
+          resolve(end);
+        });
+      });
+
+    const first = nextEnd();
+    await core.checkWithOwnAi(mindId);
+    expect(await first).toMatchObject({ outcome: "landed", problem: null });
+
+    const second = nextEnd();
+    await core.checkWithOwnAi(mindId);
+    expect(await second).toMatchObject({ outcome: "landed", problem: null });
+    expect(calls).toBe(2);
+  });
 });

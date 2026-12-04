@@ -95,12 +95,10 @@ import { withTabSections } from "../noteTabs";
 import { withTheirChangesAccepted } from "../shownChanges";
 import { type CitationCard, citationCard } from "./citationCards";
 import { addSources, listCitations, styleCitations, withFigureNotes } from "./citations";
-import { piecesOf, renderDocx } from "./docx";
-import { bodyFamily, renderHtml } from "./html";
 import { exportLabels } from "./labels";
 import { picturesBeside, renderMarkdown } from "./markdown";
+import { piecesOf } from "./pieces";
 import { printedPdf } from "./printedPdf";
-import { renderPrintHtml } from "./printHtml";
 import { failedSentences } from "./sentenceChecks";
 import {
   drawPictures,
@@ -109,9 +107,8 @@ import {
   picturedKind,
   planPicture,
 } from "./sharedPictures";
-import { renderSharePage, type SharePicture } from "./sharePage";
+import type { SharePicture } from "./sharePage";
 import { isUnverified, numberCitations, packPages, renderSourcePack } from "./sourcePack";
-import { exportWordPatch } from "./wordPatch";
 import type { ReviewChoices } from "./wordReview";
 import { INCARNAMIND } from "./wordReview";
 
@@ -583,6 +580,7 @@ export function createExports(deps: ExportsDependencies) {
     pictures: readonly SharePicture[] = [],
   ) => {
     const { language, preview } = prepared;
+    const { renderSharePage } = await import("./sharePage");
     return new TextEncoder().encode(
       renderSharePage({
         blocks: await withPictures(blocks, language, deps),
@@ -771,6 +769,10 @@ export function createExports(deps: ExportsDependencies) {
       );
       const { blocks, labels } = await styledBlocks(prepared, thin);
       const drawn = await withPictures(blocks, prepared.language, deps);
+      const [{ renderPrintHtml }, { bodyFamily }] = await Promise.all([
+        import("./printHtml"),
+        import("./html"),
+      ]);
       const { body, notes } = renderPrintHtml(drawn, labels);
       const marks = prepared.marks ?? DEFAULT_PRINTED_MARKS;
       try {
@@ -838,23 +840,27 @@ export function createExports(deps: ExportsDependencies) {
         data = new TextEncoder().encode(written.text);
         files = written.pictures.map(({ name, data: bytes }) => ({ name, data: bytes }));
       } else if (format === "docx") {
-        ({ data, commented, checkComments, footnotes, lostComments } = renderDocx(
-          await withPictures(blocks, language, deps),
-          {
-            title,
-            labels,
-            language: language === "zh-CN" ? "zh-CN" : "en-US",
-            paper: deps.paper(),
-            created: deps.now(),
-            review: reviewChoices(prepared, false),
-            comments: prepared.comments,
-            font: prepared.font,
-            lineSpacing: prepared.lineSpacing,
-            marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
-          },
-        ));
+        const [{ renderDocx }, drawn] = await Promise.all([
+          import("./docx"),
+          withPictures(blocks, language, deps),
+        ]);
+        ({ data, commented, checkComments, footnotes, lostComments } = renderDocx(drawn, {
+          title,
+          labels,
+          language: language === "zh-CN" ? "zh-CN" : "en-US",
+          paper: deps.paper(),
+          created: deps.now(),
+          review: reviewChoices(prepared, false),
+          comments: prepared.comments,
+          font: prepared.font,
+          lineSpacing: prepared.lineSpacing,
+          marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
+        }));
       } else if (format === "html" || format === "share-page") {
-        const drawn = await withPictures(blocks, language, deps);
+        const [{ renderHtml }, drawn] = await Promise.all([
+          import("./html"),
+          withPictures(blocks, language, deps),
+        ]);
         data = new TextEncoder().encode(
           renderHtml(drawn, labels, {
             language,
@@ -865,7 +871,11 @@ export function createExports(deps: ExportsDependencies) {
         );
       } else {
         // Charts as Word has them: the picture, drawn at twice its size, else the table of values.
-        const drawn = await withPictures(blocks, language, deps);
+        const [{ renderPrintHtml }, { bodyFamily }, drawn] = await Promise.all([
+          import("./printHtml"),
+          import("./html"),
+          withPictures(blocks, language, deps),
+        ]);
         const { body, notes, footnotes: printedFootnotes } = renderPrintHtml(drawn, labels);
         const marks = prepared.marks ?? DEFAULT_PRINTED_MARKS;
         data = await printedPdf(deps.printer as Printer, {
@@ -938,6 +948,7 @@ export function createExports(deps: ExportsDependencies) {
     const doc = new Y.Doc();
     try {
       if (state) Y.applyUpdate(doc, state);
+      const { exportWordPatch } = await import("./wordPatch");
       const { data, report, commented, checkComments, footnotes } = await exportWordPatch({
         bytes: await deps.wordPackage(prepared.mindId),
         blocks: doc.getXmlFragment(MIND_CONTENT_FIELD),

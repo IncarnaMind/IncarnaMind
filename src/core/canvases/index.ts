@@ -15,7 +15,7 @@ import { hashBytes } from "../documents/files";
 import { isRecord, NotFoundError } from "../errors";
 import type { Database } from "../storage";
 import { canvasFileType } from "./fileTypes";
-import { type MarkerWords, withMarkers } from "./markers";
+import type { MarkerWords } from "./markers";
 
 export { canvasFileType } from "./fileTypes";
 
@@ -540,6 +540,7 @@ export function createCanvases(options: CanvasesOptions) {
         const bytes = await keeper().read(row.html_hash);
         if (!bytes) return null;
         const citations = listOf(row.citations, isCitation);
+        const { withMarkers } = await import("./markers");
         const marked = withMarkers(
           utf8Text.decode(bytes),
           new Set(citations.map((citation) => citation.token)),

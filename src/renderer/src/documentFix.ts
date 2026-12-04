@@ -1,15 +1,38 @@
-import type { Document } from "../../core/api";
-import type { MessageKey } from "../../shared/i18n";
+import type { Document, UnreadReason } from "../../core/api";
+import type { MessageKey, MessageParams } from "../../shared/i18n";
+import { olderOfficeStep } from "../../shared/skippedFiles";
+import {
+  CONTENT_KIND_NAMES,
+  encodingDisplayName,
+  failureExtension,
+  isOlderOffice,
+  noTextReason,
+  sheetsUnreadOf,
+} from "../../shared/unreadFiles";
 import { userFile } from "./fileInfo";
 
 /** What a Document that needs attention says, in plain words, and what can be done about it. */
 export interface DocumentFix {
   reason: MessageKey;
+  params?: MessageParams;
   /** Open its file in the system's app for it: it can be repaired, or unlocked, there. */
   open: boolean;
   /** Read it again, or open it in the app that can print a flattened copy. */
   retry: "retry" | "readAgain" | "print" | null;
+  /**
+   * The format LibreOffice converts a copy to, where this computer has one: a Word, Excel or
+   * PowerPoint 97–2003 file under a newer one's name (#4032).
+   */
+  convert?: "docx" | "xlsx" | "pptx";
 }
+
+/** What a Document with no text says, by why it has none (#4032). */
+const NO_TEXT: Readonly<Partial<Record<UnreadReason, MessageKey>>> = {
+  scan: "library.fix.scan",
+  picture: "library.fix.pictureNoText",
+  "empty-sheets": "library.fix.emptySheets",
+  "empty-pictures": "library.fix.emptyPictures",
+};
 
 /**
  * The plain reason and the next steps for a Document that couldn't be read,
@@ -22,17 +45,65 @@ export function documentFix(doc: Document): DocumentFix | null {
     return { reason: "library.fix.empty", open: false, retry: here ? "retry" : null };
   }
   if (doc.status === "no-text") {
-    // Only a scan and a picture are said so; another file with no text is empty.
-    const reason =
-      doc.kind === "pdf"
-        ? "library.fix.scan"
-        : doc.kind === "image"
-          ? "library.fix.pictureNoText"
-          : "library.fix.empty";
-    return { reason, open: here, retry: here ? "readAgain" : null };
+    // Only a scan and a picture are said so; a workbook whose sheets are hidden isn't empty.
+    if (doc.unreadParts && sheetsUnreadOf(doc.unreadParts)) {
+      return { reason: "library.fix.empty", open: here, retry: here ? "readAgain" : null };
+    }
+    const why = noTextReason(doc.kind);
+    // Reading again finds text only in pictures (#4032): a file with none stays as it is.
+    const recognised = why === "scan" || why === "picture";
+    return {
+      reason: NO_TEXT[why] ?? "library.fix.noText",
+      open: here,
+      retry: here && recognised ? "readAgain" : null,
+    };
+  }
+  if (doc.status !== "failed" && doc.status !== "queued" && doc.status !== "extracting") {
+    if (doc.unreadParts?.characters) {
+      const reason: MessageKey =
+        doc.linkedFolderId != null ? "library.fix.charactersLinked" : "library.fix.characters";
+      return { reason, open: false, retry: null };
+    }
+    if (doc.unreadParts?.encoding) {
+      const reason: MessageKey =
+        doc.linkedFolderId != null ? "library.fix.encodingLinked" : "library.fix.encoding";
+      return {
+        reason,
+        params: { encoding: encodingDisplayName(doc.unreadParts.encoding) },
+        open: false,
+        retry: null,
+      };
+    }
+    return null;
   }
   if (doc.status !== "failed" || !doc.failure) return null;
   switch (doc.failure.reason) {
+    case "binary":
+      return { reason: "library.fix.binary", open: here, retry: null };
+    case "misnamed": {
+      const { contentKind } = doc.failure;
+      if (!contentKind) {
+        return { reason: "library.fix.damaged", open: here, retry: here ? "retry" : null };
+      }
+      if (isOlderOffice(contentKind)) {
+        const step = olderOfficeStep(contentKind);
+        return {
+          reason: step.message,
+          open: here,
+          retry: null,
+          ...(step.convert && { convert: step.convert }),
+        };
+      }
+      return {
+        reason: "library.fix.misnamed",
+        params: {
+          kind: CONTENT_KIND_NAMES[contentKind],
+          extension: failureExtension(doc.failure) ?? "",
+        },
+        open: false,
+        retry: null,
+      };
+    }
     case "unreadable":
       return {
         reason: doc.kind === "pdf" ? "library.fix.damaged.pdf" : "library.fix.damaged",

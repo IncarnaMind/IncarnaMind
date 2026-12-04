@@ -8,7 +8,13 @@
  * a Markdown file. Pure: the worker indexes with it and the viewer shows what
  * it made.
  */
-import { decodeText } from "../decode";
+import {
+  decodeDefaultOrder,
+  decodeWithEncoding,
+  type ReadText,
+  readDecoded,
+  readText,
+} from "../decode";
 import { ExtractionError } from "./errors";
 import { decodeHtmlEntities } from "./htmlEntities";
 
@@ -144,16 +150,36 @@ interface Block {
 /**
  * A saved .html file's text as Markdown, with its headings. Throws
  * `ExtractionError` when the bytes aren't text, or are too large to read here.
+ * `textEncoding`: when given from a stored Document, decodes with that recorded reading (`null`
+ * decodes as before #4032) so the viewer matches Passages.
  */
-export function htmlMarkdown(bytes: Uint8Array): string {
+export function htmlMarkdown(
+  bytes: Uint8Array,
+  textEncoding?: string | null,
+  documentId?: string,
+): string {
+  return readHtml(bytes, textEncoding, documentId).markdown;
+}
+
+/** As `htmlMarkdown`, saying whether some of its characters may not have been read right (#4032). */
+export function readHtml(
+  bytes: Uint8Array,
+  textEncoding?: string | null,
+  documentId?: string,
+): { markdown: string; unsure: boolean; damaged: boolean; encoding: string } {
   if (bytes.byteLength > MAX_HTML_BYTES) {
     throw new ExtractionError("too-large", "Too large to open (limit 64 MB).");
   }
-  const source = decodeHtml(bytes);
+  const source = decodeHtml(bytes, textEncoding, documentId);
   if (source === null) {
-    throw new ExtractionError("unreadable", "The file holds binary data, not text.");
+    throw new ExtractionError("binary", "The file holds binary data, not text.");
   }
-  return htmlTextToMarkdown(source);
+  return {
+    markdown: htmlTextToMarkdown(source.text),
+    unsure: source.unsure,
+    damaged: source.unsure && source.text.includes("\ufffd"),
+    encoding: source.encoding,
+  };
 }
 
 /** The encoding a byte-order mark names, if there is one. */
@@ -214,22 +240,32 @@ function declaredCharset(bytes: Uint8Array): string | null {
 /**
  * A page's bytes as its own encoding says: a byte-order mark, else the
  * `<meta charset>` (Big5, GBK, Shift_JIS, windows-1252, and the labels the
- * platform knows), else the UTF-8 or GB18030 a text file is read as. An
- * unknown label falls back the same way. Null when the bytes are binary.
+ * platform knows), else as a text file is read (`readText`). An unknown label
+ * falls back the same way. Null when the bytes are binary.
  */
-function decodeHtml(bytes: Uint8Array): string | null {
+function decodeHtml(
+  bytes: Uint8Array,
+  textEncoding?: string | null,
+  documentId?: string,
+): ReadText | null {
+  if (typeof textEncoding === "string") {
+    const text = decodeWithEncoding(bytes, textEncoding, documentId);
+    return text === null ? null : { text, unsure: false, encoding: textEncoding };
+  }
   const label = bomCharset(bytes) ?? declaredCharset(bytes);
-  let text: string | null = null;
   if (label !== null) {
     try {
-      text = new TextDecoder(label).decode(bytes);
+      const decoder = new TextDecoder(label);
+      return readDecoded(decoder.decode(bytes), true, decoder.encoding);
     } catch {
-      text = null;
+      // A label the platform doesn't know: read as a text file is.
     }
   }
-  const decoded = text ?? decodeText(bytes);
-  if (decoded === null || decoded.includes("\u0000")) return null;
-  return decoded.replace(/\r\n?/g, "\n");
+  if (textEncoding === null) {
+    const text = decodeDefaultOrder(bytes);
+    return text === null ? null : { text, unsure: false, encoding: "utf-8" };
+  }
+  return readText(bytes);
 }
 
 /**
@@ -505,7 +541,7 @@ export function htmlTextToMarkdown(source: string): string {
 /** A saved .html file's title, from bytes decoded as the page says it is. */
 export function htmlTitleOf(bytes: Uint8Array): string | null {
   const source = decodeHtml(bytes);
-  return source === null ? null : htmlTitle(source);
+  return source === null ? null : htmlTitle(source.text);
 }
 
 /** A page's title as its `head` says, or null. */

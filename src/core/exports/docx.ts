@@ -42,6 +42,7 @@ import type { ExportLabels } from "./labels";
 import { latexToOmml, MATH_NAMESPACE } from "./math";
 import { noteChecks } from "./noteChecks";
 import { changedElement, formatChanges } from "./paragraphFormat";
+import { piecesOf } from "./pieces";
 import {
   FOOTER_CONTENT_TYPE,
   FOOTER_RELATIONSHIP,
@@ -74,7 +75,9 @@ import {
   WordIds,
   XML_DECLARATION,
 } from "./wordml";
-import { type Piece, Review, type ReviewChoices, trackBlocks, trackInline } from "./wordReview";
+import { Review, type ReviewChoices, trackBlocks, trackInline } from "./wordReview";
+
+export { piecesOf };
 
 export interface DocxOptions {
   /** The Mind's name, as the file's Title property (`dc:title`); the page has no title line. Empty: none. */
@@ -1299,43 +1302,6 @@ export class DocxWriter {
 }
 
 const isWebLink = (href: string) => /^(https?:|mailto:)/i.test(href);
-
-/**
- * The pieces of text in Blocks, in the order the writer writes them, for
- * finding AI text's passages and the sentences to comment on (`Review.mark`):
- * text is the AI's or the User's; what a change still waiting adds, a
- * Citation, a chart's values and the Bibliography are neither.
- */
-export function* piecesOf(blocks: readonly Block[]): Generator<Piece> {
-  for (const block of blocks) {
-    if (block.inserted) continue;
-    switch (block.kind) {
-      case "paragraph":
-      case "heading":
-      case "question":
-        for (const inline of block.content) {
-          if (inline.kind !== "text" || inline.inserted) continue;
-          const authorship = inline.ai ? "ai" : inline.text.trim() === "" ? "neither" : "own";
-          yield {
-            key: inline,
-            authorship,
-            sentence: inline.sentenceCheck,
-            ...(inline.marks.comments && { comments: inline.marks.comments }),
-          };
-        }
-        break;
-      case "list":
-        for (const item of block.items) yield* piecesOf(item);
-        break;
-      case "quote":
-        yield* piecesOf(block.content);
-        break;
-      case "table":
-        for (const row of block.rows) for (const cell of row) yield* piecesOf(cell.content);
-        break;
-    }
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Paragraphs and runs

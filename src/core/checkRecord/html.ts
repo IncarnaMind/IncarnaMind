@@ -3,8 +3,8 @@ import { differenceText, figurePlaceText, sourceValueText } from "../../shared/f
 import { translate } from "../../shared/i18n";
 import { unreadRecordLines } from "../../shared/unreadFiles";
 import type { FigureScheduleRow } from "../api";
+import { escapeHtml } from "../exports/escapeHtml";
 import { figureReason, statusWord } from "../exports/figureScheduleBook";
-import { escapeHtml } from "../exports/printHtml";
 import type { Language } from "../language";
 import type { CheckRecord } from "./index";
 import {

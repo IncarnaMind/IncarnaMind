@@ -124,7 +124,6 @@ import {
   type NoteReadBatch,
   type RecordAiUseInput,
 } from "../api";
-import { citedTokens } from "../canvases/markers";
 import type { CheckRecord } from "../checkRecord";
 import { plainText } from "../conversations/search";
 import type { CitationSource } from "../documents";
@@ -2596,6 +2595,8 @@ interface Done<T> {
   handed?: AgentHandedFileInfo;
   /** Bounded Document names and total count for a multi-Document read step (#3977). */
   readBatch?: NoteReadBatch;
+  /** `check_mind_yourself` found no unchecked sentences left to judge. */
+  nothingLeft?: true;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
   checkReport?: CheckReportUsage;
@@ -3304,6 +3305,7 @@ export function createAgentAccess(
       usageMeta?: Done<T>["usageMeta"],
       handed?: AgentHandedFileInfo,
       readBatch?: NoteReadBatch,
+      nothingLeft?: true,
     ) => {
       const activity = {
         pairingId,
@@ -3328,6 +3330,7 @@ export function createAgentAccess(
         ...(checkReport && { checkReport }),
         ...(handed && { handed }),
         ...(readBatch && { readBatch }),
+        ...(nothingLeft && { nothingLeft }),
       };
       if (hears) hears.called(heard);
       else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
@@ -3412,6 +3415,7 @@ export function createAgentAccess(
         done.usageMeta,
         done.handed,
         done.readBatch,
+        done.nothingLeft,
       );
       return bounded;
     } catch (error) {
@@ -8640,7 +8644,8 @@ export function createAgentAccess(
     reached: (pairing) => reachedFolders(deps, pairing),
     placeToWriteIn,
     again: () => deps.admit(pairingId),
-    cited: (pairing, html) => {
+    cited: async (pairing, html) => {
+      const { citedTokens } = await import("../canvases/markers");
       const inScope = new Set(scopeOf(pairing, undefined));
       return citedTokens(html).map((token) => {
         const kept = deps.citations.find(pairing.id, token);
@@ -10206,6 +10211,7 @@ export function createAgentAccess(
             }
             const inScope = new Set(scopeOf(nowPairing, undefined));
             const live = deps.liveDocuments();
+            const { citedTokens } = await import("../canvases/markers");
             const needing: AgentCheckedCitation[] = [];
             for (const token of citedTokens(version.html)) {
               const kept = deps.citations.find(nowPairing.id, token);
@@ -12855,6 +12861,7 @@ export function createAgentAccess(
                 count: 0,
                 documentIds: [],
                 effects,
+                nothingLeft: true as const,
               };
             }
             // A Note checked already, in this chat or another: what the User asks is answered from its marks (#3465).
@@ -12877,6 +12884,7 @@ export function createAgentAccess(
               documentIds: read,
               effects: [...effects, READ_DOCUMENTS],
               usageMeta: { mindId: mind.id, askedCheckHolds },
+              nothingLeft: true as const,
             };
           };
           const share = shareOf(hears, mind.id, true);

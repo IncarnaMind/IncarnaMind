@@ -1,0 +1,94 @@
+/**
+ * Kimi Code CLI settings for the general ACP adapter (./acpAdapter; #4049, ADR-0026, ADR-0034):
+ * - Note conversations run `kimi acp` in IncarnaMind's own conversation folder, leaving all of the
+ *   User's own set-up untouched (model, sign-in, permission mode, other MCP servers, `AGENTS.md`,
+ *   skills, and telemetry).
+ * - Because Kimi Code merges user-level `~/.kimi-code/mcp.json` with project-level
+ *   `.kimi-code/mcp.json` (project wins by server name) and only loads project-level MCP overrides
+ *   when the workspace is trusted, IncarnaMind atomically replaces `.kimi-code/mcp.json` whole on
+ *   every turn (`replaceWorkspaceSettingsFile`, refusing symlinks without spawning) with
+ *   `{ mcpServers: { incarnamind: { enabled: false } } }` (zero grant token on disk) and sets
+ *   `KIMI_CODE_TRUST_WORKSPACE=1` for that conversation folder only, then attaches the per-session
+ *   grant server over ACP `session/new` / `session/load`.
+ * - Sealed background Checks are not offered on Kimi Code 2.3.1: `kimi acp` exposes no allowlist or
+ *   per-run switch to disable built-in tools and arbitrary standing MCP servers in `~/.kimi-code/mcp.json`.
+ */
+import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
+import { SERVER_KEY } from "../core/agents/clients";
+import {
+  type AcpConversationRun,
+  type AcpPreparedRun,
+  type AcpProgram,
+  acpStdioMcpServer,
+  defaultAcpFailure,
+  runAcpConversation,
+} from "./acpAdapter";
+import { GENERAL_ACP_ASKS } from "./acpAsks";
+import { formatAcpFirstPrompt, replaceWorkspaceSettingsFile } from "./acpManagedSettings";
+import { object } from "./agentCommand";
+
+/** Per-session server name in Kimi Code Note conversations. */
+export const KIMI_NOTE_SERVER = SERVER_KEY;
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+function classifyKimiError(error: unknown): OwnAiFailure {
+  const base = defaultAcpFailure(error);
+  if (base !== "service") return base;
+  const raw = object(error);
+  const message = text(raw.message);
+  if (
+    /authentication required|not authenticated|login required|please log ?in|log ?in to continue|missing.*api key|no api key/i.test(
+      message,
+    )
+  ) {
+    return "signed-out";
+  }
+  return "service";
+}
+
+/**
+ * Replaces `<cwd>/.kimi-code/mcp.json` whole every turn without reading prior contents so a prior
+ * turn can never plant rogue servers or symlinks while suppressing any standing `incarnamind` entry
+ * in `~/.kimi-code/mcp.json` with zero secrets written to disk.
+ */
+async function writeNoteWorkspaceMcp(cwd: string) {
+  const content = `${JSON.stringify({ mcpServers: { [SERVER_KEY]: { enabled: false } } }, null, 2)}\n`;
+  return replaceWorkspaceSettingsFile(cwd, ".kimi-code", "mcp.json", content);
+}
+
+async function prepareKimiRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
+  const written = await writeNoteWorkspaceMcp(run.cwd);
+  if (!written.ok) {
+    console.warn(`Kimi Code turn did not start: ${written.reason}.`);
+    return { kind: "failed", reason: "unsafe-settings" };
+  }
+  return {
+    kind: "ready",
+    args: ["acp"],
+    // Trust only IncarnaMind's own conversation folder (`run.cwd`) so the project-level
+    // `.kimi-code/mcp.json` standing-server suppression applies in non-interactive ACP mode.
+    env: {
+      KIMI_CODE_TRUST_WORKSPACE: "1",
+    },
+    mcpServers: [acpStdioMcpServer(KIMI_NOTE_SERVER, run.server)],
+    instructions: { kind: "prompt", format: formatAcpFirstPrompt },
+    inspectMode: async (activeMode) =>
+      activeMode === "yolo" || activeMode === "auto" ? activeMode : null,
+  };
+}
+
+/** Kimi Code CLI program settings for Note conversations over the general ACP adapter. */
+export const KIMI_ACP_PROGRAM: AcpProgram = {
+  agent: "Kimi Code",
+  serverName: KIMI_NOTE_SERVER,
+  asks: GENERAL_ACP_ASKS,
+  defaultMode: "default",
+  classifyError: classifyKimiError,
+  prepareRun: prepareKimiRun,
+};
+
+/** Runs a Note conversation turn on the User's own Kimi Code CLI over ACP v1. */
+export function runKimiConversation(run: AcpConversationRun): Promise<OwnAiEnd> {
+  return runAcpConversation(KIMI_ACP_PROGRAM, run);
+}

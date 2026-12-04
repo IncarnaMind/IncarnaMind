@@ -5,9 +5,22 @@
  */
 import { WebSocket } from "undici";
 import { OUT_OF_CREDIT } from "../../providers/creditWords";
-import { HANDSHAKE_BAD_REQUEST, HANDSHAKE_NO_CREDIT, HANDSHAKE_REFUSED } from "./protocol";
+import {
+  authHeaders,
+  type CloudAuth,
+  HANDSHAKE_BAD_REQUEST,
+  HANDSHAKE_NO_CREDIT,
+  HANDSHAKE_REFUSED,
+} from "./protocol";
 
-export { HANDSHAKE_BAD_REQUEST, HANDSHAKE_NO_CREDIT, HANDSHAKE_REFUSED } from "./protocol";
+export {
+  authHeaders,
+  BEARER,
+  type CloudAuth,
+  HANDSHAKE_BAD_REQUEST,
+  HANDSHAKE_NO_CREDIT,
+  HANDSHAKE_REFUSED,
+} from "./protocol";
 
 export interface CloudSocket {
   send(data: string | Uint8Array): void;
@@ -23,18 +36,6 @@ export interface CloudSocketEvents {
    */
   closed(code: number, reason?: string): void;
 }
-
-/** The header a service reads the key from, and what comes before the key in it. */
-export interface CloudAuth {
-  header: string;
-  prefix: string;
-}
-
-export const BEARER: CloudAuth = { header: "Authorization", prefix: "Bearer " };
-
-/** No header at all for an empty key: a server of the User's own may take none. */
-export const authHeaders = (apiKey: string, auth: CloudAuth = BEARER): Record<string, string> =>
-  apiKey === "" ? {} : { [auth.header]: `${auth.prefix}${apiKey}` };
 
 export type CloudConnect = (
   url: string,

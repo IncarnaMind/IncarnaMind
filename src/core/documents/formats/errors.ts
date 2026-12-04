@@ -1,4 +1,4 @@
-import type { DocumentFailureReason } from "../../api";
+import type { ContentKind, DocumentFailureReason } from "../../api";
 
 /** Why a file's text couldn't be extracted. */
 export class ExtractionError extends Error {
@@ -6,6 +6,8 @@ export class ExtractionError extends Error {
   constructor(
     readonly reason: DocumentFailureReason,
     message: string,
+    /** "misnamed": what the file really is (#4032). */
+    readonly contentKind?: ContentKind,
   ) {
     super(message);
   }

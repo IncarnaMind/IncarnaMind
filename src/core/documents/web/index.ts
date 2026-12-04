@@ -24,7 +24,7 @@ import { writeWholeFile } from "../writeWhole";
 import { WebPageError } from "./errors";
 import { type FetchLimits, fetchPage, type PageFetch } from "./fetch";
 import { type FetchedPicture, fetchPictures, type PictureLimits } from "./pictures";
-import { type ShownPicture, type Snapshot, snapshotOf, withPictures } from "./snapshot";
+import type { ShownPicture, Snapshot } from "./snapshot";
 import {
   claimForUser,
   documentAtAddress,
@@ -231,6 +231,7 @@ export function createWebPages(options: WebPagesOptions) {
             languages: options.languages(),
           })
         : { html, url: address };
+    const { snapshotOf, withPictures } = await import("./snapshot");
     const snapshot = snapshotOf(page.html, page.url, address);
     // HTML given is saved as it is: nothing is fetched, its pictures neither.
     const fetched =

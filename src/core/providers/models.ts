@@ -5,17 +5,6 @@
  * Where a hosted provider's API is, and what every request to it carries,
  * come from the catalog (see ./catalog).
  */
-import { createAlibaba } from "@ai-sdk/alibaba";
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { createDeepSeek } from "@ai-sdk/deepseek";
-import { createGoogle } from "@ai-sdk/google";
-import { createMistral } from "@ai-sdk/mistral";
-import { createMoonshotAI } from "@ai-sdk/moonshotai";
-import { createOpenAI } from "@ai-sdk/openai";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { createXai } from "@ai-sdk/xai";
-import { createZai } from "@ai-sdk/zai";
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { APICallError, type LanguageModel, wrapLanguageModel } from "ai";
 import type { ChatProviderKind } from "../api";
 import type { OAuthCredentials } from "../oauthAccount";
@@ -27,6 +16,7 @@ import { createClaudeAccountChatModel } from "./claudeAccount/messages";
 import { createCopilotChatModel } from "./copilot/requests";
 import { withoutEmptyTurns } from "./emptyTurns";
 import { endpointUrl } from "./kinds";
+import { inheritPreload, lazyLanguageModel } from "./lazyModel";
 import { createOllamaChatModel } from "./ollamaChat";
 import { DEFAULT_OLLAMA_SETTINGS, type OllamaModelSettings } from "./ollamaModels";
 import { withOpenRouterRouting } from "./openrouterRouting";
@@ -153,7 +143,8 @@ function withStrictSchema(model: ChatLanguageModel): ChatLanguageModel {
  */
 export const createAiSdkChatModel: ChatModelFactory = (spec) => {
   const request = catalogProviderOf(anthropicFor(spec.kind), spec.catalogId)?.request;
-  let model = providerModel(spec);
+  const base = providerModel(spec);
+  let model = base;
   if (!SCHEMA_AS_WRITTEN.has(spec.kind)) model = withStrictSchema(model);
   if (request?.store === false) {
     model = withoutStorage(model, spec.kind === "xai" ? "xai" : "openai");
@@ -167,7 +158,7 @@ export const createAiSdkChatModel: ChatModelFactory = (spec) => {
   const thinking = thinkingOptions(spec);
   if (thinking) model = withAnswerThinking(model, spec, thinking);
   // Last, so that no request of any provider carries a turn that said nothing (#2701).
-  return withoutEmptyTurns(model);
+  return inheritPreload(withoutEmptyTurns(model), base);
 };
 
 /** A Claude account's requests are Anthropic's Messages API, with what the catalog says of it. */
@@ -335,51 +326,116 @@ function withAnswerThinking(
 
 function providerModel(spec: ChatModelSpec): ChatLanguageModel {
   switch (spec.kind) {
-    case "openai":
-      return createOpenAI({ apiKey: requireKey(spec), baseURL: hostedUrl(spec) }).responses(
-        spec.modelId,
-      );
-    case "anthropic":
-      return createAnthropic({ apiKey: requireKey(spec), baseURL: hostedUrl(spec) })(spec.modelId);
-    case "google":
-      return createGoogle({ apiKey: requireKey(spec), baseURL: hostedUrl(spec) })(spec.modelId);
-    case "deepseek":
-      return createDeepSeek({ apiKey: requireKey(spec), baseURL: hostedUrl(spec) })(spec.modelId);
-    case "qwen":
-      return createAlibaba({ apiKey: requireKey(spec), baseURL: hostedUrl(spec) })(spec.modelId);
-    case "kimi":
-      return createMoonshotAI({ apiKey: requireKey(spec), baseURL: hostedUrl(spec) })(spec.modelId);
-    case "glm":
-      return createZai({ apiKey: requireKey(spec), baseURL: hostedUrl(spec) })(spec.modelId);
-    case "mistral":
-      return createMistral({ apiKey: requireKey(spec), baseURL: hostedUrl(spec) })(spec.modelId);
-    case "xai":
+    case "openai": {
+      const apiKey = requireKey(spec);
+      const baseURL = hostedUrl(spec);
+      return lazyLanguageModel("openai.responses", spec.modelId, async () => {
+        const { createOpenAI } = await import("@ai-sdk/openai");
+        return createOpenAI({ apiKey, baseURL }).responses(spec.modelId);
+      });
+    }
+    case "anthropic": {
+      const apiKey = requireKey(spec);
+      const baseURL = hostedUrl(spec);
+      return lazyLanguageModel("anthropic.messages", spec.modelId, async () => {
+        const { createAnthropic } = await import("@ai-sdk/anthropic");
+        return createAnthropic({ apiKey, baseURL })(spec.modelId);
+      });
+    }
+    case "google": {
+      const apiKey = requireKey(spec);
+      const baseURL = hostedUrl(spec);
+      return lazyLanguageModel("google.generative-ai", spec.modelId, async () => {
+        const { createGoogle } = await import("@ai-sdk/google");
+        return createGoogle({ apiKey, baseURL })(spec.modelId);
+      });
+    }
+    case "deepseek": {
+      const apiKey = requireKey(spec);
+      const baseURL = hostedUrl(spec);
+      return lazyLanguageModel("deepseek.chat", spec.modelId, async () => {
+        const { createDeepSeek } = await import("@ai-sdk/deepseek");
+        return createDeepSeek({ apiKey, baseURL })(spec.modelId);
+      });
+    }
+    case "qwen": {
+      const apiKey = requireKey(spec);
+      const baseURL = hostedUrl(spec);
+      return lazyLanguageModel("alibaba.chat", spec.modelId, async () => {
+        const { createAlibaba } = await import("@ai-sdk/alibaba");
+        return createAlibaba({ apiKey, baseURL })(spec.modelId);
+      });
+    }
+    case "kimi": {
+      const apiKey = requireKey(spec);
+      const baseURL = hostedUrl(spec);
+      return lazyLanguageModel("moonshotai.chat", spec.modelId, async () => {
+        const { createMoonshotAI } = await import("@ai-sdk/moonshotai");
+        return createMoonshotAI({ apiKey, baseURL })(spec.modelId);
+      });
+    }
+    case "glm": {
+      const apiKey = requireKey(spec);
+      const baseURL = hostedUrl(spec);
+      return lazyLanguageModel("zai.chat", spec.modelId, async () => {
+        const { createZai } = await import("@ai-sdk/zai");
+        return createZai({ apiKey, baseURL })(spec.modelId);
+      });
+    }
+    case "mistral": {
+      const apiKey = requireKey(spec);
+      const baseURL = hostedUrl(spec);
+      return lazyLanguageModel("mistral.chat", spec.modelId, async () => {
+        const { createMistral } = await import("@ai-sdk/mistral");
+        return createMistral({ apiKey, baseURL })(spec.modelId);
+      });
+    }
+    case "xai": {
+      const apiKey = requireKey(spec);
+      const baseURL = hostedUrl(spec);
       // The Responses API, which is the AI SDK's default for xAI (made through `withoutStorage`).
-      return createXai({ apiKey: requireKey(spec), baseURL: hostedUrl(spec) })(spec.modelId);
-    case "openrouter":
+      return lazyLanguageModel("xai.responses", spec.modelId, async () => {
+        const { createXai } = await import("@ai-sdk/xai");
+        return createXai({ apiKey, baseURL })(spec.modelId);
+      });
+    }
+    case "openrouter": {
+      const apiKey = requireKey(spec);
+      const baseURL = hostedUrl(spec);
+      const extraBody = catalogProviderOfKind("openrouter")?.request?.body ?? {};
       // "strict" asks for streamed token usage; the body carries the provider's routing
       // preferences (no providers that keep or train on prompts).
-      return withOpenRouterRouting(
-        createOpenRouter({
-          apiKey: requireKey(spec),
-          baseURL: hostedUrl(spec),
+      const base = lazyLanguageModel("openrouter", spec.modelId, async () => {
+        const { createOpenRouter } = await import("@openrouter/ai-sdk-provider");
+        return createOpenRouter({
+          apiKey,
+          baseURL,
           compatibility: "strict",
-          extraBody: catalogProviderOfKind("openrouter")?.request?.body ?? {},
-        })(spec.modelId),
-        hostedUrl(spec),
-        globalThis.fetch,
-      );
+          extraBody,
+        })(spec.modelId);
+      });
+      return inheritPreload(withOpenRouterRouting(base, baseURL, globalThis.fetch), base);
+    }
     case "siliconflow":
     case "openai-compatible": {
       const provider = catalogProviderOf(spec.kind, spec.catalogId);
       const quirks = provider?.request?.openAiCompatible;
-      return createOpenAICompatible({
-        name: provider?.id ?? spec.kind,
-        baseURL: hostedUrl(spec),
-        apiKey: provider?.apiKey === "required" ? requireKey(spec) : (spec.apiKey ?? undefined),
-        includeUsage: quirks?.includeUsage ?? false,
-        supportsStructuredOutputs: quirks?.supportsStructuredOutputs ?? false,
-      })(spec.modelId);
+      const name = provider?.id ?? spec.kind;
+      const baseURL = hostedUrl(spec);
+      const apiKey =
+        provider?.apiKey === "required" ? requireKey(spec) : (spec.apiKey ?? undefined);
+      const includeUsage = quirks?.includeUsage ?? false;
+      const supportsStructuredOutputs = quirks?.supportsStructuredOutputs ?? false;
+      return lazyLanguageModel(`${name}.chat`, spec.modelId, async () => {
+        const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
+        return createOpenAICompatible({
+          name,
+          baseURL,
+          apiKey,
+          includeUsage,
+          supportsStructuredOutputs,
+        })(spec.modelId);
+      });
     }
     case "ollama":
       // Ollama's own API, which sets the context window and refuses rather than cuts a
