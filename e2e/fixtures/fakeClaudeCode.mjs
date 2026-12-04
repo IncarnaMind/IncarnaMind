@@ -600,10 +600,26 @@ async function run(message) {
       Number(each[1]),
     );
     const paragraph = names.length === 0 ? "¶0+" : `¶${Math.max(...names)}+`;
+    // Send the 10th MCP read before gate 4 so the server holds it open while the parallel draft
+    // streams at gate 4, then releases the read before gate 5 ends the draft separately (#4046).
     previewRead(2, "read_passages-tenth", lastDoc);
+    const tenthRead = agent.callTool({ name: "read_passages", arguments: lastDoc }).then(
+      (result) => {
+        say({
+          type: "user",
+          message: {
+            content: [
+              { type: "tool_result", tool_use_id: "read_passages-tenth", content: "read done" },
+            ],
+          },
+        });
+        return { ok: true, result };
+      },
+      (error) => ({ ok: false, error }),
+    );
     await gate(4);
-    // Stream a draft delta while the 10th read is still in flight: the draft shows in the Note
-    // while the live line keeps "Reading 10 Documents" until the read finishes (#4046).
+    // Stream a draft delta while the 10th read is held open on the server: the draft shows in the
+    // Note while the live line keeps "Reading 10 Documents" until the server read returns (#4046).
     const parallelDraftId = "propose_changes-parallel-draft";
     say({
       type: "stream_event",
@@ -634,7 +650,8 @@ async function run(message) {
       },
     });
     await gate(5);
-    await agent.callTool({ name: "read_passages", arguments: lastDoc });
+    const tenthResult = await tenthRead;
+    if (!tenthResult.ok) throw tenthResult.error;
     say({
       type: "stream_event",
       event: {
