@@ -1,8 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { CITATION_NODE } from "../../src/core/api";
+import { CITATION_NODE, type CitationCheck } from "../../src/core/api";
 import type { NodeJSON } from "../../src/shared/blockJson";
-import { citationBackstep, citationsBeforeTheStop } from "../../src/shared/citationStop";
-import { INLINE_NODE } from "../../src/shared/sentences";
+import {
+  citationBackstep,
+  citationsBeforeTheStop,
+  citedAttributesCover,
+  placeCitationsInBlocks,
+} from "../../src/shared/citationStop";
+import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../src/shared/sentences";
 
 const cite = (id: string): NodeJSON => ({ type: CITATION_NODE, attrs: { id } });
 const text = (words: string, marks?: NodeJSON["marks"]): NodeJSON => ({
@@ -159,14 +164,16 @@ describe("Citations after a sentence's stop", () => {
       ),
     ).toBe("Revenue rose [a] and costs fell.");
 
-    // Past the stop, a repeat of any Citation of the sentence goes, a new one too; before it, two new ones stay.
+    // Past or before the stop, a repeat among new Citations goes (keeping the earlier one).
     const afterStop = citationsBeforeTheStop(
       [text("Revenue rose "), added("a"), text(". "), added("a")],
       { repeats, moves },
     );
     expect(read(afterStop.content)).toBe("Revenue rose [a].");
     const twice = [text("Revenue rose "), added("a"), added("a"), text(".")];
-    expect(citationsBeforeTheStop(twice, { repeats, moves }).content).toEqual(twice);
+    const placedTwice = citationsBeforeTheStop(twice, { repeats, moves });
+    expect(read(placedTwice.content)).toBe("Revenue rose [a].");
+    expect(placedTwice.dropped).toHaveLength(1);
 
     // The Note's own Citations stand where they are, repeats or not.
     const own = [text("Revenue rose "), cite("a"), text(" and costs fell "), cite("a"), text(".")];
@@ -185,5 +192,252 @@ describe("Citations after a sentence's stop", () => {
 
     const code = [text("x = 1.", [{ type: "code" }]), text(" "), cite("a")];
     expect(citationsBeforeTheStop(code).content).toEqual(code);
+  });
+
+  // protects=closing quotes and brackets after chips after a stop still let the chips move before the stop while keeping the closing marks in place; fails_when=a closing parenthesis or quotation mark after a Citation prevents moving it before the stop or leaves stray spaces.
+  test("closing quotes and brackets after chips after the stop", () => {
+    expect(place(text("(Revenue rose. "), cite("a"), text(")"))).toBe("(Revenue rose[a].)");
+    expect(place(text("(Revenue rose. "), cite("a"), text(" "), cite("b"), text(" )"))).toBe(
+      "(Revenue rose[a][b].)",
+    );
+    expect(place(text("He said “Revenue rose. "), cite("a"), text("”"))).toBe(
+      "He said “Revenue rose[a].”",
+    );
+    expect(place(text("「收入增长了。"), cite("a"), text("」"))).toBe("「收入增长了[a]。」");
+    expect(place(text("（收入增长了。"), cite("a"), text(" "), cite("b"), text("）"))).toBe(
+      "（收入增长了[a][b]。）",
+    );
+    expect(place(text("(Revenue rose "), cite("a"), text(".)"))).toBe("(Revenue rose [a].)");
+    expect(place(text("Revenue rose (see Note "), cite("a"), text(")."))).toBe(
+      "Revenue rose (see Note [a]).",
+    );
+    expect(citationBackstep(`(Revenue rose. ${INLINE_NODE})`)).toBe(4);
+    expect(citationBackstep(`He said “Revenue rose. ${INLINE_NODE}”`)).toBe(4);
+  });
+
+  // protects=two distinct quotes from the same Document and page are never merged/dropped, while a Citation strictly covered by another in the sentence (same Document, same/wider place, same/wider quote, no weaker check state) drops before or after the stop keeping the earlier or wider/stronger one; fails_when=same-page distinct quotes are deleted, partial overlap drops a quote, a weaker check drops a stronger one, or a narrower quote drops a wider one.
+  test("strict coverage deduplication respects distinct quotes, wider quotes, and check state", () => {
+    const attr = (
+      overrides: Partial<{
+        documentId: string;
+        contentHash: string;
+        pageFrom: number | null;
+        pageTo: number | null;
+        quote: string;
+        check: CitationCheck;
+      }> = {},
+    ): NodeJSON => ({
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-1",
+        contentHash: "hash-1",
+        pageFrom: 3,
+        pageTo: 3,
+        quote: "Revenue rose in May",
+        check: "found",
+        ...overrides,
+      },
+    });
+
+    // Two distinct quotes from the same Document and page: both kept (same footnote number).
+    const q1 = attr({ quote: "Revenue rose 12% in Q1" });
+    const q2 = attr({ quote: "Costs fell 5% in Q2" });
+    expect(citedAttributesCover(q1.attrs, q2.attrs)).toBe(false);
+    expect(citedAttributesCover(q2.attrs, q1.attrs)).toBe(false);
+    const samePage = placeCitationsInBlocks([
+      { type: "paragraph", content: [text("Results improved "), q1, text(". "), q2] },
+    ]);
+    expect(samePage.dropped).toHaveLength(0);
+    expect(
+      samePage.blocks[0]?.content
+        ?.filter((n) => n.type === CITATION_NODE)
+        .map((n) => n.attrs?.quote),
+    ).toEqual(["Revenue rose 12% in Q1", "Costs fell 5% in Q2"]);
+
+    // Partially overlapping quotes where neither strictly contains the other: both kept.
+    const left = attr({ quote: "Revenue rose in Q1 due to ferries" });
+    const right = attr({ quote: "in Q1 due to ferries and freight vans" });
+    expect(citedAttributesCover(left.attrs, right.attrs)).toBe(false);
+    expect(citedAttributesCover(right.attrs, left.attrs)).toBe(false);
+    const partial = placeCitationsInBlocks([
+      { type: "paragraph", content: [text("Volume grew "), left, text(" "), right, text(".")] },
+    ]);
+    expect(partial.dropped).toHaveLength(0);
+
+    // Narrower quote before wider quote (even when wider starts after the stop): keep wider!
+    const narrow = attr({ quote: "Revenue rose" });
+    const wide = attr({ quote: "Revenue rose in May after the new ramp opened" });
+    expect(citedAttributesCover(wide.attrs, narrow.attrs)).toBe(true);
+    expect(citedAttributesCover(narrow.attrs, wide.attrs)).toBe(false);
+    const keepWider = placeCitationsInBlocks([
+      { type: "paragraph", content: [text("Growth accelerated "), narrow, text(". "), wide] },
+    ]);
+    expect(keepWider.dropped).toHaveLength(1);
+    expect(
+      keepWider.blocks[0]?.content
+        ?.filter((n) => n.type === CITATION_NODE)
+        .map((n) => n.attrs?.quote),
+    ).toEqual(["Revenue rose in May after the new ramp opened"]);
+
+    // Identical quotes before the stop: keep earlier, drop later.
+    const dup1 = attr({ quote: "Revenue rose in May." });
+    const dup2 = attr({ quote: "Revenue rose in May" });
+    const beforeStopDup = placeCitationsInBlocks([
+      { type: "paragraph", content: [text("Growth "), dup1, text(" "), dup2, text(".")] },
+    ]);
+    expect(beforeStopDup.dropped).toHaveLength(1);
+    expect(
+      beforeStopDup.blocks[0]?.content
+        ?.filter((n) => n.type === CITATION_NODE)
+        .map((n) => n.attrs?.quote),
+    ).toEqual(["Revenue rose in May."]);
+
+    // Check state: weaker (not-found/checking) never drops stronger (found), even with wider quote.
+    const foundNarrow = attr({ quote: "Revenue rose", check: "found" });
+    const notFoundWide = attr({ quote: "Revenue rose in May", check: "not-found" });
+    const checkingWide = attr({ quote: "Revenue rose in May", check: "checking" });
+    expect(citedAttributesCover(notFoundWide.attrs, foundNarrow.attrs)).toBe(false);
+    expect(citedAttributesCover(checkingWide.attrs, foundNarrow.attrs)).toBe(false);
+    const keepBoth = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [text("Growth "), foundNarrow, text(". "), notFoundWide],
+      },
+    ]);
+    expect(keepBoth.dropped).toHaveLength(0);
+
+    // Stronger (found) drops weaker (not-found) on the same quote, even when stronger comes later.
+    const weakFirst = attr({ quote: "Revenue rose", check: "not-found" });
+    const strongLater = attr({ quote: "Revenue rose", check: "found" });
+    const keepStronger = placeCitationsInBlocks([
+      { type: "paragraph", content: [text("Growth "), weakFirst, text(". "), strongLater] },
+    ]);
+    expect(keepStronger.dropped).toHaveLength(1);
+    expect(
+      keepStronger.blocks[0]?.content
+        ?.filter((n) => n.type === CITATION_NODE)
+        .map((n) => n.attrs?.check),
+    ).toEqual(["found"]);
+
+    // Word boundary protection (Latin) and CJK substring coverage.
+    expect(
+      citedAttributesCover(attr({ quote: "category growth" }).attrs, attr({ quote: "cat" }).attrs),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({ quote: "五月收入增长了，六月成本下降了" }).attrs,
+        attr({ quote: "五月收入增长了" }).attrs,
+      ),
+    ).toBe(true);
+
+    // Wider page range covers narrower on same version; different contentHash does not cover.
+    expect(
+      citedAttributesCover(
+        attr({ pageFrom: 3, pageTo: 4 }).attrs,
+        attr({ pageFrom: 3, pageTo: 3 }).attrs,
+      ),
+    ).toBe(true);
+    expect(
+      citedAttributesCover(
+        attr({ pageFrom: 3, pageTo: 3 }).attrs,
+        attr({ pageFrom: 3, pageTo: 4 }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({ contentHash: "hash-2" }).attrs,
+        attr({ contentHash: "hash-1" }).attrs,
+      ),
+    ).toBe(false);
+  });
+
+  // protects=tidying a Block preserves the Check's exact per-sentence Citation set (same sentences, every before-Citation present or strictly covered in that exact sentence) while placing every Citation before its stop with no stray gaps; fails_when=a Citation drifts into another sentence or a sentence loses an uncovered Citation.
+  test("Check per-sentence Citation set is unchanged before and after tidying across cases", () => {
+    const mk = (quote: string, page = 1, doc = "doc-1"): NodeJSON => ({
+      type: CITATION_NODE,
+      attrs: {
+        documentId: doc,
+        contentHash: `${doc}-v1`,
+        pageFrom: page,
+        pageTo: page,
+        quote,
+        check: "found",
+      },
+    });
+    const sentencesWithCitations = (content: readonly NodeJSON[]) => {
+      const nodes: (NodeJSON | null)[] = [];
+      let str = "";
+      for (const node of content) {
+        if (node.type === "text") {
+          for (const ch of node.text ?? "") {
+            nodes.push(null);
+            str += ch;
+          }
+        } else {
+          nodes.push(node);
+          str += node.type === "hardBreak" ? "\n" : INLINE_NODE;
+        }
+      }
+      return sentenceSpans(str).map((span) => ({
+        sentence: comparableSentence(str.slice(span.from, span.to)),
+        citations: nodes
+          .slice(span.from, span.to)
+          .filter((n): n is NodeJSON => n !== null && n.type === CITATION_NODE),
+      }));
+    };
+
+    const a = mk("Freight vans delayed boarding");
+    const b = mk("Ramp opens in 2029", 2);
+    const c = mk("Same page second quote", 1);
+    const wideA = mk("Freight vans delayed boarding on the 07:40 crossing");
+    const cases: readonly { name: string; content: NodeJSON[] }[] = [
+      {
+        name: "after stop with repeat",
+        content: [text("Loading took longer "), a, text(" "), b, text(". "), a, text(" "), c],
+      },
+      {
+        name: "two sentences with after-stop chips",
+        content: [text("Value was $10.  "), a, text(" Costs fell.   "), b, text(" "), c],
+      },
+      {
+        name: "closing parenthesis and quotes after chips",
+        content: [text("(Loading took longer. "), a, text(") He said “done. "), b, text("”")],
+      },
+      {
+        name: "wider quote after stop replaces narrower before stop",
+        content: [text("Loading took longer "), a, text(". "), wideA],
+      },
+      {
+        name: "Chinese two sentences with spaces and repeats",
+        content: [text("装船耗时较长。 "), a, text(" "), a, text("成本下降。 "), b],
+      },
+    ];
+
+    for (const each of cases) {
+      const before = sentencesWithCitations(each.content);
+      const tidied = placeCitationsInBlocks([{ type: "paragraph", content: each.content }])
+        .blocks[0]?.content;
+      expect(tidied, each.name).toBeDefined();
+      const after = sentencesWithCitations(tidied ?? []);
+      expect(after, each.name).toHaveLength(before.length);
+      for (let i = 0; i < before.length; i++) {
+        const prevCites = before[i]?.citations ?? [];
+        const nextCites = after[i]?.citations ?? [];
+        // Every Citation before tidying is either still in that exact sentence or strictly covered by one in it.
+        for (const prev of prevCites) {
+          expect(
+            nextCites.some((next) => citedAttributesCover(next.attrs, prev.attrs)),
+            `${each.name} sentence ${i}`,
+          ).toBe(true);
+        }
+        // Every Citation after tidying came from that exact sentence before tidying.
+        for (const next of nextCites) {
+          expect(
+            prevCites.some((prev) => prev.attrs?.quote === next.attrs?.quote),
+            `${each.name} sentence ${i}`,
+          ).toBe(true);
+        }
+      }
+    }
   });
 });

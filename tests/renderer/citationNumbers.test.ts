@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import { CITATION_NODE, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
 import {
   type CitationGroup,
+  CitationNumbers,
   citationNumbersPlugin,
   groupKeyStep,
   numberCitations,
@@ -482,5 +483,80 @@ describe("A change that only edits inside one text block", () => {
     expect(
       textBlockEdited(start.tr.setSelection(TextSelection.create(start.doc, notes))),
     ).toBeNull();
+  });
+});
+
+describe("Side-by-side Citation spacing and hidden joined chips", () => {
+  test("marks spaces between side-by-side Citations with citation-gap-space and following chips with node-citation--side-by-side", () => {
+    const plugins = CitationNumbers.configure({}).config.addProseMirrorPlugins?.call({
+      name: "citationNumbers",
+      options: { form: () => "numbered", live: () => ({ documents: null }) },
+      storage: {},
+      editor: {} as never,
+      type: null,
+      parent: undefined,
+    });
+    const doc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        paragraph(
+          "a",
+          text("Tides "),
+          placed("tides", 1),
+          text("   "),
+          {
+            type: CITATION_NODE,
+            attrs: {
+              documentId: "tides",
+              documentName: "tides",
+              contentHash: "tides-v1",
+              pageFrom: 1,
+              pageTo: 1,
+              quote: "Second quote on the same page.",
+              check: "found",
+              checkReason: null,
+            },
+          },
+          text("  "),
+          placed("moon", 2),
+          text("."),
+        ),
+      ],
+    });
+    const state = EditorState.create({ doc, plugins: plugins ?? [] });
+    const numbers = numberFootnotes(doc);
+    // Same-page distinct quotes share number 1 and collapse to one visible chip (shownBy = 0).
+    expect(
+      numbers.citations.map((each) => ({ number: each.number, shownBy: each.shownBy })),
+    ).toEqual([
+      { number: 1, shownBy: 0 },
+      { number: 1, shownBy: 0 },
+      { number: 2, shownBy: 2 },
+    ]);
+
+    const nodeDecos =
+      (
+        state.plugins[0]?.getState(state) as { decorations: DecorationSet } | undefined
+      )?.decorations.find() ?? [];
+    const sideBySideClasses = nodeDecos.map(
+      (deco) => (deco as unknown as { type?: { attrs?: { class?: string } } }).type?.attrs?.class,
+    );
+    expect(sideBySideClasses).toEqual([
+      undefined,
+      "node-citation--side-by-side",
+      "node-citation--side-by-side",
+    ]);
+
+    const spaceDecos =
+      (state.plugins[1]?.getState(state) as { set: DecorationSet } | undefined)?.set.find() ?? [];
+    const spaceClasses = spaceDecos.map((deco) => ({
+      text: doc.textBetween(deco.from, deco.to),
+      className: (deco as unknown as { type?: { attrs?: { class?: string } } }).type?.attrs?.class,
+    }));
+    expect(spaceClasses).toEqual([
+      { text: " ", className: "citation-lead-space" },
+      { text: "   ", className: "citation-gap-space" },
+      { text: "  ", className: "citation-gap-space" },
+    ]);
   });
 });

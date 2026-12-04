@@ -184,9 +184,14 @@ function readCheckMarks(bytes: Uint8Array) {
     Y.applyUpdate(doc, bytes);
     const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
     const marks: Record<string, unknown>[] = [];
+    const seenIds = new Set<string>();
     root.descendants((node) => {
       for (const mark of node.marks) {
-        if (mark.type.name === CLAIM_CHECK_MARK) marks.push(mark.attrs as Record<string, unknown>);
+        if (mark.type.name !== CLAIM_CHECK_MARK) continue;
+        const id = typeof mark.attrs.id === "string" ? mark.attrs.id : "";
+        if (id && seenIds.has(id)) continue;
+        if (id) seenIds.add(id);
+        marks.push(mark.attrs as Record<string, unknown>);
       }
     });
     const run = readMindCheck(doc.getMap(MIND_SETTINGS_FIELD));

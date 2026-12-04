@@ -177,36 +177,46 @@ function makeCheckedReplyDoc(
     for (const item of verdicts) {
       for (const child of fragment.toArray()) {
         if (!(child instanceof Y.XmlElement)) continue;
+        const pieces: { node: Y.XmlText; start: number; length: number }[] = [];
+        let combined = "";
         for (const inner of child.toArray()) {
           if (!(inner instanceof Y.XmlText)) continue;
           const text = inner.toString();
-          const at = text.indexOf(item.sentence);
-          if (at < 0) continue;
-          inner.format(at, item.sentence.length, {
-            [`${CLAIM_CHECK_MARK}--${item.id.slice(0, 8)}`]: {
-              id: item.id,
-              state: item.verdict,
-              reason: null,
-              says: item.explanation,
-              text: item.sentence,
-              evidence: {
-                passageId: FOUND_CITATION.citation.passageId,
-                documentId: REPORT.id,
-                documentName: REPORT_NAME,
-                contentHash: REPORT.contentHash,
-                pageFrom: 1,
-                pageTo: 1,
-                location: null,
-                quote: FOUND_CITATION.quote,
-                check: "found",
-                checkReason: null,
-              },
-              checkedAt: "2026-11-28T10:00:00.000Z",
-              scope: { folderId: FOLDER_ID, chosen: null, widened: false },
-              versions: [{ documentId: REPORT.id, contentHash: REPORT.contentHash }],
-              outside: true,
+          pieces.push({ node: inner, start: combined.length, length: text.length });
+          combined += text;
+        }
+        const at = combined.indexOf(item.sentence);
+        if (at < 0) continue;
+        const end = at + item.sentence.length;
+        const format = {
+          [`${CLAIM_CHECK_MARK}--${item.id.slice(0, 8)}`]: {
+            id: item.id,
+            state: item.verdict,
+            reason: null,
+            says: item.explanation,
+            text: item.sentence,
+            evidence: {
+              passageId: FOUND_CITATION.citation.passageId,
+              documentId: REPORT.id,
+              documentName: REPORT_NAME,
+              contentHash: REPORT.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: FOUND_CITATION.quote,
+              check: "found",
+              checkReason: null,
             },
-          });
+            checkedAt: "2026-11-28T10:00:00.000Z",
+            scope: { folderId: FOLDER_ID, chosen: null, widened: false },
+            versions: [{ documentId: REPORT.id, contentHash: REPORT.contentHash }],
+            outside: true,
+          },
+        };
+        for (const piece of pieces) {
+          const from = Math.max(at, piece.start);
+          const to = Math.min(end, piece.start + piece.length);
+          if (to > from) piece.node.format(from - piece.start, to - from, format);
         }
       }
     }
@@ -572,11 +582,16 @@ describe("Put it in the Note (#3889)", () => {
     expect(appliedLineIn(editor.state)?.kind).toBe("applied");
 
     const states: string[] = [];
+    const seenIds = new Set<string>();
     let citations = 0;
     editor.state.doc.descendants((node) => {
       if (node.type.name === CITATION_NODE) citations += 1;
       for (const mark of node.marks) {
-        if (mark.type.name === CLAIM_CHECK_MARK) states.push(String(mark.attrs.state));
+        if (mark.type.name !== CLAIM_CHECK_MARK) continue;
+        const id = typeof mark.attrs.id === "string" ? mark.attrs.id : "";
+        if (id && seenIds.has(id)) continue;
+        if (id) seenIds.add(id);
+        states.push(String(mark.attrs.state));
       }
     });
     expect(citations).toBe(1);

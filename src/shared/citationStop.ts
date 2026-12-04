@@ -1,26 +1,153 @@
 /**
  * Where a Citation goes in its sentence: before the sentence's closing punctuation, after the
  * Citations already there ("…in the quarter[1][2]."). Every way a Citation enters a Note asks
- * here: the card's adds, a pick, a fix, a check's own landing, and Markdown an AI wrote, where a
- * Citation put after the stop ("…in the quarter.[1]") is that sentence's, as `sentenceSpans`
- * reads it, and stands before the stop. Pure: the core and the window share it.
+ * here: the card's adds, a pick, a fix, a check's own landing, replies, answers, and Markdown an
+ * AI wrote, where a Citation put after the stop ("…in the quarter.[1]") is that sentence's, as
+ * `sentenceSpans` reads it, and stands before the stop. Pure: the core and the window share it.
  */
-import { CITATION_NODE } from "../core/api";
+import { CITATION_NODE, type CitationCheck } from "../core/api";
 import type { NodeJSON } from "./blockJson";
+import { type CitedPlace, sameContent } from "./citationOverlap";
+import { citationAttributesOf } from "./citations";
 import { INLINE_NODE, sentenceSpans } from "./sentences";
+import { isCjk, normaliseText } from "./text";
 
 const CLOSING = /[\s.!?。！？…;；:："'”’)）\]】」』]+$/u;
-const TAIL = new RegExp(`[\\s${INLINE_NODE}]*$`, "u");
+const CLOSING_AFTER_CHIPS = /["'”’)）\]】」』]/u;
+const TAIL = new RegExp(
+  `[\\s${INLINE_NODE}]*${INLINE_NODE}[\\s${INLINE_NODE}"'”’)）\\]】」』]*$`,
+  "u",
+);
 const SENTENCE_STOP = /[.!?。！？…]/u;
+const HORIZONTAL_SPACE = /[^\S\r\n]/u;
+/** A space between a Citation and the punctuation after it is not kept (#612). */
+const PUNCTUATION_AFTER_CITATION = /^[.,;:!?)\]。，、；：！？）]/u;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+const CHECK_STRENGTH: Readonly<Record<CitationCheck, number>> = {
+  found: 5,
+  checking: 4,
+  "not-checked": 3,
+  "cant-check": 2,
+  "not-found": 1,
+  unsupported: 1,
+  contradicted: 0,
+};
+
+function placeOf(attributes: Record<string, unknown> | undefined): CitedPlace {
+  const { documentId, contentHash, pageFrom, pageTo, quote } = citationAttributesOf(
+    attributes ?? {},
+  );
+  return {
+    documentId: documentId ?? null,
+    contentHash: contentHash ?? null,
+    pageFrom: pageFrom ?? null,
+    pageTo: pageTo ?? null,
+    quote: quote ?? null,
+  };
+}
+
+function normaliseQuote(quote: string | null): string {
+  return normaliseText(quote ?? "")
+    .toLowerCase()
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+}
+
+function containsWholeQuote(wider: string, narrower: string): boolean {
+  if (wider === narrower) return true;
+  if (narrower.length === 0 || narrower.length > wider.length) return false;
+  let from = 0;
+  while (from <= wider.length - narrower.length) {
+    const at = wider.indexOf(narrower, from);
+    if (at === -1) return false;
+    const before = at > 0 ? wider.charAt(at - 1) : "";
+    const after = at + narrower.length < wider.length ? wider.charAt(at + narrower.length) : "";
+    const first = narrower.charAt(0);
+    const last = narrower.charAt(narrower.length - 1);
+    const leftOk = !before || !WORD_CHAR.test(before) || isCjk(before) || isCjk(first);
+    const rightOk = !after || !WORD_CHAR.test(after) || isCjk(after) || isCjk(last);
+    if (leftOk && rightOk) return true;
+    from = at + 1;
+  }
+  return false;
+}
+
+function coversPlace(cover: CitedPlace, target: CitedPlace): boolean {
+  if (cover.pageFrom === null && target.pageFrom === null) return true;
+  if (cover.pageFrom === null || target.pageFrom === null) return false;
+  const coverTo = cover.pageTo ?? cover.pageFrom;
+  const targetTo = target.pageTo ?? target.pageFrom;
+  return cover.pageFrom <= target.pageFrom && coverTo >= targetTo;
+}
+
+function checkNoWeaker(
+  cover: Record<string, unknown> | undefined,
+  target: Record<string, unknown> | undefined,
+): boolean {
+  const coverCheck: CitationCheck = citationAttributesOf(cover ?? {}).check ?? "not-checked";
+  const targetCheck: CitationCheck = citationAttributesOf(target ?? {}).check ?? "not-checked";
+  return coverCheck === targetCheck || CHECK_STRENGTH[coverCheck] > CHECK_STRENGTH[targetCheck];
+}
+
+/**
+ * Whether `cover` strictly covers `target`: same Document and version, same or wider place,
+ * same or wider quote, and no weaker check state. Two different quotes from the same page
+ * never cover each other even though they share a footnote number.
+ */
+export function citedAttributesCover(
+  cover: Record<string, unknown> | undefined,
+  target: Record<string, unknown> | undefined,
+): boolean {
+  const a = placeOf(cover);
+  const b = placeOf(target);
+  if (!sameContent(a, b)) return false;
+  if (a.contentHash !== null && b.contentHash !== null && a.contentHash !== b.contentHash) {
+    return false;
+  }
+  if (!coversPlace(a, b)) return false;
+  const quoteA = normaliseQuote(a.quote);
+  const quoteB = normaliseQuote(b.quote);
+  if (quoteA === "" || quoteB === "") {
+    if (quoteA !== quoteB) return false;
+  } else if (!containsWholeQuote(quoteA, quoteB)) {
+    return false;
+  }
+  return checkNoWeaker(cover, target);
+}
+
+/**
+ * Drops every item in `items` that another item in `items` strictly covers (keeping the earlier
+ * or wider/stronger one), using the same strict-coverage dominance rule as `citationsBeforeTheStop`.
+ */
+export function dedupeCoveredCitations<T>(
+  items: readonly T[],
+  covers: (cover: T, target: T) => boolean,
+): T[] {
+  const dropped = new Set<number>();
+  for (let i = 0; i < items.length; i++) {
+    const target = items[i];
+    if (target === undefined) continue;
+    for (let j = 0; j < items.length; j++) {
+      if (j === i || dropped.has(j)) continue;
+      const cover = items[j];
+      if (cover === undefined) continue;
+      if (covers(cover, target) && (!covers(target, cover) || j < i)) {
+        dropped.add(i);
+        break;
+      }
+    }
+  }
+  return items.filter((_, index) => !dropped.has(index));
+}
 
 /** How many characters at the end of `words` are closing punctuation, with the spaces among and after it. */
 const citationClosingLength = (words: string): number => CLOSING.exec(words)?.[0].length ?? 0;
 
 /**
  * Where the closing punctuation of a sentence's `words` (an inline node being one U+FFFC) starts,
- * and where the inline nodes after it start; null when none stands after its stop. Inline nodes
- * at the end of a sentence with no stop ("a total of 5[=1]", "Note: [1]") are its own words, not
- * after anything.
+ * and where the inline nodes after it start; null when none stands after its stop. Closing quotes
+ * and brackets after those inline nodes are allowed. Inline nodes at the end of a sentence with
+ * no stop ("a total of 5[=1]", "Note: [1]") are its own words, not after anything.
  */
 function stopOf(words: string): { stop: number; after: number } | null {
   const tail = TAIL.exec(words)?.[0] ?? "";
@@ -43,7 +170,7 @@ export function citationBackstep(words: string): number {
 }
 
 /** One character of a text node, or one inline node, of a Block's content. */
-type Unit = { char: string; marks: string } | { node: NodeJSON };
+type Unit = { char: string; marks: string; code: boolean } | { node: NodeJSON };
 
 const isNode = (unit: Unit | undefined): unit is { node: NodeJSON } =>
   unit !== undefined && "node" in unit;
@@ -55,26 +182,32 @@ const isCitation = (unit: Unit | undefined): unit is { node: NodeJSON } =>
 export interface CitationPlacing {
   /** Whether a Citation may move: the new ones. Every one, when it isn't given. */
   moves?: (citation: NodeJSON) => boolean;
-  /** Whether `held`, a Citation the sentence has, is the one `moved` repeats. */
+  /**
+   * Whether the Note already held this Citation before this write: a new Citation covered by one
+   * goes wherever it stands, while two of the Note's own never drop each other. Defaults to
+   * `!moves(citation)`.
+   */
+  own?: (citation: NodeJSON) => boolean;
+  /** Whether `held`, a Citation the sentence has, strictly covers `moved`. */
   repeats?: (moved: NodeJSON, held: NodeJSON) => boolean;
 }
 
 /**
  * A Block's inline content with the Citations that stand after a sentence's stop put before it,
- * after those there, and a Citation taken out (`dropped`) where it repeats one its sentence
- * already holds: a Citation `moves` names that repeats one it doesn't (one the Note had) goes
- * wherever it stands, and one after the stop goes where it repeats any in the sentence, so the
- * sentence cites a Passage once, as the card's own adds count it. A Citation right after the
- * stop, with spaces between, is that sentence's, as `sentenceSpans` reads it. One inside the next
- * sentence is the next sentence's, and isn't touched; nor is a Citation `moves` doesn't name, the
- * words, or anything past a line break.
+ * after those there, a Citation taken out (`dropped`) wherever another Citation in its sentence
+ * strictly covers it (before or after the stop, keeping the earlier or wider/stronger one), and
+ * spaces between side-by-side Citations or between a Citation and closing punctuation closed up.
+ * A Citation right after the stop, with spaces or closing quotes/brackets around it, is that
+ * sentence's, as `sentenceSpans` reads it. One inside the next sentence is the next sentence's,
+ * and isn't touched; nor is a Citation `moves` doesn't name, the words, or anything past a line
+ * break.
  */
 export function citationsBeforeTheStop(
   content: readonly NodeJSON[],
   placing: CitationPlacing = {},
-): { content: NodeJSON[]; dropped: NodeJSON[] } {
+): { content: NodeJSON[]; dropped: NodeJSON[]; moved: NodeJSON[] } {
   if (!content.some((node) => node.type === CITATION_NODE)) {
-    return { content: [...content], dropped: [] };
+    return { content: [...content], dropped: [], moved: [] };
   }
   const units: Unit[] = [];
   let text = "";
@@ -90,26 +223,59 @@ export function citationsBeforeTheStop(
     const words = node.text ?? "";
     for (let at = 0; at < words.length; at++) {
       const char = words.charAt(at);
-      units.push({ char, marks });
+      units.push({ char, marks, code });
       text += code ? "x" : char;
     }
   }
   const dropped: NodeJSON[] = [];
+  const moved: NodeJSON[] = [];
   const moves = placing.moves ?? (() => true);
+  const isOwn = placing.own ?? ((node: NodeJSON) => !moves(node));
   // The last sentence first, so what is taken out and put in leaves the places of the earlier ones.
   for (const span of sentenceSpans(text).reverse()) {
     const found = stopOf(text.slice(span.from, span.to));
     const run = found ? span.from + found.after : span.to;
-    // The Citations the Note already had in this sentence: a new one that repeats one doesn't join them.
-    const own: NodeJSON[] = [];
-    const candidates: number[] = [];
+    const positions: number[] = [];
     for (let at = span.from; at < span.to; at++) {
-      const unit = units[at];
-      if (!isCitation(unit)) continue;
-      if (moves(unit.node)) candidates.push(at);
-      else own.push(unit.node);
+      if (isCitation(units[at])) positions.push(at);
     }
-    if (candidates.length === 0) continue;
+    if (positions.length === 0) continue;
+
+    const coveredBy = (targetAt: number, coverAt: number): boolean => {
+      const target = units[targetAt];
+      const cover = units[coverAt];
+      if (!isCitation(target) || !isCitation(cover)) return false;
+      return placing.repeats?.(target.node, cover.node) ?? false;
+    };
+
+    const droppedPositions = new Set<number>();
+    if (placing.repeats) {
+      // Pass 1: a non-own Citation covered by any of the Note's own Citations in this sentence goes.
+      for (const at of positions) {
+        const unit = units[at];
+        if (!isCitation(unit) || isOwn(unit.node)) continue;
+        const hitsOwn = positions.some((other) => {
+          if (other === at) return false;
+          const each = units[other];
+          return isCitation(each) && isOwn(each.node) && coveredBy(at, other);
+        });
+        if (hitsOwn) droppedPositions.add(at);
+      }
+      // Pass 2: among remaining non-own Citations (before or after the stop), drop any strictly
+      // covered by a wider/stronger or earlier surviving Citation.
+      for (const at of positions) {
+        if (droppedPositions.has(at)) continue;
+        const unit = units[at];
+        if (!isCitation(unit) || isOwn(unit.node)) continue;
+        const dominated = positions.some((other) => {
+          if (other === at || droppedPositions.has(other)) return false;
+          const each = units[other];
+          if (!isCitation(each) || isOwn(each.node)) return false;
+          return coveredBy(at, other) && (!coveredBy(other, at) || other < at);
+        });
+        if (dominated) droppedPositions.add(at);
+      }
+    }
 
     const put: NodeJSON[] = [];
     const gone = new Set<number>();
@@ -120,24 +286,51 @@ export function citationsBeforeTheStop(
         if (isNode(units[before]) || !/\s/u.test(text.charAt(before))) break;
         gone.add(before);
       }
+      // Dropping at the start of the sentence leaves no leading spaces.
+      if (at === span.from) {
+        for (let after = at + 1; after < span.to; after++) {
+          if (isNode(units[after]) || !HORIZONTAL_SPACE.test(text.charAt(after))) break;
+          gone.add(after);
+        }
+      }
+      // Moving/dropping a chip after the stop leaves no stray spaces before a closing quote/bracket.
+      if (at >= run) {
+        let after = at + 1;
+        while (
+          after < span.to &&
+          !isNode(units[after]) &&
+          HORIZONTAL_SPACE.test(text.charAt(after))
+        ) {
+          after++;
+        }
+        if (
+          after > at + 1 &&
+          after < span.to &&
+          !isNode(units[after]) &&
+          CLOSING_AFTER_CHIPS.test(text.charAt(after))
+        ) {
+          for (let space = at + 1; space < after; space++) gone.add(space);
+        }
+      }
     };
-    const kept: NodeJSON[] = [];
-    for (const at of candidates) {
+
+    for (const at of positions) {
       const unit = units[at];
-      if (!isNode(unit)) continue;
-      const afterStop = found !== null && at >= run && !text.slice(run, at).includes("\n");
-      // After the stop, a Citation that repeats any in the sentence is the same Passage added again.
-      const repeated = (each: NodeJSON) => placing.repeats?.(unit.node, each) ?? false;
-      if (own.some(repeated) || (afterStop && kept.some(repeated))) {
+      if (!isCitation(unit)) continue;
+      if (droppedPositions.has(at)) {
         dropped.push(unit.node);
         takeOut(at);
         continue;
       }
-      kept.push(unit.node);
+      if (!moves(unit.node)) continue;
+      const afterStop = found !== null && at >= run && !text.slice(run, at).includes("\n");
       if (!afterStop) continue;
       put.push(unit.node);
       takeOut(at);
     }
+
+    if (put.length === 0 && gone.size === 0) continue;
+    moved.push(...put);
     const stop = found ? span.from + found.stop : -1;
     const rest: Unit[] = [];
     for (let at = span.from; at < units.length; at++) {
@@ -148,6 +341,35 @@ export function citationsBeforeTheStop(
     units.splice(span.from, units.length - span.from, ...rest);
   }
 
+  // Citations side by side stand together and punctuation touches a movable Citation before it (#612).
+  const closed: Unit[] = [];
+  for (let at = 0; at < units.length; at++) {
+    const unit = units[at];
+    if (!unit) continue;
+    const prev = closed.at(-1);
+    if (isCitation(prev) && !isNode(unit) && !unit.code && HORIZONTAL_SPACE.test(unit.char)) {
+      let end = at;
+      while (end < units.length) {
+        const next = units[end];
+        if (!next || isNode(next) || next.code || !HORIZONTAL_SPACE.test(next.char)) break;
+        end++;
+      }
+      const after = units[end];
+      const betweenCitations = isCitation(after) && (moves(prev.node) || moves(after.node));
+      const beforePunctuation =
+        moves(prev.node) &&
+        after !== undefined &&
+        !isNode(after) &&
+        !after.code &&
+        PUNCTUATION_AFTER_CITATION.test(after.char);
+      if (betweenCitations || beforePunctuation) {
+        at = end - 1;
+        continue;
+      }
+    }
+    closed.push(unit);
+  }
+
   const merged: NodeJSON[] = [];
   let open: { marks: string; text: string } | null = null;
   const flush = () => {
@@ -156,7 +378,7 @@ export function citationsBeforeTheStop(
     merged.push({ type: "text", text: open.text, ...(marks && marks.length > 0 ? { marks } : {}) });
     open = null;
   };
-  for (const unit of units) {
+  for (const unit of closed) {
     if (isNode(unit)) {
       flush();
       merged.push(unit.node);
@@ -167,5 +389,28 @@ export function citationsBeforeTheStop(
     }
   }
   flush();
-  return { content: merged, dropped };
+  return { content: merged, dropped, moved };
+}
+
+const defaultRepeats = (moved: NodeJSON, held: NodeJSON): boolean =>
+  held.type === CITATION_NODE && citedAttributesCover(held.attrs, moved.attrs);
+
+/**
+ * Applies `citationsBeforeTheStop` through every Block in `blocks` (lists, tables, headings,
+ * block quotes and paragraphs, skipping code blocks), dropping strictly covered repeats by
+ * default.
+ */
+export function placeCitationsInBlocks(
+  blocks: readonly NodeJSON[],
+  placing: CitationPlacing = {},
+): { blocks: NodeJSON[]; dropped: NodeJSON[] } {
+  const options: CitationPlacing = { repeats: defaultRepeats, ...placing };
+  const dropped: NodeJSON[] = [];
+  const visit = (node: NodeJSON): NodeJSON => {
+    if (!node.content || node.type === "codeBlock") return node;
+    const placed = citationsBeforeTheStop(node.content, options);
+    dropped.push(...placed.dropped);
+    return { ...node, content: placed.content.map(visit) };
+  };
+  return { blocks: blocks.map(visit), dropped };
 }

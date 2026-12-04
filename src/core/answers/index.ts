@@ -61,6 +61,7 @@ import { runsByDefault } from "../../shared/approvalRules";
 import { appliedAsAsked, appliedRequests } from "../../shared/askedChanges";
 import { PICTURE_DATA_URL, quoteKey } from "../../shared/askedQuote";
 import { citationNode, withCitations } from "../../shared/blockJson";
+import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { type LiveDocument, shownDocumentName } from "../../shared/citations";
 import { type CitedSentence, citedSentences } from "../../shared/citedSentences";
 import { sameWords, yoursLine } from "../../shared/commands";
@@ -2200,7 +2201,9 @@ export function createAnswers(options: AnswersOptions) {
                     final ? () => undefined : undefined,
                   )
                 : drawn;
-              return asGenerated(final ? withMissingNumbers(figured) : figured);
+              return asGenerated(
+                placeCitationsInBlocks(final ? withMissingNumbers(figured) : figured).blocks,
+              );
             },
             citations: () => {
               const found: MarkedCitation[] = [];
@@ -3464,7 +3467,12 @@ export function createAnswers(options: AnswersOptions) {
                 );
                 // An Analysis's own table names the rows and files it read, so content that gives one isn't uncited.
                 const bound = withAnalysisTables(uncited, markerRuns);
-                const blocks = asGenerated(bound);
+                const placed = placeCitationsInBlocks(bound);
+                for (const dropped of placed.dropped) {
+                  if (dropped.attrs?.check === "not-found") notFound = Math.max(0, notFound - 1);
+                  else found = Math.max(0, found - 1);
+                }
+                const blocks = asGenerated(placed.blocks);
                 return {
                   blocks,
                   cited: found + notFound + countBoundTables(bound),

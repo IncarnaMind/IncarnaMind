@@ -7924,7 +7924,7 @@ export function createAgentAccess(
             minted.push(token);
           }
         }
-        byKey.set(key, minted.length > 0 ? minted.join(" ") : null);
+        byKey.set(key, minted.length > 0 ? minted.join("") : null);
         continue;
       }
       if (tag.ref === "" || tag.quote === "" || tag.quote.length > MAX_QUOTE_CHARS) {
