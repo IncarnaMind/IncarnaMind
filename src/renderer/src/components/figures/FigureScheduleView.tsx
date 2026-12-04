@@ -1,6 +1,11 @@
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Citation, FigureSchedule, FigureScheduleRow } from "../../../../core/api";
+import {
+  gateFigureScheduleRow,
+  isWallBlocked,
+  withheldDocumentLabel,
+} from "../../../../core/checkRecord/wallGate";
 import { formatDateTime } from "../../../../shared/dates";
 import {
   checkedByText,
@@ -21,6 +26,7 @@ import { useNotices } from "../../notices";
 import { extendThroughRows, useSelectedOn, useSelection, useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
 import { moveThroughRows } from "../../treeKeys";
+import { rendererWallGate } from "../../walls";
 import { SortLineIcon } from "../icons";
 import { buttonStyle } from "../ui";
 import { FigureScheduleRowView } from "./FigureScheduleRowView";
@@ -127,21 +133,71 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
       t("figures.status"),
       t("figures.checkedBy"),
     ];
+    const store = useAppStore.getState();
+    const folderId = store.minds?.find((each) => each.id === mindId)?.folderId ?? null;
+    const gate = rendererWallGate(store.library ?? null, store.documents, folderId);
     const body = copied.map((line) => {
+      const parent = gateFigureScheduleRow(line.parent, gate, null, t);
+      const isParent = line.id === line.parent.id;
+      if (isParent) {
+        const withheld = "withheldDocument" in parent;
+        const shows = lineShows({ ...line, parent }, language);
+        const status = shows.status;
+        return [
+          String(parent.number),
+          shows.name,
+          withheld ? "" : (shows.value ?? ""),
+          withheld
+            ? (parent.withheldDocument ?? "")
+            : shows.formula !== null
+              ? `${t("figures.calculated")} · ${shows.formula}`
+              : shows.citation
+                ? sourceText(shows.citation, { language, documents }).text
+                : "",
+          withheld ? "" : (shows.difference ?? ""),
+          status
+            ? !withheld && status.why
+              ? `${t(status.word)}: ${t(status.why)}`
+              : t(status.word)
+            : "",
+          checkedByText(parent, language),
+        ];
+      }
       const shows = lineShows(line, language);
       const status = shows.status;
+      const lineWalled =
+        "withheldDocument" in parent ||
+        (gate.hasWall &&
+          ((shows.citation !== null && isWallBlocked(gate.checkCitation(shows.citation))) ||
+            (line.input?.unitStatement?.citation !== undefined &&
+              isWallBlocked(gate.checkCitation(line.input.unitStatement.citation))) ||
+            (line.range !== undefined && isWallBlocked(gate.checkCitation(line.range.citation)))));
+      const sourceOutcome =
+        shows.citation !== null
+          ? gate.checkCitation(shows.citation)
+          : line.range !== undefined
+            ? gate.checkCitation(line.range.citation)
+            : null;
       return [
-        line.id === line.parent.id ? String(line.parent.number) : "",
+        "",
         shows.name,
-        shows.value ?? "",
-        shows.formula !== null
-          ? `${t("figures.calculated")} · ${shows.formula}`
-          : shows.citation
-            ? sourceText(shows.citation, { language, documents }).text
-            : "",
-        shows.difference ?? "",
-        status ? (status.why ? `${t(status.word)}: ${t(status.why)}` : t(status.word)) : "",
-        line.id === line.parent.id ? checkedByText(line.parent, language) : "",
+        lineWalled ? "" : (shows.value ?? ""),
+        lineWalled
+          ? "withheldDocument" in parent && parent.withheldDocument
+            ? parent.withheldDocument
+            : withheldDocumentLabel(sourceOutcome?.walledFolder ?? "", t)
+          : shows.formula !== null
+            ? `${t("figures.calculated")} · ${shows.formula}`
+            : shows.citation
+              ? sourceText(shows.citation, { language, documents }).text
+              : "",
+        lineWalled ? "" : (shows.difference ?? ""),
+        status
+          ? !lineWalled && status.why
+            ? `${t(status.word)}: ${t(status.why)}`
+            : t(status.word)
+          : "",
+        "",
       ];
     });
     const escaped = (text: string) =>

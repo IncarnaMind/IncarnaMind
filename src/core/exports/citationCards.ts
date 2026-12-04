@@ -39,7 +39,7 @@ import type {
   RecheckResult,
   TranscriptSpeakers,
 } from "../api";
-import { gateCitation, type WallGate } from "../checkRecord/wallGate";
+import { gateCitation, type WallGate, withheldDocumentLabel } from "../checkRecord/wallGate";
 import { looksLikeHeader } from "../documents/formats/grid";
 import type { Language } from "../language";
 
@@ -126,7 +126,38 @@ export function citationCard(
     isTranscriptLocation(citationLocation(attributes))
       ? recheck(attributes, state.documentId)
       : null;
-  const quote = ownBlocked ? "" : (attributes.quote?.trim() ?? "");
+  if (ownBlocked) {
+    const withheld = withheldDocumentLabel(gated.own.walledFolder ?? "", t);
+    const heading =
+      state.check === "found"
+        ? t("aiStatement.citations.found")
+        : state.check === "not-found"
+          ? t("citation.badge.notFound.unknown")
+          : headingOf(
+              state,
+              {
+                ...attributes,
+                documentId: null,
+                documentName: null,
+                pageFrom: null,
+                pageTo: null,
+                location: null,
+              },
+              t,
+            );
+    return {
+      check: state.check,
+      heading,
+      source: withheld,
+      dated: state.check !== "checking" && state.check !== "cant-check",
+      verdict: null,
+      spoken: withheld,
+      quote: "",
+      changedAfterCited: false,
+      content: { kind: "missing", quote: "" },
+    };
+  }
+  const quote = attributes.quote?.trim() ?? "";
   const name = citedName(
     {
       ...attributes,
@@ -156,17 +187,15 @@ export function citationCard(
       : name,
     quote,
     changedAfterCited: changedSinceCited(state.changedAfterCited, attributes, read),
-    content: ownBlocked
-      ? { kind: "missing", quote: "" }
-      : contentOf(
-          quote,
-          // A Document deleted and added again is the same content under a new id.
-          units({ ...attributes, documentId: state.documentId ?? attributes.documentId ?? null }),
-          address,
-          citedTextKept(attributes, kept),
-          t,
-          citedSpeakers(attributes, documents),
-        ),
+    content: contentOf(
+      quote,
+      // A Document deleted and added again is the same content under a new id.
+      units({ ...attributes, documentId: state.documentId ?? attributes.documentId ?? null }),
+      address,
+      citedTextKept(attributes, kept),
+      t,
+      citedSpeakers(attributes, documents),
+    ),
   };
 }
 

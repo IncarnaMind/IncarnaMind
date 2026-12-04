@@ -14,7 +14,7 @@ import {
   type CalculatedFigureAttributes,
   type RetainedFigureAnalysis,
 } from "../../../core/api";
-import { createWallGate } from "../../../core/checkRecord/wallGate";
+import { canShowPassage, type WallGate } from "../../../core/checkRecord/wallGate";
 import { InvalidInputError } from "../../../core/errors";
 import type { NodeJSON } from "../../../shared/blockJson";
 import { readCalculatedFigureAttributes } from "../../../shared/calculatedFigures";
@@ -29,7 +29,7 @@ import { withoutInertBrackets } from "../../../shared/inertBrackets";
 import type { SourceContext } from "../../../shared/sources";
 import { languageNow } from "../i18n";
 import { useAppStore } from "../store";
-import { hasWallOutsideFolder, keptInsideName } from "../walls";
+import { rendererWallGate } from "../walls";
 import { addFootnotes, copiedText, gateCopiedCitations, wordFootnoteHtml } from "./copyNotes";
 
 export function sourceContext(): SourceContext {
@@ -56,18 +56,28 @@ export function reportCopyNotice(): void {
   useAppStore.getState().reportError(new InvalidInputError({ key: "error.figure.copyIncomplete" }));
 }
 
-const analysisFigure = (node: ProseMirrorNode) =>
+const calculatedFigureAttrs = (node: ProseMirrorNode) =>
   node.type.name === CALCULATED_FIGURE_NODE ? readCalculatedFigureAttributes(node.attrs) : null;
+
+/** Every calculated figure a node is or holds, with its node. */
+function eachCalculatedFigure(
+  node: ProseMirrorNode,
+  visit: (node: ProseMirrorNode, figure: CalculatedFigureAttributes) => void,
+): void {
+  const own = calculatedFigureAttrs(node);
+  if (own) visit(node, own);
+  node.forEach((child) => {
+    eachCalculatedFigure(child, visit);
+  });
+}
 
 /** Every Analysis figure a node is or holds, with its node. */
 function eachAnalysisFigure(
   node: ProseMirrorNode,
   visit: (node: ProseMirrorNode, figure: CalculatedFigureAttributes) => void,
 ): void {
-  const own = analysisFigure(node);
-  if (own?.figure.analysis) visit(node, own);
-  node.forEach((child) => {
-    eachAnalysisFigure(child, visit);
+  eachCalculatedFigure(node, (found, figure) => {
+    if (figure.figure.analysis) visit(found, figure);
   });
 }
 
@@ -81,13 +91,100 @@ function analysisFigureIds(fragment: Fragment): string[] {
   return ids;
 }
 
+function isRunWallBlocked(
+  run: RetainedFigureAnalysis,
+  gate: WallGate,
+  libraryLoaded: boolean,
+): boolean {
+  if (!libraryLoaded) return true;
+  if (gate.seesAllDocuments) return false;
+  for (const input of run.inputs) {
+    if (input.kind === "figure") {
+      if (!canShowPassage(input.input.citation, gate)) return true;
+      if (input.input.unitStatement && !canShowPassage(input.input.unitStatement.citation, gate)) {
+        return true;
+      }
+    } else if (!canShowPassage(input.citation, gate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isFigureWallBlocked(
+  attrs: CalculatedFigureAttributes,
+  runsById: ReadonlyMap<string, RetainedFigureAnalysis>,
+  gate: WallGate,
+  libraryLoaded: boolean,
+): boolean {
+  if (!libraryLoaded) return true;
+  if (gate.seesAllDocuments) return false;
+  const { figure } = attrs;
+  for (const input of figure.inputs) {
+    if (!canShowPassage(input.citation, gate)) return true;
+    if (input.unitStatement && !canShowPassage(input.unitStatement.citation, gate)) return true;
+  }
+  if (figure.workbook) {
+    const cellInput = figure.workbook.cell.input;
+    const textCite = figure.workbook.text?.citation ?? null;
+    if (cellInput) {
+      if (!canShowPassage(cellInput.citation, gate)) return true;
+      if (cellInput.unitStatement && !canShowPassage(cellInput.unitStatement.citation, gate)) {
+        return true;
+      }
+    }
+    if (textCite && !canShowPassage(textCite, gate)) return true;
+    if (figure.inputs.length === 0 && !cellInput && !textCite) return true;
+  }
+  if (figure.analysis) {
+    const run = attrs.analysisId !== null ? runsById.get(attrs.analysisId) : undefined;
+    if (!run || isRunWallBlocked(run, gate, libraryLoaded)) return true;
+  }
+  return false;
+}
+
+/** Strips blocked Analysis table bindings and markers from a fragment before serialization (#4059). */
+function stripBlockedTablesNode(
+  node: ProseMirrorNode,
+  blockedRunIds: ReadonlySet<string>,
+  dropAll: boolean,
+): ProseMirrorNode[] {
+  if (node.type.name === ANALYSIS_TABLE_NODE) {
+    const binding = readTableBinding(node.attrs[ANALYSIS_TABLE_ATTRIBUTE]);
+    if (dropAll || (binding !== null && blockedRunIds.has(binding.id))) return [];
+    return [node];
+  }
+  if (node.isLeaf) return [node];
+  const children = Fragment.fromArray(
+    node.content.content.flatMap((child) => stripBlockedTablesNode(child, blockedRunIds, dropAll)),
+  );
+  if (node.type.name === "table") {
+    const binding = readTableBinding(node.attrs[ANALYSIS_TABLE_ATTRIBUTE]);
+    if (binding !== null && (dropAll || blockedRunIds.has(binding.id))) {
+      return [
+        node.type.create({ ...node.attrs, [ANALYSIS_TABLE_ATTRIBUTE]: null }, children, node.marks),
+      ];
+    }
+  }
+  return [node.copy(children)];
+}
+
+const stripBlockedTables = (
+  fragment: Fragment,
+  blockedRunIds: ReadonlySet<string>,
+  dropAll: boolean,
+) =>
+  Fragment.fromArray(
+    fragment.content.flatMap((node) => stripBlockedTablesNode(node, blockedRunIds, dropAll)),
+  );
+
 /** The node, with the figures `plain` names written as the value each shows. */
 function asPlainText(
   node: ProseMirrorNode,
   plain: ReadonlySet<string>,
   schema: Schema,
 ): ProseMirrorNode[] {
-  const read = analysisFigure(node);
+  const read = calculatedFigureAttrs(node);
   if (read && plain.has(read.id)) return [schema.text(read.figure.shown, node.marks)];
   if (node.isLeaf) return [node];
   return [
@@ -181,15 +278,56 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             const base = DOMSerializer.fromSchema(this.editor.schema);
             const serializer = new DOMSerializer(base.nodes, base.marks);
             serializer.serializeFragment = (fragment, options, target) => {
-              let out = base.serializeFragment(fragment, options, target);
-              const blocks = clipboardBlocks(fragment);
-              const carrier = (runs: readonly RetainedFigureAnalysis[]) => {
-                if (runs.length === 0) return;
-                const span = (options?.document ?? document).createElement("span");
-                span.setAttribute(FIGURE_RUNS_ATTRIBUTE, JSON.stringify(runs));
-                span.hidden = true;
-                out.appendChild(span);
-              };
+              const state = useAppStore.getState();
+              const library = state.library ?? null;
+              const libraryLoaded = library !== null;
+              const folderId = this.options.folderId?.() ?? null;
+              const gate = rendererWallGate(library, state.documents, folderId);
+
+              let working = fragment;
+              if (!gate.seesAllDocuments || !libraryLoaded) {
+                const rawBlocks = clipboardBlocks(fragment);
+                const hasFigures = calculatedFiguresIn(rawBlocks).length > 0;
+                const rawBoundTables = boundTablesIn(rawBlocks);
+                let availableRuns: readonly RetainedFigureAnalysis[] = [];
+                if (hasFigures || rawBoundTables.length > 0) {
+                  try {
+                    availableRuns = this.options.figureRuns(rawBlocks);
+                  } catch {
+                    availableRuns = [];
+                  }
+                }
+                const runsById = new Map(availableRuns.map((run) => [run.id, run]));
+                const wallPlain = new Set<string>();
+                fragment.forEach((top) => {
+                  eachCalculatedFigure(top, (_node, attrs) => {
+                    if (isFigureWallBlocked(attrs, runsById, gate, libraryLoaded)) {
+                      wallPlain.add(attrs.id);
+                    }
+                  });
+                });
+                const blockedRunIds = new Set<string>();
+                for (const run of availableRuns) {
+                  if (isRunWallBlocked(run, gate, libraryLoaded)) blockedRunIds.add(run.id);
+                }
+                for (const bound of rawBoundTables) {
+                  const run = runsById.get(bound.id);
+                  if (!run || isRunWallBlocked(run, gate, libraryLoaded)) {
+                    blockedRunIds.add(bound.id);
+                  }
+                }
+                if (wallPlain.size > 0) {
+                  working = plainFragment(working, wallPlain, this.editor.schema);
+                }
+                if (!libraryLoaded || blockedRunIds.size > 0) {
+                  working = stripBlockedTables(working, blockedRunIds, !libraryLoaded);
+                }
+              }
+
+              let left = working;
+              let runs: RetainedFigureAnalysis[] = [];
+              let failure: unknown = null;
+              const blocks = clipboardBlocks(working);
               // An Analysis's table goes with the record of its run, as an Analysis figure does (#2378).
               if (
                 calculatedFiguresIn(blocks).some(({ figure }) => figure.analysis) ||
@@ -198,8 +336,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                 // Each Analysis figure is tried on its own: one whose saved inputs are complete
                 // keeps its node and record, whatever shares its Block (#2378).
                 const plain = new Set<string>();
-                let failure: unknown = null;
-                fragment.forEach((top) => {
+                working.forEach((top) => {
                   eachAnalysisFigure(top, (node, figure) => {
                     const one = clipboardBlocks(Fragment.from(node));
                     try {
@@ -215,52 +352,54 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                     `Copying ${plain.size} calculated figure${plain.size === 1 ? "" : "s"} as text: their saved inputs are incomplete.`,
                     failure,
                   );
-                let left =
-                  plain.size > 0 ? plainFragment(fragment, plain, this.editor.schema) : fragment;
-                let runs: RetainedFigureAnalysis[] = [];
+                left = plain.size > 0 ? plainFragment(working, plain, this.editor.schema) : working;
                 try {
                   const leftBlocks = clipboardBlocks(left);
-                  runs = readFigureRunClosure(leftBlocks, this.options.figureRuns(leftBlocks));
+                  runs = readFigureRunClosure(
+                    leftBlocks,
+                    this.options.figureRuns(leftBlocks),
+                  ).filter((run) => !isRunWallBlocked(run, gate, libraryLoaded));
                 } catch (error) {
                   // What is left can't be read together: every Analysis figure is its value.
                   failure ??= error;
                   left = plainFragment(
-                    fragment,
-                    new Set(analysisFigureIds(fragment)),
+                    working,
+                    new Set(analysisFigureIds(working)),
                     this.editor.schema,
                   );
                   runs = [];
                   console.error("Copying a figure: its saved inputs couldn't be read.", error);
                 }
-                if (left !== fragment) out = base.serializeFragment(left, options, target);
-                carrier(runs);
-                if (failure !== null) {
-                  const marker = (options?.document ?? document).createElement("span");
-                  marker.setAttribute(COPY_INCOMPLETE_ATTRIBUTE, "");
-                  marker.hidden = true;
-                  out.appendChild(marker);
-                }
               }
-              const state = useAppStore.getState();
-              const documents = state.documents ?? [];
-              const library = state.library ?? null;
-              const folderId = this.options.folderId?.() ?? null;
-              gateCopiedCitations(
-                out,
-                fragment,
-                createWallGate({
-                  documents,
-                  keptInside: (id) => keptInsideName(library, id, folderId),
-                  hasWall: hasWallOutsideFolder(library, folderId),
-                }),
-              );
-              addFootnotes(out, fragment, sourceContext());
+
+              const out = base.serializeFragment(left, options, target);
+              if (runs.length > 0) {
+                const span = (options?.document ?? document).createElement("span");
+                span.setAttribute(FIGURE_RUNS_ATTRIBUTE, JSON.stringify(runs));
+                span.hidden = true;
+                out.appendChild(span);
+              }
+              if (failure !== null) {
+                const marker = (options?.document ?? document).createElement("span");
+                marker.setAttribute(COPY_INCOMPLETE_ATTRIBUTE, "");
+                marker.hidden = true;
+                out.appendChild(marker);
+              }
+              gateCopiedCitations(out, left, gate, languageNow());
+              addFootnotes(out, left, sourceContext(), gate);
               return out;
             };
             return serializer;
           })(),
-          clipboardTextSerializer: (slice, view) =>
-            copiedText(slice.content, view.state.schema, sourceContext()),
+          clipboardTextSerializer: (slice, view) => {
+            const state = useAppStore.getState();
+            const gate = rendererWallGate(
+              state.library ?? null,
+              state.documents,
+              this.options.folderId?.() ?? null,
+            );
+            return copiedText(slice.content, view.state.schema, sourceContext(), gate);
+          },
         },
       }),
     ];

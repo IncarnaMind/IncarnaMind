@@ -28,7 +28,13 @@ const state = vi.hoisted(() => ({
   copied: vi.fn(),
 }));
 vi.mock("../../src/renderer/src/store", () => {
-  const store = { documents: [], settings: { language: "en" }, reportError: state.reportError };
+  const store = {
+    library: { groups: [], documentWalls: {} },
+    documents: [],
+    minds: [],
+    settings: { language: "en" },
+    reportError: state.reportError,
+  };
   return {
     useAppStore: Object.assign((selector: (state: typeof store) => unknown) => selector(store), {
       getState: () => store,

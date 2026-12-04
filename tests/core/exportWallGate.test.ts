@@ -11,7 +11,13 @@ import { parseHTML } from "linkedom";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import type { Core, Document, ExportMindOptions, RecordCiteResult } from "../../src/core";
+import type { OwnAiRunner } from "../../src/core/adapters";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
+import {
+  CALCULATED_FIGURE_NODE,
+  COMPARISON_TABLE_NODE,
+  MIND_SETTINGS_FIELD,
+} from "../../src/core/api";
 import { createWallGate } from "../../src/core/checkRecord/wallGate";
 import { citationCard } from "../../src/core/exports/citationCards";
 import { footnoteOf } from "../../src/core/exports/index";
@@ -19,7 +25,9 @@ import { failedSentences } from "../../src/core/exports/sentenceChecks";
 import { pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import { emptyFigureFinding } from "../../src/shared/figureChecks";
 import { readFigures } from "../../src/shared/figures";
+import { FORMULA_VERSION } from "../../src/shared/formula";
 import { translate } from "../../src/shared/i18n";
+import { setBibliographyShown } from "../../src/shared/mindBibliography";
 import { agentsAdapter, connectLegacyAgent, resultText } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
@@ -125,12 +133,13 @@ async function inspectSharePage(
   return { result, html, document: parseHTML(html).document };
 }
 
-async function setupFixture(language: "en" | "zh-CN", withAgents = false) {
+async function setupFixture(language: "en" | "zh-CN", withAgents = false, ownAi?: OwnAiRunner) {
   const dataDir = await createTempDataFolder();
   const { printed, printer } = fakePrinter();
   const core = startCore(dataDir, {
     printer,
     ...(withAgents ? { agents: await agentsAdapter(dataDir) } : {}),
+    ...(ownAi ? { ownAi } : {}),
   });
   await core.updateSettings({ user: { language } });
   if (withAgents) await core.setAgentsEnabled(true);
@@ -488,36 +497,44 @@ describe.each(["en", "zh-CN"] as const)(
       const fx = await setupFixture(language);
       await fx.wallSecret();
 
-      // 1. Word file WITH comments: secretFigure in NONE of the .docx parts; verdicts and visible Open Report stay.
+      // 1. Word file WITH comments: secretFigure and walled source name/location in NONE of the .docx parts; verdicts and visible Open Report stay.
       const docxWithComments = await inspectDocx(fx.core, fx.mind.id, {
         commentFailedChecks: true,
       });
+      const keptInside =
+        language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder";
       expect(docxWithComments.allText).not.toContain(fx.secretFigure);
+      expect(docxWithComments.allText).not.toContain(fx.secretDoc.name);
       const comments = docxWithComments.part("word/comments.xml");
+      const footnotes = docxWithComments.part("word/footnotes.xml");
       const plainContradicted =
         language === "zh-CN" ? "与文档矛盾。" : "Contradicted by your Documents.";
       const plainUnsupported = language === "zh-CN" ? "无依据。" : "Unsupported by your Documents.";
       expect(comments).toContain(plainContradicted);
       expect(comments).toContain(plainUnsupported);
+      expect(comments).toContain(keptInside);
+      expect(footnotes).toContain(keptInside);
+      expect(footnotes).not.toContain(fx.secretDoc.name);
       // Visible Open Report quote on sentence 2 (readBeyondEvidence walled) stays.
       expect(comments).toContain(fx.openQuote);
       // Visible verdict on Citation 3 (verdictDocuments: [openDoc.id]) stays.
       expect(comments).toContain(fx.visibleVerdict);
       // Visible candidate in recordCites stays; walled candidate does not.
       expect(comments).toContain(fx.openDoc.name);
-      expect(comments).not.toContain(`、${fx.secretDoc.name}`);
-      expect(comments).not.toContain(`, ${fx.secretDoc.name}`);
+      expect(comments).not.toContain(fx.secretDoc.name);
 
-      // 2. Word file WITHOUT comments: secretFigure in NONE of the .docx parts.
+      // 2. Word file WITHOUT comments: secretFigure and secretDoc.name in NONE of the .docx parts.
       const docxWithoutComments = await inspectDocx(fx.core, fx.mind.id, {
         commentFailedChecks: false,
       });
       expect(docxWithoutComments.allText).not.toContain(fx.secretFigure);
+      expect(docxWithoutComments.allText).not.toContain(fx.secretDoc.name);
       expect(docxWithoutComments.files.has("word/comments.xml")).toBe(false);
 
-      // 3. Shared page WITH citation cards: secretFigure nowhere in HTML; verdicts and visible Passages/verdicts stay.
+      // 3. Shared page WITH citation cards: secretFigure and secretDoc.name nowhere in HTML; verdicts and visible Passages/verdicts stay.
       const shared = await inspectSharePage(fx.core, fx.mind.id, { citationCards: true });
       expect(shared.html).not.toContain(fx.secretFigure);
+      expect(shared.html).not.toContain(fx.secretDoc.name);
       const contradictedHeading = language === "zh-CN" ? "与文档矛盾" : "Contradicted";
       // Card 1 (Open Report, verdictDocuments includes Secret Ledger): heading & open quote stay, verdict withheld.
       const card1 = shared.document.getElementById("card-1");
@@ -532,27 +549,43 @@ describe.each(["en", "zh-CN"] as const)(
       const card3 = shared.document.getElementById("card-3");
       expect(card3?.querySelector(".card-heading")?.textContent?.trim()).toBe(contradictedHeading);
       expect(card3?.querySelector(".card-verdict")?.textContent?.trim()).toBe(fx.visibleVerdict);
-      // Card 4 (Secret Ledger directly): heading stays, verdict/quote/passage withheld.
+      // Card 4 (Secret Ledger directly): heading stays, source/spoken show keptInside with no location, verdict/quote/passage withheld.
       const card4 = shared.document.getElementById("card-4");
       expect(card4?.querySelector(".card-heading")?.textContent?.trim()).toBe(contradictedHeading);
+      expect(card4?.querySelector(".card-source")?.textContent).toContain(keptInside);
+      expect(card4?.querySelector(".card-source")?.textContent).not.toContain("p. 1");
+      expect(card4?.querySelector(".card-source")?.textContent).not.toContain("第 1 页");
+      expect(card4?.getAttribute("aria-label")).toContain(keptInside);
+      expect(card4?.getAttribute("aria-label")).not.toContain("page 1");
+      expect(card4?.getAttribute("aria-label")).not.toContain("第 1 页");
       expect(card4?.querySelector(".card-verdict")).toBeNull();
       expect(card4?.textContent).not.toContain(fx.secretFigure);
+      const sharePreview = await fx.core.previewSharePage(fx.mind.id, {
+        format: "share-page",
+        citationCards: true,
+      });
+      expect(sharePreview.documents.map((doc) => doc.name)).not.toContain(fx.secretDoc.name);
 
-      // 4. Shared page WITHOUT citation cards, Markdown, plain HTML, PDF, and source pack carry no walled secretFigure.
+      // 4. Shared page WITHOUT citation cards, Markdown, plain HTML, PDF, and source pack carry no walled secretFigure or secretDoc.name.
       const sharedPlain = await inspectSharePage(fx.core, fx.mind.id, { citationCards: false });
       expect(sharedPlain.html).not.toContain(fx.secretFigure);
+      expect(sharedPlain.html).not.toContain(fx.secretDoc.name);
       const md = decode((await fx.core.exportMind(fx.mind.id, { format: "markdown" })).data);
       expect(md).not.toContain(fx.secretFigure);
+      expect(md).not.toContain(fx.secretDoc.name);
       const html = decode((await fx.core.exportMind(fx.mind.id, { format: "html" })).data);
       expect(html).not.toContain(fx.secretFigure);
+      expect(html).not.toContain(fx.secretDoc.name);
       await fx.core.exportMind(fx.mind.id, { format: "pdf" });
       const printedPdf = fx.printed.at(-1);
-      expect(`${printedPdf?.body ?? ""}\n${(printedPdf?.notes ?? []).join("\n")}`).not.toContain(
-        fx.secretFigure,
-      );
+      const pdfAll = `${printedPdf?.body ?? ""}\n${(printedPdf?.notes ?? []).join("\n")}`;
+      expect(pdfAll).not.toContain(fx.secretFigure);
+      expect(pdfAll).not.toContain(fx.secretDoc.name);
       await fx.core.exportMind(fx.mind.id, { format: "source-pack" });
       const printedPack = fx.printed.at(-1);
       expect(printedPack?.body ?? "").not.toContain(fx.secretFigure);
+      expect(printedPack?.body ?? "").not.toContain(fx.secretDoc.name);
+      expect(printedPack?.body ?? "").toContain(keptInside);
       expect(printedPack?.body ?? "").toContain(fx.openQuote);
 
       // 5. Figure schedule Excel export withholds walled source figures and quotes across every xlsx XML part.
@@ -747,6 +780,378 @@ describe.each(["en", "zh-CN"] as const)(
         expect(namedMind).not.toContain(fx.secretFigure);
       } finally {
         await agent.close();
+      }
+    });
+
+    // protects=Note-conversation fix requests (askInNote) gate quotes against the actual pairing's live reach and Folder walls before formatting, saving, and sending, both for immediate and held turns (#4059); fails_when=an unwalled Document outside the pairing's reach or a walled Document leaks its quote into own_ai_turns or the runner prompt.
+    test("Note-conversation fix requests (askInNote) gate quotes against the actual pairing's reach and Folder walls (F2)", async () => {
+      const prompts: string[] = [];
+      const firstRun = Promise.withResolvers<void>();
+      const ownAi: OwnAiRunner = {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        choosesModes: () => true,
+        async purge() {
+          return true;
+        },
+        async run(request) {
+          prompts.push(request.prompt);
+          request.started?.();
+          if (prompts.length === 1) await firstRun.promise;
+          return { kind: "finished", reply: "Done." };
+        },
+      };
+      const fx = await setupFixture(language, true, ownAi);
+      const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+      const otherFolder = await fx.core.createLibraryGroup({ name: "Other Work", description: "" });
+      const [otherDoc] = await addAndProcess(fx.core, [
+        await writeSourceFile(
+          fx.sources,
+          "Other Memo.txt",
+          "Other memo states capex was $444,000.",
+        ),
+      ]);
+      if (!otherDoc) throw new Error("Expected Other Memo Document");
+      await fx.core.moveToFolder({
+        mindIds: [fx.mind.id],
+        documentIds: [fx.openDoc.id],
+        folderId: openFolder.id,
+      });
+      await fx.core.assignDocumentGroup(otherDoc.id, otherFolder.id);
+      await fx.wallSecret();
+
+      const sOpen = "Gross margin reached 40% in Q3.";
+      const sOther = "Capex was zero in Q3.";
+      const client = await connectToMind(fx.core, fx.mind.id);
+      writeMind(client, [
+        ...fx.blocks,
+        paragraph(
+          text(sOpen, [
+            checkMark(
+              [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+              "c-open-only",
+              "contradicted",
+              sOpen,
+              { says: fx.visibleVerdict, evidence: fx.openEvidence },
+            ),
+          ]),
+        ),
+        paragraph(
+          text(sOther, [
+            checkMark(
+              [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+              "c-other-reach",
+              "contradicted",
+              sOther,
+              {
+                says: "Other memo states capex was $444,000.",
+                evidence: fx.openEvidence,
+                readBeyondEvidence: [otherDoc.id],
+              },
+            ),
+          ]),
+        ),
+      ]);
+      await client.settled();
+
+      const { pairing } = await fx.core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [openFolder.id],
+        propose: true,
+      });
+      await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+
+      const fixSentences = [
+        {
+          sentence: sOther,
+          verdict: "contradicted" as const,
+          checkId: "c-other-reach",
+          quote: "Other memo states capex was $444,000.",
+        },
+        {
+          sentence: "Net debt was zero in Q3.",
+          verdict: "contradicted" as const,
+          checkId: "c-secret",
+          quote: fx.secretQuote,
+        },
+        {
+          sentence: sOpen,
+          verdict: "contradicted" as const,
+          checkId: "c-open-only",
+          quote: fx.openQuote,
+        },
+      ];
+
+      const started = await fx.core.askInNote({
+        mindId: fx.mind.id,
+        words: "",
+        pairingId: pairing.id,
+        fixAsk: true,
+        fix: { sentences: fixSentences, language },
+      });
+      expect(started.kind).toBe("started");
+      if (started.kind !== "started") return;
+
+      // Held turn while first turn is running also gates against the pairing's reach and walls.
+      const held = await fx.core.askInNote({
+        mindId: fx.mind.id,
+        words: "",
+        pairingId: pairing.id,
+        conversationId: started.conversationId,
+        fixAsk: true,
+        fix: { sentences: fixSentences, language },
+      });
+      expect(held.kind).toBe("sent");
+      firstRun.resolve();
+
+      const turns = await fx.core.noteConversation(started.conversationId);
+      expect(turns.length).toBeGreaterThanOrEqual(2);
+      for (const turn of turns) {
+        expect(turn.request).toContain(sOther);
+        expect(turn.request).not.toContain("$444,000");
+        expect(turn.request).not.toContain(fx.secretFigure);
+        expect(turn.request).toContain(fx.openQuote);
+      }
+      expect(prompts[0]).not.toContain("$444,000");
+      expect(prompts[0]).not.toContain(fx.secretFigure);
+      expect(prompts[0]).toContain(fx.openQuote);
+    });
+
+    // protects=walled Citations withhold their source name and location across Word (comments, footnotes, Bibliography, listed citations, APA), shared page (found, not-found, contradicted cards), source pack, and Comparison exports (#4059); fails_when=any export reveals the walled Document's name or page location.
+    test("withholds walled Citation source name and location across Bibliography, listed, APA, not-found/found cards, and Comparison exports (F4)", async () => {
+      const fx = await setupFixture(language);
+      const client = await connectToMind(fx.core, fx.mind.id);
+      const tableId = randomUUID();
+      const qId = randomUUID();
+      writeMind(client, [
+        paragraph(
+          text("Direct found "),
+          citationNode(fx.secretDoc, "found", fx.secretQuote, {
+            pageFrom: 7,
+            pageTo: 7,
+            location: { kind: "page", from: 7, to: 7 },
+          }),
+          text(" Direct missing "),
+          citationNode(fx.secretDoc, "not-found", fx.secretQuote, {
+            pageFrom: 8,
+            pageTo: 8,
+            location: { kind: "page", from: 8, to: 8 },
+          }),
+          text(" Open found "),
+          citationNode(fx.openDoc, "found", fx.openQuote, {
+            pageFrom: 2,
+            pageTo: 2,
+            location: { kind: "page", from: 2, to: 2 },
+          }),
+          text(" Workbook figure "),
+          {
+            type: CALCULATED_FIGURE_NODE,
+            attrs: {
+              id: "fig-wb-secret",
+              analysisId: null,
+              figure: {
+                label: "Secret Workbook Total",
+                formula: "",
+                inputs: [
+                  {
+                    name: "b2",
+                    label: "Secret Debt",
+                    citation: {
+                      passageId: `p-${fx.secretDoc.id}`,
+                      documentId: fx.secretDoc.id,
+                      documentName: fx.secretDoc.name,
+                      contentHash: fx.secretDoc.contentHash,
+                      pageFrom: 7,
+                      pageTo: 7,
+                      location: { kind: "page", from: 7, to: 7 },
+                      quote: fx.secretQuote,
+                      check: "found",
+                      checkReason: null,
+                    },
+                    number: {
+                      chars: "914,200",
+                      at: fx.secretQuote.indexOf("914,200"),
+                      value: 914200,
+                      scale: 1,
+                      scaleWord: null,
+                      unit: { kind: "plain" },
+                      decimals: 0,
+                      approximate: false,
+                      reading: null,
+                    },
+                    cell: { sheet: "SecretSheet", ref: "B2", stored: 914200 },
+                    unitStatement: null,
+                  },
+                ],
+                value: 914200,
+                unit: { kind: "plain" },
+                approximate: false,
+                shown: "914,200",
+                show: { language, as: "number", decimals: 0, scale: null },
+                literals: [],
+                engine: FORMULA_VERSION,
+                written: null,
+                workbook: {
+                  cell: {
+                    sheet: "SecretSheet",
+                    ref: "B4",
+                    label: "Total Debt",
+                    formula: "SUM(B2:B3)",
+                    value: 914200,
+                    input: {
+                      name: "b4",
+                      label: "Total Debt",
+                      citation: {
+                        passageId: `p-${fx.secretDoc.id}`,
+                        documentId: fx.secretDoc.id,
+                        documentName: fx.secretDoc.name,
+                        contentHash: fx.secretDoc.contentHash,
+                        pageFrom: 7,
+                        pageTo: 7,
+                        location: { kind: "page", from: 7, to: 7 },
+                        quote: fx.secretQuote,
+                        check: "found",
+                        checkReason: null,
+                      },
+                      number: {
+                        chars: "914,200",
+                        at: fx.secretQuote.indexOf("914,200"),
+                        value: 914200,
+                        scale: 1,
+                        scaleWord: null,
+                        unit: { kind: "plain" },
+                        decimals: 0,
+                        approximate: false,
+                        reading: null,
+                      },
+                      cell: { sheet: "SecretSheet", ref: "B4", stored: 914200 },
+                      unitStatement: null,
+                    },
+                  },
+                  steps: [],
+                  formulaCells: 1,
+                  moreInputs: 0,
+                  saved: 914200,
+                  savedShown: "914,200",
+                  text: null,
+                  changes: [],
+                  kept: [],
+                  engine: 1,
+                },
+              },
+            },
+          },
+        ),
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: {
+            id: tableId,
+            title: "Debt Comparison",
+            questions: [{ id: qId, text: "Debt", name: "Debt" }],
+          },
+          content: [
+            {
+              type: "comparisonRow",
+              attrs: { documentId: fx.secretDoc.id, documentName: fx.secretDoc.name },
+              content: [
+                {
+                  type: "comparisonCell",
+                  attrs: { questionId: qId, status: "done" },
+                  content: [
+                    paragraph(
+                      text("Reported figure "),
+                      citationNode(fx.secretDoc, "found", fx.secretQuote, {
+                        pageFrom: 9,
+                        pageTo: 9,
+                        location: { kind: "page", from: 9, to: 9 },
+                      }),
+                    ),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      await client.settled();
+      await fx.wallSecret();
+
+      const keptInside =
+        language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder";
+
+      // Word with Bibliography and comments
+      client.doc.transact(() => {
+        setBibliographyShown(client.doc.getMap<unknown>(MIND_SETTINGS_FIELD), true);
+      });
+      await client.settled();
+      const withBib = await inspectDocx(fx.core, fx.mind.id, { commentFailedChecks: true });
+      expect(withBib.allText).not.toContain(fx.secretDoc.name);
+      expect(withBib.allText).not.toContain("SecretSheet");
+      expect(withBib.allText).not.toContain("SUM(B2:B3)");
+      expect(withBib.allText).not.toContain("p. 7");
+      expect(withBib.allText).not.toContain("p. 8");
+      expect(withBib.allText).not.toContain("p. 9");
+      expect(withBib.allText).not.toContain("第 7 页");
+      expect(withBib.allText).not.toContain("第 8 页");
+      expect(withBib.allText).toContain(keptInside);
+      expect(withBib.allText).toContain(fx.openDoc.name);
+
+      // Word with listed citations
+      const listed = await inspectDocx(fx.core, fx.mind.id, {
+        citationPlace: "list",
+        commentFailedChecks: true,
+      });
+      expect(listed.allText).not.toContain(fx.secretDoc.name);
+      expect(listed.allText).not.toContain("p. 7");
+      expect(listed.allText).not.toContain("第 7 页");
+      expect(listed.allText).toContain(keptInside);
+
+      // Word with non-Numbered citation style (APA)
+      await fx.core.setMindCitationStyle(fx.mind.id, "apa");
+      const apa = await inspectDocx(fx.core, fx.mind.id, { commentFailedChecks: true });
+      expect(apa.allText).not.toContain(fx.secretDoc.name);
+      expect(apa.allText).not.toContain("SecretSheet");
+      expect(apa.allText).not.toContain("SUM(B2:B3)");
+      expect(apa.allText).not.toContain("p. 7");
+      expect(apa.allText).not.toContain("p. 8");
+      expect(apa.allText).toContain(keptInside);
+      await fx.core.setMindCitationStyle(fx.mind.id, "numbered");
+
+      // Shared page: found & not-found walled cards show keptInside and zero location/doc name
+      const shared = await inspectSharePage(fx.core, fx.mind.id, { citationCards: true });
+      expect(shared.html).not.toContain(fx.secretDoc.name);
+      expect(shared.html).not.toContain("p. 7");
+      expect(shared.html).not.toContain("p. 8");
+      expect(shared.html).not.toContain("page 7");
+      expect(shared.html).not.toContain("page 8");
+      expect(shared.html).not.toContain("第 7 页");
+      expect(shared.html).not.toContain("第 8 页");
+      expect(shared.html).toContain(keptInside);
+
+      // Comparison XLSX and CSV exports withhold walled Document name, location, and quote
+      const savedXlsx = await fx.core.saveComparisonExport({ mindId: fx.mind.id, tableId });
+      expect(savedXlsx.status).toBe("saved");
+      if (savedXlsx.status === "saved") {
+        const xml = [...unzip(await readFile(savedXlsx.file.path)).entries()]
+          .filter(([name]) => name.endsWith(".xml"))
+          .map(([, bytes]) => bytes.toString("utf8"))
+          .join("\n");
+        expect(xml).not.toContain(fx.secretDoc.name);
+        expect(xml).not.toContain(fx.secretFigure);
+        expect(xml).not.toContain("p. 9");
+        expect(xml).not.toContain("第 9 页");
+        expect(xml).toContain(keptInside);
+      }
+      const savedCsv = await fx.core.saveComparisonCsvExport({ mindId: fx.mind.id, tableId });
+      expect(savedCsv.status).toBe("saved");
+      if (savedCsv.status === "saved") {
+        const csv = await readFile(savedCsv.file.path, "utf8");
+        expect(csv).not.toContain(fx.secretDoc.name);
+        expect(csv).not.toContain(fx.secretFigure);
+        expect(csv).not.toContain("p. 9");
+        expect(csv).not.toContain("第 9 页");
+        expect(csv).toContain(keptInside);
       }
     });
 
@@ -967,6 +1372,9 @@ describe("walled stored Document id resolving by contentHash to an open live Doc
       { readableQuote: (attrs) => attrs.quote ?? null },
       gate,
     );
+    expect(walledFootnote.source).toBe("Kept inside Private Folder");
+    expect(walledFootnote.source).not.toContain("Private Copy");
+    expect(walledFootnote.source).not.toContain("p. 1");
     expect(walledFootnote.failed?.verdict).toBeNull();
     expect(walledFootnote.failed?.quote).toBeNull();
 
@@ -989,6 +1397,8 @@ describe("walled stored Document id resolving by contentHash to an open live Doc
       t,
       gate,
     });
+    expect(walledCard.source).toBe("Kept inside Private Folder");
+    expect(walledCard.spoken).toBe("Kept inside Private Folder");
     expect(walledCard.verdict).toBeNull();
     expect(walledCard.quote).toBe("");
     expect(walledCard.content).toEqual({ kind: "missing", quote: "" });

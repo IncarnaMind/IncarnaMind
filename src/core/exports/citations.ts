@@ -17,6 +17,7 @@ import {
   type FigureWriting,
   figureCited,
   figureSourcesOf,
+  figureWithheldText,
   figureWithNote,
 } from "./figures";
 
@@ -69,6 +70,7 @@ export function sharedNoteOf(inline: Inline, pending = false): string | null {
   if (inline.kind !== "citation" || pending || inline.inserted || inline.deleted) return null;
   return footnoteSubjectKey({
     documentId: inline.work.documentId,
+    documentName: inline.work.documentName ?? null,
     contentHash: inline.work.contentHash ?? null,
     location: inline.work.location,
     unverified: inline.footnote.unverified,
@@ -172,6 +174,10 @@ export async function styleCitations(
   mapInlines(blocks, (content) => {
     for (const cited of citedIn(content)) {
       if ("figure" in cited) {
+        if (figureWithheldText(cited.figure, figures) !== null) {
+          lostFigure = true;
+          continue;
+        }
         const sources = figureSourcesOf(cited.figure).map((source) => source.work);
         if (sources.length > 0) works.push(sources);
         else lostFigure = true;
@@ -210,7 +216,10 @@ export async function styleCitations(
     let at = 0;
     for (const cluster of clusters) {
       out.push(...content.slice(at, cluster.start));
-      const lost = "figure" in cluster && figureSourcesOf(cluster.figure).length === 0;
+      const lost =
+        "figure" in cluster &&
+        (figureSourcesOf(cluster.figure).length === 0 ||
+          figureWithheldText(cluster.figure, figures) !== null);
       const runs = lost ? [] : runsOf(formatted.clusters[next]?.runs ?? []);
       if (!lost) next++;
       const note = formatted.form === "note";

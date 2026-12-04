@@ -444,6 +444,8 @@ export interface ReadOptions {
   leavesApp?: boolean;
   /** The footnote for a Citation, from its node's attributes. */
   footnote(attributes: Record<string, unknown>): Footnote;
+  /** Optional wall-gated replacement for a Citation's `CitedWork` metadata (#4059). */
+  citedWork?(attributes: Record<string, unknown>): CitedWork;
   /**
    * Drop the space the editor keeps before a Citation, or the User left before
    * a footnote, so that a footnote's number goes right after the word it
@@ -465,6 +467,8 @@ export interface ReadOptions {
   comparisonText?(key: MessageKey, params?: MessageParams): string;
   /** Whether a Document was deleted: its comparison table row says its source was removed. */
   documentRemoved?(documentId: string): boolean;
+  /** Optional wall-gated replacement for a comparison row's Document column name (#4059); undefined keeps the row's normal name. */
+  comparisonRowName?(documentId: string): string | undefined;
   /**
    * Whether a comparison table's hidden columns are read. An export leaves
    * them out, as the file is for someone who shouldn't see them; every other
@@ -1053,14 +1057,15 @@ export function readComparisonTable(table: Y.XmlElement, options: ReadOptions): 
     if (!(row instanceof Y.XmlElement) || row.nodeName !== COMPARISON_ROW_NODE) continue;
     const name = stringAttribute(row, "documentName");
     const documentId = stringAttribute(row, "documentId");
-    const removed = options.documentRemoved?.(documentId) ?? false;
+    const gatedName = options.comparisonRowName?.(documentId);
+    const removed = gatedName === undefined && (options.documentRemoved?.(documentId) ?? false);
     const cells = new Map<string, Y.XmlElement>();
     for (const each of row.toArray()) {
       if (each instanceof Y.XmlElement) cells.set(stringAttribute(each, "questionId"), each);
     }
     rows.push({
       documentId,
-      name: removed ? say("comparison.row.removed", { name }) : name,
+      name: gatedName ?? (removed ? say("comparison.row.removed", { name }) : name),
       cells: questions.map((question): ComparisonCellReading => {
         const element = cells.get(question.id);
         if (!element) return { kind: "empty" };
@@ -1226,7 +1231,7 @@ function readChartBlock(element: Y.XmlElement, options: ReadOptions): Block {
     return {
       kind: "citation",
       footnote: options.footnote(attributes),
-      work: citedWork(attributes),
+      work: options.citedWork ? options.citedWork(attributes) : citedWork(attributes),
     };
   });
   const read = { kind: "chart", chart, table, sources, uncited, calculated } as const;
@@ -1388,7 +1393,7 @@ function readInlineElement(
   switch (child.nodeName) {
     case CALCULATED_FIGURE_NODE: {
       const attributes = readCalculatedFigureAttributes(child.getAttributes());
-      if (attributes) add(readFigure(attributes, child.doc));
+      if (attributes) add(readFigure(attributes, child.doc, options));
       break;
     }
     case ANALYSIS_TABLE_NODE: {
@@ -1451,7 +1456,7 @@ function readInlineElement(
       add({
         kind: "citation",
         footnote: options.footnote(attributes),
-        work: citedWork(attributes),
+        work: options.citedWork ? options.citedWork(attributes) : citedWork(attributes),
       });
       break;
     }
@@ -1485,7 +1490,11 @@ function readInlineElement(
   }
 }
 
-function readFigure(attributes: CalculatedFigureAttributes, doc: Y.Doc | null): Inline {
+function readFigure(
+  attributes: CalculatedFigureAttributes,
+  doc: Y.Doc | null,
+  options: ReadOptions,
+): Inline {
   const { figure } = attributes;
   const sources = calculatedSources(attributes, doc);
   // A figure that names an Analysis whose record the Note no longer keeps reads as its value, and
@@ -1495,17 +1504,20 @@ function readFigure(attributes: CalculatedFigureAttributes, doc: Y.Doc | null): 
   return {
     kind: "figure",
     figure,
-    sources: labelledCitations(sources).map(({ label, citation }) => ({
-      label,
-      citation,
-      work: citedWork({ ...citation }),
-    })),
+    sources: labelledCitations(sources).map(({ label, citation }) => {
+      const raw = { ...citation } as Record<string, unknown>;
+      return {
+        label,
+        citation,
+        work: options.citedWork ? options.citedWork(raw) : citedWork(raw),
+      };
+    }),
     analysis: sources.analysis?.title ?? null,
   };
 }
 
 /** What a citation style needs of a Citation: its Document, its Location and the version quoted. */
-function citedWork(attributes: Record<string, unknown>): CitedWork {
+export function citedWork(attributes: Record<string, unknown>): CitedWork {
   const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
   return {
     documentId: text(attributes.documentId),

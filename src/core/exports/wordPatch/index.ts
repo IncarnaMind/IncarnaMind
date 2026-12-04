@@ -122,6 +122,7 @@ export interface WordPatchInput {
   bibliographyHeading: string;
   sources: SourceContext;
   formatCitations(request: CitationFormatRequest): Promise<FormattedCitations>;
+  figures?: import("../figures").FigureWriting;
   /** Blocks with their charts' pictures drawn, as the native export draws them. */
   withPictures(blocks: Block[]): Promise<Block[]>;
   /** What the file says for review (#107). */
@@ -415,7 +416,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     sources: input.sources,
     format: input.formatCitations,
     unverified: input.labels.unverified,
-    figures: { footnote: options.footnote, labels: input.labels },
+    figures: input.figures ?? { footnote: options.footnote, labels: input.labels },
   });
   for (const each of order) if (each.blocks) each.blocks = await input.withPictures(each.blocks);
 

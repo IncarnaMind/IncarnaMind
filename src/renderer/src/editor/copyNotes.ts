@@ -17,11 +17,17 @@ import {
   FOOTNOTE_NODE,
   PROPOSAL_ATTRIBUTE,
 } from "../../../core/api";
-import { gateCitation, type WallGate } from "../../../core/checkRecord/wallGate";
+import {
+  gateCitation,
+  type WallGate,
+  withheldDocumentLabel,
+} from "../../../core/checkRecord/wallGate";
+import type { Language } from "../../../core/language";
 import { readChart } from "../../../shared/charts";
-import { citationSubject } from "../../../shared/citations";
+import { citationState, citationSubject } from "../../../shared/citations";
 import { FootnoteNumbering, type MarkRun, sharedMarkOf } from "../../../shared/footnoteNumbers";
 import { translate } from "../../../shared/i18n";
+import type { Translate } from "../../../shared/locations";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { type SourceContext, sourceText } from "../../../shared/sources";
 import { tableText } from "./tableText";
@@ -42,19 +48,52 @@ export function citationsIn(fragment: Fragment): Cited[] {
   return found;
 }
 
+function copiedSourceText(
+  citation: Cited,
+  context: SourceContext,
+  gate?: WallGate,
+): { text: string; link: string | null } {
+  if (gate) {
+    const gated = gateCitation(citation, gate);
+    if (gated.ownBlocked) {
+      const t: Translate = (key, params) => translate(context.language, key, params);
+      return { text: withheldDocumentLabel(gated.own.walledFolder ?? "", t), link: null };
+    }
+  }
+  return sourceText(citation, context);
+}
+
 /**
  * The number of each Citation's note: a source and place cited again has the first one's, and a
  * Citation a change still waiting adds or removes is a note of its own (#107), as every surface
  * numbers it (#2292).
  */
-export function noteNumbers(citations: readonly Cited[], context: SourceContext): number[] {
+export function noteNumbers(
+  citations: readonly Cited[],
+  context: SourceContext,
+  gate?: WallGate,
+): number[] {
   const numbering = new FootnoteNumbering();
+  const t: Translate = (key, params) => translate(context.language, key, params);
   return citations.map((citation) => {
     const pending =
       readProposalAttribute((citation as Record<string, unknown>)[PROPOSAL_ATTRIBUTE]) !== null;
-    return pending
-      ? numbering.footnote()
-      : numbering.citation(citationSubject(citation, context)).number;
+    if (pending) return numbering.footnote();
+    if (gate) {
+      const gated = gateCitation(citation, gate);
+      if (gated.ownBlocked) {
+        const state = citationState(citation, context.documents, context.kept);
+        return numbering.citation({
+          documentId: null,
+          documentName: withheldDocumentLabel(gated.own.walledFolder ?? "", t),
+          contentHash: null,
+          location: null,
+          unverified: state.check !== "found",
+          link: null,
+        }).number;
+      }
+    }
+    return numbering.citation(citationSubject(citation, context)).number;
   });
 }
 
@@ -200,12 +239,34 @@ function citationAttrsFromSpan(span: HTMLElement): Cited {
   };
 }
 
+const WALLED_CITATION_ATTRIBUTES = [
+  "data-verdict",
+  "data-verdict-documents",
+  "data-quote",
+  "data-quoted-words",
+  "data-document-id",
+  "data-document-name",
+  "data-content-hash",
+  "data-passage-id",
+  "data-page-from",
+  "data-page-to",
+  "data-location",
+  "data-your-note-at",
+  "data-check-reason",
+  "data-unsure",
+] as const;
+
 /**
- * Strips walled verdict words (and walled quotes) from copied Citation HTML attributes using the
- * shared wall gate (#4059), so clipboard HTML never carries check reasons drawn from a kept-inside
- * Folder. With no kept-inside Folder, every attribute stays as it was.
+ * Strips walled verdict words, quotes, source names, and locations from copied Citation HTML
+ * attributes using the shared wall gate (#4059), so clipboard HTML never carries check output
+ * drawn from a kept-inside Folder. With no kept-inside Folder, every attribute stays as it was.
  */
-export function gateCopiedCitations(root: ParentNode, fragment: Fragment, gate: WallGate): void {
+export function gateCopiedCitations(
+  root: ParentNode,
+  fragment: Fragment,
+  gate: WallGate,
+  language: Language = "en",
+): void {
   const citations: Cited[] = [];
   fragment.descendants((node) => {
     if (node.type.name === CITATION_NODE) citations.push(node.attrs as Cited);
@@ -214,6 +275,7 @@ export function gateCopiedCitations(root: ParentNode, fragment: Fragment, gate: 
   const spans = [...root.querySelectorAll<HTMLElement>(`span[data-type="${CITATION_NODE}"]`)];
   if (spans.length === 0) return;
   const aligned = spans.length === citations.length;
+  const t: Translate = (key, params) => translate(language, key, params);
   spans.forEach((span, index) => {
     const attrs = aligned ? (citations[index] ?? {}) : citationAttrsFromSpan(span);
     const gated = gateCitation(attrs, gate);
@@ -222,8 +284,8 @@ export function gateCopiedCitations(root: ParentNode, fragment: Fragment, gate: 
       span.removeAttribute("data-verdict-documents");
     }
     if (gated.ownBlocked) {
-      span.removeAttribute("data-quote");
-      span.removeAttribute("data-quoted-words");
+      for (const attr of WALLED_CITATION_ATTRIBUTES) span.removeAttribute(attr);
+      span.textContent = `[${withheldDocumentLabel(gated.own.walledFolder ?? "", t)}]`;
     }
   });
 }
@@ -233,7 +295,12 @@ export function gateCopiedCitations(root: ParentNode, fragment: Fragment, gate: 
  * list after it. Each Citation keeps its own element and its data, so it pastes back as one.
  * `root` is `fragment` serialized.
  */
-export function addFootnotes(root: ParentNode, fragment: Fragment, context: SourceContext): void {
+export function addFootnotes(
+  root: ParentNode,
+  fragment: Fragment,
+  context: SourceContext,
+  gate?: WallGate,
+): void {
   const citations = citationsIn(fragment);
   const spans = [
     ...root.querySelectorAll<HTMLElement>(`span[data-type="${CITATION_NODE}"]`),
@@ -243,7 +310,7 @@ export function addFootnotes(root: ParentNode, fragment: Fragment, context: Sour
   const list = document.createElement("div");
   list.setAttribute("style", "mso-element:footnote-list");
   list.setAttribute(NOTES_ATTRIBUTE, "");
-  const numbers = noteNumbers(citations, context);
+  const numbers = noteNumbers(citations, context, gate);
   const repeats = besideRepeats(fragment, numbers);
   let listed = 0;
   spans.forEach((span, index) => {
@@ -261,7 +328,7 @@ export function addFootnotes(root: ParentNode, fragment: Fragment, context: Sour
     listed = number;
     const citation = citations[index] ?? {};
     span.replaceChildren(marker(document, number, "reference"));
-    const { text, link } = sourceText(citation, context);
+    const { text, link } = copiedSourceText(citation, context, gate);
     const note = document.createElement("div");
     note.setAttribute("style", "mso-element:footnote");
     note.setAttribute("id", `ftn${number}`);
@@ -304,21 +371,77 @@ function withRowsAsTable(fragment: Fragment, schema: Schema): Fragment {
     : fragment;
 }
 
+function hasFootnoteCitation(fragment: Fragment): boolean {
+  let found = false;
+  fragment.descendants((node) => {
+    if (node.type.name === FOOTNOTE_NODE) {
+      node.descendants((child) => {
+        if (child.type.name === CITATION_NODE) found = true;
+        return !found;
+      });
+      return false;
+    }
+    return !found;
+  });
+  return found;
+}
+
 /** "" when the copy holds no table and no Citation, so the editor's own text stands. */
-export function copiedText(copy: Fragment, schema: Schema, context: SourceContext): string {
+export function copiedText(
+  copy: Fragment,
+  schema: Schema,
+  context: SourceContext,
+  gate?: WallGate,
+): string {
   const fragment = withRowsAsTable(copy, schema);
   const citations = citationsIn(fragment);
   const tables = tablesIn(fragment);
-  if (citations.length === 0 && tables.size === 0) return "";
-  const numbers = noteNumbers(citations, context);
+  const gatedFootnoteCite = Boolean(
+    gate && !gate.seesAllDocuments && hasFootnoteCitation(fragment),
+  );
+  if (citations.length === 0 && tables.size === 0 && !gatedFootnoteCite) return "";
+  const numbers = noteNumbers(citations, context, gate);
   const repeats = besideRepeats(fragment, numbers);
+  const t: Translate = (key, params) => translate(context.language, key, params);
   let next = 0;
+  const baseSerializers = getTextSerializersFromSchema(schema);
   const textSerializers: Record<string, TextSerializer> = {
-    ...getTextSerializersFromSchema(schema),
+    ...baseSerializers,
     [CITATION_NODE]: () => {
       const at = next++;
       return repeats.has(at) ? "" : `[${numbers[at]}]`;
     },
+    ...(gate && !gate.seesAllDocuments
+      ? {
+          [FOOTNOTE_NODE]: ({ node }) => {
+            const inner = getTextBetween(
+              node,
+              { from: 0, to: node.content.size },
+              {
+                textSerializers: {
+                  ...baseSerializers,
+                  [CITATION_NODE]: ({ node: cite }) => {
+                    const gated = gateCitation(cite.attrs as Cited, gate);
+                    if (gated.ownBlocked) {
+                      return `[${withheldDocumentLabel(gated.own.walledFolder ?? "", t)}]`;
+                    }
+                    return (
+                      baseSerializers[CITATION_NODE]?.({
+                        node: cite,
+                        pos: 0,
+                        parent: node,
+                        index: 0,
+                        range: { from: 0, to: cite.nodeSize },
+                      }) ?? ""
+                    );
+                  },
+                },
+              },
+            );
+            return `^[${inner}]`;
+          },
+        }
+      : {}),
   };
   textSerializers[TABLE_NODE] = ({ node }) => tableText(node, textSerializers);
   const copied = schema.topNodeType.create(null, withoutChartsOf(fragment, tables));
@@ -335,7 +458,7 @@ export function copiedText(copy: Fragment, schema: Schema, context: SourceContex
       const number = numbers[index];
       if (number !== highest + 1) return [];
       highest = number;
-      return [`[${number}] ${sourceText(citation, context).text}`];
+      return [`[${number}] ${copiedSourceText(citation, context, gate).text}`];
     })
     .join("\n");
   return `${body}\n\n${translate(context.language, "citedSource.title")}\n${sources}`;

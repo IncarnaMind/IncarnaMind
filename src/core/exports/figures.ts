@@ -6,6 +6,7 @@
  */
 import { formulaText } from "../../shared/formula";
 import type { StyledRun } from "../api";
+import { gateCitation, type WallGate } from "../checkRecord/wallGate";
 import {
   type FigureSource,
   type Footnote,
@@ -21,6 +22,40 @@ export type FigureInline = Extract<Inline, { kind: "figure" }>;
 export interface FigureWriting {
   footnote: ReadOptions["footnote"];
   labels: ExportLabels;
+  gate?: WallGate;
+  withheldLabel?: (folder: string) => string;
+  partsSeparator?: string;
+}
+
+/** Withheld labels for a figure whose inputs draw on any walled Document; null when visible (#4059). */
+export function figureWithheldText(
+  figure: FigureInline,
+  writing: Pick<FigureWriting, "gate" | "withheldLabel" | "partsSeparator">,
+): string | null {
+  const { gate, withheldLabel } = writing;
+  if (!gate || gate.seesAllDocuments || !withheldLabel) return null;
+  const folders = new Set<string>();
+  let blocked = false;
+  const check = (citation: Parameters<typeof gateCitation>[0] | null | undefined) => {
+    if (!citation) return;
+    const gated = gateCitation(citation, gate);
+    if (gated.ownBlocked) {
+      blocked = true;
+      folders.add(gated.own.walledFolder ?? "");
+    }
+  };
+  for (const { citation } of figureSourcesOf(figure)) check(citation);
+  for (const input of figure.figure.inputs) {
+    check(input.citation);
+    check(input.unitStatement?.citation);
+  }
+  if (figure.figure.workbook) {
+    check(figure.figure.workbook.cell.input?.citation);
+    check(figure.figure.workbook.cell.input?.unitStatement?.citation);
+    check(figure.figure.workbook.text?.citation);
+  }
+  if (!blocked) return null;
+  return [...folders].map((folder) => withheldLabel(folder)).join(writing.partsSeparator ?? "; ");
 }
 
 /** A figure's sources; one whose saved Analysis is gone has none, and is written as its value (#2378). */
@@ -39,10 +74,22 @@ const failedOf = (footnotes: readonly Footnote[]) => {
 };
 
 /** Numbered: the figure's text, then its note. */
-export function figureWithNote(
-  figure: FigureInline,
-  { footnote, labels }: FigureWriting,
-): Inline[] {
+export function figureWithNote(figure: FigureInline, writing: FigureWriting): Inline[] {
+  const { footnote, labels } = writing;
+  const change = changeOf(figure);
+  const withheld = figureWithheldText(figure, writing);
+  if (withheld !== null) {
+    return [
+      { kind: "text", text: figure.figure.shown, marks: NO_MARKS, ...change },
+      {
+        kind: "cite",
+        runs: [{ text: withheld }],
+        note: true,
+        unverified: false,
+        ...change,
+      },
+    ];
+  }
   const read = figureSourcesOf(figure).map(({ label, citation }) => ({
     label,
     footnote: footnote({ ...citation }),
@@ -79,7 +126,6 @@ export function figureWithNote(
           ),
         }
       : { analysis: figure.analysis };
-  const change = changeOf(figure);
   return [
     { kind: "text", text: figure.figure.shown, marks: NO_MARKS, ...change },
     {
@@ -105,10 +151,24 @@ export function figureCited(
   figure: FigureInline,
   runs: readonly StyledRun[],
   note: boolean,
-  { footnote, labels }: FigureWriting,
+  writing: FigureWriting,
 ): Inline[] {
+  const { footnote, labels } = writing;
   const { shown } = figure.figure;
   const change = changeOf(figure);
+  const withheld = figureWithheldText(figure, writing);
+  if (withheld !== null) {
+    return [
+      { kind: "text", text: note ? shown : `${shown} `, marks: NO_MARKS, ...change },
+      {
+        kind: "cite",
+        runs: [{ text: note ? withheld : `(${withheld})` }],
+        note,
+        unverified: false,
+        ...change,
+      },
+    ];
+  }
   if (figure.sources === null) {
     return [
       { kind: "text", text: shown, marks: NO_MARKS, ...change },

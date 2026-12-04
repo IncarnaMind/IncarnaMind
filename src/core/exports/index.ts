@@ -74,7 +74,14 @@ import {
   WORD_CHANGE_ID,
 } from "../api";
 import { checkedByLine } from "../checkRecord/labels";
-import { createWallGate, gateCitation, type WallGate } from "../checkRecord/wallGate";
+import {
+  canShowPassage,
+  createWallGate,
+  gateCitation,
+  isWallBlocked,
+  type WallGate,
+  withheldDocumentLabel,
+} from "../checkRecord/wallGate";
 import { citedPageKey } from "../citedPages";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import { safeFileName } from "../fileNames";
@@ -82,6 +89,7 @@ import type { Language } from "../language";
 import {
   type Block,
   countQuestions,
+  citedWork as defaultCitedWork,
   type FailedCheck,
   type FailedSentence,
   type Footnote,
@@ -304,19 +312,54 @@ export function createExports(deps: ExportsDependencies) {
     const trimBeforeCitation =
       (style.form === "numbered" && !listed) || (format === "share-page" && parsed.citationCards);
 
+    const t: Translate = (key, params) => translate(language, key, params);
     const live = new Set(documents.map((document) => document.id));
     let name = mindName(mind);
     const readOptions: ReadOptions = {
       includeQuestions,
       footnote,
+      citedWork: (attributes) => {
+        const cited = attributes as Partial<CitationAttributes>;
+        const gated = gateCitation(cited, gate);
+        if (gated.ownBlocked) {
+          return {
+            documentId: null,
+            documentName: withheldDocumentLabel(gated.own.walledFolder ?? "", t),
+            location: null,
+            contentHash: null,
+          };
+        }
+        return defaultCitedWork(attributes);
+      },
       trimBeforeCitation,
       trimBeforeFootnote: true,
       comparisonText: (key, params) => translate(language, key, params),
+      comparisonRowName: (documentId) => {
+        if (documentId === "") return undefined;
+        const outcome = gate.checkId(documentId);
+        return isWallBlocked(outcome)
+          ? withheldDocumentLabel(outcome.walledFolder ?? "", t)
+          : undefined;
+      },
       // A table whose cells the User changed is no longer all the Analysis's: no note says it is.
-      tableNote: (run, table) =>
-        table.doc && tableShownIn(table.doc, nodeOf(table), language, null).state.kind === "differs"
+      tableNote: (run, table) => {
+        if (
+          !gate.seesAllDocuments &&
+          run.inputs.some((each) =>
+            each.kind === "figure"
+              ? !canShowPassage(each.input.citation, gate) ||
+                (each.input.unitStatement !== null &&
+                  !canShowPassage(each.input.unitStatement.citation, gate))
+              : !canShowPassage(each.citation, gate),
+          )
+        ) {
+          return null;
+        }
+        return table.doc &&
+          tableShownIn(table.doc, nodeOf(table), language, null).state.kind === "differs"
           ? null
-          : analysisTableNote(run, language),
+          : analysisTableNote(run, language);
+      },
       documentRemoved: (documentId) => !live.has(documentId),
       // A file leaves a hidden column out; the app says how many, the file says nothing.
       leaveOutHiddenColumns: true,
@@ -492,8 +535,10 @@ export function createExports(deps: ExportsDependencies) {
     if (citations.length === 0) throw new Error(translate(language, "export.pack.empty"));
     const ownBlocked = (attributes: Partial<CitationAttributes>) =>
       gateCitation(attributes, gate).ownBlocked;
-    const pages = await packPages(citations, (attributes) =>
-      ownBlocked(attributes) ? Promise.resolve(null) : deps.citedPage(attributes),
+    const pages = await packPages(
+      citations,
+      (attributes) => (ownBlocked(attributes) ? Promise.resolve(null) : deps.citedPage(attributes)),
+      ownBlocked,
     );
     const data = await printedPdf(deps.printer as Printer, {
       language,
@@ -523,13 +568,26 @@ export function createExports(deps: ExportsDependencies) {
     };
   };
 
-  const shareBlocks = ({ bibliography, blocks, language, documents, readOptions }: Prepared) =>
-    withFigureNotes(
+  const figureWritingOf = ({ readOptions, language, gate }: Prepared) => {
+    const t: Translate = (key, params) => translate(language, key, params);
+    return {
+      footnote: readOptions.footnote,
+      labels: exportLabels(language),
+      gate,
+      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+      partsSeparator: t("export.parts.separator"),
+    };
+  };
+
+  const shareBlocks = (prepared: Prepared) => {
+    const { bibliography, blocks, language, documents } = prepared;
+    return withFigureNotes(
       bibliography
         ? addSources(blocks, { language, documents }, translate(language, "bibliography.title"))
         : blocks,
-      { footnote: readOptions.footnote, labels: exportLabels(language) },
+      figureWritingOf(prepared),
     );
+  };
 
   const unitsOf = (attributes: Partial<CitationAttributes>) =>
     deps.citedUnits({
@@ -706,16 +764,20 @@ export function createExports(deps: ExportsDependencies) {
       let shared = documents.get(documentId);
       if (!shared) {
         const attributes = prepared.attributesOf.get(footnote) ?? {};
+        const gated = gateCitation(attributes, prepared.gate);
+        const t: Translate = (key, params) => translate(prepared.language, key, params);
         shared = {
           documentId,
-          name: citedName(
-            {
-              ...attributes,
-              documentName: shownDocumentName(attributes, prepared.documents) || unnamed,
-            },
-            (key, params) => translate(prepared.language, key, params),
-            prepared.language,
-          ),
+          name: gated.ownBlocked
+            ? withheldDocumentLabel(gated.own.walledFolder ?? "", t)
+            : citedName(
+                {
+                  ...attributes,
+                  documentName: shownDocumentName(attributes, prepared.documents) || unnamed,
+                },
+                t,
+                prepared.language,
+              ),
           quotes: 0,
           pictures: 0,
           pictureBytes: 0,
@@ -745,8 +807,8 @@ export function createExports(deps: ExportsDependencies) {
   /** The Blocks a file or a printed page shows: a citation style's, with its Bibliography and notes. */
   const styledBlocks = async (prepared: Prepared, thin: ThinEntries) => {
     const { language, style, documents } = prepared;
-    const labels = exportLabels(language);
-    const figures = { footnote: prepared.readOptions.footnote, labels };
+    const figures = figureWritingOf(prepared);
+    const { labels } = figures;
     const blocks =
       style.form !== "numbered"
         ? await styleCitations(prepared.blocks, style, thin.format, figures)
@@ -983,6 +1045,7 @@ export function createExports(deps: ExportsDependencies) {
         bibliographyHeading: translate(language, "bibliography.title"),
         sources: { language, documents },
         formatCitations: thin.format,
+        figures: figureWritingOf(prepared),
         withPictures: (blocks) => withPictures(blocks, language, deps),
         review: reviewChoices(prepared, true),
         comments: prepared.comments,
@@ -1245,13 +1308,11 @@ export function footnoteOf(
   gate?: WallGate,
 ): Footnote {
   const t: Translate = (key, params) => translate(language, key, params);
-  const document =
-    citedName(
-      { ...attributes, documentName: shownDocumentName(attributes, documents) },
-      t,
-      language,
-    ) || t("export.unnamedDocument");
-  const location = citedLocation(attributes, t, documents);
+  const ofLibrary = citationLocation(attributes);
+  // The Library's facts are no Document's: the note names where they came from (#2525).
+  if (ofLibrary?.kind === "library") {
+    return { source: sourceWords(ofLibrary.source, t, language), unverified: false };
+  }
   const state = citationState(attributes, documents, kept);
   const unverified = state.check !== "found";
   const gated = gate ? gateCitation(attributes, gate) : null;
@@ -1263,12 +1324,21 @@ export function footnoteOf(
           verdict: gated ? gated.verdict : (attributes.verdict ?? null),
         }
       : null;
-  const web = documents.find((each) => each.id === state.documentId)?.web;
-  const ofLibrary = citationLocation(attributes);
-  // The Library's facts are no Document's: the note names where they came from (#2525).
-  if (ofLibrary?.kind === "library") {
-    return { source: sourceWords(ofLibrary.source, t, language), unverified: false };
+  if (gated?.ownBlocked) {
+    return {
+      source: withheldDocumentLabel(gated.own.walledFolder ?? "", t),
+      unverified,
+      ...(failed && { failed }),
+    };
   }
+  const document =
+    citedName(
+      { ...attributes, documentName: shownDocumentName(attributes, documents) },
+      t,
+      language,
+    ) || t("export.unnamedDocument");
+  const location = citedLocation(attributes, t, documents);
+  const web = documents.find((each) => each.id === state.documentId)?.web;
   if (!web) {
     return {
       // A file's properties are no place in its text: a plain note says what was read (#2458).

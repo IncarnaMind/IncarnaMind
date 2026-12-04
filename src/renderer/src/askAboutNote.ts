@@ -14,15 +14,9 @@ import {
   type CitationAttributes,
   CLAIM_CHECK_MARK,
 } from "../../core/api";
-import {
-  canShowPassage,
-  createWallGate,
-  evaluateSentenceMarkWall,
-} from "../../core/checkRecord/wallGate";
-import type { Language } from "../../core/language";
+import { canShowPassage, evaluateSentenceMarkWall } from "../../core/checkRecord/wallGate";
 import { readClaimCheck } from "../../shared/claimChecks";
-import { translate } from "../../shared/i18n";
-import { quotedName } from "../../shared/naming";
+import { fixRequestWords } from "../../shared/fixRequest";
 import { askAgent } from "./askYourAi";
 import { mindTextLanguageOf } from "./citationFormatting";
 import { citationsOf } from "./editor/alreadyCited";
@@ -37,26 +31,9 @@ import {
   useNoteAsks,
 } from "./ownAiInNote";
 import { useAppStore } from "./store";
-import { hasWallOutsideFolder, keptInsideName } from "./walls";
+import { rendererAgentReach, rendererWallGate } from "./walls";
 
-/** What a fix asks, in the words the User would type: the sentence, what the check found, the quote. */
-export function fixRequestWords(sentences: readonly AskedSentence[], language: Language): string {
-  const say = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
-    translate(language, key, params);
-  const parts = (each: AskedSentence) => ({
-    sentence: quotedName(each.sentence),
-    verdict: say(`agents.ask.verdict.${each.verdict}`),
-    quote: each.quote ? say("agents.ask.inNote.quote", { quote: quotedName(each.quote) }) : "",
-  });
-  const [only] = sentences;
-  if (only && sentences.length === 1) return say("agents.ask.inNote.fix", parts(only));
-  return say("agents.ask.inNote.fixAll", {
-    count: sentences.length,
-    sentences: sentences
-      .map((each, at) => say("agents.ask.request.fixAll.item", { n: at + 1, ...parts(each) }))
-      .join("\n"),
-  });
-}
+export { fixRequestWords };
 
 /** A fix sent into a Note's conversation: the sentences it is about, and the request. */
 interface Fixing {
@@ -137,21 +114,29 @@ export async function sendInNote(
   }
 }
 
-/** Drops fix quotes drawn from a kept-inside Folder outside `mindId`'s own wall (#4059). */
+const stripFixQuotes = (sentences: readonly AskedSentence[]): AskedSentence[] =>
+  sentences.map((each) => {
+    if (!each.quote) return each;
+    const { quote: _, ...withoutQuote } = each;
+    return withoutQuote;
+  });
+
+/** Drops fix quotes drawn from a kept-inside Folder or outside `agent`'s reach; fails closed until Library state loads (#4059). */
 export function gateFixQuotes(
   mindId: string,
   state: EditorState,
   sentences: readonly AskedSentence[],
+  agent?: Pick<AgentPairing, "folderIds">,
 ): AskedSentence[] {
   const store = useAppStore.getState();
-  if (!store.library || !store.documents || !state?.doc) return [...sentences];
+  if (!store.library || !store.documents) return stripFixQuotes(sentences);
   const folderId = store.minds?.find((each) => each.id === mindId)?.folderId ?? null;
-  const gate = createWallGate({
-    documents: store.documents,
-    keptInside: (id) => keptInsideName(store.library, id, folderId),
-    hasWall: hasWallOutsideFolder(store.library, folderId),
-  });
+  const reach = agent
+    ? rendererAgentReach(store.library, store.documents, agent.folderIds)
+    : undefined;
+  const gate = rendererWallGate(store.library, store.documents, folderId, reach);
   if (gate.seesAllDocuments) return [...sentences];
+  if (!state?.doc) return stripFixQuotes(sentences);
   const claimsById = new Map(
     (state.plugins ? shownClaims(state) : []).map((claim) => [claim.check.id, claim]),
   );
@@ -217,15 +202,17 @@ export function askToFix(
   state: EditorState,
   sentences: AskedSentence[],
 ): Promise<boolean> {
-  const gated = gateFixQuotes(mindId, state, sentences);
+  const gated = gateFixQuotes(mindId, state, sentences, agent);
   const ask: AgentAsk = { kind: "fix", sentences: gated };
   // A Note that checks a handed-over file is fixed in that file, which only its own request names.
   if (!noteAskShownNow(mindId) || checksHandedFile(mindId)) return askAgent(agent, mindId, ask);
+  const language = mindTextLanguageOf(state);
   const asked: NoteAsked = {
-    words: fixRequestWords(gated, mindTextLanguageOf(state)),
+    words: fixRequestWords(gated, language),
     quote: "",
     selection: null,
     fixAsk: true,
+    fix: { sentences: gated, language },
   };
   const checkIds = gated.flatMap((each) => (each.checkId ? [each.checkId] : []));
   // Each fix keeps its sentences' marks until its own request ends; those that ended go.

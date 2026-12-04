@@ -13853,6 +13853,12 @@ export interface NoteSelectionBlock {
   after: string;
 }
 
+/** Structured fix request from "Ask your AI to fix", gated in the core against the pairing (#4059). */
+export interface NoteFixRequest {
+  sentences: AskedSentence[];
+  language: Language;
+}
+
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
   mindId: string;
@@ -13883,6 +13889,8 @@ export interface NoteRequestInput {
   clientId?: string;
   /** True when the request came from "Ask your AI to fix" on a check result (#4048). */
   fixAsk?: boolean;
+  /** Structured fix sentences gated against the resolved pairing's reach and Folder walls (#4059). */
+  fix?: NoteFixRequest;
 }
 
 /**

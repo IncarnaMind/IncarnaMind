@@ -9,7 +9,6 @@ import type { CitationForm } from "../../shared/citationStyles";
 import { type DrawnPage, type PageBox, quoteBoxes } from "../../shared/citedPage";
 import { FootnoteNumbering } from "../../shared/footnoteNumbers";
 import { translate } from "../../shared/i18n";
-import { citationLocation } from "../../shared/locations";
 import type { CitationAttributes } from "../api";
 import { citedPageKey } from "../citedPages";
 import type { Language } from "../language";
@@ -52,9 +51,10 @@ export function numberCitations(
           number = numbering.footnote();
         } else if (form === "numbered") {
           number = numbering.citation({
-            documentId: attributes.documentId ?? null,
-            contentHash: attributes.contentHash ?? null,
-            location: citationLocation(attributes),
+            documentId: item.work.documentId,
+            documentName: item.work.documentName ?? null,
+            contentHash: item.work.contentHash ?? null,
+            location: item.work.location,
             unverified: item.footnote.unverified,
             link: item.footnote.link ?? null,
           }).number;
@@ -135,10 +135,13 @@ export const isUnverified = ({ citation, boxes }: PackEntry) =>
 export async function packPages(
   citations: readonly PackCitation[],
   image: (attributes: Partial<CitationAttributes>) => Promise<DrawnPage | null>,
+  withheld?: (attributes: Partial<CitationAttributes>) => boolean,
 ): Promise<PackPage[]> {
   const byLocation = new Map<string, PackCitation[]>();
   for (const citation of citations) {
-    const key = citedPageKey(citation.attributes) ?? `source:${citation.footnote.source}`;
+    const key = withheld?.(citation.attributes)
+      ? `source:${citation.footnote.source}`
+      : (citedPageKey(citation.attributes) ?? `source:${citation.footnote.source}`);
     const group = byLocation.get(key);
     if (group) group.push(citation);
     else byLocation.set(key, [citation]);

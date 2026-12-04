@@ -8133,10 +8133,39 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
+  const allowFixQuote = (
+    pairingId: string,
+    mindId: string,
+    sentence: Parameters<NonNullable<Parameters<typeof createAgentAsk>[0]["allowFixQuote"]>>[2],
+  ): boolean => {
+    const liveDocs = documents.list();
+    const readable = agents.reads(
+      pairingId,
+      { folderIds: [], documentIds: liveDocs.map((each) => each.id) },
+      mindId,
+    );
+    const gate = createWallGate({
+      documents: liveDocs,
+      reach: new Set(readable.documentIds),
+      keptInside: (documentId) =>
+        mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
+      hasWall: hasWallOutside(mindId),
+    });
+    if (gate.seesAllDocuments) return true;
+    if (!sentence.checkId) return false;
+    return content.peek(mindId, (fragment) => {
+      const marked = checkedSentences(fragment).find((each) => each.check.id === sentence.checkId);
+      if (!marked) return false;
+      const markWall = evaluateSentenceMarkWall(fragment.doc, marked.check, gate);
+      if (markWall.withholdReason || markWall.candidatesBlocked) return false;
+      return marked.citations.every((cite) => canShowPassage(cite, gate));
+    });
+  };
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     db,
     askable: (mindId) => agents.askable(mindId),
+    allowFixQuote,
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
     ensureReachable: () => agents.ensureReachable(),
@@ -8278,32 +8307,7 @@ export function createCore(adapters: CoreAdapters): Core {
         whereOf: (checkId) => (checkId === null ? null : (wheres.get(checkId) ?? null)),
       };
     },
-    allowFixQuote(pairingId, mindId, sentence) {
-      const liveDocs = documents.list();
-      const readable = agents.reads(
-        pairingId,
-        { folderIds: [], documentIds: liveDocs.map((each) => each.id) },
-        mindId,
-      );
-      const gate = createWallGate({
-        documents: liveDocs,
-        reach: new Set(readable.documentIds),
-        keptInside: (documentId) =>
-          mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
-        hasWall: hasWallOutside(mindId),
-      });
-      if (gate.seesAllDocuments) return true;
-      if (!sentence.checkId) return false;
-      return content.peek(mindId, (fragment) => {
-        const marked = checkedSentences(fragment).find(
-          (each) => each.check.id === sentence.checkId,
-        );
-        if (!marked) return false;
-        const markWall = evaluateSentenceMarkWall(fragment.doc, marked.check, gate);
-        if (markWall.withholdReason || markWall.candidatesBlocked) return false;
-        return marked.citations.every((cite) => canShowPassage(cite, gate));
-      });
-    },
+    allowFixQuote,
     minds: () => minds.list(),
     keepRequest: (request) => agents.keepRequest(request),
     askedToCheck: (pairingId, mindId) => agents.askedToCheck(pairingId, mindId),

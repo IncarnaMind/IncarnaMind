@@ -8,6 +8,11 @@ import type {
   ReferenceField,
   ReferenceRecord,
 } from "../../../core/api";
+import {
+  gateCitation,
+  isWallBlocked,
+  withheldDocumentLabel,
+} from "../../../core/checkRecord/wallGate";
 import { displayName } from "../../../shared/documentNames";
 import { missingDetails } from "../../../shared/references";
 import { sourceEntry, sourcesOf } from "../../../shared/sources";
@@ -20,6 +25,7 @@ import { errorMessage } from "../errors";
 import { useExportDialog } from "../exportDialog";
 import { useLanguage, useT } from "../i18n";
 import { useAppStore } from "../store";
+import { rendererWallGate } from "../walls";
 import { hideBibliography } from "./bibliographyCommands";
 import { countedCitations } from "./countedCitations";
 import { Popover } from "./Popover";
@@ -93,7 +99,43 @@ export function ReferencesBlock({
 
   const copy = async () => {
     setCopyProblem(null);
-    const { text, html } = bibliographyClipboard(entries, t("export.needsDetails"));
+    const store = useAppStore.getState();
+    const folderId = store.minds?.find((each) => each.id === mindId)?.folderId ?? null;
+    const gate = rendererWallGate(store.library ?? null, documents, folderId);
+    const copiedEntries: BibliographyEntry[] = gate.seesAllDocuments
+      ? entries
+      : numbered
+        ? sourcesOf(
+            counted.map((citation) => {
+              const gated = gateCitation(citation, gate);
+              if (!gated.ownBlocked) return citation;
+              return {
+                documentId: null,
+                documentName: withheldDocumentLabel(gated.own.walledFolder ?? "", t),
+                contentHash: null,
+                location: null,
+              };
+            }),
+            { language, documents },
+          ).map((source) => ({
+            documentId: source.documentId,
+            workDocumentId: source.documentId,
+            label: null,
+            runs: [{ text: sourceEntry(source, language) }],
+            needsDetails: false,
+          }))
+        : entries.map((entry) => {
+            const id = entry.documentId ?? entry.workDocumentId;
+            const outcome = id ? gate.checkId(id) : null;
+            const blocked = outcome ? isWallBlocked(outcome) : gate.hasWall;
+            if (!blocked) return entry;
+            return {
+              ...entry,
+              runs: [{ text: withheldDocumentLabel(outcome?.walledFolder ?? "", t) }],
+              needsDetails: false,
+            };
+          });
+    const { text, html } = bibliographyClipboard(copiedEntries, t("export.needsDetails"));
     try {
       await navigator.clipboard.write([
         new ClipboardItem({

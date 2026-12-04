@@ -4,6 +4,7 @@ import { DOMParser } from "linkedom";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import {
   type AgentPairing,
+  ALL_SHARED_ID,
   type AskedSentence,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
@@ -46,12 +47,16 @@ vi.mock("../../src/renderer/src/citationFormatting", () => ({
 }));
 const storeState = vi.hoisted(() => ({
   reportError,
-  library: null as {
-    groups: { id: string; name: string; parentId: string | null; keepInside: boolean }[];
-    documentWalls?: Record<string, { wallId: string; byUser: boolean }>;
-  } | null,
-  documents: null as { id: string; contentHash: string }[] | null,
-  minds: null as { id: string; folderId: string | null }[] | null,
+  library: null as
+    | {
+        groups: { id: string; name: string; parentId: string | null; keepInside: boolean }[];
+        documentWalls?: Record<string, { wallId: string; byUser: boolean }>;
+        assignments?: { documentId: string; groupId: string }[];
+      }
+    | null
+    | undefined,
+  documents: null as { id: string; contentHash: string }[] | null | undefined,
+  minds: null as { id: string; folderId: string | null }[] | null | undefined,
 }));
 vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: { getState: () => storeState },
@@ -76,7 +81,7 @@ const { askToFix, fixRequestWords, useFixingSentence } = await import(
 );
 const { useNoteAsks } = await import("../../src/renderer/src/ownAiInNote");
 
-const agent = { id: "pairing", name: "Claude Code" } as AgentPairing;
+const agent = { id: "pairing", name: "Claude Code", folderIds: [ALL_SHARED_ID] } as AgentPairing;
 const state = {} as EditorState;
 const FUEL: AskedSentence = {
   sentence: "Fuel cost doubled over the year.",
@@ -98,9 +103,9 @@ beforeEach(() => {
   shown.handedFile = false;
   language.now = "en";
   heldHere.clear();
-  storeState.library = null;
-  storeState.documents = null;
-  storeState.minds = null;
+  storeState.library = { groups: [], documentWalls: {}, assignments: [] };
+  storeState.documents = [];
+  storeState.minds = [];
   useNoteAsks.setState({ byConversation: {}, pendingByPairing: {} });
 });
 
@@ -136,6 +141,7 @@ describe("where a fix goes", () => {
       quote: "",
       selection: null,
       fixAsk: true,
+      fix: { sentences: [BOOKING], language: "zh-CN" },
     });
     expect(link).not.toHaveBeenCalled();
     expect(columnOpen).not.toHaveBeenCalled();
@@ -399,10 +405,145 @@ describe("wall-gating fix quotes in Note conversations (#4059)", () => {
 
     // With no kept-inside Folder, all quotes pass through untouched.
     ask.mockClear();
-    storeState.library = { groups: [], documentWalls: {} };
+    storeState.library = { groups: [], documentWalls: {}, assignments: [] };
     expect(await askToFix(agent, "mind", editorState, sentences)).toBe(true);
     const openAsked = ask.mock.calls[0]?.[1] as NoteAsked;
     expect(openAsked.words).toContain("$914,200");
     expect(openAsked.words).toContain("Open Report states margin was 18%.");
+  });
+
+  // protects=when Library state is null or undefined in the renderer, askToFix fails closed and strips fix quotes instead of letting them through (#4059); fails_when=a quote goes into askInNote while library state is missing.
+  test("fails closed and strips fix quotes when Library state is null or undefined", async () => {
+    ask.mockResolvedValue("started");
+    for (const missing of [null, undefined]) {
+      ask.mockClear();
+      storeState.library = missing;
+      storeState.documents = [{ id: "secret-doc", contentHash: "h-secret" }];
+      storeState.minds = [{ id: "mind", folderId: null }];
+      expect(await askToFix(agent, "mind", state, [FUEL])).toBe(true);
+      const asked = ask.mock.calls[0]?.[1] as NoteAsked;
+      expect(asked.words).toContain(FUEL.sentence);
+      expect(asked.words).not.toContain("£310,000");
+    }
+  });
+
+  // protects=an unwalled Document outside the connected agent's folderIds reach is stripped from Note-conversation fix requests and structured fix data is passed to core (#4059); fails_when=an out-of-reach unwalled Document's quote enters the Note-conversation request or structured fix is not forwarded.
+  test("strips quotes from unwalled Documents outside the agent's reach and forwards structured fix", async () => {
+    ask.mockResolvedValue("started");
+    storeState.library = {
+      groups: [
+        { id: "folder-a", name: "Folder A", parentId: null, keepInside: false },
+        { id: "folder-b", name: "Folder B", parentId: null, keepInside: false },
+      ],
+      documentWalls: {},
+      assignments: [
+        { documentId: "doc-a", groupId: "folder-a" },
+        { documentId: "doc-b", groupId: "folder-b" },
+      ],
+    };
+    storeState.documents = [
+      { id: "doc-a", contentHash: "h-a" },
+      { id: "doc-b", contentHash: "h-b" },
+    ];
+    storeState.minds = [{ id: "mind", folderId: "folder-a" }];
+
+    const doc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "Capex was zero.",
+              marks: [
+                {
+                  type: CLAIM_CHECK_MARK,
+                  attrs: makeCheckAttrs("c-out-reach", "Capex was zero.", {
+                    versions: [{ documentId: "doc-b", contentHash: "h-b" }],
+                    evidence: {
+                      passageId: "p-b",
+                      documentId: "doc-b",
+                      documentName: "Folder B Memo",
+                      contentHash: "h-b",
+                      pageFrom: 1,
+                      pageTo: 1,
+                      quote: "Folder B capex was $444,000.",
+                      check: "found",
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "Revenue fell.",
+              marks: [
+                {
+                  type: CLAIM_CHECK_MARK,
+                  attrs: makeCheckAttrs("c-in-reach", "Revenue fell.", {
+                    versions: [{ documentId: "doc-a", contentHash: "h-a" }],
+                    evidence: {
+                      passageId: "p-a",
+                      documentId: "doc-a",
+                      documentName: "Folder A Report",
+                      contentHash: "h-a",
+                      pageFrom: 1,
+                      pageTo: 1,
+                      quote: "Folder A revenue rose 12%.",
+                      check: "found",
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const editorState = EditorState.create({ doc });
+    const narrowAgent = {
+      id: "pairing-narrow",
+      name: "Claude Code",
+      folderIds: ["folder-a"],
+    } as AgentPairing;
+    const sentences: AskedSentence[] = [
+      {
+        sentence: "Capex was zero.",
+        verdict: "contradicted",
+        checkId: "c-out-reach",
+        quote: "Folder B capex was $444,000.",
+      },
+      {
+        sentence: "Revenue fell.",
+        verdict: "contradicted",
+        checkId: "c-in-reach",
+        quote: "Folder A revenue rose 12%.",
+      },
+    ];
+    expect(await askToFix(narrowAgent, "mind", editorState, sentences)).toBe(true);
+    const asked = ask.mock.calls[0]?.[1] as NoteAsked;
+    expect(asked.words).toContain("Capex was zero.");
+    expect(asked.words).not.toContain("$444,000");
+    expect(asked.words).toContain("Folder A revenue rose 12%.");
+    expect(asked).toMatchObject({
+      fix: {
+        language: "en",
+        sentences: [
+          { sentence: "Capex was zero.", verdict: "contradicted", checkId: "c-out-reach" },
+          {
+            sentence: "Revenue fell.",
+            verdict: "contradicted",
+            checkId: "c-in-reach",
+            quote: "Folder A revenue rose 12%.",
+          },
+        ],
+      },
+    });
   });
 });

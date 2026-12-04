@@ -14,6 +14,7 @@
  */
 
 import { clockTime } from "../../shared/clock";
+import { fixRequestWords } from "../../shared/fixRequest";
 import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
@@ -47,6 +48,9 @@ import {
   type AgentLaunch,
   type AgentPairing,
   type AgentToolName,
+  ASK_VERDICTS,
+  type AskedSentence,
+  MAX_ASKED_SENTENCES,
   NOTE_MODES,
   type NoteAction,
   type NoteAnswer,
@@ -56,6 +60,7 @@ import {
   type NoteConversationNote,
   type NoteConversationSummary,
   type NoteDoing,
+  type NoteFixRequest,
   type NoteHeldEdit,
   type NoteQuestion,
   type NoteReadBatch,
@@ -68,7 +73,7 @@ import {
   type RestoreDiscardedResult,
 } from "../api";
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
-import { LANGUAGE_NAMES } from "../language";
+import { LANGUAGE_NAMES, type Language } from "../language";
 import {
   type CheckVerdictTracker,
   checkRunFields,
@@ -212,6 +217,8 @@ export interface OwnAiConversationsOptions {
   db: Database;
   /** The agents the User can ask about this Note now, the one connected or used last first. */
   askable(mindId: string): AgentPairing[];
+  /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
+  allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
   /** Of `tokens`, the Citations IncarnaMind gave this connection or stored on the reply, checked now. */
   citationsOf(
     pairingId: string,
@@ -1181,6 +1188,40 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return asked;
   }
 
+  const parseFixRequest = (value: unknown): NoteFixRequest | null => {
+    if (value === undefined) return null;
+    if (!isRecord(value)) throw new InvalidInputError({ key: "error.agent.askRequest" });
+    const language: Language | null =
+      value.language === "en" || value.language === "zh-CN" ? value.language : null;
+    if (!language || !Array.isArray(value.sentences) || value.sentences.length === 0) {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    if (value.sentences.length > MAX_ASKED_SENTENCES) {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    const sentences: AskedSentence[] = value.sentences.map((each) => {
+      if (!isRecord(each)) throw new InvalidInputError({ key: "error.agent.askRequest" });
+      const verdict = ASK_VERDICTS.find((candidate) => candidate === each.verdict);
+      const sentence = words(each.sentence, MAX_WORDS);
+      if (!verdict || sentence === "") {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      const checkId =
+        typeof each.checkId === "string" && each.checkId !== "" ? each.checkId : undefined;
+      const quote =
+        typeof each.quote === "string" && each.quote.trim() !== ""
+          ? each.quote.trim().slice(0, MAX_QUOTE)
+          : undefined;
+      return {
+        sentence,
+        verdict,
+        ...(checkId !== undefined && { checkId }),
+        ...(quote !== undefined && { quote }),
+      };
+    });
+    return { sentences, language };
+  };
+
   async function askNow(
     input: NoteRequestInput,
     mindId: string,
@@ -1188,8 +1229,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   ): Promise<NoteRequestStart> {
     // Asked after the one before, IncarnaMind may be quitting by now, its database closed.
     if (options.lifetime.aborted) return { kind: "link" };
+    const fixInput = parseFixRequest(input.fix);
     const request = words(input.words, MAX_WORDS);
-    if (request === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
+    if (request === "" && fixInput === null) {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    const requestFor = (pairing: AgentPairing, targetMindId: string): string => {
+      if (!fixInput) return request;
+      const gated = fixInput.sentences.map((each) => {
+        if (!each.quote) return each;
+        if (options.allowFixQuote?.(pairing.id, targetMindId, each) === true) return each;
+        const { quote: _, ...withoutQuote } = each;
+        return withoutQuote;
+      });
+      return words(fixRequestWords(gated, fixInput.language), MAX_WORDS);
+    };
     const quote = input.quote === undefined ? "" : words(input.quote, MAX_QUOTE);
     const caret = input.caret === undefined ? "" : words(input.caret, MAX_CARET);
     const selection = selectionOf(input.selection);
@@ -1237,12 +1291,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const turnId = options.newId();
       const at = options.now();
       const noteTitle = options.titleOf(targetMindId);
+      const turnRequest = requestFor(pairing, targetMindId);
       db.transaction(() => {
         db.run(
           `INSERT INTO own_ai_turns
              (id, conversation_id, mind_id, mind_title, request, selection, outcome, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, '', 'waiting', ?, ?)`,
-          [turnId, conversationId, targetMindId, noteTitle, request, at, at],
+          [turnId, conversationId, targetMindId, noteTitle, turnRequest, at, at],
         );
         touchNote(conversationId, targetMindId, noteTitle, at);
       });
@@ -1252,7 +1307,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           turnId,
           conversationId,
           mindId: targetMindId,
-          words: request,
+          words: turnRequest,
           pairing,
           model,
           ...(fixAsk && { fixAsk: true as const }),
@@ -1431,12 +1486,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const turnId = options.newId();
     const at = options.now();
     const noteTitle = options.titleOf(mindId);
+    const turnRequest = requestFor(pairing, mindId);
     db.transaction(() => {
       db.run(
         `INSERT INTO own_ai_turns
            (id, conversation_id, mind_id, mind_title, request, selection, outcome, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 'working', ?, ?)`,
-        [turnId, conversation.id, mindId, noteTitle, request, quote, at, at],
+        [turnId, conversation.id, mindId, noteTitle, turnRequest, quote, at, at],
       );
       touchNote(conversation.id, mindId, noteTitle, at);
     });
@@ -1447,7 +1503,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       pairing,
       turnId,
       conversation,
-      request,
+      request: turnRequest,
       quote,
       caret,
       selection,
