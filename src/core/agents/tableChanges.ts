@@ -7,6 +7,7 @@
  */
 import {
   delimiterRow,
+  hasTablePipe,
   looksLikeTable,
   type TableAlign,
   tableCellRanges,
@@ -59,7 +60,7 @@ export type TableText =
   | { kind: "mixed"; table: boolean }
   | null;
 
-const PIPE_ROW = /^\s*\|.*\|\s*$/;
+const PIPE_ROW = /^\s*[|｜].*[|｜]\s*$/;
 
 const cellsOf = (line: string) =>
   tableCellRanges(line).map(({ start, end }) => line.slice(start, end));
@@ -76,7 +77,7 @@ export function tableTextOf(text: string): TableText {
   if (align) {
     const rows = [cellsOf(kept[0] ?? "")];
     for (const line of kept.slice(2)) {
-      if (line.trim() === "" || !line.includes("|")) return { kind: "mixed", table: true };
+      if (line.trim() === "" || !hasTablePipe(line)) return { kind: "mixed", table: true };
       rows.push(cellsOf(line));
     }
     return { kind: "table", rows, align };
@@ -102,7 +103,11 @@ function tablesIn(lines: readonly string[]): { start: number; end: number }[] {
     if (FENCE.test(lines[at] ?? "")) code = !code;
     if (code || !tableStart(lines, at)) continue;
     let end = at + 2;
-    while (end < lines.length && (lines[end] ?? "").trim() !== "" && lines[end]?.includes("|")) {
+    while (
+      end < lines.length &&
+      (lines[end] ?? "").trim() !== "" &&
+      hasTablePipe(lines[end] ?? "")
+    ) {
       end++;
     }
     found.push({ start: at, end });
@@ -145,7 +150,7 @@ export function rowsOfWidth(text: string, width: number): boolean {
   let code = false;
   return text.split(/\r\n?|\n/).some((line) => {
     if (FENCE.test(line)) code = !code;
-    return !code && line.includes("|") && cellsOf(line.replace(INLINE_CODE, "")).length === width;
+    return !code && hasTablePipe(line) && cellsOf(line.replace(INLINE_CODE, "")).length === width;
   });
 }
 
@@ -178,7 +183,7 @@ export function sentTableOf(
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const asRow = (line: string) => {
     const cells = cellsOf(line);
-    return line.includes("|") && cells.length === width ? cells : null;
+    return hasTablePipe(line) && cells.length === width ? cells : null;
   };
   let code = false;
   const found: { start: number; end: number }[] = [];

@@ -402,6 +402,7 @@ function directAccess({
     versions: new Map(),
     citations: {
       find: () => null,
+      near: () => [],
       mint: () => {
         throw new Error("unused");
       },

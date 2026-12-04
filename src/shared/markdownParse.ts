@@ -11,7 +11,13 @@
  * Every piece of text points back into the source (`start`/`end`), so a quote
  * found in the source can be highlighted where it is rendered.
  */
-import { type CellRange, delimiterRow, type TableAlign, tableCellRanges } from "./markdownTables";
+import {
+  type CellRange,
+  delimiterRow,
+  hasTablePipe,
+  type TableAlign,
+  tableCellRanges,
+} from "./markdownTables";
 
 /** The heading marker a converted file's reader writes: a tab after the #s, which a file's own
  * text rarely has (#762). Its other lines are the file's words, never Markdown structure. */
@@ -344,7 +350,7 @@ function parseBlocks(context: Context, lines: readonly Line[]): Block[] {
     }
 
     const below = lines[index + 1];
-    const align = text.includes("|") && below ? delimiterRow(below.text) : null;
+    const align = hasTablePipe(text) && below ? delimiterRow(below.text) : null;
     if (align) {
       const head = tableCells(line);
       if (head.length === align.length) {
@@ -352,7 +358,7 @@ function parseBlocks(context: Context, lines: readonly Line[]): Block[] {
         index += 2;
         while (index < lines.length) {
           const row = lineAt(index);
-          if (BLANK.test(row.text) || !row.text.includes("|") || interrupts(row.text)) break;
+          if (BLANK.test(row.text) || !hasTablePipe(row.text) || interrupts(row.text)) break;
           const cells = tableCells(row);
           rows.push(
             align.map((_, column) => {

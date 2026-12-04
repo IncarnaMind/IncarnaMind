@@ -12834,12 +12834,12 @@ describe("the names a run reads after its own change, in a Note's conversation (
     expect(shown).toEqual([FIVE[0], "Charlie sails at six.", "Delta sails at seven.", FIVE[4]]);
   });
 
-  // protects=a paragraph put in the place of a Block that takes no name (code, a formula, a rule) keeps its name, taken out, so the next call by that name writes in its place and no paragraph of the User's after it is touched (#3970); fails_when=the name passes to the next paragraph and the call rewrites the User's words there
+  // protects=a code block, formula, or rule put in a paragraph's place takes its name so the next call by that name writes in its place and no paragraph of the User's after it is touched (#3970, #4033); fails_when=the name passes to the next paragraph and the call rewrites the User's words there
   it.each([
-    ["code", "```\nlet speed = 12\n```"],
-    ["a formula", "$$\nv = d / t\n$$"],
-    ["a rule", "---"],
-  ])("keeps the name of a paragraph put in the place of %s", async (_, kind) => {
+    ["code", "```\nlet speed = 12\n```", "```"],
+    ["a formula", "$$\nv = d / t\n$$", "$$"],
+    ["a rule", "---", "---"],
+  ])("gives %s put in a paragraph's place that paragraph's name", async (_, kind, opener) => {
     const talk = await conversations();
     const reads: string[][] = [];
     const results: Result[] = [];
@@ -12858,7 +12858,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
     expect(results[0]?.moved).toBeUndefined();
     expect(reads[0]?.filter((line) => line.startsWith("¶"))).toEqual([
       `¶1 ${FIVE[0]}`,
-      `¶2${removed}`,
+      `¶2${translate("en", "agents.mind.yours")} ${opener}`,
       `¶3 ${FIVE[2]}`,
       `¶4 ${FIVE[3]}`,
     ]);
@@ -12925,7 +12925,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
 
   // protects=every name a run holds from what it was told (its first read, a result's lastParagraph, moved) either reaches the Block those words described or is refused in plain words, over seeded random sequences of rewrites, rewrites into several paragraphs, replacements by a heading and a list or by code, a formula or a rule, additions, removals, the window applying mid-run and between requests, and reads again; checked against a model of what the run was told and of the Note once its changes are accepted (#3970); fails_when=a change by a told name lands in another Block, touches a paragraph it didn't name, or a told name lands although its Block is gone
   it("lands every name the run was told where it meant, or refuses it, over random sequences", async () => {
-    type Kind = "paragraph" | "heading" | "item" | "unnamed";
+    type Kind = "paragraph" | "heading" | "item" | "whole";
     interface Entry {
       text: string;
       kind: Kind;
@@ -12940,14 +12940,14 @@ describe("the names a run reads after its own change, in a Note's conversation (
       ...Array<"rewrite">(5).fill("rewrite"),
       ...Array<"several">(2).fill("several"),
       ...Array<"heading">(2).fill("heading"),
-      ...Array<"unnamed">(2).fill("unnamed"),
+      ...Array<"nonProse">(2).fill("nonProse"),
       ...Array<"add">(3).fill("add"),
       ...Array<"remove">(3).fill("remove"),
       "apply",
       "end",
       "read",
     ] as const;
-    const UNNAMED = [
+    const NON_PROSE = [
       {
         text: (k: number) => `\`\`\`\nlet x${k} = 1\n\`\`\``,
         shown: (k: number) => `let x${k} = 1`,
@@ -12989,7 +12989,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
       let stopped = false;
       const fail = (step: string, words: string) =>
         failures.push(`sequence ${sequence}, ${step}: ${words} (after ${trace.join("; ")})`);
-      const named = () => doc.filter((entry) => entry.kind !== "unnamed" && !entry.gone);
+      const named = () => doc.filter((entry) => !entry.gone);
       const shown = () =>
         doc.flatMap((entry) =>
           entry.removed || entry.gone || entry.shown === null ? [] : [entry.shown],
@@ -13063,6 +13063,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
             apply = () => {
               entry.text = text;
               entry.shown = text;
+              if (entry.kind === "whole") entry.kind = "paragraph";
               entry.removed = false;
             };
           } else if (op === "several" && !entry.removed) {
@@ -13071,6 +13072,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
             apply = () => {
               entry.text = first;
               entry.shown = first;
+              if (entry.kind === "whole") entry.kind = "paragraph";
               insertAfter(entry, added(second, entry.kind === "item" ? "item" : "paragraph"));
             };
           } else if (op === "heading" && entry.kind === "paragraph" && !entry.removed) {
@@ -13082,14 +13084,14 @@ describe("the names a run reads after its own change, in a Note's conversation (
               entry.kind = "heading";
               insertAfter(entry, added(item, "item"));
             };
-          } else if (op === "unnamed" && entry.kind === "paragraph" && !entry.removed) {
-            const kind = rand.pick(UNNAMED);
+          } else if (op === "nonProse" && entry.kind === "paragraph" && !entry.removed) {
+            const kind = rand.pick(NON_PROSE);
             change = { paragraph: `¶${n}`, text: kind.text(k) };
             apply = () => {
-              // What the run added and has put something else in place of is gone, as taken back.
-              if (entry.ai && !entry.applied) entry.gone = true;
-              else entry.removed = true;
-              insertAfter(entry, { ...added("", "unnamed"), shown: kind.shown(k) });
+              entry.text = kind.text(k);
+              entry.shown = kind.shown(k);
+              entry.kind = "whole";
+              entry.removed = false;
             };
           } else if (op === "add" && entry.kind !== "item") {
             const text = `Line ${k} is added.`;

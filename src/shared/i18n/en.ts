@@ -9440,6 +9440,21 @@ export const en = {
     "Not attached: there is no passage “{passageId}” in the Folders shared with this agent. Give the passageId exactly as search or read_passages returned it.",
   "agents.propose.citationUnknownHandle":
     "Not attached: unknown or expired sentence handle. Read the passage again with cited: true.",
+  "agents.propose.citationUnknownToken":
+    "Not attached: unknown citation token — it was not issued in this session or is outside your shared folders. Read the passage with cited: true and use its sentence handle, or call cite.",
+  "agents.propose.citationNear":
+    "Not attached: unknown citation. Did you mean {near} (“{quote}”, “{document}”)? If this is not the sentence you meant, read that paragraph again with cited: true.",
+  "agents.propose.citationNearLocated":
+    "Not attached: unknown citation. Did you mean {near} (“{quote}”, “{document}”, {location})? If this is not the sentence you meant, read that paragraph again with cited: true.",
+  "agents.propose.citationSentenceOutOfRange":
+    "Not attached: sentence {index} is out of range for “{document}”, which has sentences 1–{count}. Read that paragraph again with cited: true to get the right sentence handle.",
+  "agents.propose.citationSentenceOutOfRangeLocated":
+    "Not attached: sentence {index} is out of range for “{document}” ({location}), which has sentences 1–{count}. Read that paragraph again with cited: true to get the right sentence handle.",
+  "agents.propose.citationSentenceOutOfRangeOne":
+    "Not attached: sentence {index} is out of range for “{document}”, which has only 1 sentence. Read that paragraph again with cited: true to get the right sentence handle.",
+  "agents.propose.citationSentenceOutOfRangeOneLocated":
+    "Not attached: sentence {index} is out of range for “{document}” ({location}), which has only 1 sentence. Read that paragraph again with cited: true to get the right sentence handle.",
+  "agents.propose.citationInParagraph": "In {where}: {text}",
   "agents.propose.citationHandleOutOfReach":
     "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
   "agents.propose.citationHandleChanged":
