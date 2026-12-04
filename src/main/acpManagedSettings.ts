@@ -3,6 +3,8 @@ import { constants as fsConstants } from "node:fs";
 import { lstat, mkdir, open, readFile, realpath, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
+export { isolatedHomeEnv } from "./processes";
+
 export type ManagedSettingsCheck =
   | { kind: "none" }
   | { kind: "allow"; hasMcpAllowed: boolean }
@@ -314,19 +316,15 @@ export function parseWholeSemver(
 }
 
 /**
- * Environment variables confining a child ACP process's home, XDG folders, and temporary writes
- * strictly inside a per-run scratch folder (#4049, ADR-0037).
+ * Parses `--version` stdout whose entire trimmed output must be an exact bare semver string (no
+ * extra lines, no leading `v`, no prefix word), for programs whose version gate matches exact
+ * releases (#4049, ADR-0037).
  */
-export function isolatedHomeEnv(homeDir: string, tmpDir: string): Record<string, string> {
-  return {
-    HOME: homeDir,
-    USERPROFILE: homeDir,
-    TMPDIR: tmpDir,
-    TMP: tmpDir,
-    TEMP: tmpDir,
-    XDG_CONFIG_HOME: join(homeDir, ".config"),
-    XDG_CACHE_HOME: join(homeDir, ".cache"),
-    XDG_DATA_HOME: join(homeDir, ".local", "share"),
-    XDG_STATE_HOME: join(homeDir, ".local", "state"),
-  };
+export function parseExactSemver(
+  stdout: string,
+): { version: string; core: string; prerelease: boolean } | null {
+  const trimmed = stdout.trim();
+  const match = STRICT_SEMVER.exec(trimmed);
+  if (!match?.[1]) return null;
+  return { version: trimmed, core: match[1], prerelease: match[2] !== undefined };
 }

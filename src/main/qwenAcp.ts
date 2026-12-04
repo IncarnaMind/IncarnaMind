@@ -21,19 +21,15 @@ import {
   sweepAcpRuns,
 } from "./acpAdapter";
 import { GENERAL_ACP_ASKS } from "./acpAsks";
-import {
-  formatAcpFirstPrompt,
-  inspectManagedSystemScopes,
-  isolatedHomeEnv,
-  replaceWorkspaceSettingsFile,
-} from "./acpManagedSettings";
+import { formatAcpFirstPrompt, replaceWorkspaceSettingsFile } from "./acpManagedSettings";
 import { object } from "./agentCommand";
 import {
+  buildQwenSealedEnv,
+  inspectQwenManagedSettings,
   QWEN_BUILTIN_TOOLS,
   QWEN_SEALED_CHECK_VERSIONS,
-  qwenSystemDefaultsPath,
-  qwenSystemSettingsPath,
   qwenVersion,
+  writeQwenScratchHome,
 } from "./qwen";
 
 export const QWEN_SERVER = "incarnamind-note";
@@ -106,25 +102,19 @@ async function prepareQwenSealedCheck(
   run: QwenSealedCheckRun,
   environment: Readonly<Record<string, string | undefined>>,
 ): Promise<AcpPreparedSealedCheck> {
-  const checked = await qwenVersion(run.path, run.signal);
-  if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
-  if (!QWEN_SEALED_CHECK_VERSIONS.has(checked.version)) {
-    console.info(
-      `Qwen Code ${checked.version} runs no sealed check here; falling back to conversation.`,
-    );
-    return { kind: "failed", reason: "check-unsupported" };
-  }
-
-  const systemPath = run.systemSettingsPath ?? qwenSystemSettingsPath(environment);
-  const defaultsPath = run.systemDefaultsPath ?? qwenSystemDefaultsPath(environment);
-  const managed = await inspectManagedSystemScopes([systemPath, defaultsPath], QWEN_SERVER);
+  const managed = await inspectQwenManagedSettings(environment, QWEN_SERVER, {
+    ...(run.systemSettingsPath !== undefined && { systemSettingsPath: run.systemSettingsPath }),
+    ...(run.systemDefaultsPath !== undefined && { systemDefaultsPath: run.systemDefaultsPath }),
+  });
   if (managed.kind === "blocked") {
     console.info(`Qwen Code sealed check unavailable: ${managed.reason}.`);
     return { kind: "failed", reason: "managed-settings" };
   }
 
+  const scratchParent = run.scratchRoot ?? tmpdir();
+  if (run.scratchRoot !== undefined) await mkdir(scratchParent, { recursive: true, mode: 0o700 });
   const scratch = await realpath(
-    await mkdtemp(join(run.scratchRoot ?? tmpdir(), `${CHECK_FOLDER_PREFIX}${process.pid}-`)),
+    await mkdtemp(join(scratchParent, `${CHECK_FOLDER_PREFIX}${process.pid}-`)),
   );
   const cleanup = () =>
     rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
@@ -135,27 +125,29 @@ async function prepareQwenSealedCheck(
     await chmod(scratch, 0o700);
     await writeFile(join(scratch, CHECK_MARK), "", { mode: 0o600 });
 
-    const sealedSettings = JSON.stringify(
-      {
-        privacy: { usageStatisticsEnabled: false },
-        telemetry: { enabled: false },
-        general: { disableAutoUpdate: true },
-        model: { catalogRefresh: false },
-      },
-      null,
-      2,
-    );
     // Isolate Qwen's home, temp folder, and `.env` lookup inside `scratch`: setting `cwd` equal to
     // `HOME` (`scratchHome`) short-circuits Qwen's upward `findEnvFiles` climb before checking any
     // parent directory, even when folder trust is enabled (ADR-0037).
-    const scratchHome = join(scratch, "home");
-    const scratchTmp = join(scratch, "tmp");
-    const scratchQwenDir = join(scratchHome, ".qwen");
-    await mkdir(scratchQwenDir, { recursive: true, mode: 0o700 });
-    await mkdir(scratchTmp, { recursive: true, mode: 0o700 });
-    await writeFile(join(scratchQwenDir, "settings.json"), sealedSettings, { mode: 0o600 });
-    await writeFile(join(scratchQwenDir, ".env"), "", { mode: 0o600 });
-    await writeFile(join(scratchHome, ".env"), "", { mode: 0o600 });
+    const { scratchHome, scratchTmp, scratchQwenDir } = await writeQwenScratchHome(scratch);
+    const sealedBaseEnv = buildQwenSealedEnv(environment, scratchHome, scratchTmp, scratchQwenDir);
+
+    // Run `--version` on the exact same program, scratch home, and allowlisted environment as the
+    // sealed Check so neither `CLI_VERSION` nor `~/.qwen/updates/npm` can skew the version gate.
+    const checked = await qwenVersion(run.path, run.signal, {
+      cwd: scratchHome,
+      env: sealedBaseEnv,
+    });
+    if (checked.kind !== "ok") {
+      await cleanup();
+      return { kind: "failed", reason: "unsupported" };
+    }
+    if (!QWEN_SEALED_CHECK_VERSIONS.has(checked.version)) {
+      console.info(
+        `Qwen Code ${checked.version} runs no sealed check here; falling back to conversation.`,
+      );
+      await cleanup();
+      return { kind: "failed", reason: "check-unsupported" };
+    }
 
     const systemPromptFile = join(scratch, "system.md");
     await writeFile(systemPromptFile, run.instructions, { mode: 0o600 });
@@ -193,15 +185,10 @@ async function prepareQwenSealedCheck(
     return {
       kind: "ready",
       args,
-      env: {
+      env: buildQwenSealedEnv(environment, scratchHome, scratchTmp, scratchQwenDir, {
         ...run.server.env,
-        ...isolatedHomeEnv(scratchHome, scratchTmp),
-        QWEN_HOME: scratchQwenDir,
         QWEN_SYSTEM_MD: systemPromptFile,
-        QWEN_USAGE_STATISTICS_ENABLED: "false",
-        QWEN_TELEMETRY_ENABLED: "false",
-        QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: "true",
-      },
+      }),
       cwd: scratchHome,
       mcpServers: [],
       cleanup,
