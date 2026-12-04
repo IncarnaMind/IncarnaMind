@@ -2330,7 +2330,6 @@ function insideSelection(
   placed: readonly NamedChange[],
   note: NamedNote,
   selection: readonly SelectedInBlock[],
-  options?: { streaming?: boolean },
 ): boolean {
   const selected = new Map(selection.map((each) => [each.blockId, each]));
   return placed.every((change) => {
@@ -2345,12 +2344,6 @@ function insideSelection(
     if (change.kind === "remove") return before === "" && after === "";
     const now = plainWords(change.text);
     const words = { before: before.trimEnd(), after: after.trimStart() };
-    if (options?.streaming) {
-      if (words.before === "") return true;
-      return now.length < words.before.length
-        ? words.before.startsWith(now)
-        : now.startsWith(words.before);
-    }
     return (
       now.length >= words.before.length + words.after.length &&
       now.startsWith(words.before) &&
@@ -2364,11 +2357,9 @@ function askedChangeApplies(
   front: { selection: readonly SelectedInBlock[] | null } | null,
   placed: readonly NamedChange[],
   note: NamedNote,
-  options?: { streaming?: boolean },
 ): boolean {
   return (
-    front !== null &&
-    (front.selection === null || insideSelection(placed, note, front.selection, options))
+    front !== null && (front.selection === null || insideSelection(placed, note, front.selection))
   );
 }
 
@@ -10031,6 +10022,7 @@ export function createAgentAccess(
       };
       return {
         emptyNote,
+        hasSelection: front.selection !== null,
         modeFor(parts) {
           if (own) return "apply";
           if (frontForNote === null) return "waiting";
@@ -10055,9 +10047,7 @@ export function createAgentAccess(
               placed.push({ kind: "add", after, text: part.text });
             }
           }
-          return askedChangeApplies(frontForNote, placed, note, { streaming: true })
-            ? "apply"
-            : "waiting";
+          return askedChangeApplies(frontForNote, placed, note) ? "apply" : "waiting";
         },
         resolveAnchor(paragraph, previous) {
           const read = PARAGRAPH_NAME.exec(paragraph.trim());

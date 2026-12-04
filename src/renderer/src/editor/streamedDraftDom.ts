@@ -359,9 +359,10 @@ export class IncrementalDraftDom {
           fence.settledNode.appendData(prefix + dedented);
         }
         if (!closed) {
-          const live = holdTrailingPartialCitation(
-            dedent(this.lines[this.lines.length - 1] ?? "", fence.indent),
-          );
+          const rawLive = this.lines[this.lines.length - 1] ?? "";
+          const live = fence.closer.test(rawLive)
+            ? ""
+            : holdTrailingPartialCitation(dedent(rawLive, fence.indent));
           const prefix = fence.settledNode.data === "" || live === "" ? "" : "\n";
           fence.tailNode.data = prefix + live;
           return;

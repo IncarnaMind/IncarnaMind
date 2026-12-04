@@ -61,6 +61,7 @@ await vi.hoisted(async () => {
   });
 });
 
+import { newBlocks } from "../../src/core/agents/proposals";
 import {
   MIND_CONTENT_FIELD,
   type NoteDraftEvent,
@@ -1060,6 +1061,34 @@ describe("Streamed Note draft renderer (#4046)", () => {
     expect(dom.root.querySelector("code")?.textContent).toBe(
       "[cite:abc]\nconst x = [cite:part] + [cite:two]",
     );
+
+    // Pin character-for-character equivalence with the write path (`newBlocks`) when `[cite:abc`
+    // is followed by a newline inside a fenced code block (a Citation tag cannot contain a newline).
+    for (const fenced of [
+      "```\n[cite:abc\ncontinuation\n```",
+      "```\n[cite:abc\ncontinuation]\n```",
+    ]) {
+      const streamDom = new IncrementalDraftDom({
+        doc: document,
+        mode: "apply",
+        wordLookKey: null,
+        draftId: "c1:fence-nl",
+        partIndex: 0,
+      });
+      const cut = fenced.indexOf("\ncontinuation");
+      streamDom.append(fenced.slice(0, cut));
+      // Before the newline arrives, the incomplete single-line `[cite:abc` is still held back.
+      expect(streamDom.root.textContent ?? "").not.toContain("[cite");
+      streamDom.append(fenced.slice(cut));
+      const draftCode = streamDom.root.querySelector("code")?.textContent ?? "";
+
+      const written = newBlocks(fenced, "¶end+", {
+        cited: () => null,
+        notFound: "[not found]",
+      });
+      const writtenCode = (written.nodes[0]?.content ?? []).map((n) => n.text ?? "").join("");
+      expect(draftCode).toBe(writtenCode);
+    }
   });
 
   // protects=scroll-follow engages only when the User was at the Note foot when writing began and never re-engages once the User scrolls away (#4046); fails_when=streaming a visible mid-Note paragraph moves scrollTop or scrolling back near writing re-enables auto-scroll

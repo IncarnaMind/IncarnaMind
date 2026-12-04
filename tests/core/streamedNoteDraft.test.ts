@@ -680,15 +680,17 @@ rl.on("line", (line) => {
     await ended(1);
   });
 
-  // protects=a selection-scoped change that will wait for the User is drawn in waiting mode using the same selection check as proposeChanges, while an in-selection edit stays apply mode (#4046); fails_when=an out-of-selection rewrite or add is drawn as apply mode or hides the untouched paragraph
-  it("decides streamed draft mode from the User selection and each placed change (matching the real write)", async () => {
-    const outMid = gate();
-    const outRelease = gate();
-    const inMid = gate();
-    const inRelease = gate();
-    const divergeMid = gate();
-    const divergeRelease = gate();
-    let landedOutsideStatus = "";
+  // protects=when the request carries a User selection, rewrites and removals are not drawn while streaming so a suffix change outside the selection never claims apply, while end adds and empty-note writes still draw using the single write predicate (#4046); fails_when=a selection-scoped rewrite or removal draws/hides before landing or end/empty adds stop drawing
+  it("withholds rewrites and removals while streaming under a User selection, while still drawing end and empty-note adds", async () => {
+    const suffixMid = gate();
+    const suffixRelease = gate();
+    const otherAndRemoveMid = gate();
+    const otherAndRemoveRelease = gate();
+    const addsMid = gate();
+    const addsRelease = gate();
+    let emptyMindId = "";
+    let landedSuffixStatus = "";
+    let landedEndAddStatus = "";
 
     const run = scriptedRunner(async (agent, request) => {
       const targetId = mindIdOf(request);
@@ -696,54 +698,80 @@ rl.on("line", (line) => {
         await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
       );
 
-      // 1. Rewrite ¶2 while ¶1 is selected -> must stream as "waiting", matching landed "waiting"!
+      // 1. Middle of ¶1 selected; streamed rewrite alters the unselected suffix.
+      //    Must not draw or hide ¶1 while writing; lands as "waiting".
       request.progress?.({
         kind: "draft",
-        callId: "c-outside",
+        callId: "c-suffix",
         mindId: targetId,
         version: read.version,
-        changes: [{ index: 0, paragraph: "¶2", textDelta: "Outside selection replacement." }],
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Keep before. Revised middle. WRONG" }],
       });
-      outMid.reached();
-      await outRelease.shut;
-      const landed = structured<{ status: string }>(
+      suffixMid.reached();
+      await suffixRelease.shut;
+      const landedSuffix = structured<{ status: string }>(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
             mindId: targetId,
             version: read.version,
-            changes: [{ paragraph: "¶2", text: "Outside selection replacement." }],
+            changes: [{ paragraph: "¶1", text: "Keep before. Revised middle. WRONG" }],
           },
         }),
       );
-      landedOutsideStatus = landed.status;
+      landedSuffixStatus = landedSuffix.status;
 
-      // 2. Rewrite selected ¶1 preserving words before selection -> stays "apply".
+      // 2. Rewriting another paragraph (¶2) or removing a paragraph under a selection also does not draw.
+      const readAfter = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+      );
       request.progress?.({
         kind: "draft",
-        callId: "c-inside",
+        callId: "c-other-rewrite",
         mindId: targetId,
-        version: read.version,
-        changes: [{ index: 0, paragraph: "¶1", textDelta: "Keep before. Revised middle." }],
+        version: readAfter.version,
+        changes: [
+          { index: 0, paragraph: "¶2", textDelta: "Outside selection replacement." },
+          { index: 1, paragraph: "¶1", remove: true },
+        ],
       });
-      inMid.reached();
-      await inRelease.shut;
-      request.progress?.({ kind: "draftEnd", callId: "c-inside" });
+      otherAndRemoveMid.reached();
+      await otherAndRemoveRelease.shut;
+      request.progress?.({ kind: "draftEnd", callId: "c-other-rewrite" });
 
-      // 3. Rewrite selected ¶1 changing words before selection -> flips to "waiting".
+      // 3. Adds at the end (¶end+) and writing into an empty Note still draw under a selection.
       request.progress?.({
         kind: "draft",
-        callId: "c-diverge",
+        callId: "c-end-add",
         mindId: targetId,
-        version: read.version,
-        changes: [{ index: 0, paragraph: "¶1", textDelta: "Altered prefix outside selection." }],
+        version: readAfter.version,
+        changes: [{ index: 0, paragraph: "¶end+", textDelta: "Appended note line." }],
       });
-      divergeMid.reached();
-      await divergeRelease.shut;
+      request.progress?.({
+        kind: "draft",
+        callId: "c-empty-add",
+        mindId: emptyMindId,
+        changes: [{ index: 0, paragraph: "¶0+", textDelta: "Fresh empty-note text." }],
+      });
+      addsMid.reached();
+      await addsRelease.shut;
+      const landedEndAdd = structured<{ status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            version: readAfter.version,
+            changes: [{ paragraph: "¶end+", text: "Appended note line." }],
+          },
+        }),
+      );
+      landedEndAddStatus = landedEndAdd.status;
       return { kind: "finished", reply: "Done." };
     });
 
-    const { core, mindId, mindClient, ended } = await setupEnv(run);
+    const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(run);
+    const emptyMind = await core.createMind({ title: "Empty target", folderId: harbourId });
+    emptyMindId = emptyMind.id;
     writeMind(mindClient, [
       note("Keep before. Old middle. Keep after."),
       note("Second paragraph."),
@@ -757,26 +785,33 @@ rl.on("line", (line) => {
       selection: [{ blockId: block1Id, before: "Keep before. ", after: " Keep after." }],
     });
 
-    await outMid.at;
-    const outSnaps = await core.noteDrafts();
-    expect(outSnaps).toHaveLength(1);
-    expect(outSnaps[0]?.mode).toBe("waiting");
-    outRelease.open();
+    await suffixMid.at;
+    // Nothing drawn, hidden, or replaced before the write!
+    expect(await core.noteDrafts()).toEqual([]);
+    expect(drafts.filter((e) => e.kind === "delta")).toEqual([]);
+    suffixRelease.open();
 
-    await inMid.at;
-    expect(landedOutsideStatus).toBe("waiting");
-    const inSnaps = await core.noteDrafts();
-    expect(inSnaps).toHaveLength(1);
-    expect(inSnaps[0]?.mode).toBe("apply");
-    inRelease.open();
+    await otherAndRemoveMid.at;
+    expect(landedSuffixStatus).toBe("waiting");
+    expect(await core.noteDrafts()).toEqual([]);
+    expect(drafts.filter((e) => e.kind === "delta")).toEqual([]);
+    otherAndRemoveRelease.open();
 
-    await divergeMid.at;
-    const divergeSnaps = await core.noteDrafts();
-    expect(divergeSnaps).toHaveLength(1);
-    expect(divergeSnaps[0]?.mode).toBe("waiting");
-    divergeRelease.open();
+    await addsMid.at;
+    const addSnaps = await core.noteDrafts();
+    expect(addSnaps).toHaveLength(2);
+    const endSnap = addSnaps.find((s) => s.mindId === mindId);
+    expect(endSnap?.mode).toBe("waiting");
+    expect(endSnap?.parts[0]).toMatchObject({
+      anchor: { kind: "end" },
+      text: "Appended note line.",
+    });
+    const emptySnap = addSnaps.find((s) => s.mindId === emptyMindId);
+    expect(emptySnap?.parts[0]?.text).toBe("Fresh empty-note text.");
+    addsRelease.open();
 
     await ended(1);
+    expect(landedEndAddStatus).toBe("waiting");
   });
 
   // protects=landing or failing one of two parallel propose_changes calls on the same Note resolves only that call's draft while leaving the sibling call streaming intact (#4046); fails_when=landing or failing call A emits landing/clear for call B or drops call B's subsequent deltas
@@ -893,8 +928,130 @@ rl.on("line", (line) => {
     await ended(1);
   });
 
-  // protects=a real propose_changes write keeps a complete [cite:…] tag inside a fenced code block literally as code text (verifying the draft behavior matches the landed write, #4046); fails_when=the write strips or converts a citation tag inside a fenced code block
-  it("keeps a complete [cite:…] tag literal inside a fenced code block when written by propose_changes", async () => {
+  // protects=when two parallel calls carry identical content and no call ID, neither landing nor failure guesses between them: all matching drafts are cleared with no landing swap so none is left over, in both landing orders, while distinct sibling drafts stay intact (#4046); fails_when=one matching draft is guessed for landing and its identical sibling is left active
+  it("clears all ambiguous identical parallel drafts with no landing swap in both landing orders", async () => {
+    for (const order of [
+      ["call-a", "call-b"],
+      ["call-b", "call-a"],
+    ] as const) {
+      const allActive = gate();
+      const proceedLand = gate();
+      const afterLand = gate();
+      const proceedFailPair = gate();
+      const afterFailPair = gate();
+      const finishRun = gate();
+
+      const run = scriptedRunner(async (agent, request) => {
+        const targetId = mindIdOf(request);
+        const read = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+        );
+
+        // Two parallel calls with identical version and content, both completed, plus a distinct sibling.
+        for (const callId of order) {
+          request.progress?.({
+            kind: "draft",
+            callId,
+            mindId: targetId,
+            version: read.version,
+            changes: [{ index: 0, paragraph: "¶1", textDelta: "Identical replacement." }],
+          });
+          request.progress?.({
+            kind: "tool",
+            name: "propose_changes",
+            input: { mindId: targetId },
+            callId,
+          });
+        }
+        request.progress?.({
+          kind: "draft",
+          callId: "call-distinct",
+          mindId: targetId,
+          version: read.version,
+          changes: [{ index: 0, paragraph: "¶2", textDelta: "Unrelated sibling still writing" }],
+        });
+        allActive.reached();
+        await proceedLand.shut;
+
+        // Land without a call ID: ambiguous between the two identical drafts -> clear both, no landing swap!
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            version: read.version,
+            changes: [{ paragraph: "¶1", text: "Identical replacement." }],
+          },
+        });
+        afterLand.reached();
+        await proceedFailPair.shut;
+
+        // Repeat with two identical failing calls (stale version) -> both cleared, distinct sibling untouched!
+        for (const callId of order) {
+          const failId = `${callId}-fail`;
+          request.progress?.({
+            kind: "draft",
+            callId: failId,
+            mindId: targetId,
+            version: "stale-v",
+            changes: [{ index: 0, paragraph: "¶3", textDelta: "Identical failing text." }],
+          });
+          request.progress?.({
+            kind: "tool",
+            name: "propose_changes",
+            input: { mindId: targetId },
+            callId: failId,
+          });
+        }
+        const refused = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            version: "stale-v",
+            changes: [{ paragraph: "¶3", text: "Identical failing text." }],
+          },
+        })) as { isError?: boolean };
+        expect(refused.isError).toBe(true);
+        afterFailPair.reached();
+
+        await finishRun.shut;
+        return { kind: "finished", reply: "Done." };
+      });
+
+      const { core, mindId, drafts, ended } = await setupEnv(run);
+      await core.askInNote({ mindId, words: "run ambiguous parallel calls" });
+
+      await allActive.at;
+      expect(await core.noteDrafts()).toHaveLength(3);
+      proceedLand.open();
+
+      await afterLand.at;
+      // Zero landing events for ambiguous match; BOTH identical drafts cleared; distinct sibling stays!
+      expect(drafts.filter((e) => e.kind === "landing")).toEqual([]);
+      const clearedAfterLand = drafts.filter((e) => e.kind === "clear").map((e) => e.draftId);
+      expect(clearedAfterLand).toHaveLength(2);
+      expect(clearedAfterLand.some((id) => id.endsWith(":call-a"))).toBe(true);
+      expect(clearedAfterLand.some((id) => id.endsWith(":call-b"))).toBe(true);
+      const remaining = await core.noteDrafts();
+      expect(remaining).toHaveLength(1);
+      expect(remaining[0]?.draftId.endsWith(":call-distinct")).toBe(true);
+      proceedFailPair.open();
+
+      await afterFailPair.at;
+      const clearedAfterFail = drafts.filter((e) => e.kind === "clear").map((e) => e.draftId);
+      expect(clearedAfterFail).toHaveLength(4);
+      expect(clearedAfterFail.some((id) => id.endsWith(":call-a-fail"))).toBe(true);
+      expect(clearedAfterFail.some((id) => id.endsWith(":call-b-fail"))).toBe(true);
+      const remainingAfterFail = await core.noteDrafts();
+      expect(remainingAfterFail).toHaveLength(1);
+      expect(remainingAfterFail[0]?.draftId.endsWith(":call-distinct")).toBe(true);
+
+      finishRun.open();
+      await ended(1);
+    }
+  });
+
+  // protects=a real propose_changes write keeps both complete [cite:…] tags and newline-terminated [cite:abc literal inside fenced code blocks (pinning equivalence with the streamed draft, #4046); fails_when=the write strips, alters, or converts citation-like text inside a fenced code block
+  it("keeps complete and newline-broken [cite: text literal inside fenced code blocks when written by propose_changes", async () => {
     const run = scriptedRunner(async (agent, request) => {
       const targetId = mindIdOf(request);
       const read = structured<{ version: string }>(
@@ -906,16 +1063,28 @@ rl.on("line", (line) => {
           arguments: {
             mindId: targetId,
             version: read.version,
-            changes: [{ paragraph: "¶end+", text: "```\nconst tag = '[cite:abc123]';\n```" }],
+            changes: [
+              { paragraph: "¶end+", text: "```\nconst tag = '[cite:abc123]';\n```" },
+              { paragraph: "¶+", text: "```\n[cite:abc\ncontinuation\n```" },
+              { paragraph: "¶+", text: "```\n[cite:abc\ncontinuation]\n```" },
+            ],
           },
         }),
       );
-      return { kind: "finished", reply: "Added code block." };
+      return { kind: "finished", reply: "Added code blocks." };
     });
 
     const { core, mindId, mindClient, ended } = await setupEnv(run);
-    await core.askInNote({ mindId, words: "add a code example with a cite tag" });
+    await core.askInNote({ mindId, words: "add code examples with cite text" });
     await ended(1);
-    expect(readMind(mindClient).textContent).toContain("const tag = '[cite:abc123]';");
+    const codeBlocks: string[] = [];
+    readMind(mindClient).forEach((node) => {
+      if (node.type.name === "codeBlock") codeBlocks.push(node.textContent);
+    });
+    expect(codeBlocks).toEqual([
+      "const tag = '[cite:abc123]';",
+      "[cite:abc\ncontinuation",
+      "[cite:abc\ncontinuation]",
+    ]);
   });
 });
