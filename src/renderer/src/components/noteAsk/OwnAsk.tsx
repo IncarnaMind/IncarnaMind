@@ -1015,16 +1015,16 @@ function valuePadY(valueText: HTMLElement | null): number {
 
 /**
  * Span in `body`'s scroll-content coordinates of a command box to keep clear of body fades
- * (#3942): for a short command that does not scroll, all rendered text lines until `read` (so
- * `lookAt`'s first-and-last check clears fades on landing) and its first two lines once read;
- * for an overflowing command box, its three rendered rows of text so no body fade overlaps any
- * row of the three-row box.
+ * (#3942): for a short command that does not scroll, all rendered text lines (falling back to the
+ * first two lines only when `twoLinesOnly` is set after the command has already been read); for an
+ * overflowing command box, its three rendered rows of text so no body fade overlaps any row of the
+ * three-row box.
  */
 function targetSpanInBody(
   body: HTMLElement,
   shown: HTMLElement | null,
   valueText: HTMLElement | null,
-  read: boolean,
+  twoLinesOnly = false,
 ): Drawn | null {
   if (!shown) return null;
   const bRect = body.getBoundingClientRect();
@@ -1034,7 +1034,7 @@ function targetSpanInBody(
   const sBottom = sTop + shown.clientHeight;
   const overflows = shown.scrollHeight > shown.clientHeight + 1;
   if (!overflows && valueText) {
-    if (read) {
+    if (twoLinesOnly) {
       const vTop0 = valueText.getBoundingClientRect().top + shown.scrollTop;
       const lines = linesToSee(valueText);
       const first = lines[0];
@@ -1428,17 +1428,39 @@ function useFit(
     // pinned at its foot (#3942); falls back to whole-card scrolling when two clear lines don't fit.
     const innerRoom = Math.floor(scrollerMax - head - foot);
     const availableBodyMax = Math.floor(innerRoom - actionsHeight - cardBorder);
-    const { bodyMax, landingScroll } =
+    const bodyLines = bodyEl && actionsEl ? bodyTextLines(bodyEl) : [];
+    const sentenceLines =
+      bodyEl && actionsEl && !command ? sentenceLinesInBody(bodyEl, named.current) : [];
+    let bodyLayout =
       bodyEl && actionsEl
         ? planBodyLayout(
             bodyEl,
             availableBodyMax,
             command,
-            command ? targetSpanInBody(bodyEl, shown, valueText.current, read) : null,
-            command ? [] : sentenceLinesInBody(bodyEl, named.current),
-            bodyTextLines(bodyEl),
+            command ? targetSpanInBody(bodyEl, shown, valueText.current, false) : null,
+            sentenceLines,
+            bodyLines,
           )
         : { bodyMax: null, landingScroll: 0 };
+    if (
+      bodyLayout.bodyMax === null &&
+      bodyEl &&
+      actionsEl &&
+      command &&
+      read &&
+      shown &&
+      shown.scrollHeight <= shown.clientHeight + 1
+    ) {
+      bodyLayout = planBodyLayout(
+        bodyEl,
+        availableBodyMax,
+        true,
+        targetSpanInBody(bodyEl, shown, valueText.current, true),
+        sentenceLines,
+        bodyLines,
+      );
+    }
+    const { bodyMax, landingScroll } = bodyLayout;
     let says = said;
     if (words && shown) {
       // Measured without the purpose's own lines; beside the heading it takes none of its own.

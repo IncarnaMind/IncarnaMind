@@ -6351,39 +6351,48 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
         let stuck = 0;
         let prevTop = afterBoxFocus?.scrollTop ?? 0;
         for (let i = 1; i <= 160; i++) {
+          // Arm a scrollend/idle waiter BEFORE pressing ArrowDown so Chromium's smooth-scroll
+          // animation completes cleanly before the next ArrowDown press.
+          await card.evaluate((node) => {
+            const shown = node.querySelector<HTMLElement>(".own-ask-shown");
+            const store = globalThis as unknown as { __arrowScrollDone?: Promise<void> };
+            if (!shown || shown.scrollTop + shown.clientHeight >= shown.scrollHeight - 1) {
+              store.__arrowScrollDone = Promise.resolve();
+              return;
+            }
+            store.__arrowScrollDone = new Promise<void>((resolve) => {
+              let sawScroll = false;
+              let idleTimer: ReturnType<typeof setTimeout> | null = null;
+              let maxTimer: ReturnType<typeof setTimeout> | null = null;
+              const done = () => {
+                shown.removeEventListener("scroll", onScroll);
+                shown.removeEventListener("scrollend", onEnd);
+                if (idleTimer !== null) clearTimeout(idleTimer);
+                if (maxTimer !== null) clearTimeout(maxTimer);
+                clearTimeout(startTimer);
+                resolve();
+              };
+              const onEnd = () => done();
+              const onScroll = () => {
+                sawScroll = true;
+                if (idleTimer !== null) clearTimeout(idleTimer);
+                idleTimer = setTimeout(done, 200);
+                if (maxTimer === null) maxTimer = setTimeout(done, 1500);
+              };
+              const startTimer = setTimeout(() => {
+                if (!sawScroll) done();
+              }, 300);
+              shown.addEventListener("scroll", onScroll, { passive: true });
+              shown.addEventListener("scrollend", onEnd, { once: true });
+            });
+          });
           await window.keyboard.press("ArrowDown");
           steps = i;
-          // Wait for Chromium's smooth-scroll animation for this ArrowDown step to settle so
-          // consecutive steps do not stack into a multi-step jump.
-          await card.evaluate(
-            (node, beforeTop) =>
-              new Promise<void>((resolve) => {
-                const shown = node.querySelector<HTMLElement>(".own-ask-shown");
-                if (!shown) {
-                  resolve();
-                  return;
-                }
-                let last = shown.scrollTop;
-                let moved = Math.abs(last - beforeTop) > 0.5;
-                let still = 0;
-                let frames = 0;
-                const tick = () => {
-                  frames += 1;
-                  const now = shown.scrollTop;
-                  if (Math.abs(now - beforeTop) > 0.5) moved = true;
-                  if (Math.abs(now - last) <= 0.5) still += 1;
-                  else still = 0;
-                  last = now;
-                  if ((moved && still >= 3) || (!moved && frames >= 8) || frames >= 35) {
-                    resolve();
-                  } else {
-                    requestAnimationFrame(tick);
-                  }
-                };
-                requestAnimationFrame(tick);
-              }),
-            prevTop,
-          );
+          await window.evaluate(async () => {
+            const store = globalThis as unknown as { __arrowScrollDone?: Promise<void> };
+            await store.__arrowScrollDone;
+            delete store.__arrowScrollDone;
+          });
           const snap = await inspectCommandBox(card, c.needle);
           if (!snap) throw new Error(`${tag}: Missing box during ArrowDown step ${i}`);
           recordSeen(snap);
