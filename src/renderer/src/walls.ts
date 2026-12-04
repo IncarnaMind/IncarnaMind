@@ -91,11 +91,11 @@ export function wallLines(t: Translate, entered: string | null, left: readonly s
  * wall of its own, as the core reads it.
  */
 export function keptInsideName(
-  library: Walls,
+  library: Walls | undefined,
   documentId: string | null,
   folderId: string | null,
 ): string | null {
-  if (documentId === null || library === null) return null;
+  if (documentId === null || !library) return null;
   const wallId = documentWalls(library).get(documentId)?.wallId;
   if (wallId === undefined) return null;
   const own = folderId === null ? null : folderWallOf(library.groups, folderId);
@@ -104,8 +104,8 @@ export function keptInsideName(
 }
 
 /** Whether any kept-inside Folder exists outside `folderId`'s own wall (#4059). */
-export function hasWallOutsideFolder(library: Walls, folderId: string | null): boolean {
-  if (library === null) return false;
+export function hasWallOutsideFolder(library: Walls | undefined, folderId: string | null): boolean {
+  if (!library) return false;
   const own = folderId === null ? null : folderWallOf(library.groups, folderId);
   return library.groups.some((group) => group.keepInside && group.id !== own);
 }

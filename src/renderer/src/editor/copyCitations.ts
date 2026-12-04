@@ -241,7 +241,9 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                   out.appendChild(marker);
                 }
               }
-              const { documents, library } = useAppStore.getState();
+              const state = useAppStore.getState();
+              const documents = state.documents ?? [];
+              const library = state.library ?? null;
               const folderId = this.options.folderId?.() ?? null;
               gateCopiedCitations(
                 out,
