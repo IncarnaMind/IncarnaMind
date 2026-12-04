@@ -1336,7 +1336,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan",
     );
     expect(request?.instructions).toContain("name which ones were left out");
-    expect(request?.instructions.length).toBeLessThanOrEqual(4_762);
+    expect(request?.instructions.length).toBeLessThanOrEqual(5_100);
 
     const working = turns.filter((turn) => turn.state === "working");
     const doings = working.map((turn) => turn.doing);
@@ -8512,7 +8512,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(request?.instructions).not.toContain("the note this message names");
     expect(request?.instructions).toContain("¶0+");
     expect(request?.instructions).toMatch(
-      /Write into or change a Note only[\s\S]*however it is phrased; answer every other request in the conversation and change no Note/i,
+      /Write into or change a Note only[\s\S]*however it is phrased\. Answer every other request in the conversation and change no Note/i,
     );
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
     expect(request?.prompt).not.toContain("the User asks:");

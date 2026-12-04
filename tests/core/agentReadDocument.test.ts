@@ -590,6 +590,25 @@ describe("an agent reading a Document", () => {
           expect(resultText(miss)).toBe(resultText(unknownSingle));
         }
 
+        // 7b. Two everyday non-matching names in documentIds return one refusal listing every
+        // readable candidate with its id, so the immediate next read_passages call succeeds.
+        const everydayMiss = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: ["the harbour report", "the second audit"], cited: true },
+        });
+        expect(everydayMiss.isError).toBe(true);
+        const everydayText = resultText(everydayMiss);
+        expect(everydayText).toContain(`“Harbour report” (${harbour.id})`);
+        expect(everydayText).toContain(`“Second audit” (${auditTwo.id})`);
+        expect(everydayText).not.toContain(walledSecret.id);
+        const retryPair = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: [harbour.id, auditTwo.id], cited: true },
+        });
+        expect(retryPair.isError).toBeFalsy();
+        expect(resultText(retryPair)).toContain("5,840,200");
+        expect(resultText(retryPair)).toContain("89.2%");
+
         // 8. Renamed Document matches its new display name and never its old disk filename.
         const byNewName = await agent.callTool({
           name: "read_passages",

@@ -67,10 +67,10 @@ export const SERVER_INSTRUCTIONS = [
   "Handoff (“About my note …”, “Check my note …”, open Document, meeting, flagged sentence or search scope): `read_request` first (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId.",
   "Write/change Note: `read_mind` (`named`), `propose_changes` (`¶0+` if empty). Applies at once unless `status` is `waiting`.",
   "In a Note you wrote, leave the paragraphs `read_mind` marks as the User's as they are, unless they ask.",
-  "Write/summarize (report, meeting summary, draft): `propose_changes` in the Note the conversation is in (or target), or `create_mind` for a new Note/none, not chat; questions in chat. Page: `publish_canvas`; Word: `save_as_word`; file on disk: `hand_over_file`, unasked.",
+  "Write/summarize (report, meeting summary, draft): `propose_changes` in the Note the conversation is in (or target), or `create_mind` for a new Note/none, not chat; questions and comparisons in chat. Page: `publish_canvas`; Word: `save_as_word`; file on disk: `hand_over_file`, unasked.",
   "When the User asks for a check of a Note, or whether one you wrote is right, however they ask, check it: start with `check_mind_yourself`, not `check_mind` or your own search, and hand your results back with `report_check`. Its marks in the Note are the answer the User sees; a verdict only in your reply leaves the Note unchecked. Then tell them what needs a look.",
   "A figure no Passage states: `run_analysis` for rows or lists (report its id), else your own working.",
-  "`check_mind` is IncarnaMind's own check, on an AI model set up in IncarnaMind: use it only when the User asks for it, never for a check in general.",
+  "`check_mind` is IncarnaMind's own check (its in-app model): use only when asked, never for a check in general.",
 ].join("\n");
 
 const passageId = z.string().describe("A passageId from search or read_passages.");
