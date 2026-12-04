@@ -8942,13 +8942,13 @@ export const zhCN = {
   "agents.propose.citationNearLocated":
     "未添加：找不到这条引用标识。你要找的是不是 {near}（“{quote}”，“{document}”，{location}）？如果这不是你要引用的句子，请带 cited: true 重新读取该段落。",
   "agents.propose.citationSentenceOutOfRange":
-    "未添加：第 {index} 句超出范围，“{document}”的该段落共有 1–{count} 句（{first} 至 {last}）。请改用其中一句，或带 cited: true 重新读取该段落。",
+    "未添加：第 {index} 句超出范围，“{document}”的该段落共有 1–{count} 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
   "agents.propose.citationSentenceOutOfRangeLocated":
-    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落共有 1–{count} 句（{first} 至 {last}）。请改用其中一句，或带 cited: true 重新读取该段落。",
+    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落共有 1–{count} 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
   "agents.propose.citationSentenceOutOfRangeOne":
-    "未添加：第 {index} 句超出范围，“{document}”的该段落只有 1 句（{first}）。请改用 {first}，或带 cited: true 重新读取该段落。",
+    "未添加：第 {index} 句超出范围，“{document}”的该段落只有 1 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
   "agents.propose.citationSentenceOutOfRangeOneLocated":
-    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落只有 1 句（{first}）。请改用 {first}，或带 cited: true 重新读取该段落。",
+    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落只有 1 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
   "agents.propose.citationInParagraph": "在 {where} 中：{text}",
   "agents.propose.citationHandleOutOfReach":
     "未添加：该段落已不再共享或已变更，请带 cited: true 重新读取文档。",

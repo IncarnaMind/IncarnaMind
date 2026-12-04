@@ -3,6 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { type AgentAccessDeps, forgetTold, MAX_DRAFT_CHARS } from "../../src/core/agents/access";
 import type { ToldVersionsState } from "../../src/core/agents/namedNotePlaces";
+import {
+  citeSpansOf,
+  createPassageCiteRegistry,
+  passageTextHash,
+} from "../../src/core/agents/passageCites";
 import { namedNote } from "../../src/core/agents/proposals";
 import { AgentRefusedError } from "../../src/core/agents/refusals";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
@@ -12,6 +17,7 @@ import {
   NOTE_TAB_NODE,
   NOTE_TAB_TITLE_ATTRIBUTE,
 } from "../../src/core/api";
+import { migrate, openDatabase } from "../../src/core/storage";
 import { translate } from "../../src/shared/i18n";
 import { decideProposals, pendingProposals, resolveProposals } from "../../src/shared/proposals";
 import { agentsAdapter, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -4427,14 +4433,17 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     expect(rangeMultiReport?.check).toBe("unknown");
     expect(rangeMultiReport?.text).toContain("In ¶3:");
     expect(rangeMultiReport?.text).toContain("1–3");
-    expect(rangeMultiReport?.text).toContain(`[cite:${harbourHandle}.1]`);
-    expect(rangeMultiReport?.text).toContain(`[cite:${harbourHandle}.3]`);
+    expect(rangeMultiReport?.text).not.toContain(`[cite:${harbourHandle}.1]`);
+    expect(rangeMultiReport?.text).not.toContain(`[cite:${harbourHandle}.3]`);
     expect(rangeMultiReport?.text).toContain("Harbour");
 
     const rangeOneReport = byCite.get(outOfRangeOne);
     expect(rangeOneReport?.check).toBe("unknown");
-    expect(rangeOneReport?.text).toContain("only 1 sentence");
     expect(rangeOneReport?.text).toContain(`[cite:${soloHandle}.1]`);
+    expect(rangeOneReport?.text).toContain("Beacon light flashes green every four seconds.");
+    expect(rangeOneReport?.text).toContain(
+      "If this is not the sentence you meant, read that paragraph",
+    );
     expect(rangeOneReport?.text).toMatch(/^In ¶\d+:/);
 
     const tokenSubReport = byCite.get(typoTokenSub);
@@ -4704,6 +4713,447 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const unique = await access.checkCitations({ text: "Unique [cite:ab23cd4h]." });
     expect(unique.citations[0]?.text).toContain("[cite:ab23cd4e]");
     expect(unique.citations[0]?.text).toContain(inScopeQuote1);
+  });
+
+  // protects=near Citation advice never leaks an unshared Document admitted only via citedOutside on any Tool that prints advice (check_citations, propose_changes, create_mind, save_as_word) with no run grant; fails_when=a typo near an outside-cited token prints the unshared Document's name or quote
+  it("never suggests a cited-outside unshared Document on check_citations, propose_changes, create_mind, or save_as_word", async () => {
+    const secretQuote = "Private acquisition price is ninety million dollars.";
+    const outsideKept = {
+      token: "ab23cd4e",
+      pairingId: "pairing",
+      passageId: "p-secret",
+      documentId: "doc-outside",
+      documentName: "Secret",
+      contentHash: "h-secret",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: secretQuote,
+    };
+    const doc = new Y.Doc();
+    const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const createdDoc = new Y.Doc();
+    const createdFragment = createdDoc.getXmlFragment(MIND_CONTENT_FIELD);
+    let ids = 0;
+    const nextId = () => `leak-${++ids}`;
+    const noteRow = {
+      id: "m-scope",
+      title: "",
+      autoTitle: "",
+      folderId: "coast",
+      kind: "note" as const,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    };
+    const createdRow = {
+      id: "m-created",
+      title: "Draft",
+      autoTitle: "",
+      folderId: "coast",
+      kind: "note" as const,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    };
+    const fragOf = (id: string) => (id === createdRow.id ? createdFragment : fragment);
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        admit: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        reachOf: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        documentsIn: () => ["doc-in"],
+        citedOutside: (documentId) => documentId === "doc-outside",
+        citedFiles: () => ["doc-outside"],
+        liveDocuments: () => [
+          { id: "doc-in", name: "Port A", contentHash: "h1", folderId: "coast", kind: "markdown" },
+          {
+            id: "doc-outside",
+            name: "Secret",
+            contentHash: "h-secret",
+            folderId: null,
+            kind: "markdown",
+          },
+        ],
+        recheck: () => ({
+          check: "found",
+          checkReason: null,
+          contentHash: "h-secret",
+          passageId: "p-secret",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+        }),
+        citations: {
+          documentsOf: () => new Set(["doc-outside"]),
+          find: (_pairingId, token) => (token === outsideKept.token ? outsideKept : null),
+          near: (_pairingId, token) =>
+            token === "ab23cd4f" || token === "ab23cd4" ? [outsideKept] : [],
+          mint: () => {
+            throw new Error("unused");
+          },
+        },
+        minds: () => [noteRow, createdRow],
+        mindBlocks: (id, look) => look(fragOf(id)),
+        editMind: (id, change) => change(fragOf(id)),
+        editOwnMind: (id, change) => ({ value: change(fragOf(id)), step: nextId() }),
+        createMind: () => createdRow,
+        newId: nextId,
+        wordFile: async () => ({
+          kind: "made",
+          data: new Uint8Array([1, 2, 3]),
+          fileName: "Draft.docx",
+          unreached: () => null,
+        }),
+        saveWordFile: async () => ({
+          kind: "saved",
+          file: { path: "/output/Draft.docx", name: "Draft.docx" },
+        }),
+        handOver: async () => ({
+          file: {
+            id: "word-1",
+            pairingId: "pairing",
+            agent: "Codex",
+            title: "Draft",
+            kind: "docx",
+            folderId: "coast",
+            documentId: null,
+            version: 1,
+            createdAt: "2026-11-01T09:00:00.000Z",
+            updatedAt: "2026-11-01T09:00:00.000Z",
+          },
+          version: 1,
+          mindId: null,
+          unread: null,
+          undo: async () => undefined,
+          settle: () => undefined,
+        }),
+      },
+    );
+
+    const assertNoSecretLeak = (
+      label: string,
+      reports: readonly { cite: string; check: string; text?: string }[],
+      expectedCites: readonly string[] = ["[cite:ab23cd4f]"],
+    ) => {
+      for (const expected of expectedCites) {
+        const report = reports.find((each) => each.cite === expected);
+        expect(report?.check, `${label} ${expected}`).toBe("unknown");
+        expect(report?.text ?? "", `${label} ${expected}`).not.toContain("ab23cd4e");
+        expect(report?.text ?? "", `${label} ${expected}`).not.toContain("Secret");
+        expect(report?.text ?? "", `${label} ${expected}`).not.toContain("Private acquisition");
+      }
+    };
+
+    const checked = await access.checkCitations({ text: "Claim [cite:ab23cd4f]." });
+    assertNoSecretLeak("check_citations", checked.citations);
+
+    const initialRead = await access.readMind({ mindId: noteRow.id, named: true });
+    const proposed = await access.proposeChanges({
+      mindId: noteRow.id,
+      version: initialRead.version ?? "",
+      changes: [{ paragraph: "¶0+", text: "Claim [cite:ab23cd4f] and [cite:ab23cd4]." }],
+    });
+    assertNoSecretLeak("propose_changes", proposed.citations, [
+      "[cite:ab23cd4f]",
+      "[cite:ab23cd4]",
+    ]);
+
+    const created = await access.createMind({
+      title: "Draft",
+      markdown: "Claim [cite:ab23cd4f] and [cite:ab23cd4].",
+      folderId: "coast",
+    });
+    assertNoSecretLeak("create_mind", created.citations, ["[cite:ab23cd4f]", "[cite:ab23cd4]"]);
+
+    const savedWord = await access.saveAsWord({
+      title: "Draft",
+      markdown: "Claim [cite:ab23cd4f] and [cite:ab23cd4].",
+      folderId: "coast",
+    });
+    assertNoSecretLeak("save_as_word", savedWord.citations, ["[cite:ab23cd4f]", "[cite:ab23cd4]"]);
+
+    doc.destroy();
+    createdDoc.destroy();
+  });
+
+  // protects=out-of-range sentence handles apply the same unique distance-1 candidate rule across both own sentences and near handles: suggest only when exactly 1 in-scope candidate matches (with its quote and read-again fallback), otherwise state the range without naming a candidate; fails_when=a one-sentence handle suggests [cite:h.1] without its quote, ignores a colliding near handle h'.2, or suggests on distance >= 2
+  it("applies the unique distance-1 candidate rule to out-of-range sentence handles across own sentences and near handles", async () => {
+    const soloQuote = "Beacon light flashes green every four seconds.";
+    const multiS1 = "North pier handles twelve cargo ferries each morning.";
+    const multiS2 = "South pier closes whenever gale warnings exceed forty knots.";
+    const multiS3 = "East slipway opens at dawn for pilot launches.";
+    const longSentences = Array.from(
+      { length: 25 },
+      (_, idx) => `Berth report entry number ${idx + 1} recorded steady tidal clearance.`,
+    );
+    const passagesById = new Map([
+      [
+        "p-solo",
+        {
+          passageId: "p-solo",
+          documentId: "doc-solo",
+          documentName: "Solo.md",
+          documentKind: "markdown" as const,
+          contentHash: "h-solo",
+          position: 0,
+          seq: 1,
+          pageFrom: 1,
+          pageTo: 1,
+          windowFrom: 0,
+          windowTo: 0,
+          location: null,
+          text: soloQuote,
+        },
+      ],
+      [
+        "p-multi",
+        {
+          passageId: "p-multi",
+          documentId: "doc-multi",
+          documentName: "Harbour.md",
+          documentKind: "markdown" as const,
+          contentHash: "h-multi",
+          position: 0,
+          seq: 2,
+          pageFrom: 2,
+          pageTo: 2,
+          windowFrom: 0,
+          windowTo: 0,
+          location: null,
+          text: `${multiS1} ${multiS2} ${multiS3}`,
+        },
+      ],
+      [
+        "p-long",
+        {
+          passageId: "p-long",
+          documentId: "doc-long",
+          documentName: "Long.md",
+          documentKind: "markdown" as const,
+          contentHash: "h-long",
+          position: 0,
+          seq: 3,
+          pageFrom: 3,
+          pageTo: 3,
+          windowFrom: 0,
+          windowTo: 0,
+          location: null,
+          text: longSentences.join(" "),
+        },
+      ],
+    ]);
+    let inScopeIds = ["doc-solo"];
+    const db = openDatabase(":memory:");
+    migrate(db);
+    let seq = 0;
+    const seedHandle = (
+      handle: string,
+      passage: { passageId: string; documentId: string; contentHash: string; text: string },
+    ) => {
+      const spans = citeSpansOf(passage.text);
+      const hash = passageTextHash(passage.text, spans);
+      db.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `h-${++seq}`,
+          "pairing",
+          handle,
+          passage.passageId,
+          passage.contentHash,
+          hash,
+          passage.documentId,
+          0n,
+          null,
+          BigInt(seq),
+          "2026-11-01T09:00:00.000Z",
+          "2026-11-01T09:00:00.000Z",
+        ],
+      );
+    };
+    const soloHandle = "k3x9a2";
+    const multiHandle = "k3x9a3";
+    const longHandle = "k3x9a4";
+    const soloPassage = passagesById.get("p-solo");
+    const multiPassage = passagesById.get("p-multi");
+    const longPassage = passagesById.get("p-long");
+    if (!soloPassage || !multiPassage || !longPassage) throw new Error("Expected test passages.");
+    seedHandle(soloHandle, soloPassage);
+    seedHandle(multiHandle, multiPassage);
+    seedHandle(longHandle, longPassage);
+
+    const passageCites = createPassageCiteRegistry({
+      storage: { db, now: () => "2026-11-01T09:00:00.000Z", newId: () => `id-${++seq}` },
+    });
+    const doc = new Y.Doc();
+    const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const noteRow = {
+      id: "m-oor",
+      title: "",
+      autoTitle: "",
+      folderId: "coast",
+      kind: "note" as const,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    };
+
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        admit: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        reachOf: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        documentsIn: () => inScopeIds,
+        liveDocuments: () => [
+          {
+            id: "doc-solo",
+            name: "Solo.md",
+            contentHash: "h-solo",
+            folderId: "coast",
+            kind: "markdown",
+          },
+          {
+            id: "doc-multi",
+            name: "Harbour.md",
+            contentHash: "h-multi",
+            folderId: "coast",
+            kind: "markdown",
+          },
+          {
+            id: "doc-long",
+            name: "Long.md",
+            contentHash: "h-long",
+            folderId: "coast",
+            kind: "markdown",
+          },
+        ],
+        passage: (id) => passagesById.get(id) ?? null,
+        passagesBetween: (docId) =>
+          [...passagesById.values()].filter((each) => each.documentId === docId),
+        passageCites,
+        minds: () => [noteRow],
+        mindBlocks: (_id, look) => look(fragment),
+        editMind: (_id, change) => change(fragment),
+        editOwnMind: (_id, change) => ({ value: change(fragment), step: `step-${++seq}` }),
+        newId: () => `oor-${++seq}`,
+        citing: {
+          citeQuote: (passageId, quote) => {
+            const p = passagesById.get(passageId);
+            if (!p?.text.includes(quote)) return null;
+            return {
+              passageId: p.passageId,
+              documentId: p.documentId,
+              documentName: p.documentName,
+              contentHash: p.contentHash,
+              pageFrom: p.pageFrom,
+              pageTo: p.pageTo,
+              location: p.location,
+              quote,
+              check: "found",
+              checkReason: null,
+            };
+          },
+          locate: () => null,
+        },
+      },
+    );
+
+    try {
+      // Case 1: Only Solo.md (1 sentence) in scope — [cite:solo.2] has UNIQUE distance-1 candidate [cite:solo.1]
+      //         -> suggest WITH its quote and read-again wording on both check_citations and propose_changes!
+      const uniqueOne = await access.checkCitations({ text: `Beacon [cite:${soloHandle}.2].` });
+      expect(uniqueOne.citations[0]?.text).toContain(`[cite:${soloHandle}.1]`);
+      expect(uniqueOne.citations[0]?.text).toContain(soloQuote);
+      expect(uniqueOne.citations[0]?.text).toContain(
+        "If this is not the sentence you meant, read that paragraph",
+      );
+      expect(uniqueOne.citations[0]?.text).not.toContain(multiHandle);
+      expect(uniqueOne.citations[0]?.text).not.toContain("Harbour");
+
+      const initialRead = await access.readMind({ mindId: noteRow.id, named: true });
+      const proposedUnique = await access.proposeChanges({
+        mindId: noteRow.id,
+        version: initialRead.version ?? "",
+        changes: [{ paragraph: "¶0+", text: `Beacon [cite:${soloHandle}.2].` }],
+      });
+      expect(proposedUnique.citations[0]?.text).toContain(`[cite:${soloHandle}.1]`);
+      expect(proposedUnique.citations[0]?.text).toContain(soloQuote);
+      expect(proposedUnique.citations[0]?.text).toContain(
+        "If this is not the sentence you meant, read that paragraph",
+      );
+
+      // Case 2: Solo.md (1 sentence) alone with distance >= 2 index ([cite:solo.25]) -> 0 distance-1 candidates
+      //         -> out-of-range WITHOUT naming [cite:solo.1]!
+      const farOne = await access.checkCitations({ text: `Far [cite:${soloHandle}.25].` });
+      expect(farOne.citations[0]?.text).toContain("only 1 sentence");
+      expect(farOne.citations[0]?.text).not.toContain(`[cite:${soloHandle}.1]`);
+      expect(farOne.citations[0]?.text).not.toContain(soloQuote);
+
+      // Case 3: Solo.md (1 sentence) + near in-scope Multi.md (3 sentences, 1 edit away) -> [cite:solo.2] has
+      //         TWO distance-1 candidates (`solo.1` and `multi.2`): MUST NOT suggest either one!
+      inScopeIds = ["doc-solo", "doc-multi"];
+      const collided = await access.checkCitations({ text: `Collided [cite:${soloHandle}.2].` });
+      expect(collided.citations[0]?.text).toContain("only 1 sentence");
+      expect(collided.citations[0]?.text).not.toContain(`[cite:${soloHandle}.1]`);
+      expect(collided.citations[0]?.text).not.toContain(`[cite:${multiHandle}.2]`);
+      expect(collided.citations[0]?.text).not.toContain(soloQuote);
+      expect(collided.citations[0]?.text).not.toContain(multiS2);
+
+      // Case 4: Multi.md (3 sentences) with [cite:multi.5] -> distance 1 from 1, 2, 3 (multiple candidates)
+      //         -> out-of-range WITHOUT naming any [cite:...] candidate!
+      const multiAmbig = await access.checkCitations({ text: `Multi [cite:${multiHandle}.5].` });
+      expect(multiAmbig.citations[0]?.text).toContain("1–3");
+      expect(multiAmbig.citations[0]?.text).not.toContain(`[cite:${multiHandle}.1]`);
+      expect(multiAmbig.citations[0]?.text).not.toContain(`[cite:${multiHandle}.3]`);
+
+      // Case 5: Multi.md (3 sentences) with [cite:multi.30] -> ONLY sentence 3 is distance 1 ("3" vs "30")
+      //         -> uniquely suggests [cite:multi.3] WITH its quote!
+      const multiUnique = await access.checkCitations({
+        text: `Unique3 [cite:${multiHandle}.30].`,
+      });
+      expect(multiUnique.citations[0]?.text).toContain(`[cite:${multiHandle}.3]`);
+      expect(multiUnique.citations[0]?.text).toContain(multiS3);
+      expect(multiUnique.citations[0]?.text).toContain(
+        "If this is not the sentence you meant, read that paragraph",
+      );
+
+      // Case 6: Long.md (25 sentences, 1 edit from soloHandle) in scope: [cite:solo.25] has distance 2 from
+      //         solo.1 and distance 1 from long.25 -> uniquely suggests [cite:long.25] WITH its quote!
+      inScopeIds = ["doc-solo", "doc-multi", "doc-long"];
+      const crossNear = await access.checkCitations({ text: `Cross [cite:${soloHandle}.25].` });
+      expect(crossNear.citations[0]?.text).toContain(`[cite:${longHandle}.25]`);
+      expect(crossNear.citations[0]?.text).toContain(longSentences[24] ?? "");
+      expect(crossNear.citations[0]?.text).toContain(
+        "If this is not the sentence you meant, read that paragraph",
+      );
+    } finally {
+      doc.destroy();
+      db.close();
+    }
   });
 
   // protects=code blocks (with language, blank lines, and literal ¶), display formulas, and horizontal rules take ¶N names in named reads (both top-level and inside quotes/lists), stay whole across ranged reads and paging, can be rewritten, added after, or removed cleanly, and invalidate stale versions when edited by the User; fails_when=a code block, formula, or rule takes no name, splits at blank lines in from/to paging, cannot be edited/removed, or leaves an empty blockquote behind

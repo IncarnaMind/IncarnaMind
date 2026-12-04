@@ -3,7 +3,6 @@
  */
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import { tableCellRanges } from "../../shared/markdownTables";
-import { sentenceTag } from "./passageCites";
 
 type Say = (key: MessageKey, params?: MessageParams) => string;
 
@@ -53,40 +52,32 @@ export function formatNearCitationAdvice(candidate: NearCitationCandidate, t: Sa
 }
 
 export function formatOutOfRangeSentenceAdvice(
-  handle: string,
   index: number,
   sentenceCount: number,
   document: string,
   location: string | null,
   t: Say,
 ): string {
-  const first = sentenceTag(handle, 1);
   if (sentenceCount === 1) {
     return location
       ? t("agents.propose.citationSentenceOutOfRangeOneLocated", {
           index,
           document,
           location,
-          first,
         })
-      : t("agents.propose.citationSentenceOutOfRangeOne", { index, document, first });
+      : t("agents.propose.citationSentenceOutOfRangeOne", { index, document });
   }
-  const last = sentenceTag(handle, sentenceCount);
   return location
     ? t("agents.propose.citationSentenceOutOfRangeLocated", {
         index,
         document,
         location,
         count: sentenceCount,
-        first,
-        last,
       })
     : t("agents.propose.citationSentenceOutOfRange", {
         index,
         document,
         count: sentenceCount,
-        first,
-        last,
       });
 }
 

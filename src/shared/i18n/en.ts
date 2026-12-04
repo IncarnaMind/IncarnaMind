@@ -9442,13 +9442,13 @@ export const en = {
   "agents.propose.citationNearLocated":
     "Not attached: unknown citation. Did you mean {near} (“{quote}”, “{document}”, {location})? If this is not the sentence you meant, read that paragraph again with cited: true.",
   "agents.propose.citationSentenceOutOfRange":
-    "Not attached: sentence {index} is out of range for “{document}”, which has sentences 1–{count} ({first} to {last}). Use one of those, or read that paragraph again with cited: true.",
+    "Not attached: sentence {index} is out of range for “{document}”, which has sentences 1–{count}. Read that paragraph again with cited: true to get the right sentence handle.",
   "agents.propose.citationSentenceOutOfRangeLocated":
-    "Not attached: sentence {index} is out of range for “{document}” ({location}), which has sentences 1–{count} ({first} to {last}). Use one of those, or read that paragraph again with cited: true.",
+    "Not attached: sentence {index} is out of range for “{document}” ({location}), which has sentences 1–{count}. Read that paragraph again with cited: true to get the right sentence handle.",
   "agents.propose.citationSentenceOutOfRangeOne":
-    "Not attached: sentence {index} is out of range for “{document}”, which has only 1 sentence ({first}). Use {first}, or read that paragraph again with cited: true.",
+    "Not attached: sentence {index} is out of range for “{document}”, which has only 1 sentence. Read that paragraph again with cited: true to get the right sentence handle.",
   "agents.propose.citationSentenceOutOfRangeOneLocated":
-    "Not attached: sentence {index} is out of range for “{document}” ({location}), which has only 1 sentence ({first}). Use {first}, or read that paragraph again with cited: true.",
+    "Not attached: sentence {index} is out of range for “{document}” ({location}), which has only 1 sentence. Read that paragraph again with cited: true to get the right sentence handle.",
   "agents.propose.citationInParagraph": "In {where}: {text}",
   "agents.propose.citationHandleOutOfReach":
     "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
