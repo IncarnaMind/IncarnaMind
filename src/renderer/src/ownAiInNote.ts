@@ -429,7 +429,7 @@ const nameOf = (mindId: string, pairingId: string) => {
 const rowOf = (mindId: string, applied: readonly NoteChangeApplied[]): ChangedMind => ({
   mindId,
   created: false,
-  filled: applied.some((each) => each.filled),
+  filled: false,
   requests: applied.map((each) => each.request),
   wrote: sum(applied, "added"),
   changed: sum(applied, "changed"),

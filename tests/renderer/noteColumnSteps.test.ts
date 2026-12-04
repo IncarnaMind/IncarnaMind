@@ -1735,7 +1735,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
             changed: 2,
             waiting: 2,
             requests: ["req-new"],
-            blockIds: ["b-3"],
+            blockIds: ["b-2"],
           }),
         ],
       });

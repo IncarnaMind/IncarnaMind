@@ -223,6 +223,9 @@ const insideBlock = (state: EditorState, pos: number): number =>
 
 const topOfDoc = (state: EditorState): number => Selection.atStart(state.doc).from;
 
+/** Generation counter so opening a new card cancels any in-flight retry chain from an earlier one. */
+let revealToken = 0;
+
 function revealChange(
   mindId: string,
   pick: (
@@ -232,7 +235,9 @@ function revealChange(
   frames = REVEAL_FRAMES,
   otherwise?: (state: EditorState) => number | null,
   fallbackTop = false,
+  token = ++revealToken,
 ): void {
+  if (token !== revealToken) return;
   const read = readMindHandle.current;
   if (read && read.mindId === mindId && !read.editor.isDestroyed) {
     const first = pick(pendingIn(read.editor.state), appliedIn(read.editor.state));
@@ -263,7 +268,9 @@ function revealChange(
     }
   }
   if (frames > 0) {
-    requestAnimationFrame(() => revealChange(mindId, pick, frames - 1, otherwise, fallbackTop));
+    requestAnimationFrame(() =>
+      revealChange(mindId, pick, frames - 1, otherwise, fallbackTop, token),
+    );
   }
 }
 
@@ -339,10 +346,11 @@ export function showNoteChange(
     }
     return hasTargets ? null : topOfDoc(state);
   };
+  const token = ++revealToken;
   const run = () => {
     // An already-open Note has its document mounted now: if its Blocks are gone (after Undo), jump
     // to the Note's top at once instead of spinning through 60 frames.
-    revealChange(mindId, pick, alreadyOpen ? 0 : REVEAL_FRAMES, otherwise, true);
+    revealChange(mindId, pick, alreadyOpen ? 0 : REVEAL_FRAMES, otherwise, true, token);
   };
   if (defer) requestAnimationFrame(run);
   else run();
