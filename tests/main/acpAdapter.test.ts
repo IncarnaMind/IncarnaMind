@@ -22,7 +22,11 @@ import {
   probeAcp,
   runAcpConversation,
 } from "../../src/main/acpAdapter";
-import { isMissingOpenCodeSession } from "../../src/main/opencodeAcp";
+import { KIMI_ACP_PROGRAM } from "../../src/main/kimiAcp";
+import {
+  isMissingOpenCodeSession,
+  OPENCODE_CONVERSATION_ONLY_TOOLS,
+} from "../../src/main/opencodeAcp";
 import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
@@ -30,9 +34,12 @@ import {
   isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
+  openCodeToolName,
   questionOfOpenCode,
   refusalOfOpenCode,
 } from "../../src/main/opencodeAsks";
+import { createOpenCodeHelpers } from "../../src/main/opencodeHelpers";
+import { QWEN_ACP_PROGRAM } from "../../src/main/qwenAcp";
 
 const launch = vi.hoisted(() => vi.fn());
 const shell = vi.hoisted(() => ({ PATH: "", HOME: "" }));
@@ -183,6 +190,27 @@ rl.on("line", (line) => {
     const text = msg.params?.prompt?.[0]?.text ?? "";
     if (text === "rate-limit") {
       send({ id: msg.id, error: { code: -32000, message: "429 Too Many Requests" } });
+      return;
+    }
+    if (text.startsWith("updates:")) {
+      const updates = JSON.parse(text.slice("updates:".length));
+      for (const update of updates) {
+        send({
+          method: "session/update",
+          params: { sessionId: msg.params.sessionId, update },
+        });
+      }
+      send({
+        method: "session/update",
+        params: {
+          sessionId: msg.params.sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "ok" },
+          },
+        },
+      });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
       return;
     }
     const via = seenMethods.includes("session/resume")
@@ -602,5 +630,139 @@ describe("general ACP adapter (#4049)", () => {
     ).rejects.toThrow();
 
     expect(kept).toEqual(["gen-sess-1"]);
+  });
+
+  // protects=each unmapped ACP tool update (completed-without-prior-own-step and in-progress-with-details) emits an outside step so the conversation flips unknown (#4050); fails_when=either outside progress emission in acpAdapter.ts is removed
+  it("emits outside on both completed and in-progress unmapped non-IncarnaMind tool calls (#4050)", async () => {
+    const runUpdates = async (updates: Record<string, unknown>[], program = GENERIC_PROGRAM) => {
+      const steps: OwnAiProgress[] = [];
+      const end = await runAcpConversation(program, {
+        path: "generic-acp",
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        instructions: "Use tools.",
+        prompt: `updates:${JSON.stringify(updates)}`,
+        session: "gen-sess-1",
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "ok" });
+      return steps;
+    };
+
+    // Site 1: completed non-our tool call with no prior ownSteps entry where actionOfTool returns null.
+    const completedSteps = await runUpdates([
+      { sessionUpdate: "tool_call", toolCallId: "tc-completed-unmapped", status: "completed" },
+    ]);
+    expect(completedSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    // Site 2: in-progress non-our tool call with details (rawInput) where actionOfTool returns null.
+    const inProgressSteps = await runUpdates([
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "tc-inprog-unmapped",
+        status: "in_progress",
+        rawInput: { probe: 1 },
+      },
+    ]);
+    expect(inProgressSteps.some((step) => step.kind === "outside")).toBe(true);
+  });
+
+  // protects=OpenCode, Qwen Code and Kimi Code keep empty conversation-only exempt lists (todowrite/todo_write are not exempt), and the ACP adapter exempts only exact configured names while near-misses, subagents, and child-session calls stay non-exempt (#4050); fails_when=any ACP program exempts its own tools or the ACP adapter exempts a near-miss/subagent/child-session tool
+  it("keeps ACP programs' exempt lists empty and marks only exact configured ACP tools conversationOnly (#4050)", async () => {
+    expect(OPENCODE_CONVERSATION_ONLY_TOOLS.size).toBe(0);
+    expect(QWEN_ACP_PROGRAM.conversationOnlyTools?.size ?? 0).toBe(0);
+    expect(KIMI_ACP_PROGRAM.conversationOnlyTools?.size ?? 0).toBe(0);
+    const makeProgram = (exempt: ReadonlySet<string>): AcpProgram<AcpConversationRun> => ({
+      ...GENERIC_PROGRAM,
+      conversationOnlyTools: exempt,
+      asks: {
+        ...GENERIC_PROGRAM.asks,
+        toolNameOf: openCodeToolName,
+      },
+      background: {
+        childUpdateMethod: "opencode/session/child_update",
+        isChildSession: (_params, update) =>
+          Boolean(
+            typeof update._meta === "object" &&
+              update._meta !== null &&
+              (update._meta as Record<string, unknown>)["opencode/child-session"],
+          ),
+        supportsChildUpdates: () => false,
+        create: createOpenCodeHelpers,
+      },
+    });
+    const runTool = async (
+      program: AcpProgram<AcpConversationRun>,
+      name: string,
+      extra: Record<string, unknown> = {},
+    ) => {
+      const steps: OwnAiProgress[] = [];
+      const updates = [
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: `tc-${name}`,
+          name,
+          status: "in_progress",
+          rawInput: { query: "check" },
+          ...extra,
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: `tc-${name}`,
+          name,
+          status: "completed",
+          ...extra,
+        },
+      ];
+      const end = await runAcpConversation(program, {
+        path: "generic-acp",
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        instructions: "Use tools.",
+        prompt: `updates:${JSON.stringify(updates)}`,
+        session: "gen-sess-1",
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "ok" });
+      return steps.filter((step) => step.kind === "own");
+    };
+
+    // Under OpenCode's real empty exempt list, todowrite and subagent are NOT exempt.
+    const opencodeProgram = makeProgram(OPENCODE_CONVERSATION_ONLY_TOOLS);
+    for (const name of ["todowrite", "subagent"]) {
+      const ownSteps = await runTool(opencodeProgram, name);
+      expect(ownSteps.length).toBeGreaterThan(0);
+      expect(ownSteps.some((s) => s.conversationOnly === true)).toBe(false);
+    }
+
+    // With a configured exempt set, only the exact name on the main session is exempt.
+    const configured = makeProgram(new Set(["tool_lookup"]));
+    const exactSteps = await runTool(configured, "tool_lookup");
+    expect(exactSteps.map((s) => s.state)).toEqual(["going", "done"]);
+    expect(exactSteps.every((s) => s.conversationOnly === true)).toBe(true);
+
+    for (const nonExempt of ["tool_looku", "tool_lookups", "subagent"]) {
+      const ownSteps = await runTool(configured, nonExempt);
+      expect(ownSteps.length).toBeGreaterThan(0);
+      expect(ownSteps.some((s) => s.conversationOnly === true)).toBe(false);
+    }
+
+    const childSteps = await runTool(configured, "tool_lookup", {
+      _meta: { "opencode/child-session": true },
+    });
+    expect(childSteps.length).toBeGreaterThan(0);
+    expect(childSteps.some((s) => s.conversationOnly === true)).toBe(false);
   });
 });

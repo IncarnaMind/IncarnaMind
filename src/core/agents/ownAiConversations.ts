@@ -15,6 +15,7 @@
 
 import { clockTime } from "../../shared/clock";
 import { translate } from "../../shared/i18n";
+import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import type {
@@ -83,6 +84,7 @@ import { handedTitleOf } from "./handedFiles";
 import { extractCitationTokens } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { ONE_READ_TOKENS } from "./readParts";
+import { createConversationSessions } from "./sessionState";
 
 /**
  * A control character in a model's name, which reaches the agent's command line as `--model`: on
@@ -174,6 +176,35 @@ const BEGUN: Record<OwnAiProgress["kind"], boolean> = {
   taken: true,
   answered: true,
   background: true,
+  outside: true,
+};
+
+/**
+ * Only these progress kinds — plus `tool` / `writing` naming one of `AGENT_TOOLS` — keep a
+ * conversation's read set known (#4050). Any own step, background task, `outside` step, other
+ * tool name, or unseen kind flips the conversation unknown permanently.
+ */
+const ALLOWED_CONVERSATION_PROGRESS: ReadonlySet<OwnAiProgress["kind"]> = new Set([
+  "heard",
+  "taken",
+  "answered",
+  "compacting",
+  "compacted",
+  "models",
+  "modeRefused",
+  "mode",
+  "model",
+  "said",
+  "thinking",
+  "quoting",
+]);
+
+const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
+  if (ALLOWED_CONVERSATION_PROGRESS.has(step.kind)) return true;
+  if (step.kind === "tool") return isAgentTool(step.name);
+  if (step.kind === "writing") return isAgentTool(step.tool);
+  if (step.kind === "own") return step.conversationOnly === true;
+  return false;
 };
 
 export interface OwnAiConversationsOptions {
@@ -633,6 +664,34 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const { db } = options;
   /** Active runs, keyed by conversationId: at most one run per conversation at a time. */
   const running = new Map<string, Running>();
+  /** Per-conversation live session state shared across reads and checks (#4050). */
+  const sessions = createConversationSessions();
+  const notePromptDisclosures = (
+    conversationId: string,
+    meeting: OwnAiLiveMeeting | null,
+    folder: AgentNoteFolderParts | null = null,
+  ) => {
+    if (meeting) {
+      if (
+        typeof meeting.documentId === "string" &&
+        meeting.documentId !== "" &&
+        !isLibraryDocumentId(meeting.documentId)
+      ) {
+        sessions.noteRead(conversationId, [meeting.documentId]);
+      } else if (
+        !meeting.stopped &&
+        (meeting.transcript !== null || meeting.unconfirmed.some((each) => each.text.trim() !== ""))
+      ) {
+        sessions.markUnknown(conversationId);
+      }
+    }
+    if (folder?.unreadDocumentIds && folder.unreadDocumentIds.length > 0) {
+      sessions.noteRead(
+        conversationId,
+        folder.unreadDocumentIds.filter((id) => id !== "" && !isLibraryDocumentId(id)),
+      );
+    }
+  };
   /** Per-conversation, per-Note sentence numbering kept across turns for as long as the conversation lives (#4057). */
   const checkNumberings = new Map<string, Map<string, CheckNumbering>>();
   const checkNumberingFor = (conversationId: string, targetMindId: string): CheckNumbering => {
@@ -1077,6 +1136,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           kept.delete(id);
         held.delete(id);
         lastEnded.delete(id);
+        sessions.delete(id);
       }
       for (const id of deletedIds) await purged(id);
       return deletedIds;
@@ -2026,10 +2086,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         carrying.live.send(each.turnId, each.words, each.fixAsk);
     };
     const progress = (step: OwnAiProgress) => {
+      if (!isAllowedProgressStep(step)) sessions.markUnknown(conversation.id);
       if (!over && BEGUN[step.kind]) begun();
       if (signal.aborted || over) return;
       heard();
-      if (step.kind === "heard") return;
+      if (step.kind === "heard" || step.kind === "outside") return;
       if (step.kind === "taken") {
         take(step.id);
         return;
@@ -2206,6 +2267,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     /** A question of the agent's, waiting on the User until they answer or it is taken back. */
     const ask = (asked: OwnAiAsk, withdrawn: AbortSignal) =>
       new Promise<NoteAnswer>((resolve, reject) => {
+        sessions.markUnknown(conversation.id);
         if (over || signal.aborted || withdrawn.aborted) {
           reject(new Error("The run is over."));
           return;
@@ -2276,13 +2338,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     turn.live.send = (id, words, fixAsk) => {
       // About the whole Note, as the record keeps it: the selection was the first request's.
+      const meeting = options.liveMeeting?.(mindId) ?? null;
+      notePromptDisclosures(conversation.id, meeting);
       const prompt = promptOf(
         options.titleOf(mindId),
         mindId,
         words,
         "",
         "",
-        options.liveMeeting?.(mindId) ?? null,
+        meeting,
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
       );
@@ -2544,6 +2608,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         tellWorking();
       }
     };
+    let { session_id: sessionId } = conversation;
+    const renewId = () => {
+      sessionId = options.newId();
+      db.run("UPDATE own_ai_conversations SET session_id = ?, updated_at = ? WHERE id = ?", [
+        sessionId,
+        options.now(),
+        conversation.id,
+      ]);
+    };
+    if (unbegun) renewId();
+    const hadEarlier = hasEarlierTurns(conversation.id, turnId);
+    const willResume = !unbegun && hadEarlier;
+    sessions.begin(conversation.id, hadEarlier || renewed);
     // Only this run's own calls and changes: another run of the connection, or the User's own
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
@@ -2581,6 +2658,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         };
       },
       called: (call) => heardCall(current ?? latest, call),
+      noteDocumentsRead: (ids) => sessions.noteRead(conversation.id, ids),
+      markReadsUnknown: () => sessions.markUnknown(conversation.id),
+      sessionReads: () => sessions.reads(conversation.id),
     });
     // Every window hears it started: one that sends another meanwhile sends it into this run.
     if (current) tell(event(current, { state: "working" }));
@@ -2619,8 +2699,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
-    const runOnce = (resume: boolean, sid: string) =>
-      options.runner
+    const runOnce = (resume: boolean, sid: string) => {
+      const meeting = options.liveMeeting?.(mindId) ?? null;
+      const folderParts = options.noteFolderParts?.(pairing.id, mindId) ?? null;
+      notePromptDisclosures(conversation.id, meeting, folderParts);
+      return options.runner
         ? options.runner
             .run({
               client,
@@ -2635,10 +2718,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 turn.request,
                 turn.quote,
                 turn.caret,
-                options.liveMeeting?.(mindId) ?? null,
+                meeting,
                 options.language?.() ?? null,
                 options.checksWritten?.() ?? false,
-                options.noteFolderParts?.(pairing.id, mindId) ?? null,
+                folderParts,
               ),
               conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),
@@ -2661,26 +2744,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               send = null;
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
+    };
 
     let end: OwnAiEnd;
-    let { session_id: sessionId } = conversation;
-    const renewId = () => {
-      sessionId = options.newId();
-      db.run("UPDATE own_ai_conversations SET session_id = ?, updated_at = ? WHERE id = ?", [
-        sessionId,
-        options.now(),
-        conversation.id,
-      ]);
-    };
-    if (unbegun) renewId();
     let listening: ReturnType<typeof setInterval> | undefined;
     try {
       listening = listen();
-      end = await runOnce(!unbegun && hasEarlierTurns(conversation.id, turnId), sessionId);
+      end = await runOnce(willResume, sessionId);
       if (end.kind === "finished" && !signal.aborted) begun();
       if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
         fresh = true;
+        sessions.restart(conversation.id);
         renewId();
         end = await runOnce(false, sessionId);
       }

@@ -32,6 +32,7 @@ import { citedSentences } from "./citedSentences";
 import { withFigures } from "./figureMarkers";
 import { figureRunId } from "./figureRuns";
 import { inlineLayout, inlineRange, projectedContent } from "./inlineText";
+import { isLibraryDocumentId } from "./libraryFacts";
 import { withMissingNumbers } from "./missingNumbers";
 import { withoutFraming } from "./noteBlocks";
 import { printedValue } from "./printedFigures";
@@ -206,6 +207,9 @@ export function withAnswerChecks(
         excluded: [],
         checkedAt: check.checkedAt,
         ...(answer.id !== undefined && { fromAnswer: answer.id }),
+        ...(check.readBeyondEvidence !== undefined && {
+          readBeyondEvidence: check.readBeyondEvidence,
+        }),
         ...(check.citedOnly && { citedOnly: true }),
       },
     };
@@ -298,6 +302,8 @@ interface CarriedCheck {
   /** The judgement read only the sentence's Citations, never the rest of the Answer's scope. */
   citedOnly: boolean;
   versions: CheckedVersion[];
+  /** Non-Library Document ids read in the batch/look beyond `versions` (#4050); absent on older Answers. */
+  readBeyondEvidence?: string[];
   checkedAt: string;
 }
 
@@ -399,6 +405,19 @@ function judgementOf(
         ]),
     ).values(),
   ];
+  const versionIds = new Set(versions.map((each) => each.documentId));
+  const trackedBatch = deciding.verdictDocuments !== undefined;
+  const readBeyondEvidence = trackedBatch
+    ? [
+        ...new Set(
+          judged.flatMap((citation) =>
+            (citation.verdictDocuments ?? []).filter(
+              (id) => id !== "" && !isLibraryDocumentId(id) && !versionIds.has(id),
+            ),
+          ),
+        ),
+      ]
+    : undefined;
   const state = contradicted ? "contradicted" : unsupported ? "unsupported" : "supported";
   const { unstated } = deciding;
   return {
@@ -419,6 +438,7 @@ function judgementOf(
     citedOnly: !judged.some((citation) => citation.searchedScope),
     // Every judged Citation's version: a Document changed after the judgement asks again.
     versions,
+    ...(readBeyondEvidence !== undefined && { readBeyondEvidence }),
     // The deciding Citation's own judgement time, not a later sentence's.
     checkedAt: deciding.judgedAt ?? checkedAt,
   };

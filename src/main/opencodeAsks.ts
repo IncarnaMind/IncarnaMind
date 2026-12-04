@@ -44,12 +44,14 @@ const ALLOWED_OPTION_KINDS = new Set([
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** Extracts the tool name from `toolCall.name`, falling back to `_meta.toolName` or `_meta.tool`. */
-function toolNameOf(toolCall: Record<string, unknown>): string {
+export function openCodeToolName(toolCall: Record<string, unknown>): string {
   const direct = text(toolCall.name);
   if (direct !== "") return direct;
   const meta = object(toolCall._meta);
   return text(meta.toolName) || text(meta.tool);
 }
+
+const toolNameOf = openCodeToolName;
 
 const lines = (value: string) => (value === "" ? 0 : value.replace(/\n$/, "").split("\n").length);
 

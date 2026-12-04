@@ -66,9 +66,13 @@ export interface DeckEditToolContext {
     tool: AgentToolName,
     summary: string,
     effects: Effect[],
-    run: (
-      pairing: AdmittedPairing,
-    ) => Promise<{ result: T; count: number; documentIds: string[]; summary?: string }>,
+    run: (pairing: AdmittedPairing) => Promise<{
+      result: T;
+      count: number;
+      documentIds: string[];
+      disclosedDocumentIds?: string[];
+      summary?: string;
+    }>,
   ): Promise<T>;
   /** Re-reads the pairing after an await to confirm reach and write grant still stand. */
   recheck(pairingId: string, needsWrite: boolean): AdmittedPairing;
@@ -541,10 +545,19 @@ export function createDeckEditTools(context: DeckEditToolContext) {
           context.bound ?? DEFAULT_RESULT_BOUND,
         );
         const keptSlides = Array.isArray(result.slides) ? result.slides.length : 0;
+        const hydratedDocIds = new Set<string>();
+        for (const slide of masked) {
+          for (const shape of slide.shapes) {
+            for (const cite of shape.citations ?? []) {
+              if (!cite.restricted && cite.documentId) hydratedDocIds.add(cite.documentId);
+            }
+          }
+        }
         return {
           summary: doc.name,
           count: keptSlides,
           documentIds: [doc.id],
+          ...(hydratedDocIds.size > 0 && { disclosedDocumentIds: [...hydratedDocIds] }),
           result,
         };
       });
@@ -771,10 +784,26 @@ export function createDeckEditTools(context: DeckEditToolContext) {
               result = fitWhile(unfoundCitations.length, (u) => buildProposed(0, u), bound).result;
             }
           }
+          const citedDocIds = new Set<string>();
+          for (const change of changes) {
+            if ("citations" in change && change.citations) {
+              for (const cite of change.citations) {
+                if (cite.documentId) citedDocIds.add(cite.documentId);
+              }
+            }
+            if (change.kind === "chartSeries" && change.pointCitations) {
+              for (const entry of change.pointCitations) {
+                for (const cite of entry.citations) {
+                  if (cite.documentId) citedDocIds.add(cite.documentId);
+                }
+              }
+            }
+          }
           return {
             summary: doc.name,
             count: proposal.items.length,
             documentIds: [doc.id],
+            ...(citedDocIds.size > 0 && { disclosedDocumentIds: [...citedDocIds] }),
             result,
           };
         },
