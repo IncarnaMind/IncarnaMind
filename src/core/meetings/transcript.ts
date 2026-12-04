@@ -327,6 +327,8 @@ export interface TranscriptsOptions {
    * Note now reads; what a cloud service is sent stays as it was.
    */
   wordsOf?(meetingId: string, first?: MeetingWords): MeetingWords;
+  /** Prepares any lazy converter needed by `lineText` / `lineWords` before a stream opens. */
+  prepareLineText?(): Promise<void>;
   /**
    * A line's text as the Transcript keeps it: a name the Meeting's words spell another way as
    * they spell it, and Chinese in the User's script, but for those words (#1031).
@@ -1167,7 +1169,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       return;
     }
     if (state.state !== "behind") state.state = "preparing";
-    void model.load().then((loaded) => {
+    void Promise.all([model.load(), options.prepareLineText?.()]).then(([loaded]) => {
       if (closed || state.live !== live) return;
       if (!loaded) {
         live.pendingFrom ??= live.held[0]?.atMs ?? live.pushedMs;
@@ -1369,8 +1371,8 @@ export function createTranscripts(options: TranscriptsOptions) {
   }
 
   function choose(state: State, live: Live, cloud: NonNullable<TranscriptsOptions["cloud"]>): void {
-    cloud.start(meetingWords(state).sent).then(
-      (start) => {
+    Promise.all([cloud.start(meetingWords(state).sent), options.prepareLineText?.()]).then(
+      ([start]) => {
         if (closed || state.live !== live) return;
         live.choosing = false;
         if (start && "refused" in start) {
@@ -1500,6 +1502,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       at = Math.max(at, each.toMs);
     }
     if (toTranscribe.length === 0) return;
+    await options.prepareLineText?.();
     const prefix = `${state.meetingId}:catch-up:${++streams}`;
     const opened: string[] = [];
     let microphoneStreams = 0;

@@ -1410,4 +1410,34 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
       { client: "claude-code", hasWait: false },
     ]);
   });
+
+  // protects=when checkWithOwnAi runs on a Note whose sentences are already checked and check_mind_yourself returns nothing left to judge, finishing without report_check lands cleanly instead of failing with no-marks; fails_when=ownRun treats nothing-left check_mind_yourself as no-marks
+  it("lands cleanly when check_mind_yourself finds nothing left to check", async () => {
+    let calls = 0;
+    const { core, mindId } = await written(
+      runner(async (agent, request) => {
+        calls += 1;
+        if (calls === 1) return checks(agent, request);
+        const given = await sentencesOf(agent, mindId);
+        expect(given.sentences).toEqual([]);
+        return { kind: "finished", reply: "Already checked." };
+      }).adapter,
+    );
+    const nextEnd = () =>
+      new Promise<OwnAiCheckEnd>((resolve) => {
+        const off = core.on("agents.ownCheck", (end) => {
+          off();
+          resolve(end);
+        });
+      });
+
+    const first = nextEnd();
+    await core.checkWithOwnAi(mindId);
+    expect(await first).toMatchObject({ outcome: "landed", problem: null });
+
+    const second = nextEnd();
+    await core.checkWithOwnAi(mindId);
+    expect(await second).toMatchObject({ outcome: "landed", problem: null });
+    expect(calls).toBe(2);
+  });
 });

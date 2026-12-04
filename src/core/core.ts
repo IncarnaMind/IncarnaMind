@@ -542,7 +542,6 @@ import {
   QWEN3_ASR_0_6B,
   TRANSCRIPTION_SPEED,
 } from "./transcription/model";
-import { inScript } from "./transcription/script";
 import { createSpeakerModel } from "./transcription/speakerModel";
 import { inToldSpelling, wordsInToldSpelling } from "./transcription/spelling";
 import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
@@ -5823,6 +5822,8 @@ export function createCore(adapters: CoreAdapters): Core {
       partsOf: (meetingId) => listParts(meetingFolder(dataDir, meetingId)),
       log: adapters.log ?? silentLogger,
     });
+  let loadedInScript: typeof import("./transcription/script").inScript | null = null;
+  let scriptLoad: Promise<void> | null = null;
   const transcripts =
     transcriber &&
     transcriptionModel &&
@@ -5889,11 +5890,29 @@ export function createCore(adapters: CoreAdapters): Core {
           },
           first,
         ),
-      lineText: (text, words) =>
-        inScript(inToldSpelling(text, words), settings.get().chineseScript, words),
+      prepareLineText: () => {
+        if (loadedInScript) return Promise.resolve();
+        scriptLoad ??= import("./transcription/script")
+          .then((mod) => {
+            loadedInScript = mod.inScript;
+          })
+          .catch((error: unknown) => {
+            scriptLoad = null;
+            (adapters.log ?? silentLogger).warn("transcript.scriptLoadFailed", {
+              error: error instanceof Error ? error.name : "unknown",
+            });
+          });
+        return scriptLoad;
+      },
+      lineText: (text, words) => {
+        const spelled = inToldSpelling(text, words);
+        return loadedInScript
+          ? loadedInScript(spelled, settings.get().chineseScript, words)
+          : spelled;
+      },
       lineWords: (text, heard, words) =>
         wordsInToldSpelling(text, heard, words).map((word) =>
-          inScript(word, settings.get().chineseScript, words),
+          loadedInScript ? loadedInScript(word, settings.get().chineseScript, words) : word,
         ),
       purgedPaths: () =>
         db

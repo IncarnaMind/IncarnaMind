@@ -22,11 +22,11 @@
  * Everything else is the AI SDK's OpenAI Responses model, given a custom
  * `fetch`. Answers (#29) get it from the model factory like any other model.
  */
-import { createOpenAI } from "@ai-sdk/openai";
 import { APICallError } from "ai";
 import type { ChatGptPlanModel } from "../../api";
 import { isRecord } from "../../errors";
 import type { OAuthCredentials } from "../../oauthAccount";
+import { lazyLanguageModel } from "../lazyModel";
 import type { ChatLanguageModel } from "../models";
 import { withoutStorage } from "../responsesStore";
 import { retryAfterMs } from "../retryAfter";
@@ -482,15 +482,20 @@ export function createPlanChatModel(options: {
   credentials: OAuthCredentials;
   fetch?: typeof globalThis.fetch;
 }): ChatLanguageModel {
-  const provider = createOpenAI({
-    name: "chatgpt",
-    baseURL: options.baseUrl,
-    // Replaced by the sign-in's access token in every request; never read from the environment.
-    apiKey: "chatgpt-sign-in",
-    fetch: createPlanFetch(options.credentials, options.fetch),
-  });
+  const planFetch = createPlanFetch(options.credentials, options.fetch);
   // Nothing is stored at OpenAI, so earlier steps are sent in full rather than by reference.
-  return withoutStorage(provider.responses(options.modelId));
+  return withoutStorage(
+    lazyLanguageModel("chatgpt.responses", options.modelId, async () => {
+      const { createOpenAI } = await import("@ai-sdk/openai");
+      return createOpenAI({
+        name: "chatgpt",
+        baseURL: options.baseUrl,
+        // Replaced by the sign-in's access token in every request; never read from the environment.
+        apiKey: "chatgpt-sign-in",
+        fetch: planFetch,
+      }).responses(options.modelId);
+    }),
+  );
 }
 
 /**

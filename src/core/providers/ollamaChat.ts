@@ -23,8 +23,8 @@
  *   shape the provider reads, so they keep their message.
  */
 import { APICallError, wrapLanguageModel } from "ai";
-import { createOllama } from "ollama-ai-provider-v2";
 import { isRecord } from "../errors";
+import { lazyLanguageModel } from "./lazyModel";
 import type { ChatLanguageModel } from "./models";
 import type { OllamaModelSettings } from "./ollamaModels";
 
@@ -196,12 +196,16 @@ export function createOllamaChatModel(options: {
   fetch?: typeof globalThis.fetch;
 }): ChatLanguageModel {
   const { settings } = options;
-  const provider = createOllama({
-    baseURL: `${options.baseUrl}/api`,
-    fetch: createOllamaFetch(settings, options.fetch, options.modelId),
+  const ollamaFetch = createOllamaFetch(settings, options.fetch, options.modelId);
+  const model = lazyLanguageModel("ollama.responses", options.modelId, async () => {
+    const { createOllama } = await import("ollama-ai-provider-v2");
+    return createOllama({
+      baseURL: `${options.baseUrl}/api`,
+      fetch: ollamaFetch,
+    })(options.modelId);
   });
   return wrapLanguageModel({
-    model: provider(options.modelId),
+    model,
     middleware: {
       specificationVersion: "v4",
       transformParams: async ({ params }) => ({

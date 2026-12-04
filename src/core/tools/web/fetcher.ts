@@ -13,7 +13,7 @@
  * - No proxy: the Agent connects directly, whatever the environment says.
  */
 import { isIP, type LookupFunction } from "node:net";
-import { Agent, type buildConnector, fetch as undiciFetch } from "undici";
+import type { Agent, buildConnector, fetch as UndiciFetch } from "undici";
 import { WebPageError } from "../../documents/web/errors";
 import type { PageFetch, PageRequest } from "../../documents/web/fetch";
 import {
@@ -78,10 +78,27 @@ async function checked(address: string, resolve: Resolve): Promise<URL> {
 export function createPublicFetch(options: PublicFetchOptions = {}): PublicFetch {
   const resolve = options.resolve ?? systemResolve;
   const lookup = publicOnlyLookup(resolve);
-  const agent = new Agent({ connect: options.connector ? options.connector(lookup) : { lookup } });
+  let loaded: Promise<{ agent: Agent; undiciFetch: typeof UndiciFetch }> | null = null;
+  let closed = false;
+  const load = () => {
+    loaded ??= import("undici")
+      .then(async ({ Agent: UndiciAgent, fetch: undiciFetch }) => {
+        const agent = new UndiciAgent({
+          connect: options.connector ? options.connector(lookup) : { lookup },
+        });
+        if (closed) await agent.close();
+        return { agent, undiciFetch };
+      })
+      .catch((error: unknown) => {
+        loaded = null;
+        throw error;
+      });
+    return loaded;
+  };
 
   const request = async (url: URL, init: PageRequest) => {
     try {
+      const { agent, undiciFetch } = await load();
       return await undiciFetch(url, { ...init, redirect: "manual", dispatcher: agent });
     } catch (error) {
       const refused = refusal(error);
@@ -114,6 +131,14 @@ export function createPublicFetch(options: PublicFetchOptions = {}): PublicFetch
     check: async (address) => {
       await checked(address, resolve);
     },
-    close: () => agent.close(),
+    close: async () => {
+      if (closed || !loaded) {
+        closed = true;
+        return;
+      }
+      closed = true;
+      const { agent } = await loaded;
+      await agent.close();
+    },
   };
 }
