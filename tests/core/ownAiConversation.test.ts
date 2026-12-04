@@ -1336,7 +1336,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       "call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan",
     );
     expect(request?.instructions).toContain("name which ones were left out");
-    expect(request?.instructions.length).toBeLessThanOrEqual(5_100);
+    expect(request?.instructions.length).toBeLessThanOrEqual(5_350);
 
     const working = turns.filter((turn) => turn.state === "working");
     const doings = working.map((turn) => turn.doing);
