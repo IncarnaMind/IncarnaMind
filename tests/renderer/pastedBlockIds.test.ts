@@ -6,7 +6,6 @@
 import { readFile } from "node:fs/promises";
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { CLAIM_CHECK_MARK, COMPARISON_TABLE_NODE, MIND_CONTENT_FIELD } from "../../src/core";
@@ -959,14 +958,13 @@ describe("a table cut and pasted inside its Note", () => {
       );
     const editor = noteEditor(doc);
     const before = editor.state.doc.toJSON();
-    const apart = () => yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
     const { pos, node } = blockWith(editor, "table", "table-r");
     const cut = cutRange(editor, pos - 1, pos + node.nodeSize + 1);
-    apart();
     const chart = blockWith(editor, "chart", "chart-r").node;
     expect(blocksOf(editor, "table")).toHaveLength(0);
     expect(tableOf(editor, chart)).toBeNull();
-    pasteAtEnd(editor, cut);
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    pasteHtml(editor, cut);
 
     expect(blocksOf(editor, "table")).toHaveLength(1);
     const pasted = blockWith(editor, "table", "table-r");
@@ -978,7 +976,8 @@ describe("a table cut and pasted inside its Note", () => {
         ?.values[0]?.shown,
     ).toBe("310.0");
 
-    apart();
+    expect(editor.commands.undo()).toBe(true);
+    expect(blocksOf(editor, "table")).toHaveLength(1);
     expect(editor.commands.undo()).toBe(true);
     expect(blocksOf(editor, "table")).toHaveLength(0);
     expect(editor.commands.undo()).toBe(true);
@@ -1033,11 +1032,10 @@ describe("a table cut and pasted inside its Note", () => {
     const editor = noteEditor(doc);
     const before = editor.state.doc.toJSON();
     const questions = questionIdsOf(blockWith(editor, "comparisonTable", "table-1").node);
-    const apart = () => yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
 
     const cut = cutBlock(editor, blockWith(editor, "comparisonTable", "table-1").pos);
-    apart();
-    pasteAtEnd(editor, cut);
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    pasteHtml(editor, cut);
     expect(questionIdsOf(blockWith(editor, "comparisonTable", "table-1").node)).toEqual(questions);
     expect(markOn(doc, "table-1", "doc-Corvane", "q-notice")).toBe("checked");
 

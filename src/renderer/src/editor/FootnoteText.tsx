@@ -9,6 +9,7 @@ import { numberedFootnotes } from "./citationNumbers";
 import { Citation } from "./citationSchema";
 import { FOOTNOTE_CONTENT } from "./footnoteSchema";
 import { InFootnoteContext } from "./mindContext";
+import { isUndoBoundaryTransaction, markUndoBoundary, UndoBoundaries } from "./undoBoundaries";
 import { wordAtomView } from "./WordAtomView";
 import { WordAtom } from "./wordSchema";
 
@@ -108,6 +109,7 @@ function footnoteTextExtensions(citationView: NodeViewRenderer | null, keys: Key
     Highlight,
     Citation.configure({ view: citationView }),
     WordAtom.configure({ view: wordAtomView }),
+    UndoBoundaries,
     FootnoteTextKeys.configure(keys),
   ];
 }
@@ -228,6 +230,7 @@ export function FootnoteText({
           inside + change.endFrom,
           new Slice(next.cut(change.start, change.endTo), 0, 0),
         );
+        if (isUndoBoundaryTransaction(transaction)) markUndoBoundary(tr);
         mind.view.dispatch(tr);
         seen.current = footnoteIn(mind, id)?.node ?? null;
       },

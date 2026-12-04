@@ -20,6 +20,7 @@ import {
 import { useAppStore } from "../store";
 import { withoutTableBindings } from "./analysisTableCommands";
 import { clipboardBlocks, FIGURE_RUNS_ATTRIBUTE } from "./copyCitations";
+import { asOneStep } from "./editorUndo";
 import { titlePaste } from "./titleLine";
 
 export const FigureEvidence = Extension.create<{ doc: Y.Doc | null }>({
@@ -103,12 +104,14 @@ export const FigureEvidence = Extension.create<{ doc: Y.Doc | null }>({
             yUndoPluginKey
               .getState(view.state)
               ?.undoManager.addToScope(doc.getMap(MIND_FIGURE_RUNS_FIELD));
-            doc.transact(() => {
-              installFigureRuns(doc, runs);
-              view.dispatch(
-                transaction.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"),
-              );
-            }, ySyncPluginKey);
+            asOneStep(this.editor, () =>
+              doc.transact(() => {
+                installFigureRuns(doc, runs);
+                view.dispatch(
+                  transaction.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"),
+                );
+              }, ySyncPluginKey),
+            );
             return true;
           },
         },

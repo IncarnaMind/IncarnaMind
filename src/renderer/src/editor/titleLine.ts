@@ -50,12 +50,22 @@ export const TitleLine = Extension.create({
         key: new PluginKey("titleLine"),
         props: {
           handlePaste(view, _event, slice) {
+            if (slice.size === 0) return false;
             const prepared = titlePaste(view.state, slice);
             if (!prepared) return false;
+            const { transaction, inserted } = prepared;
+            if (!inserted) {
+              const singleNode =
+                slice.openStart === 0 && slice.openEnd === 0 && slice.content.childCount === 1
+                  ? slice.content.firstChild
+                  : null;
+              if (singleNode) transaction.replaceSelectionWith(singleNode);
+              else transaction.replaceSelection(slice);
+            }
             view.dispatch(
-              prepared.inserted ? prepared.transaction.scrollIntoView() : prepared.transaction,
+              transaction.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"),
             );
-            return prepared.inserted;
+            return true;
           },
         },
       }),

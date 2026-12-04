@@ -110,6 +110,7 @@ function accept(view: EditorView, ghost: Ghost, all: boolean): void {
   }
   if (ghost.started === null) separateUndo(view.state);
   view.dispatch(tr.scrollIntoView());
+  if (rest.trim() === "") separateUndo(view.state);
 }
 
 /** The grey text after the caret, and its Citation's marker. */

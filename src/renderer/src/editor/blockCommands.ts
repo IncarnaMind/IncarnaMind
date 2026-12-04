@@ -1,7 +1,6 @@
 import { type Editor, Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey, Selection } from "@tiptap/pm/state";
-import { yUndoPluginKey } from "@tiptap/y-tiptap";
+import { Selection } from "@tiptap/pm/state";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
@@ -9,10 +8,7 @@ import {
   NOTE_BLOCK_TYPES,
   QUESTION_BLOCK,
 } from "../../../core/api";
-
-/** Ends the Undo step being gathered, so the next change starts one of its own. */
-const stopUndoCapturing = (state: EditorState) =>
-  yUndoPluginKey.getState(state)?.undoManager.stopCapturing();
+import { markUndoBoundary } from "./undoBoundaries";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
@@ -65,6 +61,7 @@ export function setContextFlag(editor: Editor, id: string, included: boolean): v
     .command(({ tr }) => {
       // On is the default, so it isn't stored.
       tr.setNodeAttribute(found.pos, INCLUDE_IN_CONTEXT_ATTRIBUTE, included ? null : false);
+      markUndoBoundary(tr);
       return true;
     })
     .run();
@@ -133,24 +130,6 @@ function selectedBlocks({ $from, $to }: Selection): Range | null {
 export const BlockCommands = Extension.create({
   name: "blockCommands",
 
-  // A Block dropped where it was dragged is an Undo step of its own, as Turn into
-  // is: ⌘Z takes back the move (and the footnote numbers it changed), not the typing before it.
-  addProseMirrorPlugins() {
-    return [
-      new Plugin({
-        key: new PluginKey("dropUndoStep"),
-        filterTransaction: (transaction, state) => {
-          if (transaction.getMeta("uiEvent") === "drop") stopUndoCapturing(state);
-          return true;
-        },
-      }),
-    ];
-  },
-
-  onTransaction({ transaction }) {
-    if (transaction.getMeta("uiEvent") === "drop") stopUndoCapturing(this.editor.state);
-  },
-
   addCommands() {
     return {
       deleteBlock:
@@ -160,6 +139,7 @@ export const BlockCommands = Extension.create({
             pos === undefined ? selectedBlocks(state.selection) : blockAt(state.doc, pos);
           if (!range) return false;
           if (dispatch) {
+            markUndoBoundary(tr);
             // A Question's Answer goes with it: an Answer answers exactly one Question.
             const answers = answersOutside(state.doc, range);
             for (const answer of [...answers].sort((a, b) => b.from - a.from)) {

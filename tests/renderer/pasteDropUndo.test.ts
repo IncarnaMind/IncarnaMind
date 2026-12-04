@@ -1,0 +1,575 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Editor, type Extensions } from "@tiptap/core";
+import Collaboration from "@tiptap/extension-collaboration";
+import { Selection } from "@tiptap/pm/state";
+import { DOMParser } from "linkedom";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import * as Y from "yjs";
+import { createElement } from "../../src/core/answers/blocks";
+import {
+  ANSWER_BLOCK,
+  BLOCK_ID_ATTRIBUTE,
+  MIND_CONTENT_FIELD,
+  MIND_FIGURE_RUNS_FIELD,
+  PICTURE_NODE,
+  type RetainedFigureAnalysis,
+} from "../../src/core/api";
+import {
+  BlockCommands,
+  contextFlag,
+  setContextFlag,
+} from "../../src/renderer/src/editor/blockCommands";
+import { CopyCitations } from "../../src/renderer/src/editor/copyCitations";
+import { wordFootnoteHtml } from "../../src/renderer/src/editor/copyNotes";
+import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { Pictures } from "../../src/renderer/src/editor/pictures";
+import { TitleLine } from "../../src/renderer/src/editor/titleLine";
+import { UndoBoundaries } from "../../src/renderer/src/editor/undoBoundaries";
+import { WordPaste } from "../../src/renderer/src/editor/wordPaste";
+import type { PreparedPicture } from "../../src/renderer/src/pictureFile";
+import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
+import { figureRunsFor, installFigureRuns } from "../../src/shared/figureRuns";
+import { FORMULA_VERSION } from "../../src/shared/formula";
+import { meetingSummaryExtensions } from "../../src/shared/meetingSummaryContent";
+import { installDom } from "../helpers/clipboard";
+import { typeText } from "../helpers/editor";
+
+const PIXEL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+const fieldReport = readFileSync(
+  join(__dirname, "../fixtures/formats/word-clipboard-field-report.html"),
+  "utf8",
+);
+
+const preparePictureMock = vi.hoisted(() =>
+  vi.fn(
+    async (): Promise<PreparedPicture> => ({
+      picture: { src: PIXEL, width: 120, height: 80 },
+    }),
+  ),
+);
+
+vi.mock("../../src/renderer/src/core", () => ({
+  core: new Proxy({}, { get: () => () => () => undefined }),
+  files: { decodePicture: vi.fn(async () => null) },
+}));
+
+vi.mock("../../src/renderer/src/pictureFile", () => ({
+  isHeicPicture: () => false,
+  preparePicture: preparePictureMock,
+}));
+
+beforeEach(() => {
+  installDom();
+  vi.stubGlobal("DOMParser", DOMParser);
+  preparePictureMock.mockReset();
+  preparePictureMock.mockResolvedValue({
+    picture: { src: PIXEL, width: 120, height: 80 },
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function createNoteEditor(
+  initial: Parameters<typeof createElement>[0][] = [{ type: "paragraph" }],
+  extra: Extensions = [],
+): { doc: Y.Doc; editor: Editor } {
+  const doc = new Y.Doc();
+  doc.getXmlFragment(MIND_CONTENT_FIELD).push(initial.map(createElement));
+  const editor = new Editor({
+    element: document.createElement("div"),
+    editorProps: { handleScrollToSelection: () => true },
+    extensions: [
+      ...noteExtensions(),
+      Pictures,
+      Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+      TitleLine,
+      WordPaste,
+      BlockCommands,
+      ...extra,
+    ],
+  });
+  editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+  onTestFinished(() => {
+    if (!editor.isDestroyed) editor.destroy();
+    doc.destroy();
+  });
+  return { doc, editor };
+}
+
+function pasteClipboard(
+  editor: Editor,
+  { html = "", text = "", files = [] }: { html?: string; text?: string; files?: File[] },
+): void {
+  const event = new window.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: {
+      getData: (type: string) => (type === "text/html" ? html : type === "text/plain" ? text : ""),
+      files,
+      items: files.map((file) => ({ kind: "file", type: file.type, getAsFile: () => file })),
+    },
+  });
+  editor.view.dispatchEvent(event);
+}
+
+function dropClipboard(
+  editor: Editor,
+  { html = "", text = "", files = [] }: { html?: string; text?: string; files?: File[] },
+): void {
+  const event = new window.Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clientX", { value: 0 });
+  Object.defineProperty(event, "clientY", { value: 0 });
+  Object.defineProperty(event, "dataTransfer", {
+    value: {
+      getData: (type: string) => (type === "text/html" ? html : type === "text/plain" ? text : ""),
+      files,
+      items: files.map((file) => ({ kind: "file", type: file.type, getAsFile: () => file })),
+    },
+  });
+  // linkedom has no layout geometry; resolve the drop to the current caret.
+  const at = editor.state.selection.to;
+  const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+  editor.view.posAtCoords = () => ({ pos: at, inside: -1 });
+  try {
+    editor.view.dispatchEvent(event);
+  } finally {
+    editor.view.posAtCoords = origPosAtCoords;
+  }
+}
+
+function cutSelection(editor: Editor): void {
+  const event = new window.Event("cut", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: {
+      clearData: () => {},
+      setData: () => {},
+    },
+  });
+  editor.view.dispatchEvent(event);
+}
+
+function pictureCount(editor: Editor): number {
+  let count = 0;
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === PICTURE_NODE) count++;
+    return true;
+  });
+  return count;
+}
+
+describe("paste, drop and image paste stand as their own Undo steps", () => {
+  // protects=typing a list and pasting Word HTML within the Yjs capture window keeps the typed list on one Undo and restores the paste on Redo; fails_when=Undo removes both the typed list and the pasted HTML together
+  test.each([
+    {
+      language: "English",
+      typed: "Review the timetable",
+      html: fieldReport,
+      pastedNeedle: "Reject gaps longer than a month.",
+    },
+    {
+      language: "Chinese",
+      typed: "核对渡轮时刻表",
+      html: "<p>北部河口防波堤加高 40 厘米后，预期年损失减半。</p>",
+      pastedNeedle: "预期年损失减半",
+    },
+  ])(
+    "typing a bullet list then pasting Word HTML within the capture window undoes only the paste ($language)",
+    ({ typed, html, pastedNeedle }) => {
+      const { editor } = createNoteEditor();
+      editor.commands.setTextSelection(1);
+
+      typeText(editor, `- ${typed}`);
+      expect(editor.state.doc.firstChild?.type.name).toBe("bulletList");
+      expect(editor.getText()).toContain(typed);
+
+      // Paste immediately (within Yjs UndoManager's 500 ms captureTimeout).
+      pasteClipboard(editor, { html, text: pastedNeedle });
+      expect(editor.getText()).toContain(pastedNeedle);
+      expect(editor.getText()).toContain(typed);
+
+      // One Undo removes only the paste; the typed list item remains.
+      expect(editor.commands.undo()).toBe(true);
+      expect(editor.getText()).not.toContain(pastedNeedle);
+      expect(editor.getText()).toContain(typed);
+      expect(editor.state.doc.firstChild?.type.name).toBe("bulletList");
+
+      // Redo brings the pasted HTML back.
+      expect(editor.commands.redo()).toBe(true);
+      expect(editor.getText()).toContain(pastedNeedle);
+      expect(editor.getText()).toContain(typed);
+    },
+  );
+
+  test("typing immediately after a paste starts a new Undo step rather than merging into the paste", () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Before ");
+    pasteClipboard(editor, { text: "Pasted" });
+    typeText(editor, " After");
+    expect(editor.getText()).toBe("Before Pasted After");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Before Pasted");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Before ");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("Before Pasted");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("Before Pasted After");
+  });
+
+  test("pasting a URL onto selected text or a plain-text numbered list within the window is its own Undo step", () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "See link");
+    editor.commands.setTextSelection({ from: 5, to: 9 });
+    pasteClipboard(editor, { text: "https://example.com" });
+    expect(editor.isActive("link")).toBe(true);
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.isActive("link")).toBe(false);
+    expect(editor.getText()).toBe("See link");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.isActive("link")).toBe(true);
+
+    // Plain-text numbered list handled by @tiptap/extension-list's handlePaste.
+    const listEditor = createNoteEditor().editor;
+    listEditor.commands.setTextSelection(1);
+    typeText(listEditor, "Plan:");
+    listEditor.commands.splitBlock();
+    pasteClipboard(listEditor, { text: "1. First\n2. Second" });
+    expect(listEditor.getText()).toContain("First");
+    expect(listEditor.getText()).toContain("Second");
+
+    expect(listEditor.commands.undo()).toBe(true);
+    expect(listEditor.getText()).not.toContain("First");
+    expect(listEditor.getText()).toContain("Plan:");
+
+    expect(listEditor.commands.redo()).toBe(true);
+    expect(listEditor.getText()).toContain("First");
+  });
+
+  test("pasting multi-line Word HTML over an empty title undoes back to the empty title in one step", () => {
+    const { editor } = createNoteEditor([{ type: "heading", attrs: { level: 1 } }]);
+    editor.commands.setTextSelection(1);
+
+    pasteClipboard(editor, { html: fieldReport, text: "Field Report: Northern Estuary" });
+    expect(editor.getText()).toContain("Reject gaps longer than a month.");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("");
+    expect(editor.state.doc.childCount).toBe(1);
+    expect(editor.state.doc.firstChild?.type.name).toBe("heading");
+    expect(editor.state.doc.firstChild?.attrs.level).toBe(1);
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toContain("Reject gaps longer than a month.");
+  });
+
+  test("dropping text within the capture window undoes only the drop, and Redo restores it", () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Harbour draft ");
+    dropClipboard(editor, { text: "dropped phrase" });
+    expect(editor.getText()).toContain("Harbour draft");
+    expect(editor.getText()).toContain("dropped phrase");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Harbour draft ");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toContain("dropped phrase");
+  });
+
+  test("cutting selected text within the capture window undoes only the cut", () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Harbour draft");
+    editor.commands.setTextSelection({ from: 9, to: 14 });
+    cutSelection(editor);
+    expect(editor.getText()).toBe("Harbour ");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Harbour draft");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("Harbour ");
+  });
+
+  test("pasting an image within the capture window undoes only the image, and Redo restores it", async () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Harbour survey notes");
+    const png = new File([new Uint8Array([137, 80, 78, 71])], "map.png", { type: "image/png" });
+    pasteClipboard(editor, { files: [png] });
+
+    await vi.waitFor(() => expect(pictureCount(editor)).toBe(1));
+    expect(editor.getText()).toContain("Harbour survey notes");
+
+    // Typing immediately after the image lands stays separate from the image step.
+    editor.view.dispatch(editor.state.tr.setSelection(Selection.atEnd(editor.state.doc)));
+    typeText(editor, "Caption line");
+    expect(editor.getText()).toContain("Caption line");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain("Caption line");
+    expect(pictureCount(editor)).toBe(1);
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(pictureCount(editor)).toBe(0);
+    expect(editor.getText()).toContain("Harbour survey notes");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(pictureCount(editor)).toBe(1);
+    expect(editor.getText()).toContain("Harbour survey notes");
+  });
+
+  test("typing while a pasted image prepares keeps the typing grouped and the image separate", async () => {
+    const pending = Promise.withResolvers<PreparedPicture>();
+    preparePictureMock.mockImplementationOnce(() => pending.promise);
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    const png = new File([new Uint8Array([137, 80, 78, 71])], "map.png", { type: "image/png" });
+    pasteClipboard(editor, { files: [png] });
+    // Typed synchronously before the image finishes preparing: must stay one typing step.
+    typeText(editor, "Early.");
+    expect(editor.getText()).toBe("Early.");
+
+    pending.resolve({ picture: { src: PIXEL, width: 120, height: 80 } });
+    await vi.waitFor(() => expect(pictureCount(editor)).toBe(1));
+
+    // First Undo removes only the picture; second removes all of "Early." in one step.
+    expect(editor.commands.undo()).toBe(true);
+    expect(pictureCount(editor)).toBe(0);
+    expect(editor.getText()).toBe("Early.");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("");
+  });
+
+  test("dropping an image within the capture window undoes only the image, and Redo restores it", async () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Harbour survey notes");
+    const png = new File([new Uint8Array([137, 80, 78, 71])], "map.png", { type: "image/png" });
+    dropClipboard(editor, { files: [png] });
+
+    await vi.waitFor(() => expect(pictureCount(editor)).toBe(1));
+    expect(editor.getText()).toContain("Harbour survey notes");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(pictureCount(editor)).toBe(0);
+    expect(editor.getText()).toContain("Harbour survey notes");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(pictureCount(editor)).toBe(1);
+    expect(editor.getText()).toContain("Harbour survey notes");
+  });
+
+  test("pasting a calculated figure isolates both pre- and post-paste typing", () => {
+    const run: RetainedFigureAnalysis = {
+      id: "run-1",
+      title: "Total",
+      language: "python",
+      code: "result('total', 10)",
+      inputs: [],
+      versions: null,
+      codeSha256: "a".repeat(64),
+      ranAt: "2026-10-27T00:00:00.000Z",
+      values: [{ kind: "figure", name: "total", label: "Total", unit: null, value: 10 }],
+    };
+    const sourceDoc = new Y.Doc();
+    sourceDoc.transact(() => {
+      sourceDoc.getXmlFragment(MIND_CONTENT_FIELD).push([
+        createElement({
+          type: "paragraph",
+          content: [
+            calculatedFigureNode(
+              {
+                label: "Total",
+                formula: "",
+                inputs: [],
+                value: 10,
+                unit: { kind: "plain" },
+                approximate: false,
+                shown: "10",
+                show: { language: "en", as: "number", decimals: 0, scale: null },
+                literals: [],
+                engine: FORMULA_VERSION,
+                written: null,
+                analysis: { analysis: 1, result: "total" },
+              },
+              "figure-1",
+              "run-1",
+            ),
+          ],
+        }),
+      ]);
+      installFigureRuns(sourceDoc, [run]);
+    });
+    const source = new Editor({
+      element: document.createElement("div"),
+      editorProps: { handleScrollToSelection: () => true },
+      extensions: [
+        ...noteExtensions(),
+        Collaboration.configure({ document: sourceDoc, field: MIND_CONTENT_FIELD }),
+        CopyCitations.configure({ figureRuns: (selected) => figureRunsFor(sourceDoc, selected) }),
+      ],
+    });
+    source.view.updateState(source.state.reconfigure({ plugins: source.extensionManager.plugins }));
+    onTestFinished(() => {
+      if (!source.isDestroyed) source.destroy();
+      sourceDoc.destroy();
+    });
+    source.commands.setNodeSelection(1);
+    const html = wordFootnoteHtml(
+      source.view.serializeForClipboard(source.state.selection.content()).dom.innerHTML,
+    );
+
+    const targetDoc = new Y.Doc();
+    targetDoc.getXmlFragment(MIND_CONTENT_FIELD).push([createElement({ type: "paragraph" })]);
+    const target = new Editor({
+      element: document.createElement("div"),
+      editorProps: { handleScrollToSelection: () => true },
+      extensions: [
+        ...noteExtensions(),
+        Collaboration.configure({ document: targetDoc, field: MIND_CONTENT_FIELD }),
+        FigureEvidence.configure({ doc: targetDoc }),
+      ],
+    });
+    target.view.updateState(target.state.reconfigure({ plugins: target.extensionManager.plugins }));
+    onTestFinished(() => {
+      if (!target.isDestroyed) target.destroy();
+      targetDoc.destroy();
+    });
+    target.commands.setTextSelection(1);
+
+    typeText(target, "Total: ");
+    pasteClipboard(target, { html, text: "10" });
+    typeText(target, " ships");
+
+    expect(targetDoc.getMap(MIND_FIGURE_RUNS_FIELD).size).toBeGreaterThan(0);
+    expect(target.getText()).toContain(" ships");
+
+    expect(target.commands.undo()).toBe(true);
+    expect(target.getText()).not.toContain(" ships");
+    expect(targetDoc.getMap(MIND_FIGURE_RUNS_FIELD).size).toBeGreaterThan(0);
+
+    expect(target.commands.undo()).toBe(true);
+    expect(targetDoc.getMap(MIND_FIGURE_RUNS_FIELD).size).toBe(0);
+    expect(target.getText()).toBe("Total: ");
+
+    expect(target.commands.redo()).toBe(true);
+    expect(targetDoc.getMap(MIND_FIGURE_RUNS_FIELD).size).toBeGreaterThan(0);
+  });
+
+  test("editing an Answer block in a Note uses the same paste Undo rule", () => {
+    const { editor } = createNoteEditor([
+      { type: "paragraph", content: [{ type: "text", text: "Question" }] },
+      {
+        type: ANSWER_BLOCK,
+        attrs: { id: "answer-1", questionId: "q-1", status: "done" },
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Base answer. " }] }],
+      },
+    ]);
+    editor.view.dispatch(editor.state.tr.setSelection(Selection.atEnd(editor.state.doc)));
+
+    typeText(editor, "Added note ");
+    pasteClipboard(editor, { text: "pasted detail" });
+    expect(editor.getText()).toContain("Added note pasted detail");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toContain("Added note ");
+    expect(editor.getText()).not.toContain("pasted detail");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toContain("Added note pasted detail");
+  });
+
+  test("BlockCommands deleteBlock and setContextFlag stand apart from typing before them", () => {
+    const { editor } = createNoteEditor([
+      {
+        type: "paragraph",
+        attrs: { [BLOCK_ID_ATTRIBUTE]: "p-1" },
+        content: [{ type: "text", text: "First" }],
+      },
+      {
+        type: "paragraph",
+        attrs: { [BLOCK_ID_ATTRIBUTE]: "p-2" },
+        content: [{ type: "text", text: "Second" }],
+      },
+    ]);
+    editor.commands.setTextSelection(6);
+    typeText(editor, " line");
+    setContextFlag(editor, "p-1", false);
+    expect(contextFlag(editor, "p-1")).toBe(false);
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(contextFlag(editor, "p-1")).toBe(true);
+    expect(editor.getText()).toContain("First line");
+
+    editor.commands.deleteBlock(0);
+    expect(editor.getText()).not.toContain("First line");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toContain("First line");
+  });
+
+  test("Meeting summary editor (ProseMirror history) uses the same paste Undo rule", () => {
+    const editor = new Editor({
+      element: document.createElement("div"),
+      editorProps: { handleScrollToSelection: () => true },
+      extensions: [...meetingSummaryExtensions(), UndoBoundaries],
+      content: { type: "doc", content: [{ type: "paragraph" }] },
+    });
+    editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+    onTestFinished(() => {
+      if (!editor.isDestroyed) editor.destroy();
+    });
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Summary ");
+    pasteClipboard(editor, { text: "pasted point" });
+    typeText(editor, " end");
+    expect(editor.getText()).toBe("Summary pasted point end");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Summary pasted point");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Summary ");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("Summary pasted point");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("Summary pasted point end");
+  });
+
+  test("normal typing within the capture window still groups into one Undo step", () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Harbour notes");
+    expect(editor.getText()).toBe("Harbour notes");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("");
+  });
+});

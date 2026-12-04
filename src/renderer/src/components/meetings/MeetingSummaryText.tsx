@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import type { MeetingSummary } from "../../../../core/api";
 import { meetingSummaryExtensions } from "../../../../shared/meetingSummaryContent";
 import { PageCaret } from "../../editor/pageCaret";
+import { UndoBoundaries } from "../../editor/undoBoundaries";
 import { useT } from "../../i18n";
 import {
   changeMeetingSummaryDraft,
@@ -65,7 +66,7 @@ export function MeetingSummaryText({
   const editor = useEditor(
     {
       content: draft?.content ?? contentOf(summary),
-      extensions: [...meetingSummaryExtensions(), PageCaret],
+      extensions: [...meetingSummaryExtensions(), PageCaret, UndoBoundaries],
       shouldRerenderOnTransaction: false,
       editorProps: {
         attributes: {

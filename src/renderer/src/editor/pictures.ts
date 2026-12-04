@@ -8,6 +8,8 @@ import { files } from "../core";
 import { translateNow } from "../i18n";
 import { useNotices } from "../notices";
 import { isHeicPicture, preparePicture } from "../pictureFile";
+import { asOneStep } from "./editorUndo";
+import { markUndoBoundary } from "./undoBoundaries";
 
 const IMAGE_NAME = /\.(png|jpe?g|heic|heif|webp|gif|bmp|avif)$/i;
 
@@ -107,10 +109,16 @@ export async function insertPictures(
   // The block the pointer or the cursor is in ends before the picture goes in.
   const from = $at.depth > 0 ? $at.after(1) : $at.pos;
   const atEnd = from >= editor.state.doc.content.size;
-  editor
-    .chain()
-    .insertContentAt(from, atEnd ? [...kept, { type: "paragraph" }] : kept)
-    .run();
+  asOneStep(editor, () =>
+    editor
+      .chain()
+      .insertContentAt(from, atEnd ? [...kept, { type: "paragraph" }] : kept)
+      .command(({ tr }) => {
+        markUndoBoundary(tr);
+        return true;
+      })
+      .run(),
+  );
 }
 
 /** Asks the User for pictures on the computer and puts them in the Note, where "/" and ⌘K's Picture do. */
