@@ -485,6 +485,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Enter");
       await window.keyboard.type("/");
       await pointAndClick(window, window.getByTestId("slash-item-table"));
+      await expect(window.getByTestId("table-grid-picker")).toBeVisible();
+      await window.keyboard.press("Enter");
       const cells = editor(window).locator("th, td");
       await expect(cells).toHaveCount(9);
       await expect(cells.first()).toBeVisible();

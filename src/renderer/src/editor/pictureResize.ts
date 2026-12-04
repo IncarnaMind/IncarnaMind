@@ -1,0 +1,191 @@
+import type { Editor } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { NodeSelection } from "@tiptap/pm/state";
+import { IMAGE_NODE, PICTURE_NODE } from "../../../core/api";
+import { asOneStep } from "./editorUndo";
+
+export type PictureCorner = "nw" | "ne" | "sw" | "se";
+
+export interface PictureSize {
+  width: number;
+  height: number;
+}
+
+export const MIN_PICTURE_WIDTH = 48;
+export const PICTURE_RESIZE_STEP = 24;
+export const PICTURE_RESIZE_LARGE_STEP = 64;
+
+const CORNER_SIGNS: Readonly<Record<PictureCorner, { sx: 1 | -1; sy: 1 | -1 }>> = {
+  nw: { sx: -1, sy: -1 },
+  ne: { sx: 1, sy: -1 },
+  sw: { sx: -1, sy: 1 },
+  se: { sx: 1, sy: 1 },
+};
+
+function clampWidth(width: number, minWidth: number, maxWidth: number): number {
+  const high = Math.max(1, Math.round(maxWidth));
+  const low = Math.min(high, Math.max(1, Math.round(minWidth)));
+  return Math.min(high, Math.max(low, Math.round(width)));
+}
+
+/** Scales width and height proportionally from a corner drag, clamped to `[minWidth, maxWidth]`. */
+export function sizeFromCornerDrag(
+  corner: PictureCorner,
+  start: PictureSize,
+  delta: { dx: number; dy: number },
+  maxWidth: number,
+  minWidth = MIN_PICTURE_WIDTH,
+): PictureSize {
+  const aspect = start.width > 0 && start.height > 0 ? start.width / start.height : 1;
+  const { sx, sy } = CORNER_SIGNS[corner];
+  const rx = start.width > 0 ? (sx * delta.dx) / start.width : 0;
+  const ry = start.height > 0 ? (sy * delta.dy) / start.height : 0;
+  const scale = 1 + (Math.abs(rx) >= Math.abs(ry) ? rx : ry);
+  const width = clampWidth(start.width * scale, minWidth, maxWidth);
+  const height = Math.max(1, Math.round(width / aspect));
+  return { width, height };
+}
+
+/** Scales width by `delta` pixels while keeping `aspect` (width / height), clamped to `[minWidth, maxWidth]`. */
+export function sizeFromStep(
+  current: PictureSize,
+  aspect: number,
+  delta: number,
+  maxWidth: number,
+  minWidth = MIN_PICTURE_WIDTH,
+): PictureSize {
+  const ratio = aspect > 0 && Number.isFinite(aspect) ? aspect : 1;
+  const width = clampWidth(current.width + delta, minWidth, maxWidth);
+  const height = Math.max(1, Math.round(width / ratio));
+  return { width, height };
+}
+
+export function fitPictureSize(aspect: number, maxWidth: number): PictureSize {
+  const ratio = aspect > 0 && Number.isFinite(aspect) ? aspect : 1;
+  const width = Math.max(1, Math.round(maxWidth));
+  const height = Math.max(1, Math.round(width / ratio));
+  return { width, height };
+}
+
+export function actualPictureSize(natural: PictureSize, maxWidth: number): PictureSize {
+  if (natural.width <= 0 || natural.height <= 0) return fitPictureSize(1, maxWidth);
+  const aspect = natural.width / natural.height;
+  const width = Math.min(Math.round(natural.width), Math.max(1, Math.round(maxWidth)));
+  const height = Math.max(1, Math.round(width / aspect));
+  return { width, height };
+}
+
+export function isResizablePicture(node: ProseMirrorNode | null | undefined): boolean {
+  return node?.type.name === PICTURE_NODE || node?.type.name === IMAGE_NODE;
+}
+
+export function selectedResizablePicture(
+  editor: Editor,
+): { pos: number; node: ProseMirrorNode } | null {
+  const { selection } = editor.state;
+  if (!(selection instanceof NodeSelection) || !isResizablePicture(selection.node)) return null;
+  return { pos: selection.from, node: selection.node };
+}
+
+export type PictureResizeAction =
+  | { kind: "step"; delta: number }
+  | { kind: "fit" }
+  | { kind: "actual" };
+
+export function pictureMaxWidth(image: HTMLImageElement | null, fallback = 680): number {
+  const block = image?.closest(".mind-picture-block, p, .ProseMirror");
+  const measured = block?.clientWidth ?? 0;
+  return measured > 0 ? measured : fallback;
+}
+
+export function pictureMetrics(
+  node: ProseMirrorNode,
+  image: HTMLImageElement | null,
+): {
+  current: PictureSize;
+  natural: PictureSize;
+  aspect: number;
+  minWidth: number;
+  maxWidth: number;
+} {
+  const attrW = typeof node.attrs.width === "number" && node.attrs.width > 0 ? node.attrs.width : 0;
+  const attrH =
+    typeof node.attrs.height === "number" && node.attrs.height > 0 ? node.attrs.height : 0;
+  const natW = image?.naturalWidth || attrW || image?.clientWidth || 320;
+  const natH = image?.naturalHeight || attrH || image?.clientHeight || 200;
+  const curW = attrW || Math.round(image?.getBoundingClientRect().width ?? 0) || natW;
+  const curH = attrH || Math.round(image?.getBoundingClientRect().height ?? 0) || natH;
+  const aspect =
+    attrW > 0 && attrH > 0
+      ? attrW / attrH
+      : natW > 0 && natH > 0
+        ? natW / natH
+        : curW > 0 && curH > 0
+          ? curW / curH
+          : 1;
+  const maxWidth = pictureMaxWidth(image);
+  const minWidth = Math.min(MIN_PICTURE_WIDTH, natW);
+  return {
+    current: { width: curW, height: curH },
+    natural: { width: natW, height: natH },
+    aspect,
+    minWidth,
+    maxWidth,
+  };
+}
+
+/** Applies a resize action to the selected picture in one Undo step. */
+export function resizeSelectedPicture(editor: Editor, action: PictureResizeAction): boolean {
+  if (!editor.isEditable) return false;
+  const picked = selectedResizablePicture(editor);
+  if (!picked) return false;
+  const dom = editor.view.nodeDOM(picked.pos);
+  const image =
+    dom instanceof HTMLImageElement
+      ? dom
+      : dom instanceof Element
+        ? dom.querySelector<HTMLImageElement>("img")
+        : null;
+  const { current, natural, aspect, minWidth, maxWidth } = pictureMetrics(picked.node, image);
+  const next =
+    action.kind === "step"
+      ? sizeFromStep(current, aspect, action.delta, maxWidth, minWidth)
+      : action.kind === "fit"
+        ? fitPictureSize(aspect, maxWidth)
+        : actualPictureSize(natural, maxWidth);
+  if (next.width === picked.node.attrs.width && next.height === picked.node.attrs.height) {
+    return true;
+  }
+  asOneStep(editor, () => {
+    editor.view.dispatch(
+      editor.state.tr.setNodeMarkup(picked.pos, undefined, {
+        ...picked.node.attrs,
+        width: next.width,
+        height: next.height,
+      }),
+    );
+  });
+  return true;
+}
+
+/** Handles +, =, -, _ and 0 on a selected picture without interfering with Cmd/Ctrl zoom. */
+export function handlePictureResizeKey(editor: Editor, event: KeyboardEvent): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return false;
+  const step = event.shiftKey ? PICTURE_RESIZE_LARGE_STEP : PICTURE_RESIZE_STEP;
+  if (event.key === "+" || event.key === "=") {
+    event.preventDefault();
+    event.stopPropagation();
+    return resizeSelectedPicture(editor, { kind: "step", delta: step });
+  }
+  if (event.key === "-" || event.key === "_") {
+    event.preventDefault();
+    event.stopPropagation();
+    return resizeSelectedPicture(editor, { kind: "step", delta: -step });
+  }
+  if (event.key === "0") {
+    event.preventDefault();
+    event.stopPropagation();
+    return resizeSelectedPicture(editor, { kind: "actual" });
+  }
+  return false;
+}

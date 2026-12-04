@@ -1,0 +1,343 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core";
+import type { Language } from "../src/core/language";
+import {
+  afterEditorFocus,
+  coreOf,
+  createDataFolder,
+  dismissChatSetup,
+  launchApp,
+  motionSettled,
+  newMind,
+  pointAndClick,
+  removeDataFolder,
+  runCommand,
+  setLanguage,
+  setWindowSize,
+} from "./app";
+
+const COPY = {
+  en: {
+    slash: "/table",
+    insertTable: "Insert table…",
+    gridDefault: "3 rows × 3 columns",
+    grid2x2: "2 rows × 2 columns",
+    grid4x2: "4 rows × 2 columns",
+  },
+  "zh-CN": {
+    slash: "/表格",
+    insertTable: "插入表格…",
+    gridDefault: "3 行 × 3 列",
+    grid2x2: "2 行 × 2 列",
+    grid4x2: "4 行 × 2 列",
+  },
+} as const;
+
+async function setAppearance(window: Page, appearance: "light" | "dark"): Promise<void> {
+  await window.evaluate(
+    (theme) =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+        device: { appearance: theme },
+      }),
+    appearance,
+  );
+  await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
+}
+
+async function captureMatrix(
+  app: Parameters<typeof setWindowSize>[0],
+  window: Page,
+  name: string,
+  language: Language,
+): Promise<void> {
+  const folder = process.env.INCARNAMIND_SCREENSHOTS;
+  if (!folder) return;
+  await mkdir(folder, { recursive: true });
+  for (const { width, height } of [
+    { width: 1300, height: 780 },
+    { width: 900, height: 720 },
+  ]) {
+    await setWindowSize(app, window, width, height);
+    for (const theme of ["light", "dark"] as const) {
+      await setAppearance(window, theme);
+      await motionSettled(window);
+      await window.screenshot({
+        path: join(folder, `${name}-${language}-${theme}-${width}.png`),
+        animations: "disabled",
+      });
+    }
+  }
+  await setAppearance(window, "light");
+  await setWindowSize(app, window, 1300, 780);
+  await motionSettled(window);
+}
+
+async function pasteSamplePng(window: Page, width = 420, height = 130): Promise<void> {
+  await window.evaluate(
+    async ({ w, h }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("No canvas context");
+      ctx.fillStyle = "#e8eef5";
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#2b4263";
+      ctx.fillRect(24, 68, Math.round(w * 0.52), 34);
+      ctx.fillStyle = "#334155";
+      ctx.font = "16px system-ui, sans-serif";
+      ctx.fillText("07:40 passenger count — 42 riders", 24, 38);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("PNG creation failed");
+      const editor = document.querySelector('[data-testid="mind-editor"]');
+      if (!editor) throw new Error("No editor");
+      const data = new DataTransfer();
+      data.items.add(new File([blob], "passengers.png", { type: "image/png" }));
+      editor.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    },
+    { w: width, h: height },
+  );
+}
+
+const pictureAttrs = (image: Locator) =>
+  image.evaluate((el) => {
+    const img = el as HTMLImageElement;
+    const rect = img.getBoundingClientRect();
+    return {
+      width: Number(img.getAttribute("width")),
+      height: Number(img.getAttribute("height")),
+      renderedWidth: Math.round(rect.width),
+      renderedHeight: Math.round(rect.height),
+      alt: img.alt,
+    };
+  });
+
+let dataDir: string;
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+});
+test.afterEach(async () => {
+  await removeDataFolder(dataDir);
+});
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`picture description Esc/Enter, Word table grid picker, and picture corner/keyboard resize round-trip (${language})`, async () => {
+    const words = COPY[language];
+    const running = await launchApp(dataDir);
+    const { app, window } = running;
+    try {
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await setWindowSize(app, window, 1300, 780);
+      await newMind(window);
+      const editor = window.getByTestId("mind-editor");
+      await pointAndClick(window, editor);
+      await afterEditorFocus(window);
+
+      // /table opens Word's grid picker; arrows + Enter pick exact rows and columns.
+      await window.keyboard.type(words.slash);
+      await expect(window.getByTestId("slash-item-table")).toHaveAttribute("aria-selected", "true");
+      await window.keyboard.press("Enter");
+      const picker = window.getByTestId("table-grid-picker");
+      await expect(picker).toBeVisible();
+      await expect(window.getByTestId("table-grid-size")).toHaveText(words.gridDefault);
+      await window.keyboard.press("ArrowLeft");
+      await window.keyboard.press("ArrowUp");
+      await expect(window.getByTestId("table-grid-size")).toHaveText(words.grid2x2);
+      await captureMatrix(app, window, "table-grid", language);
+      await window.keyboard.press("Enter");
+      await expect(picker).toBeHidden();
+      const firstTable = editor.locator("table").first();
+      await expect(firstTable.locator("tr")).toHaveCount(2);
+      await expect(firstTable.locator("tr").first().locator("th")).toHaveCount(2);
+      const savedTableWidth = Math.round((await firstTable.boundingBox())?.width ?? 0);
+
+      // Esc and Tab both close the grid picker and return focus to the editor without adding a table.
+      await window.keyboard.type("Crossing");
+      await window.keyboard.press("ArrowDown");
+      await window.keyboard.press("ArrowDown");
+      await window.keyboard.type(words.slash);
+      await window.keyboard.press("Enter");
+      await expect(picker).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(picker).toBeHidden();
+      await expect(editor).toBeFocused();
+      await expect(editor.locator("table")).toHaveCount(1);
+
+      await window.keyboard.type(words.slash);
+      await window.keyboard.press("Enter");
+      await expect(picker).toBeVisible();
+      await window.keyboard.press("Tab");
+      await expect(picker).toBeHidden();
+      await expect(editor).toBeFocused();
+      await expect(editor.locator("table")).toHaveCount(1);
+
+      // ⌘K Insert table… opens the same grid picker; hovering and clicking inserts 4 × 2.
+      await runCommand(window, "table.insert", words.insertTable);
+      await expect(picker).toBeVisible();
+      const cell42 = window.getByTestId("table-grid-cell-4-2");
+      const cellBox = await cell42.boundingBox();
+      if (!cellBox) throw new Error("Missing grid cell 4x2");
+      await window.mouse.move(cellBox.x + 1, cellBox.y + 1);
+      await window.mouse.move(cellBox.x + cellBox.width / 2, cellBox.y + cellBox.height / 2);
+      await expect(window.getByTestId("table-grid-size")).toHaveText(words.grid4x2);
+      await cell42.click();
+      await expect(picker).toBeHidden();
+      const secondTable = editor.locator("table").nth(1);
+      await expect(secondTable.locator("tr")).toHaveCount(4);
+      await expect(secondTable.locator("tr").first().locator("th")).toHaveCount(2);
+
+      // Remove the second table so the Note stays tidy for the picture checks.
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.locator("table")).toHaveCount(1);
+
+      // Picture description: Esc discards draft and returns focus to selected picture; Enter/blur saves.
+      await pointAndClick(window, editor.locator("p").last());
+      await afterEditorFocus(window);
+      await pasteSamplePng(window, 420, 130);
+      const picture = editor.getByTestId("mind-picture").first();
+      const image = editor.getByTestId("mind-picture-image").first();
+      await expect(picture).toBeVisible();
+
+      // An unselected block picture with no description has no extra vertical baseline gap under it.
+      const [figureBox, imgBox] = await Promise.all([picture.boundingBox(), image.boundingBox()]);
+      if (!figureBox || !imgBox) throw new Error("Missing picture or image bounding box");
+      expect(Math.abs(figureBox.height - imgBox.height)).toBeLessThanOrEqual(1);
+
+      await pointAndClick(window, image);
+      await expect(picture).toHaveAttribute("data-picture-selected", "true");
+
+      // Corner handles appear when selected.
+      for (const corner of ["nw", "ne", "sw", "se"]) {
+        await expect(picture.getByTestId(`picture-resize-${corner}`)).toBeVisible();
+      }
+      await captureMatrix(app, window, "picture-selected", language);
+
+      // Type a draft description and press Esc: draft is discarded, focus returns to the picture (never BODY).
+      const altInput = picture.getByTestId("picture-alt");
+      await pointAndClick(window, altInput);
+      await altInput.fill("Check the east gate sensor");
+      await altInput.press("Escape");
+      await expect(picture).toHaveAttribute("data-picture-selected", "true");
+      await expect(image).toBeFocused();
+      expect((await pictureAttrs(image)).alt).toBe("");
+      await captureMatrix(app, window, "picture-alt-escape", language);
+
+      // Enter saves description and returns focus to the picture.
+      await pointAndClick(window, altInput);
+      await altInput.fill("East gate sensor");
+      await altInput.press("Enter");
+      await expect(image).toBeFocused();
+      expect((await pictureAttrs(image)).alt).toBe("East gate sensor");
+
+      // Editing an existing description and pressing Esc restores the earlier text.
+      await pointAndClick(window, altInput);
+      await altInput.fill("Accidental overwrite");
+      await altInput.press("Escape");
+      await expect(image).toBeFocused();
+      expect((await pictureAttrs(image)).alt).toBe("East gate sensor");
+
+      // Leaving the field (blur) saves the updated description.
+      await pointAndClick(window, altInput);
+      await altInput.fill("Saved on blur");
+      await pointAndClick(window, firstTable.locator("th").first());
+      expect((await pictureAttrs(image)).alt).toBe("Saved on blur");
+
+      // Drag bottom-right corner handle to shrink while keeping aspect ratio, and Undo restores it.
+      await pointAndClick(window, image);
+      const beforeDrag = await pictureAttrs(image);
+      const seHandle = picture.getByTestId("picture-resize-se");
+      const seBox = await seHandle.boundingBox();
+      if (!seBox) throw new Error("Missing SE resize handle");
+      await window.mouse.move(seBox.x + seBox.width / 2, seBox.y + seBox.height / 2);
+      await window.mouse.down();
+      await window.mouse.move(seBox.x + seBox.width / 2 - 120, seBox.y + seBox.height / 2, {
+        steps: 6,
+      });
+      await expect(picture.getByTestId("picture-size-badge")).toBeVisible();
+      await window.mouse.up();
+      const afterDrag = await pictureAttrs(image);
+      expect(afterDrag.width).toBeLessThan(beforeDrag.width - 80);
+      expect(afterDrag.width / afterDrag.height).toBeCloseTo(
+        beforeDrag.width / beforeDrag.height,
+        1,
+      );
+      await captureMatrix(app, window, "picture-resized", language);
+
+      // ⌘Z undoes the drag resize in one step.
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect.poll(async () => (await pictureAttrs(image)).width).toBe(beforeDrag.width);
+
+      // Keyboard resize via corner slider handle (ArrowLeft × 3) keeps aspect ratio.
+      await pointAndClick(window, image);
+      await seHandle.focus();
+      await window.keyboard.press("ArrowLeft");
+      await window.keyboard.press("ArrowLeft");
+      await window.keyboard.press("ArrowLeft");
+      const afterKeys = await pictureAttrs(image);
+      expect(afterKeys.width).toBe(beforeDrag.width - 72);
+      expect(afterKeys.width / afterKeys.height).toBeCloseTo(
+        beforeDrag.width / beforeDrag.height,
+        1,
+      );
+
+      // Export to Word (.docx) and re-import: resized picture size survives round-trip.
+      const core = await coreOf(window);
+      const mindId = await core.evaluate(async (c) => (await c.listMinds())[0]?.id ?? "");
+      const exported = await core.evaluate(async (c, id) => {
+        const result = await c.exportMind(id, { format: "docx" });
+        return Array.from(result.data);
+      }, mindId);
+      const docxPath = join(dataDir, `resized-${language}.docx`);
+      await writeFile(docxPath, Buffer.from(exported));
+      const importedId = await core.evaluate(async (c, filePath) => {
+        const imported = await c.importWordFile({ path: filePath, origin: "own" });
+        if (!imported.ok) throw new Error(`Import refused: ${imported.refusal}`);
+        return imported.mind.id;
+      }, docxPath);
+      await window.locator(`[data-testid="mind-list-item"][data-mind-id="${importedId}"]`).click();
+      const importedImg = window.getByTestId("mind-editor").locator("img.mind-image").first();
+      await expect(importedImg).toBeVisible();
+      const roundTripped = await pictureAttrs(importedImg);
+      expect(roundTripped.width).toBe(afterKeys.width);
+      expect(roundTripped.height).toBe(afterKeys.height);
+
+      // Selecting the re-imported Word picture also exposes corner handles.
+      await pointAndClick(window, importedImg);
+      await expect(
+        window.getByTestId("mind-editor").getByTestId("picture-resize-se"),
+      ).toBeVisible();
+
+      // Reopen the existing Note in a fresh app launch: picture and table keep their saved sizes.
+      await app.close();
+
+      const reopened = await launchApp(dataDir);
+      try {
+        await dismissChatSetup(reopened.window);
+        await setWindowSize(reopened.app, reopened.window, 1300, 780);
+        await reopened.window
+          .locator(`[data-testid="mind-list-item"][data-mind-id="${mindId}"]`)
+          .click();
+        const reopenedEditor = reopened.window.getByTestId("mind-editor");
+        const reopenedTable = reopenedEditor.locator("table").first();
+        await expect(reopenedTable.locator("tr")).toHaveCount(2);
+        await expect(reopenedTable.locator("tr").first().locator("th")).toHaveCount(2);
+        const reopenedTableWidth = Math.round((await reopenedTable.boundingBox())?.width ?? 0);
+        expect(Math.abs(reopenedTableWidth - savedTableWidth)).toBeLessThanOrEqual(2);
+        const reopenedImg = reopenedEditor.getByTestId("mind-picture-image").first();
+        await expect(reopenedImg).toBeVisible();
+        const reopenedAttrs = await pictureAttrs(reopenedImg);
+        expect(reopenedAttrs.width).toBe(afterKeys.width);
+        expect(reopenedAttrs.height).toBe(afterKeys.height);
+      } finally {
+        await reopened.app.close();
+      }
+    } finally {
+      await app.close().catch(() => undefined);
+    }
+  });
+}
