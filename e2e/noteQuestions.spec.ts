@@ -6105,6 +6105,15 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
         visibleNeedleSlice.length > 0 &&
         visibleNeedleSlice.every((idx) => wholeInView[idx] === true);
 
+      const onceBtn = node.querySelector<HTMLElement>('[data-testid="own-ask-once"]');
+      const onceRect = onceBtn?.getBoundingClientRect();
+      const onceHit = onceRect
+        ? document.elementFromPoint(
+            (onceRect.left + onceRect.right) / 2,
+            (onceRect.top + onceRect.bottom) / 2,
+          )
+        : null;
+
       return {
         noFrameFade,
         moreBelowHairline,
@@ -6113,8 +6122,13 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
         atLeastThreeRows: shown.clientHeight >= minThreeRowHeight - 1,
         overflows: shown.scrollHeight > shown.clientHeight + 1,
         scrollTop: Math.round(shown.scrollTop),
+        rawScrollTop: shown.scrollTop,
+        maxScroll: Math.max(0, shown.scrollHeight - shown.clientHeight),
         atEnd: shown.scrollTop + shown.clientHeight >= shown.scrollHeight - 1,
         unseen: actions.hasAttribute("data-unseen"),
+        onceTabIndex: onceBtn?.getAttribute("tabindex") ?? null,
+        onceAriaHidden: onceBtn?.getAttribute("aria-hidden") ?? null,
+        onceClickable: onceBtn !== null && onceHit !== null && onceBtn.contains(onceHit),
         bodyCapped: node.querySelector(".own-ask-body")?.hasAttribute("data-capped") ?? false,
         totalRows: rows.length,
         wholeInView,
@@ -6132,7 +6146,7 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
     zoom: number;
     language: "en" | "zh-CN";
     needle: string;
-    method: "arrow-down" | "keyboard-end" | "keyboard-pagedown" | "wheel";
+    method: "arrow-down" | "keyboard-end" | "keyboard-pagedown" | "wheel" | "wheel-small";
     scrollbar?: ScrollbarMode;
   }[] = [
     // D3: Exact wrapping line 1 + rm -rf ~/Documents/old-drafts stepped with ArrowDown
@@ -6179,13 +6193,20 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       needle: "rm -rf ~/Documents/old-drafts",
       method: "arrow-down",
     },
-    // End / PageDown / wheel gate checks across all 4 command shapes.
+    // End / PageDown / wheel (120 notches & 4 px trackpad deltas) gate checks across all 4 command shapes.
     {
       mode: "ask-wrap-rm",
       zoom: 1,
       language: "en",
       needle: "rm -rf ~/Documents/old-drafts",
       method: "keyboard-end",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel-small",
     },
     {
       mode: "ask-wrap-rm",
@@ -6208,11 +6229,18 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       needle: "rm -rf ~/Documents/old-drafts",
       method: "wheel",
     },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 2,
+      language: "zh-CN",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel-small",
+    },
     // 20-line command
     { mode: "ask-twenty", zoom: 1, language: "en", needle: "EOF", method: "keyboard-end" },
     { mode: "ask-twenty", zoom: 2, language: "zh-CN", needle: "EOF", method: "wheel" },
     // Single very long wrapped line (zero newlines); classic scrollbars at 200% wrap the needle
-    // across 4 rendered rows in the 3-row box, so verify both ArrowDown (every row seen) and wheel.
+    // across 4 rendered rows in the 3-row box, so verify ArrowDown, wheel-120, and wheel-4.
     {
       mode: "ask-single-wrap",
       zoom: 1,
@@ -6234,6 +6262,14 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       language: "en",
       needle: "rm -rf ~/Documents/old-drafts",
       method: "wheel",
+      scrollbar: "classic",
+    },
+    {
+      mode: "ask-single-wrap",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel-small",
       scrollbar: "classic",
     },
     // Trailing blank line
@@ -6257,6 +6293,13 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       language: "en",
       needle: "rm -rf ~/Documents/old-drafts",
       method: "wheel",
+    },
+    {
+      mode: "ask-trailing-blank",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "wheel-small",
     },
   ];
 
@@ -6370,21 +6413,16 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       const afterBoxFocus = await inspectCommandBox(card, c.needle);
       if (afterBoxFocus) recordSeen(afterBoxFocus);
 
-      if (c.method === "arrow-down") {
-        let prematureUnlock = false;
-        let stuck = 0;
-        let prevTop = afterBoxFocus?.scrollTop ?? 0;
-        for (let i = 1; i <= 160; i++) {
-          // Arm a scrollend/idle waiter BEFORE pressing ArrowDown so Chromium's smooth-scroll
-          // animation completes cleanly before the next ArrowDown press.
-          await card.evaluate((node) => {
+      const armScrollDone = (idleMs: number, startMs: number) =>
+        card.evaluate(
+          (node, { idle, start }) => {
             const shown = node.querySelector<HTMLElement>(".own-ask-shown");
-            const store = globalThis as unknown as { __arrowScrollDone?: Promise<void> };
+            const store = globalThis as unknown as { __stepScrollDone?: Promise<void> };
             if (!shown || shown.scrollTop + shown.clientHeight >= shown.scrollHeight - 1) {
-              store.__arrowScrollDone = Promise.resolve();
+              store.__stepScrollDone = Promise.resolve();
               return;
             }
-            store.__arrowScrollDone = new Promise<void>((resolve) => {
+            store.__stepScrollDone = new Promise<void>((resolve) => {
               let sawScroll = false;
               let idleTimer: ReturnType<typeof setTimeout> | null = null;
               let maxTimer: ReturnType<typeof setTimeout> | null = null;
@@ -6400,30 +6438,65 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
               const onScroll = () => {
                 sawScroll = true;
                 if (idleTimer !== null) clearTimeout(idleTimer);
-                idleTimer = setTimeout(done, 200);
+                idleTimer = setTimeout(done, idle);
                 if (maxTimer === null) maxTimer = setTimeout(done, 1500);
               };
               const startTimer = setTimeout(() => {
                 if (!sawScroll) done();
-              }, 300);
+              }, start);
               shown.addEventListener("scroll", onScroll, { passive: true });
               shown.addEventListener("scrollend", onEnd, { once: true });
             });
-          });
-          await window.keyboard.press("ArrowDown");
+          },
+          { idle: idleMs, start: startMs },
+        );
+
+      const waitScrollDone = () =>
+        window.evaluate(async () => {
+          const store = globalThis as unknown as { __stepScrollDone?: Promise<void> };
+          await store.__stepScrollDone;
+          delete store.__stepScrollDone;
+        });
+
+      const stepThrough = async (
+        maxSteps: number,
+        idleMs: number,
+        startMs: number,
+        sendInput: () => Promise<void>,
+      ) => {
+        const prematureUnlocks: string[] = [];
+        const stalledSteps: string[] = [];
+        let sampledBeforeEnd = 0;
+        let prevTop = afterBoxFocus?.rawScrollTop ?? 0;
+        let wasAtEnd = afterBoxFocus?.atEnd ?? false;
+        let stuck = 0;
+        for (let i = 1; i <= maxSteps; i++) {
+          await armScrollDone(idleMs, startMs);
+          await sendInput();
           steps = i;
-          await window.evaluate(async () => {
-            const store = globalThis as unknown as { __arrowScrollDone?: Promise<void> };
-            await store.__arrowScrollDone;
-            delete store.__arrowScrollDone;
-          });
+          await waitScrollDone();
+          await waitFrames(2);
           const snap = await inspectCommandBox(card, c.needle);
-          if (!snap) throw new Error(`${tag}: Missing box during ArrowDown step ${i}`);
+          if (!snap) throw new Error(`${tag}: Missing box during ${c.method} step ${i}`);
           recordSeen(snap);
-          if (!snap.atEnd && !snap.unseen) prematureUnlock = true;
+          if (!wasAtEnd && snap.rawScrollTop <= prevTop) {
+            stalledSteps.push(`step=${i}@${snap.rawScrollTop}`);
+          }
+          if (!snap.atEnd) {
+            sampledBeforeEnd += 1;
+            const allowBlocked =
+              snap.unseen &&
+              snap.onceTabIndex === "-1" &&
+              snap.onceAriaHidden === "true" &&
+              !snap.onceClickable;
+            if (!allowBlocked) {
+              prematureUnlocks.push(
+                `step=${i}@${Math.round(snap.rawScrollTop)}/${Math.round(snap.maxScroll)}(unseen=${snap.unseen},tab=${snap.onceTabIndex},aria=${snap.onceAriaHidden},hit=${snap.onceClickable})`,
+              );
+            }
+          }
           if (!snap.unseen) break;
           if (snap.atEnd) {
-            // Wait up to a few frames for two-frame paint confirmation once at end.
             await waitFrames(4);
             const settled = await inspectCommandBox(card, c.needle);
             if (settled) {
@@ -6431,19 +6504,40 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
               if (!settled.unseen) break;
             }
           }
-          if (snap.scrollTop === prevTop) {
+          if (snap.rawScrollTop <= prevTop) {
             stuck += 1;
             if (stuck >= 3) break;
           } else {
             stuck = 0;
-            prevTop = snap.scrollTop;
+            prevTop = snap.rawScrollTop;
           }
+          wasAtEnd = snap.atEnd;
         }
+        return { prematureUnlocks, stalledSteps, sampledBeforeEnd };
+      };
+
+      if (c.method === "arrow-down") {
+        const { prematureUnlocks, stalledSteps, sampledBeforeEnd } = await stepThrough(
+          160,
+          200,
+          300,
+          () => window.keyboard.press("ArrowDown"),
+        );
         const missedRows = seenRows.map((seen, idx) => (seen ? -1 : idx)).filter((idx) => idx >= 0);
-        expect([tag, "arrow-down-no-premature-unlock", prematureUnlock]).toEqual([
+        expect([tag, "arrow-down-steps-moved", stalledSteps]).toEqual([
+          tag,
+          "arrow-down-steps-moved",
+          [],
+        ]);
+        expect([tag, "arrow-down-sampled-before-end", sampledBeforeEnd > 0]).toEqual([
+          tag,
+          "arrow-down-sampled-before-end",
+          true,
+        ]);
+        expect([tag, "arrow-down-no-premature-unlock", prematureUnlocks]).toEqual([
           tag,
           "arrow-down-no-premature-unlock",
-          false,
+          [],
         ]);
         expect([tag, "arrow-down-every-row-seen", missedRows]).toEqual([
           tag,
@@ -6456,21 +6550,55 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
         await expect(card.locator(".own-ask-frame")).not.toHaveAttribute("data-more-below");
         await waitFrames(4);
       } else if (c.method === "keyboard-pagedown") {
-        for (let i = 1; i <= 40; i++) {
-          await window.keyboard.press("PageDown");
-          steps = i;
-          await waitFrames(3);
-          if ((await actions.getAttribute("data-unseen")) === null) break;
-        }
+        const { prematureUnlocks, stalledSteps } = await stepThrough(40, 120, 250, () =>
+          window.keyboard.press("PageDown"),
+        );
+        expect([tag, "pagedown-steps-moved", stalledSteps]).toEqual([
+          tag,
+          "pagedown-steps-moved",
+          [],
+        ]);
+        expect([tag, "pagedown-no-premature-unlock", prematureUnlocks]).toEqual([
+          tag,
+          "pagedown-no-premature-unlock",
+          [],
+        ]);
       } else {
         const b = await box.boundingBox();
         if (!b) throw new Error("Missing .own-ask-shown boundingBox");
         await window.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-        for (let i = 1; i <= 40; i++) {
-          await window.mouse.wheel(0, 120);
-          steps = i;
-          await waitFrames(3);
-          if ((await actions.getAttribute("data-unseen")) === null) break;
+        const deltaY = c.method === "wheel-small" ? 4 : 120;
+        const maxSteps = c.method === "wheel-small" ? 800 : 40;
+        const { prematureUnlocks, stalledSteps, sampledBeforeEnd } = await stepThrough(
+          maxSteps,
+          c.method === "wheel-small" ? 20 : 120,
+          c.method === "wheel-small" ? 80 : 250,
+          () => window.mouse.wheel(0, deltaY),
+        );
+        expect([tag, `${c.method}-steps-moved`, stalledSteps]).toEqual([
+          tag,
+          `${c.method}-steps-moved`,
+          [],
+        ]);
+        expect([tag, `${c.method}-no-premature-unlock`, prematureUnlocks]).toEqual([
+          tag,
+          `${c.method}-no-premature-unlock`,
+          [],
+        ]);
+        if (c.method === "wheel-small") {
+          const missedRows = seenRows
+            .map((seen, idx) => (seen ? -1 : idx))
+            .filter((idx) => idx >= 0);
+          expect([tag, "wheel-small-sampled-before-end", sampledBeforeEnd > 0]).toEqual([
+            tag,
+            "wheel-small-sampled-before-end",
+            true,
+          ]);
+          expect([tag, "wheel-small-every-row-seen", missedRows]).toEqual([
+            tag,
+            "wheel-small-every-row-seen",
+            [],
+          ]);
         }
       }
 
