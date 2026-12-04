@@ -182,12 +182,13 @@ export function rendererAgentReach(
   const walls = documentWalls(library);
   const reach = new Set<string>();
   for (const doc of documents) {
-    const wall = walls.get(doc.id);
-    if (wall && !reachedFolders.has(wall.wallId)) continue;
     const assigned = assignmentByDoc.get(doc.id);
     if (assigned !== undefined && assigned !== null) {
       if (reachedFolders.has(assigned)) reach.add(doc.id);
-    } else if (wall) {
+      continue;
+    }
+    const wall = walls.get(doc.id);
+    if (wall) {
       if (reachedFolders.has(wall.wallId)) reach.add(doc.id);
     } else if (reachedFolders.has(NOT_IN_A_FOLDER_ID)) {
       reach.add(doc.id);

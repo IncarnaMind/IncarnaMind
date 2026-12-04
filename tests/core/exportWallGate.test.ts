@@ -787,6 +787,7 @@ describe.each(["en", "zh-CN"] as const)(
     test("Note-conversation fix requests (askInNote) gate quotes against the actual pairing's reach and Folder walls (F2)", async () => {
       const prompts: string[] = [];
       const firstRun = Promise.withResolvers<void>();
+      const secondRun = Promise.withResolvers<void>();
       const ownAi: OwnAiRunner = {
         installed: async () => true,
         status: async () => ({ kind: "ready" }),
@@ -798,6 +799,7 @@ describe.each(["en", "zh-CN"] as const)(
           prompts.push(request.prompt);
           request.started?.();
           if (prompts.length === 1) await firstRun.promise;
+          if (prompts.length === 2) secondRun.resolve();
           return { kind: "finished", reply: "Done." };
         },
       };
@@ -818,7 +820,7 @@ describe.each(["en", "zh-CN"] as const)(
         folderId: openFolder.id,
       });
       await fx.core.assignDocumentGroup(otherDoc.id, otherFolder.id);
-      await fx.wallSecret();
+      const secretFolder = await fx.wallSecret();
 
       const sOpen = "Gross margin reached 40% in Q3.";
       const sOther = "Capex was zero in Q3.";
@@ -893,7 +895,8 @@ describe.each(["en", "zh-CN"] as const)(
       expect(started.kind).toBe("started");
       if (started.kind !== "started") return;
 
-      // Held turn while first turn is running also gates against the pairing's reach and walls.
+      // Held turn while first turn is running gates at enqueue time, and re-gates at delivery if a
+      // Document is moved inside a kept-inside Folder before the held turn starts.
       const held = await fx.core.askInNote({
         mindId: fx.mind.id,
         words: "",
@@ -903,19 +906,28 @@ describe.each(["en", "zh-CN"] as const)(
         fix: { sentences: fixSentences, language },
       });
       expect(held.kind).toBe("sent");
+      await fx.core.assignDocumentGroup(fx.openDoc.id, secretFolder.id);
       firstRun.resolve();
+      await secondRun.promise;
 
       const turns = await fx.core.noteConversation(started.conversationId);
       expect(turns.length).toBeGreaterThanOrEqual(2);
-      for (const turn of turns) {
-        expect(turn.request).toContain(sOther);
-        expect(turn.request).not.toContain("$444,000");
-        expect(turn.request).not.toContain(fx.secretFigure);
-        expect(turn.request).toContain(fx.openQuote);
-      }
+      expect(turns[0]?.request).toContain(sOther);
+      expect(turns[0]?.request).not.toContain("$444,000");
+      expect(turns[0]?.request).not.toContain(fx.secretFigure);
+      expect(turns[0]?.request).toContain(fx.openQuote);
+      expect(turns[1]?.request).toContain(sOther);
+      expect(turns[1]?.request).toContain(sOpen);
+      expect(turns[1]?.request).not.toContain("$444,000");
+      expect(turns[1]?.request).not.toContain(fx.secretFigure);
+      expect(turns[1]?.request).not.toContain(fx.openQuote);
       expect(prompts[0]).not.toContain("$444,000");
       expect(prompts[0]).not.toContain(fx.secretFigure);
       expect(prompts[0]).toContain(fx.openQuote);
+      expect(prompts[1]).toContain(sOpen);
+      expect(prompts[1]).not.toContain("$444,000");
+      expect(prompts[1]).not.toContain(fx.secretFigure);
+      expect(prompts[1]).not.toContain(fx.openQuote);
     });
 
     // protects=walled Citations withhold their source name and location across Word (comments, footnotes, Bibliography, listed citations, APA), shared page (found, not-found, contradicted cards), source pack, and Comparison exports (#4059); fails_when=any export reveals the walled Document's name or page location.

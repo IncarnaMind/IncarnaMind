@@ -344,6 +344,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       expect(html).not.toContain("data-document-id");
       expect(html).not.toContain("data-location");
       expect(html).toContain("Kept inside its Folder");
+      expect(text).not.toContain("$914,200");
       expect(text).not.toContain("Secret Ledger");
       expect(text).not.toContain("p. 1");
       expect(text).toContain("Kept inside its Folder");
@@ -524,6 +525,27 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(draggedHtml).not.toContain("data-analysis-table");
     expect(draggedHtml).toContain("fig-formula-open");
     expect(draggedHtml).toContain("run-open");
+
+    // Partial selection inside one cell of a blocked Analysis table must not leak the table's
+    // `analysisTable` binding through ProseMirror's `data-pm-slice` ancestor context.
+    let rowCellPos: number | null = null;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === "Row 1" && rowCellPos === null) {
+        rowCellPos = pos;
+        return false;
+      }
+      return true;
+    });
+    expect(rowCellPos).not.toBeNull();
+    if (rowCellPos !== null) {
+      const cellSlice = editor.state.doc.slice(rowCellPos, rowCellPos + 5);
+      const cellCopy = editor.view.serializeForClipboard(cellSlice);
+      expect(cellCopy.dom.innerHTML).toContain("Row 1");
+      expect(cellCopy.dom.innerHTML).not.toContain("run-secret");
+      expect(cellCopy.dom.innerHTML).not.toContain("analysisTable");
+      expect(cellCopy.dom.innerHTML).not.toContain("summary");
+      expect(cellCopy.dom.innerHTML).not.toContain("data-analysis-table");
+    }
 
     // Missing Library state fails closed for ALL calculated figures (even open ones).
     storeState.library = null;

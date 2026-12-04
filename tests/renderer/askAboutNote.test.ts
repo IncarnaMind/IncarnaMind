@@ -22,7 +22,11 @@ import type { askInNote, NoteAsk, NoteAsked } from "../../src/renderer/src/ownAi
 
 const ask = vi.hoisted(() => vi.fn<typeof askInNote>());
 const link = vi.hoisted(() => vi.fn<typeof askAgent>());
-const shown = vi.hoisted(() => ({ input: true, handedFile: false }));
+const shown = vi.hoisted(() => ({
+  input: true,
+  handedFile: false,
+  backgroundAgent: null as AgentPairing | null,
+}));
 const language = vi.hoisted(() => ({ now: "en" as "en" | "zh-CN" }));
 const columnOpen = vi.hoisted(() => vi.fn());
 const reportError = vi.hoisted(() => vi.fn());
@@ -32,6 +36,7 @@ vi.mock("../../src/renderer/src/ownAiInNote", async () => {
   const { create } = await import("zustand");
   return {
     askInNote: ask,
+    backgroundAgentNow: () => shown.backgroundAgent,
     heldAsked: (each: NoteAsk) => each.held.flatMap((turnId) => heldHere.get(turnId) ?? []),
     noteAskShownNow: () => shown.input,
     setColumnOpen: columnOpen,
@@ -545,5 +550,111 @@ describe("wall-gating fix quotes in Note conversations (#4059)", () => {
         ],
       },
     });
+  });
+
+  // protects=a Note conversation fix gates against the Note's background agent (not a wider agent passed to askToFix), and a granted child Folder inside a kept-inside Folder still reaches its own Documents (#4059); fails_when=a wider caller agent passes quotes the background agent cannot read or a granted child Folder inside a wall is blocked.
+  test("gates Note-conversation fixes by backgroundAgentNow and allows granted child Folders inside a wall", async () => {
+    storeState.library = {
+      groups: [
+        { id: "wall-w", name: "Walled", parentId: null, keepInside: true },
+        { id: "child-c", name: "Child", parentId: "wall-w", keepInside: false },
+        { id: "other-o", name: "Other", parentId: null, keepInside: false },
+      ],
+      documentWalls: { "doc-c": { wallId: "wall-w", byUser: true } },
+      assignments: [
+        { documentId: "doc-c", groupId: "child-c" },
+        { documentId: "doc-o", groupId: "other-o" },
+      ],
+    };
+    storeState.documents = [
+      { id: "doc-c", contentHash: "h-c" },
+      { id: "doc-o", contentHash: "h-o" },
+    ];
+    storeState.minds = [{ id: "mind", folderId: "child-c" }];
+    const doc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "Other line.",
+              marks: [
+                {
+                  type: CLAIM_CHECK_MARK,
+                  attrs: makeCheckAttrs("c-o", "Other line.", {
+                    versions: [{ documentId: "doc-o", contentHash: "h-o" }],
+                    evidence: {
+                      passageId: "p-o",
+                      documentId: "doc-o",
+                      documentName: "Other Doc",
+                      contentHash: "h-o",
+                      pageFrom: 1,
+                      pageTo: 1,
+                      quote: "Other Doc says $777,000.",
+                      check: "found",
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "Child line.",
+              marks: [
+                {
+                  type: CLAIM_CHECK_MARK,
+                  attrs: makeCheckAttrs("c-c", "Child line.", {
+                    versions: [{ documentId: "doc-c", contentHash: "h-c" }],
+                    evidence: {
+                      passageId: "p-c",
+                      documentId: "doc-c",
+                      documentName: "Child Doc",
+                      contentHash: "h-c",
+                      pageFrom: 1,
+                      pageTo: 1,
+                      quote: "Child Doc says $333,000.",
+                      check: "found",
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const editorState = EditorState.create({ doc });
+    const wideAgent = { id: "wide", name: "Wide", folderIds: [ALL_SHARED_ID] } as AgentPairing;
+    shown.backgroundAgent = { id: "bg", name: "BG", folderIds: ["child-c"] } as AgentPairing;
+    ask.mockResolvedValueOnce("started");
+    try {
+      const sentences: AskedSentence[] = [
+        {
+          sentence: "Other line.",
+          verdict: "contradicted",
+          checkId: "c-o",
+          quote: "Other Doc says $777,000.",
+        },
+        {
+          sentence: "Child line.",
+          verdict: "contradicted",
+          checkId: "c-c",
+          quote: "Child Doc says $333,000.",
+        },
+      ];
+      expect(await askToFix(wideAgent, "mind", editorState, sentences)).toBe(true);
+      const asked = ask.mock.calls[0]?.[1] as NoteAsked;
+      expect(asked.words).not.toContain("$777,000");
+      expect(asked.words).toContain("$333,000");
+    } finally {
+      shown.backgroundAgent = null;
+    }
   });
 });

@@ -138,7 +138,7 @@ function isFigureWallBlocked(
   }
   if (figure.analysis) {
     const run = attrs.analysisId !== null ? runsById.get(attrs.analysisId) : undefined;
-    if (!run || isRunWallBlocked(run, gate, libraryLoaded)) return true;
+    if (run && isRunWallBlocked(run, gate, libraryLoaded)) return true;
   }
   return false;
 }
@@ -177,6 +177,39 @@ const stripBlockedTables = (
   Fragment.fromArray(
     fragment.content.flatMap((node) => stripBlockedTablesNode(node, blockedRunIds, dropAll)),
   );
+
+function stripBlockedTablesInSlice(
+  slice: Slice,
+  figureRuns: CopyCitationsOptions["figureRuns"],
+  folderId: string | null,
+): Slice {
+  const state = useAppStore.getState();
+  const library = state.library ?? null;
+  const libraryLoaded = library !== null;
+  const gate = rendererWallGate(library, state.documents, folderId);
+  if (gate.seesAllDocuments && libraryLoaded) return slice;
+  const rawBlocks = clipboardBlocks(slice.content);
+  const rawBoundTables = boundTablesIn(rawBlocks);
+  if (rawBoundTables.length === 0) return slice;
+  let availableRuns: readonly RetainedFigureAnalysis[] = [];
+  try {
+    availableRuns = figureRuns(rawBlocks);
+  } catch {
+    availableRuns = [];
+  }
+  const runsById = new Map(availableRuns.map((run) => [run.id, run]));
+  const blockedRunIds = new Set<string>();
+  for (const bound of rawBoundTables) {
+    const run = runsById.get(bound.id);
+    if (!run || isRunWallBlocked(run, gate, libraryLoaded)) blockedRunIds.add(bound.id);
+  }
+  if (libraryLoaded && blockedRunIds.size === 0) return slice;
+  return new Slice(
+    stripBlockedTables(slice.content, blockedRunIds, !libraryLoaded),
+    slice.openStart,
+    slice.openEnd,
+  );
+}
 
 /** The node, with the figures `plain` names written as the value each shows. */
 function asPlainText(
@@ -273,7 +306,12 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
           };
         },
         props: {
-          transformCopied: (slice) => cellsAsTheirTable(this.editor.state, slice) ?? slice,
+          transformCopied: (slice) =>
+            stripBlockedTablesInSlice(
+              cellsAsTheirTable(this.editor.state, slice) ?? slice,
+              this.options.figureRuns,
+              this.options.folderId?.() ?? null,
+            ),
           clipboardSerializer: (() => {
             const base = DOMSerializer.fromSchema(this.editor.schema);
             const serializer = new DOMSerializer(base.nodes, base.marks);

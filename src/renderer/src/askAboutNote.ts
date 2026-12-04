@@ -7,7 +7,6 @@
 import type { EditorState } from "@tiptap/pm/state";
 import { create } from "zustand";
 import {
-  type AgentAsk,
   type AgentPairing,
   type AskedSentence,
   CITATION_NODE,
@@ -24,6 +23,7 @@ import { shownClaims } from "./editor/claimChecks";
 import { checksHandedFile } from "./handedFiles";
 import {
   askInNote,
+  backgroundAgentNow,
   heldAsked,
   type NoteAsked,
   noteAskShownNow,
@@ -202,10 +202,11 @@ export function askToFix(
   state: EditorState,
   sentences: AskedSentence[],
 ): Promise<boolean> {
-  const gated = gateFixQuotes(mindId, state, sentences, agent);
-  const ask: AgentAsk = { kind: "fix", sentences: gated };
   // A Note that checks a handed-over file is fixed in that file, which only its own request names.
-  if (!noteAskShownNow(mindId) || checksHandedFile(mindId)) return askAgent(agent, mindId, ask);
+  const inNote = noteAskShownNow(mindId) && !checksHandedFile(mindId);
+  const target = inNote ? (backgroundAgentNow(mindId) ?? agent) : agent;
+  const gated = gateFixQuotes(mindId, state, sentences, target);
+  if (!inNote) return askAgent(agent, mindId, { kind: "fix", sentences: gated });
   const language = mindTextLanguageOf(state);
   const asked: NoteAsked = {
     words: fixRequestWords(gated, language),
@@ -226,5 +227,10 @@ export function askToFix(
       ],
     },
   }));
-  return sendInNote(mindId, asked, () => askAgent(agent, mindId, ask));
+  return sendInNote(mindId, asked, () =>
+    askAgent(agent, mindId, {
+      kind: "fix",
+      sentences: gateFixQuotes(mindId, state, sentences, agent),
+    }),
+  );
 }

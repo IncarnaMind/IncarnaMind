@@ -9,6 +9,7 @@ import type { CitationForm } from "../../shared/citationStyles";
 import { type DrawnPage, type PageBox, quoteBoxes } from "../../shared/citedPage";
 import { FootnoteNumbering } from "../../shared/footnoteNumbers";
 import { translate } from "../../shared/i18n";
+import { citationLocation } from "../../shared/locations";
 import type { CitationAttributes } from "../api";
 import { citedPageKey } from "../citedPages";
 import type { Language } from "../language";
@@ -50,14 +51,29 @@ export function numberCitations(
         if (own && form !== "in-text") {
           number = numbering.footnote();
         } else if (form === "numbered") {
-          number = numbering.citation({
-            documentId: item.work.documentId,
-            documentName: item.work.documentName ?? null,
-            contentHash: item.work.contentHash ?? null,
-            location: item.work.location,
-            unverified: item.footnote.unverified,
-            link: item.footnote.link ?? null,
-          }).number;
+          const withheldWork =
+            item.work.documentId === null &&
+            item.work.contentHash === null &&
+            item.work.location === null &&
+            Boolean(item.work.documentName);
+          number = numbering.citation(
+            withheldWork
+              ? {
+                  documentId: null,
+                  documentName: item.work.documentName ?? null,
+                  contentHash: null,
+                  location: null,
+                  unverified: item.footnote.unverified,
+                  link: item.footnote.link ?? null,
+                }
+              : {
+                  documentId: attributes.documentId ?? null,
+                  contentHash: attributes.contentHash ?? null,
+                  location: citationLocation(attributes),
+                  unverified: item.footnote.unverified,
+                  link: item.footnote.link ?? null,
+                },
+          ).number;
         } else if (form === "in-text") {
           cited += 1;
           number = cited;
