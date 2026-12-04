@@ -34,7 +34,7 @@ import {
   reportDraftGrowth,
   subscribeNoteDrafts,
 } from "../noteDrafts";
-import { clearLastInternalCopy } from "./copyCitations";
+import { clearLastInternalCopy } from "./lastInternalCopy";
 import { VisibleTextSelection } from "./myNotes";
 import { IncrementalDraftDom } from "./streamedDraftDom";
 import { blockAt } from "./writingPlace";

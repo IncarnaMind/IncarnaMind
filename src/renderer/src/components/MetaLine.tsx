@@ -1,5 +1,5 @@
 import type { HTMLAttributes, ReactNode } from "react";
-import { clearLastInternalCopy } from "../editor/copyCitations";
+import { clearLastInternalCopy } from "../editor/lastInternalCopy";
 import { dotAfter } from "./metaDot";
 
 /** What a selection across the parts of `line` copies as, on one line: "A · B · C"; null where the browser's copy is right. */

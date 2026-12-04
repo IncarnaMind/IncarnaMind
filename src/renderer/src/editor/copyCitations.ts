@@ -44,7 +44,16 @@ import { withoutTableBindings } from "./analysisTableCommands";
 import { withoutCitationIds } from "./citationSchema";
 import { addFootnotes, copiedText, gateCopiedCitations, wordFootnoteHtml } from "./copyNotes";
 import { isRunWallBlocked, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
+import {
+  clearLastInternalCopy,
+  getLastInternalCopy,
+  INTERNAL_COPY_MARK_ATTRIBUTE,
+  type InternalCopyRecord,
+  setLastInternalCopy,
+} from "./lastInternalCopy";
 import { titlePaste } from "./titleLine";
+
+export { clearLastInternalCopy, INTERNAL_COPY_MARK_ATTRIBUTE };
 
 export function sourceContext(): SourceContext {
   const { documents, keptCitationTexts } = useAppStore.getState();
@@ -52,9 +61,6 @@ export function sourceContext(): SourceContext {
 }
 
 export const FIGURE_RUNS_ATTRIBUTE = "data-incarnamind-figure-runs";
-
-/** Per-copy random HTML attribute used to recognise our own last copy in memory (#4059, R2). */
-export const INTERNAL_COPY_MARK_ATTRIBUTE = "data-incarnamind-copy";
 
 export const clipboardBlocks = (fragment: Fragment): NodeJSON[] =>
   fragment.content.map((node) => node.toJSON() as NodeJSON);
@@ -133,23 +139,6 @@ interface CopyCitationsOptions {
   figureRuns(blocks: readonly NodeJSON[]): readonly RetainedFigureAnalysis[];
   folderId?: () => string | null;
   mindId?: () => string | null;
-}
-
-interface InternalCopyRecord {
-  view: EditorView;
-  noteKey: string | object;
-  folderId: string | null;
-  sliceJson: unknown;
-  mark: string;
-  html: string;
-  plain: string;
-}
-
-let lastInternalCopy: InternalCopyRecord | null = null;
-
-/** Clears any remembered in-app copy when another write overwrites the system clipboard (#4059, R2). */
-export function clearLastInternalCopy(): void {
-  lastInternalCopy = null;
 }
 
 const UNPASTEABLE_MARKS: ReadonlySet<string> = new Set([
@@ -367,19 +356,20 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
       hasActivePaste = false;
       activePasteSliceJson = null;
       restoredInternalPaste = false;
-      if (!lastInternalCopy) return false;
+      const remembered = getLastInternalCopy();
+      if (!remembered) return false;
       const data = (event as ClipboardEvent).clipboardData;
       if (!data) return false;
-      if (!matchesClipboard(lastInternalCopy, data)) {
-        lastInternalCopy = null;
+      if (!matchesClipboard(remembered, data)) {
+        clearLastInternalCopy();
         return false;
       }
       if (
-        lastInternalCopy.noteKey === noteKeyOf(view, this.options) &&
-        lastInternalCopy.folderId === (this.options.folderId?.() ?? null)
+        remembered.noteKey === noteKeyOf(view, this.options) &&
+        remembered.folderId === (this.options.folderId?.() ?? null)
       ) {
         hasActivePaste = true;
-        activePasteSliceJson = lastInternalCopy.sliceJson;
+        activePasteSliceJson = remembered.sliceJson;
       }
       return false;
     };
@@ -414,7 +404,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
               const markedHtml = `${finalHtml}<span ${INTERNAL_COPY_MARK_ATTRIBUTE}="${mark}"></span>`;
               data.setData("text/html", markedHtml);
               data.setData("text/plain", finalPlain);
-              lastInternalCopy = {
+              setLastInternalCopy({
                 view,
                 noteKey: captured.noteKey,
                 folderId: captured.folderId,
@@ -422,12 +412,12 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                 mark,
                 html: normalizeClipboardHtml(markedHtml),
                 plain: normalizeNewlines(finalPlain),
-              };
+              });
             } else {
               if (data) {
                 if (finalHtml || restrictedPlain !== null) data.setData("text/html", finalHtml);
                 if (finalPlain || restrictedPlain !== null) data.setData("text/plain", finalPlain);
-                lastInternalCopy = null;
+                clearLastInternalCopy();
               }
             }
             if (noticed) reportCopyNotice();
@@ -462,12 +452,12 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
               view.dom.removeEventListener("cut", rewrite);
               view.dom.removeEventListener("paste", clearPaste);
               view.dom.removeEventListener("dragstart", restoreInternalMove);
+              const remembered = getLastInternalCopy();
               if (
-                lastInternalCopy &&
-                (lastInternalCopy.view === view ||
-                  lastInternalCopy.noteKey === noteKeyOf(view, this.options))
+                remembered &&
+                (remembered.view === view || remembered.noteKey === noteKeyOf(view, this.options))
               ) {
-                lastInternalCopy = null;
+                clearLastInternalCopy();
               }
             },
           };
