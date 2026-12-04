@@ -7815,6 +7815,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
                   quote: "991",
                 }
               : null,
+          near: () => [],
           mint: () => {
             throw new Error("unused");
           },
@@ -8074,6 +8075,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           documentsIn: () => ["doc-a", "doc-b"],
           citations: {
             find: () => null,
+            near: () => [],
             mint: (pairingId, c) => ({ pairingId, token: "aaaaaaaa", ...c }),
             documentsOf: () => new Set(),
           },
@@ -8128,6 +8130,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         }),
         citations: {
           find: () => null,
+          near: () => [],
           mint: (pairingId, c) => ({ pairingId, token: "aaaaaaaa", ...c }),
           documentsOf: () => new Set(),
         },
@@ -8323,6 +8326,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const citeDeps: Partial<Parameters<typeof accessAnswering>[1]> = {
       citations: {
         find: (_p, tok) => (tok === "bbbbbbbb" ? keptCiteB : tok === "aaaaaaaa" ? keptCiteA : null),
+        near: () => [],
         mint: (pairingId, c) => ({
           pairingId,
           token: c.documentId === "doc-b" ? "bbbbbbbb" : "aaaaaaaa",

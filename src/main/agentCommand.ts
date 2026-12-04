@@ -60,11 +60,13 @@ export async function short(
   args: string[],
   {
     env,
+    replaceEnv,
     cwd,
     signal,
     timeoutMs = SHORT_MS,
   }: {
     env?: Record<string, string>;
+    replaceEnv?: boolean;
     cwd?: string;
     signal?: AbortSignal;
     timeoutMs?: number;
@@ -76,6 +78,7 @@ export async function short(
     child = await processes.spawn(command, args, {
       processGroup: true,
       ...(env && { env }),
+      ...(replaceEnv && { replaceEnv }),
       ...(cwd && { cwd }),
     });
   } catch (error) {

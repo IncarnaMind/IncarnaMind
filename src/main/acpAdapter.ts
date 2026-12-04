@@ -1612,6 +1612,7 @@ export async function runAcpSealedCheck(
     const child = await processes.spawn(run.path, [...prepared.args], {
       cwd: prepared.cwd,
       env: prepared.env,
+      replaceEnv: true,
       processGroup: true,
     });
     const closed = new Promise((resolve) =>
@@ -1661,6 +1662,11 @@ export async function runAcpSealedCheck(
       params: Record<string, unknown>,
     ): OwnAiEnd | undefined => {
       if (!rpc) return undefined;
+      const from = text(params.sessionId);
+      if (sessionId === null || from !== sessionId) {
+        rpc.respond(id, asks.refusal(params));
+        return stray("a permission ask outside this check session");
+      }
       const rawTool = object(params.toolCall);
       if (asks.isDirectOurServer(rawTool, serverName)) {
         const allow = asks.allowOnce(params);
@@ -1678,7 +1684,13 @@ export async function runAcpSealedCheck(
     const handleSessionUpdate = (params: Record<string, unknown>): OwnAiEnd | undefined => {
       if (sessionId === null) return undefined;
       const from = text(params.sessionId);
-      if (from !== "" && from !== sessionId) return undefined;
+      if (from !== sessionId) {
+        return stray(
+          from === ""
+            ? "a session update with no session id"
+            : "a session update for another session",
+        );
+      }
       const update = object(params.update);
       const kind = text(update.sessionUpdate);
       if (kind === "agent_message_chunk") {

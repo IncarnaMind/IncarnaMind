@@ -149,7 +149,11 @@ export interface PlannedHandOver<T> {
     folder: { id: string | null; name: string },
     createdAt: string,
   ): Promise<{ file: GivenFile; documentIds: readonly string[] }>;
-  kept(): Promise<{ also: T; saved?: AgentSavedFile }>;
+  kept(): Promise<{
+    also: T;
+    saved?: AgentSavedFile;
+    disclosedDocumentIds?: readonly string[];
+  }>;
   /**
    * Refuses unless the pairing may still have what the call does: read with the Folder each time
    * the hand-over reads it, after every wait, and again before `kept`.
@@ -470,7 +474,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
             ).result;
           }
         }
-        const { also, saved } = await planned.kept();
+        const { also, saved, disclosedDocumentIds: disclosedFromKept = [] } = await planned.kept();
         // Once a file is written where the User asked, Stop cannot undo the hand-over (#3653).
         if (!saved) context.notStopped(hears);
         done.settle();
@@ -497,6 +501,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
           why:
             check.cardWhy !== undefined ? check.cardWhy : done.mindId === null ? check.why : null,
         };
+        const disclosedAll = [...disclosedFromKept, ...disclosedFromClaims];
         return {
           ...(saved && { saved }),
           ...(tool === "hand_over_file" && { handed: handedInfo, summary: done.file.title }),
@@ -509,7 +514,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
             ...(done.file.documentId === null ? [] : [done.file.documentId]),
             ...documentIds,
           ],
-          ...(disclosedFromClaims.length > 0 && { disclosedDocumentIds: disclosedFromClaims }),
+          ...(disclosedAll.length > 0 && { disclosedDocumentIds: disclosedAll }),
           ...(readsUnknown && { readsUnknown: true }),
         };
       } catch (error) {

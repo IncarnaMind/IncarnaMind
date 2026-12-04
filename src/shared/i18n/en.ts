@@ -9448,6 +9448,21 @@ export const en = {
     "Not attached: there is no passage “{passageId}” in the Folders shared with this agent. Give the passageId exactly as search or read_passages returned it.",
   "agents.propose.citationUnknownHandle":
     "Not attached: unknown or expired sentence handle. Read the passage again with cited: true.",
+  "agents.propose.citationUnknownToken":
+    "Not attached: unknown citation token — it was not issued in this session or is outside your shared folders. Read the passage with cited: true and use its sentence handle, or call cite.",
+  "agents.propose.citationNear":
+    "Not attached: unknown citation. Did you mean {near} (“{quote}”, “{document}”)? If this is not the sentence you meant, read that paragraph again with cited: true.",
+  "agents.propose.citationNearLocated":
+    "Not attached: unknown citation. Did you mean {near} (“{quote}”, “{document}”, {location})? If this is not the sentence you meant, read that paragraph again with cited: true.",
+  "agents.propose.citationSentenceOutOfRange":
+    "Not attached: sentence {index} is out of range for “{document}”, which has sentences 1–{count}. Read that paragraph again with cited: true to get the right sentence handle.",
+  "agents.propose.citationSentenceOutOfRangeLocated":
+    "Not attached: sentence {index} is out of range for “{document}” ({location}), which has sentences 1–{count}. Read that paragraph again with cited: true to get the right sentence handle.",
+  "agents.propose.citationSentenceOutOfRangeOne":
+    "Not attached: sentence {index} is out of range for “{document}”, which has only 1 sentence. Read that paragraph again with cited: true to get the right sentence handle.",
+  "agents.propose.citationSentenceOutOfRangeOneLocated":
+    "Not attached: sentence {index} is out of range for “{document}” ({location}), which has only 1 sentence. Read that paragraph again with cited: true to get the right sentence handle.",
+  "agents.propose.citationInParagraph": "In {where}: {text}",
   "agents.propose.citationHandleOutOfReach":
     "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
   "agents.propose.citationHandleChanged":
@@ -9994,6 +10009,10 @@ export const en = {
   "agents.asked.short.unavailable": "Couldn’t check",
   "agents.asked.problem.timeout":
     "{agent} took longer than 30 minutes, so the check stopped. Try again.",
+  "agents.asked.problem.signed-out.apiKey":
+    "{agent} has no API key set up here. Check its settings, then try again.",
+  "agents.asked.problem.isolation.apiKey":
+    "{agent} tried to act outside this request and was stopped.",
   "agents.ownCheck.openSettings": "Open Settings",
   "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "agents.ownCheck.problem.signed-out.other":
@@ -10017,6 +10036,8 @@ export const en = {
     "{agent} finished without marking this note. Try again, or ask it in {agent}.",
   "agents.ownCheck.problem.isolation":
     "A hook or plugin your organization set stops {agent} here. Ask in {agent} instead.",
+  "agents.ownCheck.problem.isolation.sealed":
+    "{agent} tried an outside action and was stopped. Ask for a check in this note’s conversation.",
   "agents.ownCheck.problem.access": "{agent} can no longer read this note, so the check stopped.",
   "agents.ownCheck.problem.beyond-reach":
     "This note checks against Documents {agent} can’t read. Check its Folders in Settings.",
