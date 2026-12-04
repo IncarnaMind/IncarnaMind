@@ -1,0 +1,824 @@
+/**
+ * Short self-contained sentence Citation handles `[:P.Sxx]` (#4065): deterministic SHA-256 check
+ * bigrams, monotonic non-reuse across eviction/forgetPairing/restart, legacy `[cite:xxxxxx.S]`
+ * backward compatibility after migration 177, slip catching, and false-positive safety.
+ */
+import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
+import { CITATION_NODE, DATABASE_FILE } from "../../src/core";
+import {
+  findInlineQuoteTags,
+  parseSentenceHandle,
+  rewriteInlineQuoteTags,
+} from "../../src/core/agents/inlineCitations";
+import {
+  citeSpansOf,
+  createPassageCiteRegistry,
+  passageTextHash,
+} from "../../src/core/agents/passageCites";
+import {
+  SHORT_CITE_BIGRAM_SET,
+  SHORT_CITE_BIGRAMS,
+  sha256,
+  shortCiteCheck,
+  shortSentenceTag,
+} from "../../src/core/agents/shortCiteHandles";
+import { migrate, openDatabase } from "../../src/core/storage";
+import { migrations } from "../../src/core/storage/migrations";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { changeProblem } from "../../src/shared/claimChange";
+import { translate } from "../../src/shared/i18n";
+import { withoutInertBrackets } from "../../src/shared/inertBrackets";
+import {
+  agentsAdapter,
+  buildAgentShim,
+  connectLegacyAgent,
+  startAgentsCore,
+} from "../helpers/agents";
+import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { handOver } from "../helpers/handedFiles";
+import { connectToMind } from "../helpers/mindClient";
+import { readMind } from "../helpers/minds";
+import { replyingModel } from "../helpers/models";
+import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
+
+const TIDES = [
+  "# Tides",
+  "",
+  "Spring tides happen twice a month, at new moon and full moon. Their range is the largest of the month.",
+  "",
+  "Neap tides come at the first and third quarters of the moon. Their range is the smallest of the month.",
+].join("\n");
+
+const SPRING = "Spring tides happen twice a month, at new moon and full moon.";
+const SPRING_RANGE = "Their range is the largest of the month.";
+const NEAP = "Neap tides come at the first and third quarters of the moon.";
+
+function structured<T>(result: unknown): T {
+  const { isError, structuredContent, content } = result as {
+    isError?: boolean;
+    structuredContent?: unknown;
+    content?: { text?: string }[];
+  };
+  expect(isError ?? false, content?.[0]?.text).toBe(false);
+  return structuredContent as T;
+}
+
+function refusal(result: unknown): string {
+  const { isError, content } = result as { isError?: boolean; content?: { text?: string }[] };
+  expect(isError).toBe(true);
+  return content?.[0]?.text ?? "";
+}
+
+async function inspectCitations(core: ReturnType<typeof startCore>, mindId: string) {
+  const client = await connectToMind(core, mindId);
+  await client.settled();
+  const doc = readMind(client);
+  const citations: Record<string, unknown>[] = [];
+  doc.descendants((node) => {
+    if (node.type.name === CITATION_NODE) citations.push({ ...node.attrs });
+  });
+  const text = doc.textBetween(0, doc.content.size, "\n");
+  client.doc.destroy();
+  return { citations, text };
+}
+
+beforeAll(async () => {
+  await buildAgentShim();
+}, 60_000);
+
+describe("short Citation handles (#4065)", () => {
+  // protects=portable SHA-256 matches FIPS 180-4, the 422-bigram check set excludes ordinals/units/2-letter words/exponents, and 8,000-sentence slip rates stay far below legacy handles; fails_when=hash diverges, ambiguous bigrams enter the set, or slip false-accept rates regress
+  it("matches FIPS 180-4 SHA-256, keeps 422 safe bigrams, and catches slips across 8,000 sentences", () => {
+    const encoder = new TextEncoder();
+    const samples = [
+      "",
+      "a",
+      "abc",
+      "x".repeat(55),
+      "x".repeat(56),
+      "x".repeat(63),
+      "x".repeat(64),
+      "x".repeat(65),
+      "x".repeat(128),
+      "华东团队第三季度营收达到 420 万元。".repeat(30),
+    ];
+    for (const sample of samples) {
+      const got = Buffer.from(sha256(encoder.encode(sample))).toString("hex");
+      const expected = createHash("sha256").update(sample, "utf8").digest("hex");
+      expect(got).toBe(expected);
+    }
+
+    expect(SHORT_CITE_BIGRAMS).toHaveLength(422);
+    expect(SHORT_CITE_BIGRAM_SET.size).toBe(422);
+    for (const bigram of SHORT_CITE_BIGRAMS) {
+      expect(bigram).toMatch(/^[a-z]{2}$/);
+      expect(bigram.startsWith("e")).toBe(false);
+    }
+    for (const forbidden of [
+      "st",
+      "nd",
+      "rd",
+      "th",
+      "ms",
+      "km",
+      "kg",
+      "cm",
+      "mm",
+      "gb",
+      "mb",
+      "kb",
+      "hz",
+      "am",
+      "an",
+      "as",
+      "at",
+      "by",
+      "do",
+      "go",
+      "he",
+      "hi",
+      "if",
+      "in",
+      "is",
+      "it",
+      "me",
+      "my",
+      "no",
+      "of",
+      "ok",
+      "on",
+      "or",
+      "so",
+      "to",
+      "up",
+      "us",
+      "we",
+    ]) {
+      expect(SHORT_CITE_BIGRAM_SET.has(forbidden)).toBe(false);
+    }
+
+    // Determinism and domain isolation.
+    const c1 = shortCiteCheck("pair-1", "pass-1", "ch-1", "th-1", 1);
+    expect(shortCiteCheck("pair-1", "pass-1", "ch-1", "th-1", 1)).toBe(c1);
+    expect(SHORT_CITE_BIGRAM_SET.has(c1)).toBe(true);
+
+    // 8,000-sentence slip simulation (200 Passages x 40 sentences).
+    const passages = 200;
+    const sentencesPerPassage = 40;
+    const valid = new Set<string>();
+    const handles: { p: number; s: number; xx: string; inner: string }[] = [];
+    for (let p = 1; p <= passages; p++) {
+      for (let s = 1; s <= sentencesPerPassage; s++) {
+        const xx = shortCiteCheck("pair-sim", `pass-${p}`, `ch-${p}`, `th-${p}`, s);
+        const inner = `${p}.${s}${xx}`;
+        valid.add(inner);
+        handles.push({ p, s, xx, inner });
+      }
+    }
+
+    const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+    let subTotal = 0;
+    let subAccept = 0;
+    let transTotal = 0;
+    let transAccept = 0;
+    let offTotal = 0;
+    let offAccept = 0;
+    for (const { p, s, xx, inner } of handles) {
+      for (let i = 0; i < inner.length; i++) {
+        if (inner[i] === ".") continue;
+        for (const ch of alphabet) {
+          if (ch === inner[i]) continue;
+          const mutated = inner.slice(0, i) + ch + inner.slice(i + 1);
+          subTotal++;
+          if (valid.has(mutated)) subAccept++;
+        }
+      }
+      for (let i = 0; i < inner.length - 1; i++) {
+        if (inner[i] === inner[i + 1]) continue;
+        const mutated = inner.slice(0, i) + inner[i + 1] + inner[i] + inner.slice(i + 2);
+        transTotal++;
+        if (valid.has(mutated)) transAccept++;
+      }
+      for (const delta of [-1, 1]) {
+        offTotal++;
+        if (valid.has(`${p}.${s + delta}${xx}`)) offAccept++;
+      }
+    }
+
+    expect(subAccept / subTotal).toBeLessThan(0.003);
+    expect(transAccept / transTotal).toBeLessThan(0.003);
+    expect(offAccept / offTotal).toBeLessThan(0.005);
+  });
+
+  // protects=monotonic Passage numbers P are never reused for another Passage after LRU eviction, tombstone pruning, forgetPairing (flushed or unflushed), or restart (#4065); fails_when=any previously allocated P is ever assigned again
+  it("never reuses a Passage number after eviction, tombstone pruning, forgetPairing, or restart", async () => {
+    // 1. In-memory registry: eviction + forgetPairing never recycle a Passage number.
+    const mem = createPassageCiteRegistry({ maxPerPairing: 3, runPrefix: "aa" });
+    const memSeen = new Set<number>();
+    const expectFreshNumber = (n: number) => {
+      expect(memSeen.has(n)).toBe(false);
+      memSeen.add(n);
+    };
+    const m1 = mem.indexPassage("pair-mem", "p-1", "h-1", "First sentence.");
+    const m2 = mem.indexPassage("pair-mem", "p-2", "h-2", "Second sentence.");
+    const m3 = mem.indexPassage("pair-mem", "p-3", "h-3", "Third sentence.");
+    const m4 = mem.indexPassage("pair-mem", "p-4", "h-4", "Fourth sentence.");
+    expect([m1.number, m2.number, m3.number, m4.number]).toEqual([1, 2, 3, 4]);
+    for (const n of [m1.number, m2.number, m3.number, m4.number]) expectFreshNumber(n);
+
+    // Re-indexing evicted p-1 gets a brand-new higher number; old number 1 stays dead.
+    expect(mem.resolveShort("pair-mem", m1.number, 1, m1.checkOf(1))).toEqual({
+      status: "unknown",
+    });
+    const m1Again = mem.indexPassage("pair-mem", "p-1", "h-1", "First sentence.");
+    expect(m1Again.number).toBe(5);
+    expectFreshNumber(m1Again.number);
+
+    // forgetPairing in memory keeps the high-water mark so numbers 1..5 never return.
+    mem.forgetPairing("pair-mem");
+    expect(mem.resolveShort("pair-mem", m1Again.number, 1, m1Again.checkOf(1))).toEqual({
+      status: "unknown",
+    });
+    const afterForgetMem = mem.indexPassage("pair-mem", "p-10", "h-10", "After forget.");
+    expect(afterForgetMem.number).toBe(6);
+    expectFreshNumber(afterForgetMem.number);
+
+    // 2. SQLite-backed registry: eviction + tombstone pruning + forgetPairing (flushed & unflushed) + restarts.
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      migrate(db);
+      let tick = 50_000;
+      let idSeq = 1;
+      const now = () => new Date(tick++).toISOString();
+      const newId = () => `00000000-0000-4000-8000-${String(idSeq++).padStart(12, "0")}`;
+      const allocated = new Set<number>();
+      let highest = 0;
+      const record = (n: number) => {
+        expect(allocated.has(n)).toBe(false);
+        expect(n).toBeGreaterThan(highest);
+        allocated.add(n);
+        highest = n;
+      };
+
+      const reg1 = createPassageCiteRegistry({
+        maxPerPairing: 3,
+        runPrefix: "bb",
+        storage: { db, now, newId },
+      });
+      for (let cycle = 0; cycle < 4; cycle++) {
+        for (let i = 0; i < 5; i++) {
+          const id = cycle * 5 + i + 1;
+          const entry = reg1.indexPassage("pair-sql", `p-${id}`, `h-${id}`, `Sentence ${id}.`, {
+            documentId: `d-${id}`,
+            position: 0,
+          });
+          record(entry.number);
+        }
+        reg1.flush();
+      }
+      expect(highest).toBe(20);
+
+      // Index 3 MORE unflushed Passages (21, 22, 23) and immediately forgetPairing before flush.
+      for (let i = 21; i <= 23; i++) {
+        const entry = reg1.indexPassage("pair-sql", `p-${i}`, `h-${i}`, `Unflushed ${i}.`, {
+          documentId: `d-${i}`,
+          position: 0,
+        });
+        record(entry.number);
+      }
+      reg1.forgetPairing("pair-sql");
+
+      // Tombstones remain bounded at maxPerPairing while retaining MAX(number) = 23.
+      const countsAfterForget = db.get<{ live: number; tombstones: number; maxNumber: number }>(
+        `SELECT
+           SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END) AS live,
+           SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END) AS tombstones,
+           MAX(number) AS maxNumber
+         FROM agent_passage_handles
+         WHERE pairing_id = ?`,
+        ["pair-sql"],
+      );
+      expect(countsAfterForget?.live).toBe(0);
+      expect(countsAfterForget?.tombstones).toBeLessThanOrEqual(3);
+      expect(countsAfterForget?.maxNumber).toBe(23);
+
+      // Restart #1: numbers 1..23 must stay dead and the next allocated number must be 24.
+      const reg2 = createPassageCiteRegistry({
+        maxPerPairing: 3,
+        runPrefix: "cc",
+        storage: { db, now, newId },
+      });
+      const e24 = reg2.indexPassage("pair-sql", "p-1", "h-1", "Sentence 1.", {
+        documentId: "d-1",
+        position: 0,
+      });
+      record(e24.number);
+      expect(e24.number).toBe(24);
+      reg2.flush();
+
+      // Restart #2: forgetPairing BEFORE hydrating the pairing still preserves MAX(number) = 24.
+      const reg3 = createPassageCiteRegistry({
+        maxPerPairing: 3,
+        runPrefix: "dd",
+        storage: { db, now, newId },
+      });
+      reg3.forgetPairing("pair-sql");
+
+      // Restart #3: next allocated number must be 25 (none of 1..24 ever come back).
+      const reg4 = createPassageCiteRegistry({
+        maxPerPairing: 3,
+        runPrefix: "ee",
+        storage: { db, now, newId },
+      });
+      const e25 = reg4.indexPassage("pair-sql", "p-25", "h-25", "After cold forget.", {
+        documentId: "d-25",
+        position: 0,
+      });
+      record(e25.number);
+      expect(e25.number).toBe(25);
+    } finally {
+      db.close();
+    }
+  });
+
+  // protects=legacy `[cite:xxxxxx.S]` handles persisted before migration 177 keep resolving across every write, check, deck, Word, show, and reply surface, can be mixed with new `[:P.Sxx]` handles, and upgrade in place when re-read (#4065); fails_when=legacy handles break after upgrading or re-indexing overwrites their legacy handle
+  it("keeps legacy [cite:xxxxxx.S] handles working after migration 177 across all surfaces and mixes cleanly with [:P.Sxx]", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const canvasFiles = createCanvasFiles(join(dataDir, "Canvases"));
+    const openCore = async () =>
+      startCore(dataDir, {
+        keychain,
+        canvasFiles,
+        agents: await agentsAdapter(dataDir),
+      });
+
+    // Migrate a fresh DB to version 176 (the schema right before migration 177).
+    const preDb = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      const upTo176 = migrations.filter((m) => m.version <= 176);
+      migrate(preDb, upTo176);
+    } finally {
+      preDb.close();
+    }
+
+    // Boot core so migration 177 runs, add Tides, and pair an agent.
+    const core1 = await openCore();
+    const coast = await core1.createLibraryGroup({ name: "Coast", description: "The sea." });
+    const tidesPath = await writeSourceFile(sources, "Tides.md", TIDES);
+    const [tides] = await addAndProcess(core1, [tidesPath]);
+    if (!tides) throw new Error("Tides wasn't added.");
+    await core1.assignDocumentGroup(tides.id, coast.id);
+    await core1.setAgentsEnabled(true);
+    const { pairing, launch } = await core1.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    await core1.close();
+
+    // Seed a legacy pre-177 row (number = NULL) for Tides' Passage directly in SQLite.
+    const rawDb = openDatabase(join(dataDir, DATABASE_FILE));
+    const legacyHandle = "ab23cd";
+    let tidesPassageId = "";
+    try {
+      const row = rawDb.get<{ id: string; text: string }>(
+        "SELECT id, text FROM passages WHERE document_id = ? ORDER BY position ASC LIMIT 1",
+        [tides.id],
+      );
+      if (!row) throw new Error("Missing Tides passage.");
+      tidesPassageId = row.id;
+      const spans = citeSpansOf(row.text);
+      const tHash = passageTextHash(row.text, spans);
+      const ts = "2026-04-15T10:00:00.000Z";
+      rawDb.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, number, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
+         ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 0, NULL, 1, ?, ?, NULL)`,
+        [
+          "legacy-row-1",
+          pairing.id,
+          legacyHandle,
+          tidesPassageId,
+          tides.contentHash,
+          tHash,
+          tides.id,
+          ts,
+          ts,
+        ],
+      );
+    } finally {
+      rawDb.close();
+    }
+
+    // Span 1 is `# Tides`, span 2 is SPRING, span 3 is SPRING_RANGE.
+    const legacySpring = `[cite:${legacyHandle}.2]`;
+    const legacyRange = `[cite:${legacyHandle}.3]`;
+
+    const core2 = await openCore();
+    const agent = await connectLegacyAgent(launch);
+    try {
+      // 1. Legacy handle works before any re-read in create_mind, check_citations, show_citation, report_check, save_as_word, propose_deck_changes.
+      const created = structured<{ mindId: string; found: number; citations: unknown[] }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Legacy Note",
+            folderId: coast.id,
+            markdown: `Spring tides occur twice a month ${legacySpring}.`,
+          },
+        }),
+      );
+      expect(created).toMatchObject({ found: 1, citations: [] });
+      expect((await inspectCitations(core2, created.mindId)).citations).toEqual([
+        expect.objectContaining({ quote: SPRING, check: "found" }),
+      ]);
+
+      const checkedLegacy = structured<{ citations: { cite: string; check: string }[] }>(
+        await agent.callTool({
+          name: "check_citations",
+          arguments: { text: `Spring tides ${legacySpring}.` },
+        }),
+      );
+      expect(checkedLegacy.citations[0]).toMatchObject({ cite: legacySpring, check: "found" });
+
+      const shownLegacy = structured<{ shown: boolean; document: string }>(
+        await agent.callTool({ name: "show_citation", arguments: { cite: legacySpring } }),
+      );
+      expect(shownLegacy).toMatchObject({ shown: true, document: "Tides" });
+
+      // 2. Re-reading the same Passage assigns a monotonic short number IN PLACE while keeping the legacy handle working.
+      const read = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: tides.id, cited: true },
+        }),
+      );
+      const readText = read.passages.map((each) => each.text).join("\n");
+      const shortNeap = readText.match(/(\[:\d+\.\d+[a-z]{2}\]) Neap tides come/)?.[1] ?? "";
+      expect(shortNeap).toMatch(/^\[:1\.\d+[a-z]{2}\]$/);
+
+      // Both legacy and new short handle work together in one propose_changes call and one report_check call!
+      const readNote = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: created.mindId, named: true },
+        }),
+      );
+      const proposed = structured<{ found: number; citations: unknown[] }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: created.mindId,
+            version: readNote.version,
+            changes: [
+              {
+                paragraph: "¶1+",
+                text: `Range is largest ${legacyRange} and neap tides come at quarters ${shortNeap}.`,
+              },
+            ],
+          },
+        }),
+      );
+      expect(proposed).toMatchObject({ found: 2, citations: [] });
+      expect((await inspectCitations(core2, created.mindId)).citations.map((c) => c.quote)).toEqual(
+        [SPRING, SPRING_RANGE, NEAP],
+      );
+
+      // report_check accepts both legacy and short handles (in cites and otherwise).
+      const checkTask = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: created.mindId },
+        }),
+      );
+      const rep = structured<{ marked: number; unreported: number[] }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: created.mindId,
+            task: checkTask.task,
+            results: [
+              { n: 1, verdict: "supported", cites: [legacySpring] },
+              {
+                n: 2,
+                verdict: "overstated",
+                cites: [legacyRange, shortNeap],
+                otherwise: [shortNeap],
+                explanation: "Mixed handles check.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(rep).toMatchObject({ marked: 2, unreported: [] });
+
+      // save_as_word and propose_deck_changes accept both legacy and short handles.
+      const savedWord = structured<{ found: number; citations: unknown[] }>(
+        await agent.callTool({
+          name: "save_as_word",
+          arguments: {
+            title: "Mixed Word",
+            folderId: coast.id,
+            markdown: `Spring ${legacySpring} and neap ${shortNeap}.`,
+          },
+        }),
+      );
+      expect(savedWord).toMatchObject({ found: 2, citations: [] });
+
+      const deckPath = join(sources, "Tides.pptx");
+      const slideXml = sp({
+        id: 2,
+        name: "Box",
+        spPr: xfrm(457_200, 914_400, 5_000_000, 914_400),
+        body: txBody(para("Initial text.")),
+      });
+      await writeFile(deckPath, new Uint8Array(pptxOf({ slides: [{ shapes: slideXml }] })));
+      const handed = structured<{ fileId: string }>(
+        await handOver(agent, { path: deckPath, folderId: coast.id }),
+      );
+      const readDeck = structured<{ version: string }>(
+        await agent.callTool({ name: "read_deck", arguments: { documentId: handed.fileId } }),
+      );
+      const deckProp = structured<{ status: string; unfoundCitations?: string[] }>(
+        await agent.callTool({
+          name: "propose_deck_changes",
+          arguments: {
+            documentId: handed.fileId,
+            version: readDeck.version,
+            summary: "Cite with legacy and short",
+            changes: [
+              {
+                kind: "text",
+                slide: 1,
+                shape: "2",
+                paragraphs: [`Spring ${legacySpring} and neap ${shortNeap}.`],
+              },
+            ],
+          },
+        }),
+      );
+      expect(deckProp.status).toBe("waiting");
+      expect(deckProp.unfoundCitations ?? []).toEqual([]);
+
+      await agent.close();
+    } finally {
+      await core2.close();
+    }
+
+    // Verify upgraded row in SQLite kept its legacy handle and persisted number = 1.
+    const checkDb = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      const upgraded = checkDb.get<{ handle: string; number: number | null }>(
+        "SELECT handle, number FROM agent_passage_handles WHERE id = ?",
+        ["legacy-row-1"],
+      );
+      expect(upgraded).toEqual({ handle: legacyHandle, number: 1 });
+    } finally {
+      checkDb.close();
+    }
+  });
+
+  // protects=benign bracket prose (`[:alpha:]`, `[:)]`, `[:30]`, `[3.14a]`, code spans/fences, escaped `\[:1.1aa]`) is untouched while slipped or forged short handles are caught and stripped across Notes, check_citations, report_check, claimChange, and withoutCitations (#4065); fails_when=benign prose is eaten or slipped/forged handles silently attach or leak raw text
+  it("leaves benign bracket prose untouched and catches slipped or forged short handles everywhere", async () => {
+    // 1. Parser false-positive safety & slip detection.
+    const benign =
+      "POSIX [:alpha:] and [:digit:], emoticon [:)], ratio [:30], ref [3.14a], escaped \\[:1.1aa], code `[:1.1aa]`.\n```txt\n[:1.1aa]\n```";
+    expect(findInlineQuoteTags([benign])).toEqual([]);
+    expect(rewriteInlineQuoteTags([benign], () => null)).toEqual([benign]);
+
+    const slipped = [
+      "Missing check [:7.12].",
+      "One letter [:7.12k].",
+      "Three letters [:7.12kab].",
+      "Range [:7.12-13].",
+      "Zero sentence [:7.0ka].",
+      "Unclosed [:7.12ka",
+    ];
+    for (const line of slipped) {
+      const tags = findInlineQuoteTags([line]);
+      expect(tags, line).toHaveLength(1);
+      expect(tags[0]?.kind, line).toBe("malformed");
+    }
+
+    // Comma list & shorthand parsing.
+    const listTags = findInlineQuoteTags(["Claims [:7.1ka, .2bd] and [:7.3ce, 8.1df]."]);
+    expect(listTags).toEqual([
+      {
+        kind: "sentence-list",
+        raw: "[:7.1ka, .2bd]",
+        refs: [
+          { handle: "7", index: 1, passageNumber: 7, check: "ka" },
+          { handle: "7", index: 2, passageNumber: 7, check: "bd" },
+        ],
+      },
+      {
+        kind: "sentence-list",
+        raw: "[:7.3ce, 8.1df]",
+        refs: [
+          { handle: "7", index: 3, passageNumber: 7, check: "ce" },
+          { handle: "8", index: 1, passageNumber: 8, check: "df" },
+        ],
+      },
+    ]);
+    expect(parseSentenceHandle("[:12.3ka]")).toEqual({
+      handle: "12",
+      index: 3,
+      passageNumber: 12,
+      check: "ka",
+    });
+    expect(parseSentenceHandle("12.3ka")).toEqual({
+      handle: "12",
+      index: 3,
+      passageNumber: 12,
+      check: "ka",
+    });
+    expect(parseSentenceHandle("[:alpha:]")).toBeNull();
+    expect(parseSentenceHandle("[:12.3]")).toBeNull();
+
+    // 2. claimChange rejects short handles and allows benign brackets.
+    expect(changeProblem({ replace: "old", with: "new [:7.12ka]" })).toBe("citation");
+    expect(changeProblem({ replace: "old [:7.12]", with: "new" })).toBe("citation");
+    expect(changeProblem({ replace: "old", with: "POSIX [:alpha:] and [:)]" })).toBeNull();
+
+    // 3. End-to-end MCP: adversarial Document text, wrong check bigram, truncated handle, and working inputs.
+    const { core } = await startAgentsCore(replyingModel());
+    const sources = await createSourceFolder();
+    const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Adversarial.md",
+        [
+          "# Adversarial",
+          "",
+          "Harbour revenue reached 420 million in 2025. POSIX [:alpha:] and ratio [:30] appear verbatim, plus decoy [:1.1aa].",
+        ].join("\n"),
+      ),
+    ]);
+    if (!doc) throw new Error("Adversarial doc wasn't added.");
+    await core.assignDocumentGroup(doc.id, coast.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const read = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: doc.id, cited: true },
+        }),
+      );
+      const passageText = read.passages[0]?.text ?? "";
+      const good = passageText.match(/(\[:(\d+)\.(\d+)([a-z]{2})\]) Harbour revenue/) ?? [];
+      const goodTag = good[1] ?? "";
+      const pNum = Number(good[2] ?? "0");
+      const sNum = Number(good[3] ?? "0");
+      const goodCheck = good[4] ?? "";
+      expect(goodTag).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
+
+      // Pick a definitely-wrong check bigram from the valid 422 set.
+      const badCheck = SHORT_CITE_BIGRAMS.find((bg) => bg !== goodCheck) ?? "zz";
+      const wrongCheckTag = shortSentenceTag(pNum, sNum, badCheck);
+      const truncatedTag = `[:${pNum}.${sNum}]`;
+
+      const created = structured<{
+        mindId: string;
+        found: number;
+        citations: { cite: string; check: string; text?: string }[];
+      }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Slip & Benign Check",
+            folderId: coast.id,
+            markdown: [
+              `Harbour revenue reached 420 million ${goodTag}.`,
+              `Wrong check bigram ${wrongCheckTag} and truncated ${truncatedTag}.`,
+              "Benign POSIX [:alpha:] and [:)] and [:30] stay in the Note.",
+            ].join("\n\n"),
+          },
+        }),
+      );
+      expect(created.found).toBe(1);
+      expect(created.citations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            cite: wrongCheckTag,
+            check: "unknown",
+            text: translate("en", "agents.propose.citationUnknownHandle"),
+          }),
+          expect.objectContaining({
+            cite: truncatedTag,
+            check: "unknown",
+            text: translate("en", "agents.propose.citationMalformed"),
+          }),
+        ]),
+      );
+      const inspected = await inspectCitations(core, created.mindId);
+      const visible = withoutInertBrackets(inspected.text);
+      expect(inspected.citations).toHaveLength(1);
+      expect(visible).toContain("[:alpha:]");
+      expect(visible).toContain("[:)]");
+      expect(visible).toContain("[:30]");
+      expect(visible).not.toContain(wrongCheckTag);
+      expect(visible).not.toContain(truncatedTag);
+
+      // check_citations reports both wrong-check and truncated short handles as unknown and flags their sentences uncited.
+      const checked = structured<{
+        citations: { cite: string; check: string }[];
+        uncited: string[];
+      }>(
+        await agent.callTool({
+          name: "check_citations",
+          arguments: {
+            text: [
+              `Harbour revenue reached 420 million ${goodTag}.`,
+              `Harbour boats double every winter ${wrongCheckTag}.`,
+              `Harbour tonnage rose fifty percent ${truncatedTag}.`,
+            ].join("\n\n"),
+          },
+        }),
+      );
+      expect(checked.citations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ cite: goodTag, check: "found" }),
+          expect.objectContaining({ cite: wrongCheckTag, check: "unknown" }),
+          expect.objectContaining({ cite: truncatedTag, check: "unknown" }),
+        ]),
+      );
+      expect(checked.uncited).toEqual([
+        "Harbour boats double every winter.",
+        "Harbour tonnage rose fifty percent.",
+      ]);
+
+      // show_citation refuses wrong-check and truncated short handles without leaking the Document name.
+      expect(
+        refusal(
+          await agent.callTool({ name: "show_citation", arguments: { cite: wrongCheckTag } }),
+        ),
+      ).not.toContain("Adversarial");
+      expect(
+        refusal(await agent.callTool({ name: "show_citation", arguments: { cite: truncatedTag } })),
+      ).not.toContain("Adversarial");
+
+      // report_check refuses wrong-check handle in cites and accepts good short handle in working.inputs.
+      const task = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: created.mindId },
+        }),
+      );
+      const badReport = structured<{ marked: number; unreported: number[] }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: created.mindId,
+            task: task.task,
+            results: [{ n: 1, verdict: "supported", cites: [wrongCheckTag] }],
+          },
+        }),
+      );
+      expect(badReport.marked).toBe(0);
+      expect(badReport.unreported).toContain(1);
+
+      const goodWork = structured<{ marked: number; unconfirmed: number[] }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: created.mindId,
+            task: task.task,
+            results: [
+              {
+                n: 1,
+                verdict: "supported",
+                cites: [goodTag],
+                working: {
+                  inputs: [{ name: "rev", value: 420, cite: goodTag }],
+                  expression: "rev * 1",
+                  figure: "420",
+                },
+              },
+            ],
+          },
+        }),
+      );
+      expect(goodWork.marked).toBe(1);
+      expect(goodWork.unconfirmed).toEqual([]);
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  });
+});

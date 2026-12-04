@@ -455,7 +455,9 @@ export function workedFrom(
       return [];
     }
     if (!citation) {
-      problems.push(`${name}: give the [cite:…] of a quote you can read now that holds its number`);
+      problems.push(
+        `${name}: give the [:…] or [cite:…] of a quote you can read now that holds its number`,
+      );
       return [];
     }
     return [{ name, value, citation }];
@@ -485,7 +487,7 @@ export function workedFrom(
     const one = written.length === 1;
     return {
       ok: false,
-      problem: `${written.join(", ")} ${one ? "is" : "are"} written into the expression, and no quote gives ${one ? "it" : "them"}: give ${one ? "it" : "each"} as an input with the [cite:…] of a quote that holds ${one ? "it" : "its number"}; for a scale or a unit, give the input's value in it instead (the quote's digits moved by a power of ten); if no Document states ${one ? "it" : "them"}, report the sentence as not found`,
+      problem: `${written.join(", ")} ${one ? "is" : "are"} written into the expression, and no quote gives ${one ? "it" : "them"}: give ${one ? "it" : "each"} as an input with the [:…] or [cite:…] of a quote that holds ${one ? "it" : "its number"}; for a scale or a unit, give the input's value in it instead (the quote's digits moved by a power of ten); if no Document states ${one ? "it" : "them"}, report the sentence as not found`,
     };
   }
   const evidence = [...cited.map((each) => each.citation), ...backers];

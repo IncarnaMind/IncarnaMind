@@ -19,7 +19,7 @@ import type { DeckChange, DeckCitationRecord } from "../exports/pptxPatch/deckCh
 import type { ShapeBox } from "../exports/pptxPatch/shapeEdit";
 import type { AdmittedPairing } from "./access";
 import type { AgentCitation } from "./citations";
-import { CITATION_OR_HANDLE_EXACT, CITATION_OR_HANDLE_TAG } from "./inlineCitations";
+import { CITATION_OR_HANDLE_TAG, extractCitationToken } from "./inlineCitations";
 import { AgentRefusedError } from "./refusals";
 import {
   DEFAULT_RESULT_BOUND,
@@ -164,9 +164,7 @@ function validateBoxesInSlide(
 }
 
 function extractToken(raw: string): string {
-  const trimmed = raw.trim();
-  const match = CITATION_OR_HANDLE_EXACT.exec(trimmed);
-  return match?.[1] ?? trimmed;
+  return extractCitationToken(raw);
 }
 
 function toDeckCitation(cited: AgentCitation, t: DeckEditToolContext["t"]): DeckCitationRecord {
@@ -380,10 +378,14 @@ function resolveChangeCitations(
   const tokens: string[] = [];
   const cleaned = paragraphs.map((paragraph) =>
     paragraph
-      .replace(CITATION_OR_HANDLE_TAG, (_full, token: string) => {
-        tokens.push(token);
-        return "";
-      })
+      .replace(
+        CITATION_OR_HANDLE_TAG,
+        (_full, citeToken: string | undefined, shortToken: string | undefined) => {
+          const token = citeToken ?? shortToken;
+          if (token) tokens.push(token);
+          return "";
+        },
+      )
       .replace(/\s{2,}/g, " ")
       .replace(/\s+([.,;:!?])/g, "$1")
       .trimEnd(),

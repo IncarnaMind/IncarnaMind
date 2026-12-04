@@ -1,15 +1,17 @@
 /**
- * Pairing-scoped sentence Citation handles for one-call writing (#3753, #4040): when an agent
- * passes `cited: true` to `search` or `read_passages`, every complete sentence of a Passage
- * receives a short, random, pairing-scoped handle (`[cite:k3x9a2.2]`). Handles are persisted per
- * pairing in `agent_passage_handles` (bounded to the newest `MAX_ENTRIES_PER_PAIRING` live rows)
- * so handles from earlier sessions survive restarts while their Passage's content hash and text
- * hash still match. Keeping the random 2-character per-run prefix makes cross-restart collision
- * checks one small indexed prefix scan per pairing instead of loading every historical handle.
+ * Pairing-scoped sentence Citation handles for one-call writing (#3753, #4040, #4065): when an
+ * agent passes `cited: true` to `search` or `read_passages`, every complete sentence of a Passage
+ * receives a self-contained short handle (`[:P.Sxx]`) carrying a monotonic per-pairing Passage
+ * number `P` (never reused), 1-based sentence index `S`, and 2-letter SHA-256 check bigram `xx`.
+ * Handles persist per pairing in `agent_passage_handles` (bounded to the newest
+ * `MAX_ENTRIES_PER_PAIRING` live rows) so handles from earlier sessions — both new `[:P.Sxx]` and
+ * legacy `[cite:k3x9a2.2]` rows — survive restarts while their Passage's content hash and text
+ * hash still match.
  */
 import { targetHash } from "../../shared/proposals";
 import type { Database } from "../storage";
 import { CITE_ALPHABET, randomCiteCode } from "./citations";
+import { SHORT_CITE_BIGRAM_SET, shortCiteCheck, shortSentenceTag } from "./shortCiteHandles";
 
 const RUN_PREFIX_LENGTH = 2;
 const PASSAGE_CODE_LENGTH = 4;
@@ -62,12 +64,18 @@ export interface PassagePlace {
 
 export interface PassageCiteEntry {
   handle: string;
+  /** Monotonic per-pairing Passage number (`P` in `[:P.Sxx]`, #4065). */
+  number: number;
   pairingId: string;
   passageId: string;
   contentHash: string;
   textHash: string;
   spans: readonly PassageSentenceSpan[];
   place?: PassagePlace;
+  /** 2-letter check bigram for sentence `sentenceNumber` of this Passage (#4065). */
+  checkOf: (sentenceNumber: number) => string;
+  /** Self-contained short Citation handle (`[:P.Sxx]`) for sentence `sentenceNumber` (#4065). */
+  shortTag: (sentenceNumber: number) => string;
 }
 
 export interface PassageCiteLookup {
@@ -168,14 +176,14 @@ export function sentenceTag(handle: string, index: number): string {
 export const HANDLE_STAND_IN = "0".repeat(RUN_PREFIX_LENGTH + PASSAGE_CODE_LENGTH);
 
 /**
- * Renders `fullText.slice(windowStart, windowEnd)` with `[cite:<handle>.<n>] ` prefixed before
- * every sentence span lying completely inside `[windowStart, windowEnd]`.
+ * Renders `fullText.slice(windowStart, windowEnd)` with `[:P.Sxx] ` prefixed before every
+ * sentence span lying completely inside `[windowStart, windowEnd]` (#4065).
  */
 export function formatCitedWindow(
   fullText: string,
   windowStart: number,
   windowEnd: number,
-  entry: Pick<PassageCiteEntry, "handle" | "spans">,
+  entry: Pick<PassageCiteEntry, "number" | "spans" | "checkOf">,
   ellipsis = false,
 ): string {
   const start = Math.max(0, windowStart);
@@ -187,7 +195,7 @@ export function formatCitedWindow(
     if (span.start >= end) break;
     if (span.start < start || span.end > end) continue;
     out += fullText.slice(cursor, span.start);
-    out += `[cite:${entry.handle}.${span.index}] `;
+    out += `${shortSentenceTag(entry.number, span.index, entry.checkOf(span.index))} `;
     cursor = span.start;
   }
   out += fullText.slice(cursor, end);
@@ -196,13 +204,13 @@ export function formatCitedWindow(
 }
 
 /**
- * Prefixes each matched sentence inside a Transcript's `timedText` with its `[cite:<handle>.<n>] `
- * handle, placing the first handle before the line's `[time speaker] ` mark and any later sentence
- * handles at their sentence boundary within the turn.
+ * Prefixes each matched sentence inside a Transcript's `timedText` with its `[:P.Sxx] ` handle,
+ * placing the first handle before the line's `[time speaker] ` mark and any later sentence
+ * handles at their sentence boundary within the turn (#4065).
  */
 export function formatCitedTimedText(
   timedText: string,
-  entry: Pick<PassageCiteEntry, "handle" | "spans">,
+  entry: Pick<PassageCiteEntry, "number" | "spans" | "checkOf">,
 ): string {
   const lines = timedText.split("\n");
   let nextSpan = 0;
@@ -222,8 +230,9 @@ export function formatCitedTimedText(
           if (taggedFirst) break;
           continue;
         }
+        const tag = shortSentenceTag(entry.number, span.index, entry.checkOf(span.index));
         if (!taggedFirst && body.slice(0, at).trim() === "") {
-          out = `[cite:${entry.handle}.${span.index}] ${prefix}${body.slice(0, at + span.text.length)}`;
+          out = `${tag} ${prefix}${body.slice(0, at + span.text.length)}`;
           taggedFirst = true;
         } else {
           if (!taggedFirst) {
@@ -232,7 +241,7 @@ export function formatCitedTimedText(
           } else {
             out += body.slice(cursor, at);
           }
-          out += `[cite:${entry.handle}.${span.index}] ${span.text}`;
+          out += `${tag} ${span.text}`;
         }
         cursor = at + span.text.length;
         nextSpan = i + 1;
@@ -244,6 +253,7 @@ export function formatCitedTimedText(
 
 interface HandleRow {
   handle: string;
+  number: number | bigint | null;
   passage_id: string;
   content_hash: string;
   text_hash: string;
@@ -256,6 +266,7 @@ interface HandleRow {
 
 interface StoredEntry {
   handle: string;
+  number: number | null;
   pairingId: string;
   passageId: string;
   contentHash: string;
@@ -269,20 +280,22 @@ interface StoredEntry {
 interface PairingStore {
   byKey: Map<string, StoredEntry>;
   byHandle: Map<string, StoredEntry>;
+  byNumber: Map<number, StoredEntry>;
   taken: Set<string>;
   takenLoaded: boolean;
   hydrated: boolean;
   mask: number;
   seq: number;
   nextUse: number;
+  nextNumber: number;
 }
 
 const pendingKey = (pairingId: string, handle: string) => `${pairingId}\u0000${handle}`;
 
 /**
- * Per-pairing bounded LRU registry of sentence Citation handles (#3753, #4040). When `storage` is
- * given, handles persist in `agent_passage_handles`, hydrated lazily per pairing and written in
- * one transaction per `flush()` call.
+ * Per-pairing bounded LRU registry of sentence Citation handles (#3753, #4040, #4065). When
+ * `storage` is given, handles and monotonic Passage numbers persist in `agent_passage_handles`,
+ * hydrated lazily per pairing and written in one transaction per `flush()` call.
  */
 export function createPassageCiteRegistry(options?: {
   maxPerPairing?: number;
@@ -293,6 +306,8 @@ export function createPassageCiteRegistry(options?: {
   const runPrefix = options?.runPrefix ?? randomCiteCode(RUN_PREFIX_LENGTH);
   const storage = options?.storage;
   const perPairing = new Map<string, PairingStore>();
+  // High-water mark per pairing kept across forgetPairing so numbers are never reused in memory.
+  const highWater = new Map<string, number>();
 
   const pendingInserts = new Map<string, StoredEntry>();
   const pendingTouches = new Map<
@@ -305,15 +320,25 @@ export function createPassageCiteRegistry(options?: {
 
   const pruneTombstones = (pairingId: string): void => {
     if (!storage) return;
+    // Sort the highest-numbered row first so the kept OFFSET window always retains it and
+    // MAX(number) never moves backwards across restarts, while capping tombstones at maxPerPairing (#4065).
     storage.db.run(
       `DELETE FROM agent_passage_handles
        WHERE id IN (
          SELECT id FROM agent_passage_handles
          WHERE pairing_id = ? AND deleted_at IS NOT NULL
-         ORDER BY deleted_at DESC, rowid DESC
+         ORDER BY
+           CASE WHEN id = COALESCE(
+             (SELECT id FROM agent_passage_handles
+              WHERE pairing_id = ? AND number IS NOT NULL
+              ORDER BY number DESC LIMIT 1),
+             ''
+           ) THEN 0 ELSE 1 END ASC,
+           deleted_at DESC,
+           rowid DESC
          LIMIT -1 OFFSET ?
        )`,
-      [pairingId, BigInt(maxPerPairing)],
+      [pairingId, pairingId, BigInt(maxPerPairing)],
     );
   };
 
@@ -335,12 +360,20 @@ export function createPassageCiteRegistry(options?: {
 
     storage.db.transaction(() => {
       for (const entry of inserts) {
+        if (entry.number !== null) {
+          storage.db.run(
+            `DELETE FROM agent_passage_handles
+             WHERE pairing_id = ? AND number = ? AND handle != ? AND deleted_at IS NOT NULL`,
+            [entry.pairingId, BigInt(entry.number), entry.handle],
+          );
+        }
         storage.db.run(
           `INSERT INTO agent_passage_handles (
-             id, pairing_id, handle, passage_id, content_hash, text_hash,
+             id, pairing_id, handle, number, passage_id, content_hash, text_hash,
              document_id, position, transcript_before, last_used, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(pairing_id, handle) DO UPDATE SET
+             number = COALESCE(agent_passage_handles.number, excluded.number),
              passage_id = excluded.passage_id,
              content_hash = excluded.content_hash,
              text_hash = excluded.text_hash,
@@ -354,6 +387,7 @@ export function createPassageCiteRegistry(options?: {
             storage.newId(),
             entry.pairingId,
             entry.handle,
+            entry.number !== null ? BigInt(entry.number) : null,
             entry.passageId,
             entry.contentHash,
             entry.textHash,
@@ -399,7 +433,7 @@ export function createPassageCiteRegistry(options?: {
       return;
     }
     const rows = storage.db.all<HandleRow>(
-      `SELECT handle, passage_id, content_hash, text_hash, document_id, position,
+      `SELECT handle, number, passage_id, content_hash, text_hash, document_id, position,
               transcript_before, updated_at, last_used
        FROM agent_passage_handles
        WHERE pairing_id = ? AND deleted_at IS NULL
@@ -416,8 +450,10 @@ export function createPassageCiteRegistry(options?: {
             }
           : undefined;
       const lastUsed = Number(row.last_used);
+      const number = row.number !== null ? Number(row.number) : null;
       const entry: StoredEntry = {
         handle: row.handle,
+        number,
         pairingId,
         passageId: row.passage_id,
         contentHash: row.content_hash,
@@ -429,8 +465,20 @@ export function createPassageCiteRegistry(options?: {
       };
       store.byKey.set(keyOf(entry.passageId, entry.contentHash, entry.textHash), entry);
       store.byHandle.set(entry.handle, entry);
+      if (number !== null) store.byNumber.set(number, entry);
       if (lastUsed >= store.nextUse) store.nextUse = lastUsed + 1;
     }
+    const maxRow = storage.db.get<{ max_number: number | bigint | null }>(
+      "SELECT MAX(number) AS max_number FROM agent_passage_handles WHERE pairing_id = ?",
+      [pairingId],
+    );
+    const maxDb =
+      maxRow?.max_number !== null && maxRow?.max_number !== undefined
+        ? Number(maxRow.max_number)
+        : 0;
+    const seen = Math.max(highWater.get(pairingId) ?? 0, maxDb);
+    highWater.set(pairingId, seen);
+    store.nextNumber = seen + 1;
     store.hydrated = true;
   };
 
@@ -454,17 +502,25 @@ export function createPassageCiteRegistry(options?: {
       store = {
         byKey: new Map(),
         byHandle: new Map(),
+        byNumber: new Map(),
         taken: new Set(),
         takenLoaded: false,
         hydrated: false,
         mask: randomMask(),
         seq: 0,
         nextUse: 1,
+        nextNumber: (highWater.get(pairingId) ?? 0) + 1,
       };
       perPairing.set(pairingId, store);
     }
     hydrate(pairingId, store);
     return store;
+  };
+
+  const nextNumberFor = (pairingId: string, store: PairingStore): number => {
+    const number = store.nextNumber++;
+    highWater.set(pairingId, Math.max(highWater.get(pairingId) ?? 0, number));
+    return number;
   };
 
   const nextHandleFor = (pairingId: string, store: PairingStore): string => {
@@ -512,6 +568,10 @@ export function createPassageCiteRegistry(options?: {
     store.byKey.set(k, entry);
     store.byHandle.delete(entry.handle);
     store.byHandle.set(entry.handle, entry);
+    if (entry.number !== null) {
+      store.byNumber.delete(entry.number);
+      store.byNumber.set(entry.number, entry);
+    }
     if (!storage) return;
     const at = now();
     const lastUsed = store.nextUse++;
@@ -530,6 +590,7 @@ export function createPassageCiteRegistry(options?: {
       const [k, entry] = oldest;
       store.byKey.delete(k);
       store.byHandle.delete(entry.handle);
+      if (entry.number !== null) store.byNumber.delete(entry.number);
       if (entry.handle.startsWith(runPrefix)) store.taken.add(entry.handle);
       if (storage) {
         const pk = pendingKey(entry.pairingId, entry.handle);
@@ -539,19 +600,12 @@ export function createPassageCiteRegistry(options?: {
     }
   };
 
-  const resolve = (
-    pairingId: string,
-    handle: string,
+  const resolveEntry = (
+    store: PairingStore,
+    entry: StoredEntry,
     index: number,
     passageOf?: (passageId: string, place?: PassagePlace) => PassageTextSnapshot | null,
   ): PassageCiteResolve => {
-    if (!Number.isInteger(index) || index < 1) return { status: "unknown" };
-    if (!storage && !handle.startsWith(runPrefix)) return { status: "unknown" };
-    const store = storage ? storeOf(pairingId) : perPairing.get(pairingId);
-    if (!store) return { status: "unknown" };
-    const entry = store.byHandle.get(handle);
-    if (!entry) return { status: "unknown" };
-
     let resolvedPassageId = entry.passageId;
     if (passageOf) {
       const live = passageOf(entry.passageId, entry.place);
@@ -597,6 +651,79 @@ export function createPassageCiteRegistry(options?: {
     };
   };
 
+  const resolve = (
+    pairingId: string,
+    handle: string,
+    index: number,
+    passageOf?: (passageId: string, place?: PassagePlace) => PassageTextSnapshot | null,
+  ): PassageCiteResolve => {
+    if (!Number.isInteger(index) || index < 1) return { status: "unknown" };
+    if (!storage && !handle.startsWith(runPrefix)) return { status: "unknown" };
+    const store = storage ? storeOf(pairingId) : perPairing.get(pairingId);
+    if (!store) return { status: "unknown" };
+    const entry = store.byHandle.get(handle);
+    if (!entry) return { status: "unknown" };
+    return resolveEntry(store, entry, index, passageOf);
+  };
+
+  const resolveShort = (
+    pairingId: string,
+    passageNumber: number,
+    index: number,
+    check: string,
+    passageOf?: (passageId: string, place?: PassagePlace) => PassageTextSnapshot | null,
+  ): PassageCiteResolve => {
+    if (
+      !Number.isInteger(passageNumber) ||
+      passageNumber < 1 ||
+      !Number.isInteger(index) ||
+      index < 1 ||
+      !SHORT_CITE_BIGRAM_SET.has(check)
+    ) {
+      return { status: "unknown" };
+    }
+    const store = storage ? storeOf(pairingId) : perPairing.get(pairingId);
+    if (!store) return { status: "unknown" };
+    const entry = store.byNumber.get(passageNumber);
+    if (!entry) return { status: "unknown" };
+    const expected = shortCiteCheck(
+      entry.pairingId,
+      entry.passageId,
+      entry.contentHash,
+      entry.textHash,
+      index,
+    );
+    if (check !== expected) return { status: "unknown" };
+    return resolveEntry(store, entry, index, passageOf);
+  };
+
+  const publicEntry = (
+    entry: StoredEntry & { number: number },
+    spans: readonly PassageSentenceSpan[],
+  ): PassageCiteEntry => {
+    const checkOf = (sentenceNumber: number) =>
+      shortCiteCheck(
+        entry.pairingId,
+        entry.passageId,
+        entry.contentHash,
+        entry.textHash,
+        sentenceNumber,
+      );
+    return {
+      handle: entry.handle,
+      number: entry.number,
+      pairingId: entry.pairingId,
+      passageId: entry.passageId,
+      contentHash: entry.contentHash,
+      textHash: entry.textHash,
+      spans,
+      ...(entry.place && { place: entry.place }),
+      checkOf,
+      shortTag: (sentenceNumber: number) =>
+        shortSentenceTag(entry.number, sentenceNumber, checkOf(sentenceNumber)),
+    };
+  };
+
   return {
     runPrefix,
 
@@ -617,22 +744,25 @@ export function createPassageCiteRegistry(options?: {
       if (existing) {
         existing.spans = spans;
         if (!existing.place && place) existing.place = place;
+        let upgraded = false;
+        if (existing.number === null) {
+          existing.number = nextNumberFor(pairingId, store);
+          store.byNumber.set(existing.number, existing);
+          upgraded = true;
+        }
         touch(store, existing);
-        return {
-          handle: existing.handle,
-          pairingId: existing.pairingId,
-          passageId: existing.passageId,
-          contentHash: existing.contentHash,
-          textHash: existing.textHash,
-          spans,
-          ...(existing.place && { place: existing.place }),
-        };
+        if (upgraded && storage) {
+          pendingInserts.set(pendingKey(pairingId, existing.handle), existing);
+        }
+        return publicEntry(existing as StoredEntry & { number: number }, spans);
       }
       const handle = nextHandleFor(pairingId, store);
+      const number = nextNumberFor(pairingId, store);
       const at = now();
       const lastUsed = store.nextUse++;
-      const entry: StoredEntry = {
+      const entry: StoredEntry & { number: number } = {
         handle,
+        number,
         pairingId,
         passageId,
         contentHash,
@@ -644,27 +774,36 @@ export function createPassageCiteRegistry(options?: {
       };
       store.byKey.set(k, entry);
       store.byHandle.set(handle, entry);
+      store.byNumber.set(number, entry);
       if (storage) {
         pendingInserts.set(pendingKey(pairingId, handle), entry);
       }
       evictIfFull(store);
-      return {
-        handle,
-        pairingId,
-        passageId,
-        contentHash,
-        textHash,
-        spans,
-        ...(place && { place }),
-      };
+      return publicEntry(entry, spans);
     },
 
     resolve,
 
+    resolveShort,
+
     forgetPairing(pairingId: string, at?: string): void {
+      const store = perPairing.get(pairingId);
+      if (store) {
+        highWater.set(pairingId, Math.max(highWater.get(pairingId) ?? 0, store.nextNumber - 1));
+      }
       perPairing.delete(pairingId);
       const prefix = `${pairingId}\u0000`;
-      for (const k of pendingInserts.keys()) if (k.startsWith(prefix)) pendingInserts.delete(k);
+      let highestUnflushed: (StoredEntry & { number: number }) | null = null;
+      for (const [k, entry] of pendingInserts) {
+        if (!k.startsWith(prefix)) continue;
+        if (
+          entry.number !== null &&
+          (highestUnflushed === null || entry.number > highestUnflushed.number)
+        ) {
+          highestUnflushed = entry as StoredEntry & { number: number };
+        }
+        pendingInserts.delete(k);
+      }
       for (const k of pendingTouches.keys()) if (k.startsWith(prefix)) pendingTouches.delete(k);
       for (const k of pendingDeletes.keys()) if (k.startsWith(prefix)) pendingDeletes.delete(k);
       if (!storage) return;
@@ -675,6 +814,44 @@ export function createPassageCiteRegistry(options?: {
            WHERE pairing_id = ? AND deleted_at IS NULL`,
           [stamp, stamp, pairingId],
         );
+        if (highestUnflushed !== null) {
+          const maxRow = storage.db.get<{ max_number: number | bigint | null }>(
+            "SELECT MAX(number) AS max_number FROM agent_passage_handles WHERE pairing_id = ?",
+            [pairingId],
+          );
+          const maxDb =
+            maxRow?.max_number !== null && maxRow?.max_number !== undefined
+              ? Number(maxRow.max_number)
+              : 0;
+          if (highestUnflushed.number > maxDb) {
+            storage.db.run(
+              `INSERT INTO agent_passage_handles (
+                 id, pairing_id, handle, number, passage_id, content_hash, text_hash,
+                 document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(pairing_id, handle) DO UPDATE SET
+                 number = COALESCE(agent_passage_handles.number, excluded.number),
+                 deleted_at = excluded.deleted_at,
+                 updated_at = excluded.updated_at`,
+              [
+                storage.newId(),
+                highestUnflushed.pairingId,
+                highestUnflushed.handle,
+                BigInt(highestUnflushed.number),
+                highestUnflushed.passageId,
+                highestUnflushed.contentHash,
+                highestUnflushed.textHash,
+                highestUnflushed.place?.documentId ?? null,
+                highestUnflushed.place ? BigInt(highestUnflushed.place.position) : null,
+                highestUnflushed.place?.before ?? null,
+                BigInt(highestUnflushed.lastUsed),
+                highestUnflushed.updatedAt || stamp,
+                stamp,
+                stamp,
+              ],
+            );
+          }
+        }
         pruneTombstones(pairingId);
       });
     },

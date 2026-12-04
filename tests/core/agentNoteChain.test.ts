@@ -237,13 +237,13 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
         arguments: { documentId: documents[0]?.id, cited: true },
       }),
     );
-    const handles = [...(read.passages[0]?.text ?? "").matchAll(/\[cite:[a-z2-9]{6}\.\d+\]/g)].map(
+    const handles = [...(read.passages[0]?.text ?? "").matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map(
       (m) => m[0],
     );
     const h1 = handles[0] ?? "";
     const h2 = handles[1] ?? "";
-    expect(h1).toMatch(/^\[cite:/);
-    expect(h2).toMatch(/^\[cite:/);
+    expect(h1).toMatch(/^\[:/);
+    expect(h2).toMatch(/^\[:/);
 
     const v1 = (await readNamed(agent, mind.id)).version ?? "";
     const res = structured<Proposed>(
@@ -561,7 +561,7 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
         arguments: { documentId: documents[0]?.id, cited: true },
       }),
     );
-    const h1 = readDoc.passages[0]?.text.match(/\[cite:[a-z2-9]{6}\.\d+\]/)?.[0] ?? "";
+    const h1 = readDoc.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
     const v0 = (await readNamed(agent, mind.id)).version ?? "";
     const body = Array.from({ length: 90 }, (_, i) =>
       `Paragraph ${i + 1}: Larkmoor terminal maintained steady operations across seasonal cycles ${h1}. `.repeat(
@@ -653,9 +653,9 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
         arguments: { documentId: documents[0]?.id, cited: true },
       }),
     );
-    const handles = [
-      ...(readDoc.passages[0]?.text ?? "").matchAll(/\[cite:[a-z2-9]{6}\.\d+\]/g),
-    ].map((m) => m[0]);
+    const handles = [...(readDoc.passages[0]?.text ?? "").matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map(
+      (m) => m[0],
+    );
     expect(handles.length).toBeGreaterThanOrEqual(3);
     const created = structured<{ mindId: string; found: number }>(
       await agent.callTool({
@@ -1586,9 +1586,9 @@ describe("F1–F5 regressions (#4033)", () => {
         arguments: { documentId: documents[0]?.id, cited: true },
       }),
     );
-    const handles = [
-      ...(readDoc.passages[0]?.text ?? "").matchAll(/\[cite:[a-z2-9]{6}\.\d+\]/g),
-    ].map((m) => m[0]);
+    const handles = [...(readDoc.passages[0]?.text ?? "").matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map(
+      (m) => m[0],
+    );
     expect(handles.length).toBeGreaterThanOrEqual(2);
 
     const created = structured<{ mindId: string; found: number }>(

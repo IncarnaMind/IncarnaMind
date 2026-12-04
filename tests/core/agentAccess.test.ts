@@ -1047,8 +1047,13 @@ function partedLibrary(
   /** The Passages a part's one text with handles gives, by the handle before each sentence. */
   const handled = (text: string | undefined) => [
     ...new Set(
-      [...(text ?? "").matchAll(/\[cite:([a-z0-9]+)\.(\d+)\]/g)].flatMap((found) => {
-        const resolved = registry.resolve("pairing", found[1] ?? "", Number(found[2]));
+      [...(text ?? "").matchAll(/\[:(\d+)\.(\d+)([a-z]{2})\]/g)].flatMap((found) => {
+        const resolved = registry.resolveShort(
+          "pairing",
+          Number(found[1]),
+          Number(found[2]),
+          found[3] ?? "",
+        );
         return resolved.status === "ok" ? [resolved.passageId] : [];
       }),
     ),
@@ -1131,7 +1136,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
     const library = partedLibrary({
       a1: [paragraph(0)],
       a2: [paragraph(1)],
-      b: Array.from({ length: 2_000 }, (_, at) => `Line ${at}.`),
+      b: Array.from({ length: 2_000 }, (_, at) => `Line ${at} logged at the outer pier.`),
     });
     // Ids of one length across versions, as the store's are.
     for (const id of ["a1", "a2"]) library.append(id, []);
@@ -1161,7 +1166,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
     const library = partedLibrary({ a: Array.from({ length: 60 }, (_, at) => paragraph(at)) });
     const first = await library.access.readParts({ documentIds: ["a"], part: 1, cited: true });
     expect(first.parts).toBeGreaterThan(2);
-    library.rename("a", `Report a ${"with a much longer name ".repeat(150)}`);
+    library.rename("a", `Report a ${"with a much longer name ".repeat(250)}`);
     const second = await library.access.readParts({
       documentIds: ["a"],
       part: 2,
@@ -1296,7 +1301,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
       }
       expect(follows).toBeGreaterThan(1);
       const words = (text: string) =>
-        text.replace(/\[cite:[a-z0-9]+\.\d+\] /g, "").replace(/\s+/g, "");
+        text.replace(/\[:\d+\.\d+[a-z]{2}\] /g, "").replace(/\s+/g, "");
       expect(words(read.join(""))).toBe(words(texts.join("")));
     },
   );
@@ -1510,8 +1515,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
     }
     const fullest = Math.max(...parts.map((part) => resultSize(part, bound).tokens));
     expect(fullest).toBeGreaterThan(bound.tokens * 0.8);
-    const words = (text: string) =>
-      text.replace(/\[cite:[a-z0-9]+\.\d+\] /g, "").replace(/\s+/g, "");
+    const words = (text: string) => text.replace(/\[:\d+\.\d+[a-z]{2}\] /g, "").replace(/\s+/g, "");
     for (const [id, each] of Object.entries(texts)) {
       expect(words((joined.get(id) ?? []).join(""))).toBe(words(each.join("")));
     }
@@ -1557,7 +1561,7 @@ describe("a handle read from a Transcript stored again since (#3970)", () => {
   const lastYes = async (library: ReturnType<typeof transcript>) => {
     const read = await library.access.readPassages({ documentId: "meeting", cited: true });
     return read.passages.map(
-      (each) => [...each.text.matchAll(/(\[cite:[a-z0-9]+\.\d+\]) Yes\./g)].at(-1)?.[1] ?? "",
+      (each) => [...each.text.matchAll(/(\[:\d+\.\d+[a-z]{2}\]) Yes\./g)].at(-1)?.[1] ?? "",
     );
   };
 
@@ -2567,7 +2571,7 @@ describe("an example the User asks their AI in (#3791)", () => {
     const runAccess = accessAnswering({ asked: false, reason: "not-ready" }, overrides, runGrant);
     const found = await runAccess.search({ query: "gross margin", cited: true });
     const creditPassage = found.passages.find((each) => each.documentId === "credit-results");
-    const handle = creditPassage?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+    const handle = creditPassage?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
     expect(handle).not.toBe("");
 
     // Persisting and hydrating with askedIn: EXAMPLE resolves the example Document Citation.
@@ -3051,7 +3055,7 @@ describe("an example the User asks their AI in (#3791)", () => {
     );
 
     const found = await access.search({ query: "tides", cited: true });
-    const handle = found.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+    const handle = found.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
     expect(handle).not.toBe("");
 
     // Change the Passage before persisting the reply.

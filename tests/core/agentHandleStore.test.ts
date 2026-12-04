@@ -119,7 +119,7 @@ function refusal(result: unknown): string {
 }
 
 function handlesIn(text: string): string[] {
-  return [...text.matchAll(/\[cite:[a-z2-9]{6}\.\d+\]/g)].map((m) => m[0]);
+  return [...text.matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map((m) => m[0]);
 }
 
 async function readMarks(core: Core, mindId: string) {
@@ -180,8 +180,8 @@ describe("persistent sentence Citation handles (#4040)", () => {
     const searchHandles = handlesIn(passage.text);
     const springHandle = searchHandles[0] ?? "";
     const rangeHandle = searchHandles[1] ?? "";
-    expect(springHandle).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
-    expect(rangeHandle).toMatch(/^\[cite:[a-z2-9]{6}\.2\]$/);
+    expect(springHandle).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
+    expect(rangeHandle).toMatch(/^\[:\d+\.2[a-z]{2}\]$/);
 
     const read1 = structured<ReadOut>(
       await agent1.callTool({
@@ -519,7 +519,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
       await agentA.callTool({ name: "search", arguments: { query: "spring tides", cited: true } }),
     );
     const handleA = handlesIn(foundA.passages[0]?.text ?? "")[0] ?? "";
-    expect(handleA).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
+    expect(handleA).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
 
     const foundB = structured<SearchOut>(
       await agentB.callTool({ name: "search", arguments: { query: "spring tides", cited: true } }),
@@ -712,7 +712,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
     const handles = handlesIn(found.passages[0]?.text ?? "");
     expect(handles).toHaveLength(4);
     const betaHandle = handles[2] ?? "";
-    expect(betaHandle).toMatch(/^\[cite:[a-z2-9]{6}\.3\]$/);
+    expect(betaHandle).toMatch(/^\[:\d+\.3[a-z]{2}\]$/);
     const made = structured<CreatedOut>(
       await agent1.callTool({
         name: "create_mind",
@@ -868,8 +868,8 @@ describe("persistent sentence Citation handles (#4040)", () => {
           }),
         );
         const quayText = fresh.passages.find((each) => each.text.includes("42 boats"))?.text ?? "";
-        const freshHandle = /(\[cite:[a-z2-9]{6}\.\d+\])[^\n]*42 boats/.exec(quayText)?.[1] ?? "";
-        expect(freshHandle).toMatch(/^\[cite:[a-z2-9]{6}\.\d+\]$/);
+        const freshHandle = /(\[:\d+\.\d+[a-z]{2}\])[^\n]*42 boats/.exec(quayText)?.[1] ?? "";
+        expect(freshHandle).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
         const recovered = structured<ReportedOut>(
           await agent.callTool({
             name: "report_check",
@@ -955,10 +955,10 @@ describe("persistent sentence Citation handles (#4040)", () => {
         await agent.callTool({ name: "search", arguments: { query: "North pier", cited: true } }),
       );
       const evictedHandle =
-        handlesIn(earlyFound.passages[0]?.text ?? "").find((h) => h.endsWith(".2")) ??
+        handlesIn(earlyFound.passages[0]?.text ?? "").find((h) => /\.2[a-z]{2}\]$/.test(h)) ??
         handlesIn(earlyFound.passages[0]?.text ?? "")[0] ??
         "";
-      expect(evictedHandle).toMatch(/^\[cite:[a-z2-9]{6}\.\d+\]$/);
+      expect(evictedHandle).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
 
       let seenPassages = 0;
       let nextFrom: string | undefined;
@@ -989,10 +989,10 @@ describe("persistent sentence Citation handles (#4040)", () => {
         await agent.callTool({ name: "search", arguments: { query: "South light", cited: true } }),
       );
       const liveHandle =
-        handlesIn(lateFound.passages[0]?.text ?? "").find((h) => h.endsWith(".2")) ??
+        handlesIn(lateFound.passages[0]?.text ?? "").find((h) => /\.2[a-z]{2}\]$/.test(h)) ??
         handlesIn(lateFound.passages[0]?.text ?? "")[0] ??
         "";
-      expect(liveHandle).toMatch(/^\[cite:[a-z2-9]{6}\.\d+\]$/);
+      expect(liveHandle).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
 
       const made = structured<CreatedOut>(
         await agent.callTool({
@@ -1061,7 +1061,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
         await agent.callTool({ name: "search", arguments: { query: "spring tides", cited: true } }),
       );
       const springHandle = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
-      expect(springHandle).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
+      expect(springHandle).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
       // Sentences of about 380 characters, so the Note takes several pages.
       const note = Array.from(
         { length: 170 },
@@ -1233,7 +1233,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
             }),
           );
           const springHandle = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
-          expect(springHandle).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
+          expect(springHandle).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
 
           // Change the Passage on disk before the reply finishes so persistence sees status "changed".
           await writeFile(filePath, TIDES_UPDATED, "utf8");
@@ -1388,7 +1388,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
         }),
       );
       springHandle = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
-      expect(springHandle).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
+      expect(springHandle).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
       expect(errorSpy).toHaveBeenCalled();
 
       const rowsWhileFailed = queryDatabase<{ c: number }>(
@@ -1668,8 +1668,8 @@ describe("persistent sentence Citation handles (#4040)", () => {
         }),
       );
       const fullTag = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
-      const rawHandle = /^\[cite:([a-z2-9]{6})\.\d+\]$/.exec(fullTag)?.[1] ?? "";
-      expect(rawHandle).toHaveLength(6);
+      const passageNumber = Number(/^\[:(\d+)\.\d+[a-z]{2}\]$/.exec(fullTag)?.[1] ?? "0");
+      expect(passageNumber).toBeGreaterThan(0);
 
       const seeder = openDatabase(join(dataDir, DATABASE_FILE));
       try {
@@ -1677,13 +1677,14 @@ describe("persistent sentence Citation handles (#4040)", () => {
         const ts = "2026-04-15T10:00:00.000Z";
         seeder.run(
           `INSERT INTO agent_passage_handles (
-             id, pairing_id, handle, passage_id, content_hash, text_hash,
+             id, pairing_id, handle, number, passage_id, content_hash, text_hash,
              document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             "conflicting-tombstone",
             pairing.id,
-            rawHandle,
+            "stale0",
+            BigInt(passageNumber),
             "stale-passage",
             "stale-hash",
             "stale-text-hash",
