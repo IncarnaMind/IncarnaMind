@@ -215,7 +215,10 @@ function SubfolderRow({
   const documents = documentsOf(folder.id);
   const count = counts.get(folder.id) ?? documents.length;
   const element = useRevealed<HTMLDivElement>(folder.id);
-  const toggle = () => useLibraryFolds.getState().toggleSub(folder.id);
+  const toggle = () => {
+    if (narrowing) return;
+    useLibraryFolds.getState().toggleSub(folder.id);
+  };
   const rename = useRename<HTMLButtonElement>(`library-subfolder:${folder.id}`, toggle);
   const object = { kind: "folder", id: folder.id } as const;
   const objectMenu = useObjectMenu(object);
