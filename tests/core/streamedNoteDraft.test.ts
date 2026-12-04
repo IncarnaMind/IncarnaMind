@@ -814,15 +814,17 @@ rl.on("line", (line) => {
     expect(landedEndAddStatus).toBe("waiting");
   });
 
-  // protects=landing or failing one of two parallel propose_changes calls on the same Note resolves only that call's draft while leaving the sibling call streaming intact (#4046); fails_when=landing or failing call A emits landing/clear for call B or drops call B's subsequent deltas
-  it("matches landing and failure to the originating parallel call without clearing sibling drafts", async () => {
+  // protects=with a call ID, landing or failing resolves only that call's draft while leaving sibling drafts active and dropping later deltas for the resolved call (#4046); fails_when=a call-ID landing/failure clears a sibling draft or lets a resolved call reappear on later deltas
+  it("resolves drafts by call ID when provided, leaving sibling drafts active and dropping later deltas for the resolved call", async () => {
     const bothActive = gate();
     const proceedLandA = gate();
-    const afterALand = gate();
-    const proceedBContinue = gate();
-    const afterBContinue = gate();
-    const proceedFail = gate();
-    const afterFail = gate();
+    const afterLandA = gate();
+    const proceedLateA = gate();
+    const afterLateA = gate();
+    const proceedFailC = gate();
+    const afterFailC = gate();
+    const proceedLandB = gate();
+    const afterLandB = gate();
     const finishRun = gate();
 
     const run = scriptedRunner(async (agent, request) => {
@@ -831,7 +833,6 @@ rl.on("line", (line) => {
         await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
       );
 
-      // Concurrently stream call-a (¶1) and call-b (¶2) on the same Note.
       request.progress?.({
         kind: "draft",
         callId: "call-a",
@@ -849,7 +850,7 @@ rl.on("line", (line) => {
       bothActive.reached();
       await proceedLandA.shut;
 
-      // Land call-a while call-b is still streaming!
+      // Land call-a WITH its call ID while call-b is active: only call-a swaps.
       await agent.callTool({
         name: "propose_changes",
         arguments: {
@@ -857,24 +858,35 @@ rl.on("line", (line) => {
           version: read.version,
           changes: [{ paragraph: "¶1", text: "Updated opening from A." }],
         },
+        _meta: { "claudecode/toolUseId": "call-a" },
       });
-      afterALand.reached();
-      await proceedBContinue.shut;
+      afterLandA.reached();
+      await proceedLateA.shut;
 
-      // call-b continues streaming without re-announcing paragraph.
+      // Late deltas for already-landed call-a must be dropped; call-b continues normally.
+      request.progress?.({
+        kind: "draft",
+        callId: "call-a",
+        mindId: targetId,
+        version: read.version,
+        changes: [
+          { index: 0, paragraph: "¶1", textDelta: "Late ghost delta for A." },
+          { index: 1, paragraph: "¶end+", textDelta: "Another ghost paragraph." },
+        ],
+      });
       request.progress?.({
         kind: "draft",
         callId: "call-b",
         mindId: targetId,
         changes: [{ index: 0, textDelta: " and part two." }],
       });
-      afterBContinue.reached();
-      await proceedFail.shut;
+      afterLateA.reached();
+      await proceedFailC.shut;
 
-      // Parallel call-fail streams and gets refused (stale version) while call-b is still active!
+      // Fail call-c WITH its call ID while call-b is still active: only call-c clears.
       request.progress?.({
         kind: "draft",
-        callId: "call-fail",
+        callId: "call-c",
         mindId: targetId,
         version: "stale-version",
         changes: [{ index: 0, paragraph: "¶3", textDelta: "Will fail." }],
@@ -886,288 +898,837 @@ rl.on("line", (line) => {
           version: "stale-version",
           changes: [{ paragraph: "¶3", text: "Will fail." }],
         },
+        _meta: { "claudecode/toolUseId": "call-c" },
       })) as { isError?: boolean };
       expect(failed.isError).toBe(true);
-      afterFail.reached();
+      request.progress?.({
+        kind: "draft",
+        callId: "call-c",
+        mindId: targetId,
+        changes: [{ index: 0, paragraph: "¶3", textDelta: "Late delta after failure." }],
+      });
+      afterFailC.reached();
+      await proceedLandB.shut;
+
+      // Now only call-b remains active: landing without a call ID swaps call-b cleanly.
+      const readAfterA = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+      );
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: readAfterA.version,
+          changes: [{ paragraph: "¶2", text: "Part one from B and part two." }],
+        },
+      });
+      afterLandB.reached();
 
       await finishRun.shut;
       return { kind: "finished", reply: "Done." };
     });
 
     const { core, mindId, drafts, ended } = await setupEnv(run);
-    await core.askInNote({ mindId, words: "make parallel edits" });
+    await core.askInNote({ mindId, words: "run parallel calls with call IDs" });
 
     await bothActive.at;
     expect(await core.noteDrafts()).toHaveLength(2);
     proceedLandA.open();
 
-    await afterALand.at;
-    const landingEvents = drafts.filter((e) => e.kind === "landing");
-    expect(landingEvents).toHaveLength(1);
-    expect(landingEvents[0]?.draftId.endsWith(":call-a")).toBe(true);
-    const remainingAfterA = await core.noteDrafts();
-    expect(remainingAfterA).toHaveLength(1);
-    expect(remainingAfterA[0]?.draftId.endsWith(":call-b")).toBe(true);
-    proceedBContinue.open();
+    await afterLandA.at;
+    const landA = drafts.filter((e) => e.kind === "landing");
+    expect(landA).toHaveLength(1);
+    expect(landA[0]?.draftId.endsWith(":call-a")).toBe(true);
+    expect(drafts.filter((e) => e.kind === "clear")).toEqual([]);
+    const afterASnaps = await core.noteDrafts();
+    expect(afterASnaps).toHaveLength(1);
+    expect(afterASnaps[0]?.draftId.endsWith(":call-b")).toBe(true);
+    const deltasBeforeLateA = drafts.filter(
+      (e) => e.kind === "delta" && e.draftId.endsWith(":call-a"),
+    ).length;
+    proceedLateA.open();
 
-    await afterBContinue.at;
+    await afterLateA.at;
+    expect(drafts.filter((e) => e.kind === "delta" && e.draftId.endsWith(":call-a")).length).toBe(
+      deltasBeforeLateA,
+    );
     const afterBSnaps = await core.noteDrafts();
     expect(afterBSnaps).toHaveLength(1);
+    expect(afterBSnaps[0]?.draftId.endsWith(":call-b")).toBe(true);
     expect(afterBSnaps[0]?.parts[0]?.text).toBe("Part one from B and part two.");
-    proceedFail.open();
+    proceedFailC.open();
 
-    await afterFail.at;
-    const clearEvents = drafts.filter((e) => e.kind === "clear");
-    expect(clearEvents).toHaveLength(1);
-    expect(clearEvents[0]?.draftId.endsWith(":call-fail")).toBe(true);
-    const remainingAfterFail = await core.noteDrafts();
-    expect(remainingAfterFail).toHaveLength(1);
-    expect(remainingAfterFail[0]?.draftId.endsWith(":call-b")).toBe(true);
+    await afterFailC.at;
+    const clearsAfterC = drafts.filter((e) => e.kind === "clear");
+    expect(clearsAfterC).toHaveLength(1);
+    expect(clearsAfterC[0]?.draftId.endsWith(":call-c")).toBe(true);
+    expect(drafts.filter((e) => e.kind === "delta" && e.draftId.endsWith(":call-c"))).toHaveLength(
+      1,
+    );
+    const snapsAfterC = await core.noteDrafts();
+    expect(snapsAfterC).toHaveLength(1);
+    expect(snapsAfterC[0]?.draftId.endsWith(":call-b")).toBe(true);
+    proceedLandB.open();
+
+    await afterLandB.at;
+    const landAll = drafts.filter((e) => e.kind === "landing");
+    expect(landAll).toHaveLength(2);
+    expect(landAll[1]?.draftId.endsWith(":call-b")).toBe(true);
+    expect(await core.noteDrafts()).toEqual([]);
 
     finishRun.open();
     await ended(1);
   });
 
-  // protects=when two parallel calls carry identical content and no call ID, completion is not a tie-breaker and neither landing nor failure guesses between them: all matching drafts are cleared with no landing swap so none is left over across both completion orders and both landing orders, while distinct sibling drafts stay intact (#4046); fails_when=a completed matching draft is picked alone for landing or clearing while its identical active sibling stays behind
-  it("clears all ambiguous identical parallel drafts with no landing swap across completion and landing orders", async () => {
-    const scenarios = [
-      { order: ["call-a", "call-b"] as const, complete: ["call-a", "call-b"] as const },
-      { order: ["call-b", "call-a"] as const, complete: ["call-a", "call-b"] as const },
-      { order: ["call-a", "call-b"] as const, complete: ["call-a"] as const },
-      { order: ["call-a", "call-b"] as const, complete: ["call-b"] as const },
-      { order: ["call-b", "call-a"] as const, complete: ["call-a"] as const },
-      { order: ["call-b", "call-a"] as const, complete: ["call-b"] as const },
-    ];
-    for (const { order, complete } of scenarios) {
-      const completedSet = new Set<string>(complete);
-      const allActive = gate();
-      const proceedLand = gate();
-      const afterLand = gate();
-      const proceedFailPair = gate();
-      const afterFailPair = gate();
-      const finishRun = gate();
-
-      const run = scriptedRunner(async (agent, request) => {
-        const targetId = mindIdOf(request);
-        const read = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
-        );
-
-        // Two parallel calls with identical version and content, plus a distinct sibling.
-        for (const callId of order) {
-          request.progress?.({
-            kind: "draft",
-            callId,
-            mindId: targetId,
-            version: read.version,
-            changes: [{ index: 0, paragraph: "¶1", textDelta: "Identical replacement." }],
-          });
-          if (completedSet.has(callId)) {
-            request.progress?.({
-              kind: "tool",
-              name: "propose_changes",
-              input: { mindId: targetId },
-              callId,
-            });
-          }
-        }
-        request.progress?.({
-          kind: "draft",
-          callId: "call-distinct",
-          mindId: targetId,
-          version: read.version,
-          changes: [{ index: 0, paragraph: "¶2", textDelta: "Unrelated sibling still writing" }],
-        });
-        allActive.reached();
-        await proceedLand.shut;
-
-        // Land without a call ID: ambiguous between the two identical drafts -> clear both, no landing swap!
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId: targetId,
-            version: read.version,
-            changes: [{ paragraph: "¶1", text: "Identical replacement." }],
-          },
-        });
-        afterLand.reached();
-        await proceedFailPair.shut;
-
-        // Repeat with two identical failing calls (stale version) -> both cleared, distinct sibling untouched!
-        for (const callId of order) {
-          const failId = `${callId}-fail`;
-          request.progress?.({
-            kind: "draft",
-            callId: failId,
-            mindId: targetId,
-            version: "stale-v",
-            changes: [{ index: 0, paragraph: "¶3", textDelta: "Identical failing text." }],
-          });
-          if (completedSet.has(callId)) {
-            request.progress?.({
-              kind: "tool",
-              name: "propose_changes",
-              input: { mindId: targetId },
-              callId: failId,
-            });
-          }
-        }
-        const refused = (await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId: targetId,
-            version: "stale-v",
-            changes: [{ paragraph: "¶3", text: "Identical failing text." }],
-          },
-        })) as { isError?: boolean };
-        expect(refused.isError).toBe(true);
-        afterFailPair.reached();
-
-        await finishRun.shut;
-        return { kind: "finished", reply: "Done." };
-      });
-
-      const { core, mindId, drafts, ended } = await setupEnv(run);
-      await core.askInNote({ mindId, words: "run ambiguous parallel calls" });
-
-      await allActive.at;
-      expect(await core.noteDrafts()).toHaveLength(3);
-      proceedLand.open();
-
-      await afterLand.at;
-      // Zero landing events for ambiguous match; BOTH identical drafts cleared; distinct sibling stays!
-      expect(drafts.filter((e) => e.kind === "landing")).toEqual([]);
-      const clearedAfterLand = drafts.filter((e) => e.kind === "clear").map((e) => e.draftId);
-      expect(clearedAfterLand).toHaveLength(2);
-      expect(clearedAfterLand.some((id) => id.endsWith(":call-a"))).toBe(true);
-      expect(clearedAfterLand.some((id) => id.endsWith(":call-b"))).toBe(true);
-      const remaining = await core.noteDrafts();
-      expect(remaining).toHaveLength(1);
-      expect(remaining[0]?.draftId.endsWith(":call-distinct")).toBe(true);
-      proceedFailPair.open();
-
-      await afterFailPair.at;
-      const clearedAfterFail = drafts.filter((e) => e.kind === "clear").map((e) => e.draftId);
-      expect(clearedAfterFail).toHaveLength(4);
-      expect(clearedAfterFail.some((id) => id.endsWith(":call-a-fail"))).toBe(true);
-      expect(clearedAfterFail.some((id) => id.endsWith(":call-b-fail"))).toBe(true);
-      const remainingAfterFail = await core.noteDrafts();
-      expect(remainingAfterFail).toHaveLength(1);
-      expect(remainingAfterFail[0]?.draftId.endsWith(":call-distinct")).toBe(true);
-
-      finishRun.open();
-      await ended(1);
-    }
-  });
-
-  // protects=two unfinished parallel streams on the same paragraph holding partial text are both cleared with no landing swap when a landing or failure arrives without a call ID and longer final text, while distinct-paragraph siblings stay active (#4046); fails_when=completion gates the same-paragraph fallback and leaves both partial drafts stranded on screen
-  it("clears both unfinished same-paragraph partial drafts on landing and failure without a call ID", async () => {
-    const allActive = gate();
-    const proceedLand = gate();
-    const afterLand = gate();
-    const proceedFail = gate();
-    const afterFail = gate();
+  // protects=without a call ID, matching counts active drafts for the conversation and Note: 0 is a no-op, 1 swaps on landing or clears on failure (including a partial multi-paragraph draft), and 2 or 3 clear all drafts with no swap (including exact text beside its unfinished prefix) (#4046); fails_when=content/paragraph/version heuristics exclude a single partial draft or pick one of multiple active drafts
+  it("without a call ID, swaps one active draft and clears two or three with no swap on landing and failure", async () => {
+    const stepGates = Array.from({ length: 7 }, () => gate());
     const finishRun = gate();
 
     const run = scriptedRunner(async (agent, request) => {
       const targetId = mindIdOf(request);
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
-      );
+      const readVersion = async () =>
+        structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+        ).version;
 
-      // Two UNFINISHED streams for ¶1 holding partial text (neither marked completed), plus distinct ¶2.
-      request.progress?.({
-        kind: "draft",
-        callId: "partial-a",
-        mindId: targetId,
-        version: read.version,
-        changes: [{ index: 0, paragraph: "¶1", textDelta: "Partial A" }],
-      });
-      request.progress?.({
-        kind: "draft",
-        callId: "partial-b",
-        mindId: targetId,
-        version: read.version,
-        changes: [{ index: 0, paragraph: "¶1", textDelta: "Partial B" }],
-      });
-      request.progress?.({
-        kind: "draft",
-        callId: "other-para",
-        mindId: targetId,
-        version: read.version,
-        changes: [{ index: 0, paragraph: "¶2", textDelta: "Other paragraph still streaming" }],
-      });
-      allActive.reached();
-      await proceedLand.shut;
-
-      // Landing arrives without a call ID and final text longer than either partial draft.
+      // 0 active drafts: landing and failure emit no draft events.
+      const v0 = await readVersion();
       await agent.callTool({
         name: "propose_changes",
         arguments: {
           mindId: targetId,
-          version: read.version,
-          changes: [{ paragraph: "¶1", text: "Partial A finished with much longer final text." }],
+          version: v0,
+          changes: [{ paragraph: "¶1", text: "Zero-draft landing." }],
         },
       });
-      afterLand.reached();
-      await proceedFail.shut;
-
-      // Two UNFINISHED streams for ¶3 holding partial text, then failure without call ID and longer text.
-      request.progress?.({
-        kind: "draft",
-        callId: "fail-partial-a",
-        mindId: targetId,
-        version: "stale-v",
-        changes: [{ index: 0, paragraph: "¶3", textDelta: "Partial fail A" }],
-      });
-      request.progress?.({
-        kind: "draft",
-        callId: "fail-partial-b",
-        mindId: targetId,
-        version: "stale-v",
-        changes: [{ index: 0, paragraph: "¶3", textDelta: "Partial fail B" }],
-      });
-      const refused = (await agent.callTool({
+      const zeroFail = (await agent.callTool({
         name: "propose_changes",
         arguments: {
           mindId: targetId,
-          version: "stale-v",
-          changes: [{ paragraph: "¶3", text: "Partial fail A finished with much longer text." }],
+          version: "stale-0",
+          changes: [{ paragraph: "¶1", text: "Zero-draft failure." }],
         },
       })) as { isError?: boolean };
-      expect(refused.isError).toBe(true);
-      afterFail.reached();
+      expect(zeroFail.isError).toBe(true);
+      stepGates[0]?.reached();
+      await stepGates[0]?.shut;
+
+      // 1 active draft (partial multi-paragraph draft): landing swaps it.
+      const v1 = await readVersion();
+      request.progress?.({
+        kind: "draft",
+        callId: "one-land",
+        mindId: targetId,
+        version: v1,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Partial first" }],
+      });
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: v1,
+          changes: [
+            { paragraph: "¶1", text: "Partial first finished." },
+            { paragraph: "¶2", text: "Second paragraph that never streamed yet." },
+          ],
+        },
+      });
+      stepGates[1]?.reached();
+      await stepGates[1]?.shut;
+
+      // 1 active draft (partial multi-paragraph draft): failure clears it.
+      request.progress?.({
+        kind: "draft",
+        callId: "one-fail",
+        mindId: targetId,
+        version: "stale-1",
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Partial failing first" }],
+      });
+      const oneFail = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: "stale-1",
+          changes: [
+            { paragraph: "¶1", text: "Partial failing first finished." },
+            { paragraph: "¶2", text: "Second failing paragraph." },
+          ],
+        },
+      })) as { isError?: boolean };
+      expect(oneFail.isError).toBe(true);
+      stepGates[2]?.reached();
+      await stepGates[2]?.shut;
+
+      // 2 active drafts (exact text beside its unfinished prefix): landing clears both, no swap.
+      const v2 = await readVersion();
+      request.progress?.({
+        kind: "draft",
+        callId: "two-land-exact",
+        mindId: targetId,
+        version: v2,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Exact revised opening." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "two-land-prefix",
+        mindId: targetId,
+        version: v2,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Exact" }],
+      });
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: v2,
+          changes: [{ paragraph: "¶1", text: "Exact revised opening." }],
+        },
+      });
+      stepGates[3]?.reached();
+      await stepGates[3]?.shut;
+
+      // 2 active drafts (exact text beside its unfinished prefix): failure clears both.
+      request.progress?.({
+        kind: "draft",
+        callId: "two-fail-exact",
+        mindId: targetId,
+        version: "stale-2",
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Exact failing line." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "two-fail-prefix",
+        mindId: targetId,
+        version: "stale-2",
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Exact" }],
+      });
+      const twoFail = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: "stale-2",
+          changes: [{ paragraph: "¶2", text: "Exact failing line." }],
+        },
+      })) as { isError?: boolean };
+      expect(twoFail.isError).toBe(true);
+      stepGates[4]?.reached();
+      await stepGates[4]?.shut;
+
+      // 3 active drafts on different paragraphs: landing clears all three, no swap.
+      const v3 = await readVersion();
+      request.progress?.({
+        kind: "draft",
+        callId: "tri-land-1",
+        mindId: targetId,
+        version: v3,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Tri land one." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "tri-land-2",
+        mindId: targetId,
+        version: v3,
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Tri land two." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "tri-land-3",
+        mindId: targetId,
+        version: v3,
+        changes: [{ index: 0, paragraph: "¶3", textDelta: "Tri land three." }],
+      });
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: v3,
+          changes: [{ paragraph: "¶1", text: "Tri land one." }],
+        },
+      });
+      stepGates[5]?.reached();
+      await stepGates[5]?.shut;
+
+      // 3 active drafts: failure clears all three.
+      request.progress?.({
+        kind: "draft",
+        callId: "tri-fail-1",
+        mindId: targetId,
+        version: "stale-3",
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Tri fail one." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "tri-fail-2",
+        mindId: targetId,
+        version: "stale-3",
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Tri fail two." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "tri-fail-3",
+        mindId: targetId,
+        version: "stale-3",
+        changes: [{ index: 0, paragraph: "¶3", textDelta: "Tri fail three." }],
+      });
+      const triFail = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: "stale-3",
+          changes: [{ paragraph: "¶1", text: "Tri fail one." }],
+        },
+      })) as { isError?: boolean };
+      expect(triFail.isError).toBe(true);
+      stepGates[6]?.reached();
+      await stepGates[6]?.shut;
 
       await finishRun.shut;
       return { kind: "finished", reply: "Done." };
     });
 
     const { core, mindId, drafts, ended } = await setupEnv(run);
-    await core.askInNote({ mindId, words: "run unfinished parallel streams" });
+    await core.askInNote({ mindId, words: "exercise zero one two three drafts" });
 
-    await allActive.at;
-    expect(await core.noteDrafts()).toHaveLength(3);
-    proceedLand.open();
+    // After 0 active drafts (land + fail): no draft events at all.
+    await stepGates[0]?.at;
+    expect(drafts).toEqual([]);
+    expect(await core.noteDrafts()).toEqual([]);
+    stepGates[0]?.open();
 
-    await afterLand.at;
+    // After 1 active partial multi-paragraph draft landing: swapped via landing.
+    await stepGates[1]?.at;
+    expect(drafts.filter((e) => e.kind === "landing").map((e) => e.draftId)).toEqual([
+      expect.stringMatching(/:one-land$/),
+    ]);
+    expect(drafts.filter((e) => e.kind === "clear")).toEqual([]);
+    expect(await core.noteDrafts()).toEqual([]);
+    let cursor = drafts.length;
+    stepGates[1]?.open();
+
+    // After 1 active partial multi-paragraph draft failure: cleared.
+    await stepGates[2]?.at;
+    expect(
+      drafts
+        .slice(cursor)
+        .filter((e) => e.kind === "clear")
+        .map((e) => e.draftId),
+    ).toEqual([expect.stringMatching(/:one-fail$/)]);
+    expect(drafts.slice(cursor).filter((e) => e.kind === "landing")).toEqual([]);
+    expect(await core.noteDrafts()).toEqual([]);
+    cursor = drafts.length;
+    stepGates[2]?.open();
+
+    // After 2 active drafts (exact beside prefix) landing: zero landing, both cleared.
+    await stepGates[3]?.at;
+    expect(drafts.slice(cursor).filter((e) => e.kind === "landing")).toEqual([]);
+    const clearedTwoLand = drafts
+      .slice(cursor)
+      .filter((e) => e.kind === "clear")
+      .map((e) => e.draftId);
+    expect(clearedTwoLand).toHaveLength(2);
+    expect(clearedTwoLand.some((id) => id.endsWith(":two-land-exact"))).toBe(true);
+    expect(clearedTwoLand.some((id) => id.endsWith(":two-land-prefix"))).toBe(true);
+    expect(await core.noteDrafts()).toEqual([]);
+    cursor = drafts.length;
+    stepGates[3]?.open();
+
+    // After 2 active drafts (exact beside prefix) failure: both cleared.
+    await stepGates[4]?.at;
+    expect(drafts.slice(cursor).filter((e) => e.kind === "landing")).toEqual([]);
+    const clearedTwoFail = drafts
+      .slice(cursor)
+      .filter((e) => e.kind === "clear")
+      .map((e) => e.draftId);
+    expect(clearedTwoFail).toHaveLength(2);
+    expect(clearedTwoFail.some((id) => id.endsWith(":two-fail-exact"))).toBe(true);
+    expect(clearedTwoFail.some((id) => id.endsWith(":two-fail-prefix"))).toBe(true);
+    expect(await core.noteDrafts()).toEqual([]);
+    cursor = drafts.length;
+    stepGates[4]?.open();
+
+    // After 3 active drafts landing: zero landing, all three cleared.
+    await stepGates[5]?.at;
+    expect(drafts.slice(cursor).filter((e) => e.kind === "landing")).toEqual([]);
+    const clearedTriLand = drafts
+      .slice(cursor)
+      .filter((e) => e.kind === "clear")
+      .map((e) => e.draftId);
+    expect(clearedTriLand).toHaveLength(3);
+    expect(clearedTriLand.some((id) => id.endsWith(":tri-land-1"))).toBe(true);
+    expect(clearedTriLand.some((id) => id.endsWith(":tri-land-2"))).toBe(true);
+    expect(clearedTriLand.some((id) => id.endsWith(":tri-land-3"))).toBe(true);
+    expect(await core.noteDrafts()).toEqual([]);
+    cursor = drafts.length;
+    stepGates[5]?.open();
+
+    // After 3 active drafts failure: all three cleared.
+    await stepGates[6]?.at;
+    expect(drafts.slice(cursor).filter((e) => e.kind === "landing")).toEqual([]);
+    const clearedTriFail = drafts
+      .slice(cursor)
+      .filter((e) => e.kind === "clear")
+      .map((e) => e.draftId);
+    expect(clearedTriFail).toHaveLength(3);
+    expect(clearedTriFail.some((id) => id.endsWith(":tri-fail-1"))).toBe(true);
+    expect(clearedTriFail.some((id) => id.endsWith(":tri-fail-2"))).toBe(true);
+    expect(clearedTriFail.some((id) => id.endsWith(":tri-fail-3"))).toBe(true);
+    expect(await core.noteDrafts()).toEqual([]);
+    stepGates[6]?.open();
+
+    finishRun.open();
+    await ended(1);
+  });
+
+  // protects=call-ID-less draft counting is strictly scoped per (conversation, Note): landing or failing on Note A never clears Note B's draft, and one conversation landing or failing on a shared Note never affects another conversation's draft on that Note (#4046); fails_when=drafts from another Note or another conversation are counted together or cleared across boundaries
+  it("scopes call-ID-less matching to one conversation and one Note across two conversations and two Notes", async () => {
+    let note1Id = "";
+    let note2Id = "";
+    const conv2Active = gate();
+    const conv1Steps = Array.from({ length: 4 }, () => gate());
+    const conv2Proceed = gate();
+    const conv2Done = gate();
+
+    const run = scriptedRunner(async (agent, request) => {
+      const frontId = mindIdOf(request);
+      if (frontId === note2Id) {
+        // Conversation 2 starts on Note 2 and streams a draft into shared Note 1.
+        const r1 = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: note1Id, named: true } }),
+        );
+        request.progress?.({
+          kind: "draft",
+          callId: "shared-call",
+          mindId: note1Id,
+          version: r1.version,
+          changes: [{ index: 0, paragraph: "¶end+", textDelta: "Conv2 draft on Note 1" }],
+        });
+        conv2Active.reached();
+        await conv2Proceed.shut;
+
+        // Conv2's draft on Note 1 must still accept deltas and swap cleanly when Conv2 lands.
+        request.progress?.({
+          kind: "draft",
+          callId: "shared-call",
+          mindId: note1Id,
+          changes: [{ index: 0, textDelta: " still alive." }],
+        });
+        const r1Now = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: note1Id, named: true } }),
+        );
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: note1Id,
+            version: r1Now.version,
+            changes: [{ paragraph: "¶end+", text: "Conv2 draft on Note 1 still alive." }],
+          },
+        });
+        conv2Done.reached();
+        return { kind: "finished", reply: "Conv2 done." };
+      }
+
+      // Conversation 1 runs on Note 1 while Conv2 already holds an active draft on Note 1.
+      const readVer = async (id: string) =>
+        structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: id, named: true } }),
+        ).version;
+
+      const v1 = await readVer(note1Id);
+      const v2 = await readVer(note2Id);
+
+      // Conv1 streams 1 draft on Note 1 (same callId as Conv2!) and 1 draft on Note 2.
+      request.progress?.({
+        kind: "draft",
+        callId: "shared-call",
+        mindId: note1Id,
+        version: v1,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Conv1 single on Note 1." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "conv1-note2",
+        mindId: note2Id,
+        version: v2,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Conv1 draft on Note 2" }],
+      });
+
+      // Landing on Note 1 without call ID sees count=1 for (Conv1, Note 1) -> swaps ONLY Conv1's Note 1 draft.
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: note1Id,
+          version: v1,
+          changes: [{ paragraph: "¶1", text: "Conv1 single on Note 1." }],
+        },
+      });
+      conv1Steps[0]?.reached();
+      await conv1Steps[0]?.shut;
+
+      // Conv1's Note 2 draft keeps streaming; Conv1 now starts 2 drafts on Note 1 and lands Note 1.
+      request.progress?.({
+        kind: "draft",
+        callId: "conv1-note2",
+        mindId: note2Id,
+        changes: [{ index: 0, textDelta: " updated." }],
+      });
+      const v1Next = await readVer(note1Id);
+      request.progress?.({
+        kind: "draft",
+        callId: "c1-pair-a",
+        mindId: note1Id,
+        version: v1Next,
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Pair A." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "c1-pair-b",
+        mindId: note1Id,
+        version: v1Next,
+        changes: [{ index: 0, paragraph: "¶3", textDelta: "Pair B." }],
+      });
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: note1Id,
+          version: v1Next,
+          changes: [{ paragraph: "¶2", text: "Pair A." }],
+        },
+      });
+      conv1Steps[1]?.reached();
+      await conv1Steps[1]?.shut;
+
+      // Conv1 starts 2 drafts on Note 1 and fails Note 1 -> clears only Conv1's Note 1 drafts.
+      request.progress?.({
+        kind: "draft",
+        callId: "c1-fail-a",
+        mindId: note1Id,
+        version: "stale-x",
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Fail A." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "c1-fail-b",
+        mindId: note1Id,
+        version: "stale-x",
+        changes: [{ index: 0, paragraph: "¶3", textDelta: "Fail B." }],
+      });
+      const refused = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: note1Id,
+          version: "stale-x",
+          changes: [{ paragraph: "¶2", text: "Fail A." }],
+        },
+      })) as { isError?: boolean };
+      expect(refused.isError).toBe(true);
+      conv1Steps[2]?.reached();
+      await conv1Steps[2]?.shut;
+
+      // Conv1 lands its untouched Note 2 draft -> count=1 for (Conv1, Note 2) -> swaps it.
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: note2Id,
+          version: v2,
+          changes: [{ paragraph: "¶1", text: "Conv1 draft on Note 2 updated." }],
+        },
+      });
+      conv1Steps[3]?.reached();
+      await conv1Steps[3]?.shut;
+
+      return { kind: "finished", reply: "Conv1 done." };
+    });
+
+    const { core, mindId, harbourId, drafts, ended } = await setupEnv(run);
+    note1Id = mindId;
+    const note2 = await core.createMind({ title: "Second note", folderId: harbourId });
+    note2Id = note2.id;
+    const note2Client = await connectToMind(core, note2.id);
+    await writeMind(note2Client, [note("Note two opening.")]);
+    onTestFinished(() => note2Client.doc.destroy());
+
+    const start2 = await core.askInNote({ mindId: note2Id, words: "conv2 edits note 1" });
+    const conv2Id = convOf(start2);
+    await conv2Active.at;
+
+    const start1 = await core.askInNote({ mindId: note1Id, words: "conv1 edits both notes" });
+    const conv1Id = convOf(start1);
+    expect(conv1Id).not.toBe(conv2Id);
+
+    // Step 0: Conv1 landed its 1 draft on Note 1; Conv1's Note 2 draft and Conv2's Note 1 draft remain.
+    await conv1Steps[0]?.at;
+    expect(drafts.filter((e) => e.kind === "landing").map((e) => e.draftId)).toEqual([
+      `${conv1Id}:shared-call`,
+    ]);
+    expect(drafts.filter((e) => e.kind === "clear")).toEqual([]);
+    const afterStep0 = (await core.noteDrafts()).map((s) => s.draftId).sort();
+    expect(afterStep0).toEqual([`${conv1Id}:conv1-note2`, `${conv2Id}:shared-call`].sort());
+    let cursor = drafts.length;
+    conv1Steps[0]?.open();
+
+    // Step 1: Conv1 landed with 2 drafts on Note 1 -> cleared only c1-pair-a/b, zero landing.
+    await conv1Steps[1]?.at;
+    expect(drafts.slice(cursor).filter((e) => e.kind === "landing")).toEqual([]);
+    expect(
+      drafts
+        .slice(cursor)
+        .filter((e) => e.kind === "clear")
+        .map((e) => e.draftId)
+        .sort(),
+    ).toEqual([`${conv1Id}:c1-pair-a`, `${conv1Id}:c1-pair-b`].sort());
+    const afterStep1 = await core.noteDrafts();
+    expect(afterStep1.map((s) => s.draftId).sort()).toEqual(
+      [`${conv1Id}:conv1-note2`, `${conv2Id}:shared-call`].sort(),
+    );
+    expect(afterStep1.find((s) => s.draftId === `${conv1Id}:conv1-note2`)?.parts[0]?.text).toBe(
+      "Conv1 draft on Note 2 updated.",
+    );
+    cursor = drafts.length;
+    conv1Steps[1]?.open();
+
+    // Step 2: Conv1 failed with 2 drafts on Note 1 -> cleared only c1-fail-a/b.
+    await conv1Steps[2]?.at;
+    expect(
+      drafts
+        .slice(cursor)
+        .filter((e) => e.kind === "clear")
+        .map((e) => e.draftId)
+        .sort(),
+    ).toEqual([`${conv1Id}:c1-fail-a`, `${conv1Id}:c1-fail-b`].sort());
+    expect((await core.noteDrafts()).map((s) => s.draftId).sort()).toEqual(
+      [`${conv1Id}:conv1-note2`, `${conv2Id}:shared-call`].sort(),
+    );
+    cursor = drafts.length;
+    conv1Steps[2]?.open();
+
+    // Step 3: Conv1 landed its untouched Note 2 draft -> swapped; Conv2's Note 1 draft still alive!
+    await conv1Steps[3]?.at;
+    expect(
+      drafts
+        .slice(cursor)
+        .filter((e) => e.kind === "landing")
+        .map((e) => e.draftId),
+    ).toEqual([`${conv1Id}:conv1-note2`]);
+    expect((await core.noteDrafts()).map((s) => s.draftId)).toEqual([`${conv2Id}:shared-call`]);
+    cursor = drafts.length;
+    conv1Steps[3]?.open();
+
+    // Conv2 appends a delta and lands on Note 1 -> swaps cleanly.
+    conv2Proceed.open();
+    await conv2Done.at;
+    expect(
+      drafts
+        .slice(cursor)
+        .filter((e) => e.kind === "landing")
+        .map((e) => e.draftId),
+    ).toEqual([`${conv2Id}:shared-call`]);
+    expect(await core.noteDrafts()).toEqual([]);
+
+    await ended(2);
+  });
+
+  // protects=a draft cleared by landing or failure never returns for that call: subsequent deltas (text continuations, new paragraphs, or late versions) for the cleared call are dropped and leave active draft count at zero (#4046); fails_when=a late delta recreates a cleared draft or re-adds a hidden entry to active drafts
+  it("never resurrects a cleared draft when later deltas arrive for that call", async () => {
+    const afterMultiLand = gate();
+    const afterMultiFail = gate();
+    const afterSingleLand = gate();
+    const afterFreshLand = gate();
+    const finishRun = gate();
+
+    const run = scriptedRunner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      const readVer = async () =>
+        structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+        ).version;
+
+      // 1. Two drafts cleared on call-ID-less landing -> later deltas for both are dropped.
+      const v1 = await readVer();
+      request.progress?.({
+        kind: "draft",
+        callId: "dead-land-a",
+        mindId: targetId,
+        version: v1,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "First" }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "dead-land-b",
+        mindId: targetId,
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Held without version" }],
+      });
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: v1,
+          changes: [{ paragraph: "¶1", text: "First completed." }],
+        },
+      });
+      // Send continuation, new paragraph, and late version for both cleared calls.
+      request.progress?.({
+        kind: "draft",
+        callId: "dead-land-a",
+        mindId: targetId,
+        version: v1,
+        changes: [
+          { index: 0, paragraph: "¶1", textDelta: " more after clear" },
+          { index: 1, paragraph: "¶end+", textDelta: "Ghost paragraph" },
+        ],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "dead-land-b",
+        mindId: targetId,
+        version: v1,
+        changes: [{ index: 0, paragraph: "¶2", textDelta: " late version arrives" }],
+      });
+      afterMultiLand.reached();
+      await afterMultiLand.shut;
+
+      // 2. Two drafts cleared on call-ID-less failure -> later deltas for both are dropped.
+      request.progress?.({
+        kind: "draft",
+        callId: "dead-fail-a",
+        mindId: targetId,
+        version: "stale-f",
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Fail A" }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "dead-fail-b",
+        mindId: targetId,
+        version: "stale-f",
+        changes: [{ index: 0, paragraph: "¶3", textDelta: "Fail B" }],
+      });
+      const refused = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: "stale-f",
+          changes: [{ paragraph: "¶2", text: "Fail A" }],
+        },
+      })) as { isError?: boolean };
+      expect(refused.isError).toBe(true);
+      request.progress?.({
+        kind: "draft",
+        callId: "dead-fail-a",
+        mindId: targetId,
+        version: v1,
+        changes: [{ index: 0, paragraph: "¶end+", textDelta: "Zombie after fail A" }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "dead-fail-b",
+        mindId: targetId,
+        version: v1,
+        changes: [{ index: 0, paragraph: "¶end+", textDelta: "Zombie after fail B" }],
+      });
+      afterMultiFail.reached();
+      await afterMultiFail.shut;
+
+      // 3. Single draft swapped on landing -> later deltas for it are dropped.
+      const v2 = await readVer();
+      request.progress?.({
+        kind: "draft",
+        callId: "dead-single",
+        mindId: targetId,
+        version: v2,
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Single draft" }],
+      });
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: v2,
+          changes: [{ paragraph: "¶2", text: "Single draft." }],
+        },
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "dead-single",
+        mindId: targetId,
+        version: v2,
+        changes: [{ index: 0, paragraph: "¶end+", textDelta: "Zombie after single land" }],
+      });
+      afterSingleLand.reached();
+      await afterSingleLand.shut;
+
+      // 4. A fresh call starts and lands without call ID -> count is 1 (no zombies in active) -> swaps!
+      const v3 = await readVer();
+      request.progress?.({
+        kind: "draft",
+        callId: "fresh-call",
+        mindId: targetId,
+        version: v3,
+        changes: [{ index: 0, paragraph: "¶3", textDelta: "Fresh call succeeds." }],
+      });
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: v3,
+          changes: [{ paragraph: "¶3", text: "Fresh call succeeds." }],
+        },
+      });
+      afterFreshLand.reached();
+
+      await finishRun.shut;
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, mindId, drafts, ended } = await setupEnv(run);
+    await core.askInNote({ mindId, words: "drop late deltas after clear" });
+
+    await afterMultiLand.at;
+    expect(await core.noteDrafts()).toEqual([]);
     expect(drafts.filter((e) => e.kind === "landing")).toEqual([]);
-    const clearedOnLand = drafts.filter((e) => e.kind === "clear").map((e) => e.draftId);
-    expect(clearedOnLand).toHaveLength(2);
-    expect(clearedOnLand.some((id) => id.endsWith(":partial-a"))).toBe(true);
-    expect(clearedOnLand.some((id) => id.endsWith(":partial-b"))).toBe(true);
-    const leftAfterLand = await core.noteDrafts();
-    expect(leftAfterLand).toHaveLength(1);
-    expect(leftAfterLand[0]?.draftId.endsWith(":other-para")).toBe(true);
-    proceedFail.open();
+    // dead-land-a emitted 1 delta before landing, 1 clear on landing, and 0 deltas after;
+    // dead-land-b was held without version (never emitted) and stayed unemitted after late version.
+    expect(
+      drafts.filter((e) => e.kind === "delta" && e.draftId.endsWith(":dead-land-a")),
+    ).toHaveLength(1);
+    expect(drafts.filter((e) => e.draftId.endsWith(":dead-land-b"))).toEqual([]);
+    expect(drafts.filter((e) => e.kind === "clear").map((e) => e.draftId)).toEqual([
+      expect.stringMatching(/:dead-land-a$/),
+    ]);
+    let cursor = drafts.length;
+    afterMultiLand.open();
 
-    await afterFail.at;
-    const clearedOnFail = drafts.filter((e) => e.kind === "clear").map((e) => e.draftId);
-    expect(clearedOnFail).toHaveLength(4);
-    expect(clearedOnFail.some((id) => id.endsWith(":fail-partial-a"))).toBe(true);
-    expect(clearedOnFail.some((id) => id.endsWith(":fail-partial-b"))).toBe(true);
-    const leftAfterFail = await core.noteDrafts();
-    expect(leftAfterFail).toHaveLength(1);
-    expect(leftAfterFail[0]?.draftId.endsWith(":other-para")).toBe(true);
+    await afterMultiFail.at;
+    expect(await core.noteDrafts()).toEqual([]);
+    expect(
+      drafts.slice(cursor).filter((e) => e.kind === "delta" && e.draftId.endsWith(":dead-fail-a")),
+    ).toHaveLength(1);
+    expect(
+      drafts.slice(cursor).filter((e) => e.kind === "delta" && e.draftId.endsWith(":dead-fail-b")),
+    ).toHaveLength(1);
+    expect(drafts.slice(cursor).filter((e) => e.kind === "clear")).toHaveLength(2);
+    cursor = drafts.length;
+    afterMultiFail.open();
+
+    await afterSingleLand.at;
+    expect(await core.noteDrafts()).toEqual([]);
+    expect(
+      drafts.slice(cursor).filter((e) => e.kind === "delta" && e.draftId.endsWith(":dead-single")),
+    ).toHaveLength(1);
+    expect(
+      drafts
+        .slice(cursor)
+        .filter((e) => e.kind === "landing")
+        .map((e) => e.draftId),
+    ).toEqual([expect.stringMatching(/:dead-single$/)]);
+    cursor = drafts.length;
+    afterSingleLand.open();
+
+    await afterFreshLand.at;
+    expect(await core.noteDrafts()).toEqual([]);
+    expect(
+      drafts
+        .slice(cursor)
+        .filter((e) => e.kind === "landing")
+        .map((e) => e.draftId),
+    ).toEqual([expect.stringMatching(/:fresh-call$/)]);
 
     finishRun.open();
     await ended(1);

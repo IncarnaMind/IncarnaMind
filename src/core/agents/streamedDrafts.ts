@@ -13,18 +13,6 @@ import type {
   OwnAiDraftChangeDelta,
 } from "../api";
 
-export interface DraftCallChange {
-  paragraph: string;
-  remove?: boolean;
-  text?: string;
-}
-
-export interface DraftCallMatch {
-  callId?: string;
-  version?: string;
-  changes?: readonly DraftCallChange[];
-}
-
 export interface DraftTargetResolver {
   emptyNote: boolean;
   hasSelection: boolean;
@@ -36,7 +24,6 @@ export interface DraftTargetResolver {
 
 interface StoredPart {
   index: number;
-  paragraph: string;
   anchor: NoteDraftAnchor;
   remove: boolean;
   text: string;
@@ -51,7 +38,6 @@ interface HeldPart {
 
 interface ActiveDraft {
   draftId: string;
-  callId: string;
   conversationId: string;
   mindId: string;
   version?: string;
@@ -59,7 +45,7 @@ interface ActiveDraft {
   revision: number;
   emitted: boolean;
   skippedSelectionRewrite: boolean;
-  skipped: Map<number, HeldPart>;
+  skipped: Set<number>;
   parts: Map<number, StoredPart>;
   held: Map<number, HeldPart>;
   lastAnchor: NoteDraftAnchor | null;
@@ -94,71 +80,6 @@ function canDrawWithoutVersion(
   return false;
 }
 
-function rawChangesOf(draft: ActiveDraft): { paragraph: string; remove: boolean; text: string }[] {
-  const combined: { index: number; paragraph: string; remove: boolean; text: string }[] = [];
-  for (const part of draft.parts.values()) {
-    combined.push({
-      index: part.index,
-      paragraph: part.paragraph,
-      remove: part.remove,
-      text: part.text,
-    });
-  }
-  for (const held of draft.held.values()) {
-    combined.push({
-      index: held.index,
-      paragraph: held.paragraph,
-      remove: held.remove,
-      text: held.text,
-    });
-  }
-  for (const skipped of draft.skipped.values()) {
-    combined.push({
-      index: skipped.index,
-      paragraph: skipped.paragraph,
-      remove: skipped.remove,
-      text: skipped.text,
-    });
-  }
-  combined.sort((a, b) => a.index - b.index);
-  return combined;
-}
-
-function matchesChanges(draft: ActiveDraft, incoming: readonly DraftCallChange[]): boolean {
-  const mine = rawChangesOf(draft);
-  if (mine.length !== incoming.length) return false;
-  for (let i = 0; i < mine.length; i += 1) {
-    const a = mine[i];
-    const b = incoming[i];
-    if (!a || !b) return false;
-    if (a.paragraph.trim() !== b.paragraph.trim()) return false;
-    if (a.remove !== (b.remove === true)) return false;
-    if (!a.remove && a.text.trim() !== (b.text ?? "").trim()) return false;
-  }
-  return true;
-}
-
-function sameParagraphs(draft: ActiveDraft, incoming: readonly DraftCallChange[]): boolean {
-  const mine = rawChangesOf(draft);
-  if (mine.length !== incoming.length) return false;
-  for (let i = 0; i < mine.length; i += 1) {
-    const a = mine[i];
-    const b = incoming[i];
-    if (!a || !b) return false;
-    if (a.paragraph.trim() !== b.paragraph.trim()) return false;
-    if (a.remove !== (b.remove === true)) return false;
-  }
-  return true;
-}
-
-function narrowByVersion(list: ActiveDraft[], version?: string): ActiveDraft[] {
-  if (version === undefined) return list;
-  const versioned = list.filter(
-    (draft) => draft.version === undefined || draft.version === version,
-  );
-  return versioned.length > 0 ? versioned : list;
-}
-
 /**
  * Coordinates live Note drafts across all running own-AI conversations:
  * emits incremental `delta` events for active streams, `landing` right before a Yjs edit commits
@@ -167,40 +88,54 @@ function narrowByVersion(list: ActiveDraft[], version?: string): ActiveDraft[] {
  */
 export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
   const active = new Map<string, ActiveDraft>();
+  const closedByConversation = new Map<string, Set<string>>();
   let revision = 0;
 
   const draftIdOf = (conversationId: string, callId: string) => `${conversationId}:${callId}`;
 
-  const findMatchingDrafts = (
-    conversationId: string,
-    mindId: string,
-    match?: DraftCallMatch,
-  ): ActiveDraft[] => {
-    if (match?.callId) {
-      const exact = active.get(draftIdOf(conversationId, match.callId));
-      return exact && exact.mindId === mindId ? [exact] : [];
+  const isClosed = (conversationId: string, draftId: string): boolean =>
+    closedByConversation.get(conversationId)?.has(draftId) === true;
+
+  const markClosed = (conversationId: string, draftId: string): void => {
+    let closed = closedByConversation.get(conversationId);
+    if (!closed) {
+      closed = new Set();
+      closedByConversation.set(conversationId, closed);
     }
-    const candidates: ActiveDraft[] = [];
+    closed.add(draftId);
+  };
+
+  const activeFor = (conversationId: string, mindId: string): ActiveDraft[] => {
+    const matches: ActiveDraft[] = [];
     for (const draft of active.values()) {
       if (draft.conversationId === conversationId && draft.mindId === mindId) {
-        candidates.push(draft);
+        matches.push(draft);
       }
     }
-    if (candidates.length === 0) return [];
+    return matches;
+  };
 
-    if (match?.changes && match.changes.length > 0) {
-      const exact = candidates.filter((draft) => matchesChanges(draft, match.changes ?? []));
-      if (exact.length > 0) return narrowByVersion(exact, match.version);
-      const samePara = candidates.filter((draft) => sameParagraphs(draft, match.changes ?? []));
-      return narrowByVersion(samePara, match.version);
-    }
+  const clearDraft = (draft: ActiveDraft): void => {
+    active.delete(draft.draftId);
+    markClosed(draft.conversationId, draft.draftId);
+    if (!draft.emitted) return;
+    revision += 1;
+    emit({ kind: "clear", draftId: draft.draftId, mindId: draft.mindId, revision });
+  };
 
-    return candidates;
+  const landDraft = (draft: ActiveDraft, requestId: string): boolean => {
+    active.delete(draft.draftId);
+    markClosed(draft.conversationId, draft.draftId);
+    if (!draft.emitted) return false;
+    revision += 1;
+    emit({ kind: "landing", draftId: draft.draftId, mindId: draft.mindId, requestId, revision });
+    return true;
   };
 
   return {
     applyDelta(input: StreamedDraftDeltaInput): boolean {
       const draftId = draftIdOf(input.conversationId, input.callId);
+      if (isClosed(input.conversationId, draftId)) return false;
       const cleanVersion =
         typeof input.version === "string" && input.version.trim() !== ""
           ? input.version.trim()
@@ -211,7 +146,6 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
         if (!target) return false;
         draft = {
           draftId,
-          callId: input.callId,
           conversationId: input.conversationId,
           mindId: input.mindId,
           ...(cleanVersion !== undefined ? { version: cleanVersion } : {}),
@@ -219,7 +153,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           revision: 0,
           emitted: false,
           skippedSelectionRewrite: false,
-          skipped: new Map(),
+          skipped: new Set(),
           parts: new Map(),
           held: new Map(),
           lastAnchor: null,
@@ -230,21 +164,15 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
 
       const deltaParts: NoteDraftPart[] = [];
 
-      const recordSkipped = (index: number, paragraph: string, remove: boolean, text: string) => {
-        draft.skipped.set(index, { index, paragraph, remove, text });
-      };
-
       const skipForSelection = (
         index: number,
-        paragraph: string,
         anchor: NoteDraftAnchor,
         remove: boolean,
-        text: string,
       ): boolean => {
         if (!draft.resolver.hasSelection) return false;
         if (!remove && anchor.kind !== "replace") return false;
         draft.skippedSelectionRewrite = true;
-        recordSkipped(index, paragraph, remove, text);
+        draft.skipped.add(index);
         return true;
       };
 
@@ -258,19 +186,15 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
         draft.held.clear();
         for (const held of heldOrdered) {
           if (draft.skippedSelectionRewrite && BARE_ADD.test(held.paragraph.trim())) {
-            recordSkipped(held.index, held.paragraph, held.remove, held.text);
+            draft.skipped.add(held.index);
             continue;
           }
           const anchor = draft.resolver.resolveAnchor(held.paragraph, draft.lastAnchor);
-          if (
-            !anchor ||
-            skipForSelection(held.index, held.paragraph, anchor, held.remove, held.text)
-          ) {
+          if (!anchor || skipForSelection(held.index, anchor, held.remove)) {
             continue;
           }
           const part: StoredPart = {
             index: held.index,
-            paragraph: held.paragraph,
             anchor,
             remove: held.remove,
             text: held.text,
@@ -287,12 +211,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
       }
 
       for (const change of input.changes) {
-        const existingSkipped = draft.skipped.get(change.index);
-        if (existingSkipped) {
-          if (change.remove === true) existingSkipped.remove = true;
-          if (change.textDelta) existingSkipped.text += change.textDelta;
-          continue;
-        }
+        if (draft.skipped.has(change.index)) continue;
         const existingHeld = draft.held.get(change.index);
         if (existingHeld) {
           if (change.remove === true) existingHeld.remove = true;
@@ -303,12 +222,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
         if (!part) {
           if (change.paragraph === undefined) continue;
           if (draft.skippedSelectionRewrite && BARE_ADD.test(change.paragraph.trim())) {
-            recordSkipped(
-              change.index,
-              change.paragraph,
-              change.remove === true,
-              change.textDelta ?? "",
-            );
+            draft.skipped.add(change.index);
             continue;
           }
           if (
@@ -323,7 +237,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           ) {
             if (draft.resolver.hasSelection && change.remove === true) {
               draft.skippedSelectionRewrite = true;
-              recordSkipped(change.index, change.paragraph, true, change.textDelta ?? "");
+              draft.skipped.add(change.index);
               continue;
             }
             draft.held.set(change.index, {
@@ -335,21 +249,11 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
             continue;
           }
           const anchor = draft.resolver.resolveAnchor(change.paragraph, draft.lastAnchor);
-          if (
-            !anchor ||
-            skipForSelection(
-              change.index,
-              change.paragraph,
-              anchor,
-              change.remove === true,
-              change.textDelta ?? "",
-            )
-          ) {
+          if (!anchor || skipForSelection(change.index, anchor, change.remove === true)) {
             continue;
           }
           part = {
             index: change.index,
-            paragraph: change.paragraph,
             anchor,
             remove: change.remove === true,
             text: "",
@@ -360,7 +264,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           if (draft.resolver.hasSelection) {
             draft.parts.delete(change.index);
             draft.skippedSelectionRewrite = true;
-            recordSkipped(change.index, part.paragraph, true, part.text + (change.textDelta ?? ""));
+            draft.skipped.add(change.index);
             continue;
           }
           part.remove = true;
@@ -400,55 +304,56 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
       return true;
     },
 
-    landing(
-      conversationId: string,
-      mindId: string,
-      requestId: string,
-      match?: DraftCallMatch,
-    ): boolean {
-      const matched = findMatchingDrafts(conversationId, mindId, match);
-      if (matched.length === 0) return false;
-      if (matched.length > 1) {
-        // Ambiguous match across parallel drafts with no call ID: clear all matching drafts with no
-        // landing swap rather than guessing and leaving a sibling stranded.
-        for (const draft of matched) {
-          active.delete(draft.draftId);
-          if (!draft.emitted) continue;
-          revision += 1;
-          emit({ kind: "clear", draftId: draft.draftId, mindId: draft.mindId, revision });
+    landing(conversationId: string, mindId: string, requestId: string, callId?: string): boolean {
+      if (callId !== undefined && callId !== "") {
+        const draftId = draftIdOf(conversationId, callId);
+        const exact = active.get(draftId);
+        if (!exact) {
+          markClosed(conversationId, draftId);
+          return false;
         }
+        if (exact.mindId !== mindId) return false;
+        return landDraft(exact, requestId);
+      }
+
+      const draftsForNote = activeFor(conversationId, mindId);
+      if (draftsForNote.length === 0) return false;
+      if (draftsForNote.length > 1) {
+        for (const draft of draftsForNote) clearDraft(draft);
         return false;
       }
-      const draft = matched[0];
-      if (!draft) return false;
-      active.delete(draft.draftId);
-      if (!draft.emitted) return false;
-      revision += 1;
-      emit({ kind: "landing", draftId: draft.draftId, mindId, requestId, revision });
-      return true;
+      const only = draftsForNote[0];
+      return only ? landDraft(only, requestId) : false;
     },
 
-    clearForCall(conversationId: string, mindId: string, match?: DraftCallMatch): void {
-      const matched = findMatchingDrafts(conversationId, mindId, match);
-      for (const draft of matched) {
-        active.delete(draft.draftId);
-        if (!draft.emitted) continue;
-        revision += 1;
-        emit({ kind: "clear", draftId: draft.draftId, mindId: draft.mindId, revision });
+    clearForCall(conversationId: string, mindId: string, callId?: string): void {
+      if (callId !== undefined && callId !== "") {
+        const draftId = draftIdOf(conversationId, callId);
+        const exact = active.get(draftId);
+        if (!exact) {
+          markClosed(conversationId, draftId);
+          return;
+        }
+        if (exact.mindId !== mindId) return;
+        clearDraft(exact);
+        return;
+      }
+
+      for (const draft of activeFor(conversationId, mindId)) {
+        clearDraft(draft);
       }
     },
 
     clearCall(conversationId: string, callId: string): void {
       const draftId = draftIdOf(conversationId, callId);
+      markClosed(conversationId, draftId);
       const draft = active.get(draftId);
       if (!draft) return;
-      active.delete(draftId);
-      if (!draft.emitted) return;
-      revision += 1;
-      emit({ kind: "clear", draftId, mindId: draft.mindId, revision });
+      clearDraft(draft);
     },
 
     clearConversation(conversationId: string): void {
+      closedByConversation.delete(conversationId);
       for (const [draftId, draft] of [...active]) {
         if (draft.conversationId !== conversationId) continue;
         active.delete(draftId);

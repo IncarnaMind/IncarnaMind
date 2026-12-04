@@ -309,7 +309,7 @@ import {
   sheetNameOfCellRef,
 } from "./sheetParts";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
-import type { DraftCallChange, DraftCallMatch, DraftTargetResolver } from "./streamedDrafts";
+import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
@@ -11844,25 +11844,6 @@ export function createAgentAccess(
 
     proposeChanges(input, callId) {
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
-      const rawChanges: DraftCallChange[] | undefined = Array.isArray(input?.changes)
-        ? input.changes.flatMap((entry): DraftCallChange[] => {
-            if (!isRecord(entry) || typeof entry.paragraph !== "string") return [];
-            return [
-              {
-                paragraph: entry.paragraph,
-                ...(entry.remove === true ? { remove: true } : {}),
-                ...(typeof entry.text === "string" ? { text: entry.text } : {}),
-              },
-            ];
-          })
-        : undefined;
-      const draftMatch: DraftCallMatch = {
-        ...(callId ? { callId } : {}),
-        ...(typeof input?.version === "string" && input.version.trim() !== ""
-          ? { version: input.version.trim() }
-          : {}),
-        ...(rawChanges && rawChanges.length > 0 ? { changes: rawChanges } : {}),
-      };
       const effects: Effect[] = [
         READ_DOCUMENTS,
         { action: "write", scope: { kind: "mind", mindId } },
@@ -12323,7 +12304,7 @@ export function createAgentAccess(
           // in, are theirs to count and to take back (#3765).
           if (!draftLanded) {
             draftLanded = true;
-            hears?.landingDraft?.(mind.id, request, draftMatch);
+            hears?.landingDraft?.(mind.id, request, callId);
           }
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
@@ -12546,7 +12527,7 @@ export function createAgentAccess(
           throw mapWriteError(error);
         }
         if (written.kinds.length === 0) {
-          hears?.clearDraft?.(mind.id, draftMatch);
+          hears?.clearDraft?.(mind.id, callId);
         }
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
@@ -12755,7 +12736,7 @@ export function createAgentAccess(
         try {
           return await runPropose(admitted, hears);
         } finally {
-          if (!draftLanded && mindId !== "") hears?.clearDraft?.(mindId, draftMatch);
+          if (!draftLanded && mindId !== "") hears?.clearDraft?.(mindId, callId);
         }
       });
     },

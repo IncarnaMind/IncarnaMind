@@ -1765,12 +1765,7 @@ export function createOwnAi({
             // Told now, its input still held: its whole message counts it, once (#3955).
             call.input = input;
             kept.called();
-            request.progress?.({
-              kind: "tool",
-              name: call.name,
-              input,
-              ...(call.draftCallId ? { callId: call.draftCallId } : {}),
-            });
+            request.progress?.({ kind: "tool", name: call.name, input });
           }
         } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string") {
           if (delta.thinking === "") return;

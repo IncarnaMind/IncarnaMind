@@ -2699,11 +2699,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           checkNumbering: (targetMindId) => of.turnChecks.numbering(targetMindId),
           onShareTask: (targetMindId, task) => of.turnChecks.claim(targetMindId, task),
           onCheckRepeated: (targetMindId, detail) => of.turnChecks.repeated(targetMindId, detail),
-          landingDraft: (targetMindId, requestId, match) => {
-            drafts.landing(conversation.id, targetMindId, requestId, match);
+          landingDraft: (targetMindId, requestId, callId) => {
+            drafts.landing(conversation.id, targetMindId, requestId, callId);
           },
-          clearDraft: (targetMindId, match) => {
-            drafts.clearForCall(conversation.id, targetMindId, match);
+          clearDraft: (targetMindId, callId) => {
+            drafts.clearForCall(conversation.id, targetMindId, callId);
           },
           called: (call) => heardCall(of, call),
           ended: () => {
