@@ -184,20 +184,27 @@ function CanvasFrameView({
   view: { current: HTMLElement | null };
 }) {
   const holder = useRef<HTMLDivElement>(null);
+  const frameElement = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const element = document.createElement("webview");
     element.setAttribute("partition", CANVAS_PARTITION);
     element.setAttribute("allowpopups", "");
-    element.setAttribute("title", title);
     element.dataset.testid = "canvas-frame";
-    element.className = "flex h-full w-full";
+    // A Canvas without its own background renders on white paper in both themes, as a printed page
+    // would; a page that sets its own colours paints over it, while the tab's header follows the theme.
+    element.className = "flex h-full w-full bg-white [color-scheme:light]";
     element.setAttribute("src", url);
     holder.current?.append(element);
+    frameElement.current = element;
     view.current = element;
     return () => {
       element.remove();
+      frameElement.current = null;
       if (view.current === element) view.current = null;
     };
-  }, [url, title, view]);
-  return <div ref={holder} className="flex min-h-0 min-w-0 flex-1" />;
+  }, [url, view]);
+  useLayoutEffect(() => {
+    frameElement.current?.setAttribute("title", title);
+  }, [title]);
+  return <div ref={holder} className="flex min-h-0 min-w-0 flex-1 bg-white [color-scheme:light]" />;
 }

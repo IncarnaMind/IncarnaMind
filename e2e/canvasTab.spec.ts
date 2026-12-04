@@ -297,3 +297,149 @@ test("a Canvas says it is not checked against the User's files, follows the wind
     await app.close();
   }
 });
+
+/** RGB of one CSS pixel from a `scale: "css"` screenshot of `window`. */
+async function pixelAt(
+  window: Page,
+  png: Buffer,
+  x: number,
+  y: number,
+): Promise<{ r: number; g: number; b: number }> {
+  return window.evaluate(
+    async ({ base64, px, py }) => {
+      const bytes = Uint8Array.from(atob(base64), (each) => each.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("No 2D context");
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const [r = 0, g = 0, b = 0] = ctx.getImageData(Math.round(px), Math.round(py), 1, 1).data;
+      return { r, g, b };
+    },
+    { base64: png.toString("base64"), px: x, py: y },
+  );
+}
+
+test("an unstyled Canvas renders on a white page in both themes while styled pages keep their colours and the app header follows the theme", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, { home, sandboxed: true, systemColours: true });
+  try {
+    await dismissChatSetup(window);
+    const agent = await connectCanvasAgent(window);
+    const unstyledId = await publishCanvas(
+      agent,
+      "Kestrel Bay ferry delays",
+      `<!doctype html><meta charset="utf-8"><h1>Kestrel Bay ferry delays</h1><p>The 07:40 crossing leaves late most weekdays.</p>`,
+    );
+    const styledId = await publishCanvas(
+      agent,
+      "Night sailing schedule",
+      `<!doctype html><meta charset="utf-8"><style>html, body { margin: 0; padding: 24px; background: #142238; color: #f4f6f8; font: 15px/1.5 system-ui, sans-serif; }</style><h1>Night sailing schedule</h1><p>Explicit dark slate background.</p>`,
+    );
+
+    const sampleRegions = async () => {
+      await motionSettled(window);
+      const png = await window.screenshot({ scale: "css" });
+      const headerBox = await window.getByTestId("canvas-unchecked").boundingBox();
+      const frameBox = await window.getByTestId("canvas-frame").boundingBox();
+      if (!headerBox || !frameBox) throw new Error("Missing canvas header or frame");
+      const header = await pixelAt(
+        window,
+        png,
+        headerBox.x + headerBox.width - 12,
+        headerBox.y + headerBox.height / 2,
+      );
+      const page = await pixelAt(
+        window,
+        png,
+        frameBox.x + frameBox.width - 24,
+        frameBox.y + frameBox.height - 24,
+      );
+      return { header, page };
+    };
+
+    const unstyledRow = window.locator(
+      `[data-testid="canvas-row"][data-canvas-id="${unstyledId}"]`,
+    );
+    await pointAndClick(window, unstyledRow.getByTestId("canvas-list-item"));
+    const unstyledUrl = await showCanvasTab(window, unstyledId);
+    await expect
+      .poll(() => inCanvas(app, unstyledUrl, "document.querySelector('h1')?.textContent ?? null"))
+      .toBe("Kestrel Bay ferry delays");
+
+    // Light normal EN: white page, light app header.
+    await setWindowSize(app, window, 1300, 780);
+    await shot(window, "unstyled-en-light-1300");
+    const lightUnstyled = await sampleRegions();
+    expect(lightUnstyled.header.r).toBeGreaterThanOrEqual(240);
+    expect(lightUnstyled.page.r).toBeGreaterThanOrEqual(245);
+    expect(lightUnstyled.page.g).toBeGreaterThanOrEqual(245);
+    expect(lightUnstyled.page.b).toBeGreaterThanOrEqual(245);
+
+    // Dark normal EN & narrow EN/ZH stills.
+    await runCommand(window, "appearance.switch", "Switch to Dark");
+    await expect
+      .poll(() => inCanvas(app, unstyledUrl, "matchMedia('(prefers-color-scheme: dark)').matches"))
+      .toBe(true);
+    await shot(window, "unstyled-en-dark-1300");
+    await setWindowSize(app, window, 900, 660);
+    await shot(window, "unstyled-en-dark-900");
+    await setLanguage(window, "zh-CN");
+    await shot(window, "unstyled-zh-dark-900");
+    await setWindowSize(app, window, 1300, 780);
+    await shot(window, "unstyled-zh-dark-1300");
+    await runCommand(window, "appearance.switch", "切换到浅色");
+    await shot(window, "unstyled-zh-light-1300");
+    await setWindowSize(app, window, 900, 660);
+    await shot(window, "unstyled-zh-light-900");
+
+    // Back to Dark normal EN to sample unstyled Dark and styled Light/Dark.
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1300, 780);
+    await runCommand(window, "appearance.switch", "Switch to Dark");
+    await expect
+      .poll(() => inCanvas(app, unstyledUrl, "matchMedia('(prefers-color-scheme: dark)').matches"))
+      .toBe(true);
+    const darkUnstyled = await sampleRegions();
+
+    // A Canvas that sets its own colours keeps them in both themes.
+    const styledRow = window.locator(`[data-testid="canvas-row"][data-canvas-id="${styledId}"]`);
+    await pointAndClick(window, styledRow.getByTestId("canvas-list-item"));
+    const styledUrl = await showCanvasTab(window, styledId);
+    await expect
+      .poll(() => inCanvas(app, styledUrl, "document.querySelector('h1')?.textContent ?? null"))
+      .toBe("Night sailing schedule");
+    await shot(window, "styled-en-dark-1300");
+    const darkStyled = await sampleRegions();
+
+    await runCommand(window, "appearance.switch", "Switch to Light");
+    await shot(window, "styled-en-light-1300");
+    const lightStyled = await sampleRegions();
+
+    // Assert unstyled Dark has dark app header and white Canvas page.
+    expect(darkUnstyled.header.r).toBeLessThanOrEqual(55);
+    expect(darkUnstyled.header.g).toBeLessThanOrEqual(55);
+    expect(darkUnstyled.header.b).toBeLessThanOrEqual(55);
+    expect(darkUnstyled.page.r).toBeGreaterThanOrEqual(245);
+    expect(darkUnstyled.page.g).toBeGreaterThanOrEqual(245);
+    expect(darkUnstyled.page.b).toBeGreaterThanOrEqual(245);
+
+    // Assert styled Canvas kept its own colours in both themes.
+    expect(darkStyled.page.r).toBeLessThanOrEqual(35);
+    expect(darkStyled.page.g).toBeLessThanOrEqual(50);
+    expect(darkStyled.page.b).toBeGreaterThanOrEqual(45);
+    expect(darkStyled.page.b).toBeLessThanOrEqual(75);
+    expect(lightStyled.header.r).toBeGreaterThanOrEqual(240);
+    expect(lightStyled.page.r).toBeLessThanOrEqual(35);
+    expect(lightStyled.page.g).toBeLessThanOrEqual(50);
+    expect(lightStyled.page.b).toBeGreaterThanOrEqual(45);
+    expect(lightStyled.page.b).toBeLessThanOrEqual(75);
+
+    await agent.close();
+  } finally {
+    await app.close();
+  }
+});
