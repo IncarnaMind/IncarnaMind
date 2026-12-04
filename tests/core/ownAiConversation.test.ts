@@ -1201,7 +1201,13 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   it("says whether the command line can run here", async () => {
     const run = runner(async () => ({ kind: "finished", reply: "" }));
     const here = await written(run.adapter);
-    expect(await here.core.ownAiRunsHere()).toEqual(["claude-code", "codex", "opencode"]);
+    expect(await here.core.ownAiRunsHere()).toEqual([
+      "claude-code",
+      "codex",
+      "opencode",
+      "qwen-code",
+      "kimi-code",
+    ]);
     const away = await written({ ...run.adapter, installed: async () => false });
     expect(await away.core.ownAiRunsHere()).toEqual([]);
     expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
@@ -5019,7 +5025,13 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       return { kind: "finished", reply: "Counted." };
     });
     const { core, mindId, ended, consents } = await written(run.adapter, { client: "codex" });
-    expect(await core.ownAiRunsHere()).toEqual(["claude-code", "codex", "opencode"]);
+    expect(await core.ownAiRunsHere()).toEqual([
+      "claude-code",
+      "codex",
+      "opencode",
+      "qwen-code",
+      "kimi-code",
+    ]);
     const firstStart = await core.askInNote({ mindId, words: "count the late crossings" });
     expect(firstStart.kind).toBe("started");
     const convId = convOf(firstStart);
@@ -7005,13 +7017,22 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         });
         return { kind: "finished", reply: "Reported one sentence." };
       }
-      // Report the remaining sentence.
+      // Draw and report the remaining sentence in this turn.
+      const next = structured<{ task: string; sentences: { n: number }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
+      );
       await agent.callTool({
         name: "report_check",
         arguments: {
           mindId: createdId,
-          task: savedTask,
-          results: [{ n: 2, verdict: "not found", explanation: "Not in the report." }],
+          task: next.task,
+          results: [
+            {
+              n: next.sentences[0]?.n ?? 2,
+              verdict: "not found",
+              explanation: "Not in the report.",
+            },
+          ],
         },
       });
       return { kind: "finished", reply: "Finished checking." };
@@ -7135,6 +7156,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           },
         });
         return { kind: "finished", reply: "Reported paragraph." };
+      }
+      if (!request.prompt.includes("check table and chart")) {
+        return { kind: "finished", reply: "Leaving paragraph not checked for now." };
       }
       const task = structured<{ task: string; sentences: { n: number }[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
@@ -7642,7 +7666,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           expect(reported.unreported).toEqual([]);
           return { kind: "finished", reply: "Stopped after unconfirmed calculation." };
         }
-        // Retry with a confirmed calculation -> lands a real mark and settles!
+        // Draw the remaining sentence in this turn and retry with a confirmed calculation -> lands a real mark and settles!
+        const nextTask = structured<{ task: string; sentences: { n: number }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
+        );
+        const retryN = nextTask.sentences[0]?.n ?? savedN;
         const retried = structured<{
           marked: number;
           unconfirmed: number[];
@@ -7652,10 +7680,10 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             name: "report_check",
             arguments: {
               mindId: noteId,
-              task: savedTask,
+              task: nextTask.task,
               results: [
                 {
-                  n: savedN,
+                  n: retryN,
                   verdict: "supported",
                   cites: [citedA],
                   working: {
@@ -7881,6 +7909,10 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           return { kind: "finished", reply: "Checked B." };
         }
 
+        if (!request.prompt.includes("user-same-paragraph")) {
+          return { kind: "finished", reply: "Leaving appended sentence not checked for now." };
+        }
+
         // User-typed sentence in the SAME paragraph as AI sentence A during taskUser.
         const made = structured<{ mindId: string }>(
           await agent.callTool({
@@ -8039,6 +8071,9 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       let noteId = "";
       let taskT1 = "";
       let taskT2 = "";
+      let nT1A = 1;
+      let nT2A = 1;
+      let nT2B = 2;
       let citedA = "";
       const run = runner(async (agent, request) => {
         if (!citedA) {
@@ -8063,9 +8098,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           noteId = made.mindId;
           // T1 for A (no MindCheckRun yet).
-          taskT1 = structured<{ task: string }>(
+          const t1 = structured<{ task: string; sentences: { n: number }[] }>(
             await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
-          ).task;
+          );
+          taskT1 = t1.task;
+          nT1A = t1.sentences[0]?.n ?? 1;
           // Add B before the first check lands (so B has no Block marker).
           const read = structured<{ version: string }>(
             await agent.callTool({
@@ -8089,6 +8126,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           expect(t2.sentences).toHaveLength(2);
           taskT2 = t2.task;
+          nT2A = t2.sentences[0]?.n ?? 1;
+          nT2B = t2.sentences[1]?.n ?? 2;
           // Report only A on T2 -> B is stored by sentence key.
           structured(
             await agent.callTool({
@@ -8096,7 +8135,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               arguments: {
                 mindId: noteId,
                 task: taskT2,
-                results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+                results: [{ n: nT2A, verdict: "supported", cites: [citedA] }],
               },
             }),
           );
@@ -8104,32 +8143,57 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         }
 
         if (request.prompt.includes("step-2")) {
-          // Report A on T1 (which never included B) -> must NOT drop B's key!
+          // Stale T1 from turn 1 without a draw is refused, and re-reporting A alone on a fresh
+          // task still must NOT drop B's unchecked key!
+          const staleT1 = (await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: noteId,
+              task: taskT1,
+              results: [{ n: nT1A, verdict: "supported", cites: [citedA] }],
+            },
+          })) as { isError?: boolean };
+          expect(staleT1.isError).toBe(true);
+          const t3 = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: noteId, again: true },
+            }),
+          );
+          const nT3A = t3.sentences.find((s) => s.text === sentenceA)?.n ?? nT1A;
           structured(
             await agent.callTool({
               name: "report_check",
               arguments: {
                 mindId: noteId,
-                task: taskT1,
-                results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+                task: t3.task,
+                results: [{ n: nT3A, verdict: "supported", cites: [citedA] }],
               },
             }),
           );
-          return { kind: "finished", reply: "Reported A on T1." };
+          return { kind: "finished", reply: "Reported A without settling B." };
         }
 
-        // Now settle B on T2 -> B's key clears and the Note reads Checked.
+        if (!request.prompt.includes("step-3")) {
+          return { kind: "finished", reply: "Leaving B not checked for now." };
+        }
+
+        // Now draw and settle B -> B's key clears and the Note reads Checked.
+        const t4 = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
+        );
+        const nT4B = t4.sentences.find((s) => s.text === sentenceB)?.n ?? nT2B;
         structured(
           await agent.callTool({
             name: "report_check",
             arguments: {
               mindId: noteId,
-              task: taskT2,
-              results: [{ n: 2, verdict: "supported", cites: [citedA] }],
+              task: t4.task,
+              results: [{ n: nT4B, verdict: "supported", cites: [citedA] }],
             },
           }),
         );
-        return { kind: "finished", reply: "Reported B on T2." };
+        return { kind: "finished", reply: "Reported B on T4." };
       });
 
       const { core, sources, mindId, ended } = await written(run.adapter);
@@ -8267,7 +8331,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
         );
-        expect(given.sentences).toEqual([{ n: 1, text: secondSentence }]);
+        expect(given.sentences).toEqual([{ n: 2, text: secondSentence }]);
         const reported = structured<{
           marked: number;
           unconfirmed: number[];
@@ -8281,7 +8345,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               task: given.task,
               results: [
                 {
-                  n: 1,
+                  n: 2,
                   verdict: "library unsettled",
                   explanation: "The Library lists do not hold document topics.",
                 },

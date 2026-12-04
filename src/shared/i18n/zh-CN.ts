@@ -203,6 +203,7 @@ export const zhCN = {
   "unread.more": "还有 {count} 个文件",
   "unread.show": "显示",
   "unread.file.reason": "：{reason}",
+  "unread.file.alsoParts": "{reason}另外，{parts}。",
   "unread.ocr": "识别文字",
   "unread.hide": "收起",
   "unread.reason.format":
@@ -215,6 +216,27 @@ export const zhCN = {
   "unread.reason.too-large": "文件太大，无法打开。",
   "unread.reason.pages": "有些页面内容未能读取。",
   "unread.reason.parts": "部分内容还没有读取。",
+  "unread.reason.binary": "文件内容是二进制数据，不是文字。",
+  "unread.reason.misnamed": "文件名与内容不符：请把扩展名改为 {extension}，然后重新添加。",
+  "unread.reason.olderOffice": "这是旧版 Office 文件：请另存为 {extension}，然后重新添加。",
+  "unread.reason.empty": "里面没有文字。",
+  "unread.reason.emptyPictures": "里面没有文字；图片中的文字不会读取。",
+  "unread.reason.emptySheets": "工作表中没有任何内容。",
+  "unread.parts.characters": "有些字符未能读取：请另存为 UTF-8 编码，然后重新添加",
+  "unread.parts.charactersLinked": "有些字符未能读取：请另存为 UTF-8 编码",
+  "unread.parts.encoding":
+    "已按 {encoding} 读取，如果文字显示有误，请另存为 UTF-8 编码，然后重新添加",
+  "unread.parts.encodingLinked": "已按 {encoding} 读取，如果文字显示有误，请另存为 UTF-8 编码",
+  "unread.parts.attachments.one": "附件{names}未读取",
+  "unread.parts.attachments.other": "附件{names}未读取",
+  "unread.parts.embedded.one": "嵌入的文件{names}未读取",
+  "unread.parts.embedded.other": "嵌入的文件{names}未读取",
+  "unread.parts.charactersCount.one": "1 个文件有字符未能读取",
+  "unread.parts.charactersCount.other": "{count} 个文件有字符未能读取",
+  "unread.parts.encodingCount.one": "1 个文件的编码未能确定",
+  "unread.parts.encodingCount.other": "{count} 个文件的编码未能确定",
+  "unread.parts.insideCount.one": "1 个附件或嵌入的文件未读取",
+  "unread.parts.insideCount.other": "{count} 个附件或嵌入的文件未读取",
   "unread.parts.separator": "；",
   "unread.parts.names.separator": "、",
   "unread.parts.hidden.one": "1 个隐藏工作表未读取",
@@ -241,6 +263,16 @@ export const zhCN = {
   "library.fix.pages": "有些扫描页未能读取",
   "library.fix.forms": "有些表单字段未能读取：请在原应用中打印为 PDF，再添加该副本",
   "library.fix.empty": "这个文件是空的",
+  "library.fix.noText": "里面没有文字",
+  "library.fix.emptySheets": "工作表中没有任何内容",
+  "library.fix.emptyPictures": "里面没有文字；图片中的文字不会读取",
+  "library.fix.characters": "有些字符未能读取：请另存为 UTF-8 编码，然后重新添加",
+  "library.fix.charactersLinked": "有些字符未能读取：请另存为 UTF-8 编码",
+  "library.fix.encoding":
+    "已按 {encoding} 读取，如果文字显示有误，请另存为 UTF-8 编码，然后重新添加",
+  "library.fix.encodingLinked": "已按 {encoding} 读取，如果文字显示有误，请另存为 UTF-8 编码",
+  "library.fix.binary": "这个文件是二进制数据，不是文字",
+  "library.fix.misnamed": "这是 {kind} 文件：请把扩展名改为 {extension}，然后再添加",
   "library.fix.open": "用默认应用打开",
   "library.fix.retry": "重试",
   "library.fix.readAgain": "重新读取",
@@ -2556,6 +2588,8 @@ export const zhCN = {
   "documents.statusShort.noText": "无文字",
   "documents.statusShort.failed": "失败",
   "documents.failure.unreadable": "无法读取此文件",
+  "documents.failure.binary": "文件是二进制数据，不是文字",
+  "documents.failure.misnamed": "文件名与内容不符",
   "documents.failure.passwordProtected": "此文件需要密码",
   "documents.failure.tooLarge": "文件太大，无法打开",
   "documents.failure.pictureUnreadable": "无法读取这张图片",
@@ -2649,6 +2683,10 @@ export const zhCN = {
   "skipped.next.other":
     "IncarnaMind 可读取 PDF、Word、Excel、PowerPoint、CSV、Markdown、图片、RTF、HTML 和文本文件",
   "skipped.next.convert": "请用 LibreOffice 把副本转换为 {ext}，然后再添加",
+  "skipped.next.brokenLink": "链接指向的文件已不存在：请添加原文件",
+  "skipped.next.noExtension": "文件名没有扩展名（如 .pdf）：请重命名，然后再添加",
+  "skipped.next.extensionSpaces": "文件名在 {ext} 后有空格：请删除空格，然后再添加",
+  "skipped.next.unreadable": "无法打开此文件：请确认它能打开，然后再添加",
   "skipped.convert": "用 LibreOffice 转换",
   "skipped.converting": "正在转换…",
   "skipped.convert.failed": "LibreOffice 无法转换。请在创建它的应用中另存，然后再添加。",
@@ -3717,6 +3755,14 @@ export const zhCN = {
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。OpenCode 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）",
   "consent.data.own-ai-context.opencode":
     "在笔记的对话里，OpenCode 按它自己的设置加入的内容：你的全局 OpenCode 配置、说明和技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用对话文件夹里的项目配置",
+  "consent.data.note-requests.qwen-code":
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Qwen Code 会在它自己的文件夹（~/.qwen/projects）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
+  "consent.data.own-ai-context.qwen-code":
+    "在笔记的对话里，Qwen Code 按它自己的设置加入的内容：你的 QWEN.md 文件、技能、记忆，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
+  "consent.data.note-requests.kimi-code":
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Kimi Code 会在它自己的数据文件夹里的 sessions 子文件夹保存每段对话的会话文件（默认为 ~/.kimi-code/sessions；设置了 KIMI_CODE_HOME 时，为该变量指向的文件夹下的 sessions），直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
+  "consent.data.own-ai-context.kimi-code":
+    "在笔记的对话里，Kimi Code 按它自己的设置加入的内容：你的 AGENTS.md 文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.own-ai-context":
     "在笔记的对话里，Claude Code 按它自己的设置加入的内容：你的 CLAUDE.md 文件、它的记忆、你的技能，以及你自己的服务器、连接器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.source-quotes":
@@ -8128,6 +8174,9 @@ export const zhCN = {
   "consent.flow.hosted-agents.purpose":
     "在你点“核对”、在笔记底部提问或在通话中使用通话助手时，在这台电脑上启动你自己的 AI",
   "consent.flow.hosted-agents.purpose.opencode": "在你于笔记底部提问时，在这台电脑上启动 OpenCode",
+  "consent.flow.hosted-agents.purpose.kimi": "在你于笔记底部提问时，在这台电脑上启动 Kimi Code",
+  "consent.flow.hosted-agents.purpose.noteAndCheck":
+    "在你点“核对”或在笔记底部提问时，在这台电脑上启动你自己的 AI",
   "consent.flow.agent-install": "安装 Claude Code",
   "consent.flow.agent-install.purpose": "从 Anthropic 下载并安装 Claude Code 到你的用户文件夹",
   "consent.data.installer-request":
@@ -8635,6 +8684,14 @@ export const zhCN = {
     "以下是这次核对共 {total} 句中的下一句，在它自己的任务 {task} 下编号为第 {numbers} 句。",
   "agents.check.nextOfCheck.other":
     "以下是这次核对共 {total} 句中的接下来 {count} 句，在它们自己的任务 {task} 下编号为第 {numbers} 句。",
+  "agents.check.nextOfCheck.more.one":
+    "以下是这次核对共 {total} 句中的下一句，在它自己的任务 {task} 下编号为第 {numbers} 句（其后还剩 {left} 句）：请判断后用这个 task 调用 report_check 交回。",
+  "agents.check.nextOfCheck.more.other":
+    "以下是这次核对共 {total} 句中的接下来 {count} 句，在它们自己的任务 {task} 下编号为第 {numbers} 句（其后还剩 {left} 句）：请判断后用这个 task 调用 report_check 全部交回。",
+  "agents.check.nextOfCheck.last.one":
+    "以下是这次核对共 {total} 句中的最后 1 句，在它自己的任务 {task} 下编号为第 {numbers} 句：请判断后先用这个 task 调用 report_check 交回再回复，交回后不再有剩余句子。",
+  "agents.check.nextOfCheck.last.other":
+    "以下是这次核对共 {total} 句中的最后 {count} 句，在它们自己的任务 {task} 下编号为第 {numbers} 句：请判断后先用这个 task 调用 report_check 全部交回再回复，交回后不再有剩余句子。",
   "agents.check.againOver.one":
     "这份笔记正在进行的核对已在任务 {task} 下给出 1 个句子，并保存了它的结果，这个结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
   "agents.check.againOver.other":
@@ -9176,6 +9233,12 @@ export const zhCN = {
     "这样运行时，Codex 也会读取你自己的说明文件，即 Codex 文件夹里的 AGENTS.md（如有 AGENTS.override.md，则改读它）。",
   "agents.connect.opencodeServers":
     "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
+  "agents.connect.background.qwen":
+    "笔记请求在笔记的对话里运行 Qwen Code；可以直接在对话里让它核对，后台核对仅在已验证版本且有 API 密钥时可用。",
+  "agents.connect.background.kimi":
+    "笔记请求在笔记的对话里运行 Kimi Code；可以直接在对话里让它核对。",
+  "agents.connect.background.managedSettings":
+    "这台电脑上的设置使 {agent} 只能用于笔记对话，请在笔记的对话里让它核对。",
   "agents.connect.details": "详情",
   "agents.connect.fileChange": "IncarnaMind 会在 {path} 中添加以下内容：",
   "agents.connect.backup": "它会把该文件现在的样子保留一份在 {path}，直到你断开连接。",
@@ -9277,6 +9340,8 @@ export const zhCN = {
   "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "agents.ownCheck.problem.signed-out.other":
     "{agent} 尚未在这台电脑上登录。先登录 {agent}，再点“再次核对”。",
+  "agents.ownCheck.problem.signed-out.apiKey":
+    "{agent} 在这里没有可用于后台核对的 API 密钥。请改在这篇笔记的对话里让它核对。",
   "agents.ownCheck.problem.too-old":
     "{agent} {found} 版本过旧：请更新到 {lowest} 或更高版本，再点“核对”。",
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
@@ -9313,8 +9378,16 @@ export const zhCN = {
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.unreadable": "{agent} 未完成就停止了。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.service": "{agent} 未完成就停止了。在 {agent} 中检查登录状态和用量。",
+  "agents.ownCheck.problem.service.apiKey":
+    "{agent} 未完成就停止了。可以在这篇笔记的对话里让它核对，或再试一次。",
   "agents.ownCheck.problem.too-much":
     "{agent} 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。",
+  "agents.ownCheck.problem.tools-unavailable":
+    "{agent} 无法连接 IncarnaMind 的工具，没有开始核对。再试一次。",
+  "agents.ownCheck.problem.check-unsupported":
+    "这个版本的 {agent} 不能在这里运行后台核对。请改在这篇笔记的对话里让它核对。",
+  "agents.ownCheck.problem.managed-settings":
+    "这台电脑上的设置使 {agent} 只能用于笔记对话。请改在这篇笔记的对话里让它核对。",
   "agents.ownCheck.marksStay": "{why}已核对的句子保留标记。",
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
@@ -9528,6 +9601,8 @@ export const zhCN = {
   "noteColumn.delete": "删除…",
   "noteColumn.delete.title": "彻底删除“{name}”？",
   "noteColumn.delete.body": "请求和回复会从 IncarnaMind 和 {agent} 中一并删除。此操作无法撤销。",
+  "noteColumn.delete.body.localOnly":
+    "IncarnaMind 会移除这份对话的副本，{agent} 会保留自己的记录。此操作无法撤销。",
   "noteColumn.changed.one": "修改了 1 段",
   "noteColumn.changed.other": "修改了 {count} 段",
   "noteColumn.historyCommand": "历史对话",
@@ -9569,6 +9644,7 @@ export const zhCN = {
   "ownAsk.steers": "这个文件会改变 {agent} 以后的行为。",
   "ownAsk.endedAtAsk": "{agent} 已停止，未运行所请求的操作。",
   "ownAsk.unsure": "IncarnaMind 无法确定这个文件实际指向哪里。",
+  "ownAsk.noDetail": "{agent} 未说明这一步的具体内容。",
   "ownAsk.newFile.one": "新文件 · {count} 行",
   "ownAsk.newFile.other": "新文件 · {count} 行",
   "ownAsk.wholeFile.one": "整个文件重写 · {count} 行",
@@ -9664,7 +9740,11 @@ export const zhCN = {
   "ownAsk.askAgain": "再问一次",
   "ownAsk.first": "{agent} 在这里也会按自己的设置使用自己的工具，IncarnaMind 看不到，也无法撤销。",
   "ownAsk.mode.auto": "{agent} 设为自行判断，所以在这里它不问你就会操作。",
+  "ownAsk.mode.autoEdit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
+  "ownAsk.mode.auto_edit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
+  "ownAsk.mode.auto-edit": "{agent} 设为自动编辑文件，所以在这里它不问你就会操作。",
   "ownAsk.mode.bypassPermissions": "{agent} 设为跳过所有询问，所以在这里它不问你就会操作。",
+  "ownAsk.mode.yolo": "{agent} 设为跳过所有询问，所以在这里它不问你就会操作。",
   "ownAsk.mode.never": "{agent} 设为从不询问，所以在这里它不问你就会操作。",
   "ownAsk.mode.dangerFullAccess": "{agent} 设为完全访问，所以在这里它不问你就会操作。",
   "ownAsk.mode.auto_review": "{agent} 设为由它的审核者决定，所以在这里它不问你就会操作。",
@@ -9705,6 +9785,7 @@ export const zhCN = {
   "noteAsk.wholeNote": "改为针对整篇笔记",
   "noteAsk.command": "提问，或描述对这篇笔记的修改…",
   "noteAsk.noAi": "提问需要你的 AI",
+  "noteAsk.askElsewhere": "{agent} 不能在笔记里运行，请在它自己的窗口中提问。",
   "noteAsk.connectToAsk": "连接你的 AI 后即可提问",
   "noteAsk.connect": "连接",
   "noteAsk.cantRead.one": "{agent} 无法读取这篇笔记",
@@ -9721,6 +9802,8 @@ export const zhCN = {
     "{agent} {found} 版本过旧，需要 {lowest} 或更高版本。更新后再发送一次。",
   "noteAsk.problem.update": "这个版本的 {agent} 无法在笔记中使用。更新后再发送一次。",
   "noteAsk.problem.bad-config": "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
+  "noteAsk.problem.unsafe-settings":
+    "{agent} 未启动：这个对话文件夹中的设置文件是链接或无法安全替换。",
   "noteAsk.problem.folder": "IncarnaMind 无法为这个对话创建文件夹，没有发送任何内容。",
   "noteAsk.problem.unmoved": "这个对话的文件仍在数据文件夹中，无法移出，没有发送任何内容。",
   "noteAsk.problem.tools-unavailable": "{agent} 无法连接 IncarnaMind 的工具，没有发送任何内容。",

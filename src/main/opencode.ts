@@ -403,6 +403,51 @@ export function opencodeAsksNothing(permissions: readonly OpenCodePermissionRule
 
 /**
  * Inspects OpenCode's compiled effective permissions through `opencode debug agents --standalone`
+ * without touching any model, port 49374, or `~/.config/opencode` directly. Distinguishes
+ * confirmed asking (`null`) from unreadable/failed inspection (`undefined`) so callers never clear
+ * a shown unasked-mode warning when inspection fails.
+ */
+export async function readOpenCodePermissions(
+  path: string,
+  cwd: string,
+  activeAgentId: string,
+  version: string,
+  signal?: AbortSignal,
+  timeoutMs?: number,
+  configContent?: string,
+): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined> {
+  const warn = (reason: string) => {
+    console.warn(
+      `Could not read OpenCode (${version || "unknown"}) compiled permissions (${reason}).`,
+    );
+    return undefined;
+  };
+  const result = await short(path, ["debug", "agents", "--standalone"], {
+    cwd,
+    env: {
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_DISABLE_AUTOUPDATE: "1",
+      ...(configContent !== undefined && { OPENCODE_CONFIG_CONTENT: configContent }),
+    },
+    ...(signal && { signal }),
+    ...(timeoutMs !== undefined && { timeoutMs }),
+  });
+  if (signal?.aborted) return undefined;
+  if (result.kind === "absent") return warn("binary missing");
+  if (result.kind === "no-answer") return warn("no answer or timed out");
+  if (result.code !== 0) return warn(`exit code ${result.code ?? "unknown"}`);
+  const agents = parseOpenCodeAgents(result.stdout);
+  if (!agents) return warn("unrecognized JSON shape");
+  const target = activeAgentId || "build";
+  const agent = agents.find(
+    (each) => each.id === target && (each.mode === "primary" || each.mode === "all"),
+  );
+  if (!agent) return warn(`agent "${text(target)}" not found`);
+  return opencodeAsksNothing(agent.permissions) ? OPENCODE_UNASKED_MODE : null;
+}
+
+/**
+ * Inspects OpenCode's compiled effective permissions through `opencode debug agents --standalone`
  * without touching any model, port 49374, or `~/.config/opencode` directly. Fails soft on any
  * error or unrecognized JSON shape (logs one warning with the OpenCode version and returns `null`).
  */
@@ -415,32 +460,14 @@ export async function inspectOpenCodePermissions(
   timeoutMs?: number,
   configContent?: string,
 ): Promise<typeof OPENCODE_UNASKED_MODE | null> {
-  const warn = (reason: string) => {
-    console.warn(
-      `Could not read OpenCode (${version || "unknown"}) compiled permissions (${reason}).`,
-    );
-    return null;
-  };
-  const result = await short(path, ["debug", "agents", "--standalone"], {
+  const result = await readOpenCodePermissions(
+    path,
     cwd,
-    env: {
-      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-      OPENCODE_DISABLE_AUTOUPDATE: "1",
-      ...(configContent !== undefined && { OPENCODE_CONFIG_CONTENT: configContent }),
-    },
-    ...(signal && { signal }),
-    ...(timeoutMs !== undefined && { timeoutMs }),
-  });
-  if (signal?.aborted) return null;
-  if (result.kind === "absent") return warn("binary missing");
-  if (result.kind === "no-answer") return warn("no answer or timed out");
-  if (result.code !== 0) return warn(`exit code ${result.code ?? "unknown"}`);
-  const agents = parseOpenCodeAgents(result.stdout);
-  if (!agents) return warn("unrecognized JSON shape");
-  const target = activeAgentId || "build";
-  const agent = agents.find(
-    (each) => each.id === target && (each.mode === "primary" || each.mode === "all"),
+    activeAgentId,
+    version,
+    signal,
+    timeoutMs,
+    configContent,
   );
-  if (!agent) return warn(`agent "${text(target)}" not found`);
-  return opencodeAsksNothing(agent.permissions) ? OPENCODE_UNASKED_MODE : null;
+  return result ?? null;
 }

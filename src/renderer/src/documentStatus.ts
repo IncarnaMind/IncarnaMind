@@ -17,6 +17,8 @@ const statusMessages: Record<Exclude<DocumentStatus, "failed">, MessageKey> = {
 
 const failureMessages: Record<DocumentFailureReason, MessageKey> = {
   unreadable: "documents.failure.unreadable",
+  binary: "documents.failure.binary",
+  misnamed: "documents.failure.misnamed",
   "password-protected": "documents.failure.passwordProtected",
   "too-large": "documents.failure.tooLarge",
   "picture-unreadable": "documents.failure.pictureUnreadable",

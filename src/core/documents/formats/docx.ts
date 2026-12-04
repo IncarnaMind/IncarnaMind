@@ -486,7 +486,15 @@ export interface DocxResult {
   headingStyles: string[];
   /** Relationships parts that couldn't be read; the rest was read without what they name. */
   unreadable: string[];
+  /**
+   * The files embedded in its text (a workbook, say), by name, which aren't read (#4032). A chart's
+   * own workbook isn't one: its relationship is the chart's, not the text's.
+   */
+  embedded: string[];
 }
+
+/** The relationship types an object embedded in the text is kept under: another package, or OLE. */
+const EMBEDDED_TYPES = ["/package", "/oleObject"];
 
 export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
   const zip = openPackage(bytes);
@@ -632,5 +640,10 @@ export async function extractDocx(bytes: Uint8Array): Promise<DocxResult> {
     headings,
     headingStyles: [...styles.levels].filter(([, level]) => level > 0).map(([id]) => id),
     unreadable: pkg.unreadable,
+    embedded: [...rels.values()].flatMap((rel) =>
+      !rel.external && EMBEDDED_TYPES.some((type) => rel.type.endsWith(type))
+        ? [rel.target.slice(rel.target.lastIndexOf("/") + 1)]
+        : [],
+    ),
   };
 }

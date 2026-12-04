@@ -7,7 +7,6 @@
  * patches both write through it.
  */
 
-import { DOMParser } from "@xmldom/xmldom";
 import { decodePart } from "../../documents/formats/docxImport";
 import { relationshipsPartOf } from "../../documents/formats/officePackage";
 import { descendants, parseXml, type XmlElement } from "../../documents/formats/xml";
@@ -171,7 +170,10 @@ export class PackageWriter {
    * The package with every change made, untouched entries copied byte for
    * byte. `check` sees each part written as text first, and may throw.
    */
-  async write(deflate: Deflate, check: (name: string, text: string) => void): Promise<Uint8Array> {
+  async write(
+    deflate: Deflate,
+    check: (name: string, text: string) => void | Promise<void>,
+  ): Promise<Uint8Array> {
     for (const relationships of this.relationships.values()) relationships.flush();
     if (this.contentTypes.length > 0) {
       const types = await this.part(CONTENT_TYPES_PART);
@@ -182,7 +184,7 @@ export class PackageWriter {
       this.contentTypes = [];
     }
     for (const [name, data] of [...this.changed, ...this.added]) {
-      if (typeof data === "string") check(name, data);
+      if (typeof data === "string") await check(name, data);
     }
     const kept = this.zip.names().filter((name) => !this.removed.has(name));
     const entries: ZipWriteEntry[] = kept.map((name) => {
@@ -197,12 +199,21 @@ export class PackageWriter {
   }
 }
 
+let xmlDomParser: Promise<typeof import("@xmldom/xmldom").DOMParser> | null = null;
+
 /**
  * Throws unless a part written is well-formed XML with every prefix bound,
  * as xmldom (a conforming parser, unlike the reader's own) reads it.
  */
-export function checkWellFormed(name: string, text: string): void {
+export async function checkWellFormed(name: string, text: string): Promise<void> {
   if (!/\.(xml|rels)$/i.test(name)) return;
+  xmlDomParser ??= import("@xmldom/xmldom")
+    .then((mod) => mod.DOMParser)
+    .catch((error: unknown) => {
+      xmlDomParser = null;
+      throw error;
+    });
+  const DOMParser = await xmlDomParser;
   const problems: string[] = [];
   try {
     new DOMParser({ onError: (_level, message) => problems.push(message) }).parseFromString(

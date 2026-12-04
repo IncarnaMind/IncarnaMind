@@ -27,7 +27,7 @@ import {
   type OwnAiCheckProgress,
   type OwnAiCheckStarted,
 } from "../../core/api";
-import { hasListName } from "./components/agents/agentWords";
+import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
 import { useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
@@ -363,6 +363,7 @@ export async function checkInBackground(mindId: string, pairingId?: string): Pro
   const at = new Date().toISOString();
   const started = await core.checkWithOwnAi(mindId, pairingId);
   if (started.kind === "link") return false;
+  if (started.kind === "stopped") return true;
   listen();
   const asked: AgentAsked = {
     agent: started.pairing,
@@ -431,6 +432,8 @@ const WORKING = {
   explain: "agents.asked.changing",
 } as const;
 
+export { ownCheckProblemKey };
+
 /**
  * What was asked of the User's own AI about this Note or Document, and what it says now: `words`
  * for a line, `short` for the check badge, which shares its row with the Ask pill; null for nothing,
@@ -446,18 +449,10 @@ export function useAskedAgent(
   const agent = runnerName(now);
   const problem = now.problem?.problem ?? "failed";
   const count = now.problem?.count;
-  const problemKey =
-    problem === "signed-out" && now.agent.client !== "claude-code"
-      ? "agents.ownCheck.problem.signed-out.other"
-      : problem === "timeout" && !now.background
-        ? "agents.asked.problem.timeout"
-        : (problem === "evidence-unkept" || problem === "partly-checked") && count === 1
-          ? (`agents.ownCheck.problem.${problem}.one` as const)
-          : (problem === "evidence-unkept" || problem === "partly-checked") &&
-              count !== undefined &&
-              count > 1
-            ? (`agents.ownCheck.problem.${problem}.many` as const)
-            : (`agents.ownCheck.problem.${problem}` as const);
+  const problemKey = ownCheckProblemKey(problem, now.agent.client, {
+    background: Boolean(now.background),
+    ...(count !== undefined && { count }),
+  });
   const why =
     now.state === "failed"
       ? t(problemKey, {

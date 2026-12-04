@@ -48,6 +48,7 @@ const documentOf = (linkedFolderId: string, name: string): Document => ({
   importedAs: null,
   handedBy: null,
   citedBy: null,
+  textEncoding: null,
   createdAt: "2026-10-16T09:00:00.000Z",
   updatedAt: "2026-10-16T09:00:00.000Z",
 });

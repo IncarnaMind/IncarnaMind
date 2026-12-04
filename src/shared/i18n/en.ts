@@ -212,6 +212,7 @@ export const en = {
   "unread.more": "and {count} more",
   "unread.show": "Show",
   "unread.file.reason": ": {reason}",
+  "unread.file.alsoParts": "{reason} Also, {parts}.",
   "unread.ocr": "Read with OCR",
   "unread.hide": "Hide",
   "unread.reason.format":
@@ -226,6 +227,28 @@ export const en = {
   "unread.reason.too-large": "Too large to open.",
   "unread.reason.pages": "Some page content couldn’t be read.",
   "unread.reason.parts": "Some of it hasn’t been read.",
+  "unread.reason.binary": "It holds binary data, not text.",
+  "unread.reason.misnamed":
+    "Its name doesn’t match its content: rename it to end in {extension}, then add it again.",
+  "unread.reason.olderOffice": "An older Office file: save it as {extension}, then add it again.",
+  "unread.reason.empty": "There’s no text in it.",
+  "unread.reason.emptyPictures": "There’s no text in it; text inside pictures isn’t read.",
+  "unread.reason.emptySheets": "Its sheets have no cells with anything in them.",
+  "unread.parts.characters": "some characters couldn’t be read: save it as UTF-8 and add it again",
+  "unread.parts.charactersLinked": "some characters couldn’t be read: save it as UTF-8",
+  "unread.parts.encoding":
+    "read as {encoding} — if the letters look wrong, save it as UTF-8 and add it again",
+  "unread.parts.encodingLinked": "read as {encoding} — if the letters look wrong, save it as UTF-8",
+  "unread.parts.attachments.one": "the attached file {names} wasn’t read",
+  "unread.parts.attachments.other": "the attached files {names} weren’t read",
+  "unread.parts.embedded.one": "the embedded file {names} wasn’t read",
+  "unread.parts.embedded.other": "the embedded files {names} weren’t read",
+  "unread.parts.charactersCount.one": "1 file has characters that couldn’t be read",
+  "unread.parts.charactersCount.other": "{count} files have characters that couldn’t be read",
+  "unread.parts.encodingCount.one": "1 file’s text encoding couldn’t be told for sure",
+  "unread.parts.encodingCount.other": "{count} files’ text encodings couldn’t be told for sure",
+  "unread.parts.insideCount.one": "1 attached or embedded file wasn’t read",
+  "unread.parts.insideCount.other": "{count} attached or embedded files weren’t read",
   "unread.parts.separator": "; ",
   "unread.parts.names.separator": ", ",
   "unread.parts.hidden.one": "1 hidden sheet wasn’t read",
@@ -253,6 +276,16 @@ export const en = {
   "library.fix.forms":
     "Some form fields couldn’t be read: print it to PDF in its app, then add that copy",
   "library.fix.empty": "This file is empty",
+  "library.fix.noText": "There’s no text in it",
+  "library.fix.emptySheets": "Its sheets have no cells with anything in them",
+  "library.fix.emptyPictures": "No text in it; text inside pictures isn’t read",
+  "library.fix.characters": "Some characters couldn’t be read: save it as UTF-8 and add it again",
+  "library.fix.charactersLinked": "Some characters couldn’t be read: save it as UTF-8",
+  "library.fix.encoding":
+    "Read as {encoding}. If the letters look wrong, save it as UTF-8 and add it again.",
+  "library.fix.encodingLinked": "Read as {encoding}. If the letters look wrong, save it as UTF-8.",
+  "library.fix.binary": "This file holds binary data, not text",
+  "library.fix.misnamed": "It’s a {kind} file: rename it to end in {extension}, then add it",
   "library.fix.open": "Open in default app",
   "library.fix.retry": "Retry",
   "library.fix.readAgain": "Read it again",
@@ -2701,6 +2734,8 @@ export const en = {
   "documents.statusShort.noText": "No text",
   "documents.statusShort.failed": "Failed",
   "documents.failure.unreadable": "the file couldn’t be read",
+  "documents.failure.binary": "the file holds binary data, not text",
+  "documents.failure.misnamed": "its name doesn’t match its content",
   "documents.failure.passwordProtected": "the file needs a password",
   "documents.failure.tooLarge": "the file is too large to open",
   "documents.failure.pictureUnreadable": "the picture can’t be read",
@@ -2798,6 +2833,10 @@ export const en = {
   "skipped.next.other":
     "IncarnaMind reads PDF, Word, Excel, PowerPoint, CSV, Markdown, pictures, RTF, HTML and text files",
   "skipped.next.convert": "Convert a copy to {ext} with LibreOffice, then add it",
+  "skipped.next.brokenLink": "It’s a link to a file that’s gone: add the file itself",
+  "skipped.next.noExtension": "Its name has no extension, such as .pdf: rename it, then add it",
+  "skipped.next.extensionSpaces": "Its name has spaces after {ext}: remove them, then add it",
+  "skipped.next.unreadable": "It couldn’t be opened: check that it opens, then add it",
   "skipped.convert": "Convert with LibreOffice",
   "skipped.converting": "Converting…",
   "skipped.convert.failed":
@@ -3936,6 +3975,14 @@ export const en = {
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. OpenCode keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
   "consent.data.own-ai-context.opencode":
     "In a note’s conversation, what OpenCode adds by its own settings: your global OpenCode configuration, instructions and skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. Project config in the conversation’s folder is off here",
+  "consent.data.note-requests.qwen-code":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Qwen Code keeps each conversation’s session files on this computer in its own folder (~/.qwen/projects) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
+  "consent.data.own-ai-context.qwen-code":
+    "In a note’s conversation, what Qwen Code adds by its own settings: your QWEN.md files, skills, memory, and what your own tool servers, commands, files and web pages give it, as its settings allow",
+  "consent.data.note-requests.kimi-code":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Kimi Code keeps each conversation’s session files on this computer in its own sessions folder (~/.kimi-code/sessions by default, or under KIMI_CODE_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
+  "consent.data.own-ai-context.kimi-code":
+    "In a note’s conversation, what Kimi Code adds by its own settings: your AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context":
     "In a note’s conversation, what Claude Code adds by its own settings: your CLAUDE.md files, its memory, your skills, and what your own servers, connectors, commands, files and web pages give it, as its settings allow",
   "consent.data.source-quotes":
@@ -8678,6 +8725,10 @@ export const en = {
     "start your own AI on this computer when you press Check, ask in a note, or ask call help",
   "consent.flow.hosted-agents.purpose.opencode":
     "start OpenCode on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.kimi":
+    "start Kimi Code on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.noteAndCheck":
+    "start your own AI on this computer when you press Check or ask in a note",
   "consent.flow.agent-install": "Install Claude Code",
   "consent.flow.agent-install.purpose":
     "download and install Claude Code from Anthropic into your user folder",
@@ -9231,6 +9282,14 @@ export const en = {
     "Below is the next of this check’s {total} sentences, numbered {numbers} under its own task {task}.",
   "agents.check.nextOfCheck.other":
     "Below are the next {count} of this check’s {total} sentences, numbered {numbers} under their own task {task}.",
+  "agents.check.nextOfCheck.more.one":
+    "Below is the next of this check’s {total} sentences, numbered {numbers} under its own task {task} ({left} left after it): judge it and report it with report_check using this task.",
+  "agents.check.nextOfCheck.more.other":
+    "Below are the next {count} of this check’s {total} sentences, numbered {numbers} under their own task {task} ({left} left after them): judge them and report them with report_check using this task.",
+  "agents.check.nextOfCheck.last.one":
+    "Below is the last of this check’s {total} sentences, numbered {numbers} under its own task {task}: judge it and report it with report_check using this task before replying, and nothing is left after it.",
+  "agents.check.nextOfCheck.last.other":
+    "Below are the last {count} of this check’s {total} sentences, numbered {numbers} under their own task {task}: judge them and report them with report_check using this task before replying, and nothing is left after them.",
   "agents.check.againOver.one":
     "The check of this note in progress gave out 1 sentence under task {task} and holds its result, which stands. again: true, as in this call, judges every sentence again: it is for when the User asks for the note to be checked again. To carry on with the check in progress instead, call check_mind_yourself without again.",
   "agents.check.againOver.other":
@@ -9817,6 +9876,12 @@ export const en = {
     "In these runs Codex also reads your own instructions file, AGENTS.md in your Codex folder (or AGENTS.override.md, if you have one).",
   "agents.connect.opencodeServers":
     "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
+  "agents.connect.background.qwen":
+    "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks.",
+  "agents.connect.background.kimi":
+    "Note requests run Kimi Code in the note’s conversation; ask for a check there.",
+  "agents.connect.background.managedSettings":
+    "Settings on this computer limit {agent} to note conversations; ask for a check in the note’s conversation.",
   "agents.connect.details": "Details",
   "agents.connect.fileChange": "IncarnaMind adds these lines to {path}:",
   "agents.connect.backup":
@@ -9928,6 +9993,8 @@ export const en = {
   "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "agents.ownCheck.problem.signed-out.other":
     "{agent} isn’t signed in on this computer. Sign in to {agent}, then Check again.",
+  "agents.ownCheck.problem.signed-out.apiKey":
+    "{agent} has no API key for background checks here. Ask for a check in this note’s conversation.",
   "agents.ownCheck.problem.too-old":
     "{agent} {found} is too old: update to {lowest} or later, then Check again.",
   "agents.ownCheck.problem.no-answer":
@@ -9976,9 +10043,17 @@ export const en = {
     "{agent} stopped before finishing. Open the check in {agent}.",
   "agents.ownCheck.problem.service":
     "{agent} stopped before finishing. Check your sign-in and usage in {agent}.",
+  "agents.ownCheck.problem.service.apiKey":
+    "{agent} stopped before finishing. Ask for a check in this note’s conversation, or try again.",
   // A check that kept more than a run may, or one that stopped after some of its marks landed (#3955).
   "agents.ownCheck.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one check, so the check stopped. Try again.",
+  "agents.ownCheck.problem.tools-unavailable":
+    "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was checked. Try again.",
+  "agents.ownCheck.problem.check-unsupported":
+    "This version of {agent} can’t run background checks. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.managed-settings":
+    "Settings here limit {agent} to note conversations. Ask for a check in this note’s conversation.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
@@ -10207,6 +10282,8 @@ export const en = {
   "noteColumn.delete.title": "Delete “{name}” permanently?",
   "noteColumn.delete.body":
     "Its requests and replies go from IncarnaMind and from {agent}. This can’t be undone.",
+  "noteColumn.delete.body.localOnly":
+    "Removes IncarnaMind’s copy; {agent} keeps its own conversation record. This can’t be undone.",
   "noteColumn.changed.one": "Changed 1 paragraph",
   "noteColumn.changed.other": "Changed {count} paragraphs",
   "noteColumn.historyCommand": "Conversation history",
@@ -10250,6 +10327,7 @@ export const en = {
   "ownAsk.steers": "This file changes how {agent} behaves from now on.",
   "ownAsk.endedAtAsk": "{agent} stopped and didn’t run what it asked to.",
   "ownAsk.unsure": "IncarnaMind can’t tell where this file leads.",
+  "ownAsk.noDetail": "{agent} gave no details for this step.",
   "ownAsk.newFile.one": "New file · {count} line",
   "ownAsk.newFile.other": "New file · {count} lines",
   "ownAsk.wholeFile.one": "Writes the whole file again · {count} line",
@@ -10348,8 +10426,15 @@ export const en = {
   "ownAsk.first":
     "{agent} also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
   "ownAsk.mode.auto": "{agent} is set to decide for itself, so here it acts without asking you.",
+  "ownAsk.mode.autoEdit":
+    "{agent} is set to edit files automatically, so here it acts without asking you.",
+  "ownAsk.mode.auto_edit":
+    "{agent} is set to edit files automatically, so here it acts without asking you.",
+  "ownAsk.mode.auto-edit":
+    "{agent} is set to edit files automatically, so here it acts without asking you.",
   "ownAsk.mode.bypassPermissions":
     "{agent} is set to skip every question, so here it acts without asking you.",
+  "ownAsk.mode.yolo": "{agent} is set to skip every question, so here it acts without asking you.",
   "ownAsk.mode.never": "{agent} is set never to ask, so here it acts without asking you.",
   "ownAsk.mode.dangerFullAccess":
     "{agent} is set to full access, so here it acts without asking you.",
@@ -10393,6 +10478,7 @@ export const en = {
   "noteAsk.wholeNote": "Ask about the whole note",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.noAi": "Asking needs your AI",
+  "noteAsk.askElsewhere": "{agent} doesn’t run in a note — ask it in its own window.",
   "noteAsk.connectToAsk": "Connect your AI to ask",
   "noteAsk.connect": "Connect",
   "noteAsk.cantRead.one": "{agent} can’t read this note",
@@ -10411,6 +10497,8 @@ export const en = {
     "This version of {agent} can’t work in a note. Update it, then send it again.",
   "noteAsk.problem.bad-config":
     "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON.",
+  "noteAsk.problem.unsafe-settings":
+    "{agent} didn’t start: the conversation’s settings file is a link or couldn’t be replaced safely.",
   "noteAsk.problem.folder":
     "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
   "noteAsk.problem.unmoved":
