@@ -52,6 +52,7 @@ import {
   resultFits,
   resultSize,
 } from "./resultBound";
+import { assertToolDeclared } from "./toolDisclosure";
 
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
@@ -353,14 +354,15 @@ export function createAgentServer(
       _meta?: Record<string, unknown>;
     },
     cb: ToolCallback<InputArgs>,
-  ) =>
-    allowed !== null && !allowed.has(name)
-      ? undefined
-      : server.registerTool(
-          name,
-          { ...config, inputSchema: withoutDollarSchema(config.inputSchema) },
-          cb,
-        );
+  ) => {
+    const declared = assertToolDeclared(name);
+    if (allowed !== null && !allowed.has(declared)) return undefined;
+    return server.registerTool(
+      declared,
+      { ...config, inputSchema: withoutDollarSchema(config.inputSchema) },
+      cb,
+    );
+  };
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
   const declaredPartBound = access.partBound ?? bound;
   const answer = async (

@@ -243,13 +243,18 @@ export function createWorkOut(deps: WorkOutDeps) {
     const { run, lists: read, listed } = got;
     if (!run) return { result: { id: null, report }, documentIds: [] };
     const rows = rowsOf(run);
-    const documentIds = [...new Set(rows.map((each) => each.citation.documentId))];
+    const documentIds = [
+      ...new Set([
+        ...rows.map((each) => each.citation.documentId),
+        ...(read?.read.documentIds ?? []),
+      ]),
+    ];
     const counted = read && listed.some(isLibraryList) ? { ...read, listed } : null;
     const id = keep("run", {
       pairingId: to.pairingId,
       mindId,
       read: {
-        documentIds: [...new Set([...documentIds, ...(read?.read.documentIds ?? [])])],
+        documentIds,
         folderIds: read?.read.folderIds ?? [],
         mindIds: read?.read.mindIds ?? [],
       },
