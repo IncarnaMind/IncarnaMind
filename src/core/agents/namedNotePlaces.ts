@@ -380,6 +380,46 @@ export function namedNumbersIn(slice: string): number[] {
   return out;
 }
 
+const WHOLE_HEADER = /^(?:¶\d+[✓✗]?(?:\s+[（(][^）)\n]+[）)])*\s+)?/;
+
+/**
+ * When `markdown` at `pos` opens a fenced code/chart/tab block or display-math (`$$`) block,
+ * returns the offset right after its closing fence/delimiter line so internal blank lines stay in
+ * one `NamedUnit` (#4033). Returns null when the line does not open a closed whole block.
+ */
+function endOfWholeBlock(markdown: string, pos: number): number | null {
+  const firstNl = markdown.indexOf("\n", pos);
+  if (firstNl === -1) return null;
+  const firstLine = markdown.slice(pos, firstNl);
+  const body = firstLine.replace(WHOLE_HEADER, "");
+  const fence = /^(`{3,})[^\s`]*$/.exec(body);
+  if (fence?.[1]) {
+    const minTicks = fence[1].length;
+    let lineStart = firstNl + 1;
+    while (lineStart <= markdown.length) {
+      const nl = markdown.indexOf("\n", lineStart);
+      const lineEnd = nl === -1 ? markdown.length : nl;
+      const line = markdown.slice(lineStart, lineEnd);
+      if (/^`{3,}$/.test(line) && line.length >= minTicks) return lineEnd;
+      if (nl === -1) break;
+      lineStart = nl + 1;
+    }
+    return null;
+  }
+  if (body === "$$") {
+    let lineStart = firstNl + 1;
+    while (lineStart <= markdown.length) {
+      const nl = markdown.indexOf("\n", lineStart);
+      const lineEnd = nl === -1 ? markdown.length : nl;
+      if (markdown.slice(lineStart, lineEnd) === "$$") return lineEnd;
+      if (nl === -1) break;
+      lineStart = nl + 1;
+    }
+    return null;
+  }
+  return null;
+}
+
 export function namedUnitsOf(
   markdown: string,
   pipeTableAt: (markdown: string, pos: number) => PipeTableSpan | null,
@@ -388,9 +428,10 @@ export function namedUnitsOf(
   const units: NamedUnit[] = [];
   let pos = 0;
   while (pos < markdown.length) {
-    const nextGap = markdown.indexOf("\n\n", pos);
-    const blockEnd = nextGap === -1 ? markdown.length : nextGap;
-    const table = pipeTableAt(markdown, pos);
+    const wholeEnd = endOfWholeBlock(markdown, pos);
+    const nextGap = wholeEnd === null ? markdown.indexOf("\n\n", pos) : -1;
+    const blockEnd = wholeEnd ?? (nextGap === -1 ? markdown.length : nextGap);
+    const table = wholeEnd === null ? pipeTableAt(markdown, pos) : null;
     if (table !== null && table.start === pos) {
       const headerNums = namedNumbersIn(markdown.slice(table.start, table.headerEnd));
       if (table.headerEnd >= table.end) {
@@ -459,8 +500,13 @@ export function namedUnitsOf(
         tableName: null,
       });
     }
-    if (nextGap === -1) break;
-    pos = nextGap + 2;
+    if (wholeEnd !== null) {
+      if (!markdown.startsWith("\n\n", wholeEnd)) break;
+      pos = wholeEnd + 2;
+    } else {
+      if (nextGap === -1) break;
+      pos = nextGap + 2;
+    }
   }
   return units;
 }

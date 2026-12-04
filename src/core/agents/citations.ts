@@ -27,6 +27,44 @@ export const CITATION_TOKEN = /\[cite:([a-z0-9]{1,32})\]/g;
 /** How a token is written in text. */
 export const citeTag = (token: string) => `[cite:${token}]`;
 
+/**
+ * True iff `a` and `b` are at Damerau-Levenshtein distance 1: a single substitution, insertion,
+ * deletion, or adjacent transposition. Equal strings return false.
+ */
+export function isEditDistanceOne(a: string, b: string): boolean {
+  if (a === b) return false;
+  const diff = a.length - b.length;
+  if (diff < -1 || diff > 1) return false;
+  if (diff === 0) {
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    if (i === a.length) return false;
+    let restSame = true;
+    for (let j = i + 1; j < a.length; j++) {
+      if (a[j] !== b[j]) {
+        restSame = false;
+        break;
+      }
+    }
+    if (restSame) return true;
+    if (i + 1 < a.length && a[i] === b[i + 1] && a[i + 1] === b[i]) {
+      for (let j = i + 2; j < a.length; j++) {
+        if (a[j] !== b[j]) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+  const shorter = diff < 0 ? a : b;
+  const longer = diff < 0 ? b : a;
+  let i = 0;
+  while (i < shorter.length && shorter[i] === longer[i]) i++;
+  for (let j = i; j < shorter.length; j++) {
+    if (shorter[j] !== longer[j + 1]) return false;
+  }
+  return true;
+}
+
 /** A Citation minted for an agent. */
 export interface AgentCitation {
   token: string;
@@ -111,6 +149,26 @@ export function createAgentCitations(db: Database, now: () => string) {
         [token, pairingId],
       );
       return row ? toCitation(row) : null;
+    },
+
+    /**
+     * This pairing's own minted Citations whose token is at edit distance 1 from `token`, so a
+     * single-character typo can be answered without crossing pairings (#4033).
+     */
+    near(pairingId: string, token: string): AgentCitation[] {
+      const len = token.length;
+      if (len < 2) return [];
+      const rows = db.all<Row>(
+        `SELECT ${COLUMNS} FROM agent_citations
+         WHERE pairing_id = ? AND deleted_at IS NULL
+           AND length(token) BETWEEN ? AND ?`,
+        [pairingId, len - 1, len + 1],
+      );
+      const found: AgentCitation[] = [];
+      for (const row of rows) {
+        if (isEditDistanceOne(row.token, token)) found.push(toCitation(row));
+      }
+      return found;
     },
 
     /**
