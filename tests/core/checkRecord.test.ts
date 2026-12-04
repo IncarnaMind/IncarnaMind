@@ -11293,4 +11293,143 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       await core.close();
     }
   });
+
+  // protects=a carried Answer check marks its read set as tracked only when the deciding Citation has verdictDocuments, so rechecking a sibling Citation with extra reads never turns an older Contradicted verdict into a known read set that leaks a walled Document's figure in exported CSV or PDF (#4050); fails_when=trackedBatch uses judged.some(...) and prints the walled Document's figure in CSV or PDF
+  test("withholds an unrecorded deciding Citation verdict in CSV and PDF even when a sibling Citation in the same sentence was rechecked with extra reads (#4050)", async () => {
+    const dir = await createTempDataFolder();
+    const out = await createTempDataFolder();
+    const sources = await createTempDataFolder();
+    const { printed, printer } = fakePrinter();
+    const core = startCore(dir, { printer });
+    try {
+      await core.setOutputLocation(out);
+      const openFolder = await core.createLibraryGroup({ name: "Open Folder", description: "" });
+      const walledFolder = await core.createLibraryGroup({
+        name: "Walled Folder",
+        description: "",
+      });
+      const quoteA = "North Harbor recorded 120 sailings in Q1.";
+      const quoteC = "South Pier logged 44 berths in Q1.";
+      const [openA, openC, extraOpen, ledgerB] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`),
+        await writeSourceFile(sources, "Open C.md", `# Open C\n\n${quoteC}`),
+        await writeSourceFile(sources, "Extra Open.md", "# Extra Open\n\nHarbor addendum."),
+        await writeSourceFile(
+          sources,
+          "Ledger B.md",
+          "# Ledger B\n\nPrivate audit confirmed 987,654 metric tonnes.",
+        ),
+      ]);
+      if (!openA || !openC || !extraOpen || !ledgerB) throw new Error("Expected four documents");
+      await core.assignDocumentGroup(openA.id, openFolder.id);
+      await core.assignDocumentGroup(openC.id, openFolder.id);
+      await core.assignDocumentGroup(extraOpen.id, openFolder.id);
+      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+
+      const leakedFigure = "987,654";
+      const legacyContradictedVerdict = `Private audit says ${leakedFigure} metric tonnes, not 500 sailings.`;
+      const trackedOpenVerdict = "Open schedule says 120 sailings, not 500.";
+
+      const buildMixedAnswer = (c1Tracked: boolean) => ({
+        id: c1Tracked ? "ans-tracked-c1" : "ans-legacy-c1",
+        status: "done" as const,
+        text: "North Harbor logged 500 sailings[^1] across 44 berths[^2].",
+        figures: [],
+        citations: [
+          {
+            marker: 1,
+            passageId: "p-open-a",
+            documentId: openA.id,
+            documentName: openA.name,
+            contentHash: openA.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: quoteA,
+            check: "contradicted" as const,
+            checkReason: null,
+            judgedAt: "2026-11-01T00:00:00.000Z",
+            verdict: c1Tracked ? trackedOpenVerdict : legacyContradictedVerdict,
+            ...(c1Tracked && { verdictDocuments: [openA.id, extraOpen.id] }),
+          },
+          {
+            marker: 2,
+            passageId: "p-open-c",
+            documentId: openC.id,
+            documentName: openC.name,
+            contentHash: openC.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: quoteC,
+            check: "found" as const,
+            checkReason: null,
+            judgedAt: "2026-12-01T00:00:00.000Z",
+            verdictDocuments: [openC.id, extraOpen.id],
+          },
+        ],
+      });
+
+      // Legacy deciding C1 (no verdictDocuments) beside rechecked C2 (with extra open read).
+      const legacyAnswer = buildMixedAnswer(false);
+      const legacyBlocks = withAnswerChecks(pageBlocks(legacyAnswer), legacyAnswer, null);
+      // Tracked deciding C1 (has verdictDocuments containing only open docs) as positive control.
+      const trackedAnswer = buildMixedAnswer(true);
+      const trackedBlocks = withAnswerChecks(pageBlocks(trackedAnswer), trackedAnswer, null);
+
+      const legacyMind = await core.createMind({
+        title: "Mixed legacy deciding",
+        folderId: openFolder.id,
+      });
+      const trackedMind = await core.createMind({
+        title: "Mixed tracked deciding",
+        folderId: openFolder.id,
+      });
+      const legacyClient = await connectToMind(core, legacyMind.id);
+      const trackedClient = await connectToMind(core, trackedMind.id);
+      try {
+        writeMind(legacyClient, legacyBlocks);
+        writeMind(trackedClient, trackedBlocks);
+        await legacyClient.settled();
+        await trackedClient.settled();
+
+        // Wall Document B's folder, then export both Notes as CSV and PDF.
+        await core.updateLibraryGroup(walledFolder.id, {
+          name: walledFolder.name,
+          description: walledFolder.description,
+          keepInside: true,
+        });
+
+        const savedLegacy = await core.saveCheckRecord(legacyMind.id);
+        if (savedLegacy.status !== "saved") throw new Error(`Not saved: ${savedLegacy.status}`);
+        const legacyCsv = readFileSync(
+          join(out, `${savedLegacy.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const legacyHtml = printed.at(-1)?.body ?? "";
+
+        expect(legacyCsv).not.toContain(leakedFigure);
+        expect(legacyHtml).not.toContain(leakedFigure);
+        expect(legacyCsv).toContain(quoteA);
+        expect(legacyHtml).toContain(quoteA);
+
+        // Positive control: when deciding C1 itself recorded its read set (only open docs), its verdict stays.
+        const savedTracked = await core.saveCheckRecord(trackedMind.id);
+        if (savedTracked.status !== "saved") throw new Error(`Not saved: ${savedTracked.status}`);
+        const trackedCsv = readFileSync(
+          join(out, `${savedTracked.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const trackedHtml = printed.at(-1)?.body ?? "";
+
+        expect(trackedCsv).toContain(trackedOpenVerdict);
+        expect(trackedHtml).toContain(trackedOpenVerdict);
+      } finally {
+        legacyClient.doc.destroy();
+        trackedClient.doc.destroy();
+      }
+    } finally {
+      await core.close();
+    }
+  });
 });

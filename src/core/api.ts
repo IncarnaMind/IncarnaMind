@@ -492,8 +492,16 @@ export interface CreateMindInput {
  *   standing, so it opens these Notes read-only. Older content is version 65 content as it is: a
  *   mark with no record stands until its next check, and a file's fingerprint alone is still kept
  *   as the plain string.
+ * - 67: a `citation` node may carry `verdictDocuments` and a `claimCheck` mark (or one of its
+ *   `parts`) may carry `readBeyondEvidence`: the Document ids read when that verdict was written,
+ *   so an explanation that rests on an uncited Document is withheld once that Document is walled
+ *   or out of reach (#4050). An older version writes a Citation or mark again without those
+ *   fields; losing a Part's `readBeyondEvidence` makes the check read as an older one whose
+ *   explanation could print in an export after the uncited Document is walled, so it opens these
+ *   Notes read-only. Older content is version 66 content as it is: a mark or Citation without
+ *   those fields reads as having an unknown read set.
  */
-export const CONTENT_SCHEMA_VERSION = 66;
+export const CONTENT_SCHEMA_VERSION = 67;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content

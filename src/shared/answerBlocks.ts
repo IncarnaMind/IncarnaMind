@@ -406,7 +406,7 @@ function judgementOf(
     ).values(),
   ];
   const versionIds = new Set(versions.map((each) => each.documentId));
-  const trackedBatch = judged.some((citation) => citation.verdictDocuments !== undefined);
+  const trackedBatch = deciding.verdictDocuments !== undefined;
   const readBeyondEvidence = trackedBatch
     ? [
         ...new Set(
