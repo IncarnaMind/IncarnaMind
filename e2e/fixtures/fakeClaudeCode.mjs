@@ -596,15 +596,64 @@ async function run(message) {
       await use("read_passages", { documentId });
     }
     const lastDoc = { documentId: plan.docIds.at(-1) };
-    previewRead(2, "read_passages-tenth", lastDoc);
-    await gate(4);
-    await agent.callTool({ name: "read_passages", arguments: lastDoc });
-    await gate(5);
-    await use("read_passages", { documentId: plan.badDocId });
     const names = [...(readNote?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
       Number(each[1]),
     );
     const paragraph = names.length === 0 ? "¶0+" : `¶${Math.max(...names)}+`;
+    previewRead(2, "read_passages-tenth", lastDoc);
+    await gate(4);
+    // Stream a draft delta while the 10th read is still in flight: the draft shows in the Note
+    // while the live line keeps "Reading 10 Documents" until the read finishes (#4046).
+    const parallelDraftId = "propose_changes-parallel-draft";
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        index: 3,
+        content_block: {
+          type: "tool_use",
+          id: parallelDraftId,
+          name: "mcp__incarnamind__propose_changes",
+          input: {},
+        },
+      },
+    });
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_delta",
+        index: 3,
+        delta: {
+          type: "input_json_delta",
+          partial_json: JSON.stringify({
+            mindId,
+            version: readNote?.version,
+            changes: [{ paragraph, text: "Harbour summary draft streaming in parallel." }],
+          }).slice(0, -3),
+        },
+      },
+    });
+    await gate(5);
+    await agent.callTool({ name: "read_passages", arguments: lastDoc });
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_delta",
+        index: 3,
+        delta: { type: "input_json_delta", partial_json: "}]}" },
+      },
+    });
+    say({ type: "stream_event", event: { type: "content_block_stop", index: 3 } });
+    say({
+      type: "user",
+      message: {
+        content: [
+          { type: "tool_result", tool_use_id: parallelDraftId, content: "parallel draft done" },
+        ],
+      },
+    });
+    await gate(6);
+    await use("read_passages", { documentId: plan.badDocId });
     await use("propose_changes", {
       mindId,
       version: readNote?.version,
@@ -617,7 +666,6 @@ async function run(message) {
         },
       ],
     });
-    await gate(6);
     await ownCall(
       {
         tool_name: "Bash",

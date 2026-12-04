@@ -2121,6 +2121,96 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     },
   );
 
+  // protects=a streamed draft delta arriving while a read_passages call is still running in parallel shows in the Note without replacing the running read's live label, then switches to Writing once the read finishes (#4046); fails_when=the draft delta overwrites the active read's label or fails to appear in noteDrafts
+  it("keeps an active read_passages live label when a parallel draft delta arrives (#4046)", async () => {
+    const holds = holdCalls();
+    const reportHeld = holds.hold("read_passages", "Report");
+    const draftApplied = gate();
+    const finishRead = gate();
+    const endDraft = gate();
+    let reportDocId = "";
+    let targetMindId = "";
+    let runnerError: unknown = null;
+    const run = runner(async (agent, request) => {
+      try {
+        const readMindResult = (await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: targetMindId, named: true },
+        })) as { structuredContent?: { version?: string } };
+        const reading = agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: reportDocId },
+        });
+        await reportHeld.at;
+        request.progress?.({ kind: "tool", name: "propose_changes" });
+        request.progress?.({
+          kind: "draft",
+          callId: "parallel-draft",
+          mindId: targetMindId,
+          version: readMindResult.structuredContent?.version,
+          changes: [{ index: 0, paragraph: "¶1+", textDelta: "Draft arriving during read." }],
+        });
+        draftApplied.reached();
+        await finishRead.shut;
+        reportHeld.open();
+        await reading;
+        await endDraft.shut;
+        request.progress?.({ kind: "draftEnd", callId: "parallel-draft" });
+        return { kind: "finished", reply: "Read and drafted." };
+      } catch (error) {
+        runnerError = error;
+        throw error;
+      } finally {
+        reportHeld.open();
+      }
+    });
+    const { core, mindId, reportId, turns, ended } = await written(run.adapter, {
+      tellMs: 0,
+      beforeCall: holds.beforeCall,
+    });
+    reportDocId = reportId;
+    targetMindId = mindId;
+
+    await core.askInNote({ mindId, words: "read report and draft summary" });
+    try {
+      await draftApplied.at;
+      const drafts = await core.noteDrafts();
+      expect(drafts).toHaveLength(1);
+      expect(drafts[0]?.parts[0]?.text).toBe("Draft arriving during read.");
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report",
+          count: 1,
+          documentIds: [reportId],
+        });
+      await pause(50);
+      expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+        kind: "call",
+        tool: "read_passages",
+        summary: "Report",
+        count: 1,
+        documentIds: [reportId],
+      });
+
+      finishRead.open();
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "writing", tool: "propose_changes", text: "" });
+
+      endDraft.open();
+      await ended(1);
+    } finally {
+      finishRead.open();
+      endDraft.open();
+      reportHeld.open();
+    }
+    expect(runnerError).toBeNull();
+    expect(turns.at(-1)?.state).toBe("landed");
+  });
+
   // protects=an unmatched stream tool input in turn 1 never leaks onto a held read_passages call in turn 2, and a late stream tool completion (`done: true`) after a fast MCP call clears a stream-started tool cleanly (#4046); fails_when=turn 2 inherits turn 1's stream summary or a stream-only call stays stuck after done:true
   it("isolates turns and clears a stream-started tool when done:true arrives without a server call (#4046)", async () => {
     const holds = holdCalls();

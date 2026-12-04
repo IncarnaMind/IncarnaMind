@@ -1876,6 +1876,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       of.doing?.kind === "background" ||
       of.doing?.kind === "compacting" ||
       (of.doing?.kind === "said" && !of.calledSince);
+    const hasActiveOwn = (of: Taken) =>
+      of.steps.some((each) => each.kind === "own" && each.going && each.action.kind !== "other");
     const doingCall = (
       of: Taken,
       tool: AgentToolName,
@@ -2282,6 +2284,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         } else if (now.activeCalls.length > 0) {
           return;
+        } else if (
+          step.name === "propose_changes" &&
+          (hasActiveOwn(now) ||
+            (now.doing?.kind === "call" && now.doing.tool !== "propose_changes"))
+        ) {
+          return;
         } else if (!step.input) {
           doingCall(now, step.name, "", undefined, undefined, true);
         } else {
@@ -2315,6 +2323,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             shown &&
             step.mindId === front.mindId &&
             !keepsDoing(now) &&
+            now.activeCalls.length === 0 &&
+            !hasActiveOwn(now) &&
+            !(now.doing?.kind === "call" && now.doing.tool !== "propose_changes") &&
             (now.doing?.kind !== "writing" || now.doing.tool !== "propose_changes")
           ) {
             now.doing = { kind: "writing", tool: "propose_changes", text: "" };
@@ -2336,6 +2347,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       } else if (step.kind === "writing") {
         if (!isAgentTool(step.tool)) return;
+        if (now.activeCalls.length > 0 || hasActiveOwn(now)) return;
+        if (now.doing?.kind === "call" && now.doing.tool !== step.tool) return;
         if (now.doing?.kind === "call" && now.doing.tool === step.tool && now.doing.summary !== "")
           return;
         now.doing = { kind: "writing", tool: step.tool, text: "" };

@@ -250,46 +250,64 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await setLanguage(window, "en");
     await expect(liveToggle).toContainText("Reading 10 Documents");
 
-    // Once all 10 reads finish, the live line switches immediately to "Thinking" while steps hold
-    // "Read 10 Documents", and the closed box still does NOT grow (#4046).
-    await stepTo(4);
-    await expect(liveToggle).toContainText("Thinking", { timeout: 20_000 });
-    await assertSingleNonWrappingLine(liveToggle);
-    const boxHeightAfterDone = Math.round((await panel.boundingBox())?.height ?? 0);
-    expect(Math.abs(boxHeightAfterDone - boxHeightBefore)).toBeLessThanOrEqual(4);
-
-    // Press opens steps so far: one "Read 10 Documents" row; press it to see 10 distinct names.
-    await pointAndClick(window, liveToggle);
-    await expect(liveToggle).toHaveAttribute("aria-expanded", "true");
-    const readsToggle = panel.getByTestId("note-column-reads-toggle");
-    await expect(readsToggle).toContainText("Read 10 Documents");
-    await capture(window, "working-steps-open-en");
-
-    await pointAndClick(window, readsToggle);
-    const docRows = panel.getByTestId("note-column-read-doc");
-    await expect(docRows).toHaveCount(10);
-    const names = await docRows.allTextContents();
-    expect(names.filter((name) => name === LONG_DOC_NAME)).toHaveLength(1);
-    await expect(panel).not.toContainText("%");
-    await expect(panel).not.toContainText("it is long");
-    await capture(window, "working-steps-reads-open-en");
-
-    // Second press closes the steps.
-    await pointAndClick(window, liveToggle);
-    await expect(liveToggle).toHaveAttribute("aria-expanded", "false");
-    await expect(panel.getByTestId("note-column-steps-list")).toHaveCount(0);
-
-    // Move to the left column while working: same one-line behavior in EN and Chinese.
+    // Move to the left column while the 10th read is still running: side column shows the active
+    // "Reading 10 Documents" label in both languages.
     await fromConversationMenu(window, panel, "conversation-move-left");
     await expect(column).toBeVisible();
     const colToggle = column.getByTestId("note-column-live-toggle");
-    await expect(colToggle).toContainText("Thinking");
+    await expect(colToggle).toContainText("Reading 10 Documents");
     await assertSingleNonWrappingLine(colToggle);
     await capture(window, "working-one-line-column-en");
 
     await setLanguage(window, "zh-CN");
-    await expect(colToggle).toContainText("思考中");
+    await expect(colToggle).toContainText("正在读 10 个文档");
     await capture(window, "working-one-line-column-zh");
+    await setLanguage(window, "en");
+    await expect(colToggle).toContainText("Reading 10 Documents");
+
+    // A draft delta arriving while that read is still running shows in the Note without replacing
+    // the active "Reading 10 Documents" live label in either language (#4046).
+    await stepTo(4);
+    const parallelDraft = group.getByTestId("streamed-draft");
+    await expect(parallelDraft).toContainText("Harbour summary draft streaming in parallel.", {
+      timeout: 20_000,
+    });
+    await expect(colToggle).toContainText("Reading 10 Documents");
+    await setLanguage(window, "zh-CN");
+    await expect(colToggle).toContainText("正在读 10 个文档");
+    await setLanguage(window, "en");
+    await expect(colToggle).toContainText("Reading 10 Documents");
+
+    // Once all 10 reads finish and the parallel draft clears, the live line switches immediately
+    // to "Thinking" / "思考中" while steps hold all 10 distinct Documents (#4046).
+    await stepTo(5);
+    await expect(parallelDraft).toHaveCount(0, { timeout: 20_000 });
+    await expect(colToggle).toContainText("Thinking", { timeout: 20_000 });
+    await assertSingleNonWrappingLine(colToggle);
+
+    // Press opens steps so far: one "Read 10 Documents" row; press it to see 10 distinct names.
+    await pointAndClick(window, colToggle);
+    await expect(colToggle).toHaveAttribute("aria-expanded", "true");
+    const readsToggle = column.getByTestId("note-column-reads-toggle");
+    await expect(readsToggle).toContainText("Read 10 Documents");
+    await capture(window, "working-steps-open-en");
+
+    await pointAndClick(window, readsToggle);
+    const docRows = column.getByTestId("note-column-read-doc");
+    await expect(docRows).toHaveCount(10);
+    const names = await docRows.allTextContents();
+    expect(names.filter((name) => name === LONG_DOC_NAME)).toHaveLength(1);
+    await expect(column).not.toContainText("%");
+    await expect(column).not.toContainText("it is long");
+    await capture(window, "working-steps-reads-open-en");
+
+    // Second press closes the steps.
+    await pointAndClick(window, colToggle);
+    await expect(colToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(column.getByTestId("note-column-steps-list")).toHaveCount(0);
+
+    await setLanguage(window, "zh-CN");
+    await expect(colToggle).toContainText("思考中");
     await pointAndClick(window, colToggle);
     await expect(column.getByTestId("note-column-reads-toggle")).toContainText("读了 10 个文档");
     await pointAndClick(window, column.getByTestId("note-column-reads-toggle"));
