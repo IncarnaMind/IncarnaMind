@@ -70,8 +70,66 @@ const ask = (method, params) =>
 let thread = null;
 let cwd = process.cwd();
 let turn = null;
+let noteServer = null;
 const steered = [];
 let steeredNow = () => {};
+
+/** Connects to the conversation's `incarnamind_note` MCP server over stdio. */
+async function connectNoteMcp(server) {
+  const env = { ...process.env };
+  for (const name of server.env_vars ?? []) {
+    if (process.env[name] !== undefined) env[name] = process.env[name];
+  }
+  const child = spawn(server.command, server.args ?? [], { stdio: ["pipe", "pipe", "pipe"], env });
+  const pending = new Map();
+  let nextId = 1;
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.id !== undefined && pending.has(msg.id)) {
+      const resolve = pending.get(msg.id);
+      pending.delete(msg.id);
+      resolve(msg);
+    }
+  });
+  const request = (method, params) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, (msg) =>
+        msg.error
+          ? reject(new Error(msg.error.message ?? JSON.stringify(msg.error)))
+          : resolve(msg.result),
+      );
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    });
+  await request("initialize", {
+    protocolVersion: "2024-11-05",
+    capabilities: {},
+    clientInfo: { name: "fake-codex", version: "0.170.0" },
+  });
+  child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+  return {
+    async call(name, args) {
+      const id = `mcp-${randomUUID()}`;
+      const body = {
+        type: "mcpToolCall",
+        id,
+        server: "incarnamind_note",
+        tool: name,
+        status: "inProgress",
+        arguments: args,
+      };
+      item(true, body);
+      const result = await request("tools/call", { name, arguments: args });
+      item(false, { ...body, status: result?.isError ? "failed" : "completed", result });
+      return result;
+    },
+    close() {
+      child.stdin.end();
+      child.kill();
+    },
+  };
+}
 
 const item = (started, body) =>
   notify(started ? "item/started" : "item/completed", {
@@ -633,6 +691,153 @@ async function act(mode, prompt) {
       return false;
     }
     reply("Done after the subagent.");
+  } else if (mode === "conv-commentary-reasoning") {
+    item(true, { type: "agentMessage", id: "msg-comm", text: "", phase: "commentary" });
+    notify("item/agentMessage/delta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: "msg-comm",
+      delta: "Checking the harbour reports.",
+    });
+    item(false, {
+      type: "agentMessage",
+      id: "msg-comm",
+      text: "Checking the harbour reports.",
+      phase: "commentary",
+    });
+    const reasoningId = "rs-1";
+    item(true, { type: "reasoning", id: reasoningId, summary: [], content: [] });
+    notify("item/reasoning/summaryTextDelta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+      delta: "**Comparing harbour",
+    });
+    notify("item/reasoning/summaryTextDelta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+      delta: " reports**\n\nLooking across the reports.",
+    });
+    notify("item/reasoning/summaryPartAdded", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+    });
+    notify("item/reasoning/summaryTextDelta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+      delta: "**Writing the summary**\n\nDrafting the note.",
+    });
+    item(false, {
+      type: "reasoning",
+      id: reasoningId,
+      summary: [
+        "**Comparing harbour reports**\n\nLooking across the reports.",
+        "**Writing the summary**\n\nDrafting the note.",
+      ],
+      content: [],
+    });
+    reply("Summarised the harbour reports.");
+  } else if (mode === "conv-summarize-folder") {
+    const mindId = prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+    let version = prompt.match(/This note is empty \(version: ([^)]+)\)/)?.[1] ?? "";
+    let folderId = prompt.match(/folderId: ([^,)]+)/)?.[1] ?? "";
+    const skillDisabled = process.argv.some(
+      (arg) =>
+        arg.includes("skills.config") && arg.includes("incarnamind") && arg.includes("false"),
+    );
+    const waitTell = () => new Promise((resolve) => setTimeout(resolve, 250));
+    item(true, { type: "agentMessage", id: "msg-comm-1", text: "", phase: "commentary" });
+    notify("item/agentMessage/delta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: "msg-comm-1",
+      delta: "Reading the Harbour reports.",
+    });
+    await waitTell();
+    item(false, {
+      type: "agentMessage",
+      id: "msg-comm-1",
+      text: "Reading the Harbour reports.",
+      phase: "commentary",
+    });
+    await waitTell();
+    const stepLog = [];
+    if (!skillDisabled) {
+      for (const [idx, cmd] of [
+        "ls ~/.agents/skills/incarnamind",
+        "cat ~/.agents/skills/incarnamind/SKILL.md",
+      ].entries()) {
+        stepLog.push("command");
+        const exec = {
+          type: "commandExecution",
+          id: `exec-skill-${idx}`,
+          command: `/bin/zsh -lc '${cmd}'`,
+          cwd,
+          status: "inProgress",
+        };
+        item(true, exec);
+        item(false, { ...exec, status: "completed", exitCode: 0 });
+      }
+    }
+    const mcp = await connectNoteMcp(noteServer);
+    try {
+      const rsRead = "rs-read";
+      item(true, { type: "reasoning", id: rsRead, summary: [], content: [] });
+      notify("item/reasoning/summaryTextDelta", {
+        threadId: thread,
+        turnId: turn,
+        itemId: rsRead,
+        delta: "**Reading Harbour reports**\n\nOpening the folder passages.",
+      });
+      item(false, {
+        type: "reasoning",
+        id: rsRead,
+        summary: ["**Reading Harbour reports**\n\nOpening the folder passages."],
+        content: [],
+      });
+      await waitTell();
+      if (!folderId) {
+        stepLog.push("list_minds");
+        const listed = await mcp.call("list_minds", {});
+        const foldersList = listed?.structuredContent?.folders ?? [];
+        folderId = foldersList[0]?.id ?? "";
+      }
+      if (!version) {
+        stepLog.push("read_mind");
+        const read = await mcp.call("read_mind", { mindId, named: true });
+        version = read?.structuredContent?.version ?? "";
+      }
+      stepLog.push("read_passages");
+      await mcp.call("read_passages", { folderId, part: 1, cited: true });
+      const rsWrite = "rs-write";
+      item(true, { type: "reasoning", id: rsWrite, summary: [], content: [] });
+      notify("item/reasoning/summaryTextDelta", {
+        threadId: thread,
+        turnId: turn,
+        itemId: rsWrite,
+        delta: "**Writing the summary**\n\nAdding the summary to the note.",
+      });
+      item(false, {
+        type: "reasoning",
+        id: rsWrite,
+        summary: ["**Writing the summary**\n\nAdding the summary to the note."],
+        content: [],
+      });
+      await waitTell();
+      stepLog.push("propose_changes");
+      await mcp.call("propose_changes", {
+        mindId,
+        version,
+        changes: [{ paragraph: "¶0+", text: "Summary of Harbour." }],
+      });
+      note("summarize-steps.jsonl", { mindId, steps: stepLog });
+    } finally {
+      mcp.close();
+    }
+    reply("Summarised Harbour.");
   } else if (prompt.startsWith("slow:")) {
     await new Promise((resolve) => setTimeout(resolve, Number(prompt.slice(5))));
     reply(`Answered: ${prompt}`);
@@ -692,6 +897,9 @@ lines.on("line", async (line) => {
     }
     thread = params.threadId ?? randomUUID();
     cwd = params.cwd ?? cwd;
+    if (params.config?.mcp_servers?.incarnamind_note) {
+      noteServer = params.config.mcp_servers.incarnamind_note;
+    }
     if (modeFile !== "") appendFileSync(beside("cwds"), `${process.cwd()}\n${cwd}\n`);
     if (message.method === "thread/start") {
       keepThreads([...threads(), thread]);

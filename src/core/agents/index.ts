@@ -59,6 +59,7 @@ import {
   type AdmittedPairing,
   type AgentAccessDeps,
   type AgentNoteFolderParts,
+  type AgentNotePromptContext,
   type AgentReadNamedRef,
   AgentRefusedError,
   createAgentAccess,
@@ -1556,6 +1557,15 @@ export function createAgents(options: AgentsOptions) {
       const started = { ...accessDeps, partBound: (id: string) => partBoundOf(id, true) };
       try {
         return createAgentAccess(started, pairingId).noteFolderParts(mindId);
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) throw error;
+        return null;
+      }
+    },
+
+    notePromptContext(pairingId: string, mindId: string): AgentNotePromptContext | null {
+      try {
+        return createAgentAccess(accessDeps, pairingId).notePromptContext(mindId);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         return null;

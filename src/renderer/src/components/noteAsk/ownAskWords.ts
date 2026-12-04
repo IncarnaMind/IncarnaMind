@@ -13,6 +13,7 @@ import type {
 } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { noteReadText } from "../../../../shared/noteRead";
+import { sanitizeReasoningHeading } from "../../../../shared/reasoningHeading";
 import { isCjk } from "../../../../shared/text";
 import type { useT } from "../../i18n";
 import { visible } from "../../visibleText";
@@ -207,7 +208,9 @@ export function doingOf(
   if (ask.quiet) return t("noteAsk.pill.quiet", { agent: ask.agent });
   if (doing?.kind === "own") return ownDoingWords(t, doing.action);
   if (doing === null) return t("noteAsk.pill.working");
-  if (doing.kind === "thinking") return t("noteAsk.pill.thinking");
+  if (doing.kind === "thinking") {
+    return sanitizeReasoningHeading(doing.summary) || t("noteAsk.pill.thinking");
+  }
   if (doing.kind === "compacting") return t("noteAsk.pill.compacting");
   if (doing.kind === "writing") {
     const started = AGENT_STARTED[doing.tool];

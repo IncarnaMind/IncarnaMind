@@ -343,6 +343,23 @@ describe("the line above the input while the User's AI uses a tool of its own", 
     },
   );
 
+  // protects=a clean Codex reasoning summary heading replaces the bare Thinking label on the working line while keeping internal text blocked; fails_when=a clean heading is ignored or falls back to bare Thinking
+  test.each([
+    ["en", "Comparing harbour reports"],
+    ["zh-CN", "整理十份港口报告"],
+  ] as const)(
+    "shows a clean reasoning heading in place of bare Thinking, %s",
+    (language, heading) => {
+      const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+        translate(language, key, params);
+      const base = { quiet: false, agent: "Codex", documentsFound: 0 };
+      expect(doingOf({ ...base, doing: { kind: "thinking", summary: heading } }, t)).toBe(heading);
+      expect(doingOf({ ...base, doing: { kind: "thinking", summary: "" } }, t)).toBe(
+        t("noteAsk.pill.thinking"),
+      );
+    },
+  );
+
   // protects=hand_over_file has named and unnamed one-line doing, did, and failed wording in EN and ZH (#3653, #3952); fails_when=hand_over_file omits summary, lacks AGENT_STARTED, or falls back to generic failure text
   test.each([
     [
