@@ -169,6 +169,13 @@ export function createWorkWall(options: WorkWallOptions) {
     item.kind === "folder" ? library().wallOf(item.id, true) : walledFolderId(item.groupId);
   const walledFolderName = (documentId: string): string | null =>
     wallOfDocument(documentId)?.name ?? null;
+  /** Whether any live kept-inside Folder exists outside `mindId`'s own wall (#4050). */
+  const hasWallOutside = (mindId: string): boolean => {
+    const ownWall = walledFolder(mindId);
+    return library()
+      .folders()
+      .some((folder) => folder.keepInside && folder.id !== ownWall);
+  };
   /**
    * The wall of a Question asked from a Note, else in a conversation with no Note open: the
    * Note's Folder, else the conversation's, judged against today's walls (#1934). Throws
@@ -341,6 +348,7 @@ export function createWorkWall(options: WorkWallOptions) {
     documentWalls,
     deletedWall,
     walledFolderName,
+    hasWallOutside,
     turnWall,
     walledFolder,
     mayRecheckIn,

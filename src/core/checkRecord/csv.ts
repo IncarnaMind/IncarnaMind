@@ -240,9 +240,14 @@ export function renderCsv(record: CheckRecord): string {
       t(record.localMode ? "checkRecord.summary.on" : "checkRecord.summary.off"),
     ],
     [t("checkRecord.summary.models"), record.models.join("; ") || none],
-    ...(record.unread.length === 0
+    ...(record.unread.length + (record.unreadUnnamed ?? 0) === 0
       ? []
-      : [[t("unread.heading"), unreadRecordLines(record.unread, t).join("; ")]]),
+      : [
+          [
+            t("unread.heading"),
+            unreadRecordLines(record.unread, t, record.unreadUnnamed ?? 0).join("; "),
+          ],
+        ]),
     [t("checkRecord.summary.sentences"), counts(record.sentences, t) || none],
     [t("checkRecord.summary.citations"), counts(record.citations, t) || none],
     ...(record.recordCites.length === 0

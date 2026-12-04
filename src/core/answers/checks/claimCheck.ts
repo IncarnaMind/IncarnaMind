@@ -274,6 +274,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       verdict: "not-checked",
       reason: "outside-scope",
       detail: leftOut.name,
+      detailDocumentId: leftOut.id,
       versions: [],
       excluded: [],
     };
@@ -299,6 +300,8 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
     decisions,
     citedShown,
     citedDocumentIds,
+    notePromptDocuments,
+    readDocumentIds,
     citedByTool,
     looked,
     searches,
@@ -402,13 +405,16 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   ];
   // Only Documents this check cites get notRead in the opening prompt; searched Documents carry
   // theirs on their own search result so an unrelated cut file adds 0 bytes to other checks (#3962).
-  const notRead =
+  const openingPartial =
     deps.documents.unreadPartial && citedDocumentIds.length > 0
-      ? notReadSummary(
-          deps.documents
-            .unreadPartial(citedDocumentIds)
-            .map(({ name, notRead: line }) => ({ name, notRead: line })),
-        )
+      ? deps.documents.unreadPartial(citedDocumentIds)
+      : [];
+  if (openingPartial.length > 0) {
+    notePromptDocuments(openingPartial.map((each) => each.id));
+  }
+  const notRead =
+    openingPartial.length > 0
+      ? notReadSummary(openingPartial.map(({ name, notRead: line }) => ({ name, notRead: line })))
       : null;
   let reply = "";
   let setAside: readonly string[] = [];
@@ -520,6 +526,8 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   const working = worked && { ...workingOf(worked), ...(lists && { library: lists.read }) };
   const evidence =
     quoted ?? (worked ? (rowsOf(worked)[0]?.citation ?? lists?.citation) : undefined);
+  const readDocs = readDocumentIds();
+  const readBeyond = readDocs.length > 0 ? { readBeyondEvidence: readDocs } : {};
   const result = ((): Judged => {
     if (read.verdict === "unsupported")
       return {
@@ -537,6 +545,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
         ...(working && { working }),
         ...court.citedCase(null),
         ...facts(),
+        ...readBeyond,
         ...(read.word === "own-view" && more.length > 0 && { more }),
         excluded: [...facts().excluded, ...results.ownWorkings()],
       };
@@ -561,6 +570,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       ...(working && { working }),
       ...court.citedCase(null),
       ...facts(),
+      ...readBeyond,
       excluded: [...facts().excluded, ...results.ownWorkings()],
     });
     if (read.verdict === "supported" && (read.units === "unstated" || read.units === "another")) {
@@ -603,10 +613,11 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
         workingAddsUp(read.working, recordedQuotes()) !== false && { workedOut: read.working }),
       ...court.citedCase(evidence ?? null),
       ...facts(),
+      ...readBeyond,
       ...(more.length > 0 && { more }),
     };
   })();
-  return leftOut ? withoutDocumentLeftOut(result, leftOut.name) : result;
+  return leftOut ? withoutDocumentLeftOut(result, leftOut.name, leftOut.id) : result;
 
   /** The correction a contradiction offers: words the sentence has, and a quote that was found. */
   function correctionOf(
