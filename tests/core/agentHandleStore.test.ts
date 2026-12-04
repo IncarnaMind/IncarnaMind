@@ -515,12 +515,6 @@ describe("persistent sentence Citation handles (#4040)", () => {
     const agentA = await connectLegacyAgent(connA.launch);
     const agentB = await connectLegacyAgent(connB.launch);
 
-    const foundA = structured<SearchOut>(
-      await agentA.callTool({ name: "search", arguments: { query: "spring tides", cited: true } }),
-    );
-    const handleA = handlesIn(foundA.passages[0]?.text ?? "")[0] ?? "";
-    expect(handleA).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
-
     const foundB = structured<SearchOut>(
       await agentB.callTool({ name: "search", arguments: { query: "spring tides", cited: true } }),
     );
@@ -545,13 +539,30 @@ describe("persistent sentence Citation handles (#4040)", () => {
       "Harbour.md",
       "# Harbour\n\nNorth pier holds 14 boats every summer.\n",
     );
-    const [harbor] = await addAndProcess(core, [harborPath]);
-    if (!harbor) throw new Error("Harbour wasn't added.");
+    const beaconPath = await writeSourceFile(
+      sources,
+      "Beacon.md",
+      "# Beacon\n\nOuter beacon blinks every six seconds.\n",
+    );
+    const [harbor, beacon] = await addAndProcess(core, [harborPath, beaconPath]);
+    if (!harbor || !beacon) throw new Error("Harbour or Beacon wasn't added.");
     await core.assignDocumentGroup(harbor.id, coast.id);
+    await core.assignDocumentGroup(beacon.id, coast.id);
     const foundHarbor = structured<SearchOut>(
       await agentB.callTool({ name: "search", arguments: { query: "North pier", cited: true } }),
     );
     const validHandleB = handlesIn(foundHarbor.passages[0]?.text ?? "")[0] ?? "";
+
+    // Index three Passages under Agent A so `handleA` sits at Passage number 3 (never issued to
+    // Agent B, which only indexed Passages 1 and 2), avoiding a 1-in-422 random bigram match with
+    // Agent B's own `[:1.1xx]` handle (#4065).
+    await agentA.callTool({ name: "search", arguments: { query: "spring tides", cited: true } });
+    await agentA.callTool({ name: "search", arguments: { query: "North pier", cited: true } });
+    const foundA = structured<SearchOut>(
+      await agentA.callTool({ name: "search", arguments: { query: "Outer beacon", cited: true } }),
+    );
+    const handleA = handlesIn(foundA.passages[0]?.text ?? "")[0] ?? "";
+    expect(handleA).toMatch(/^\[:3\.1[a-z]{2}\]$/);
 
     await writeFile(filePath, TIDES_UPDATED, "utf8");
     await core.reconcileDocuments();
