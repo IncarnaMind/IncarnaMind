@@ -30,6 +30,12 @@ export const LIBRARY_FACTS = "library-facts";
  */
 export const GRANT_LIBRARY_FACTS = "library-facts-grant";
 
+/** Whether a version or Citation documentId names the Library's own facts rather than a Document (#2525). */
+export const isLibraryDocumentId = (documentId: string): boolean =>
+  documentId === LIBRARY_FACTS ||
+  documentId === GRANT_LIBRARY_FACTS ||
+  documentId.startsWith(`${LIBRARY_FACTS}:`);
+
 /** Live Document versions with the Library lists' version beside them, for any reader of checks (#2525). */
 export function versionsWithLibrary(
   documents: readonly { id: string; contentHash: string }[] | ReadonlyMap<string, string>,

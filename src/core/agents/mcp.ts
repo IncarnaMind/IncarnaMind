@@ -46,6 +46,7 @@ import {
   resultFits,
   resultSize,
 } from "./resultBound";
+import { assertToolDeclared } from "./toolDisclosure";
 
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
@@ -307,7 +308,7 @@ export function createAgentServer(
     { name: SERVER_NAME, title: "IncarnaMind", version },
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
-  const tool = (name: AgentToolName) => name;
+  const tool = (name: AgentToolName) => assertToolDeclared(name);
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
   const partBound = access.partBound ?? bound;
   const answer = async (

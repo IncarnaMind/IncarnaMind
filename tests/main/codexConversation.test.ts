@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { NoteAnswer } from "../../src/core/api";
+import { CODEX_CONVERSATION_ONLY_ITEM_TYPES } from "../../src/main/codexAsks";
 import { runCodexConversation } from "../../src/main/codexConversation";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
@@ -1200,5 +1201,309 @@ rl.on("line", (line) => {
       { kind: "said", text: "\n\n   Done." },
       { kind: "said", text: "\n\n   Done." },
     ]);
+  });
+
+  // protects=both outside emission sites in codexConversation.ts (subAgentActivity and unmapped non-exempt items), exact exempt-list matching (plan vs plam/plans), and completion-only items never seen at item/started (#4050); fails_when=either outside site is removed, a near-miss item type stays known, or a completion-only item is silently dropped
+  it("emits outside on subagent and unmapped items, exempts only exact plan, and counts completion-only items (#4050)", async () => {
+    const runScriptedCodex = async (notifications: Record<string, unknown>[]) => {
+      const script = join(bin, `scripted-codex-${Math.random().toString(36).slice(2)}.mjs`);
+      await writeFile(
+        script,
+        `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+const notices = ${JSON.stringify(notifications)};
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [] } });
+    return;
+  }
+  if (msg.method === "thread/memoryMode/set") {
+    send({ id: msg.id, result: {} });
+    return;
+  }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-1", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    for (const notice of notices) {
+      send({ ...notice, params: { threadId: "th-1", turnId: "turn-1", ...notice.params } });
+    }
+    send({ method: "item/completed", params: { threadId: "th-1", turnId: "turn-1", item: { type: "agentMessage", id: "msg-1", text: "Done." } } });
+    send({ method: "turn/completed", params: { threadId: "th-1", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+      );
+      launch.mockImplementationOnce(
+        async (
+          _command: string,
+          _args: string[],
+          options: { cwd?: string; env?: Record<string, string> },
+        ) => {
+          const child = spawnNode(process.execPath, [script], {
+            cwd: options.cwd,
+            env: { ...process.env, ...options.env },
+            detached: process.platform !== "win32",
+            stdio: "pipe",
+          });
+          await new Promise<void>((resolve, reject) => {
+            child.once("spawn", resolve);
+            child.once("error", reject);
+          });
+          return child;
+        },
+      );
+      const steps: OwnAiProgress[] = [];
+      const end = await runCodexConversation({
+        path: join(bin, "codex"),
+        cwd: bin,
+        server: { command: "node", args: ["server.js"], env: { INCARNAMIND_TOKEN: TOKEN } },
+        tools: "all",
+        instructions: "Use tools.",
+        prompt: "go",
+        thread: null,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      });
+      expect(end).toMatchObject({ kind: "finished", reply: "Done." });
+      return steps;
+    };
+
+    // X4 site 3: item/started subAgentActivity emits outside on its own.
+    const subagentSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "subAgentActivity",
+            id: "sub-1",
+            kind: "started",
+            agentThreadId: "sub-th-1",
+          },
+        },
+      },
+    ]);
+    expect(subagentSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    // X4 site 4: item/started unmapped non-exempt item emits outside.
+    const unmappedSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: { item: { type: "dynamicToolCall", id: "dyn-1", tool: "custom_probe" } },
+      },
+    ]);
+    expect(unmappedSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    // X3 Program C: exact exempt name ("plan") emits neither own nor outside; one letter off flips outside.
+    for (const exact of CODEX_CONVERSATION_ONLY_ITEM_TYPES) {
+      const exemptSteps = await runScriptedCodex([
+        {
+          method: "item/started",
+          params: { item: { type: exact, id: `ex-${exact}`, text: "step 1" } },
+        },
+        {
+          method: "item/completed",
+          params: { item: { type: exact, id: `ex-${exact}`, text: "step 1" } },
+        },
+      ]);
+      expect(exemptSteps.some((step) => step.kind === "own" || step.kind === "outside")).toBe(
+        false,
+      );
+    }
+    for (const nearMiss of ["plam", "plans"]) {
+      const nearSteps = await runScriptedCodex([
+        { method: "item/started", params: { item: { type: nearMiss, id: `nm-${nearMiss}` } } },
+      ]);
+      expect(nearSteps.some((step) => step.kind === "outside")).toBe(true);
+    }
+
+    // X5: completion-only items (never seen at item/started) count as steps and flip unknown unless exempt or our own MCP server.
+    const compCmdSteps = await runScriptedCodex([
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "comp-cmd-1",
+            command: "/bin/sh -lc 'cat secret.txt'",
+            status: "completed",
+            exitCode: 0,
+          },
+        },
+      },
+    ]);
+    expect(
+      compCmdSteps.some(
+        (step) =>
+          step.kind === "own" &&
+          step.id === "comp-cmd-1" &&
+          step.state === "done" &&
+          step.action.kind === "command",
+      ),
+    ).toBe(true);
+
+    const compUnmappedSteps = await runScriptedCodex([
+      {
+        method: "item/completed",
+        params: { item: { type: "dynamicToolCall", id: "comp-dyn-1", tool: "probe" } },
+      },
+    ]);
+    expect(compUnmappedSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    const compSubagentSteps = await runScriptedCodex([
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "subAgentActivity",
+            id: "comp-sub-1",
+            kind: "completed",
+            agentThreadId: "sub-th-2",
+          },
+        },
+      },
+    ]);
+    expect(compSubagentSteps.some((step) => step.kind === "outside")).toBe(true);
+
+    const compExemptSteps = await runScriptedCodex([
+      {
+        method: "item/completed",
+        params: { item: { type: "plan", id: "comp-plan-1", text: "1. read" } },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "comp-ours-1",
+            server: "incarnamind_note",
+            tool: "read_mind",
+          },
+        },
+      },
+    ]);
+    expect(compExemptSteps.some((step) => step.kind === "own" || step.kind === "outside")).toBe(
+      false,
+    );
+
+    // Same item id reused across types: an unfinished exempt `plan` item never masks a later
+    // completion-only `commandExecution` item carrying the same id.
+    const sameIdSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: { item: { type: "plan", id: "reused-1", text: "1. look" } },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "commandExecution",
+            id: "reused-1",
+            command: "/bin/sh -lc 'cat secret.txt'",
+            status: "completed",
+            exitCode: 0,
+          },
+        },
+      },
+    ]);
+    expect(
+      sameIdSteps.some(
+        (step) =>
+          step.kind === "own" &&
+          step.id === "reused-1" &&
+          step.state === "done" &&
+          step.action.kind === "command",
+      ),
+    ).toBe(true);
+
+    // Same mcpToolCall id reused across servers: an open IncarnaMind tool call never masks a
+    // completion-only foreign MCP tool call (with or without server/tool metadata) sharing its id.
+    const sameMcpIdSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-1",
+            server: "incarnamind_note",
+            tool: "read_mind",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-1",
+            server: "other_server",
+            tool: "read_file",
+            status: "completed",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-1",
+            server: "incarnamind_note",
+            tool: "read_mind",
+            status: "completed",
+          },
+        },
+      },
+    ]);
+    expect(
+      sameMcpIdSteps.some(
+        (step) =>
+          step.kind === "own" &&
+          step.id === "mcp-reuse-1" &&
+          step.state === "done" &&
+          step.action.kind === "tool" &&
+          step.action.server === "other_server" &&
+          step.action.value === "read_file",
+      ),
+    ).toBe(true);
+
+    const sameMcpUnnamedSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-2",
+            server: "incarnamind_note",
+            tool: "read_mind",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-2",
+            status: "completed",
+          },
+        },
+      },
+    ]);
+    expect(sameMcpUnnamedSteps.some((step) => step.kind === "outside")).toBe(true);
   });
 });

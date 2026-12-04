@@ -288,6 +288,7 @@ export interface AcpToolAsks {
     previous: Record<string, unknown> | undefined,
     incoming: Record<string, unknown>,
   ): Record<string, unknown>;
+  toolNameOf?(toolCall: Record<string, unknown>): string;
   directOurTool(toolCall: Record<string, unknown>, server: string): string | null;
   isDirectOurServer(toolCall: Record<string, unknown>, server: string): boolean;
   isOnlyOurServer(toolCall: Record<string, unknown>, server: string): boolean;
@@ -452,6 +453,8 @@ export interface AcpProgram<TRun extends AcpConversationRun = AcpConversationRun
   modelSetMethod?: "session/set_config_option" | "session/set_model";
   /** Fallback mode id when the session reports none. */
   defaultMode?: string;
+  /** Exact names of this program's own tools that read nothing outside the conversation (#4050). */
+  conversationOnlyTools?: ReadonlySet<string>;
   /** Program-specific error classification (`defaultAcpFailure` by default). */
   classifyError?(error: unknown): OwnAiFailure;
   /** Program-specific missing-session check (`missingAcpSession` by default). */
@@ -656,6 +659,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     // Its id stays to the request's end, and counts (#3955).
     const finished = new Set<string>();
     const ownSteps = new Map<string, NoteAction>();
+    const conversationOnlySteps = new Set<string>();
+    const isConversationOnly = (toolCall: Record<string, unknown>, isChild: boolean): boolean => {
+      if (isChild || !program.conversationOnlyTools) return false;
+      const name = asks.toolNameOf ? asks.toolNameOf(toolCall) : text(toolCall.name);
+      return program.conversationOnlyTools.has(name);
+    };
     const going = new Map<string, number>();
     const childCalls = new Map<string, Set<string>>();
     const toldDirectStart = new Set<string>();
@@ -754,6 +763,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       finished.clear();
       kept.reset();
       ownSteps.clear();
+      conversationOnlySteps.clear();
       going.clear();
       childCalls.clear();
       toldDirectStart.clear();
@@ -1158,11 +1168,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const directTool = asks.directOurTool(merged, serverName) ?? startedDirect;
         if (existing) {
           ownSteps.delete(callId);
+          const conversationOnly = conversationOnlySteps.delete(callId);
           progress?.({
             kind: "own",
             id: callId,
             action: withBg(existing),
             state: status === "completed" ? "done" : "failed",
+            ...(conversationOnly && { conversationOnly: true as const }),
           });
           if (!isChild && startedDirect !== null) {
             progress?.({ kind: "tool", name: startedDirect, done: true });
@@ -1177,12 +1189,16 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         } else {
           const action = asks.actionOfTool(merged, places, steering, serverName);
           if (action) {
+            const conversationOnly = isConversationOnly(merged, isChild);
             progress?.({
               kind: "own",
               id: callId,
               action: withBg(action),
               state: status === "completed" ? "done" : "failed",
+              ...(conversationOnly && { conversationOnly: true as const }),
             });
+          } else {
+            progress?.({ kind: "outside" });
           }
         }
         if (!isChild && bg === null) {
@@ -1224,10 +1240,21 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       if (asks.isOnlyOurServer(merged, serverName)) return;
       if (ownSteps.has(callId)) return;
       const action = asks.actionOfTool(merged, places, steering, serverName);
-      if (!action) return;
+      if (!action) {
+        progress?.({ kind: "outside" });
+        return;
+      }
       if (!isChild) clearThought();
+      const conversationOnly = isConversationOnly(merged, isChild);
       ownSteps.set(callId, action);
-      progress?.({ kind: "own", id: callId, action, state: "going" });
+      if (conversationOnly) conversationOnlySteps.add(callId);
+      progress?.({
+        kind: "own",
+        id: callId,
+        action,
+        state: "going",
+        ...(conversationOnly && { conversationOnly: true as const }),
+      });
     };
 
     const handleSessionUpdate = (params: Record<string, unknown>) => {
