@@ -26,7 +26,9 @@ export function SkippedFilesLine({
   const t = useT();
   const [open, setOpen] = useState(false);
   const converter = useOfficeConverter(
-    files.some((file) => file.path !== null && skippedStep(file.name).convert !== null),
+    files.some(
+      (file) => file.path !== null && skippedStep(file.name, file.reason).convert !== null,
+    ),
   );
   if (files.length === 0) return null;
   // One file: its next step and what to do about it show without a click.
@@ -69,7 +71,9 @@ export function useSkippedFilesDetails(
     if (files.length === 0) setOpen(false);
   }, [files.length]);
   const converter = useOfficeConverter(
-    files.some((file) => file.path !== null && skippedStep(file.name).convert !== null),
+    files.some(
+      (file) => file.path !== null && skippedStep(file.name, file.reason).convert !== null,
+    ),
   );
   return {
     toggle: (
@@ -88,7 +92,7 @@ export function useSkippedFilesDetails(
 /** Whether this computer has the LibreOffice that converts a copy (#762), asked once, when one is needed. */
 let converter: Promise<boolean> | null = null;
 
-function useOfficeConverter(needed: boolean): boolean {
+export function useOfficeConverter(needed: boolean): boolean {
   const [available, setAvailable] = useState(false);
   useEffect(() => {
     if (!needed) return;
@@ -133,7 +137,7 @@ function SkippedFileRow({ file, converter }: { file: SkippedFileInfo; converter:
   const reportError = useAppStore((state) => state.reportError);
   const [converting, setConverting] = useState(false);
   const [failed, setFailed] = useState(false);
-  const step = skippedStep(file.name);
+  const step = skippedStep(file.name, file.reason);
   const convertible = converter && step.convert !== null && file.path !== null;
   const convert = async () => {
     if (!file.path || converting) return;
@@ -166,10 +170,10 @@ function SkippedFileRow({ file, converter }: { file: SkippedFileInfo; converter:
           <>
             <span data-testid="skipped-file-name">{file.name}</span>
             {t("skipped.file.reason", {
-              reason: t(
-                convertible && step.convert !== null ? "skipped.next.convert" : step.message,
-                { ext: step.convert === null ? "" : `.${step.convert}` },
-              ),
+              reason:
+                convertible && step.convert !== null
+                  ? t("skipped.next.convert", { ext: `.${step.convert}` })
+                  : t(step.message, step.params),
             })}
           </>,
           ...actionParts([

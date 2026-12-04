@@ -13,6 +13,7 @@ import {
   type ClaimCheckAttributes,
   DATABASE_FILE,
   type Document,
+  type FigureScheduleRow,
   GENERATED_MARK,
   MIND_CHECK_READ_FIELD,
   MIND_CONTENT_FIELD,
@@ -36,8 +37,10 @@ import {
   type DecisionReader,
 } from "../../src/core/answers/checks/decisionFirst";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
+import { type CheckShare, newCheckShare } from "../../src/core/answers/checks/judgedOutside";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { createCheckRecord } from "../../src/core/checkRecord";
+import { renderCsv } from "../../src/core/checkRecord/csv";
 import { renderRecordHtml } from "../../src/core/checkRecord/html";
 import { translatorFor } from "../../src/core/checkRecord/labels";
 import { readRecord } from "../../src/core/checkRecord/read";
@@ -58,6 +61,7 @@ import { LIBRARY_FACTS } from "../../src/shared/libraryFacts";
 import { recordNoteWriter } from "../../src/shared/noteWriter";
 import { addSignOff, citationSignOffBasis } from "../../src/shared/signOffs";
 import { setTextOrigin } from "../../src/shared/textOrigins";
+import { recordCheckUnread } from "../../src/shared/unreadFiles";
 import {
   agentsAdapter,
   buildAgentShim,
@@ -7487,10 +7491,26 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const makeConvAccess = (overrides: Parameters<typeof accessAnswering>[1] = {}) => {
       const sessions = createConversationSessions();
       sessions.begin("conv-1", false);
+      const shares = new Map<string, CheckShare>();
       const grant: ConversationRun = {
         kind: "conversation",
         tools: CONVERSATION_TOOLS,
         front: { mindId: "mind-1", selection: null, words: "check", folder: "/conv" },
+        calling: () => ({
+          own: new Set<string>(),
+          asked: () => {},
+          called: () => {},
+          stopped: () => false,
+          ended: () => {},
+          checkShare: (targetMindId, create) => {
+            let share = shares.get(targetMindId);
+            if (!share && create) {
+              share = newCheckShare();
+              shares.set(targetMindId, share);
+            }
+            return share;
+          },
+        }),
         noteDocumentsRead: (ids) => sessions.noteRead("conv-1", ids),
         markReadsUnknown: () => sessions.markUnknown("conv-1"),
         sessionReads: () => sessions.reads("conv-1"),
@@ -8417,28 +8437,41 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
             updatedAt: NOW,
           },
         ],
-        checkTask: () => ({
-          ok: true,
-          value: {
-            task: "t-report-1",
-            sentences: [{ n: 1, id: "s-1", text: "Harbour logged 500 sailings." }],
-          },
-        }),
-        landJudged: () => ({
-          ok: true,
-          value: {
-            marked: 1,
-            unconfirmed: [],
-            unreported: [],
-            unknown: [],
-            changed: [],
-            changesNotKept: [],
-            explainIn: null,
-            evidenceUnkept: [],
-            results: new Map(),
-            verdicts: [],
-          },
-        }),
+        checkTask: (_mindId, _reach, _every, _libVersion, options, peek) => {
+          const share = options?.share;
+          if (share?.landed.has("s-1")) {
+            return { ok: true, value: { task: "t-report-done", sentences: [] } };
+          }
+          if (!peek && share) {
+            share.tasks.set("t-report-1", { lines: ["s-1"], numbers: [1], givenBack: false });
+            share.held.set("s-1", "t-report-1");
+          }
+          return {
+            ok: true,
+            value: {
+              task: "t-report-1",
+              sentences: [{ n: 1, id: "s-1", text: "Harbour logged 500 sailings." }],
+            },
+          };
+        },
+        landJudged: (_mindId, _docs, _agent, _task, _judged, _libVersion, share) => {
+          share?.landed.add("s-1");
+          return {
+            ok: true,
+            value: {
+              marked: 1,
+              unconfirmed: [],
+              unreported: [],
+              unknown: [],
+              changed: [],
+              changesNotKept: [],
+              explainIn: null,
+              evidenceUnkept: [],
+              results: new Map(),
+              verdicts: [],
+            },
+          };
+        },
       });
       const issued = await access.checkMindYourself({ mindId: "mind-1" });
       expect(reads()).toEqual([]);
@@ -10153,7 +10186,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     },
   );
 
-  // protects=ownAiConversations keeps a conversation's read set known on conversationOnly own steps (TodoWrite/ToolSearch/todowrite) and flips unknown on any non-exempt own step (#4050); fails_when=exempt own steps flip unknown or non-exempt own steps stay known
+  // protects=ownAiConversations keeps a conversation's read set known on conversationOnly own steps (such as ToolSearch) and flips unknown on any non-exempt own step (#4050); fails_when=exempt own steps flip unknown or non-exempt own steps stay known
   test("keeps a conversation read set known on conversationOnly own steps and flips unknown on non-exempt own steps (#4050)", async () => {
     const db = openDatabase(":memory:");
     try {
@@ -10549,6 +10582,851 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         expect(figuresReach).toContain(en["claim.state.supported"]);
       } finally {
         client.doc.destroy();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=every Figure source slot in gateFigureScheduleRow (unit statement, calculated input, source footing input, Analysis citation) withholds source details in the rendered PDF under both a Folder wall and a reader's reach while keeping unwalled rows; fails_when=any of the four source slots is omitted from gateFigureScheduleRow.
+  test("withholds walled unit statement, calculated input, source footing input, and Analysis citation in Figure schedule PDF output", async () => {
+    const dataDir = await createTempDataFolder();
+    const { core } = await startAgentsCore(checkingModel({}));
+    try {
+      const secretFolder = await core.createLibraryGroup({ name: "Secret", description: "" });
+      const publicFolder = await core.createLibraryGroup({ name: "Public", description: "" });
+      const noteFolder = await core.createLibraryGroup({ name: "Client Memo", description: "" });
+
+      const secretPdfPath = join(dataDir, "Secret Ledger.pdf");
+      await writeFile(
+        secretPdfPath,
+        buildPdf([{ lines: ["All amounts in GBP millions. Segment £737."] }]),
+      );
+      const publicPdfPath = join(dataDir, "Public Memo.pdf");
+      await writeFile(
+        publicPdfPath,
+        buildPdf([{ lines: ["Overview page."] }, { lines: ["Baseline figure £500."] }]),
+      );
+      const [secretDoc, publicDoc] = await addAndProcess(core, [secretPdfPath, publicPdfPath]);
+      if (!secretDoc || !publicDoc) throw new Error("Expected documents");
+      await core.assignDocumentGroup(secretDoc.id, secretFolder.id);
+      await core.assignDocumentGroup(publicDoc.id, publicFolder.id);
+
+      const mind = await core.createMind({ title: "Four Figure Gates", folderId: noteFolder.id });
+      const client = await connectToMind(core, mind.id);
+      try {
+        const docs = await core.listDocuments();
+        const secretCite = {
+          passageId: "p-secret-gate",
+          documentId: secretDoc.id,
+          documentName: secretDoc.name,
+          contentHash: secretDoc.contentHash,
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+          quote: "Segment £737.",
+          check: "found" as const,
+          checkReason: null,
+        };
+        const publicCite = {
+          passageId: "p-public-gate",
+          documentId: publicDoc.id,
+          documentName: publicDoc.name,
+          contentHash: publicDoc.contentHash,
+          pageFrom: 2,
+          pageTo: 2,
+          location: null,
+          quote: "Baseline figure £500.",
+          check: "found" as const,
+          checkReason: null,
+        };
+        const fig = (chars: string) => {
+          const parsed = readFigures(chars)[0];
+          if (!parsed) throw new Error(`Expected parsed figure for ${chars}`);
+          return parsed;
+        };
+        const toInput = (
+          name: string,
+          label: string,
+          chars: string,
+          citation: typeof secretCite,
+          unitStatement: NonNullable<FigureScheduleRow["sourceInput"]>["unitStatement"] = null,
+        ) => {
+          const parsed = fig(chars);
+          return {
+            name,
+            label,
+            citation,
+            number: {
+              chars: parsed.chars,
+              at: parsed.start,
+              value: parsed.value,
+              scale: parsed.scale,
+              scaleWord: parsed.scaleWord,
+              unit: parsed.unit,
+              decimals: parsed.decimals,
+              approximate: parsed.approximate,
+              reading: null,
+            },
+            cell: null,
+            unitStatement,
+          };
+        };
+        const locator = (blockId: string) => ({
+          kind: "text" as const,
+          from: { blockId, offset: 0 },
+          to: { blockId, offset: 4 },
+        });
+        const shownLook = (state: "contradicted" | "supported") =>
+          state === "contradicted"
+            ? ({ state: "contradicted", reason: null, detail: null } as const)
+            : ({ state: "supported", reason: null, detail: null } as const);
+
+        const row1UnitStatement: FigureScheduleRow = {
+          number: 1,
+          id: "fig-unit",
+          locator: locator("b-1"),
+          reading: fig("£100"),
+          calculated: null,
+          source: publicCite,
+          sourceInput: toInput("rev", "Revenue", "£515", publicCite, {
+            citation: secretCite,
+            scale: 1_000_000,
+            scaleWord: "million",
+            currency: "GBP",
+            currencyChars: "£",
+          }),
+          roundedFrom: null,
+          difference: -415,
+          footing: [],
+          sentence: null,
+          shown: shownLook("contradicted"),
+          reason: "units-may-differ",
+          sourceValue: 515,
+          sourceShown: "£515",
+          checkedAt: CHECKED,
+          model: null,
+          cited: false,
+          signOff: null,
+          place: { heading: null, paragraph: 1 },
+        };
+
+        const row2CalcInput: FigureScheduleRow = {
+          number: 2,
+          id: "fig-calc",
+          locator: locator("b-2"),
+          reading: fig("£200"),
+          calculated: {
+            id: "calc-1",
+            analysisId: null,
+            figure: {
+              label: "Combined total",
+              formula: "openPart + secretPart",
+              inputs: [
+                toInput("openPart", "Open part", "£500", publicCite),
+                toInput("secretPart", "Secret part", "£126", secretCite),
+              ],
+              value: 626,
+              unit: { kind: "currency", code: "GBP" },
+              approximate: false,
+              shown: "£626",
+              show: { language: "en", as: null, decimals: 0, scale: null },
+              literals: [],
+              engine: FORMULA_VERSION,
+              written: null,
+            },
+          },
+          source: null,
+          sourceInput: null,
+          roundedFrom: null,
+          difference: -426,
+          footing: [],
+          sentence: null,
+          shown: shownLook("contradicted"),
+          reason: "contradicted",
+          sourceValue: 626,
+          sourceShown: "£626",
+          checkedAt: CHECKED,
+          model: null,
+          cited: false,
+          signOff: null,
+          place: { heading: null, paragraph: 2 },
+        };
+
+        const row3SourceFooting: FigureScheduleRow = {
+          number: 3,
+          id: "fig-footing",
+          locator: locator("b-3"),
+          reading: fig("£300"),
+          calculated: null,
+          source: null,
+          sourceInput: null,
+          roundedFrom: null,
+          difference: null,
+          footing: [
+            {
+              id: "foot-row-1",
+              role: "total",
+              axis: "row",
+              sum: 280,
+              difference: 20,
+              agrees: false,
+              componentIds: [],
+              excludedIds: [],
+            },
+          ],
+          sourceFooting: [
+            {
+              axis: "row",
+              componentIds: [],
+              sum: 300,
+              agrees: false,
+              inputs: [toInput("secretSeg", "Secret Segment", "£737", secretCite)],
+            },
+          ],
+          sentence: null,
+          shown: shownLook("contradicted"),
+          reason: null,
+          sourceValue: null,
+          sourceShown: null,
+          checkedAt: CHECKED,
+          model: null,
+          cited: false,
+          signOff: null,
+          place: { heading: null, paragraph: 3 },
+        };
+
+        const row4AnalysisCite: FigureScheduleRow = {
+          number: 4,
+          id: "fig-analysis",
+          locator: locator("b-4"),
+          reading: fig("£400"),
+          calculated: null,
+          analysisRecord: {
+            recalculated: false,
+            citations: [secretCite],
+          },
+          source: null,
+          sourceInput: null,
+          roundedFrom: null,
+          difference: -448,
+          footing: [],
+          sentence: null,
+          shown: shownLook("contradicted"),
+          reason: "differs-from-analysis",
+          sourceValue: 848,
+          sourceShown: "£848",
+          checkedAt: CHECKED,
+          model: null,
+          cited: false,
+          signOff: null,
+          place: { heading: null, paragraph: 4 },
+        };
+
+        const row5UnwalledControl: FigureScheduleRow = {
+          number: 5,
+          id: "fig-open",
+          locator: locator("b-5"),
+          reading: fig("£500"),
+          calculated: null,
+          source: publicCite,
+          sourceInput: toInput("base", "Baseline", "£500", publicCite),
+          roundedFrom: null,
+          difference: 0,
+          footing: [],
+          sentence: null,
+          shown: shownLook("supported"),
+          reason: null,
+          sourceValue: 500,
+          sourceShown: "£500",
+          checkedAt: CHECKED,
+          model: null,
+          cited: false,
+          signOff: null,
+          place: { heading: null, paragraph: 5 },
+        };
+
+        const rows = [
+          row1UnitStatement,
+          row2CalcInput,
+          row3SourceFooting,
+          row4AnalysisCite,
+          row5UnwalledControl,
+        ];
+        const figureRowsHtml = (html: string): string[] => {
+          const table = html.match(/<table class="record-figures">[\s\S]*?<\/table>/)?.[0] ?? "";
+          const tbody = table.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
+          return [...tbody.matchAll(/<tr>[\s\S]*?<\/tr>/g)].map((m) => m[0]);
+        };
+        const makeRecord = (opts: {
+          keptInside?: ((mindId: string, docId: string) => string | null) | undefined;
+          hasWall?: boolean | undefined;
+          reach?: ReadonlySet<string> | null;
+        }) => {
+          const maker = createCheckRecord({
+            mind: () => mind,
+            read: (_id, look) => look(client.blocks),
+            providers: async () => [],
+            documents: () => docs,
+            keptCitationTexts: () => [],
+            readableQuote: (attrs) => attrs.quote ?? null,
+            scopeItemName: () => null,
+            localMode: () => false,
+            language: () => "en",
+            printer: null,
+            paper: () => "a4",
+            now: () => NOW,
+            figures: () => rows,
+            personId: () => null,
+            ...(opts.keptInside && { keptInside: opts.keptInside }),
+            ...(opts.hasWall !== undefined && { hasWall: () => opts.hasWall ?? false }),
+          });
+          return maker.build(mind.id, opts.reach ?? null);
+        };
+
+        // 1. Unwalled baseline: all four source details render before the wall exists.
+        const htmlOpen = renderRecordHtml(await makeRecord({}));
+        const openTrs = figureRowsHtml(htmlOpen);
+        expect(openTrs).toHaveLength(5);
+        expect(openTrs[0]).toContain("£515");
+        expect(openTrs[0]).toContain("415");
+        expect(openTrs[0]).toContain(publicDoc.name);
+        expect(openTrs[0]).toContain(en["claim.why.unitsMayDiffer"]);
+        expect(openTrs[1]).toContain("£626");
+        expect(openTrs[1]).toContain(en["claim.why.contradicted"]);
+        expect(openTrs[2]).toContain("Secret Segment");
+        expect(openTrs[2]).toContain("737");
+        expect(openTrs[3]).toContain("£848");
+        expect(openTrs[3]).toContain("448");
+        expect(openTrs[3]).toContain(en["claim.why.differsFromAnalysis"]);
+
+        // 2. Folder wall on Secret: every one of the four rows withholds its source values and
+        // reasons and prints "Kept inside Secret", while row 5 (unwalled control) stays intact.
+        const htmlWalled = renderRecordHtml(
+          await makeRecord({
+            keptInside: (_m, docId) => (docId === secretDoc.id ? "Secret" : null),
+            hasWall: true,
+          }),
+        );
+        const walledTrs = figureRowsHtml(htmlWalled);
+        expect(walledTrs).toHaveLength(5);
+
+        // Row 1: walled unit statement
+        expect(walledTrs[0]).toContain("£100");
+        expect(walledTrs[0]).toContain("Kept inside Secret");
+        expect(walledTrs[0]).not.toContain("515");
+        expect(walledTrs[0]).not.toContain("415");
+        expect(walledTrs[0]).not.toContain(publicDoc.name);
+        expect(walledTrs[0]).not.toContain(en["claim.why.unitsMayDiffer"]);
+
+        // Row 2: calculated figure's walled input
+        expect(walledTrs[1]).toContain("= £200");
+        expect(walledTrs[1]).toContain("Kept inside Secret");
+        expect(walledTrs[1]).not.toContain("626");
+        expect(walledTrs[1]).not.toContain("426");
+        expect(walledTrs[1]).not.toContain(en["claim.why.contradicted"]);
+
+        // Row 3: source footing's walled input
+        expect(walledTrs[2]).toContain("£300");
+        expect(walledTrs[2]).toContain("Kept inside Secret");
+        expect(walledTrs[2]).not.toContain("Secret Segment");
+        expect(walledTrs[2]).not.toContain("737");
+
+        // Row 4: Analysis's walled Citation
+        expect(walledTrs[3]).toContain("£400");
+        expect(walledTrs[3]).toContain("Kept inside Secret");
+        expect(walledTrs[3]).not.toContain("848");
+        expect(walledTrs[3]).not.toContain("448");
+        expect(walledTrs[3]).not.toContain(en["claim.why.differsFromAnalysis"]);
+
+        // Row 5: unwalled control
+        expect(walledTrs[4]).toContain("£500");
+        expect(walledTrs[4]).toContain(publicDoc.name);
+        expect(walledTrs[4]).toContain("p. 2");
+        expect(walledTrs[4]).toContain(en["claim.state.supported"]);
+
+        // 3. Reader's reach omitting Secret (no Folder wall): all four rows withhold values,
+        // reasons, and Folder name, while row 5 stays intact.
+        const htmlReach = renderRecordHtml(await makeRecord({ reach: new Set([publicDoc.id]) }));
+        const reachTrs = figureRowsHtml(htmlReach);
+        expect(reachTrs).toHaveLength(5);
+        for (const idx of [0, 1, 2, 3]) {
+          expect(reachTrs[idx]).not.toContain("Secret");
+        }
+        expect(reachTrs[0]).not.toContain("515");
+        expect(reachTrs[1]).not.toContain("626");
+        expect(reachTrs[2]).not.toContain("737");
+        expect(reachTrs[3]).not.toContain("848");
+        expect(reachTrs[4]).toContain(publicDoc.name);
+      } finally {
+        client.doc.destroy();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=check record summary rows ("Documents searched" and "What couldn't be read") withhold walled Document names and non-Document unread file names under a wall without shrinking the unread count; fails_when=either summary gate is removed or unread files with no Document shrink the unread count when a kept-inside Folder exists.
+  test("gates Documents searched and What couldn't be read in PDF and CSV without shrinking the unread count under a wall", async () => {
+    const dataDir = await createTempDataFolder();
+    const out = await createTempDataFolder();
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(checkingModel({}), { printer });
+    await core.setOutputLocation(out);
+    try {
+      const secretFolder = await core.createLibraryGroup({ name: "Secret", description: "" });
+      const publicFolder = await core.createLibraryGroup({ name: "Public", description: "" });
+      const noteFolder = await core.createLibraryGroup({ name: "Client Memo", description: "" });
+
+      const secretPdfPath = join(dataDir, "Secret Ledger.pdf");
+      await writeFile(secretPdfPath, buildPdf([{ lines: ["Secret figures."] }]));
+      const publicPdfPath = join(dataDir, "Public Memo.pdf");
+      await writeFile(publicPdfPath, buildPdf([{ lines: ["Public figures."] }]));
+      const [secretDoc, publicDoc] = await addAndProcess(core, [secretPdfPath, publicPdfPath]);
+      if (!secretDoc || !publicDoc) throw new Error("Expected documents");
+      await core.assignDocumentGroup(secretDoc.id, secretFolder.id);
+      await core.assignDocumentGroup(publicDoc.id, publicFolder.id);
+
+      const mind = await core.createMind({ title: "Summary Gate Note", folderId: noteFolder.id });
+      const client = await connectToMind(core, mind.id);
+      const reqId = randomUUID();
+      const sentence = "Public figures agree with the memo.";
+      try {
+        writeMind(client, [
+          paragraph(
+            randomUUID(),
+            text(sentence, {
+              type: "claimCheck",
+              attrs: {
+                id: randomUUID(),
+                request: reqId,
+                action: "check-against-documents",
+                state: "supported",
+                reason: null,
+                detail: null,
+                providerId: null,
+                modelId: "claude-sonnet",
+                text: sentence,
+                evidence: {
+                  passageId: "p-pub-sum",
+                  documentId: publicDoc.id,
+                  documentName: publicDoc.name,
+                  contentHash: publicDoc.contentHash,
+                  pageFrom: 1,
+                  pageTo: 1,
+                  location: null,
+                  quote: "Public figures.",
+                  check: "found",
+                  checkReason: null,
+                },
+                says: null,
+                unsupported: null,
+                calculation: null,
+                citedCaseUnchecked: false,
+                citedCaseFound: false,
+                scope: {
+                  folderId: noteFolder.id,
+                  widened: false,
+                  chosen: { folderIds: [], tagIds: [], documentIds: [secretDoc.id, publicDoc.id] },
+                },
+                versions: [{ documentId: publicDoc.id, contentHash: publicDoc.contentHash }],
+                excluded: [],
+                checkedAt: CHECKED,
+              },
+            }),
+          ),
+        ]);
+        recordCheckUnread(
+          client.doc,
+          reqId,
+          [
+            {
+              id: publicDoc.id,
+              name: "Public Memo.pdf",
+              reason: "scan",
+              extension: ".pdf",
+              documentId: publicDoc.id,
+              pages: [],
+            },
+            {
+              id: secretDoc.id,
+              name: "Secret Ledger.pdf",
+              reason: "scan",
+              extension: ".pdf",
+              documentId: secretDoc.id,
+              pages: [],
+            },
+            {
+              id: "Blueprint.dwg",
+              name: "Blueprint.dwg",
+              reason: "format",
+              extension: ".dwg",
+              documentId: null,
+              pages: [],
+            },
+            {
+              id: "Floorplan.dwg",
+              name: "Floorplan.dwg",
+              reason: "format",
+              extension: ".dwg",
+              documentId: null,
+              pages: [],
+            },
+          ],
+          new Set([reqId]),
+        );
+        await client.settled();
+
+        const csvSummaryValue = (csv: string, heading: string): string => {
+          const parsed = parseCsv(csv);
+          return parsed.find((r) => r[0] === heading)?.[1] ?? "";
+        };
+        const htmlSummaryValue = (html: string, heading: string): string => {
+          const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          return (
+            html.match(
+              new RegExp(`<tr><th scope="row">${escaped}</th><td>([\\s\\S]*?)</td></tr>`),
+            )?.[1] ?? ""
+          );
+        };
+
+        // 1. Before walling Secret: both Documents searched and all 4 unread files are named.
+        const before = await core.saveCheckRecord(mind.id);
+        if (before.status !== "saved") throw new Error("Expected saved before wall");
+        const csvBefore = readFileSync(
+          join(out, `${before.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const htmlBefore = printed.at(-1)?.body ?? "";
+        for (const searchedCell of [
+          csvSummaryValue(csvBefore, en["checkRecord.summary.folder"]),
+          htmlSummaryValue(htmlBefore, en["checkRecord.summary.folder"]),
+        ]) {
+          expect(searchedCell).toContain("Secret Ledger");
+          expect(searchedCell).toContain("Public Memo");
+        }
+        for (const unreadCell of [
+          csvSummaryValue(csvBefore, en["unread.heading"]),
+          htmlSummaryValue(htmlBefore, en["unread.heading"]),
+        ]) {
+          expect(unreadCell).toContain("4 files couldn’t be read");
+          expect(unreadCell).toContain("Secret Ledger.pdf");
+          expect(unreadCell).toContain("Public Memo.pdf");
+          expect(unreadCell).toContain("Blueprint.dwg");
+          expect(unreadCell).toContain("Floorplan.dwg");
+        }
+
+        // 2. Wall Secret: Documents searched replaces Secret Ledger with "Kept inside Secret";
+        // What couldn't be read drops the walled Document name and both no-Document names while
+        // keeping the total count at 4.
+        await core.updateLibraryGroup(secretFolder.id, {
+          name: secretFolder.name,
+          description: secretFolder.description,
+          keepInside: true,
+        });
+        const walled = await core.saveCheckRecord(mind.id);
+        if (walled.status !== "saved") throw new Error("Expected saved under wall");
+        const csvWalled = readFileSync(
+          join(out, `${walled.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const htmlWalled = printed.at(-1)?.body ?? "";
+        for (const searchedCell of [
+          csvSummaryValue(csvWalled, en["checkRecord.summary.folder"]),
+          htmlSummaryValue(htmlWalled, en["checkRecord.summary.folder"]),
+        ]) {
+          expect(searchedCell).toContain("Public Memo");
+          expect(searchedCell).toContain("Kept inside Secret");
+          expect(searchedCell).not.toContain("Secret Ledger");
+        }
+        for (const unreadCell of [
+          csvSummaryValue(csvWalled, en["unread.heading"]),
+          htmlSummaryValue(htmlWalled, en["unread.heading"]),
+        ]) {
+          expect(unreadCell).toContain("4 files couldn’t be read");
+          expect(unreadCell).toContain("Public Memo.pdf");
+          expect(unreadCell).toContain("and 3 more");
+          expect(unreadCell).not.toContain("Secret Ledger");
+          expect(unreadCell).not.toContain("Blueprint.dwg");
+          expect(unreadCell).not.toContain("Floorplan.dwg");
+        }
+        for (const output of [csvWalled, htmlWalled]) {
+          expect(output).not.toContain("Secret Ledger");
+          expect(output).not.toContain("Blueprint.dwg");
+          expect(output).not.toContain("Floorplan.dwg");
+        }
+
+        // 3. Standalone two unread files with no Document (Blueprint.dwg and Floorplan.dwg) when a
+        // kept-inside Folder exists: count stays 2 ("2 files couldn’t be read"), neither file is
+        // named, and no dangling "and N more" line is printed.
+        const noDocMind = await core.createMind({
+          title: "Unread No-Document Note",
+          folderId: noteFolder.id,
+        });
+        const noDocClient = await connectToMind(core, noDocMind.id);
+        const req2 = randomUUID();
+        try {
+          writeMind(noDocClient, [
+            paragraph(
+              randomUUID(),
+              text(sentence, {
+                type: "claimCheck",
+                attrs: {
+                  id: randomUUID(),
+                  request: req2,
+                  action: "check-against-documents",
+                  state: "supported",
+                  reason: null,
+                  detail: null,
+                  providerId: null,
+                  modelId: "claude-sonnet",
+                  text: sentence,
+                  evidence: {
+                    passageId: "p-pub-sum-2",
+                    documentId: publicDoc.id,
+                    documentName: publicDoc.name,
+                    contentHash: publicDoc.contentHash,
+                    pageFrom: 1,
+                    pageTo: 1,
+                    location: null,
+                    quote: "Public figures.",
+                    check: "found",
+                    checkReason: null,
+                  },
+                  says: null,
+                  unsupported: null,
+                  calculation: null,
+                  citedCaseUnchecked: false,
+                  citedCaseFound: false,
+                  scope: { folderId: noteFolder.id, widened: true },
+                  versions: [{ documentId: publicDoc.id, contentHash: publicDoc.contentHash }],
+                  excluded: [],
+                  checkedAt: CHECKED,
+                },
+              }),
+            ),
+          ]);
+          recordCheckUnread(
+            noDocClient.doc,
+            req2,
+            [
+              {
+                id: "Blueprint.dwg",
+                name: "Blueprint.dwg",
+                reason: "format",
+                extension: ".dwg",
+                documentId: null,
+                pages: [],
+              },
+              {
+                id: "Floorplan.dwg",
+                name: "Floorplan.dwg",
+                reason: "format",
+                extension: ".dwg",
+                documentId: null,
+                pages: [],
+              },
+            ],
+            new Set([req2]),
+          );
+          await noDocClient.settled();
+
+          const savedNoDoc = await core.saveCheckRecord(noDocMind.id);
+          if (savedNoDoc.status !== "saved") throw new Error("Expected saved no-doc unread");
+          const csvNoDoc = readFileSync(
+            join(out, `${savedNoDoc.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+            "utf8",
+          );
+          const htmlNoDoc = printed.at(-1)?.body ?? "";
+          for (const output of [csvNoDoc, htmlNoDoc]) {
+            expect(output).toContain(en["unread.heading"]);
+            expect(output).toContain("2 files couldn’t be read");
+            expect(output).not.toContain("Blueprint.dwg");
+            expect(output).not.toContain("Floorplan.dwg");
+            expect(output).not.toContain("and 2 more");
+          }
+        } finally {
+          noDocClient.doc.destroy();
+        }
+
+        // 4. Reader's reach omitting Secret (no Folder wall): Documents searched omits both
+        // Secret Ledger and the Secret Folder name; unread count stays 4 with no leaked names.
+        await core.updateLibraryGroup(secretFolder.id, {
+          name: secretFolder.name,
+          description: secretFolder.description,
+          keepInside: false,
+        });
+        const docsNow = await core.listDocuments();
+        const maker = createCheckRecord({
+          mind: () => mind,
+          read: (_id, look) => look(client.blocks),
+          providers: async () => [],
+          documents: () => docsNow,
+          keptCitationTexts: () => [],
+          readableQuote: (attrs) => attrs.quote ?? null,
+          scopeItemName: (kind, id) =>
+            kind === "document" ? (docsNow.find((d) => d.id === id)?.name ?? null) : null,
+          localMode: () => false,
+          language: () => "en",
+          printer: null,
+          paper: () => "a4",
+          now: () => NOW,
+          figures: () => [],
+          personId: () => null,
+        });
+        const reached = await maker.build(mind.id, new Set([publicDoc.id]));
+        const csvReach = renderCsv(reached);
+        const htmlReach = renderRecordHtml(reached);
+        for (const output of [csvReach, htmlReach]) {
+          expect(output).toContain("Public Memo");
+          expect(output).not.toContain("Secret Ledger");
+          expect(output).not.toContain("Kept inside Secret");
+          expect(output).not.toContain("Blueprint.dwg");
+          expect(output).not.toContain("Floorplan.dwg");
+          expect(output).toContain("4 files couldn’t be read");
+          expect(output).toContain("and 3 more");
+        }
+      } finally {
+        client.doc.destroy();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=a carried Answer check marks its read set as tracked only when the deciding Citation has verdictDocuments, so rechecking a sibling Citation with extra reads never turns an older Contradicted verdict into a known read set that leaks a walled Document's figure in exported CSV or PDF (#4050); fails_when=trackedBatch uses judged.some(...) and prints the walled Document's figure in CSV or PDF
+  test("withholds an unrecorded deciding Citation verdict in CSV and PDF even when a sibling Citation in the same sentence was rechecked with extra reads (#4050)", async () => {
+    const dir = await createTempDataFolder();
+    const out = await createTempDataFolder();
+    const sources = await createTempDataFolder();
+    const { printed, printer } = fakePrinter();
+    const core = startCore(dir, { printer });
+    try {
+      await core.setOutputLocation(out);
+      const openFolder = await core.createLibraryGroup({ name: "Open Folder", description: "" });
+      const walledFolder = await core.createLibraryGroup({
+        name: "Walled Folder",
+        description: "",
+      });
+      const quoteA = "North Harbor recorded 120 sailings in Q1.";
+      const quoteC = "South Pier logged 44 berths in Q1.";
+      const [openA, openC, extraOpen, ledgerB] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`),
+        await writeSourceFile(sources, "Open C.md", `# Open C\n\n${quoteC}`),
+        await writeSourceFile(sources, "Extra Open.md", "# Extra Open\n\nHarbor addendum."),
+        await writeSourceFile(
+          sources,
+          "Ledger B.md",
+          "# Ledger B\n\nPrivate audit confirmed 987,654 metric tonnes.",
+        ),
+      ]);
+      if (!openA || !openC || !extraOpen || !ledgerB) throw new Error("Expected four documents");
+      await core.assignDocumentGroup(openA.id, openFolder.id);
+      await core.assignDocumentGroup(openC.id, openFolder.id);
+      await core.assignDocumentGroup(extraOpen.id, openFolder.id);
+      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+
+      const leakedFigure = "987,654";
+      const legacyContradictedVerdict = `Private audit says ${leakedFigure} metric tonnes, not 500 sailings.`;
+      const trackedOpenVerdict = "Open schedule says 120 sailings, not 500.";
+
+      const buildMixedAnswer = (c1Tracked: boolean) => ({
+        id: c1Tracked ? "ans-tracked-c1" : "ans-legacy-c1",
+        status: "done" as const,
+        text: "North Harbor logged 500 sailings[^1] across 44 berths[^2].",
+        figures: [],
+        citations: [
+          {
+            marker: 1,
+            passageId: "p-open-a",
+            documentId: openA.id,
+            documentName: openA.name,
+            contentHash: openA.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: quoteA,
+            check: "contradicted" as const,
+            checkReason: null,
+            judgedAt: "2026-11-01T00:00:00.000Z",
+            verdict: c1Tracked ? trackedOpenVerdict : legacyContradictedVerdict,
+            ...(c1Tracked && { verdictDocuments: [openA.id, extraOpen.id] }),
+          },
+          {
+            marker: 2,
+            passageId: "p-open-c",
+            documentId: openC.id,
+            documentName: openC.name,
+            contentHash: openC.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: quoteC,
+            check: "found" as const,
+            checkReason: null,
+            judgedAt: "2026-12-01T00:00:00.000Z",
+            verdictDocuments: [openC.id, extraOpen.id],
+          },
+        ],
+      });
+
+      // Legacy deciding C1 (no verdictDocuments) beside rechecked C2 (with extra open read).
+      const legacyAnswer = buildMixedAnswer(false);
+      const legacyBlocks = withAnswerChecks(pageBlocks(legacyAnswer), legacyAnswer, null);
+      // Tracked deciding C1 (has verdictDocuments containing only open docs) as positive control.
+      const trackedAnswer = buildMixedAnswer(true);
+      const trackedBlocks = withAnswerChecks(pageBlocks(trackedAnswer), trackedAnswer, null);
+
+      const legacyMind = await core.createMind({
+        title: "Mixed legacy deciding",
+        folderId: openFolder.id,
+      });
+      const trackedMind = await core.createMind({
+        title: "Mixed tracked deciding",
+        folderId: openFolder.id,
+      });
+      const legacyClient = await connectToMind(core, legacyMind.id);
+      const trackedClient = await connectToMind(core, trackedMind.id);
+      try {
+        writeMind(legacyClient, legacyBlocks);
+        writeMind(trackedClient, trackedBlocks);
+        await legacyClient.settled();
+        await trackedClient.settled();
+
+        // Wall Document B's folder, then export both Notes as CSV and PDF.
+        await core.updateLibraryGroup(walledFolder.id, {
+          name: walledFolder.name,
+          description: walledFolder.description,
+          keepInside: true,
+        });
+
+        const savedLegacy = await core.saveCheckRecord(legacyMind.id);
+        if (savedLegacy.status !== "saved") throw new Error(`Not saved: ${savedLegacy.status}`);
+        const legacyCsv = readFileSync(
+          join(out, `${savedLegacy.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const legacyHtml = printed.at(-1)?.body ?? "";
+
+        expect(legacyCsv).not.toContain(leakedFigure);
+        expect(legacyHtml).not.toContain(leakedFigure);
+        expect(legacyCsv).toContain(quoteA);
+        expect(legacyHtml).toContain(quoteA);
+
+        // Positive control: when deciding C1 itself recorded its read set (only open docs), its verdict stays.
+        const savedTracked = await core.saveCheckRecord(trackedMind.id);
+        if (savedTracked.status !== "saved") throw new Error(`Not saved: ${savedTracked.status}`);
+        const trackedCsv = readFileSync(
+          join(out, `${savedTracked.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const trackedHtml = printed.at(-1)?.body ?? "";
+
+        expect(trackedCsv).toContain(trackedOpenVerdict);
+        expect(trackedHtml).toContain(trackedOpenVerdict);
+      } finally {
+        legacyClient.doc.destroy();
+        trackedClient.doc.destroy();
       }
     } finally {
       await core.close();

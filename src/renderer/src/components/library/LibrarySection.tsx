@@ -9,6 +9,7 @@ import { useLibraryFolds, useRevealed } from "../../libraryFolds";
 import {
   childrenOf,
   FIRST_ROWS,
+  NARROWING_FIRST_ROWS,
   NOT_IN_A_FOLDER,
   type SearchMatch,
   type LibrarySection as Section,
@@ -55,12 +56,14 @@ export const quietButtonClass =
  * One section of the Library page: a Folder's Documents, or those in no
  * Folder, under a head that folds it and remembers it. A Folder's sub-Folders
  * come first, each opening inline; a long list shows its first Documents, then
- * "Show all N"; while the page is narrowed it lists every match, opening the
- * sub-Folders that hold one.
+ * "Show all N"; while the page is narrowed it opens sub-Folders that hold a
+ * match and shows up to `NARROWING_FIRST_ROWS` matches before "Show all N".
  */
 export function LibrarySection({
   section,
   narrowing,
+  narrowShowingAll,
+  onShowAllNarrowing,
   matches,
   folders,
   counts,
@@ -71,6 +74,9 @@ export function LibrarySection({
 }: {
   section: Section;
   narrowing: boolean;
+  /** Sections and sub-Folders expanded with "Show all" for the current search or filter alone. */
+  narrowShowingAll: ReadonlySet<string>;
+  onShowAllNarrowing(key: string): void;
   /** How each Document matches the search, by its id, while there is one. */
   matches: ReadonlyMap<string, SearchMatch> | null;
   /** Every Folder, in the sidebar's order, its sub-Folders after it. */
@@ -90,15 +96,17 @@ export function LibrarySection({
   const t = useT();
   const language = useLanguage();
   const open = useLibraryFolds((state) => !state.folded.has(section.key));
-  const showingAll = useLibraryFolds((state) => state.showingAll.has(section.key));
+  const savedShowingAll = useLibraryFolds((state) => state.showingAll.has(section.key));
+  const showingAll = narrowing ? narrowShowingAll.has(section.key) : savedShowingAll;
   const element = useRevealed<HTMLDivElement>(section.key);
   const { documents } = section;
   const count = section.folder
     ? (counts.get(section.folder.id) ?? documents.length)
     : documents.length;
-  // While a search narrows the page, the count is the matches, and those are all shown.
+  // While a search narrows the page, matching sub-Folders open inline so none stay counted as collapsed.
   const inSubfolders = narrowing ? 0 : Math.max(0, count - documents.length);
-  const listed = narrowing || showingAll ? documents : documents.slice(0, FIRST_ROWS);
+  const cap = narrowing ? NARROWING_FIRST_ROWS : FIRST_ROWS;
+  const listed = showingAll ? documents : documents.slice(0, cap);
   return (
     // biome-ignore lint/a11y/useSemanticElements: a group of rows in the page's grid, under its head.
     <div
@@ -127,6 +135,8 @@ export function LibrarySection({
               counts={counts}
               documentsOf={documentsOf}
               narrowing={narrowing}
+              narrowShowingAll={narrowShowingAll}
+              onShowAllNarrowing={onShowAllNarrowing}
               matches={matches}
               pathOf={pathOf}
               notSortedOf={notSortedOf}
@@ -149,7 +159,11 @@ export function LibrarySection({
           <button
             type="button"
             data-testid="library-show-all"
-            onClick={() => useLibraryFolds.getState().showAll(section.key)}
+            onClick={() =>
+              narrowing
+                ? onShowAllNarrowing(section.key)
+                : useLibraryFolds.getState().showAll(section.key)
+            }
             className={quietButtonClass}
           >
             {t("library.showAll", { count: formatCount(documents.length, language) })}
@@ -172,6 +186,8 @@ function SubfolderRow({
   counts,
   documentsOf,
   narrowing,
+  narrowShowingAll,
+  onShowAllNarrowing,
   matches,
   pathOf,
   notSortedOf,
@@ -184,6 +200,8 @@ function SubfolderRow({
   counts: ReadonlyMap<string, number>;
   documentsOf(folderId: string): readonly Document[];
   narrowing: boolean;
+  narrowShowingAll: ReadonlySet<string>;
+  onShowAllNarrowing(key: string): void;
   matches: ReadonlyMap<string, SearchMatch> | null;
   pathOf(documentId: string): string | null;
   notSortedOf(documentId: string): ReviewReason | null;
@@ -197,7 +215,10 @@ function SubfolderRow({
   const documents = documentsOf(folder.id);
   const count = counts.get(folder.id) ?? documents.length;
   const element = useRevealed<HTMLDivElement>(folder.id);
-  const toggle = () => useLibraryFolds.getState().toggleSub(folder.id);
+  const toggle = () => {
+    if (narrowing) return;
+    useLibraryFolds.getState().toggleSub(folder.id);
+  };
   const rename = useRename<HTMLButtonElement>(`library-subfolder:${folder.id}`, toggle);
   const object = { kind: "folder", id: folder.id } as const;
   const objectMenu = useObjectMenu(object);
@@ -219,8 +240,10 @@ function SubfolderRow({
         : drop.over
           ? dropIntoClass
           : "";
-  const listed = narrowing ? documents : documents.slice(0, FIRST_ROWS);
-  const showingAll = useLibraryFolds((state) => state.showingAll.has(folder.id));
+  const cap = narrowing ? NARROWING_FIRST_ROWS : FIRST_ROWS;
+  const listed = documents.slice(0, cap);
+  const savedShowingAll = useLibraryFolds((state) => state.showingAll.has(folder.id));
+  const showingAll = narrowing ? narrowShowingAll.has(folder.id) : savedShowingAll;
   const shown = showingAll ? documents : listed;
   const deep = depth > 3 ? path.split(" › ").slice(-2).join(" › ") : null;
   return (
@@ -352,6 +375,8 @@ function SubfolderRow({
               counts={counts}
               documentsOf={documentsOf}
               narrowing={narrowing}
+              narrowShowingAll={narrowShowingAll}
+              onShowAllNarrowing={onShowAllNarrowing}
               matches={matches}
               pathOf={pathOf}
               notSortedOf={notSortedOf}
@@ -370,7 +395,7 @@ function SubfolderRow({
             path={narrowing ? pathOf(doc.id) : null}
           />
         ))}
-      {open && !narrowing && shown.length < documents.length && (
+      {open && shown.length < documents.length && (
         <div
           className="flex min-h-8 items-center border-b border-rule"
           style={{ paddingLeft: indent + 20 }}
@@ -378,7 +403,11 @@ function SubfolderRow({
           <button
             type="button"
             data-testid="library-subfolder-show-all"
-            onClick={() => useLibraryFolds.getState().showAll(folder.id)}
+            onClick={() =>
+              narrowing
+                ? onShowAllNarrowing(folder.id)
+                : useLibraryFolds.getState().showAll(folder.id)
+            }
             className={quietButtonClass}
           >
             {t("library.showAll", { count: formatCount(documents.length, language) })}

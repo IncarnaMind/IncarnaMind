@@ -17,18 +17,19 @@ import {
   type AcpProgram,
   defaultAcpFailure,
   deleteAcpSessions,
+  missingAcpSession,
   runAcpConversation,
   sweepAcpRuns,
 } from "./acpAdapter";
 import { object } from "./agentCommand";
 import {
   hasOpenCodeSubstitution,
-  inspectOpenCodePermissions,
   mergeOpenCodeConfig,
   OPENCODE_STANDALONE_ENV,
   type OPENCODE_UNASKED_MODE,
   openCodeMcpServerFor,
   opencodeVersion,
+  readOpenCodePermissions,
 } from "./opencode";
 import {
   actionOfOpenCodeTool,
@@ -60,6 +61,20 @@ function classifyOpenCodeError(error: unknown): OwnAiFailure {
   return defaultAcpFailure(error);
 }
 
+/**
+ * OpenCode-specific missing-session fallback (#4049): matches `-32002` or OpenCode's wording
+ * identifying the requested session as missing (such as `-32602 "Invalid params: session not found:
+ * ses_..."`), while never swallowing service errors like `"No session database connection is available"`.
+ */
+export function isMissingOpenCodeSession(error: unknown): boolean {
+  if (missingAcpSession(error)) return true;
+  const { code, message } = object(error);
+  if (code === -32601 || typeof message !== "string") return false;
+  return /(?:session(?:\s+\S+)?\s+not found|not found:\s*session|unknown session|\bno such session\b|\bno session\s+(?:found|for|with)\b|^no session$)/i.test(
+    message.trim(),
+  );
+}
+
 export interface OpenCodeConversation extends AcpConversationRun {
   /**
    * Optional cached permission inspector (so `debug agents --standalone` runs once when a
@@ -72,7 +87,7 @@ export interface OpenCodeConversation extends AcpConversationRun {
     inheritedConfigContent: string,
     version: string,
     signal: AbortSignal,
-  ): Promise<typeof OPENCODE_UNASKED_MODE | null>;
+  ): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined>;
 }
 
 async function prepareOpenCodeRun(
@@ -147,6 +162,7 @@ async function prepareOpenCodeRun(
       // when a server is passed here, so `incarnamind_note` comes solely from
       // `OPENCODE_CONFIG_CONTENT` (#3966).
       mcpServers: [],
+      instructions: { kind: "delivered" },
       clientCapabilities: {
         _meta: { "opencode/child-session-updates": true },
       },
@@ -159,7 +175,7 @@ async function prepareOpenCodeRun(
               reportedVersion,
               signal,
             )
-          : inspectOpenCodePermissions(
+          : readOpenCodePermissions(
               run.path,
               run.cwd,
               activeAgent,
@@ -199,11 +215,12 @@ export function deleteOpenCodeSessions(
     ...(notedProcesses && { notedProcesses }),
     beforeDelete: async (binary, checkSignal) =>
       (await opencodeVersion(binary, checkSignal)).kind === "ok",
+    isMissingSession: isMissingOpenCodeSession,
   });
 }
 
 /** OpenCode's own tools that read nothing outside the conversation itself (#4050). */
-export const OPENCODE_CONVERSATION_ONLY_TOOLS: ReadonlySet<string> = new Set(["todowrite"]);
+export const OPENCODE_CONVERSATION_ONLY_TOOLS: ReadonlySet<string> = new Set();
 
 /** OpenCode's program settings for the general ACP adapter. */
 export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
@@ -212,6 +229,7 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
   defaultMode: "build",
   conversationOnlyTools: OPENCODE_CONVERSATION_ONLY_TOOLS,
   classifyError: classifyOpenCodeError,
+  isMissingSession: isMissingOpenCodeSession,
   asks: {
     mergeToolCall: mergeOpenCodeToolCall,
     toolNameOf: openCodeToolName,

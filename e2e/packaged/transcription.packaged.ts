@@ -124,6 +124,75 @@ let app: ElectronApplication | undefined;
 let dataDir = "";
 const folders: string[] = [];
 
+/** Per-500 ms RMS, peak, and clip counts for a captured WAV so a CI failure shows what the speech engine actually received (#1741). */
+function audioEnvelope(label: string, samples: Float32Array): string {
+  const step = MEETING_SAMPLE_RATE / 2;
+  const lines = [
+    `=== ${label} (${samples.length} samples, ${(samples.length / MEETING_SAMPLE_RATE).toFixed(2)}s) ===`,
+  ];
+  for (let start = 0; start < samples.length; start += step) {
+    const end = Math.min(start + step, samples.length);
+    let sumSq = 0;
+    let peak = 0;
+    let clips = 0;
+    for (let i = start; i < end; i++) {
+      const value = samples[i] ?? 0;
+      const mag = Math.abs(value);
+      sumSq += value * value;
+      if (mag > peak) peak = mag;
+      if (mag >= 0.999) clips++;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+    const fromMs = Math.round((start / MEETING_SAMPLE_RATE) * 1000);
+    const toMs = Math.round((end / MEETING_SAMPLE_RATE) * 1000);
+    lines.push(
+      `  ${String(fromMs).padStart(6)}-${String(toMs).padStart(6)} ms  rms=${rms.toFixed(4)}  peak=${peak.toFixed(4)}  clips=${clips}`,
+    );
+  }
+  return lines.join("\n");
+}
+
+/** Attaches captured meeting WAVs, saved VTTs, and per-500 ms audio envelopes before the temp data folder is removed (#1741). */
+async function attachMeetingArtifacts(dataDir: string, testInfo: ReturnType<typeof test.info>) {
+  const envelopes: string[] = [];
+  const meetingsRoot = join(dataDir, "meetings");
+  const meetingIds = (await readdir(meetingsRoot).catch(() => [])).sort();
+  for (const meetingId of meetingIds) {
+    const folder = join(meetingsRoot, meetingId);
+    const files = (await readdir(folder).catch(() => []))
+      .filter((name) => name.endsWith(".wav"))
+      .sort();
+    for (const file of files) {
+      const fullPath = join(folder, file);
+      const bytes = await readFile(fullPath).catch(() => null);
+      if (!bytes) continue;
+      const label = `${meetingId}/${file}`;
+      await testInfo.attach(`captured-${meetingId}-${file}`, {
+        body: bytes,
+        contentType: "audio/wav",
+      });
+      try {
+        envelopes.push(audioEnvelope(label, monoSamples(bytes, fullPath)));
+      } catch (error) {
+        envelopes.push(`=== ${label}: could not decode WAV (${String(error)}) ===`);
+      }
+    }
+  }
+  if (envelopes.length > 0) {
+    const body = envelopes.join("\n\n");
+    await testInfo.attach("audio-envelope.txt", { body, contentType: "text/plain" });
+  }
+  const transcriptsRoot = join(dataDir, "Transcripts");
+  const vtts = (await readdir(transcriptsRoot).catch(() => []))
+    .filter((name) => name.endsWith(".vtt"))
+    .sort();
+  for (const file of vtts) {
+    const body = await readFile(join(transcriptsRoot, file), "utf8").catch(() => null);
+    if (body === null) continue;
+    await testInfo.attach(`transcript-${file}`, { body, contentType: "text/vtt" });
+  }
+}
+
 test.afterEach(async () => {
   const testInfo = test.info();
   await app?.close();
@@ -134,6 +203,7 @@ test.afterEach(async () => {
     const lines = await packagedLogLines(dataDir, /ERROR|WARN|\b(capture|transcript)\./);
     await testInfo.attach("app log", { body: lines.join("\n"), contentType: "text/plain" });
     console.log(lines.slice(-40).join("\n"));
+    await attachMeetingArtifacts(dataDir, testInfo);
   }
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
 });

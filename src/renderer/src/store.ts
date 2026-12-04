@@ -30,6 +30,7 @@ import type {
   Settings,
   SettingsPatch,
   Skill,
+  SkipReason,
   Tag,
   TranscriptSpeakers,
   UnboundFolder,
@@ -49,6 +50,7 @@ import { mindName } from "../../shared/naming";
 import { filingFolder } from "../../shared/searchScope";
 import { tagLinks } from "../../shared/tagLinks";
 import { showOpened } from "./agentOpened";
+import { loadConnectedAgents, refreshRunsHere } from "./askYourAi";
 import { attentionOrder } from "./attention";
 import { canvasOf, loadCanvases } from "./canvases";
 import {
@@ -154,6 +156,8 @@ export interface SkippedFileInfo {
   name: string;
   /** Absolute, for Show in Finder; null for a file a drag named but this computer has no path for. */
   path: string | null;
+  /** Why it was skipped, where the core said (#4032). */
+  reason?: SkipReason;
 }
 
 export interface AppState extends LayoutSlice {
@@ -1043,18 +1047,18 @@ export const useAppStore = create<AppState>()((set, get) => {
     const linkable: LinkingFolder[] = folders.map((path) => ({ path, preview: null, error: null }));
     const skipped: SkippedFileInfo[] = [];
     const seen = new Set<string>();
-    const addSkipped = (name: string, path: string | null) => {
+    const addSkipped = (name: string, path: string | null, reason?: SkipReason) => {
       const key = path ?? name;
       if (seen.has(key)) return;
       seen.add(key);
-      skipped.push({ name, path });
+      skipped.push({ name, path, ...(reason && { reason }) });
     };
     for (const name of notOnDisk) addSkipped(name, null);
-    for (const { path } of result.skipped) {
+    for (const { path, reason } of result.skipped) {
       // A folder (the drop didn't say) can't be added, but can be linked: only a folder has a preview.
       const preview = await core.previewLinkedFolder(path).catch(() => null);
       if (preview) linkable.push({ path, preview, error: null });
-      else addSkipped(fileName(path), path);
+      else addSkipped(fileName(path), path, reason);
     }
     documentUpdates.flush();
     set((state) => {
@@ -1242,6 +1246,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         if (offered?.mindId) await startGettingStarted();
         await get().loadLayout();
         const readAt = new Map<PushedList, number>();
+        refreshRunsHere();
         // In the store at once: the Documents' events after the reply go on top of it, while the
         // rest of loading waits; put in later, it would undo them (#1741).
         const documentsRead = core.listDocuments().then((documents) => {
@@ -1280,6 +1285,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           readList("privacy", core.getPrivacySettings(), readAt),
           documentsRead,
           loadCanvases(),
+          loadConnectedAgents(),
         ]);
         const reloaded = windowLoadedBefore();
         // Minds made before this setting existed count as an earlier launch.

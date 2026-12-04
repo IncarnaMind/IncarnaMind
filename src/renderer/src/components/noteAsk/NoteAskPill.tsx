@@ -7,6 +7,7 @@ type Translate = ReturnType<typeof useT>;
 
 import { mindName } from "../../../../shared/naming";
 import { undoAsked, useAskedState } from "../../askedChanges";
+import { useAgentsToAsk } from "../../askYourAi";
 import { openClaudeCodeSignIn } from "../../claudeCodeInstall";
 import { CheckOnLine } from "../../editor/CheckButton";
 import { pendingIn } from "../../editor/proposalReview";
@@ -298,6 +299,11 @@ export function FailureLine({
   // stopped part way is sent again from its line.
   const again = ask.turnId !== null && sendsAgain(ask.problem) ? askedAgain(ask, turn) : null;
   const retryMindId = ask.mindId || mindId;
+  const noteAgents = useAgentsToAsk(retryMindId);
+  const allAgents = useAgentsToAsk(null);
+  const pairing =
+    noteAgents.find((each) => each.id === ask.pairingId) ??
+    allAgents.find((each) => each.id === ask.pairingId);
   const action: ProblemAction | undefined = readOnly
     ? {
         label: t("noteAsk.allow"),
@@ -307,7 +313,7 @@ export function FailureLine({
             useAppStore.getState().reportError,
           ),
       }
-    : ask.problem === "signed-out"
+    : ask.problem === "signed-out" && pairing?.client === "claude-code"
       ? {
           label: t("noteAsk.signIn"),
           testId: "note-ask-sign-in",

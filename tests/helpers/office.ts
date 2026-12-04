@@ -239,6 +239,8 @@ export interface DocxRunning {
 /** Parts of a .docx, by name ("word/header1.xml"), written as broken XML, as a damaged file has them. */
 interface DocxDamage {
   broken?: readonly string[];
+  /** Files embedded in the text, as Insert › Object keeps a workbook: under word/embeddings/. */
+  embedded?: readonly { name: string; data: Buffer }[];
 }
 
 /**
@@ -316,8 +318,17 @@ export function docxOf(
             ({ id, name, tag }) =>
               `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${tag === "hdr" ? "header" : "footer"}" Target="${name}"/>`,
           )
+          .join("")}${(options.embedded ?? [])
+          .map(
+            ({ name }, index) =>
+              `<Relationship Id="rIdEmbedded${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="embeddings/${name}"/>`,
+          )
           .join("")}</Relationships>`,
       },
+      ...(options.embedded ?? []).map(({ name, data }) => ({
+        name: `word/embeddings/${name}`,
+        data,
+      })),
       {
         name: "word/document.xml",
         data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W} ${R}><w:body>${body}${lastSection}</w:body></w:document>`,
@@ -355,6 +366,71 @@ export function encryptedOfficeFile(): Buffer {
   const header = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
   const name = Buffer.from("EncryptedPackage", "utf16le");
   return Buffer.concat([header, Buffer.alloc(504), name, Buffer.alloc(64)]);
+}
+
+/**
+ * An OLE compound file with a directory (MS-CFB, 512-byte sectors): the streams at its top, and
+ * storages each holding streams, as an object embedded in a file keeps them. Its streams are
+ * empty: only what its directory names is read.
+ */
+export function compoundFile(top: string[], storages: Record<string, string[]> = {}): Buffer {
+  const NONE = 0xffffffff;
+  const END = 0xfffffffe;
+  const entries: { name: string; type: number; right: number; child: number }[] = [
+    { name: "Root Entry", type: 5, right: NONE, child: NONE },
+  ];
+  const chain = (members: { name: string; type: number; children?: string[] }[]): number => {
+    let first = NONE;
+    let previous: (typeof entries)[number] | null = null;
+    for (const { name, type, children } of members) {
+      const entry = { name, type, right: NONE, child: NONE };
+      const index = entries.push(entry) - 1;
+      if (children) entry.child = chain(children.map((child) => ({ name: child, type: 2 })));
+      if (previous) previous.right = index;
+      else first = index;
+      previous = entry;
+    }
+    return first;
+  };
+  (entries[0] as (typeof entries)[number]).child = chain([
+    ...top.map((name) => ({ name, type: 2 })),
+    ...Object.entries(storages).map(([name, children]) => ({ name, type: 1, children })),
+  ]);
+  const directorySectors = Math.ceil(entries.length / 4);
+  const file = Buffer.alloc(512 * (2 + directorySectors));
+  Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(file, 0);
+  file.writeUInt16LE(0x3e, 24);
+  file.writeUInt16LE(3, 26);
+  file.writeUInt16LE(0xfffe, 28);
+  file.writeUInt16LE(9, 30);
+  file.writeUInt16LE(6, 32);
+  file.writeUInt32LE(1, 44);
+  file.writeUInt32LE(1, 48);
+  file.writeUInt32LE(0x1000, 56);
+  file.writeUInt32LE(END, 60);
+  file.writeUInt32LE(END, 68);
+  file.writeUInt32LE(0, 76);
+  for (let at = 1; at < 109; at++) file.writeUInt32LE(NONE, 76 + at * 4);
+  const fat = 512;
+  for (let at = 0; at < 128; at++) file.writeUInt32LE(NONE, fat + at * 4);
+  file.writeUInt32LE(0xfffffffd, fat);
+  for (let sector = 1; sector <= directorySectors; sector++) {
+    file.writeUInt32LE(sector === directorySectors ? END : sector + 1, fat + sector * 4);
+  }
+  for (let index = 0; index < directorySectors * 4; index++) {
+    const at = 1024 + index * 128;
+    const entry = entries[index];
+    file.writeUInt32LE(NONE, at + 68);
+    file.writeUInt32LE(entry?.right ?? NONE, at + 72);
+    file.writeUInt32LE(entry?.child ?? NONE, at + 76);
+    if (!entry) continue;
+    file.write(entry.name, at, "utf16le");
+    file.writeUInt16LE((entry.name.length + 1) * 2, at + 64);
+    file.writeUInt8(entry.type, at + 66);
+    file.writeUInt8(1, at + 67);
+    file.writeUInt32LE(END, at + 116);
+  }
+  return file;
 }
 
 /** An OLE compound file without one: a Word 97–2003 file renamed .docx. */

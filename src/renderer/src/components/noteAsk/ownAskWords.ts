@@ -214,6 +214,9 @@ export function doingOf(
     return started ? t(started) : t(AGENT_DOING[doing.tool], { summary: "", agent: ask.agent });
   }
   if (doing.kind === "quoting") return t("noteAsk.doing.cite.from", { document: doing.document });
+  if (doing.kind === "checking") {
+    return t("badge.checking", { done: doing.done, total: doing.total });
+  }
   if (doing.kind === "said") return t("noteAsk.doing.reply");
   const key = AGENT_DOING[doing.tool];
   const started = AGENT_STARTED[doing.tool];
@@ -236,6 +239,8 @@ const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
+  "qwen-code": "Qwen Code",
+  "kimi-code": "Kimi Code",
 };
 
 /**
@@ -506,7 +511,11 @@ export const saidInReply = (said: string, reply: string): boolean => {
  */
 export const ASKS_NOTHING: ReadonlySet<string> = new Set([
   "auto",
+  "autoEdit",
+  "auto_edit",
+  "auto-edit",
   "bypassPermissions",
+  "yolo",
   // Codex's approval policy (reused by OpenCode when write, edit or shell runs unasked), Codex's
   // full access, and a reviewer of its own that decides in the User's place.
   "never",

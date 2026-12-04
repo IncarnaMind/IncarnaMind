@@ -445,6 +445,9 @@ describe("the AI a file on the card steers", () => {
       expect(doingOf({ ...oc, quiet: true, doing: null }, t)).toBe(
         t("noteAsk.pill.quiet", { agent: "OpenCode" }),
       );
+      expect(doingOf({ ...oc, doing: { kind: "checking", done: 12, total: 50 } }, t)).toBe(
+        t("badge.checking", { done: 12, total: 50 }),
+      );
     }
   });
 });

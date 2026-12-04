@@ -16,8 +16,6 @@
  * The settings are per device: nothing stored is the default, null is off.
  * A key is in the keychain, never in SQLite.
  */
-import { createCohere } from "@ai-sdk/cohere";
-import { createVoyage } from "@ai-sdk/voyage";
 import { type RerankingModel as AiSdkRerankingModel, rerank } from "ai";
 import {
   type ConnectionTestResult,
@@ -35,6 +33,7 @@ import type { Secrets } from "../secrets";
 import { createSendGate, gateStop } from "../sendGate";
 import type { SettingsStore } from "../settings";
 import { parseApiKey, readApiKey, storedApiKey } from "./apiKey";
+import { lazyRerankingModel } from "./lazyModel";
 import { classifyProviderError } from "./providerErrors";
 import { RERANK_SERVICES } from "./rerankServices";
 
@@ -52,8 +51,14 @@ export type RerankingModelFactory = (spec: RerankingModelSpec) => ApiRerankingMo
 /** The AI SDK provider for each service. */
 export const createAiSdkRerankingModel: RerankingModelFactory = ({ kind, apiKey, modelId }) =>
   kind === "cohere"
-    ? createCohere({ apiKey }).reranking(modelId)
-    : createVoyage({ apiKey }).reranking(modelId);
+    ? lazyRerankingModel("cohere.reranking", modelId, async () => {
+        const { createCohere } = await import("@ai-sdk/cohere");
+        return createCohere({ apiKey }).reranking(modelId);
+      })
+    : lazyRerankingModel("voyage.reranking", modelId, async () => {
+        const { createVoyage } = await import("@ai-sdk/voyage");
+        return createVoyage({ apiKey }).reranking(modelId);
+      });
 
 /** The data the "rerank" flow sends. */
 const RERANK_FLOW_SENDS = ["queries", "passages"] as const;

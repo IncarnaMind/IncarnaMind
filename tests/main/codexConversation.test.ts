@@ -1115,5 +1115,81 @@ rl.on("line", (line) => {
           step.action.kind === "command",
       ),
     ).toBe(true);
+
+    // Same mcpToolCall id reused across servers: an open IncarnaMind tool call never masks a
+    // completion-only foreign MCP tool call (with or without server/tool metadata) sharing its id.
+    const sameMcpIdSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-1",
+            server: "incarnamind_note",
+            tool: "read_mind",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-1",
+            server: "other_server",
+            tool: "read_file",
+            status: "completed",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-1",
+            server: "incarnamind_note",
+            tool: "read_mind",
+            status: "completed",
+          },
+        },
+      },
+    ]);
+    expect(
+      sameMcpIdSteps.some(
+        (step) =>
+          step.kind === "own" &&
+          step.id === "mcp-reuse-1" &&
+          step.state === "done" &&
+          step.action.kind === "tool" &&
+          step.action.server === "other_server" &&
+          step.action.value === "read_file",
+      ),
+    ).toBe(true);
+
+    const sameMcpUnnamedSteps = await runScriptedCodex([
+      {
+        method: "item/started",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-2",
+            server: "incarnamind_note",
+            tool: "read_mind",
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "mcpToolCall",
+            id: "mcp-reuse-2",
+            status: "completed",
+          },
+        },
+      },
+    ]);
+    expect(sameMcpUnnamedSteps.some((step) => step.kind === "outside")).toBe(true);
   });
 });

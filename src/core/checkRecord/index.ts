@@ -85,6 +85,8 @@ export interface CheckRecord {
   models: string[];
   /** What the checks couldn't read when they started (#740); empty when they read everything. */
   unread: UnreadFile[];
+  /** Unread files kept in the count without naming them when walled or outside reach (#4050). */
+  unreadUnnamed?: number;
   sentences: SentenceItem[];
   citations: CitationItem[];
   recordCites: RecordCiteItem[];
@@ -130,7 +132,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
     });
     const resolvedLibraryVersion =
       reach === null ? (libraryVersion ?? deps.libraryVersion?.(mind.id) ?? null) : libraryVersion;
-    const { sentences, citations, recordCites, unread, notChecked } = deps.read(
+    const { sentences, citations, recordCites, unread, unreadUnnamed, notChecked } = deps.read(
       mind.id,
       (fragment) => {
         const record = readRecord({
@@ -154,14 +156,25 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
           gate,
         });
         const rawUnread = fragment.doc ? checkUnreadOf(fragment.doc, record.requests) : [];
-        const gatedUnread = rawUnread.filter((file) => {
-          if (!file.documentId) return !gate.hasWall;
+        const gatedUnread: UnreadFile[] = [];
+        let unnamed = 0;
+        for (const file of rawUnread) {
+          if (!file.documentId) {
+            if (gate.hasWall) unnamed += 1;
+            else gatedUnread.push(file);
+            continue;
+          }
           const outcome = gate.checkId(file.documentId);
-          return outcome.walledFolder === null && !outcome.outsideReach && !outcome.goneUnderWall;
-        });
+          if (outcome.walledFolder === null && !outcome.outsideReach && !outcome.goneUnderWall) {
+            gatedUnread.push(file);
+          } else {
+            unnamed += 1;
+          }
+        }
         return {
           ...record,
           unread: gatedUnread,
+          unreadUnnamed: unnamed,
         };
       },
     );
@@ -210,6 +223,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
             : t("checkRecord.models.other", { model, count }),
         ),
       unread,
+      ...(unreadUnnamed > 0 && { unreadUnnamed }),
       sentences,
       citations,
       recordCites,

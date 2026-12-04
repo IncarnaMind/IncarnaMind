@@ -86,13 +86,15 @@ const DEFLATED = 8;
 /** The signature of an OLE compound file. */
 const CFB_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
-/** "EncryptedPackage" in UTF-16LE: the stream an encrypted Office file keeps its package in. */
-const ENCRYPTED_PACKAGE = (() => {
-  const name = "EncryptedPackage";
+/** A compound file's stream name as its directory writes it: UTF-16LE. */
+export function streamName(name: string): Uint8Array {
   const bytes = new Uint8Array(name.length * 2);
   for (let index = 0; index < name.length; index++) bytes[index * 2] = name.charCodeAt(index);
   return bytes;
-})();
+}
+
+/** The stream an encrypted Office file keeps its package in. */
+const ENCRYPTED_PACKAGE = streamName("EncryptedPackage");
 
 function startsWith(bytes: Uint8Array, prefix: readonly number[]): boolean {
   return prefix.every((byte, index) => bytes[index] === byte);
@@ -101,7 +103,11 @@ function startsWith(bytes: Uint8Array, prefix: readonly number[]): boolean {
 /** Whether the bytes are an OLE compound file: a legacy binary Office file, or an encrypted one. */
 export const isCompoundFile = (bytes: Uint8Array): boolean => startsWith(bytes, CFB_SIGNATURE);
 
-function contains(bytes: Uint8Array, needle: Uint8Array): boolean {
+/** Whether a compound file holds an encrypted Office package: one locked with a password. */
+export const isEncryptedPackage = (bytes: Uint8Array): boolean =>
+  isCompoundFile(bytes) && contains(bytes, ENCRYPTED_PACKAGE);
+
+export function contains(bytes: Uint8Array, needle: Uint8Array): boolean {
   const first = needle[0] as number;
   for (let at = bytes.indexOf(first); at >= 0 && at <= bytes.length - needle.length; ) {
     let index = 1;
@@ -319,7 +325,7 @@ export function openPackage(bytes: Uint8Array): ZipArchive {
   const refused = packageSizeError(bytes.byteLength);
   if (refused) throw refused;
   if (startsWith(bytes, CFB_SIGNATURE)) {
-    if (contains(bytes, ENCRYPTED_PACKAGE)) {
+    if (isEncryptedPackage(bytes)) {
       throw new ExtractionError("password-protected", "The file is encrypted with a password.");
     }
     throw new ExtractionError(

@@ -244,7 +244,7 @@ describe("pictures and charts in a Note an outside agent writes (#3413)", () => 
     expect(markdown).toContain("![Drawn](shown in the Note; its data is left out here)");
     expect(markdown).not.toContain("data:");
     expect(markdown).toMatch(
-      /\| Pears \| 610\[\^\d+\] \|\n\n```chart\n\{"kind":"bar","title":"Tonnes picked, 2026"\}\n```\n/,
+      /\| Pears \| 610 \[cite:[a-z0-9]+\]\[\^\d+\] \|\n\n```chart\n\{"kind":"bar","title":"Tonnes picked, 2026"\}\n```\n/,
     );
     expect(markdown.match(/\| Apples \|/g)).toHaveLength(1);
 
@@ -939,7 +939,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     expect(whole).toContain(
       "![Orchard map](shown in the Note; its data is left out here)\n\n| Fruit | Picked in 2026 (tonnes) |",
     );
-    expect(whole).toMatch(/\| Pears \| 610\[\^\d+\] \|\n\n```chart\n/);
+    expect(whole).toMatch(/\| Pears \| 610 \[cite:[a-z0-9]+\]\[\^\d+\] \|\n\n```chart\n/);
     expect(whole).toContain(`${FENCE}\n`);
     expect(whole.match(/\| Apples \|/g)).toHaveLength(1);
     expect(whole).not.toContain("data:");

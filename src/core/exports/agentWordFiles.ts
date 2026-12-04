@@ -40,8 +40,7 @@ import {
 import { safeFileName } from "../fileNames";
 import { insertBlocks } from "../noteAdding";
 import type { OutputFiles } from "../outputFiles";
-import { type AgentWordFile, forAgent, textsOfFile } from "./wordPatch/forAgent";
-import { knownIn, vocabularyOf } from "./wordPatch/forAgentWords";
+import type { AgentWordFile } from "./wordPatch/forAgent";
 
 /** A Note as an export and its citation style read it: one stored, or a copy nothing stores. */
 export interface NoteReader {
@@ -121,11 +120,12 @@ const MOVED_OR_DELETED = new RegExp(`^${WORD_CHANGE_ID}w:(?:del|moveFrom|moveTo)
  * Why the cleaned file isn't the agent's: a part not cleaned, a text the agent wasn't given or a
  * link the Note doesn't hold, by the part's name only; null when it is.
  */
-function unconfirmed(
+async function unconfirmed(
   file: Extract<AgentWordFile, { kind: "written" }>,
   given: string,
   also: readonly string[],
-): { part: string; why: string } | null {
+): Promise<{ part: string; why: string } | null> {
+  const { knownIn, vocabularyOf } = await import("./wordPatch/forAgentWords");
   const vocabulary = vocabularyOf([given, ...also]);
   const links = linksIn(given);
   for (const { part, texts } of file.texts) {
@@ -184,6 +184,7 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
     if (report?.notKept.some((each) => each.kind === "edit")) {
       return writtenNew("document", "an edit the export couldn't write");
     }
+    const { forAgent, textsOfFile } = await import("./wordPatch/forAgent");
     const file = await forAgent(exported.data, { furniture: report?.furnitureParts ?? [] });
     if (file.kind === "unkept") {
       if (file.error !== undefined) {
@@ -195,10 +196,10 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
       return writtenNew(file.part, file.why);
     }
     const given = deps.given(mindId);
-    if (unconfirmed(file, given, []) === null) return { data: file.data, named: [] };
+    if ((await unconfirmed(file, given, [])) === null) return { data: file.data, named: [] };
     // Words IncarnaMind writes of the Note in any Word file, such as a Citation's footnote.
     written = await anew();
-    const still = unconfirmed(file, given, await textsOfFile(written.exported.data));
+    const still = await unconfirmed(file, given, await textsOfFile(written.exported.data));
     return still === null ? { data: file.data, named: [] } : writtenNew(still.part, still.why);
   };
 

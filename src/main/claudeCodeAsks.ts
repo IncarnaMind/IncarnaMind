@@ -182,10 +182,7 @@ export function actionOf(
 }
 
 /** Claude Code's own tools that read nothing outside the conversation itself (#4050). */
-export const CLAUDE_CODE_CONVERSATION_ONLY_TOOLS: ReadonlySet<string> = new Set([
-  "TodoWrite",
-  "ToolSearch",
-]);
+export const CLAUDE_CODE_CONVERSATION_ONLY_TOOLS: ReadonlySet<string> = new Set(["ToolSearch"]);
 
 /** Whether a call is one of IncarnaMind's own Tools, which never ask. */
 export const oursIn = (server: string) => (name: unknown) =>

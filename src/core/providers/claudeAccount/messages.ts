@@ -3,9 +3,9 @@
  * `../signedFetch` signs them, the profile's additions first; refusals become
  * `SignInRouteError`. Everything else is the AI SDK's Anthropic model.
  */
-import { createAnthropic } from "@ai-sdk/anthropic";
 import { isRecord } from "../../errors";
 import type { OAuthCredentials } from "../../oauthAccount";
+import { lazyLanguageModel } from "../lazyModel";
 import type { ChatLanguageModel } from "../models";
 import { ClaudePlanLimitError, SignInRouteError } from "../providerErrors";
 import { createSignedFetch, errorOf, isAnswer, type RequestTransform } from "../signedFetch";
@@ -135,10 +135,19 @@ export function createClaudeAccountChatModel(options: {
   request: RequestTransform;
   fetch?: typeof globalThis.fetch;
 }): ChatLanguageModel {
-  return createAnthropic({
-    baseURL: options.baseUrl,
-    // Replaced by the sign-in's access token in every request; never read from the environment.
-    apiKey: "claude-account",
-    fetch: createAccountFetch(options.credentials, options.request, options.baseUrl, options.fetch),
-  })(options.modelId);
+  const accountFetch = createAccountFetch(
+    options.credentials,
+    options.request,
+    options.baseUrl,
+    options.fetch,
+  );
+  return lazyLanguageModel("anthropic.messages", options.modelId, async () => {
+    const { createAnthropic } = await import("@ai-sdk/anthropic");
+    return createAnthropic({
+      baseURL: options.baseUrl,
+      // Replaced by the sign-in's access token in every request; never read from the environment.
+      apiKey: "claude-account",
+      fetch: accountFetch,
+    })(options.modelId);
+  });
 }

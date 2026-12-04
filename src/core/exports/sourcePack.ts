@@ -15,7 +15,7 @@ import { citedPageKey } from "../citedPages";
 import type { Language } from "../language";
 import type { Block, Footnote, Inline } from "../mindText";
 import { isBlank } from "./citations";
-import { escapeHtml } from "./printHtml";
+import { escapeHtml } from "./escapeHtml";
 
 /** A Citation in the Mind, with the number its marker shows there. */
 export interface PackCitation {

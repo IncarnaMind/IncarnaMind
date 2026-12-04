@@ -25,6 +25,7 @@ import { keptBytes, told } from "./keptBytes";
 import {
   agentSteering,
   codexHomeOf,
+  kimiHomeOf,
   opencodeConfigFileOf,
   opencodeConfigOf,
   opencodeDataOf,
@@ -162,6 +163,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     opencodeData: opencodeDataOf(environment),
     opencodeConfigFile: opencodeConfigFileOf(environment),
     opencodeDb: opencodeDbOf(environment),
+    kimiHome: kimiHomeOf(environment),
   };
   const asking: Asking = {
     places,
@@ -444,7 +446,10 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   const itemKey = (item: Record<string, unknown>) => {
     const id = text(item.id);
     const type = text(item.type);
-    return id !== "" ? `${type}\u0000${id}` : "";
+    if (id === "") return "";
+    return type === "mcpToolCall"
+      ? `${type}\u0000${text(item.server)}\u0000${id}`
+      : `${type}\u0000${id}`;
   };
 
   const itemStarted = (item: Record<string, unknown>) => {

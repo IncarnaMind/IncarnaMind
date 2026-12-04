@@ -618,10 +618,6 @@ describe("an outside agent's proposed changes (#352)", () => {
       [[{ paragraph: "¶9", text: "x" }], "¶9 isn’t in the note: its paragraphs are ¶1 to ¶2."],
       [[{ paragraph: "¶2a", text: "x" }], /“¶2a” isn’t a paragraph’s name/],
       [
-        [{ paragraph: "¶+", text: "x" }],
-        "¶+ adds after the change before it: name a paragraph first (the last is ¶2, so ¶2+ adds at the end), or write at the top of the note with ¶0+.",
-      ],
-      [
         [
           { paragraph: "¶2", text: "x" },
           { paragraph: "¶2", remove: true },
@@ -658,7 +654,6 @@ describe("an outside agent's proposed changes (#352)", () => {
     ).toEqual([
       null,
       "changed",
-      "invalid",
       "invalid",
       "invalid",
       "invalid",
@@ -720,7 +715,7 @@ describe("an outside agent's proposed changes (#352)", () => {
     for (const [paragraph, said] of [
       [
         "¶2a",
-        "“¶2a”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加（这篇笔记的最后一段是 ¶1），用 ¶+ 在上一处修改之后添加。",
+        "“¶2a”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加（这篇笔记的最后一段是 ¶1），用 ¶end+ 添加在末尾，或用 ¶+ 在上一处修改之后添加。",
       ],
       ["¶9", "笔记中没有 ¶9：¶0 是标题，段落为 ¶1 到 ¶1。"],
     ] as const) {
@@ -1347,11 +1342,6 @@ describe("an outside agent's proposed changes (#352)", () => {
       });
     const fine = { paragraph: "¶2", text: "Neap tides are the smallest." };
     expect(
-      refusal(await propose([fine, { paragraph: "¶1", text: `Costs were $5 ${spring} and $6.` }])),
-    ).toBe(
-      "In ¶1, a Citation sits between two dollar signs, which read as a formula: write it outside them.",
-    );
-    expect(
       refusal(
         await propose([fine, { paragraph: "¶1", text: "Costs rose.\n| a | b |\nnot a row" }]),
       ),
@@ -1364,11 +1354,12 @@ describe("an outside agent's proposed changes (#352)", () => {
       "In ¶2+, a Citation sits where it can’t stay one, such as in a formula or a link’s address: write it after the words it cites.",
     );
     expect(pendingProposals(client.blocks)).toEqual([]);
-    // Outside the formulas, the same token cites, in a rewrite and in new paragraphs.
+    // Money figures around a Citation are never read as a formula, and outside real formulas the
+    // same token cites in both rewrites and new paragraphs (#4033).
     structured<Proposed>(
       await propose([
         fine,
-        { paragraph: "¶1", text: `Costs were $5 and $6 ${spring}.` },
+        { paragraph: "¶1", text: `Costs were $328,523 ${spring} and $84,600.` },
         { paragraph: "¶2+", text: `Costs rose by $x$ ${spring}.` },
       ]),
     );

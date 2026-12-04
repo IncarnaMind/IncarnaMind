@@ -76,6 +76,7 @@ import { RESEARCH_TASK } from "../shared/research";
 import { folderScope, hasSearchScope, NO_SCOPE, type ScopeKind } from "../shared/searchScope";
 import { SPEAKER_ME, SPEAKER_THEM } from "../shared/speakers";
 import { cueTarget } from "../shared/units";
+import { isOlderOffice, newerFormatOf } from "../shared/unreadFiles";
 import { readVerification, verificationOf, writeVerification } from "../shared/verification";
 import { wordFileOf } from "../shared/wordFiles";
 import { wordFontsOf, wordLookOf } from "../shared/wordLook";
@@ -98,6 +99,7 @@ import { createFileCiting } from "./agents/citedFiles";
 import { NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { createNoteCheckShares } from "./agents/noteCheckShares";
 import {
   addOwnAiReplyCitedUnits,
   addOwnAiReplyCitedVersions,
@@ -154,6 +156,8 @@ import type { LiveTranscript } from "./answers/liveTranscript";
 import {
   type AddDocumentsResult,
   type AddedToNote,
+  AGENT_CLIENT_IDS,
+  type AgentClientId,
   type AgentOpened,
   type AgentPairing,
   type AnnotationColour,
@@ -214,6 +218,7 @@ import {
   RECENTLY_DELETED_DAYS,
   type RecheckCitationInput,
   type RecheckResult,
+  type RecordAiUseInput,
   type SavedExport,
   type SavedFile,
   type ScannedQuoteInput,
@@ -280,6 +285,7 @@ import { hashBytes, isGone, kindOf, statIdentity } from "./documents/files";
 import { openWordPackage } from "./documents/formats/docxPackage";
 import { readPageSetup } from "./documents/formats/docxPages";
 import { extractPptx } from "./documents/formats/pptx";
+import { contentKindOf } from "./documents/formats/sniff";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
 import { createOwnFiles } from "./documents/ownFiles";
@@ -543,7 +549,6 @@ import {
   QWEN3_ASR_0_6B,
   TRANSCRIPTION_SPEED,
 } from "./transcription/model";
-import { inScript } from "./transcription/script";
 import { createSpeakerModel } from "./transcription/speakerModel";
 import { inToldSpelling, wordsInToldSpelling } from "./transcription/spelling";
 import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
@@ -1037,7 +1042,11 @@ export function createCore(adapters: CoreAdapters): Core {
       return newest ? { ...mind, supersededBy: newest } : mind;
     });
   };
-  const mindsChanged = () => events.emit("minds.changed", listedMinds());
+  let agentsMindsChanged = () => {};
+  const mindsChanged = () => {
+    agentsMindsChanged();
+    events.emit("minds.changed", listedMinds());
+  };
   function renameJoinedTranscripts(mind: Mind): void {
     const transcripts = documents.rows().filter((each) => each.meetingMindId === mind.id);
     if (transcripts.length === 0) return;
@@ -1169,6 +1178,9 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: (status) => events.emit("aiUse.changed", status),
     reportError: (error) => console.error(error),
   });
+  const recordAllAiUse = (inputs: readonly RecordAiUseInput[]) => {
+    aiUse.recordAll(inputs);
+  };
   // A writing suggestion the User accepted (#282). It holds no Block ids: the words went into
   // the paragraph being written, so there is nothing to follow, only the use to record.
   events.on("suggestion.accepted", (accepted) => {
@@ -2449,7 +2461,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const askedChanges = createAskedChanges(content, {
     now,
     requireMind: (mindId) => writableMind(mindId).id,
-    recordAiUse: (inputs) => void aiUse.record(inputs),
+    recordAiUse: (inputs) => recordAllAiUse(inputs),
     checkpoint: (mindId) => checkpoints.save(mindId, "accept"),
     reportError: (mindId, error) =>
       console.error(`AI use recording failed for Mind ${mindId}:`, error),
@@ -3633,7 +3645,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     defaultModel: () => settings.get().user.chatModel,
     modelInUse: (own) => chat.modelInUse(own),
-    recordAiUse: (inputs) => void aiUse.record(inputs),
+    recordAiUse: (inputs) => recordAllAiUse(inputs),
     chat,
     ...(adapters.checkPaths && { checkPaths: adapters.checkPaths }),
     consent,
@@ -3772,7 +3784,7 @@ export function createCore(adapters: CoreAdapters): Core {
       };
     },
     mindFolder: (mindId) => minds.get(mindId).folderId,
-    recordAiUse: (inputs) => void aiUse.record(inputs),
+    recordAiUse: (inputs) => recordAllAiUse(inputs),
     now: () => adapters.now?.() ?? new Date(),
   });
 
@@ -5822,6 +5834,8 @@ export function createCore(adapters: CoreAdapters): Core {
       partsOf: (meetingId) => listParts(meetingFolder(dataDir, meetingId)),
       log: adapters.log ?? silentLogger,
     });
+  let loadedInScript: typeof import("./transcription/script").inScript | null = null;
+  let scriptLoad: Promise<boolean> | null = null;
   const transcripts =
     transcriber &&
     transcriptionModel &&
@@ -5888,11 +5902,31 @@ export function createCore(adapters: CoreAdapters): Core {
           },
           first,
         ),
-      lineText: (text, words) =>
-        inScript(inToldSpelling(text, words), settings.get().chineseScript, words),
+      prepareLineText: () => {
+        if (loadedInScript) return Promise.resolve(true);
+        scriptLoad ??= import("./transcription/script")
+          .then((mod) => {
+            loadedInScript = mod.inScript;
+            return true;
+          })
+          .catch((error: unknown) => {
+            scriptLoad = null;
+            (adapters.log ?? silentLogger).warn("transcript.scriptLoadFailed", {
+              error: error instanceof Error ? error.name : "unknown",
+            });
+            return false;
+          });
+        return scriptLoad;
+      },
+      lineText: (text, words) => {
+        const spelled = inToldSpelling(text, words);
+        return loadedInScript
+          ? loadedInScript(spelled, settings.get().chineseScript, words)
+          : spelled;
+      },
       lineWords: (text, heard, words) =>
         wordsInToldSpelling(text, heard, words).map((word) =>
-          inScript(word, settings.get().chineseScript, words),
+          loadedInScript ? loadedInScript(word, settings.get().chineseScript, words) : word,
         ),
       purgedPaths: () =>
         db
@@ -7506,7 +7540,7 @@ export function createCore(adapters: CoreAdapters): Core {
       checkpoint: (mindId) => {
         checkpoints.save(mindId, "accept");
       },
-      recordAiUse: (inputs) => void aiUse.record(inputs),
+      recordAiUse: (inputs) => recordAllAiUse(inputs),
       noteChanged: (change) => events.emit("agents.noteChanged", change),
       ...(adapters.agents?.openNoteEditor && { openNoteEditor: adapters.agents.openNoteEditor }),
       mindMarkdown: agentMarkdown,
@@ -7547,7 +7581,7 @@ export function createCore(adapters: CoreAdapters): Core {
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
-      giveBack: (task, share) => checks.giveBackOutside(task, share),
+      giveBack: (task, share, redoIds) => checks.giveBackOutside(task, share, redoIds),
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
       keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
       markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
@@ -7620,6 +7654,7 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   agentsLocalModeChanged = () => agents.localModeChanged();
   agentsModelChanged = (ready) => agents.modelChanged(ready);
+  agentsMindsChanged = () => agents.mindsChanged();
   agents.start().catch((error: unknown) => console.error(error));
   // Setting IncarnaMind up in the User's agent, from Settings → AI.
   const agentSetup = createAgentSetup({
@@ -8018,10 +8053,21 @@ export function createCore(adapters: CoreAdapters): Core {
       releaseWholeTablesIfIdle();
     }
   };
+  const noteCheckShares = createNoteCheckShares();
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix, stoppedFor) =>
+    checkGrant: (
+      pairingId,
+      mindId,
+      stopped,
+      share,
+      called,
+      onRepeated,
+      runPrefix,
+      stoppedFor,
+      onShareTask,
+    ) =>
       agents.checkGrant(
         pairingId,
         mindId,
@@ -8031,7 +8077,9 @@ export function createCore(adapters: CoreAdapters): Core {
         onRepeated,
         runPrefix,
         stoppedFor,
+        onShareTask,
       ),
+    acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: (
       pairingId,
       turnId,
@@ -8118,9 +8166,19 @@ export function createCore(adapters: CoreAdapters): Core {
     noteStatus: hostedNoteStatus,
     agentName: (pairingId) =>
       agents.settings().pairings.find((each) => each.id === pairingId)?.name ?? "Claude Code",
+    agentClient: (pairingId) => {
+      const client = agents.settings().pairings.find((each) => each.id === pairingId)?.client;
+      return typeof client === "string" && (AGENT_CLIENT_IDS as readonly string[]).includes(client)
+        ? (client as AgentClientId)
+        : null;
+    },
     liveMeeting: liveMeetingOf,
     language: () => LANGUAGE_NAMES[settings.get().language],
     checksWritten: () => settings.get().user.checkAssistantWrites,
+    acquireShare: (mindId, numbering) => noteCheckShares.acquire(mindId, numbering),
+    checkProgress: (mindId, share) => checks.progressOutside(mindId, share),
+    finalizeUnkept: (mindId, share, runPrefix) =>
+      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
     newId: () => crypto.randomUUID(),
     now,
     usageEnabled: () => usageData.isSending(),
@@ -8319,6 +8377,24 @@ export function createCore(adapters: CoreAdapters): Core {
     ".odp": "pptx",
   };
 
+  /**
+   * The newer format a Word, Excel or PowerPoint 97–2003 file under a newer one's name converts
+   * to (#4032), told from its bytes; null for any other file, or one that can't be read.
+   */
+  const olderOfficeTarget = async (path: string): Promise<"docx" | "xlsx" | "pptx" | null> => {
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await readFile(path));
+    } catch (error) {
+      (adapters.log ?? silentLogger).warn("documents.convert.unreadable", {
+        code: (error as NodeJS.ErrnoException).code ?? "unknown",
+      });
+      return null;
+    }
+    const kind = contentKindOf(bytes);
+    return kind && isOlderOffice(kind) ? newerFormatOf(kind) : null;
+  };
+
   /** A file path a call gave: an absolute path, as `addDocuments` takes. */
   const filePathOf = (path: unknown): string => {
     if (typeof path !== "string" || !isAbsolute(path)) {
@@ -8462,7 +8538,7 @@ export function createCore(adapters: CoreAdapters): Core {
     }),
     convertWithOffice: async (pathInput) => {
       const path = filePathOf(pathInput);
-      const target = CONVERTIBLE[extname(path).toLowerCase()];
+      const target = CONVERTIBLE[extname(path).toLowerCase()] ?? (await olderOfficeTarget(path));
       if (!target) return { outcome: "problem", problem: "unsupported" };
       const copy = await convertedCopy(path, target);
       if ("problem" in copy) return { outcome: "problem", problem: copy.problem };
@@ -10691,12 +10767,17 @@ export function createCore(adapters: CoreAdapters): Core {
       const hasBinary =
         adapters.claudeCodeInstaller !== undefined &&
         (await adapters.claudeCodeInstaller.findBinary()) !== null;
-      if (!hasBinary) return listed;
-      const marked = listed.map((client) =>
-        client.id === "claude-code"
-          ? { ...client, installed: true, noteConversationReady: true }
-          : client,
-      );
+      const checkBlocked = adapters.ownAi?.sealedCheckBlocked;
+      const qwenBlocked = checkBlocked ? await checkBlocked("qwen-code") : null;
+      const marked = listed.map((client) => {
+        if (client.id === "claude-code" && hasBinary) {
+          return { ...client, installed: true, noteConversationReady: true };
+        }
+        if (client.id === "qwen-code" && qwenBlocked !== null) {
+          return { ...client, sealedCheckBlocked: qwenBlocked };
+        }
+        return client;
+      });
       return [
         ...marked.filter((each) => each.installed),
         ...marked.filter((each) => !each.installed),

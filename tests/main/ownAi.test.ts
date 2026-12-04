@@ -4920,8 +4920,8 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
     ).toEqual({ kind: "failed", reason: "too-much" });
   }, 30_000);
 
-  // protects=ownAi.ts emits outside when a Claude Code tool_use returns null from actionOf (X4 site 5) and marks only exact CLAUDE_CODE_CONVERSATION_ONLY_TOOLS (TodoWrite, ToolSearch) conversationOnly while one-letter-off names and Task/Agent stay non-exempt (X3, #4050); fails_when=the outside emission line is removed, TodoWrite/ToolSearch lose conversationOnly, or a near-miss/subagent tool is exempted
-  it("emits outside on unmapped Claude Code tool_use and exempts only exact TodoWrite and ToolSearch (#4050)", async () => {
+  // protects=ownAi.ts emits outside when a Claude Code tool_use returns null from actionOf and marks only exact CLAUDE_CODE_CONVERSATION_ONLY_TOOLS (ToolSearch) conversationOnly while TodoWrite, one-letter-off names, and Task/Agent stay non-exempt (#4050); fails_when=the outside emission line is removed, ToolSearch loses conversationOnly, or TodoWrite/near-miss/subagent is exempted
+  it("emits outside on unmapped Claude Code tool_use and exempts only exact ToolSearch (#4050)", async () => {
     useClaude({
       run: `
         const lines = require("node:readline").createInterface({ input: process.stdin });
@@ -4979,8 +4979,8 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
     const unmappedSteps = await runTools([{ id: "tu-unmapped", name: "Read", input: {} }]);
     expect(unmappedSteps.some((step) => step.kind === "outside")).toBe(true);
 
-    // X3 Program A: exact exempt names (TodoWrite, ToolSearch) carry conversationOnly: true on both going and done.
-    for (const exact of ["TodoWrite", "ToolSearch"]) {
+    // Exact exempt name (ToolSearch) carries conversationOnly: true on both going and done.
+    for (const exact of ["ToolSearch"]) {
       const steps = await runTools([{ id: `tu-${exact}`, name: exact, input: {} }]);
       const ownSteps = steps.filter((step) => step.kind === "own");
       expect(ownSteps.map((s) => s.state)).toEqual(["going", "done"]);
@@ -4988,15 +4988,8 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       expect(steps.some((step) => step.kind === "outside")).toBe(false);
     }
 
-    // One letter off, Task, and Agent stay non-exempt (no conversationOnly).
-    for (const nonExempt of [
-      "TodoWrit",
-      "TodoWrites",
-      "ToolSearc",
-      "ToolSearchs",
-      "Task",
-      "Agent",
-    ]) {
+    // TodoWrite, one letter off, Task, and Agent stay non-exempt (no conversationOnly).
+    for (const nonExempt of ["TodoWrite", "ToolSearc", "ToolSearchs", "Task", "Agent"]) {
       const steps = await runTools([{ id: `tu-${nonExempt}`, name: nonExempt, input: {} }]);
       const nonExemptSteps = steps.filter(
         (step) => step.kind === "outside" || (step.kind === "own" && !step.conversationOnly),

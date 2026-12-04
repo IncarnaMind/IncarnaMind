@@ -3,7 +3,11 @@ import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { keywordText } from "../../src/core/documents/keywords";
-import { NAME_INDEX_CURRENT_SINCE, PROCESSING_VERSION } from "../../src/core/documents/processing";
+import {
+  CURRENT_SINCE,
+  NAME_INDEX_CURRENT_SINCE,
+  PROCESSING_VERSION,
+} from "../../src/core/documents/processing";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
@@ -96,15 +100,17 @@ function asVersion5(dataDir: string, current: readonly string[] = []): void {
 
 /**
  * Takes a data folder back to the keyword index before `NAME_INDEX_CURRENT_SINCE`:
- * every Document marked as of the version before it, and each Passage's index
- * row holding its Document's name along with its own words.
+ * every Document's keywords marked as of the version before it, and each Passage's index
+ * row holding its Document's name along with its own words. `readAt`: the version its
+ * Passages were read by, the version before it unless a test needs one this version
+ * doesn't read again.
  */
-function asNameWithEveryPassage(dataDir: string): void {
+function asNameWithEveryPassage(dataDir: string, readAt = NAME_INDEX_CURRENT_SINCE - 1): void {
   const db = openDatabase(join(dataDir, DATABASE_FILE));
   try {
     db.transaction(() => {
       db.run("UPDATE documents SET processing_version = ?, keywords_version = ?", [
-        BigInt(NAME_INDEX_CURRENT_SINCE - 1),
+        BigInt(readAt),
         BigInt(NAME_INDEX_CURRENT_SINCE - 1),
       ]);
       db.run("DELETE FROM document_names_fts");
@@ -352,8 +358,8 @@ describe("Re-processing", { timeout: 30_000 }, () => {
     ).join("\n");
     const first = startCore(dataDir, { embedder });
     await turnOnEmbeddings(first);
-    // Plain text, which this version reads as version 5 did: only its index is older (#3657 reads
-    // Markdown again).
+    // Plain text, read by a version that reads it as this one does: only its index is older
+    // (#4032 reads every text file again).
     const [report] = (await addAndProcess(first, [
       await writeSourceFile(sources, "Annual Report.txt", entries),
     ])) as [Document];
@@ -381,7 +387,7 @@ describe("Re-processing", { timeout: 30_000 }, () => {
     expect(names("report")).toBe(1);
 
     // As the pipeline before it left the data: its name in every Passage's row, and no name index.
-    asNameWithEveryPassage(dataDir);
+    asNameWithEveryPassage(dataDir, CURRENT_SINCE.text);
     expect(matching("report")).toBe(before.length);
     expect(names("report")).toBe(0);
     const embeddedBefore = embedder.texts.length;
@@ -397,7 +403,7 @@ describe("Re-processing", { timeout: 30_000 }, () => {
       queryDatabase(dataDir, "SELECT processing_version, keywords_version FROM documents"),
     ).toEqual([
       {
-        processing_version: NAME_INDEX_CURRENT_SINCE - 1,
+        processing_version: CURRENT_SINCE.text,
         keywords_version: NAME_INDEX_CURRENT_SINCE - 1,
       },
     ]);
@@ -415,7 +421,7 @@ describe("Re-processing", { timeout: 30_000 }, () => {
       queryDatabase(dataDir, "SELECT processing_version, keywords_version FROM documents"),
     ).toEqual([
       {
-        processing_version: NAME_INDEX_CURRENT_SINCE - 1,
+        processing_version: CURRENT_SINCE.text,
         keywords_version: PROCESSING_VERSION,
       },
     ]);
@@ -539,7 +545,8 @@ describe("Re-processing", { timeout: 30_000 }, () => {
       (_, line) => `Entry ${line} notes ordinary weather and quiet coastal traffic.`,
     ).join("\n");
     const first = startCore(dataDir);
-    // Plain text, which this version reads as version 5 did (#3657 reads Markdown again).
+    // Plain text, read below by a version that reads it as this one does (#4032 reads every
+    // text file again).
     const [, minutes] = (await addAndProcess(first, [
       await writeSourceFile(sources, "Annual Report.txt", entries),
       await writeSourceFile(sources, "Weekly Notes.txt", "Rainfall rose through the year.\n"),
@@ -570,7 +577,7 @@ describe("Re-processing", { timeout: 30_000 }, () => {
     expect(fresh["annual report"]?.length).toBeGreaterThan(0);
 
     // As the pipeline before it left the data, then rewritten by this version, in the background.
-    asNameWithEveryPassage(dataDir);
+    asNameWithEveryPassage(dataDir, CURRENT_SINCE.text);
     const second = startCore(dataDir);
     const statuses: string[] = [];
     second.on("document.status", (document) => statuses.push(document.status));

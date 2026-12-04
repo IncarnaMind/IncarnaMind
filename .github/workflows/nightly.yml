@@ -28,11 +28,12 @@ jobs:
   # Engine failures appear only in the package, while every test passes on the fakes: each engine
   # module loads the way the app runs it (#1239), scans are read with the real OCR (#1819) and a
   # meeting is transcribed with the real speech engine and model (#1239). Ad-hoc signed, as the
-  # release signs a build without its certificate.
+  # release signs a build without its certificate. The macOS sweep and Seatbelt sandbox tests
+  # (ADR-0025) run in the same job so Nightly uses one macOS runner, even if an earlier step fails.
   packaged-macos:
     name: Packaged app (macOS)
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -40,10 +41,38 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run dist:dir -- -c.mac.identity=- -c.mac.notarize=false
+      - name: Build the packaged app
+        id: build
+        run: npm run dist:dir -- -c.mac.identity=- -c.mac.notarize=false
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      - uses: ./.github/actions/packaged-transcription
+      - name: The packaged app's real engines
+        id: packaged
+        uses: ./.github/actions/packaged-transcription
+      # The sweep of a run's leftover processes and the OS sandbox's profile are Seatbelt's, so
+      # their tests run only on macOS (ADR-0025); on Linux, bubblewrap ends a run's processes
+      # itself.
+      - name: The sweep and the OS sandbox (macOS)
+        id: sandbox
+        if: ${{ !cancelled() }}
+        run: npx vitest run tests/main/runLeftovers.test.ts tests/main/runCodeLeftBehind.test.ts tests/main/sandbox.test.ts tests/main/runCode.test.ts
+        env:
+          INCARNAMIND_TEST_OS_SANDBOX: required
+          INCARNAMIND_TEST_ATTACH_VOLUME: "1"
+      - name: Summarize macOS checks
+        if: ${{ always() }}
+        shell: bash
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          PACKAGED_OUTCOME: ${{ steps.packaged.outcome }}
+          SANDBOX_OUTCOME: ${{ steps.sandbox.outcome }}
+        run: |
+          {
+            echo "| Check | Outcome |"
+            echo "|---|---|"
+            echo "| Packaged app (macOS) | ${PACKAGED_OUTCOME} (build: ${BUILD_OUTCOME}) |"
+            echo "| The sweep and the OS sandbox (macOS) | ${SANDBOX_OUTCOME} |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # The engines load (#1239), the speech engine runs on the app's own ONNX Runtime library, which
   # keeps its usage events out of Windows' diagnostic data (#2152), an outside agent connects,
@@ -198,12 +227,12 @@ jobs:
         env:
           INCARNAMIND_TEST_PYTHON_ENGINE: required
 
-  # The sweep of a run's leftover processes and the OS sandbox's profile are Seatbelt's, so their
-  # tests run only on macOS (ADR-0025); on Linux, bubblewrap ends a run's processes itself.
-  run-code-macos:
-    name: The sweep and the OS sandbox (macOS)
+  # Real-binary ACP isolation checks for Qwen Code 0.29.1 against localhost
+  # model stubs under macOS Seatbelt: no API keys, no external provider calls (#4049, ADR-0037).
+  acp-real-macos:
+    name: Real Qwen Code ACP checks (macOS)
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -213,16 +242,24 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npx vitest run tests/main/runLeftovers.test.ts tests/main/runCodeLeftBehind.test.ts tests/main/sandbox.test.ts tests/main/runCode.test.ts
+      - name: Install pinned Qwen Code package into temp folder
+        run: |
+          mkdir -p "$RUNNER_TEMP/cli-harnesses"
+          npm install --prefix "$RUNNER_TEMP/cli-harnesses" --no-save --ignore-scripts \
+            @qwen-code/qwen-code@0.29.1
+      - name: Run real-binary ACP isolation and telemetry tests
+        run: |
+          test -f "$INCARNAMIND_QWEN_PACKAGE/cli-entry.js"
+          npx vitest run tests/main/qwenAcp.test.ts
         env:
-          INCARNAMIND_TEST_OS_SANDBOX: required
-          INCARNAMIND_TEST_ATTACH_VOLUME: "1"
+          INCARNAMIND_QWEN_PACKAGE: ${{ runner.temp }}/cli-harnesses/node_modules/@qwen-code/qwen-code
+          INCARNAMIND_QWEN_REQUIRED: "1"
 
   # Keeps one issue, "Nightly is red", true to this night (scripts/nightlyIssue.ts), and closes it
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, packaged-linux, lifecycle-windows, run-code-linux, run-code-macos]
+    needs: [ci, packaged-macos, packaged-windows, packaged-linux, lifecycle-windows, run-code-linux, acp-real-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

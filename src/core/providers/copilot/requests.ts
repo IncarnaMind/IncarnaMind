@@ -1,9 +1,9 @@
 /** Copilot's OpenAI-compatible chat API, signed as `../signedFetch` signs requests, with the profile's headers. */
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { APICallError } from "ai";
 import type { CopilotModel } from "../../api";
 import { isRecord } from "../../errors";
 import type { OAuthCredentials } from "../../oauthAccount";
+import { lazyLanguageModel } from "../lazyModel";
 import type { ChatLanguageModel } from "../models";
 import { SignInRouteError } from "../providerErrors";
 import { createSignedFetch, errorOf, isAnswer } from "../signedFetch";
@@ -90,12 +90,16 @@ export function createCopilotChatModel(options: {
   headers: Readonly<Record<string, string>>;
   fetch?: typeof globalThis.fetch;
 }): ChatLanguageModel {
-  return createOpenAICompatible({
-    name: "copilot",
-    baseURL: options.baseUrl,
-    includeUsage: true,
-    fetch: createCopilotFetch(options),
-  })(options.modelId);
+  const copilotFetch = createCopilotFetch(options);
+  return lazyLanguageModel("copilot.chat", options.modelId, async () => {
+    const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible");
+    return createOpenAICompatible({
+      name: "copilot",
+      baseURL: options.baseUrl,
+      includeUsage: true,
+      fetch: copilotFetch,
+    })(options.modelId);
+  });
 }
 
 /** Chat models meant for a picker that the plan's policy hasn't turned off, in Copilot's order. */

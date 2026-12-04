@@ -163,7 +163,7 @@ export function ReplyCheckButton({
               testId="reply-check-problem"
               className="mind-health-line"
               action={
-                run?.problem === "signed-out"
+                run?.problem === "signed-out" && run.pairing?.client === "claude-code"
                   ? {
                       label: t("noteAsk.signIn"),
                       testId: "reply-check-sign-in",
