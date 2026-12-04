@@ -1093,7 +1093,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       ]),
     );
     expect(reported.next?.split("\n")).toEqual([
-      "No change was kept for sentence 1: it holds a [cite:…] token. A change is the sentence’s words only, and its Citations stay where they are. To give one, report that sentence again with the same verdict and the change without the token.",
+      "No change was kept for sentence 1: it holds a citation handle or [cite:…] token. A change is the sentence’s words only, and its Citations stay where they are. To give one, report that sentence again with the same verdict and the change without the token.",
       `Sentence 1: “${SPRING}”`,
       "No change was kept for sentence 2: it runs over a line break. A change is words of one sentence, on one line. To give one, report that sentence again with the same verdict and the change on one line.",
       `Sentence 2: “${NEAP}”`,

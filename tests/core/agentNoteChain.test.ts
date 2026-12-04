@@ -11,6 +11,7 @@ import {
 import { namedNote } from "../../src/core/agents/proposals";
 import { AgentRefusedError } from "../../src/core/agents/refusals";
 import { createConversationSessions } from "../../src/core/agents/sessionState";
+import { SHORT_CITE_BIGRAMS } from "../../src/core/agents/shortCiteHandles";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -244,13 +245,13 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
         arguments: { documentId: documents[0]?.id, cited: true },
       }),
     );
-    const handles = [...(read.passages[0]?.text ?? "").matchAll(/\[cite:[a-z2-9]{6}\.\d+\]/g)].map(
+    const handles = [...(read.passages[0]?.text ?? "").matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map(
       (m) => m[0],
     );
     const h1 = handles[0] ?? "";
     const h2 = handles[1] ?? "";
-    expect(h1).toMatch(/^\[cite:/);
-    expect(h2).toMatch(/^\[cite:/);
+    expect(h1).toMatch(/^\[:/);
+    expect(h2).toMatch(/^\[:/);
 
     const v1 = (await readNamed(agent, mind.id)).version ?? "";
     const res = structured<Proposed>(
@@ -568,7 +569,7 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
         arguments: { documentId: documents[0]?.id, cited: true },
       }),
     );
-    const h1 = readDoc.passages[0]?.text.match(/\[cite:[a-z2-9]{6}\.\d+\]/)?.[0] ?? "";
+    const h1 = readDoc.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
     const v0 = (await readNamed(agent, mind.id)).version ?? "";
     const body = Array.from({ length: 90 }, (_, i) =>
       `Paragraph ${i + 1}: Larkmoor terminal maintained steady operations across seasonal cycles ${h1}. `.repeat(
@@ -660,9 +661,9 @@ describe("long Note chains and read_mind/propose_changes bounds (#4033)", () => 
         arguments: { documentId: documents[0]?.id, cited: true },
       }),
     );
-    const handles = [
-      ...(readDoc.passages[0]?.text ?? "").matchAll(/\[cite:[a-z2-9]{6}\.\d+\]/g),
-    ].map((m) => m[0]);
+    const handles = [...(readDoc.passages[0]?.text ?? "").matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map(
+      (m) => m[0],
+    );
     expect(handles.length).toBeGreaterThanOrEqual(3);
     const created = structured<{ mindId: string; found: number }>(
       await agent.callTool({
@@ -1593,9 +1594,9 @@ describe("F1–F5 regressions (#4033)", () => {
         arguments: { documentId: documents[0]?.id, cited: true },
       }),
     );
-    const handles = [
-      ...(readDoc.passages[0]?.text ?? "").matchAll(/\[cite:[a-z2-9]{6}\.\d+\]/g),
-    ].map((m) => m[0]);
+    const handles = [...(readDoc.passages[0]?.text ?? "").matchAll(/\[:\d+\.\d+[a-z]{2}\]/g)].map(
+      (m) => m[0],
+    );
     expect(handles.length).toBeGreaterThanOrEqual(2);
 
     const created = structured<{ mindId: string; found: number }>(
@@ -4119,8 +4120,8 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
         arguments: { documentId: documents[1]?.id, cited: true },
       }),
     );
-    const citeA = /\[cite:[a-z0-9.]+\]/.exec(readA.passages[0]?.text ?? "")?.[0] ?? "";
-    const citeB = /\[cite:[a-z0-9.]+\]/.exec(readB.passages[0]?.text ?? "")?.[0] ?? "";
+    const citeA = /\[:\d+\.\d+[a-z]{2}\]/.exec(readA.passages[0]?.text ?? "")?.[0] ?? "";
+    const citeB = /\[:\d+\.\d+[a-z]{2}\]/.exec(readB.passages[0]?.text ?? "")?.[0] ?? "";
     expect(citeA).not.toBe("");
     expect(citeB).not.toBe("");
 
@@ -4309,17 +4310,31 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
         arguments: { documentId: secretDoc.id, cited: true },
       }),
     );
-    const harbourHandle =
-      /\[cite:([a-z2-9]{6})\.1\]/.exec(readHarbour.passages[0]?.text ?? "")?.[1] ?? "";
-    const soloHandle =
-      /\[cite:([a-z2-9]{6})\.1\]/.exec(readSolo.passages[0]?.text ?? "")?.[1] ?? "";
-    const workingsHandle =
-      /\[cite:([a-z2-9]{6})\.1\]/.exec(readWorkings.passages[0]?.text ?? "")?.[1] ?? "";
-    const secretHandle =
-      /\[cite:([a-z2-9]{6})\.1\]/.exec(readSecretOther.passages[0]?.text ?? "")?.[1] ?? "";
-    expect(harbourHandle).toHaveLength(6);
-    expect(soloHandle).toHaveLength(6);
-    expect(secretHandle).toHaveLength(6);
+    const harbourText = readHarbour.passages[0]?.text ?? "";
+    const harbour1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(harbourText);
+    const harbour2 = /\[:(\d+)\.2([a-z]{2})\]/.exec(harbourText);
+    const harbour3 = /\[:(\d+)\.3([a-z]{2})\]/.exec(harbourText);
+    const solo1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(readSolo.passages[0]?.text ?? "");
+    const workings1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(readWorkings.passages[0]?.text ?? "");
+    const secret1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(readSecretOther.passages[0]?.text ?? "");
+    const harbourTag1 = harbour1?.[0] ?? "";
+    const harbourTag2 = harbour2?.[0] ?? "";
+    const harbourTag3 = harbour3?.[0] ?? "";
+    const harbourNum = harbour1?.[1] ?? "";
+    const harbour2Check = harbour2?.[2] ?? "";
+    const soloTag1 = solo1?.[0] ?? "";
+    const soloNum = solo1?.[1] ?? "";
+    const solo1Check = solo1?.[2] ?? "";
+    const workingsNum = workings1?.[1] ?? "";
+    const workings1Check = workings1?.[2] ?? "";
+    const secretTag1 = secret1?.[0] ?? "";
+    const secretNum = secret1?.[1] ?? "";
+    const secret1Check = secret1?.[2] ?? "";
+    expect(harbourTag1).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
+    expect(harbourTag2).toMatch(/^\[:\d+\.2[a-z]{2}\]$/);
+    expect(harbourTag3).toMatch(/^\[:\d+\.3[a-z]{2}\]$/);
+    expect(soloTag1).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
+    expect(secretTag1).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
 
     const mintedOut = structured<{ citations: { cite: string | null }[] }>(
       await agent.callTool({
@@ -4362,22 +4377,43 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       if (s[n - 2] !== s[n - 1]) return `${s.slice(0, n - 2)}${s[n - 1]}${s[n - 2]}`;
       return `${s[1]}${s[0]}${s.slice(2)}`;
     };
+    const takenChecks = new Set([
+      harbour1?.[2] ?? "",
+      harbour2Check,
+      harbour3?.[2] ?? "",
+      solo1Check,
+      workings1Check,
+      secret1Check,
+    ]);
+    const subBigram = (target: string) =>
+      SHORT_CITE_BIGRAMS.find(
+        (b) =>
+          !takenChecks.has(b) &&
+          ((b[0] === target[0] && b[1] !== target[1]) ||
+            (b[0] !== target[0] && b[1] === target[1])),
+      ) ?? "aa";
+    const dist2Bigram = (target: string) =>
+      SHORT_CITE_BIGRAMS.find(
+        (b) => !takenChecks.has(b) && b[0] !== target[0] && b[1] !== target[1],
+      ) ?? "zz";
 
-    const typoHandleSub = `[cite:${subOne(harbourHandle)}.2]`;
-    const typoHandleDel = `[cite:${harbourHandle.slice(0, -1)}.2]`;
-    const typoHandleIns = `[cite:${harbourHandle}z.2]`;
-    const typoHandleDropDot = `[cite:${harbourHandle}2]`;
-    const typoHandleSep = `[cite:${harbourHandle}-2]`;
-    const typoHandleDist2 = `[cite:${flipChar(harbourHandle[0] ?? "a")}${flipChar(harbourHandle[1] ?? "a")}${harbourHandle.slice(2)}.2]`;
+    const harbour2SubCheck = subBigram(harbour2Check);
+    const harbour2Dist2Check = dist2Bigram(harbour2Check);
+    const typoHandleSub = `[:${harbourNum}.2${harbour2SubCheck}]`;
+    const typoHandleDel = `[:${harbourNum}.2${harbour2Check.slice(0, 1)}]`;
+    const typoHandleIns = `[:${harbourNum}.2${harbour2Check}z]`;
+    const typoHandleDropDot = `[:${harbourNum}2${harbour2Check}]`;
+    const typoHandleSep = `[:${harbourNum}-2${harbour2Check}]`;
+    const typoHandleDist2 = `[:${harbourNum}.2${harbour2Dist2Check}]`;
     const typoTokenSub = `[cite:${subOne(mintedToken)}]`;
     const typoTokenTranspose = `[cite:${transposeEnd(mintedToken)}]`;
     const typoTokenDel = `[cite:${mintedToken.slice(0, -1)}]`;
     const typoTokenIns = `[cite:${mintedToken}z]`;
     const typoTokenDist2 = `[cite:${flipChar(mintedToken[0] ?? "a")}${flipChar(mintedToken[1] ?? "a")}${mintedToken.slice(2)}]`;
-    const otherPairingNearHandle = `[cite:${subOne(secretHandle)}.1]`;
+    const otherPairingNearHandle = `[:9${secretNum}.1${subBigram(secret1Check)}]`;
     const otherPairingNearToken = `[cite:${subOne(secretToken)}]`;
-    const outOfRangeMulti = `[cite:${harbourHandle}.7]`;
-    const outOfRangeOne = `[cite:${soloHandle}.2]`;
+    const outOfRangeMulti = `[:${harbourNum}.7${harbour2Dist2Check}]`;
+    const outOfRangeOne = `[:${soloNum}.2${solo1Check}]`;
 
     // 1. Multi-paragraph + table propose_changes: paragraph names pinpoint each broken Citation,
     //    allowing a one-shot targeted fix on ¶3 without re-reading the Note.
@@ -4401,7 +4437,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
               text: [
                 "## Harbour Briefing",
                 "",
-                `North pier handles twelve ferries [cite:${harbourHandle}.1].`,
+                `North pier handles twelve ferries ${harbourTag1}.`,
                 "",
                 `South pier closes during severe gales ${typoHandleSub}.`,
                 "",
@@ -4424,7 +4460,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const subReport = byCite.get(typoHandleSub);
     expect(subReport?.check).toBe("unknown");
     expect(subReport?.text).toContain("In ¶2:");
-    expect(subReport?.text).toContain(`[cite:${harbourHandle}.2]`);
+    expect(subReport?.text).toContain(harbourTag2);
     expect(subReport?.text).toContain(
       "South pier closes whenever gale warnings exceed forty knots.",
     );
@@ -4434,13 +4470,13 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     expect(rangeMultiReport?.check).toBe("unknown");
     expect(rangeMultiReport?.text).toContain("In ¶3:");
     expect(rangeMultiReport?.text).toContain("1–3");
-    expect(rangeMultiReport?.text).not.toContain(`[cite:${harbourHandle}.1]`);
-    expect(rangeMultiReport?.text).not.toContain(`[cite:${harbourHandle}.3]`);
+    expect(rangeMultiReport?.text).not.toContain(harbourTag1);
+    expect(rangeMultiReport?.text).not.toContain(harbourTag3);
     expect(rangeMultiReport?.text).toContain("Harbour");
 
     const rangeOneReport = byCite.get(outOfRangeOne);
     expect(rangeOneReport?.check).toBe("unknown");
-    expect(rangeOneReport?.text).toContain(`[cite:${soloHandle}.1]`);
+    expect(rangeOneReport?.text).toContain(soloTag1);
     expect(rangeOneReport?.text).toContain("Beacon light flashes green every four seconds.");
     expect(rangeOneReport?.text).toContain(
       "If this is not the sentence you meant, read that paragraph",
@@ -4474,7 +4510,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
           changes: [
             {
               paragraph: "¶2",
-              text: `South pier closes during severe gales [cite:${harbourHandle}.2].`,
+              text: `South pier closes during severe gales ${harbourTag2}.`,
             },
           ],
         },
@@ -4522,7 +4558,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     );
     const byCite2 = new Map(secondWrite.citations.map((item) => [item.cite, item]));
     for (const tag of [typoHandleDel, typoHandleIns, typoHandleDropDot, typoHandleSep]) {
-      expect(byCite2.get(tag)?.text, tag).toContain(`[cite:${harbourHandle}.2]`);
+      expect(byCite2.get(tag)?.text, tag).toContain(harbourTag2);
       expect(byCite2.get(tag)?.text, tag).toContain(
         "South pier closes whenever gale warnings exceed forty knots.",
       );
@@ -4530,9 +4566,9 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     for (const tag of [typoTokenTranspose, typoTokenDel, typoTokenIns]) {
       expect(byCite2.get(tag)?.text, tag).toContain(mintedTag);
     }
-    expect(byCite2.get(typoHandleDist2)?.text).not.toContain(harbourHandle);
+    expect(byCite2.get(typoHandleDist2)?.text).not.toContain(harbourTag2);
     expect(byCite2.get(typoTokenDist2)?.text).not.toContain(mintedToken);
-    expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain(secretHandle);
+    expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain(secretTag1);
     expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain("Private merger");
     expect(byCite2.get(otherPairingNearToken)?.text).not.toContain(secretToken);
     expect(byCite2.get(otherPairingNearToken)?.text).not.toContain("Private merger");
@@ -4546,13 +4582,13 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     );
     expect(checked.citations.find((each) => each.cite === typoTokenSub)?.text).toContain(mintedTag);
     expect(checked.citations.find((each) => each.cite === typoHandleSub)?.text).toContain(
-      `[cite:${harbourHandle}.2]`,
+      harbourTag2,
     );
 
     // 4. Move Solo.md into the walled Folder: neither exact handle/token nor distance-1 typo may leak it.
     await core.assignDocumentGroup(soloDoc.id, secretFolder.id);
-    const walledTypo = `[cite:${subOne(soloHandle)}.1]`;
-    const workingsTypo = workingsHandle ? `[cite:${subOne(workingsHandle)}.1]` : "";
+    const walledTypo = `[:${soloNum}.1${subBigram(solo1Check)}]`;
+    const workingsTypo = workingsNum ? `[:${workingsNum}.1${subBigram(workings1Check)}]` : "";
     const walledChecked = structured<{
       citations: { cite: string; check: string; text?: string }[];
     }>(
@@ -4564,7 +4600,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       }),
     );
     for (const item of walledChecked.citations) {
-      expect(item.text ?? "").not.toContain(soloHandle);
+      expect(item.text ?? "").not.toContain(soloTag1);
       expect(item.text ?? "").not.toContain("Beacon light");
       expect(item.text ?? "").not.toContain("Solo");
       expect(item.text ?? "").not.toContain("Internal scratch estimate");
@@ -4596,7 +4632,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     );
     const zhSub = zhWrite.citations.find((item) => item.cite === typoHandleSub);
     expect(zhSub?.text).toContain("在 ¶2 中：");
-    expect(zhSub?.text).toContain(`[cite:${harbourHandle}.2]`);
+    expect(zhSub?.text).toContain(harbourTag2);
     expect(zhSub?.text).toContain("如果这不是你要引用的句子");
     const zhRange = zhWrite.citations.find((item) => item.cite === outOfRangeMulti);
     expect(zhRange?.text).toContain("在 ¶3 中：");
