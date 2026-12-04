@@ -185,4 +185,73 @@ for (const language of ["en", "zh-CN"] as const) {
       await app.close();
     }
   });
+
+  // protects=typing title, sentence, /table, Crossing, Tab, Riders and pressing Undo removes only Riders while keeping Crossing, the table, the sentence and the title (and Redo brings Riders back); fails_when=one Undo removes the title, sentence and table together
+  test(`inserting /table and moving between cells with Tab undo one step at a time (${language})`, async () => {
+    const copy =
+      language === "en"
+        ? {
+            title: "October Ferry Brief",
+            lead: "The north quay holds 42 boats and the south quay holds 19 boats.",
+          }
+        : {
+            title: "十月渡轮运行简报",
+            lead: "北码头可停靠 42 艘船，南码头可停靠 19 艘船。",
+          };
+
+    const { app, window } = await launchApp(dataDir, { home });
+    try {
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await setWindowSize(app, window, 900, 720);
+      await newMind(window, { title: true });
+      const editor = frontMind(window).getByTestId("mind-editor");
+      await pointAndClick(window, editor);
+      await afterEditorFocus(window);
+
+      await window.keyboard.type(copy.title);
+      await window.keyboard.press("Enter");
+      await window.keyboard.type(copy.lead);
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("/table");
+      await expect(window.getByTestId("slash-item-table")).toHaveAttribute("aria-selected", "true");
+      await window.keyboard.press("Enter");
+      await expect(editor.locator("table")).toHaveCount(1);
+
+      await window.keyboard.type("Crossing");
+      await window.keyboard.press("Tab");
+      await window.keyboard.type("Riders");
+      await expect(editor.locator("table")).toContainText("Crossing");
+      await expect(editor.locator("table")).toContainText("Riders");
+
+      // One Undo removes only "Riders"; "Crossing", the table, the sentence and the title stay.
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.locator("table")).not.toContainText("Riders");
+      await expect(editor.locator("table")).toContainText("Crossing");
+      await expect(editor).toContainText(copy.lead);
+      await expect(editor).toContainText(copy.title);
+
+      // Redo brings "Riders" back.
+      await window.keyboard.press("ControlOrMeta+Shift+z");
+      await expect(editor.locator("table")).toContainText("Riders");
+
+      // Further Undos step back through Riders -> Crossing -> table, keeping the sentence and title.
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.locator("table")).not.toContainText("Riders");
+      await expect(editor.locator("table")).toContainText("Crossing");
+
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.locator("table")).toHaveCount(1);
+      await expect(editor.locator("table")).not.toContainText("Crossing");
+      await expect(editor).toContainText(copy.lead);
+      await expect(editor).toContainText(copy.title);
+
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.locator("table")).toHaveCount(0);
+      await expect(editor).toContainText(copy.lead);
+      await expect(editor).toContainText(copy.title);
+    } finally {
+      await app.close();
+    }
+  });
 }

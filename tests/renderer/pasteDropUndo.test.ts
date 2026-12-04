@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Editor, type Extensions } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
-import { Selection } from "@tiptap/pm/state";
+import { Selection, TextSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
@@ -23,8 +23,10 @@ import {
 import { CopyCitations } from "../../src/renderer/src/editor/copyCitations";
 import { wordFootnoteHtml } from "../../src/renderer/src/editor/copyNotes";
 import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
+import { insertBlock } from "../../src/renderer/src/editor/insertBlock";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { Pictures } from "../../src/renderer/src/editor/pictures";
+import { emptyTable, TableKeys } from "../../src/renderer/src/editor/tableCommands";
 import { TitleLine } from "../../src/renderer/src/editor/titleLine";
 import { UndoBoundaries } from "../../src/renderer/src/editor/undoBoundaries";
 import { WordPaste } from "../../src/renderer/src/editor/wordPaste";
@@ -91,6 +93,7 @@ function createNoteEditor(
       TitleLine,
       WordPaste,
       BlockCommands,
+      TableKeys,
       ...extra,
     ],
   });
@@ -571,5 +574,210 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
 
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getText()).toBe("");
+  });
+
+  // protects=typing a title, sentence, inserting /table, typing Crossing, Tab, Riders, and pressing Undo removes only Riders while keeping Crossing, the table, the sentence and the title (and further Undos step back through Crossing, the table, and earlier lines); fails_when=one Undo wipes the table, sentence and title together
+  test("typing title, sentence, /table, Crossing, Tab, Riders undoes cell by cell and keeps the table and text", () => {
+    const { editor } = createNoteEditor([{ type: "heading", attrs: { level: 1 } }]);
+    editor.commands.setTextSelection(1);
+
+    const pressKey = (key: string, mods: Partial<KeyboardEvent> = {}) => {
+      const event = {
+        type: "keydown",
+        key,
+        keyCode: key === "Enter" ? 13 : key === "Tab" ? 9 : key.toUpperCase().charCodeAt(0),
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        isComposing: false,
+        preventDefault() {},
+        getModifierState: () => false,
+        ...mods,
+      };
+      editor.state.plugins.some((plugin) =>
+        plugin.props.handleKeyDown?.call(plugin, editor.view, event as never),
+      );
+    };
+
+    const insertTable = (range: { from: number; to: number }) => {
+      const pos = insertBlock(editor, range, emptyTable());
+      if (pos !== null) {
+        editor.commands.setTextSelection(
+          TextSelection.near(editor.state.doc.resolve(pos + 1)).from,
+        );
+      }
+    };
+
+    typeText(editor, "十月渡轮运行简报");
+    pressKey("Enter");
+    typeText(editor, "The north quay holds 42 boats and the south quay holds 19 boats.");
+    pressKey("Enter");
+    const slashStart = editor.state.selection.from;
+    typeText(editor, "/table");
+    const slashEnd = editor.state.selection.to;
+    insertTable({ from: slashStart, to: slashEnd });
+
+    typeText(editor, "Crossing");
+    pressKey("Tab");
+    typeText(editor, "Riders");
+
+    expect(editor.getText()).toContain("十月渡轮运行简报");
+    expect(editor.getText()).toContain("The north quay holds 42 boats");
+    expect(editor.getText()).toContain("Crossing");
+    expect(editor.getText()).toContain("Riders");
+
+    // 1st Undo removes only "Riders"; "Crossing", table, sentence and title stay.
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain("Riders");
+    expect(editor.getText()).toContain("Crossing");
+    expect(editor.getText()).toContain("The north quay holds 42 boats");
+    expect(editor.getText()).toContain("十月渡轮运行简报");
+
+    // Redo restores "Riders".
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toContain("Riders");
+
+    // Stepping back with Undo: Riders -> Crossing -> table -> earlier text stays intact.
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain("Riders");
+    expect(editor.getText()).toContain("Crossing");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain("Crossing");
+    let tables = 0;
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "table") tables++;
+      return true;
+    });
+    expect(tables).toBe(1);
+    expect(editor.getText()).toContain("The north quay holds 42 boats");
+    expect(editor.getText()).toContain("十月渡轮运行简报");
+
+    expect(editor.commands.undo()).toBe(true);
+    tables = 0;
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "table") tables++;
+      return true;
+    });
+    expect(tables).toBe(0);
+    expect(editor.getText()).toContain("The north quay holds 42 boats");
+    expect(editor.getText()).toContain("十月渡轮运行简报");
+  });
+
+  test("pressing Tab in the last cell of a table separates adding a row from cell typing", () => {
+    const { editor } = createNoteEditor([{ type: "paragraph" }]);
+    editor.commands.setTextSelection(1);
+    const pos = insertBlock(editor, { from: 1, to: 1 }, emptyTable());
+    if (pos === null) throw new Error("Failed to insert table.");
+    editor.commands.setTextSelection(TextSelection.near(editor.state.doc.resolve(pos + 1)).from);
+
+    const pressTab = () => {
+      const event = {
+        type: "keydown",
+        key: "Tab",
+        keyCode: 9,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        isComposing: false,
+        preventDefault() {},
+        getModifierState: () => false,
+      };
+      editor.state.plugins.some((plugin) =>
+        plugin.props.handleKeyDown?.call(plugin, editor.view, event as never),
+      );
+    };
+
+    // Walk to the 9th (last) cell of the 3x3 table, type "Last", Tab to add a 4th row, type "New".
+    for (let i = 0; i < 8; i++) pressTab();
+    typeText(editor, "Last");
+    pressTab();
+    typeText(editor, "New");
+
+    const rowCount = () => {
+      let rows = 0;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === "tableRow") rows++;
+        return true;
+      });
+      return rows;
+    };
+    expect(rowCount()).toBe(4);
+    expect(editor.getText()).toContain("Last");
+    expect(editor.getText()).toContain("New");
+
+    // 1st Undo removes "New", keeping the 4th row and "Last".
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain("New");
+    expect(rowCount()).toBe(4);
+    expect(editor.getText()).toContain("Last");
+
+    // 2nd Undo removes the added 4th row, keeping "Last".
+    expect(editor.commands.undo()).toBe(true);
+    expect(rowCount()).toBe(3);
+    expect(editor.getText()).toContain("Last");
+
+    // 3rd Undo removes "Last".
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain("Last");
+  });
+
+  test("moving the cursor to another paragraph or pressing a formatting shortcut starts a new Undo step", () => {
+    const { editor } = createNoteEditor([
+      { type: "paragraph", content: [{ type: "text", text: "First" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Second" }] },
+    ]);
+    editor.commands.setTextSelection(6);
+    typeText(editor, " edit");
+
+    // Moving the selection to the second paragraph ends the first typing step.
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    typeText(editor, " edit");
+    expect(editor.getText()).toContain("First edit");
+    expect(editor.getText()).toContain("Second edit");
+
+    // A block-formatting shortcut (Mod+Alt+2 -> Heading 2) without moving the cursor stands
+    // apart from both the typing right before it and the typing right after it.
+    const mac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
+    const headingEvent = {
+      type: "keydown",
+      key: "2",
+      keyCode: 50,
+      ctrlKey: !mac,
+      metaKey: mac,
+      shiftKey: false,
+      altKey: true,
+      isComposing: false,
+      preventDefault() {},
+      getModifierState: () => false,
+    };
+    editor.state.plugins.some((plugin) =>
+      plugin.props.handleKeyDown?.call(plugin, editor.view, headingEvent as never),
+    );
+    expect(editor.isActive("heading", { level: 2 })).toBe(true);
+    typeText(editor, " more");
+    expect(editor.getText()).toContain("Second edit more");
+
+    // Undo 1 removes " more"; the heading stays.
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain(" more");
+    expect(editor.isActive("heading", { level: 2 })).toBe(true);
+
+    // Undo 2 reverts Heading 2 back to a paragraph; "Second edit" stays.
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.isActive("heading")).toBe(false);
+    expect(editor.getText()).toContain("Second edit");
+
+    // Undo 3 removes " edit" in paragraph 2; "First edit" stays.
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain("Second edit");
+    expect(editor.getText()).toContain("First edit");
+
+    // Undo 4 removes " edit" in paragraph 1.
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain("First edit");
+    expect(editor.getText()).toContain("First");
   });
 });

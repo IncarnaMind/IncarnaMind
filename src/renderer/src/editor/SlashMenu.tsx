@@ -6,6 +6,7 @@ import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { Fragment, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { QUESTION_BLOCK } from "../../../core/api";
 import { useT } from "../i18n";
+import { asOneStep } from "./editorUndo";
 import { matchSlashItems, noteSlashItems, type SlashItem } from "./slashItems";
 
 /** Where the menu opens: in a Note, or in a Question, where only Skills make sense. */
@@ -58,7 +59,7 @@ export const SlashMenu = Extension.create<SlashMenuOptions>({
         },
         items: ({ editor }) => [...this.options.items(placeOf(editor.state))],
         command: ({ editor, range, props: item }) => {
-          item.run(editor, range);
+          asOneStep(editor, () => item.run(editor, range));
           // An item that leaves the text as it was (Cite…) would leave the menu open over it.
           editor.view.dispatch(editor.state.tr.setMeta(slashMenuKey, { exit: true }));
         },

@@ -33,6 +33,7 @@ import { iconButtonClass } from "../components/ui";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { type Align, formatState, setAlign } from "./formatCommands";
+import { asOwnUndoStep } from "./selectionCommands";
 import { runTableAction, TABLE_ACTIONS, type TableSpot, wholeLines } from "./tableCommands";
 import { withKeys } from "./withShortcut";
 import "./tableHandles.css";
@@ -277,7 +278,7 @@ export function TableHandles({
       aria-pressed={pressed}
       title={withKeys(t, label, keys)}
       className={`${iconButtonClass} table-bar-button`}
-      onClick={toggle}
+      onClick={() => asOwnUndoStep(editor, toggle)}
     >
       <Glyph />
     </button>
