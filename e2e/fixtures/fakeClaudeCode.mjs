@@ -560,39 +560,46 @@ async function run(message) {
     await gate(1);
     const readNote = await use("read_mind", { mindId, named: true });
     await gate(2);
+    const previewRead = (index, id, args) => {
+      say({
+        type: "stream_event",
+        event: {
+          type: "content_block_start",
+          index,
+          content_block: {
+            type: "tool_use",
+            id,
+            name: "mcp__incarnamind__read_passages",
+            input: {},
+          },
+        },
+      });
+      say({
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index,
+          delta: { type: "input_json_delta", partial_json: JSON.stringify(args) },
+        },
+      });
+      say({ type: "stream_event", event: { type: "content_block_stop", index } });
+    };
     let pageRead = await use("read_passages", { documentId: plan.longDocId });
     if (pageRead?.next) pageRead = await use("read_passages", { from: pageRead.next });
     const lastPart = pageRead?.next ? { from: pageRead.next } : { documentId: plan.longDocId };
-    // Hold the third part mid-stream at gate 3 so the live line shows the active read of the long
-    // Document before it finishes and transitions to Thinking at gate 4 (#4046).
-    say({
-      type: "stream_event",
-      event: {
-        type: "content_block_start",
-        index: 1,
-        content_block: {
-          type: "tool_use",
-          id: "read_passages-long-last",
-          name: "mcp__incarnamind__read_passages",
-          input: {},
-        },
-      },
-    });
-    say({
-      type: "stream_event",
-      event: {
-        type: "content_block_delta",
-        index: 1,
-        delta: { type: "input_json_delta", partial_json: JSON.stringify(lastPart) },
-      },
-    });
-    say({ type: "stream_event", event: { type: "content_block_stop", index: 1 } });
+    // Hold part 3 of the long Document at gate 3, then the 10th Document at gate 4, so the spec
+    // verifies active read labels before all 10 finish and transition to Thinking at gate 5 (#4046).
+    previewRead(1, "read_passages-long-last", lastPart);
     await gate(3);
     await agent.callTool({ name: "read_passages", arguments: lastPart });
-    for (const documentId of plan.docIds) {
+    for (const documentId of plan.docIds.slice(0, -1)) {
       await use("read_passages", { documentId });
     }
+    const lastDoc = { documentId: plan.docIds.at(-1) };
+    previewRead(2, "read_passages-tenth", lastDoc);
     await gate(4);
+    await agent.callTool({ name: "read_passages", arguments: lastDoc });
+    await gate(5);
     await use("read_passages", { documentId: plan.badDocId });
     const names = [...(readNote?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
       Number(each[1]),
@@ -610,7 +617,7 @@ async function run(message) {
         },
       ],
     });
-    await gate(5);
+    await gate(6);
     await ownCall(
       {
         tool_name: "Bash",

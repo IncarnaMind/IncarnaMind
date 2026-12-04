@@ -237,17 +237,32 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await setWindowSize(app, window, 1440, 900);
     const boxHeightBefore = Math.round((await panel.boundingBox())?.height ?? 0);
 
-    // Read 9 more Documents: once all reads finish, the live line switches to "Thinking" while
-    // steps immediately hold "Read 10 Documents", and the closed box does NOT grow (#4046).
+    // Read 9 more Documents: while the 10th read is in flight, the live line updates in place to
+    // "Reading 10 Documents" / "正在读 10 个文档" and the closed box does NOT grow.
     await stepTo(3);
+    await expect(liveToggle).toContainText("Reading 10 Documents", { timeout: 20_000 });
+    await assertSingleNonWrappingLine(liveToggle);
+    const boxHeightAfter = Math.round((await panel.boundingBox())?.height ?? 0);
+    expect(Math.abs(boxHeightAfter - boxHeightBefore)).toBeLessThanOrEqual(4);
+    await capture(window, "working-one-line-upward-en");
+    await setLanguage(window, "zh-CN");
+    await expect(liveToggle).toContainText("正在读 10 个文档");
+    await setLanguage(window, "en");
+    await expect(liveToggle).toContainText("Reading 10 Documents");
+
+    // Once all 10 reads finish, the live line switches immediately to "Thinking" while steps hold
+    // "Read 10 Documents", and the closed box still does NOT grow (#4046).
+    await stepTo(4);
     await expect(liveToggle).toContainText("Thinking", { timeout: 20_000 });
     await assertSingleNonWrappingLine(liveToggle);
+    const boxHeightAfterDone = Math.round((await panel.boundingBox())?.height ?? 0);
+    expect(Math.abs(boxHeightAfterDone - boxHeightBefore)).toBeLessThanOrEqual(4);
 
     // Press opens steps so far: one "Read 10 Documents" row; press it to see 10 distinct names.
     await pointAndClick(window, liveToggle);
     await expect(liveToggle).toHaveAttribute("aria-expanded", "true");
     const readsToggle = panel.getByTestId("note-column-reads-toggle");
-    await expect(readsToggle).toContainText("Read 10 Documents", { timeout: 20_000 });
+    await expect(readsToggle).toContainText("Read 10 Documents");
     await capture(window, "working-steps-open-en");
 
     await pointAndClick(window, readsToggle);
@@ -259,13 +274,10 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await expect(panel).not.toContainText("it is long");
     await capture(window, "working-steps-reads-open-en");
 
-    // Second press closes the steps; box height stays steady after all 10 reads completed.
+    // Second press closes the steps.
     await pointAndClick(window, liveToggle);
     await expect(liveToggle).toHaveAttribute("aria-expanded", "false");
     await expect(panel.getByTestId("note-column-steps-list")).toHaveCount(0);
-    const boxHeightAfter = Math.round((await panel.boundingBox())?.height ?? 0);
-    expect(Math.abs(boxHeightAfter - boxHeightBefore)).toBeLessThanOrEqual(4);
-    await capture(window, "working-one-line-upward-en");
 
     // Move to the left column while working: same one-line behavior in EN and Chinese.
     await fromConversationMenu(window, panel, "conversation-move-left");
@@ -300,7 +312,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await setLanguage(window, "en");
 
     // Failed Document read + Note change + Question card: question card stands by itself with waiting line.
-    await stepTo(5);
+    await stepTo(6);
     await expect(column.getByTestId("own-ask-card")).toBeVisible({ timeout: 20_000 });
     await expect(column.getByTestId("own-waiting")).toContainText("Waiting for you");
     await capture(window, "working-question-card-en");
