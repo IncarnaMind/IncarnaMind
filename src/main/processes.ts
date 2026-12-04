@@ -208,9 +208,14 @@ export function readLoginShellEnvironment(options: LoginShellOptions = {}): Prom
 export function createProcessLauncher(environment: () => Promise<Environment>): ProcessLauncher {
   return {
     async spawn(command, args, options = {}) {
-      const { omitEnv } = options;
-      const inherited = Object.entries(await environment()).filter(([name]) => !omitEnv?.(name));
-      const env = { ...Object.fromEntries(inherited), ...options.env };
+      const env = options.replaceEnv
+        ? { ...options.env }
+        : {
+            ...Object.fromEntries(
+              Object.entries(await environment()).filter(([name]) => !options.omitEnv?.(name)),
+            ),
+            ...options.env,
+          };
       return new Promise<ChildProcess>((resolve, reject) => {
         let child: ChildProcess;
         try {

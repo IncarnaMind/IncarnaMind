@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiFailure, OwnAiProgress, OwnAiStatus } from "../core/adapters";
 import type { AgentLaunch } from "../core/api";
+import { parseWholeSemver } from "./acpManagedSettings";
 import {
   findOnPath,
   MAX_LINE_BYTES,
@@ -131,10 +132,19 @@ export async function findCodex(command: string): Promise<string | null> {
 export async function codexStatus(path: string): Promise<OwnAiStatus> {
   const version = await short(path, ["--version"]);
   if (version.kind === "absent") return { kind: "missing" };
-  const found = version.kind === "exited" ? version.out.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
-  if (version.kind !== "exited" || version.code !== 0 || !found || older(found, LOWEST_CODEX)) {
+  const parsed =
+    version.kind === "exited"
+      ? parseWholeSemver(version.stdout, { prefixes: ["codex-cli", "codex"] })
+      : null;
+  if (
+    version.kind !== "exited" ||
+    version.code !== 0 ||
+    !parsed ||
+    older(parsed.core, LOWEST_CODEX) ||
+    (parsed.core === LOWEST_CODEX && parsed.prerelease)
+  ) {
     console.info(
-      `Codex ${found ?? "(no version)"} runs no check here; the check goes by its link.`,
+      `Codex ${parsed?.version ?? "(no version)"} runs no check here; the check goes by its link.`,
     );
     return { kind: "unsupported" };
   }

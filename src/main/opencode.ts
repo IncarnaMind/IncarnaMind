@@ -11,6 +11,7 @@ import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import { probeAcp } from "./acpAdapter";
+import { parseWholeSemver } from "./acpManagedSettings";
 import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
 
@@ -257,11 +258,18 @@ export async function opencodeVersion(
     ...(signal && { signal }),
   });
   if (result.kind === "absent") return { kind: "absent" };
-  const found = result.kind === "exited" ? result.stdout.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
-  if (result.kind !== "exited" || result.code !== 0 || !found || older(found, LOWEST_OPENCODE)) {
-    return { kind: "unsupported", ...(found !== undefined && { found }) };
+  if (result.kind !== "exited" || result.code !== 0) {
+    return { kind: "unsupported" };
   }
-  return { kind: "ok", version: found };
+  const parsed = parseWholeSemver(result.stdout, { prefixes: ["opencode"] });
+  if (
+    !parsed ||
+    older(parsed.core, LOWEST_OPENCODE) ||
+    (parsed.core === LOWEST_OPENCODE && parsed.prerelease)
+  ) {
+    return { kind: "unsupported", ...(parsed && { found: parsed.version }) };
+  }
+  return { kind: "ok", version: parsed.version };
 }
 
 /**

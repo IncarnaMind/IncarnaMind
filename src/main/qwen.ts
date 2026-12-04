@@ -10,8 +10,13 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
 import { probeAcp } from "./acpAdapter";
-import { isolatedHomeEnv, parseWholeSemver } from "./acpManagedSettings";
-import { findOnPath, older, processes, short } from "./agentCommand";
+import {
+  inspectManagedSystemScopes,
+  isolatedHomeEnv,
+  type ManagedSettingsCheck,
+  parseWholeSemver,
+} from "./acpManagedSettings";
+import { buildSealedCheckEnv, findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
 
 /** Lowest Qwen Code version probed with ACP v1 and `--disable-mcp-server`. */
@@ -131,6 +136,18 @@ function envValue(
   return "";
 }
 
+/**
+ * Credential environment variables a sealed Qwen Code background Check may copy from the User's
+ * login shell (ADR-0037). Nothing else from the login shell enters a sealed run besides
+ * `SEALED_CHECK_BASE_ENV_KEYS`.
+ */
+export const QWEN_SEALED_CHECK_CREDENTIAL_ENV: readonly string[] = [
+  "OPENAI_API_KEY",
+  "OPENAI_BASE_URL",
+  "OPENAI_MODEL",
+  "QWEN_MODEL",
+];
+
 /** Default machine-level Qwen Code system settings file by platform. */
 export function defaultQwenSystemSettingsPath(
   platform: NodeJS.Platform = process.platform,
@@ -149,33 +166,124 @@ export function defaultQwenSystemDefaultsPath(
   return "/etc/qwen-code/system-defaults.json";
 }
 
-/** Resolved machine-level Qwen Code system settings path (env override or OS default). */
-export function qwenSystemSettingsPath(
+/**
+ * Whether the login shell sets `QWEN_CODE_SYSTEM_SETTINGS_PATH` or
+ * `QWEN_CODE_SYSTEM_DEFAULTS_PATH` (case-insensitively on Windows). Either override blocks sealed
+ * background Checks on this computer with no path derivation (ADR-0037).
+ */
+export function hasQwenSystemSettingsEnvOverride(
   environment: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform = process.platform,
-): string {
-  const configured = envValue(environment, "QWEN_CODE_SYSTEM_SETTINGS_PATH", platform);
-  return configured || defaultQwenSystemSettingsPath(platform);
+): boolean {
+  return (
+    envValue(environment, "QWEN_CODE_SYSTEM_SETTINGS_PATH", platform) !== "" ||
+    envValue(environment, "QWEN_CODE_SYSTEM_DEFAULTS_PATH", platform) !== ""
+  );
 }
 
-/** Resolved machine-level Qwen Code system defaults path (env override or OS default). */
-export function qwenSystemDefaultsPath(
+/**
+ * Shared managed-settings gate for both Settings eligibility and sealed Check launch (ADR-0037).
+ * Blocks immediately when the login shell sets either system-settings override env variable;
+ * otherwise inspects the platform's default managed files read-only without ever writing them.
+ */
+export async function inspectQwenManagedSettings(
   environment: Readonly<Record<string, string | undefined>>,
-  platform: NodeJS.Platform = process.platform,
-): string {
-  const configured = envValue(environment, "QWEN_CODE_SYSTEM_DEFAULTS_PATH", platform);
-  return configured || defaultQwenSystemDefaultsPath(platform);
-}
-
-/** Both machine-level managed scopes Qwen Code loads (system overrides + system defaults). */
-export function qwenManagedSettingsPaths(
-  environment: Readonly<Record<string, string | undefined>>,
-  platform: NodeJS.Platform = process.platform,
-): readonly [string, string] {
-  return [
-    qwenSystemSettingsPath(environment, platform),
-    qwenSystemDefaultsPath(environment, platform),
+  serverName: string,
+  options: {
+    platform?: NodeJS.Platform;
+    systemSettingsPath?: string;
+    systemDefaultsPath?: string;
+  } = {},
+): Promise<ManagedSettingsCheck> {
+  const platform = options.platform ?? process.platform;
+  if (hasQwenSystemSettingsEnvOverride(environment, platform)) {
+    return {
+      kind: "blocked",
+      reason: "login shell sets QWEN_CODE_SYSTEM_SETTINGS_PATH or QWEN_CODE_SYSTEM_DEFAULTS_PATH",
+    };
+  }
+  const paths = [
+    options.systemSettingsPath ?? defaultQwenSystemSettingsPath(platform),
+    options.systemDefaultsPath ?? defaultQwenSystemDefaultsPath(platform),
   ];
+  return inspectManagedSystemScopes(paths, serverName);
+}
+
+/** Allowlisted environment shared by Qwen Code's version check, ACP probe, and sealed Check. */
+export function buildQwenSealedEnv(
+  environment: Readonly<Record<string, string | undefined>>,
+  scratchHome: string,
+  scratchTmp: string,
+  scratchQwenDir: string,
+  extra?: Readonly<Record<string, string>>,
+): Record<string, string> {
+  return buildSealedCheckEnv(environment, {
+    extraAllowed: QWEN_SEALED_CHECK_CREDENTIAL_ENV,
+    overrides: {
+      ...isolatedHomeEnv(scratchHome, scratchTmp),
+      QWEN_HOME: scratchQwenDir,
+      QWEN_USAGE_STATISTICS_ENABLED: "false",
+      QWEN_TELEMETRY_ENABLED: "false",
+      QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: "true",
+      ...extra,
+    },
+  });
+}
+
+export interface QwenScratchHome {
+  scratch: string;
+  home: string;
+  tmp: string;
+  qwenDir: string;
+  cleanup(): Promise<void>;
+}
+
+/**
+ * Creates a private `0700` scratch home for a Qwen Code version check, ACP probe, or sealed Check
+ * with usage statistics disabled and empty `.env` stop-files so Qwen reads nothing under `~/.qwen`
+ * or `~/.env`.
+ */
+export async function createQwenScratchHome(
+  prefix: string,
+  scratchRoot?: string,
+  mark?: string,
+): Promise<QwenScratchHome> {
+  const root = scratchRoot ?? tmpdir();
+  await mkdir(root, { recursive: true });
+  const scratch = await realpath(await mkdtemp(join(root, prefix)));
+  const cleanup = () =>
+    rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
+      console.warn("Could not remove a temporary Qwen Code scratch folder.");
+    });
+  try {
+    await chmod(scratch, 0o700);
+    if (mark) await writeFile(join(scratch, mark), "", { mode: 0o600 });
+    const home = join(scratch, "home");
+    const tmp = join(scratch, "tmp");
+    const qwenDir = join(home, ".qwen");
+    await mkdir(qwenDir, { recursive: true, mode: 0o700 });
+    await mkdir(tmp, { recursive: true, mode: 0o700 });
+    await writeFile(
+      join(qwenDir, "settings.json"),
+      JSON.stringify(
+        {
+          privacy: { usageStatisticsEnabled: false },
+          telemetry: { enabled: false },
+          general: { disableAutoUpdate: true },
+          model: { catalogRefresh: false },
+        },
+        null,
+        2,
+      ),
+      { mode: 0o600 },
+    );
+    await writeFile(join(qwenDir, ".env"), "", { mode: 0o600 });
+    await writeFile(join(home, ".env"), "", { mode: 0o600 });
+    return { scratch, home, tmp, qwenDir, cleanup };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
 }
 
 /** Resolves `command` on the login shell's PATH first, falling back to `~/.local/bin/qwen`. */
@@ -195,29 +303,61 @@ export type QwenVersionResult =
   | { kind: "too-old"; found: string; lowest: string }
   | { kind: "unsupported"; found?: string };
 
-/** Checks `qwen --version` against `LOWEST_QWEN` with no model call, keeping the whole version string. */
-export async function qwenVersion(path: string, signal?: AbortSignal): Promise<QwenVersionResult> {
-  const result = await short(path, ["--version"], {
-    ...(signal && { signal }),
-  });
-  if (result.kind === "absent") return { kind: "absent" };
-  if (result.kind !== "exited" || result.code !== 0) {
-    return { kind: "unsupported" };
+export interface QwenVersionOptions {
+  /** Existing scratch home `cwd` to reuse (sealed Check runs `--version` in the same scratch). */
+  cwd?: string;
+  /** Existing allowlisted env to reuse (sealed Check runs `--version` with the same env). */
+  env?: Record<string, string>;
+  /** Parent directory when `qwenVersion` creates its own scratch home. */
+  scratchRoot?: string;
+}
+
+/**
+ * Checks `qwen --version` against `LOWEST_QWEN` with no model call inside a scratch home and
+ * allowlisted environment (reading nothing under `~/.qwen` or `~/.env`), requiring the whole
+ * trimmed stdout to be the version.
+ */
+export async function qwenVersion(
+  path: string,
+  signal?: AbortSignal,
+  options: QwenVersionOptions = {},
+): Promise<QwenVersionResult> {
+  let owned: QwenScratchHome | null = null;
+  try {
+    let cwd = options.cwd;
+    let env = options.env;
+    if (cwd === undefined || env === undefined) {
+      owned = await createQwenScratchHome("incarnamind-qwen-ver-", options.scratchRoot);
+      cwd = owned.home;
+      env = buildQwenSealedEnv(await processes.environment(), owned.home, owned.tmp, owned.qwenDir);
+    }
+    const result = await short(path, ["--version"], {
+      cwd,
+      env,
+      replaceEnv: true,
+      ...(signal && { signal }),
+    });
+    if (result.kind === "absent") return { kind: "absent" };
+    if (result.kind !== "exited" || result.code !== 0) {
+      return { kind: "unsupported" };
+    }
+    const parsed = parseWholeSemver(result.stdout, { prefixes: ["qwen"] });
+    if (!parsed) {
+      const raw = result.stdout.trim();
+      return { kind: "unsupported", ...(raw !== "" && { found: raw }) };
+    }
+    if (older(parsed.core, LOWEST_QWEN)) {
+      return { kind: "too-old", found: parsed.version, lowest: LOWEST_QWEN };
+    }
+    return { kind: "ok", version: parsed.version };
+  } finally {
+    await owned?.cleanup();
   }
-  const parsed = parseWholeSemver(result.stdout);
-  if (!parsed) {
-    const raw = result.stdout.trim();
-    return { kind: "unsupported", ...(raw !== "" && { found: raw }) };
-  }
-  if (older(parsed.core, LOWEST_QWEN)) {
-    return { kind: "too-old", found: parsed.version, lowest: LOWEST_QWEN };
-  }
-  return { kind: "ok", version: parsed.version };
 }
 
 /**
  * Verifies `qwen --acp` answers ACP v1 `initialize` with no model call, no session opened,
- * usage statistics and catalog refreshes disabled, and zero writes to the User's own `~/.qwen`.
+ * usage statistics and catalog refreshes disabled, allowlisted env, and zero writes to `~/.qwen`.
  */
 export async function probeQwenAcp(
   path: string,
@@ -225,49 +365,26 @@ export async function probeQwenAcp(
   notedProcesses?: string,
   scratchRoot?: string,
 ): Promise<boolean> {
-  const scratch = await realpath(
-    await mkdtemp(join(scratchRoot ?? tmpdir(), `incarnamind-qwen-probe-`)),
-  );
+  const scratch = await createQwenScratchHome("incarnamind-qwen-probe-", scratchRoot);
   try {
-    await chmod(scratch, 0o700);
-    const probeHome = join(scratch, "home");
-    const probeTmp = join(scratch, "tmp");
-    const qwenDir = join(probeHome, ".qwen");
-    await mkdir(qwenDir, { recursive: true, mode: 0o700 });
-    await mkdir(probeTmp, { recursive: true, mode: 0o700 });
-    await writeFile(
-      join(qwenDir, "settings.json"),
-      JSON.stringify(
-        {
-          privacy: { usageStatisticsEnabled: false },
-          telemetry: { enabled: false },
-          general: { disableAutoUpdate: true },
-          model: { catalogRefresh: false },
-        },
-        null,
-        2,
-      ),
-      { mode: 0o600 },
+    const env = buildQwenSealedEnv(
+      await processes.environment(),
+      scratch.home,
+      scratch.tmp,
+      scratch.qwenDir,
     );
-    await writeFile(join(qwenDir, ".env"), "", { mode: 0o600 });
-    await writeFile(join(probeHome, ".env"), "", { mode: 0o600 });
     return await probeAcp({
       agent: "Qwen Code",
       path,
       args: ["--acp"],
-      cwd: probeHome,
-      env: {
-        ...isolatedHomeEnv(probeHome, probeTmp),
-        QWEN_HOME: qwenDir,
-        QWEN_USAGE_STATISTICS_ENABLED: "false",
-        QWEN_TELEMETRY_ENABLED: "false",
-        QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: "true",
-      },
+      cwd: scratch.home,
+      env,
+      replaceEnv: true,
       ...(signal && { signal }),
       ...(notedProcesses && { notedProcesses }),
     });
   } finally {
-    await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+    await scratch.cleanup();
   }
 }
 
@@ -278,7 +395,7 @@ export async function qwenStatus(
   notedProcesses?: string,
   scratchRoot?: string,
 ): Promise<{ status: OwnAiStatus; version?: string }> {
-  const version = await qwenVersion(path, signal);
+  const version = await qwenVersion(path, signal, { ...(scratchRoot && { scratchRoot }) });
   if (version.kind === "absent") return { status: { kind: "missing" } };
   if (version.kind === "too-old") {
     return { status: { kind: "too-old", found: version.found, lowest: version.lowest } };

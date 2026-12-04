@@ -378,6 +378,11 @@ export interface SpawnOptions {
    */
   omitEnv?: (name: string) => boolean;
   /**
+   * Uses `env` as the child's whole environment without inheriting any variable
+   * from the login shell (for allowlisted sealed runs).
+   */
+  replaceEnv?: boolean;
+  /**
    * On macOS and Linux, starts the process as the leader of a new process
    * group, so it can be stopped together with every process it starts (see
    * `stopProcessTree` in ./execution). Windows has no process groups; there the tree is

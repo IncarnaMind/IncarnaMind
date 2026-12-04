@@ -23,6 +23,89 @@ const SHORT_MS = 15_000;
 /** How long a stopped command's output may take to close before IncarnaMind stops reading it. */
 const STOP_WAIT_MS = 5_000;
 
+/**
+ * Exact environment keys a sealed background Check (or its version check) may copy from the User's
+ * login shell: command lookup, locale, the User's own network path (proxies and custom CA bundle),
+ * and the minimum variables each platform needs to start a process. Scratch home and temp paths
+ * are supplied explicitly by the run, never copied from the login shell.
+ */
+export const SEALED_CHECK_BASE_ENV_KEYS: readonly string[] = [
+  "PATH",
+  // Locale and time zone
+  "LANG",
+  "LC_ALL",
+  "LC_COLLATE",
+  "LC_CTYPE",
+  "LC_MESSAGES",
+  "LC_MONETARY",
+  "LC_NUMERIC",
+  "LC_TIME",
+  "LANGUAGE",
+  "TZ",
+  // User's own network path (proxies and custom CA bundle)
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "NODE_EXTRA_CA_CERTS",
+  // POSIX process-start essentials (terminal type and user identity)
+  "TERM",
+  "USER",
+  "LOGNAME",
+  // Windows process-start essentials (command resolution, shell, OS root, system folders, arch)
+  "PATHEXT",
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "OS",
+  "SYSTEMDRIVE",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+  "COMMONPROGRAMFILES",
+  "COMMONPROGRAMFILES(X86)",
+  "PROGRAMDATA",
+  "NUMBER_OF_PROCESSORS",
+  "PROCESSOR_ARCHITECTURE",
+];
+
+/**
+ * Builds an allowlisted child environment for a sealed background Check or its version check
+ * without spreading the login shell's environment. Copies only `SEALED_CHECK_BASE_ENV_KEYS` plus
+ * any `extraAllowed` credential keys, then applies explicit `overrides` (scratch home/temp, grant
+ * variables, etc.). Matches key names case-insensitively on Windows.
+ */
+export function buildSealedCheckEnv(
+  source: Readonly<Record<string, string | undefined>>,
+  options: {
+    extraAllowed?: readonly string[];
+    overrides?: Readonly<Record<string, string>>;
+    platform?: NodeJS.Platform;
+  } = {},
+): Record<string, string> {
+  const platform = options.platform ?? process.platform;
+  const exact = new Set<string>([...SEALED_CHECK_BASE_ENV_KEYS, ...(options.extraAllowed ?? [])]);
+  const upper = platform === "win32" ? new Set([...exact].map((key) => key.toUpperCase())) : null;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    if (exact.has(key) || (upper !== null && upper.has(key.toUpperCase()))) {
+      out[key] = value;
+    }
+  }
+  if (options.overrides) {
+    if (platform === "win32") {
+      const overrideUpper = new Set(Object.keys(options.overrides).map((key) => key.toUpperCase()));
+      for (const existing of Object.keys(out)) {
+        if (overrideUpper.has(existing.toUpperCase())) delete out[existing];
+      }
+    }
+    Object.assign(out, options.overrides);
+  }
+  return out;
+}
+
 export function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -60,11 +143,13 @@ export async function short(
   args: string[],
   {
     env,
+    replaceEnv,
     cwd,
     signal,
     timeoutMs = SHORT_MS,
   }: {
     env?: Record<string, string>;
+    replaceEnv?: boolean;
     cwd?: string;
     signal?: AbortSignal;
     timeoutMs?: number;
@@ -76,6 +161,7 @@ export async function short(
     child = await processes.spawn(command, args, {
       processGroup: true,
       ...(env && { env }),
+      ...(replaceEnv && { replaceEnv }),
       ...(cwd && { cwd }),
     });
   } catch (error) {

@@ -50,7 +50,7 @@ export async function kimiVersion(path: string, signal?: AbortSignal): Promise<K
   if (result.kind !== "exited" || result.code !== 0) {
     return { kind: "unsupported" };
   }
-  const parsed = parseWholeSemver(result.stdout);
+  const parsed = parseWholeSemver(result.stdout, { prefixes: ["kimi"] });
   if (!parsed) {
     const raw = result.stdout.trim();
     return { kind: "unsupported", ...(raw !== "" && { found: raw }) };

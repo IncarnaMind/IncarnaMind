@@ -23,7 +23,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../core/adapters";
-import { inspectManagedSystemScopes } from "./acpManagedSettings";
+import { parseWholeSemver } from "./acpManagedSettings";
 import {
   endLeftRuns,
   OutputTooLargeError,
@@ -78,7 +78,7 @@ import {
   opencodeDataOf,
   opencodeDbOf,
 } from "./ownPlaces";
-import { findQwen, qwenManagedSettingsPaths, qwenStatus, qwenVersion } from "./qwen";
+import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
 import { quotingNow, sayingNow, writingNow } from "./streamedInput";
 
@@ -1166,7 +1166,9 @@ export function createOwnAi({
       let version =
         identity !== null && qwenPassed?.identity === identity ? qwenPassed.version : "";
       if (version === "") {
-        const checked = await qwenVersion(path, request.signal);
+        const checked = await qwenVersion(path, request.signal, {
+          ...(acpScratchRoot && { scratchRoot: acpScratchRoot }),
+        });
         if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
         version = checked.version;
       }
@@ -1372,10 +1374,7 @@ export function createOwnAi({
     async sealedCheckBlocked(client) {
       if (client === "qwen-code") {
         const environment = await processes.environment();
-        const checked = await inspectManagedSystemScopes(
-          qwenManagedSettingsPaths(environment),
-          QWEN_SERVER,
-        );
+        const checked = await inspectQwenManagedSettings(environment, QWEN_SERVER);
         return checked.kind === "blocked" ? "managed-settings" : null;
       }
       return null;
@@ -1430,9 +1429,16 @@ export function createOwnAi({
         const version = await short(executable, ["--version"]);
         if (version.kind === "no-answer") return { kind: "unknown" };
         if (version.kind === "absent" || version.code !== 0) return { kind: "missing" };
-        const found = version.out.match(/\d+\.\d+\.\d+/)?.[0];
-        if (!found || older(found, LOWEST_CLAUDE_CODE)) {
-          return { kind: "too-old", found: found ?? "", lowest: LOWEST_CLAUDE_CODE };
+        const parsed = parseWholeSemver(version.stdout, {
+          prefixes: [],
+          suffix: "(Claude Code)",
+        });
+        if (
+          !parsed ||
+          older(parsed.core, LOWEST_CLAUDE_CODE) ||
+          (parsed.core === LOWEST_CLAUDE_CODE && parsed.prerelease)
+        ) {
+          return { kind: "too-old", found: parsed?.version ?? "", lowest: LOWEST_CLAUDE_CODE };
         }
         versionPassed = identity;
       }

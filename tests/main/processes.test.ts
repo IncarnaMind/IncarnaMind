@@ -151,6 +151,29 @@ describe("The login-shell environment", () => {
     expect(JSON.parse(output)).toEqual([null, "inherited", "own"]);
   });
 
+  test("replaceEnv passes only the caller's environment without inheriting from the login shell", async () => {
+    const readEnv = vi.fn(async () => ({
+      PATH: process.env.PATH ?? "",
+      LEAKED: "from-login-shell",
+    }));
+    const processes = createProcessLauncher(readEnv);
+    const print =
+      "process.stdout.write(JSON.stringify([process.env.LEAKED ?? null, process.env.ONLY ?? null]))";
+
+    const child = await processes.spawn(process.execPath, ["-e", print], {
+      env: { ONLY: "explicit", ...(process.env.PATH ? { PATH: process.env.PATH } : {}) },
+      replaceEnv: true,
+    });
+    let output = "";
+    child.stdout?.on("data", (chunk) => {
+      output += chunk;
+    });
+    await new Promise((resolve) => child.on("close", resolve));
+
+    expect(JSON.parse(output)).toEqual([null, "explicit"]);
+    expect(readEnv).not.toHaveBeenCalled();
+  });
+
   test("a command that isn't on its PATH is refused with ENOENT", async () => {
     const empty = await createTempDataFolder();
     const processes = createProcessLauncher(async () => ({ PATH: empty }));

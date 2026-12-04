@@ -234,11 +234,20 @@ export function ownCheckProblemKey(
   const { background = true, count } = options;
   const sealedApiKeyClient = client === "qwen-code";
   if (problem === "signed-out") {
-    if (sealedApiKeyClient) return "agents.ownCheck.problem.signed-out.apiKey" as const;
+    if (sealedApiKeyClient) {
+      return background
+        ? ("agents.ownCheck.problem.signed-out.apiKey" as const)
+        : ("agents.asked.problem.signed-out.apiKey" as const);
+    }
     if (client !== "claude-code") return "agents.ownCheck.problem.signed-out.other" as const;
   }
   if (problem === "service" && sealedApiKeyClient) {
-    return "agents.ownCheck.problem.service.apiKey" as const;
+    return background
+      ? ("agents.ownCheck.problem.service.apiKey" as const)
+      : ("agents.ownCheck.problem.failed" as const);
+  }
+  if (problem === "isolation" && sealedApiKeyClient) {
+    return "agents.ownCheck.problem.isolation.conversation" as const;
   }
   if (problem === "timeout" && !background) return "agents.asked.problem.timeout" as const;
   if ((problem === "evidence-unkept" || problem === "partly-checked") && count === 1) {

@@ -9981,6 +9981,8 @@ export const en = {
   "agents.asked.short.unavailable": "Couldn’t check",
   "agents.asked.problem.timeout":
     "{agent} took longer than 30 minutes, so the check stopped. Try again.",
+  "agents.asked.problem.signed-out.apiKey":
+    "{agent} isn’t set up to answer here. Check your API key or account in {agent}, then try again.",
   "agents.ownCheck.openSettings": "Open Settings",
   "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "agents.ownCheck.problem.signed-out.other":
@@ -10004,6 +10006,8 @@ export const en = {
     "{agent} finished without marking this note. Try again, or ask it in {agent}.",
   "agents.ownCheck.problem.isolation":
     "A hook or plugin your organization set stops {agent} here. Ask in {agent} instead.",
+  "agents.ownCheck.problem.isolation.conversation":
+    "{agent} tried to act outside this check, so it stopped. Ask for a check in this note’s conversation.",
   "agents.ownCheck.problem.access": "{agent} can no longer read this note, so the check stopped.",
   "agents.ownCheck.problem.beyond-reach":
     "This note checks against Documents {agent} can’t read. Check its Folders in Settings.",

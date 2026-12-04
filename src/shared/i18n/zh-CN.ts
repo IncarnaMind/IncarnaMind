@@ -9330,6 +9330,8 @@ export const zhCN = {
   "agents.asked.short.unkept": "部分未核对",
   "agents.asked.short.unavailable": "无法核对",
   "agents.asked.problem.timeout": "{agent} 超过 30 分钟仍未完成，核对已停止。再试一次。",
+  "agents.asked.problem.signed-out.apiKey":
+    "{agent} 尚未在这台电脑上完成配置。请在 {agent} 中检查账号或 API 密钥后再试。",
   "agents.ownCheck.openSettings": "打开设置",
   "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "agents.ownCheck.problem.signed-out.other":
@@ -9349,6 +9351,8 @@ export const zhCN = {
     "{agent} 已结束，但没有标记这篇笔记。再试一次，或在 {agent} 中提问。",
   "agents.ownCheck.problem.isolation":
     "你所在组织设置的钩子或插件让 {agent} 无法在这里运行。改为在 {agent} 中提问。",
+  "agents.ownCheck.problem.isolation.conversation":
+    "{agent} 尝试执行这次核对以外的操作，已停止。请改在这篇笔记的对话里让它核对。",
   "agents.ownCheck.problem.access": "{agent} 已无法读取这篇笔记，核对已停止。",
   "agents.ownCheck.problem.beyond-reach":
     "这篇笔记要核对的文档超出了 {agent} 的可读范围。请在“设置”中检查它的文件夹权限。",
