@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { CITATION_NODE, type CitationCheck } from "../../src/core/api";
+import { CITATION_NODE, type CitationCheck, type CitationLocation } from "../../src/core/api";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import {
   citationBackstep,
@@ -220,9 +220,10 @@ describe("Citations after a sentence's stop", () => {
     const attr = (
       overrides: Partial<{
         documentId: string;
-        contentHash: string;
+        contentHash: string | null;
         pageFrom: number | null;
         pageTo: number | null;
+        location: CitationLocation | null;
         quote: string;
         check: CitationCheck;
       }> = {},
@@ -330,7 +331,8 @@ describe("Citations after a sentence's stop", () => {
       ),
     ).toBe(true);
 
-    // Wider page range covers narrower on same version; different contentHash does not cover.
+    // Wider page range covers narrower on same version; different contentHash or different
+    // Document (even with matching hash) does not cover.
     expect(
       citedAttributesCover(
         attr({ pageFrom: 3, pageTo: 4 }).attrs,
@@ -349,6 +351,138 @@ describe("Citations after a sentence's stop", () => {
         attr({ contentHash: "hash-1" }).attrs,
       ),
     ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({ documentId: "doc-2", contentHash: "hash-1" }).attrs,
+        attr({ documentId: "doc-1", contentHash: "hash-1" }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({ contentHash: null }).attrs,
+        attr({ contentHash: "hash-1" }).attrs,
+      ),
+    ).toBe(false);
+
+    // Distinct non-page Locations (e.g. transcript timestamps, speakers, sections, sheets) never
+    // drop each other, while exact or wider matching Locations still cover narrower ones.
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 10_000, to: 12_000 },
+        }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 40_000, to: 42_000 },
+        }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 10_000, to: 15_000, speaker: "Alex" },
+        }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 11_000, to: 12_000, speaker: "Alex" },
+        }).attrs,
+      ),
+    ).toBe(true);
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 10_000, to: 12_000, speaker: "Alex" },
+        }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "time", from: 10_000, to: 12_000, speaker: "Sam" },
+        }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "rows", sheet: "Revenue", from: 10, to: 12 },
+        }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "rows", sheet: "Costs", from: 10, to: 12 },
+        }).attrs,
+      ),
+    ).toBe(false);
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "section", heading: "Overview" },
+        }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "section", heading: "Risks" },
+        }).attrs,
+      ),
+    ).toBe(false);
+  });
+
+  test("closes horizontal space before curly closing quotes and never drops across a hard break", () => {
+    const a: NodeJSON = {
+      type: CITATION_NODE,
+      attrs: {
+        documentId: "doc-1",
+        contentHash: "hash-1",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: "Exact quote",
+        check: "found",
+      },
+    };
+    const show = (content: readonly NodeJSON[]) =>
+      content
+        .map((node) =>
+          node.type === "text"
+            ? node.text
+            : node.type === "hardBreak"
+              ? "\n"
+              : `[${String(node.attrs?.documentId)}]`,
+        )
+        .join("");
+    const quoted = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [text("He wrote “yes "), a, text(" ”."), text(" 她说「对 "), a, text(" 」。")],
+      },
+    ]).blocks[0]?.content;
+    expect(show(quoted ?? [])).toBe("He wrote “yes [doc-1]”. 她说「对 [doc-1]」。");
+
+    const broken = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [
+          text("First line "),
+          a,
+          text("."),
+          { type: "hardBreak" },
+          a,
+          text(" Second line."),
+        ],
+      },
+    ]);
+    expect(broken.dropped).toHaveLength(0);
+    expect(show(broken.blocks[0]?.content ?? [])).toBe("First line [doc-1].\n[doc-1] Second line.");
   });
 
   // protects=tidying a Block preserves the Check's exact per-sentence Citation set (same sentences, every before-Citation present or strictly covered in that exact sentence) while placing every Citation before its stop with no stray gaps; fails_when=a Citation drifts into another sentence or a sentence loses an uncovered Citation.
@@ -364,6 +498,15 @@ describe("Citations after a sentence's stop", () => {
         check: "found",
       },
     });
+    const identityOf = (node: NodeJSON) =>
+      JSON.stringify([
+        node.attrs?.documentId ?? null,
+        node.attrs?.contentHash ?? null,
+        node.attrs?.pageFrom ?? null,
+        node.attrs?.pageTo ?? null,
+        node.attrs?.location ?? null,
+        node.attrs?.quote ?? null,
+      ]);
     const sentencesWithCitations = (content: readonly NodeJSON[]) => {
       const nodes: (NodeJSON | null)[] = [];
       let str = "";
@@ -421,6 +564,16 @@ describe("Citations after a sentence's stop", () => {
       const after = sentencesWithCitations(tidied ?? []);
       expect(after, each.name).toHaveLength(before.length);
       for (let i = 0; i < before.length; i++) {
+        // Sentence text stays intact (modulo closing paren/quote moving back onto the sentence it
+        // closes and spaces before punctuation collapsed when a Citation moved or dropped).
+        const stripOuter = (s: string) =>
+          s
+            .replace(/^[)）"”’]+|[)）"”’]+$/gu, "")
+            .replace(/\s+([.!?。！？…])/gu, "$1")
+            .trim();
+        expect(stripOuter(after[i]?.sentence ?? ""), `${each.name} sentence ${i} text`).toBe(
+          stripOuter(before[i]?.sentence ?? ""),
+        );
         const prevCites = before[i]?.citations ?? [];
         const nextCites = after[i]?.citations ?? [];
         // Every Citation before tidying is either still in that exact sentence or strictly covered by one in it.
@@ -430,10 +583,10 @@ describe("Citations after a sentence's stop", () => {
             `${each.name} sentence ${i}`,
           ).toBe(true);
         }
-        // Every Citation after tidying came from that exact sentence before tidying.
+        // Every Citation after tidying came from that exact sentence before tidying by full identity.
         for (const next of nextCites) {
           expect(
-            prevCites.some((prev) => prev.attrs?.quote === next.attrs?.quote),
+            prevCites.some((prev) => identityOf(prev) === identityOf(next)),
             `${each.name} sentence ${i}`,
           ).toBe(true);
         }

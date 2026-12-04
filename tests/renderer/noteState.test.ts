@@ -1110,10 +1110,15 @@ describe("A Note made from an Answer carries its judgement (#2313)", () => {
     });
   const carriedMarks = (blocks: readonly JSONContent[]) => {
     const marks: Record<string, unknown>[] = [];
+    const seenIds = new Set<string>();
     const collect = (nodes: readonly JSONContent[]) =>
       nodes.forEach((node) => {
         for (const mark of node.marks ?? []) {
-          if (mark.type === CLAIM_CHECK_MARK) marks.push(mark.attrs as Record<string, unknown>);
+          if (mark.type !== CLAIM_CHECK_MARK) continue;
+          const id = typeof mark.attrs?.id === "string" ? mark.attrs.id : "";
+          if (id && seenIds.has(id)) continue;
+          if (id) seenIds.add(id);
+          marks.push(mark.attrs as Record<string, unknown>);
         }
         collect(node.content ?? []);
       });
@@ -1425,7 +1430,9 @@ describe("A Note made from an Answer carries its judgement (#2313)", () => {
         cited(2, second),
       ]);
       const edited = noteOf(edit(carried(made), cost ?? "", "£190,000 for two K9 kilns")).state;
-      const paragraph = noteOf(edit(carried(prose), second, "The vote is in June.")).state;
+      const paragraph = noteOf(
+        edit(carried(prose), "The vote is on the third of May", "The vote is in June"),
+      ).state;
 
       expect(noteOf(carried(made)).state).toMatchObject({ kind: "checked", needsCheck: 0 });
       expect(paragraph).toMatchObject({ needsCheck: 1, toCheck: 1 });

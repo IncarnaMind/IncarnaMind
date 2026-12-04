@@ -1267,6 +1267,75 @@ function inlineCodeMask(tokens: readonly NewToken[]): boolean[] | null {
   return mask;
 }
 
+const isCodeToken = (token: OldToken | undefined): boolean =>
+  Boolean(token?.attributes && INLINE_CODE_MARK in token.attributes);
+
+const isNonSpaceKey = (key: string): boolean => !/^\s+$/.test(key);
+
+/**
+ * Indices in `tokens` that echo a complete contiguous inline-code run from the best-matching
+ * segment of `selection` (`withEmphasis` omits backticks, so those stops are still code).
+ */
+function carriedCodeTokens(tokens: readonly NewToken[], selection: Selection): Set<number> {
+  if (!selection.segments.some((segment) => segment.tokens.some(isCodeToken))) return new Set();
+  const newKeys = tokens.map((token) => token.key);
+  const newNonSpace = newKeys.filter(isNonSpaceKey).length;
+  let bestScore = 0;
+  let bestSteps: ReturnType<typeof diffSteps> | null = null;
+  let bestOld: readonly OldToken[] | null = null;
+  for (const segment of selection.segments) {
+    const oldKeys = segment.tokens.map((token) => token.key);
+    const steps = diffSteps(oldKeys, newKeys);
+    let nonSpaceEqual = 0;
+    let from = 0;
+    for (const step of steps) {
+      if (step === "equal" && isNonSpaceKey(oldKeys[from] ?? "")) nonSpaceEqual++;
+      if (step !== "insert") from++;
+    }
+    const oldNonSpace = oldKeys.filter(isNonSpaceKey).length;
+    const score = (2 * nonSpaceEqual) / Math.max(oldNonSpace + newNonSpace, 1);
+    if (score > bestScore) {
+      bestScore = score;
+      bestSteps = steps;
+      bestOld = segment.tokens;
+    }
+  }
+  if (!bestSteps || !bestOld?.some(isCodeToken)) return new Set();
+  const oldToNew = new Map<number, number>();
+  let from = 0;
+  let to = 0;
+  for (const step of bestSteps) {
+    if (step === "equal") oldToNew.set(from, to);
+    if (step !== "insert") from++;
+    if (step !== "delete") to++;
+  }
+  const carried = new Set<number>();
+  let at = 0;
+  while (at < bestOld.length) {
+    if (!isCodeToken(bestOld[at])) {
+      at++;
+      continue;
+    }
+    let end = at;
+    while (end < bestOld.length && isCodeToken(bestOld[end])) end++;
+    const matched: number[] = [];
+    let intact = true;
+    for (let i = at; i < end; i++) {
+      const mapped = oldToNew.get(i);
+      if (mapped === undefined || (matched.length > 0 && mapped !== (matched.at(-1) ?? -1) + 1)) {
+        intact = false;
+        break;
+      }
+      matched.push(mapped);
+    }
+    if (intact) {
+      for (const index of matched) carried.add(index);
+    }
+    at = end;
+  }
+  return carried;
+}
+
 /**
  * Applies `citationsBeforeTheStop` to one rewrite paragraph's tokens, keeping any Citation the
  * Note already held after a stop in place and recording dropped repeats in `droppedRepeats`.
@@ -1279,27 +1348,37 @@ function placeTokensBeforeTheStop(
 ): NewToken[] {
   if (!tokens.some((token) => token.node?.name === CITATION_NODE)) return tokens;
   const codeMask = inlineCodeMask(tokens);
+  const carriedCode = carriedCodeTokens(tokens, selection);
   const nodes: NodeJSON[] = [];
   const tokenOf = new WeakMap<NodeJSON, NewToken>();
   const ownNodes = new WeakSet<NodeJSON>();
   const fixedNodes = new WeakSet<NodeJSON>();
   const seenOwn = new Set<number>();
   let offset = 0;
-  for (const token of tokens) {
+  for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex++) {
+    const token = tokens[tokenIndex];
+    if (!token) continue;
     if (token.text !== undefined) {
       const lookMark =
         token.look !== undefined
           ? [{ type: "look", attrs: token.look as Record<string, unknown> }]
           : [];
-      if (!codeMask) {
+      const tokenInCode = carriedCode.has(tokenIndex);
+      if (!codeMask && !tokenInCode) {
         nodes.push({
           type: "text",
           text: token.text,
           ...(lookMark.length > 0 ? { marks: lookMark } : {}),
         });
+      } else if (tokenInCode) {
+        nodes.push({
+          type: "text",
+          text: token.text,
+          marks: [...lookMark, { type: "code" }],
+        });
       } else {
         for (let i = 0; i < token.text.length; i++) {
-          const inCode = codeMask[offset + i] === true;
+          const inCode = codeMask?.[offset + i] === true;
           const marks = inCode ? [...lookMark, { type: "code" }] : lookMark;
           nodes.push({
             type: "text",

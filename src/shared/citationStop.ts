@@ -5,9 +5,13 @@
  * AI wrote, where a Citation put after the stop ("…in the quarter.[1]") is that sentence's, as
  * `sentenceSpans` reads it, and stands before the stop. Pure: the core and the window share it.
  */
-import { CITATION_NODE, type CitationCheck } from "../core/api";
+import {
+  CITATION_NODE,
+  type CitationCheck,
+  type CitationLocation,
+  type CitedArea,
+} from "../core/api";
 import type { NodeJSON } from "./blockJson";
-import { type CitedPlace, sameContent } from "./citationOverlap";
 import { citationAttributesOf } from "./citations";
 import { INLINE_NODE, sentenceSpans } from "./sentences";
 import { isCjk, normaliseText } from "./text";
@@ -21,7 +25,7 @@ const TAIL = new RegExp(
 const SENTENCE_STOP = /[.!?。！？…]/u;
 const HORIZONTAL_SPACE = /[^\S\r\n]/u;
 /** A space between a Citation and the punctuation after it is not kept (#612). */
-const PUNCTUATION_AFTER_CITATION = /^[.,;:!?)\]。，、；：！？）]/u;
+const PUNCTUATION_AFTER_CITATION = /^[.,;:!?)\]。，、；：！？）”’】」』]/u;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 const CHECK_STRENGTH: Readonly<Record<CitationCheck, number>> = {
@@ -34,8 +38,17 @@ const CHECK_STRENGTH: Readonly<Record<CitationCheck, number>> = {
   contradicted: 0,
 };
 
-function placeOf(attributes: Record<string, unknown> | undefined): CitedPlace {
-  const { documentId, contentHash, pageFrom, pageTo, quote } = citationAttributesOf(
+interface CitedTarget {
+  documentId: string | null;
+  contentHash: string | null;
+  pageFrom: number | null;
+  pageTo: number | null;
+  location: CitationLocation | null;
+  quote: string | null;
+}
+
+function placeOf(attributes: Record<string, unknown> | undefined): CitedTarget {
+  const { documentId, contentHash, pageFrom, pageTo, location, quote } = citationAttributesOf(
     attributes ?? {},
   );
   return {
@@ -43,6 +56,7 @@ function placeOf(attributes: Record<string, unknown> | undefined): CitedPlace {
     contentHash: contentHash ?? null,
     pageFrom: pageFrom ?? null,
     pageTo: pageTo ?? null,
+    location: location ?? null,
     quote: quote ?? null,
   };
 }
@@ -72,12 +86,96 @@ function containsWholeQuote(wider: string, narrower: string): boolean {
   return false;
 }
 
-function coversPlace(cover: CitedPlace, target: CitedPlace): boolean {
+function coversPages(cover: CitedTarget, target: CitedTarget): boolean {
   if (cover.pageFrom === null && target.pageFrom === null) return true;
   if (cover.pageFrom === null || target.pageFrom === null) return false;
   const coverTo = cover.pageTo ?? cover.pageFrom;
   const targetTo = target.pageTo ?? target.pageFrom;
   return cover.pageFrom <= target.pageFrom && coverTo >= targetTo;
+}
+
+function areaOf(location: CitationLocation): CitedArea | undefined {
+  return "area" in location ? location.area : undefined;
+}
+
+function sameArea(a: CitedArea | undefined, b: CitedArea | undefined): boolean {
+  if (a === undefined && b === undefined) return true;
+  if (a === undefined || b === undefined) return false;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+function coversSpan(
+  cover: { from: number; to: number } | undefined,
+  target: { from: number; to: number } | undefined,
+): boolean {
+  if (cover === undefined) return true;
+  if (target === undefined) return false;
+  return cover.from <= target.from && cover.to >= target.to;
+}
+
+function coversLocation(cover: CitationLocation | null, target: CitationLocation | null): boolean {
+  if (cover === null && target === null) return true;
+  if (cover === null || target === null) return false;
+  if (cover.kind !== target.kind) return false;
+  if (!sameArea(areaOf(cover), areaOf(target))) return false;
+  switch (cover.kind) {
+    case "page":
+      return (
+        target.kind === "page" &&
+        cover.from <= target.from &&
+        cover.to >= target.to &&
+        coversSpan(cover.lines, target.lines)
+      );
+    case "slide":
+      return target.kind === "slide" && cover.from <= target.from && cover.to >= target.to;
+    case "lines":
+      return target.kind === "lines" && cover.from <= target.from && cover.to >= target.to;
+    case "time":
+      return (
+        target.kind === "time" &&
+        cover.from <= target.from &&
+        cover.to >= target.to &&
+        (cover.speaker ?? "") === (target.speaker ?? "")
+      );
+    case "screen":
+      return (
+        target.kind === "screen" &&
+        cover.at === target.at &&
+        cover.screen === target.screen &&
+        cover.from <= target.from &&
+        cover.to >= target.to
+      );
+    case "rows":
+      return (
+        target.kind === "rows" &&
+        (cover.sheet ?? null) === (target.sheet ?? null) &&
+        cover.from <= target.from &&
+        cover.to >= target.to
+      );
+    case "section":
+      return (
+        target.kind === "section" &&
+        (cover.heading ?? null) === (target.heading ?? null) &&
+        Boolean(cover.start) === Boolean(target.start) &&
+        Boolean(cover.notes) === Boolean(target.notes) &&
+        (cover.figure ?? null) === (target.figure ?? null) &&
+        (cover.comment === undefined) === (target.comment === undefined) &&
+        (cover.comment?.author ?? null) === (target.comment?.author ?? null) &&
+        coversSpan(cover.paragraphs, target.paragraphs)
+      );
+    case "properties":
+      return (
+        target.kind === "properties" &&
+        cover.property === target.property &&
+        cover.value === target.value
+      );
+    case "library":
+      return (
+        target.kind === "library" &&
+        JSON.stringify(cover.source) === JSON.stringify(target.source) &&
+        JSON.stringify(cover.fact) === JSON.stringify(target.fact)
+      );
+  }
 }
 
 function checkNoWeaker(
@@ -90,9 +188,10 @@ function checkNoWeaker(
 }
 
 /**
- * Whether `cover` strictly covers `target`: same Document and version, same or wider place,
- * same or wider quote, and no weaker check state. Two different quotes from the same page
- * never cover each other even though they share a footnote number.
+ * Whether `cover` strictly covers `target`: same Document and version, same or wider place and
+ * Location, same or wider quote, and no weaker check state. Two different quotes from the same
+ * page, or Citations to different Documents or distinct Locations (e.g. timestamps), never cover
+ * each other.
  */
 export function citedAttributesCover(
   cover: Record<string, unknown> | undefined,
@@ -100,11 +199,10 @@ export function citedAttributesCover(
 ): boolean {
   const a = placeOf(cover);
   const b = placeOf(target);
-  if (!sameContent(a, b)) return false;
-  if (a.contentHash !== null && b.contentHash !== null && a.contentHash !== b.contentHash) {
-    return false;
-  }
-  if (!coversPlace(a, b)) return false;
+  if (!a.documentId || a.documentId !== b.documentId) return false;
+  if (b.contentHash !== null && a.contentHash !== b.contentHash) return false;
+  if (!coversPages(a, b)) return false;
+  if (!coversLocation(a.location, b.location)) return false;
   const quoteA = normaliseQuote(a.quote);
   const quoteB = normaliseQuote(b.quote);
   if (quoteA === "" || quoteB === "") {
@@ -231,8 +329,15 @@ export function citationsBeforeTheStop(
   const moved: NodeJSON[] = [];
   const moves = placing.moves ?? (() => true);
   const isOwn = placing.own ?? ((node: NodeJSON) => !moves(node));
+  // Include any leading Citations before the first word, and handle Citation-only blocks (e.g. a
+  // table's Source cell) where `sentenceSpans` finds no prose sentences.
+  const rawSpans = sentenceSpans(text);
+  const spans =
+    rawSpans.length === 0
+      ? [{ from: 0, to: text.length }]
+      : rawSpans.map((span, index) => (index === 0 ? { from: 0, to: span.to } : span));
   // The last sentence first, so what is taken out and put in leaves the places of the earlier ones.
-  for (const span of sentenceSpans(text).reverse()) {
+  for (const span of spans.reverse()) {
     const found = stopOf(text.slice(span.from, span.to));
     const run = found ? span.from + found.after : span.to;
     const positions: number[] = [];
@@ -242,6 +347,9 @@ export function citationsBeforeTheStop(
     if (positions.length === 0) continue;
 
     const coveredBy = (targetAt: number, coverAt: number): boolean => {
+      if (text.slice(Math.min(targetAt, coverAt), Math.max(targetAt, coverAt)).includes("\n")) {
+        return false;
+      }
       const target = units[targetAt];
       const cover = units[coverAt];
       if (!isCitation(target) || !isCitation(cover)) return false;

@@ -68,7 +68,7 @@ function readLines(doc: ProseMirrorNode): string[] {
       let line = "";
       node.forEach((child) => {
         if (child.type.name === CITATION_NODE) {
-          const idx = ALL_QUOTES.findIndex((q) => q === child.attrs.quote);
+          const idx = ALL_QUOTES.indexOf(child.attrs.quote as (typeof ALL_QUOTES)[number]);
           line += `[${idx >= 0 ? idx + 1 : "?"}]`;
         } else {
           line += child.text ?? "";
@@ -343,12 +343,15 @@ describe("Citations before the stop, strict coverage, and no gaps across every N
   it("assistant create_mind, Answer blocks, Add to note with carried checks, and Edit with AI", async () => {
     const called = (call: ModelCall, tool: string) =>
       call.results.some((each) => each.tool === tool);
-    let mode: "create" | "edit" = "create";
+    let mode: "create" | "edit" | "edit-code" = "create";
     const model = scriptedModel((call) => {
       if (mode === "edit") {
         return {
           text: "Ticket prices rose to $10 [1]. [1] [2]\n\n- List item finishes sooner. [1] [2]",
         };
+      }
+      if (mode === "edit-code") {
+        return { text: "Done. [1]" };
       }
       if (!called(call, "search_documents")) {
         return {
@@ -442,6 +445,29 @@ describe("Citations before the stop, strict coverage, and no gaps across every N
       "Ticket prices rose to $10 [1][4].",
       "- List item finishes sooner[1][4].",
     ]);
+
+    // Echoing code-marked `Done.` followed by a Citation neither splits the inline code nor proposes a diff.
+    mode = "edit-code";
+    const codeMind = await core.createMind({ title: "Code target" });
+    const codeClient = await connectToMind(core, codeMind.id);
+    await writeMind(codeClient, [
+      {
+        type: "paragraph",
+        attrs: { id: "code-block-1" },
+        content: [
+          { type: "text", text: "Done.", marks: [{ type: "code" }] },
+          { type: "text", text: " " },
+          foundCitations[0] as { type: string; attrs: Record<string, unknown> },
+        ],
+      },
+    ]);
+    await codeClient.settled();
+    const codeEditResult = await core.editWithAi(
+      wholeParagraph(codeClient, codeMind.id, "code-block-1", "improve"),
+    );
+    expect(codeEditResult).toMatchObject({ kind: "unchanged" });
+    await codeClient.settled();
+    expect(readLines(readMind(codeClient))).toEqual(["Done. [1]"]);
 
     // answerBlocks + pageBlocks ("Add to note") + withAnswerChecks carrying ClaimCheck marks
     const markedCitations: MarkedCitation[] = [
