@@ -68,6 +68,8 @@ export interface MeetingPanelOptions {
   log: Logger;
   /** A test build lets the smoke tests press a shortcut, which no test can send the system. */
   testHooks: boolean;
+  /** Test-only (`INCARNAMIND_TEST_NO_FOCUS=1`): show windows without taking focus. */
+  noFocus?: boolean;
 }
 
 export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): void {
@@ -172,6 +174,7 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     }
     // Off macOS, making it focusable moves the foreground first: not again while it has the keys.
     if (window.isFocusable() && window.isFocused()) return;
+    if (options.noFocus) return;
     window.setFocusable(true);
     // Windows puts a focusable window on the taskbar.
     window.setSkipTaskbar(true);
@@ -394,8 +397,12 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     const [front] = options.appWindows();
     if (!front) return;
     if (front.isMinimized()) front.restore();
-    front.show();
-    front.focus();
+    if (options.noFocus) {
+      front.showInactive();
+    } else {
+      front.show();
+      front.focus();
+    }
     front.webContents.send(channel, ...args);
   };
   ipcMain.on(MEETING_PANEL_CHANNELS.setUp, (event) => {
