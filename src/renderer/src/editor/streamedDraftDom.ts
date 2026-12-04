@@ -21,6 +21,7 @@ const PIPE_ROW = /^ {0,3}\|/;
 
 const COMPLETE_CITE = / ?\[cite:[^\]]*\]/g;
 const TRAILING_PARTIAL_CITE = / ?\[(?:c(?:i(?:t(?:e(?::[^\]]*)?)?)?)?)?$/;
+const TRAILING_CODE_PARTIAL_CITE = /\[(?:c(?:i(?:t(?:e(?::[^\]]*)?)?)?)?)?$/;
 const MAX_PENDING_CITE = 300;
 const PLAIN_TAIL_TRIGGER = /[\n*_~`[\]\\$<#>|-]/;
 
@@ -65,6 +66,18 @@ export function stripStreamedCitations(text: string, open: boolean): string {
     }
   }
   return cleaned;
+}
+
+/**
+ * Holds back an incomplete trailing `[cite:...` prefix on a live fenced-code line while keeping
+ * complete `[cite:...]` tags literal so the draft matches `propose_changes` (which leaves tags
+ * inside code blocks untouched).
+ */
+function holdTrailingPartialCitation(text: string): string {
+  const lastOpen = text.lastIndexOf("[");
+  if (lastOpen < 0 || text.length - lastOpen > MAX_PENDING_CITE) return text;
+  const tail = text.slice(lastOpen);
+  return TRAILING_CODE_PARTIAL_CITE.test(tail) ? text.slice(0, lastOpen) : text;
 }
 
 function wrapMarks(node: Node, marks: readonly MarkJSON[] | undefined, doc: Document): Node {
@@ -346,7 +359,9 @@ export class IncrementalDraftDom {
           fence.settledNode.appendData(prefix + dedented);
         }
         if (!closed) {
-          const live = dedent(this.lines[this.lines.length - 1] ?? "", fence.indent);
+          const live = holdTrailingPartialCitation(
+            dedent(this.lines[this.lines.length - 1] ?? "", fence.indent),
+          );
           const prefix = fence.settledNode.data === "" || live === "" ? "" : "\n";
           fence.tailNode.data = prefix + live;
           return;

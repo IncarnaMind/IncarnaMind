@@ -14354,6 +14354,7 @@ export interface NoteDraftSnapshot {
   conversationId: string;
   mindId: string;
   mode: NoteDraftMode;
+  revision: number;
   parts: NoteDraftPart[];
 }
 
@@ -14365,6 +14366,7 @@ export type NoteDraftEvent =
       conversationId: string;
       mindId: string;
       mode: NoteDraftMode;
+      revision: number;
       parts: NoteDraftPart[];
     }
   | {
@@ -14372,11 +14374,13 @@ export type NoteDraftEvent =
       draftId: string;
       mindId: string;
       requestId: string;
+      revision: number;
     }
   | {
       kind: "clear";
       draftId: string;
       mindId: string;
+      revision: number;
     };
 
 /**

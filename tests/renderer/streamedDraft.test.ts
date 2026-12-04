@@ -61,7 +61,11 @@ await vi.hoisted(async () => {
   });
 });
 
-import { MIND_CONTENT_FIELD, type NoteDraftEvent } from "../../src/core/api";
+import {
+  MIND_CONTENT_FIELD,
+  type NoteDraftEvent,
+  type NoteDraftSnapshot,
+} from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { StreamedDraft, streamedDraftKey } from "../../src/renderer/src/editor/streamedDraft";
 import {
@@ -70,8 +74,11 @@ import {
 } from "../../src/renderer/src/editor/streamedDraftDom";
 import { useDraftScrollFollow } from "../../src/renderer/src/editor/useDraftScrollFollow";
 import {
+  applyNoteDraftSnapshot,
+  draftsForMind,
   handleNoteDraftEvent,
   hasNoteDraft,
+  installNoteDrafts,
   resetNoteDraftsForTest,
 } from "../../src/renderer/src/noteDrafts";
 import { recordProposalRequest } from "../../src/shared/proposals";
@@ -109,12 +116,21 @@ function mountEditor(mindId: string, doc: Y.Doc): { editor: Editor; host: HTMLDi
   return { editor, host };
 }
 
-function emit(event: NoteDraftEvent): void {
-  handleNoteDraftEvent(event);
+type TestDraftEvent =
+  | (Omit<Extract<NoteDraftEvent, { kind: "delta" }>, "revision"> & { revision?: number })
+  | (Omit<Extract<NoteDraftEvent, { kind: "landing" }>, "revision"> & { revision?: number })
+  | (Omit<Extract<NoteDraftEvent, { kind: "clear" }>, "revision"> & { revision?: number });
+
+let testRevision = 0;
+
+function emit(event: TestDraftEvent): void {
+  const revision = event.revision ?? ++testRevision;
+  handleNoteDraftEvent({ ...event, revision } as NoteDraftEvent);
 }
 
 describe("Streamed Note draft renderer (#4046)", () => {
   beforeEach(() => {
+    testRevision = 0;
     resetNoteDraftsForTest();
   });
 
@@ -813,5 +829,434 @@ describe("Streamed Note draft renderer (#4046)", () => {
     });
     expect(paneA.scroller.scrollTop).toBeGreaterThan(0);
     expect(paneA.stateRef.showGoToWriting).toBe(false);
+  });
+
+  // protects=reconciling snapshots and live events never resurrects a cleared draft in a second window and never loses the prefix when a live suffix arrives before its snapshot (#4046); fails_when=a stale snapshot restores a stopped draft or drops the prefix before a live suffix
+  it("never lets an older snapshot resurrect a cleared draft or lose a prefix when a live suffix arrives first", async () => {
+    const bridge = (
+      window as unknown as {
+        incarnamind: {
+          on: (event: string, listener: (payload: NoteDraftEvent) => void) => () => void;
+          noteDrafts: () => Promise<NoteDraftSnapshot[]>;
+        };
+      }
+    ).incarnamind;
+    const origOn = bridge.on;
+    const origNoteDrafts = bridge.noteDrafts;
+    onTestFinished(() => {
+      bridge.on = origOn;
+      bridge.noteDrafts = origNoteDrafts;
+    });
+
+    // Race A: second window requests snapshot while draft exists, Stop sends clear before snapshot resolves.
+    const subscribed: { listener: ((payload: NoteDraftEvent) => void) | null } = {
+      listener: null,
+    };
+    let resolveSnapA: (snaps: NoteDraftSnapshot[]) => void = () => {};
+    bridge.on = (_event, listener) => {
+      subscribed.listener = listener;
+      return () => {
+        subscribed.listener = null;
+      };
+    };
+    bridge.noteDrafts = () =>
+      new Promise<NoteDraftSnapshot[]>((resolve) => {
+        resolveSnapA = resolve;
+      });
+
+    const docA = makeDoc([
+      { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "Existing." }] },
+    ]);
+    const { host: hostA } = mountEditor("mind-race-a", docA);
+    installNoteDrafts();
+
+    // Stop clears draft (revision 2) BEFORE older snapshot reply (revision 1) lands.
+    subscribed.listener?.({
+      kind: "clear",
+      draftId: "c1:stopped",
+      mindId: "mind-race-a",
+      revision: 2,
+    });
+    resolveSnapA([
+      {
+        draftId: "c1:stopped",
+        conversationId: "c1",
+        mindId: "mind-race-a",
+        mode: "apply",
+        revision: 1,
+        parts: [{ index: 0, anchor: { kind: "end" }, remove: false, text: "Old stopped text." }],
+      },
+    ]);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(hasNoteDraft("mind-race-a")).toBe(false);
+    expect(hostA.querySelector('[data-testid="streamed-draft"]')).toBeNull();
+
+    // Even a late direct snapshot after hydration cannot resurrect the cleared draft.
+    applyNoteDraftSnapshot({
+      draftId: "c1:stopped",
+      conversationId: "c1",
+      mindId: "mind-race-a",
+      mode: "apply",
+      revision: 1,
+      parts: [{ index: 0, anchor: { kind: "end" }, remove: false, text: "Stale zombie." }],
+    });
+    expect(hasNoteDraft("mind-race-a")).toBe(false);
+
+    // Race B: live suffix (revision 2) arrives BEFORE older snapshot (revision 1) resolves -> full "Hello world" renders.
+    resetNoteDraftsForTest();
+    let resolveSnapB: (snaps: NoteDraftSnapshot[]) => void = () => {};
+    bridge.noteDrafts = () =>
+      new Promise<NoteDraftSnapshot[]>((resolve) => {
+        resolveSnapB = resolve;
+      });
+
+    const docB = makeDoc([
+      { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "Existing." }] },
+    ]);
+    const { host: hostB } = mountEditor("mind-race-b", docB);
+    installNoteDrafts();
+
+    subscribed.listener?.({
+      kind: "delta",
+      draftId: "c1:suffix",
+      conversationId: "c1",
+      mindId: "mind-race-b",
+      mode: "apply",
+      revision: 2,
+      parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: " world" }],
+    });
+    resolveSnapB([
+      {
+        draftId: "c1:suffix",
+        conversationId: "c1",
+        mindId: "mind-race-b",
+        mode: "apply",
+        revision: 1,
+        parts: [{ index: 0, anchor: { kind: "end" }, remove: false, text: "Hello" }],
+      },
+    ]);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(hostB.querySelector('[data-testid="streamed-draft"]')?.textContent).toBe("Hello world");
+
+    // Direct out-of-order snapshot (revision 1) arriving after live suffix (revision 2) also preserves prefix.
+    resetNoteDraftsForTest();
+    const docC = makeDoc([
+      { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "Existing." }] },
+    ]);
+    const { host: hostC } = mountEditor("mind-race-c", docC);
+    handleNoteDraftEvent({
+      kind: "delta",
+      draftId: "c1:direct",
+      conversationId: "c1",
+      mindId: "mind-race-c",
+      mode: "apply",
+      revision: 2,
+      parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: " suffix" }],
+    });
+    applyNoteDraftSnapshot({
+      draftId: "c1:direct",
+      conversationId: "c1",
+      mindId: "mind-race-c",
+      mode: "apply",
+      revision: 1,
+      parts: [{ index: 0, anchor: { kind: "end" }, remove: false, text: "Prefix" }],
+    });
+    expect(hostC.querySelector('[data-testid="streamed-draft"]')?.textContent).toBe(
+      "Prefix suffix",
+    );
+  });
+
+  // protects=closing a Note before landing resolves the pending landing with no mounted editor and reopening checks for an already-landed request before hydrating (#4046); fails_when=a closed Note retains a stale draft widget on its next opening
+  it("resolves a pending landing with no mounted editor and skips already-landed requests before hydrating", () => {
+    const doc = makeDoc([
+      { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "Intro." }] },
+    ]);
+    const first = mountEditor("mind-closed", doc);
+
+    emit({
+      kind: "delta",
+      draftId: "c1:closed",
+      conversationId: "c1",
+      mindId: "mind-closed",
+      mode: "apply",
+      parts: [
+        { index: 0, anchor: { kind: "end" }, remove: false, textDelta: "Landed while closed." },
+      ],
+    });
+    expect(first.host.querySelector('[data-testid="streamed-draft"]')?.textContent).toBe(
+      "Landed while closed.",
+    );
+
+    // User closes the Note tab (editor unmounts) while the window stays open.
+    first.editor.destroy();
+    first.host.remove();
+
+    // Draft lands while no editor is mounted for mind-closed, then Yjs commits the request.
+    emit({ kind: "landing", draftId: "c1:closed", mindId: "mind-closed", requestId: "req-closed" });
+    doc.transact(() => {
+      recordProposalRequest(doc, "req-closed", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        createdAt: "2026-12-01T00:00:00.000Z",
+      });
+      const p = new Y.XmlElement("paragraph");
+      p.setAttribute("id", "p-closed-landed");
+      p.insert(0, [new Y.XmlText("Landed while closed.")]);
+      doc.getXmlFragment(MIND_CONTENT_FIELD).push([p]);
+    }, "remote-sync");
+
+    // Reopening the Note must NOT show any stale draft widget.
+    expect(hasNoteDraft("mind-closed")).toBe(false);
+    const second = mountEditor("mind-closed", doc);
+    expect(second.host.querySelector('[data-testid="streamed-draft"]')).toBeNull();
+    expect(second.editor.getText()).toContain("Landed while closed.");
+
+    // Also verify hydration directly skips a pending landing whose request is already in Yjs.
+    emit({
+      kind: "delta",
+      draftId: "c1:already",
+      conversationId: "c1",
+      mindId: "mind-already",
+      mode: "apply",
+      parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: "Already in Yjs." }],
+    });
+    const pending = draftsForMind("mind-already")[0];
+    expect(pending).toBeDefined();
+    if (pending) pending.pendingLandingRequestId = "req-closed";
+    const third = mountEditor("mind-already", doc);
+    expect(third.host.querySelector('[data-testid="streamed-draft"]')).toBeNull();
+    expect(hasNoteDraft("mind-already")).toBe(false);
+  });
+
+  // protects=inside a fenced code block a half [cite:... tag is never rendered while a complete [cite:...] tag renders literally to match propose_changes (#4046); fails_when=a half citation fragment appears inside <code> or a complete citation tag inside a fence diverges from the landed write
+  it("holds back half citation tags inside fenced code blocks while keeping complete tags literal", () => {
+    const dom = new IncrementalDraftDom({
+      doc: document,
+      mode: "apply",
+      wordLookKey: null,
+      draftId: "c1:fence-cite",
+      partIndex: 0,
+    });
+    dom.append("```\n[cite:abc");
+    expect(dom.root.textContent ?? "").not.toContain("[cite");
+
+    dom.append("]\n");
+    expect(dom.root.querySelector("code")?.textContent).toBe("[cite:abc]");
+
+    dom.append("const x = [cite:part");
+    expect(dom.root.querySelector("code")?.textContent).toBe("[cite:abc]\nconst x = ");
+
+    dom.append("] + [cite:two");
+    expect(dom.root.querySelector("code")?.textContent).toBe(
+      "[cite:abc]\nconst x = [cite:part] + ",
+    );
+
+    dom.append("]\n```\n");
+    expect(dom.root.querySelector("code")?.textContent).toBe(
+      "[cite:abc]\nconst x = [cite:part] + [cite:two]",
+    );
+  });
+
+  // protects=scroll-follow engages only when the User was at the Note foot when writing began and never re-engages once the User scrolls away (#4046); fails_when=streaming a visible mid-Note paragraph moves scrollTop or scrolling back near writing re-enables auto-scroll
+  it("follows only if the User was at the foot when writing began, and never again once they scroll away", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      cb(performance.now());
+      return 1;
+    };
+    onTestFinished(() => {
+      globalThis.requestAnimationFrame = origRaf;
+    });
+
+    function mountScrollTest(
+      mindId: string,
+      initialScrollTop: number,
+      widgetContentBottom: number,
+    ) {
+      const doc = makeDoc([
+        { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "One." }] },
+        { type: "paragraph", attrs: { id: "p2" }, content: [{ type: "text", text: "Two." }] },
+      ]);
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const scroller = document.createElement("div");
+      let currentScrollHeight = 1200;
+      Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+      Object.defineProperty(scroller, "scrollHeight", {
+        get: () => currentScrollHeight,
+        configurable: true,
+      });
+      scroller.scrollTop = initialScrollTop;
+      scroller.getBoundingClientRect = () =>
+        ({
+          top: 0,
+          bottom: 400,
+          left: 0,
+          right: 600,
+          width: 600,
+          height: 400,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect;
+      container.appendChild(scroller);
+
+      const editorHost = document.createElement("div");
+      scroller.appendChild(editorHost);
+      const editor = new Editor({
+        element: editorHost,
+        extensions: [
+          ...noteExtensions(),
+          Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+          StreamedDraft.configure({ mindId, doc }),
+        ],
+      });
+      editor.view.updateState(
+        editor.state.reconfigure({ plugins: editor.extensionManager.plugins }),
+      );
+
+      let widgetBottom = widgetContentBottom;
+      const origCreateElement = document.createElement.bind(document);
+      const patchedCreateElement = ((tag: string, options?: ElementCreationOptions) => {
+        const el = origCreateElement(tag, options);
+        if (tag === "div") {
+          const origGetRect = el.getBoundingClientRect.bind(el);
+          el.getBoundingClientRect = () => {
+            if (el.getAttribute("data-testid") === "streamed-draft") {
+              const bottom = widgetBottom - scroller.scrollTop;
+              return {
+                top: bottom - 40,
+                bottom,
+                left: 0,
+                right: 500,
+                width: 500,
+                height: 40,
+                x: 0,
+                y: bottom - 40,
+                toJSON: () => ({}),
+              } as DOMRect;
+            }
+            return origGetRect();
+          };
+        }
+        return el;
+      }) as typeof document.createElement;
+      document.createElement = patchedCreateElement;
+
+      const hookHost = document.createElement("div");
+      container.appendChild(hookHost);
+      const root = createRoot(hookHost);
+      function Probe() {
+        const result = useDraftScrollFollow(scroller, mindId);
+        return createElement("div", { "data-show": String(result.showGoToWriting) });
+      }
+      act(() => {
+        root.render(createElement(Probe));
+      });
+      onTestFinished(() => {
+        if (document.createElement === patchedCreateElement) {
+          document.createElement = origCreateElement;
+        }
+        act(() => root.unmount());
+        editor.destroy();
+        container.remove();
+      });
+
+      return {
+        scroller,
+        restoreCreateElement() {
+          if (document.createElement === patchedCreateElement) {
+            document.createElement = origCreateElement;
+          }
+        },
+        setHeights(scrollHeight: number, nextWidgetBottom: number) {
+          currentScrollHeight = scrollHeight;
+          widgetBottom = nextWidgetBottom;
+        },
+      };
+    }
+
+    // 1. User scrolled to middle (scrollTop 400, not at foot 800) with ¶2 visible in viewport (bottom=580 -> viewport y=180).
+    const mid = mountScrollTest("mind-mid", 400, 580);
+    act(() => {
+      emit({
+        kind: "delta",
+        draftId: "c1:mid",
+        conversationId: "c1",
+        mindId: "mind-mid",
+        mode: "apply",
+        parts: [
+          {
+            index: 0,
+            anchor: { kind: "replace", blockId: "p2" },
+            remove: false,
+            textDelta: "First words",
+          },
+        ],
+      });
+    });
+    act(() => {
+      emit({
+        kind: "delta",
+        draftId: "c1:mid",
+        conversationId: "c1",
+        mindId: "mind-mid",
+        mode: "apply",
+        parts: [
+          {
+            index: 0,
+            anchor: { kind: "replace", blockId: "p2" },
+            remove: false,
+            textDelta: " more words",
+          },
+        ],
+      });
+    });
+    mid.restoreCreateElement();
+    // Must NOT have scrolled away from 400!
+    expect(mid.scroller.scrollTop).toBe(400);
+
+    // 2. User started at foot (scrollTop 800), scrolled away (scrollTop 100), then scrolled back near writing (scrollTop 780):
+    //    auto-follow must stay permanently off for this draft!
+    const away = mountScrollTest("mind-away", 800, 1180);
+    act(() => {
+      emit({
+        kind: "delta",
+        draftId: "c1:away",
+        conversationId: "c1",
+        mindId: "mind-away",
+        mode: "apply",
+        parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: "Line 1\n" }],
+      });
+    });
+    // User scrolls away to top.
+    act(() => {
+      away.scroller.scrollTop = 100;
+      away.scroller.dispatchEvent(new Event("scroll"));
+    });
+    // User scrolls back down so the writing tail is visible in view (scrollTop 780, still not auto-following).
+    act(() => {
+      away.scroller.scrollTop = 780;
+      away.scroller.dispatchEvent(new Event("scroll"));
+    });
+    // Draft grows further down -> scrollTop MUST stay at 780 (never follow again once scrolled away).
+    away.setHeights(1500, 1480);
+    act(() => {
+      emit({
+        kind: "delta",
+        draftId: "c1:away",
+        conversationId: "c1",
+        mindId: "mind-away",
+        mode: "apply",
+        parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: "Line 2\n" }],
+      });
+    });
+    away.restoreCreateElement();
+    expect(away.scroller.scrollTop).toBe(780);
   });
 });

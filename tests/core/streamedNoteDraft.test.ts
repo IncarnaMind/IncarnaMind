@@ -24,7 +24,7 @@ import { buildAgentShim, connectModernAgent, startAgentsCore } from "../helpers/
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { note, readMind, writeMind } from "../helpers/minds";
+import { editMind, note, readMind, writeMind } from "../helpers/minds";
 
 interface Gate {
   readonly at: Promise<void>;
@@ -553,5 +553,369 @@ rl.on("line", (line) => {
     expect(received.startsWith('Quote "hello"\nLine 2 é 😀 ')).toBe(true);
     expect(received.length).toBeGreaterThan(100_000);
     expect(draftCpuMs).toBeLessThan(100);
+  });
+
+  // protects=propose_changes lists version before changes in its schema, and rewrites/removals wait until version arrives so stale numbering never hides or rewrites the wrong paragraph while end/empty-note adds draw at once (#4046); fails_when=changes precedes version in schema, a rewrite/removal draws against shifted current numbering before version arrives, or end/empty adds are needlessly held
+  it("puts version before changes in schema, holds rewrites and removals until version arrives, and allows end/empty adds immediately", async () => {
+    const readDone = gate();
+    const insertedB = gate();
+    const rewriteHeld = gate();
+    const sendVersion = gate();
+    const versionSent = gate();
+    const endAddReady = gate();
+    const emptyAddReady = gate();
+    const finishAll = gate();
+    let emptyMindId = "";
+    let schemaKeys: string[] = [];
+
+    const run = scriptedRunner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      const listed = await agent.listTools();
+      const proposeTool = listed.tools.find((t) => t.name === "propose_changes");
+      const props = (proposeTool?.inputSchema as { properties?: Record<string, unknown> })
+        ?.properties;
+      schemaKeys = Object.keys(props ?? {});
+
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+      );
+      readDone.reached();
+      await insertedB.shut;
+
+      // Stream rewrite of ¶1 and removal of ¶2 WITHOUT version yet: must be held so B is NOT hidden!
+      request.progress?.({
+        kind: "draft",
+        callId: "c-late-ver",
+        mindId: targetId,
+        changes: [
+          { index: 0, paragraph: "¶1", textDelta: "Rewritten A." },
+          { index: 1, paragraph: "¶2", remove: true },
+        ],
+      });
+      rewriteHeld.reached();
+      await sendVersion.shut;
+
+      // Now deliver the older version in a version-only update: ¶1 must anchor to A (not B!).
+      request.progress?.({
+        kind: "draft",
+        callId: "c-late-ver",
+        mindId: targetId,
+        version: read.version,
+        changes: [],
+      });
+      versionSent.reached();
+      await endAddReady.shut;
+
+      // End add (¶end+) on a non-empty Note without version draws immediately.
+      request.progress?.({
+        kind: "draft",
+        callId: "c-end-add",
+        mindId: targetId,
+        changes: [{ index: 0, paragraph: "¶end+", textDelta: "Immediate end add." }],
+      });
+      // Empty Note add (¶0+) without version draws immediately.
+      request.progress?.({
+        kind: "draft",
+        callId: "c-empty-add",
+        mindId: emptyMindId,
+        changes: [{ index: 0, paragraph: "¶0+", textDelta: "Immediate empty-note add." }],
+      });
+      emptyAddReady.reached();
+      await finishAll.shut;
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(run);
+    const emptyMind = await core.createMind({ title: "Blank note", folderId: harbourId });
+    emptyMindId = emptyMind.id;
+    const blockAId = String(readMind(mindClient).child(0).attrs.id ?? "");
+    const blockSecondId = String(readMind(mindClient).child(1).attrs.id ?? "");
+    expect(blockAId).toBeTruthy();
+
+    await core.askInNote({ mindId, words: "rewrite paragraph 1" });
+    await readDone.at;
+
+    // Schema lists version before changes so models emit version first.
+    expect(schemaKeys.indexOf("version")).toBeGreaterThanOrEqual(0);
+    expect(schemaKeys.indexOf("changes")).toBeGreaterThan(schemaKeys.indexOf("version"));
+
+    // Insert paragraph B before A so current ¶1 = B and ¶2 = A.
+    editMind(mindClient, (blocks) => [note("Inserted B before A."), ...blocks]);
+    const blockBId = String(readMind(mindClient).child(0).attrs.id ?? "");
+    expect(blockBId).not.toBe(blockAId);
+    insertedB.open();
+
+    await rewriteHeld.at;
+    // Before version arrives, NOTHING may be drawn or anchored to B!
+    expect(await core.noteDrafts()).toEqual([]);
+    expect(drafts.filter((e) => e.kind === "delta" && e.mindId === mindId)).toEqual([]);
+    sendVersion.open();
+
+    await versionSent.at;
+    // Once old version arrives, ¶1 anchors to A (not B) and ¶2 anchors to original second paragraph.
+    const snaps = await core.noteDrafts();
+    expect(snaps).toHaveLength(1);
+    expect(snaps[0]?.parts[0]?.anchor).toEqual({ kind: "replace", blockId: blockAId });
+    expect(snaps[0]?.parts[0]?.text).toBe("Rewritten A.");
+    expect(snaps[0]?.parts[1]?.anchor).toEqual({ kind: "replace", blockId: blockSecondId });
+    expect(snaps[0]?.parts[1]?.remove).toBe(true);
+
+    endAddReady.open();
+    await emptyAddReady.at;
+    const allSnaps = await core.noteDrafts();
+    expect(
+      allSnaps.some(
+        (s) =>
+          s.mindId === mindId &&
+          s.parts.some((p) => p.anchor.kind === "end" && p.text === "Immediate end add."),
+      ),
+    ).toBe(true);
+    expect(
+      allSnaps.some(
+        (s) =>
+          s.mindId === emptyMindId && s.parts.some((p) => p.text === "Immediate empty-note add."),
+      ),
+    ).toBe(true);
+    finishAll.open();
+    await ended(1);
+  });
+
+  // protects=a selection-scoped change that will wait for the User is drawn in waiting mode using the same selection check as proposeChanges, while an in-selection edit stays apply mode (#4046); fails_when=an out-of-selection rewrite or add is drawn as apply mode or hides the untouched paragraph
+  it("decides streamed draft mode from the User selection and each placed change (matching the real write)", async () => {
+    const outMid = gate();
+    const outRelease = gate();
+    const inMid = gate();
+    const inRelease = gate();
+    const divergeMid = gate();
+    const divergeRelease = gate();
+    let landedOutsideStatus = "";
+
+    const run = scriptedRunner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+      );
+
+      // 1. Rewrite ¶2 while ¶1 is selected -> must stream as "waiting", matching landed "waiting"!
+      request.progress?.({
+        kind: "draft",
+        callId: "c-outside",
+        mindId: targetId,
+        version: read.version,
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Outside selection replacement." }],
+      });
+      outMid.reached();
+      await outRelease.shut;
+      const landed = structured<{ status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            version: read.version,
+            changes: [{ paragraph: "¶2", text: "Outside selection replacement." }],
+          },
+        }),
+      );
+      landedOutsideStatus = landed.status;
+
+      // 2. Rewrite selected ¶1 preserving words before selection -> stays "apply".
+      request.progress?.({
+        kind: "draft",
+        callId: "c-inside",
+        mindId: targetId,
+        version: read.version,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Keep before. Revised middle." }],
+      });
+      inMid.reached();
+      await inRelease.shut;
+      request.progress?.({ kind: "draftEnd", callId: "c-inside" });
+
+      // 3. Rewrite selected ¶1 changing words before selection -> flips to "waiting".
+      request.progress?.({
+        kind: "draft",
+        callId: "c-diverge",
+        mindId: targetId,
+        version: read.version,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Altered prefix outside selection." }],
+      });
+      divergeMid.reached();
+      await divergeRelease.shut;
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, mindId, mindClient, ended } = await setupEnv(run);
+    writeMind(mindClient, [
+      note("Keep before. Old middle. Keep after."),
+      note("Second paragraph."),
+    ]);
+    const block1Id = String(readMind(mindClient).child(0).attrs.id ?? "");
+    expect(block1Id).toBeTruthy();
+
+    await core.askInNote({
+      mindId,
+      words: "edit the selected words",
+      selection: [{ blockId: block1Id, before: "Keep before. ", after: " Keep after." }],
+    });
+
+    await outMid.at;
+    const outSnaps = await core.noteDrafts();
+    expect(outSnaps).toHaveLength(1);
+    expect(outSnaps[0]?.mode).toBe("waiting");
+    outRelease.open();
+
+    await inMid.at;
+    expect(landedOutsideStatus).toBe("waiting");
+    const inSnaps = await core.noteDrafts();
+    expect(inSnaps).toHaveLength(1);
+    expect(inSnaps[0]?.mode).toBe("apply");
+    inRelease.open();
+
+    await divergeMid.at;
+    const divergeSnaps = await core.noteDrafts();
+    expect(divergeSnaps).toHaveLength(1);
+    expect(divergeSnaps[0]?.mode).toBe("waiting");
+    divergeRelease.open();
+
+    await ended(1);
+  });
+
+  // protects=landing or failing one of two parallel propose_changes calls on the same Note resolves only that call's draft while leaving the sibling call streaming intact (#4046); fails_when=landing or failing call A emits landing/clear for call B or drops call B's subsequent deltas
+  it("matches landing and failure to the originating parallel call without clearing sibling drafts", async () => {
+    const bothActive = gate();
+    const proceedLandA = gate();
+    const afterALand = gate();
+    const proceedBContinue = gate();
+    const afterBContinue = gate();
+    const proceedFail = gate();
+    const afterFail = gate();
+    const finishRun = gate();
+
+    const run = scriptedRunner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+      );
+
+      // Concurrently stream call-a (¶1) and call-b (¶2) on the same Note.
+      request.progress?.({
+        kind: "draft",
+        callId: "call-a",
+        mindId: targetId,
+        version: read.version,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Updated opening from A." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "call-b",
+        mindId: targetId,
+        version: read.version,
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Part one from B" }],
+      });
+      bothActive.reached();
+      await proceedLandA.shut;
+
+      // Land call-a while call-b is still streaming!
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: read.version,
+          changes: [{ paragraph: "¶1", text: "Updated opening from A." }],
+        },
+      });
+      afterALand.reached();
+      await proceedBContinue.shut;
+
+      // call-b continues streaming without re-announcing paragraph.
+      request.progress?.({
+        kind: "draft",
+        callId: "call-b",
+        mindId: targetId,
+        changes: [{ index: 0, textDelta: " and part two." }],
+      });
+      afterBContinue.reached();
+      await proceedFail.shut;
+
+      // Parallel call-fail streams and gets refused (stale version) while call-b is still active!
+      request.progress?.({
+        kind: "draft",
+        callId: "call-fail",
+        mindId: targetId,
+        version: "stale-version",
+        changes: [{ index: 0, paragraph: "¶3", textDelta: "Will fail." }],
+      });
+      const failed = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: "stale-version",
+          changes: [{ paragraph: "¶3", text: "Will fail." }],
+        },
+      })) as { isError?: boolean };
+      expect(failed.isError).toBe(true);
+      afterFail.reached();
+
+      await finishRun.shut;
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, mindId, drafts, ended } = await setupEnv(run);
+    await core.askInNote({ mindId, words: "make parallel edits" });
+
+    await bothActive.at;
+    expect(await core.noteDrafts()).toHaveLength(2);
+    proceedLandA.open();
+
+    await afterALand.at;
+    const landingEvents = drafts.filter((e) => e.kind === "landing");
+    expect(landingEvents).toHaveLength(1);
+    expect(landingEvents[0]?.draftId.endsWith(":call-a")).toBe(true);
+    const remainingAfterA = await core.noteDrafts();
+    expect(remainingAfterA).toHaveLength(1);
+    expect(remainingAfterA[0]?.draftId.endsWith(":call-b")).toBe(true);
+    proceedBContinue.open();
+
+    await afterBContinue.at;
+    const afterBSnaps = await core.noteDrafts();
+    expect(afterBSnaps).toHaveLength(1);
+    expect(afterBSnaps[0]?.parts[0]?.text).toBe("Part one from B and part two.");
+    proceedFail.open();
+
+    await afterFail.at;
+    const clearEvents = drafts.filter((e) => e.kind === "clear");
+    expect(clearEvents).toHaveLength(1);
+    expect(clearEvents[0]?.draftId.endsWith(":call-fail")).toBe(true);
+    const remainingAfterFail = await core.noteDrafts();
+    expect(remainingAfterFail).toHaveLength(1);
+    expect(remainingAfterFail[0]?.draftId.endsWith(":call-b")).toBe(true);
+
+    finishRun.open();
+    await ended(1);
+  });
+
+  // protects=a real propose_changes write keeps a complete [cite:…] tag inside a fenced code block literally as code text (verifying the draft behavior matches the landed write, #4046); fails_when=the write strips or converts a citation tag inside a fenced code block
+  it("keeps a complete [cite:…] tag literal inside a fenced code block when written by propose_changes", async () => {
+    const run = scriptedRunner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+      );
+      structured(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            version: read.version,
+            changes: [{ paragraph: "¶end+", text: "```\nconst tag = '[cite:abc123]';\n```" }],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Added code block." };
+    });
+
+    const { core, mindId, mindClient, ended } = await setupEnv(run);
+    await core.askInNote({ mindId, words: "add a code example with a cite tag" });
+    await ended(1);
+    expect(readMind(mindClient).textContent).toContain("const tag = '[cite:abc123]';");
   });
 });

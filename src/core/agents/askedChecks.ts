@@ -185,9 +185,13 @@ export interface CallHears {
   /** Called when a check in this turn hits a repeated whole-call refusal (#4057). */
   onCheckRepeated?(mindId: string, detail?: RepeatedRefusalDetail): void;
   /** Signals that `propose_changes` is about to commit `requestId` into `mindId` (#4046). */
-  landingDraft?(mindId: string, requestId: string): void;
-  /** Clears any active streamed draft for `mindId` when `propose_changes` fails or is refused (#4046). */
-  clearDraft?(mindId: string): void;
+  landingDraft?(
+    mindId: string,
+    requestId: string,
+    match?: import("./streamedDrafts").DraftCallMatch,
+  ): void;
+  /** Clears the matching streamed draft for `mindId` when `propose_changes` fails or is refused (#4046). */
+  clearDraft?(mindId: string, match?: import("./streamedDrafts").DraftCallMatch): void;
 }
 
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */

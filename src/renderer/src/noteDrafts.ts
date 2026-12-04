@@ -13,6 +13,11 @@ import type {
 } from "../../core/api";
 import { core } from "./core";
 
+/** Fallback timeout after `landing` in case the Yjs update arrives late or without a mounted editor. */
+export const LANDING_FALLBACK_MS = 350;
+
+const MAX_CLEARED_TOMBSTONES = 512;
+
 export interface LiveDraftPart {
   index: number;
   anchor: NoteDraftAnchor;
@@ -25,8 +30,11 @@ export interface LiveDraft {
   conversationId: string;
   mindId: string;
   mode: NoteDraftMode;
+  revision: number;
+  minLiveRevision: number;
   parts: Map<number, LiveDraftPart>;
   pendingLandingRequestId: string | null;
+  landingTimer: ReturnType<typeof setTimeout> | null;
 }
 
 export type MindDraftListenerEvent =
@@ -40,6 +48,7 @@ export type MindDraftListenerEvent =
         textDelta: string;
       }[];
     }
+  | { kind: "reset"; draft: LiveDraft }
   | { kind: "landing"; draftId: string; requestId: string }
   | { kind: "clear"; draftId: string };
 
@@ -51,9 +60,23 @@ const draftsByMind = new Map<string, Map<string, LiveDraft>>();
 const listenersByMind = new Map<string, Set<MindDraftListener>>();
 const presenceByMind = new Map<string, Set<PresenceListener>>();
 const growthByMind = new Map<string, Set<GrowthListener>>();
+const clearedRevisionByDraft = new Map<string, number>();
 
 let installed = false;
+let hydrating = false;
+let pendingHydrationEvents: NoteDraftEvent[] = [];
 let unsubscribeCore: (() => void) | null = null;
+
+function recordClearedRevision(draftId: string, revision: number): void {
+  const prev = clearedRevisionByDraft.get(draftId) ?? 0;
+  if (revision <= prev) return;
+  clearedRevisionByDraft.delete(draftId);
+  clearedRevisionByDraft.set(draftId, revision);
+  if (clearedRevisionByDraft.size > MAX_CLEARED_TOMBSTONES) {
+    const oldest = clearedRevisionByDraft.keys().next().value;
+    if (oldest !== undefined) clearedRevisionByDraft.delete(oldest);
+  }
+}
 
 function notifyPresence(mindId: string): void {
   for (const listener of presenceByMind.get(mindId) ?? []) listener();
@@ -72,9 +95,53 @@ function ensureMindMap(mindId: string): Map<string, LiveDraft> {
   return map;
 }
 
-function applySnapshot(snapshot: NoteDraftSnapshot): void {
+/** Reconciles one core draft snapshot against live events by revision (exported for unit tests). */
+export function applyNoteDraftSnapshot(snapshot: NoteDraftSnapshot): void {
+  const clearedRev = clearedRevisionByDraft.get(snapshot.draftId) ?? 0;
+  if (snapshot.revision <= clearedRev) return;
+
   const map = ensureMindMap(snapshot.mindId);
-  if (map.has(snapshot.draftId)) return;
+  const existing = map.get(snapshot.draftId);
+  if (existing) {
+    if (snapshot.revision <= existing.revision && snapshot.revision >= existing.minLiveRevision) {
+      return;
+    }
+    if (snapshot.revision < existing.minLiveRevision) {
+      for (const part of snapshot.parts) {
+        const prefix = part.text ?? part.textDelta ?? "";
+        const livePart = existing.parts.get(part.index);
+        if (livePart) {
+          livePart.text = prefix + livePart.text;
+        } else {
+          existing.parts.set(part.index, {
+            index: part.index,
+            anchor: part.anchor,
+            remove: part.remove,
+            text: prefix,
+          });
+        }
+      }
+      existing.minLiveRevision = 0;
+      notifyMind(snapshot.mindId, { kind: "reset", draft: existing });
+      return;
+    }
+    existing.mode = snapshot.mode;
+    existing.revision = snapshot.revision;
+    existing.minLiveRevision = 0;
+    existing.parts.clear();
+    for (const part of snapshot.parts) {
+      existing.parts.set(part.index, {
+        index: part.index,
+        anchor: part.anchor,
+        remove: part.remove,
+        text: part.text ?? part.textDelta ?? "",
+      });
+    }
+    notifyMind(snapshot.mindId, { kind: "reset", draft: existing });
+    return;
+  }
+
+  const wasEmpty = map.size === 0;
   const parts = new Map<number, LiveDraftPart>();
   const deltas: { index: number; anchor: NoteDraftAnchor; remove: boolean; textDelta: string }[] =
     [];
@@ -93,30 +160,47 @@ function applySnapshot(snapshot: NoteDraftSnapshot): void {
     conversationId: snapshot.conversationId,
     mindId: snapshot.mindId,
     mode: snapshot.mode,
+    revision: snapshot.revision,
+    minLiveRevision: 0,
     parts,
     pendingLandingRequestId: null,
+    landingTimer: null,
   };
   map.set(snapshot.draftId, draft);
   notifyMind(snapshot.mindId, { kind: "delta", draft, deltas });
-  notifyPresence(snapshot.mindId);
+  if (wasEmpty) notifyPresence(snapshot.mindId);
 }
 
-/** Handles one `"agents.noteDraft"` event from the core (exported for unit tests). */
-export function handleNoteDraftEvent(event: NoteDraftEvent): void {
+function applyLiveEvent(event: NoteDraftEvent): void {
   if (event.kind === "delta") {
+    const clearedRev = clearedRevisionByDraft.get(event.draftId) ?? 0;
+    if (event.revision <= clearedRev) return;
+
     const map = ensureMindMap(event.mindId);
     let draft = map.get(event.draftId);
+    if (draft && event.revision <= draft.revision) return;
+
     const wasEmpty = map.size === 0;
+    let modeChanged = false;
     if (!draft) {
       draft = {
         draftId: event.draftId,
         conversationId: event.conversationId,
         mindId: event.mindId,
         mode: event.mode,
+        revision: event.revision,
+        minLiveRevision: event.revision,
         parts: new Map(),
         pendingLandingRequestId: null,
+        landingTimer: null,
       };
       map.set(event.draftId, draft);
+    } else {
+      if (draft.mode !== event.mode) {
+        draft.mode = event.mode;
+        modeChanged = true;
+      }
+      draft.revision = event.revision;
     }
     const deltas: { index: number; anchor: NoteDraftAnchor; remove: boolean; textDelta: string }[] =
       [];
@@ -143,16 +227,31 @@ export function handleNoteDraftEvent(event: NoteDraftEvent): void {
         textDelta: chunk,
       });
     }
-    notifyMind(event.mindId, { kind: "delta", draft, deltas });
+    if (modeChanged) {
+      notifyMind(event.mindId, { kind: "reset", draft });
+    } else {
+      notifyMind(event.mindId, { kind: "delta", draft, deltas });
+    }
     if (wasEmpty) notifyPresence(event.mindId);
     return;
   }
 
   if (event.kind === "landing") {
+    recordClearedRevision(event.draftId, event.revision);
+    const hasMountedEditor = (listenersByMind.get(event.mindId)?.size ?? 0) > 0;
+    if (!hasMountedEditor) {
+      removeLiveDraft(event.mindId, event.draftId, false);
+      return;
+    }
     const map = draftsByMind.get(event.mindId);
     const draft = map?.get(event.draftId);
     if (draft) {
       draft.pendingLandingRequestId = event.requestId;
+      draft.revision = Math.max(draft.revision, event.revision);
+      if (draft.landingTimer !== null) clearTimeout(draft.landingTimer);
+      draft.landingTimer = setTimeout(() => {
+        removeLiveDraft(event.mindId, event.draftId, true);
+      }, LANDING_FALLBACK_MS);
     }
     notifyMind(event.mindId, {
       kind: "landing",
@@ -162,13 +261,27 @@ export function handleNoteDraftEvent(event: NoteDraftEvent): void {
     return;
   }
 
-  // clear
+  recordClearedRevision(event.draftId, event.revision);
   removeLiveDraft(event.mindId, event.draftId, true);
+}
+
+/** Handles one `"agents.noteDraft"` event from the core (exported for unit tests). */
+export function handleNoteDraftEvent(event: NoteDraftEvent): void {
+  if (hydrating) {
+    pendingHydrationEvents.push(event);
+    return;
+  }
+  applyLiveEvent(event);
 }
 
 /** Removes a draft from the renderer store (called on `clear` or once landing swaps in ProseMirror). */
 export function removeLiveDraft(mindId: string, draftId: string, notify = false): void {
   const map = draftsByMind.get(mindId);
+  const existing = map?.get(draftId);
+  if (existing?.landingTimer !== null && existing?.landingTimer !== undefined) {
+    clearTimeout(existing.landingTimer);
+    existing.landingTimer = null;
+  }
   const existed = map?.delete(draftId) ?? false;
   if (map && map.size === 0) draftsByMind.delete(mindId);
   if (notify) notifyMind(mindId, { kind: "clear", draftId });
@@ -196,7 +309,17 @@ export function subscribeNoteDrafts(mindId: string, listener: MindDraftListener)
   set.add(listener);
   return () => {
     set.delete(listener);
-    if (set.size === 0) listenersByMind.delete(mindId);
+    if (set.size === 0) {
+      listenersByMind.delete(mindId);
+      const map = draftsByMind.get(mindId);
+      if (map) {
+        for (const [draftId, draft] of [...map]) {
+          if (draft.pendingLandingRequestId !== null) {
+            removeLiveDraft(mindId, draftId, false);
+          }
+        }
+      }
+    }
   };
 }
 
@@ -243,12 +366,33 @@ export function useHasNoteDraft(mindId: string): boolean {
 export function installNoteDrafts(): void {
   if (installed) return;
   installed = true;
+  hydrating = true;
+  pendingHydrationEvents = [];
   unsubscribeCore = core.on("agents.noteDraft", handleNoteDraftEvent);
   void core.noteDrafts().then(
     (snapshots) => {
-      for (const snapshot of snapshots) applySnapshot(snapshot);
+      if (!installed) return;
+      hydrating = false;
+      const queued = pendingHydrationEvents;
+      pendingHydrationEvents = [];
+      for (const event of queued) {
+        if (
+          event.kind === "clear" ||
+          (event.kind === "landing" && (listenersByMind.get(event.mindId)?.size ?? 0) === 0)
+        ) {
+          recordClearedRevision(event.draftId, event.revision);
+        }
+      }
+      for (const snapshot of snapshots) applyNoteDraftSnapshot(snapshot);
+      for (const event of queued) applyLiveEvent(event);
     },
-    () => undefined,
+    () => {
+      if (!installed) return;
+      hydrating = false;
+      const queued = pendingHydrationEvents;
+      pendingHydrationEvents = [];
+      for (const event of queued) applyLiveEvent(event);
+    },
   );
 }
 
@@ -257,8 +401,16 @@ export function resetNoteDraftsForTest(): void {
   unsubscribeCore?.();
   unsubscribeCore = null;
   installed = false;
+  hydrating = false;
+  pendingHydrationEvents = [];
+  for (const map of draftsByMind.values()) {
+    for (const draft of map.values()) {
+      if (draft.landingTimer !== null) clearTimeout(draft.landingTimer);
+    }
+  }
   draftsByMind.clear();
   listenersByMind.clear();
   presenceByMind.clear();
   growthByMind.clear();
+  clearedRevisionByDraft.clear();
 }

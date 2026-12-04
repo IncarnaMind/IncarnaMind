@@ -27,6 +27,7 @@ import { proposalRequestOf } from "../../../shared/proposals";
 import { mindLookOf } from "../../../shared/wordLook";
 import {
   draftsForMind,
+  LANDING_FALLBACK_MS,
   type LiveDraft,
   type MindDraftListenerEvent,
   removeLiveDraft,
@@ -80,8 +81,6 @@ type DraftMeta =
   | { kind: "dropDraft"; draftId: string };
 
 export const streamedDraftKey = new PluginKey<DraftPluginState>("streamedDraft");
-
-const LANDING_FALLBACK_MS = 350;
 
 /**
  * Per-editor cache of measured heights of straight-in replaced blocks, keyed by `draftId:partIndex`.
@@ -182,7 +181,7 @@ function buildDraftView(
       // Straight-in replacement takes the old block's place from its first words without touching
       // the document; wait until content arrives so an empty announcement or late `remove: true`
       // never flashes a blank void (#4046).
-      if (!dom || !dom.hasContent) continue;
+      if (!dom?.hasContent) continue;
       const from = found.pos;
       const to = found.pos + found.node.nodeSize;
       hidden.push({ from, to, blockId: anchor.blockId });
@@ -768,6 +767,14 @@ export const StreamedDraft = Extension.create<StreamedDraftOptions>({
           let hydrated = false;
           let lastElement: HTMLElement | null = null;
           for (const draft of draftsForMind(mindId)) {
+            if (
+              draft.pendingLandingRequestId !== null &&
+              yDoc !== null &&
+              proposalRequestOf(yDoc, draft.pendingLandingRequestId) !== null
+            ) {
+              removeLiveDraft(mindId, draft.draftId, false);
+              continue;
+            }
             for (const part of [...draft.parts.values()].sort((a, b) => a.index - b.index)) {
               const { entry } = ensureWidget(draft, part.index, part.anchor, part.remove);
               if (entry.dom && part.text !== "") {
@@ -794,6 +801,24 @@ export const StreamedDraft = Extension.create<StreamedDraftOptions>({
 
           const handleEvent = (event: MindDraftListenerEvent) => {
             if (editor.isDestroyed) return;
+            if (event.kind === "reset") {
+              const draft = event.draft;
+              for (const [key, entry] of [...entries]) {
+                if (entry.draftId === draft.draftId) entries.delete(key);
+              }
+              let grownElement: HTMLElement | null = null;
+              for (const part of [...draft.parts.values()].sort((a, b) => a.index - b.index)) {
+                const { entry } = ensureWidget(draft, part.index, part.anchor, part.remove);
+                if (entry.dom && part.text !== "") {
+                  entry.dom.append(part.text);
+                  if (entry.dom.hasContent) measureReplacedBlock(entry);
+                  grownElement = entry.dom.root;
+                }
+              }
+              syncPlugin();
+              if (grownElement) reportDraftGrowth(mindId, grownElement);
+              return;
+            }
             if (event.kind === "delta") {
               let structuralChange = false;
               let grownElement: HTMLElement | null = null;

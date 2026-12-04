@@ -121,8 +121,6 @@ import {
   NOT_IN_A_FOLDER_ID,
   NOTE_TAB_NODE,
   type NoteCitation,
-  type NoteDraftAnchor,
-  type NoteDraftMode,
   type NoteReadBatch,
   type RecordAiUseInput,
 } from "../api";
@@ -149,6 +147,7 @@ import {
   type AskedChecks,
   type CallHears,
   type CheckRefusalCause,
+  type ConversationRun,
   type RunGrant,
   replyTurnIdOf,
   type SelectedInBlock,
@@ -305,6 +304,7 @@ import {
   sheetNameOfCellRef,
 } from "./sheetParts";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
+import type { DraftCallChange, DraftCallMatch, DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
@@ -1200,12 +1200,9 @@ export interface AgentAccess {
    */
   draftTarget(
     mindId: string,
-    frontMindId: string,
+    front: Pick<ConversationRun["front"], "mindId" | "selection">,
     version?: string,
-  ): {
-    mode: NoteDraftMode;
-    resolveAnchor(paragraph: string, previous: NoteDraftAnchor | null): NoteDraftAnchor | null;
-  } | null;
+  ): DraftTargetResolver | null;
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
   /** `search` with `phrases`: each sentence holding one, in every Document in scope (#3970). */
   searchPhrases(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentPhraseResult>;
@@ -1241,7 +1238,7 @@ export interface AgentAccess {
    * Changes a Note: at once in a Note this agent wrote, as a step the User can undo (#3371);
    * in any other, as changes that wait for the User (#352).
    */
-  proposeChanges(input: AgentProposeInput): Promise<AgentProposed>;
+  proposeChanges(input: AgentProposeInput, callId?: string): Promise<AgentProposed>;
   /** Writes a new Note in one of the pairing's Folders (#3306): there at once, as the agent's text. */
   createMind(input: AgentCreateInput): Promise<AgentCreated>;
   /** Has a Note the agent wrote checked claim by claim against its Folder's Documents (#3317). */
@@ -2333,6 +2330,7 @@ function insideSelection(
   placed: readonly NamedChange[],
   note: NamedNote,
   selection: readonly SelectedInBlock[],
+  options?: { streaming?: boolean },
 ): boolean {
   const selected = new Map(selection.map((each) => [each.blockId, each]));
   return placed.every((change) => {
@@ -2347,12 +2345,31 @@ function insideSelection(
     if (change.kind === "remove") return before === "" && after === "";
     const now = plainWords(change.text);
     const words = { before: before.trimEnd(), after: after.trimStart() };
+    if (options?.streaming) {
+      if (words.before === "") return true;
+      return now.length < words.before.length
+        ? words.before.startsWith(now)
+        : now.startsWith(words.before);
+    }
     return (
       now.length >= words.before.length + words.after.length &&
       now.startsWith(words.before) &&
       now.endsWith(words.after)
     );
   });
+}
+
+/** Whether a conversation-originated change applies straight in under the active front selection. */
+function askedChangeApplies(
+  front: { selection: readonly SelectedInBlock[] | null } | null,
+  placed: readonly NamedChange[],
+  note: NamedNote,
+  options?: { streaming?: boolean },
+): boolean {
+  return (
+    front !== null &&
+    (front.selection === null || insideSelection(placed, note, front.selection, options))
+  );
 }
 
 interface ChangeCounts {
@@ -9969,7 +9986,7 @@ export function createAgentAccess(
       return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
     },
 
-    draftTarget(mindId, frontMindId, version) {
+    draftTarget(mindId, front, version) {
       let pairing: AdmittedPairing;
       let mind: Mind;
       try {
@@ -9981,15 +9998,20 @@ export function createAgentAccess(
         throw error;
       }
       const own = wrote(pairing, mind.id);
-      const mode: NoteDraftMode = own || mind.id === frontMindId ? "apply" : "waiting";
+      const frontForNote = !own && front.mindId === mind.id ? front : null;
       const inScope = new Set(scopeOf(pairing, undefined));
-      const paragraphs = deps.mindBlocks(mind.id, (blocks) => {
-        const note = namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own));
-        return note.paragraphs.map((p) => ({ name: p.name, blockId: p.blockId }));
-      });
-      const currentBlockIds = new Set(paragraphs.map((p) => p.blockId));
+      const note = deps.mindBlocks(mind.id, (blocks) =>
+        namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
+      );
+      const emptyNote = note.paragraphs.every((p) => p.name === "¶0");
+      const indexByBlockId = new Map<string, number>();
+      const currentBlockIds = new Set<string>();
       const currentByNumber = new Map<number, string>();
-      for (const p of paragraphs) {
+      for (let i = 0; i < note.paragraphs.length; i += 1) {
+        const p = note.paragraphs[i];
+        if (!p) continue;
+        indexByBlockId.set(p.blockId, i);
+        currentBlockIds.add(p.blockId);
         const n = Number(p.name.slice(1));
         if (Number.isInteger(n)) currentByNumber.set(n, p.blockId);
       }
@@ -10008,7 +10030,35 @@ export function createAgentAccess(
         return currentByNumber.get(n) ?? null;
       };
       return {
-        mode,
+        emptyNote,
+        modeFor(parts) {
+          if (own) return "apply";
+          if (frontForNote === null) return "waiting";
+          if (frontForNote.selection === null) return "apply";
+          const placed: NamedChange[] = [];
+          for (const part of parts) {
+            if (part.anchor.kind === "replace") {
+              const at = indexByBlockId.get(part.anchor.blockId);
+              if (at === undefined) return "waiting";
+              placed.push(
+                part.remove ? { kind: "remove", at } : { kind: "rewrite", at, text: part.text },
+              );
+            } else {
+              const after =
+                part.anchor.kind === "top"
+                  ? null
+                  : part.anchor.kind === "after"
+                    ? (indexByBlockId.get(part.anchor.blockId) ?? null)
+                    : note.paragraphs.length > 0
+                      ? note.paragraphs.length - 1
+                      : null;
+              placed.push({ kind: "add", after, text: part.text });
+            }
+          }
+          return askedChangeApplies(frontForNote, placed, note, { streaming: true })
+            ? "apply"
+            : "waiting";
+        },
         resolveAnchor(paragraph, previous) {
           const read = PARAGRAPH_NAME.exec(paragraph.trim());
           if (!read) return null;
@@ -11632,8 +11682,27 @@ export function createAgentAccess(
       });
     },
 
-    proposeChanges(input) {
+    proposeChanges(input, callId) {
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
+      const rawChanges: DraftCallChange[] | undefined = Array.isArray(input?.changes)
+        ? input.changes.flatMap((entry): DraftCallChange[] => {
+            if (!isRecord(entry) || typeof entry.paragraph !== "string") return [];
+            return [
+              {
+                paragraph: entry.paragraph,
+                ...(entry.remove === true ? { remove: true } : {}),
+                ...(typeof entry.text === "string" ? { text: entry.text } : {}),
+              },
+            ];
+          })
+        : undefined;
+      const draftMatch: DraftCallMatch = {
+        ...(callId ? { callId } : {}),
+        ...(typeof input?.version === "string" && input.version.trim() !== ""
+          ? { version: input.version.trim() }
+          : {}),
+        ...(rawChanges && rawChanges.length > 0 ? { changes: rawChanges } : {}),
+      };
       const effects: Effect[] = [
         READ_DOCUMENTS,
         { action: "write", scope: { kind: "mind", mindId } },
@@ -12073,10 +12142,7 @@ export function createAgentAccess(
             placedAtEndFromRead,
             placedAfterAccepted,
           } = assertVersionAndPlace(blocks);
-          askedHere =
-            mode === "standard" &&
-            front !== null &&
-            (front.selection === null || insideSelection(placed, note, front.selection));
+          askedHere = mode === "standard" && askedChangeApplies(front, placed, note);
           // A change that waits for the User never takes back this run's own, which applies: rejected,
           // it would leave neither.
           const overOwn =
@@ -12097,7 +12163,7 @@ export function createAgentAccess(
           // in, are theirs to count and to take back (#3765).
           if (!draftLanded) {
             draftLanded = true;
-            hears?.landingDraft?.(mind.id, request);
+            hears?.landingDraft?.(mind.id, request, draftMatch);
           }
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
@@ -12320,7 +12386,7 @@ export function createAgentAccess(
           throw mapWriteError(error);
         }
         if (written.kinds.length === 0) {
-          hears?.clearDraft?.(mind.id);
+          hears?.clearDraft?.(mind.id, draftMatch);
         }
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
@@ -12529,7 +12595,7 @@ export function createAgentAccess(
         try {
           return await runPropose(admitted, hears);
         } finally {
-          if (!draftLanded && mindId !== "") hears?.clearDraft?.(mindId);
+          if (!draftLanded && mindId !== "") hears?.clearDraft?.(mindId, draftMatch);
         }
       });
     },

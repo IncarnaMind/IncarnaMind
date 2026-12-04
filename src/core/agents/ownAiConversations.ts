@@ -210,7 +210,7 @@ export interface OwnAiConversationsOptions {
   draftTarget?(
     pairingId: string,
     mindId: string,
-    frontMindId: string,
+    front: Pick<ConversationRun["front"], "mindId" | "selection">,
     version?: string,
   ): DraftTargetResolver | null;
   /** A grant for one run, which tells it of its own calls and changes, and of no one else's. */
@@ -2179,6 +2179,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (!isAgentTool(step.name)) return;
         if (!step.input) doingCall(now, step.name, "");
         else {
+          if (step.name === "propose_changes" && step.callId) {
+            drafts.markCompleted(conversation.id, step.callId);
+          }
           // While the front Note already draws a live streamed draft for this call, keep the live
           // line on "Writing the change" rather than switching mid-stream (#4046).
           if (
@@ -2203,7 +2206,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ...(step.version !== undefined ? { version: step.version } : {}),
             changes: step.changes,
             resolveTarget: (targetMindId, version) =>
-              options.draftTarget?.(pairing.id, targetMindId, front.mindId, version) ?? null,
+              options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
           });
           if (
             shown &&
@@ -2620,11 +2623,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           checkNumbering: (targetMindId) => of.turnChecks.numbering(targetMindId),
           onShareTask: (targetMindId, task) => of.turnChecks.claim(targetMindId, task),
           onCheckRepeated: (targetMindId, detail) => of.turnChecks.repeated(targetMindId, detail),
-          landingDraft: (targetMindId, requestId) => {
-            drafts.landing(conversation.id, targetMindId, requestId);
+          landingDraft: (targetMindId, requestId, match) => {
+            drafts.landing(conversation.id, targetMindId, requestId, match);
           },
-          clearDraft: (targetMindId) => {
-            drafts.clearForMind(conversation.id, targetMindId);
+          clearDraft: (targetMindId, match) => {
+            drafts.clearForCall(conversation.id, targetMindId, match);
           },
           called: (call) => heardCall(of, call),
           ended: () => {

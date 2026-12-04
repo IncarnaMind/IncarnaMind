@@ -1562,9 +1562,14 @@ export function createAgents(options: AgentsOptions) {
       }
     },
 
-    draftTarget(pairingId: string, mindId: string, frontMindId: string, version?: string) {
+    draftTarget(
+      pairingId: string,
+      mindId: string,
+      front: Pick<ConversationRun["front"], "mindId" | "selection">,
+      version?: string,
+    ) {
       try {
-        return createAgentAccess(accessDeps, pairingId).draftTarget(mindId, frontMindId, version);
+        return createAgentAccess(accessDeps, pairingId).draftTarget(mindId, front, version);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         return null;

@@ -770,7 +770,25 @@ export function createAgentServer(
         openWorldHint: false,
       },
     },
-    (input) => answer("propose_changes", () => access.proposeChanges(input)),
+    (input, ctx) => {
+      const meta = ctx.mcpReq._meta as Record<string, unknown> | undefined;
+      let callId: string | undefined;
+      if (meta) {
+        for (const key of [
+          "claudecode/toolUseId",
+          "anthropic/toolUseId",
+          "toolUseId",
+          "tool_use_id",
+        ]) {
+          const value = meta[key];
+          if (typeof value === "string" && value !== "") {
+            callId = value;
+            break;
+          }
+        }
+      }
+      return answer("propose_changes", () => access.proposeChanges(input, callId));
+    },
   );
 
   server.registerTool(

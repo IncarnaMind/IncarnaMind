@@ -190,6 +190,22 @@ describe("StreamedWriteParser incremental forward parsing (#4046)", () => {
     expect(s2?.changes[0]?.textDelta).toBe("😀!");
   });
 
+  // protects=a version key arriving after changes in a separate chunk is still emitted so the core can resolve paragraph anchors against that version (#4046); fails_when=a version-only trailing chunk returns null and drops the version.
+  it("emits version when it arrives after changes in a later chunk", () => {
+    const parser = new StreamedWriteParser();
+    const first = parser.feed('{"mindId":"m","changes":[{"paragraph":"¶1","text":"replacement"}]');
+    expect(first).toEqual({
+      mindId: "m",
+      changes: [{ index: 0, paragraph: "¶1", textDelta: "replacement" }],
+    });
+    const second = parser.feed(',"version":"old"}');
+    expect(second).toEqual({
+      mindId: "m",
+      version: "old",
+      changes: [],
+    });
+  });
+
   // protects=Cost bar (#4046): streaming 30,000 and 100,000 characters in small token-sized chunks takes strictly under 100 ms total main-process CPU and reads strictly forward; fails_when=parser rescans from byte 0 or exceeds 100 ms.
   it("parses 30,000 and 100,000 streamed characters in under 100 ms total", () => {
     const makePayload = (targetChars: number) => {

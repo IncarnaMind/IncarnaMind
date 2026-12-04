@@ -1619,6 +1619,7 @@ export function createOwnAi({
           draftEmitted?: boolean;
         }
       >();
+      const emittedDraftCalls = new Set<string>();
       const flushDraft = (call: {
         id: string;
         draftCallId?: string;
@@ -1633,16 +1634,24 @@ export function createOwnAi({
           clearTimeout(call.draftTimer);
           call.draftTimer = null;
         }
-        if (!call.draftMindId || !call.draftPending || call.draftPending.size === 0) return;
+        if (
+          !call.draftMindId ||
+          !call.draftPending ||
+          (call.draftPending.size === 0 && call.draftVersion === undefined)
+        ) {
+          return;
+        }
         const changes = [...call.draftPending.values()].sort((a, b) => a.index - b.index);
         call.draftPending.clear();
         const version = call.draftVersion;
         call.draftVersion = undefined;
         call.draftAt = performance.now();
         call.draftEmitted = true;
+        const callId = call.draftCallId ?? call.id;
+        emittedDraftCalls.add(callId);
         progress?.({
           kind: "draft",
-          callId: call.draftCallId ?? call.id,
+          callId,
           mindId: call.draftMindId,
           ...(version !== undefined ? { version } : {}),
           changes,
@@ -1747,7 +1756,12 @@ export function createOwnAi({
             // Told now, its input still held: its whole message counts it, once (#3955).
             call.input = input;
             kept.called();
-            request.progress?.({ kind: "tool", name: call.name, input });
+            request.progress?.({
+              kind: "tool",
+              name: call.name,
+              input,
+              ...(call.draftCallId ? { callId: call.draftCallId } : {}),
+            });
           }
         } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string") {
           if (delta.thinking === "") return;
@@ -1933,6 +1947,9 @@ export function createOwnAi({
                 const id = String(part.tool_use_id);
                 running.delete(id);
                 commands.delete(id);
+                if (emittedDraftCalls.delete(id)) {
+                  progress?.({ kind: "draftEnd", callId: id });
+                }
                 const action = ownCalls.get(id);
                 if (action) {
                   ownCalls.delete(id);

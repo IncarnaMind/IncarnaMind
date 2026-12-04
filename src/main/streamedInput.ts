@@ -425,9 +425,9 @@ export class StreamedWriteParser {
       }
     } else if (target === "version") {
       this.version = value;
-      this.versionDone = true;
-      if (this.mindIdDone && this.batchHasData) {
-        // Included automatically when feed returns.
+      this.versionDone = value !== "";
+      if (this.versionDone && this.mindIdDone && !this.versionEmitted) {
+        this.batchHasData = true;
       }
     } else if (target === "paragraph" && frame.entry) {
       frame.entry.paragraph = value;
