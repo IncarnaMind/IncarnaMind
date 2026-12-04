@@ -383,14 +383,14 @@ describe("LibraryPane search expansion and selection retention", () => {
     const rowMain = (id: string) =>
       container.querySelector(`[data-document-id="${id}"] [data-row-main]`);
 
-    // 1. Escape to clear -> urgent input updates to "" while deferred list still holds 1 row -> immediate ArrowDown lands on Board's first row.
+    // 1. Escape to clear -> restores the full list immediately so ArrowDown lands on Board's first row.
     await typeSearch("agreement");
     expect(container.querySelectorAll('[data-testid="library-document"]').length).toBe(1);
     input.focus();
     await act(async () => {
       flushSync(() => keydown(input, "Escape"));
       expect(input.value).toBe("");
-      expect(container.querySelectorAll('[data-testid="library-document"]').length).toBe(1);
+      expect(container.querySelectorAll('[data-testid="library-document"]').length).toBe(4);
       keydown(input, "ArrowDown");
     });
     expect(activeElement()).toBe(rowMain(risk.id));
@@ -483,6 +483,87 @@ describe("LibraryPane search expansion and selection retention", () => {
       keydown(input, "Enter");
     });
     expect(useComposer.getState().askWanted).toBeNull();
+
+    await unmount();
+  });
+
+  // protects=clearing Library search restores sub-Folder fold state synchronously and pressing ArrowLeft or clicking a search-expanded sub-Folder never flips its saved fold state open; fails_when=ArrowLeft after clearing search or while narrowing flips saved subOpen from false to true and pins the sub-Folder open
+  test("clearing search and pressing ArrowLeft on a sub-Folder keeps or closes its fold state", async () => {
+    const thesis = makeFolder("f-thesis", "Thesis: urban heat");
+    const chapter = makeFolder("f-chapter", "Chapter 2", thesis.id);
+    const notes = makeDoc("doc-notes", "Overview.md");
+    const sensor = makeDoc("doc-sensor", "Sensor readings.md");
+    const assignments = [
+      { documentId: notes.id, groupId: thesis.id, manual: true, status: "assigned" },
+      { documentId: sensor.id, groupId: chapter.id, manual: true, status: "assigned" },
+    ] as unknown as LibrarySnapshot["assignments"];
+
+    const { container, searchInput, setInputValue, keydown, typeSearch, useLibraryFolds, unmount } =
+      await mountLibrary({
+        documents: [notes, sensor],
+        groups: [thesis, chapter],
+        assignments,
+      });
+
+    const subfolderButton = () =>
+      container.querySelector('[data-testid="library-subfolder-name"]') as HTMLButtonElement | null;
+    const subfolderToggle = () =>
+      container.querySelector(
+        '[data-testid="library-subfolder-toggle"]',
+      ) as HTMLButtonElement | null;
+
+    expect(subfolderButton()?.getAttribute("aria-expanded")).toBe("false");
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(false);
+
+    // Narrow to the Document inside the closed sub-Folder: it opens inline while narrowing.
+    await typeSearch("Sensor");
+    expect(subfolderButton()?.getAttribute("aria-expanded")).toBe("true");
+
+    // 1. Pressing ArrowLeft or clicking while narrowing must not flip saved subOpen from false to true.
+    await act(async () => {
+      const btn = subfolderButton();
+      if (!btn) throw new Error("subfolder button missing");
+      btn.focus();
+      keydown(btn, "ArrowLeft");
+    });
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(false);
+    await act(async () => {
+      subfolderToggle()?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    });
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(false);
+
+    // 2. Clearing search then immediately focusing the sub-Folder and pressing ArrowLeft keeps it closed.
+    const input = searchInput();
+    await act(async () => {
+      flushSync(() => setInputValue(input, ""));
+      const btn = subfolderButton();
+      if (!btn) throw new Error("subfolder button missing");
+      btn.focus();
+      keydown(btn, "ArrowLeft");
+    });
+    expect(subfolderButton()?.getAttribute("aria-expanded")).toBe("false");
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(false);
+
+    // ArrowRight opens it again.
+    await act(async () => {
+      const btn = subfolderButton();
+      if (!btn) throw new Error("subfolder button missing");
+      keydown(btn, "ArrowRight");
+    });
+    expect(subfolderButton()?.getAttribute("aria-expanded")).toBe("true");
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(true);
+
+    // 3. With the sub-Folder saved open, searching then clearing and immediately pressing ArrowLeft closes it.
+    await typeSearch("Sensor");
+    await act(async () => {
+      flushSync(() => setInputValue(input, ""));
+      const btn = subfolderButton();
+      if (!btn) throw new Error("subfolder button missing");
+      btn.focus();
+      keydown(btn, "ArrowLeft");
+    });
+    expect(subfolderButton()?.getAttribute("aria-expanded")).toBe("false");
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(false);
 
     await unmount();
   });

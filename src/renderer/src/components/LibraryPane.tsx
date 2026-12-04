@@ -113,13 +113,13 @@ export function LibraryPane() {
   const updateSearch = useCallback((next: string) => {
     latestSearch.current = next;
     setSearch(next);
+    if (next === "") {
+      setAppliedSearch("");
+      return;
+    }
     startTransition(() => setAppliedSearch(next));
   }, []);
-  const clearSearch = useCallback(() => {
-    latestSearch.current = "";
-    setSearch("");
-    setAppliedSearch("");
-  }, []);
+  const clearSearch = useCallback(() => updateSearch(""), [updateSearch]);
   /** The format, year, status and Folder filters' choices; the Tags filter is the store's, shared with the sidebar. */
   const [facetFilter, setFacetFilter] = useState<FilterSelection>({});
   // The Folder the Library shows is the one its own Folder filter narrows to; clearing it shows
