@@ -4,15 +4,20 @@
  * preserves distinct quotes on the same page, drops strictly covered repeats before or after the
  * stop, and preserves the Check's per-sentence Citation set.
  */
+import { getSchema } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
 import { beforeAll, describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import {
   CITATION_NODE,
   type Citation,
   CLAIM_CHECK_MARK,
   type MarkedCitation,
+  MIND_CONTENT_FIELD,
   type NoteCitation,
 } from "../../src/core/api";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { replyBlocksToInsert } from "../../src/renderer/src/replyDoc";
 import { answerBlocks, pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import { citedAttributesCover } from "../../src/shared/citationStop";
@@ -26,7 +31,7 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { wholeParagraph } from "../helpers/editing";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { note, readMind, resolveChanges, writeMind } from "../helpers/minds";
-import { type ModelCall, scriptedModel } from "../helpers/models";
+import { judgesNothing, type ModelCall, scriptedModel } from "../helpers/models";
 
 const DOC_A = [
   "# Harbour Report",
@@ -343,54 +348,103 @@ describe("Citations before the stop, strict coverage, and no gaps across every N
   it("assistant create_mind, Answer blocks, Add to note with carried checks, and Edit with AI", async () => {
     const called = (call: ModelCall, tool: string) =>
       call.results.some((each) => each.tool === tool);
-    let mode: "create" | "edit" | "edit-code" = "create";
-    const model = scriptedModel((call) => {
-      if (mode === "edit") {
-        return {
-          text: "Ticket prices rose to $10 [1]. [1] [2]\n\n- List item finishes sooner. [1] [2]",
-        };
-      }
-      if (mode === "edit-code") {
-        return { text: "Done. [1]" };
-      }
-      if (!called(call, "search_documents")) {
-        return {
-          calls: [
-            { tool: "search_documents", input: { query: "harbour ferry crossing" } },
-            { tool: "search_documents", input: { query: "rail connection commuters" } },
-          ],
-        };
-      }
-      if (!called(call, "cite")) {
-        const shown = call.results
-          .filter((each) => each.tool === "search_documents")
-          .flatMap((each) => shownPassages(each.text));
-        const citations = ALL_QUOTES.map((quote, index) => ({
-          marker: index + 1,
-          passage: shown.find((p) => p.text.includes(quote))?.id ?? "",
-          quote,
-        }));
-        return { calls: [{ tool: "cite", input: { citations } }] };
-      }
-      if (!called(call, "create_mind")) {
-        return {
-          calls: [
-            {
-              tool: "create_mind",
-              input: {
-                title: "Assistant summary",
-                content: [
-                  "Loading delays the ferry [^1] [^4]. [^1] [^3]",
-                  "Ticket prices rose to $10 [^2].  [^4]",
-                  "- List item finishes sooner. [^1] [^2]",
-                ].join("\n\n"),
+    let mode: "create" | "edit" | "edit-code" | "answer-for-note" | "put-answer" = "create";
+    const model = scriptedModel(
+      (call) => {
+        if (mode === "edit") {
+          return {
+            text: "Ticket prices rose to $10 [1]. [1] [2]\n\n- List item finishes sooner. [1] [2]",
+          };
+        }
+        if (mode === "edit-code") {
+          return { text: "Done. [1]" };
+        }
+        if (mode === "put-answer") {
+          if (!called(call, "add_to_mind")) {
+            return { calls: [{ tool: "add_to_mind", input: { answer: true } }] };
+          }
+          return { text: "Added to the Note." };
+        }
+        if (mode === "answer-for-note") {
+          if (!called(call, "search_documents")) {
+            return {
+              calls: [{ tool: "search_documents", input: { query: "harbour ferry ramp" } }],
+            };
+          }
+          if (!called(call, "cite")) {
+            const shown = call.results
+              .filter((each) => each.tool === "search_documents")
+              .flatMap((each) => shownPassages(each.text));
+            return {
+              calls: [
+                {
+                  tool: "cite",
+                  input: {
+                    citations: [
+                      {
+                        marker: 1,
+                        passage: shown.find((p) => p.text.includes(Q_A1))?.id ?? "",
+                        quote: Q_A1,
+                      },
+                      {
+                        marker: 3,
+                        passage: shown.find((p) => p.text.includes(Q_A3))?.id ?? "",
+                        quote: Q_A3,
+                      },
+                    ],
+                  },
+                },
+              ],
+            };
+          }
+          return {
+            text: [
+              "The 07:40 crossing leaves late most weeks because loading the freight vans takes too long. [^1]",
+              "",
+              "A second ramp at Kestrel Bay is scheduled for 2029. [^3]",
+            ].join("\n"),
+          };
+        }
+        if (!called(call, "search_documents")) {
+          return {
+            calls: [
+              { tool: "search_documents", input: { query: "harbour ferry crossing" } },
+              { tool: "search_documents", input: { query: "rail connection commuters" } },
+            ],
+          };
+        }
+        if (!called(call, "cite")) {
+          const shown = call.results
+            .filter((each) => each.tool === "search_documents")
+            .flatMap((each) => shownPassages(each.text));
+          const citations = ALL_QUOTES.map((quote, index) => ({
+            marker: index + 1,
+            passage: shown.find((p) => p.text.includes(quote))?.id ?? "",
+            quote,
+          }));
+          return { calls: [{ tool: "cite", input: { citations } }] };
+        }
+        if (!called(call, "create_mind")) {
+          return {
+            calls: [
+              {
+                tool: "create_mind",
+                input: {
+                  title: "Assistant summary",
+                  content: [
+                    "Loading delays the ferry [^1] [^4]. [^1] [^3]",
+                    "Ticket prices rose to $10 [^2].  [^4]",
+                    "- List item finishes sooner. [^1] [^2]",
+                  ].join("\n\n"),
+                },
               },
-            },
-          ],
-        };
-      }
-      return { text: "Written into the Note." };
-    });
+            ],
+          };
+        }
+        return { text: "Written into the Note." };
+      },
+      { generate: judgesNothing },
+    );
 
     const { core } = await setUpWithDocuments(model, [
       { name: "Harbour Report.md", contents: DOC_A },
@@ -468,6 +522,32 @@ describe("Citations before the stop, strict coverage, and no gaps across every N
     expect(codeEditResult).toMatchObject({ kind: "unchanged" });
     await codeClient.settled();
     expect(readLines(readMind(codeClient))).toEqual(["Done. [1]"]);
+
+    // Put answer in Note (add_to_mind with answer: true -> lastAnswerOf -> withAnswerChecks(pageBlocks(...))):
+    // Citations written after full stops with an English space before them land before each stop.
+    const reviewMind = await core.createMind({ title: "Ferry review" });
+    const reviewClient = await connectToMind(core, reviewMind.id);
+    await writeMind(reviewClient, [note("Draft notes for the quarterly review.")]);
+    await reviewClient.settled();
+    mode = "answer-for-note";
+    const ferryAnswer = await askAssistant(core, {
+      text: "Why is the early crossing late and when does the second ramp open?",
+      mindId: reviewMind.id,
+    });
+    mode = "put-answer";
+    await askAssistant(core, {
+      text: "Put that answer in the Note",
+      mindId: reviewMind.id,
+      conversationId: ferryAnswer.conversationId,
+    });
+    await reviewClient.settled();
+    const putAnswerLines = readLines(readMind(reviewClient));
+    assertCleanLines(putAnswerLines, "assistant:put_answer_in_note");
+    expect(putAnswerLines).toEqual([
+      "Draft notes for the quarterly review.",
+      "The 07:40 crossing leaves late most weeks because loading the freight vans takes too long[1].",
+      "A second ramp at Kestrel Bay is scheduled for 2029[3].",
+    ]);
 
     // answerBlocks + pageBlocks ("Add to note") + withAnswerChecks carrying ClaimCheck marks
     const markedCitations: MarkedCitation[] = [
@@ -602,5 +682,74 @@ describe("Citations before the stop, strict coverage, and no gaps across every N
         ),
       ).toBe(false);
     }
+
+    // Persisted pre-fix checked reply (with `. [1]` after full stops + stored ClaimCheck mark):
+    // Put it in the Note moves Citations before each stop and keeps the stored ClaimCheck mark.
+    const a3 = mk("a3", Q_A3, 1);
+    const schema = getSchema(noteExtensions());
+    const preFixParagraph = (sentence: string, cited: NoteCitation, id: string) => ({
+      type: "paragraph",
+      content: [
+        {
+          type: "text",
+          text: sentence,
+          marks: [
+            {
+              type: CLAIM_CHECK_MARK,
+              attrs: {
+                id,
+                state: "supported",
+                reason: null,
+                says: "Supported.",
+                text: sentence,
+                evidence: cited.citation,
+                checkedAt: "2026-12-04T10:00:00.000Z",
+                scope: { folderId: null, chosen: null, widened: true },
+                versions: [{ documentId: "doc-a", contentHash: "hash-a" }],
+                outside: true,
+              },
+            },
+          ],
+        },
+        { type: "text", text: " " },
+        { type: CITATION_NODE, attrs: cited.citation },
+      ],
+    });
+    const checkDoc = new Y.Doc();
+    prosemirrorToYXmlFragment(
+      schema.nodeFromJSON({
+        type: "doc",
+        content: [
+          preFixParagraph(
+            "The 07:40 crossing leaves late most weeks because loading the freight vans takes too long.",
+            citations[0] as NoteCitation,
+            "chk-1",
+          ),
+          preFixParagraph("A second ramp at Kestrel Bay is scheduled for 2029.", a3, "chk-2"),
+        ],
+      }),
+      checkDoc.getXmlFragment(MIND_CONTENT_FIELD),
+    );
+    const inserted = replyBlocksToInsert(
+      "",
+      [citations[0] as NoteCitation, a3],
+      Y.encodeStateAsUpdate(checkDoc),
+    );
+    checkDoc.destroy();
+    const insertedLines = inserted.blocks.map((block) =>
+      (block.content ?? [])
+        .map((n) =>
+          n.type === CITATION_NODE
+            ? `[${ALL_QUOTES.indexOf(String(n.attrs?.quote) as (typeof ALL_QUOTES)[number]) + 1}]`
+            : (n.text ?? ""),
+        )
+        .join(""),
+    );
+    assertCleanLines(insertedLines, "replyBlocksToInsert:checked");
+    expect(insertedLines).toEqual([
+      "The 07:40 crossing leaves late most weeks because loading the freight vans takes too long[1].",
+      "A second ramp at Kestrel Bay is scheduled for 2029[3].",
+    ]);
+    expect(JSON.stringify(inserted.blocks)).toContain(CLAIM_CHECK_MARK);
   });
 });
