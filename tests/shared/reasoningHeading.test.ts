@@ -26,6 +26,9 @@ describe("reasoningHeading", () => {
     expect(sanitizeReasoningHeading("Option A: comparing harbour figures")).toBe(
       "Option A: comparing harbour figures",
     );
+    expect(sanitizeReasoningHeading("Checking 2.5kg cargo weights")).toBe(
+      "Checking 2.5kg cargo weights",
+    );
     expect(sanitizeReasoningHeading("A".repeat(150)).length).toBe(120);
 
     for (const leaked of [
@@ -52,6 +55,8 @@ describe("reasoningHeading", () => {
       "Reading mindId 12345678-1234-1234-1234-1234567890ab",
       "Using folderId abc123",
       "Adding [cite:abc] to the note",
+      "Checking [:12.3ab]",
+      "Checking 12.3ab",
       "Checking cite:k7m2p9.3",
       "Checking k7m2p9.3",
       "Checking bcdfgh.12",

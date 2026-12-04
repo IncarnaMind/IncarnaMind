@@ -6,6 +6,7 @@
  */
 
 import { REGISTERED_SERVER_NAMES } from "../core/agents/clientDefinitions";
+import { SHORT_CITE_BIGRAM_SET } from "../core/agents/shortCiteHandles";
 import { AGENT_TOOLS } from "../core/api";
 import { RESERVED_TOOL_NAMES } from "../core/tools/index";
 
@@ -38,8 +39,9 @@ const INTERNAL_LEAK = new RegExp(
     // Every registered IncarnaMind Tool, server name of any program, and built-in agent tool name.
     `\\b(?:${TOOL_AND_SERVER_NAMES.map(escapeRegExp).join("|")})\\b`,
     "\\bmcp__",
-    // Citation tags, key=value handles (e.g. S=423, P=12, id=abc), and letter:number handles.
+    // Citation tags (`[cite:…]`, `[:P.Sxx]`), key=value handles (e.g. S=423, P=12, id=abc), and letter:number handles.
     "\\[cite:",
+    "\\[:",
     "\\bcite:",
     "\\b[A-Za-z][A-Za-z0-9_-]{0,12}=[A-Za-z0-9_.:-]+",
     "\\b[SPC][:#]\\d+\\b",
@@ -58,8 +60,16 @@ const INTERNAL_LEAK = new RegExp(
   "iu",
 );
 
-// Case-sensitive sentence Citation handle (`k7m2p9.3`, `bcdfgh.12`) without matching prose.
+// Case-sensitive sentence Citation handles: legacy (`k7m2p9.3`, `bcdfgh.12`) and short (`12.3ab`).
 const SENTENCE_HANDLE = /\b[a-z2-9]{5,6}\.[1-9]\d{0,4}\b/;
+const SHORT_HANDLE_CANDIDATE = /\b[1-9]\d*\.[1-9]\d*([a-z]{2})\b/g;
+
+function hasShortCiteHandle(text: string): boolean {
+  for (const match of text.matchAll(SHORT_HANDLE_CANDIDATE)) {
+    if (match[1] !== undefined && SHORT_CITE_BIGRAM_SET.has(match[1])) return true;
+  }
+  return false;
+}
 
 /**
  * Returns a clean single-line heading suitable for the live working line, or `""` when empty or
@@ -68,7 +78,14 @@ const SENTENCE_HANDLE = /\b[a-z2-9]{5,6}\.[1-9]\d{0,4}\b/;
 export function sanitizeReasoningHeading(summary: string | null | undefined): string {
   if (!summary) return "";
   const cleaned = summary.replace(CONTROL_OR_BIDI, " ").replace(/\s+/gu, " ").trim();
-  if (cleaned === "" || INTERNAL_LEAK.test(cleaned) || SENTENCE_HANDLE.test(cleaned)) return "";
+  if (
+    cleaned === "" ||
+    INTERNAL_LEAK.test(cleaned) ||
+    SENTENCE_HANDLE.test(cleaned) ||
+    hasShortCiteHandle(cleaned)
+  ) {
+    return "";
+  }
   if (cleaned.length <= MAX_HEADING_CHARS) return cleaned;
   return `${cleaned.slice(0, MAX_HEADING_CHARS - 1).trimEnd()}…`;
 }

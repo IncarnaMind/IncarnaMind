@@ -1124,7 +1124,7 @@ describe("outside-app changes to any Note apply at once (#3839)", () => {
       searched.passages
         .map((each) => each.text)
         .join("\n")
-        .match(/(\[cite:[a-z2-9]{6}\.\d+\]) Spring tides happen/)?.[1] ?? "";
+        .match(/(\[:\d+\.\d+[a-z]{2}\]) Spring tides happen/)?.[1] ?? "";
     expect(springHandle).toBeTruthy();
 
     acceptHook = async (request) => {
