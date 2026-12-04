@@ -2400,6 +2400,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             explainAsked &&
             !explainAsked.has(item.id) &&
             item.result.verdict !== "not-checked" &&
+            item.result.verdict !== "supported" &&
             inOtherLanguage(item.each.explanation, language)
           ) {
             explainAsked.add(item.id);
@@ -2824,7 +2825,7 @@ function workedResult(
   const result: ClaimCheckResult = {
     verdict,
     evidence: first,
-    says: judged.explanation,
+    says: verdict === "supported" ? null : judged.explanation,
     unsupported: null,
     calculation: null,
     ...(working && { working }),
@@ -2941,7 +2942,13 @@ function resultOf(
         ...read,
       };
     }
-    return { verdict, evidence: quoted, says: explanation, unsupported: null, ...judgment };
+    return {
+      verdict,
+      evidence: quoted,
+      says: verdict === "supported" ? null : explanation,
+      unsupported: null,
+      ...judgment,
+    };
   }
   return {
     verdict: "unsupported",
