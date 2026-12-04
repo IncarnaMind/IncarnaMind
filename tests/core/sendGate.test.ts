@@ -261,8 +261,13 @@ describe("A key test's model at the gate", () => {
 
     allowed = true;
     let releaseChat: (() => void) | undefined;
+    let markChatStarted: (() => void) | undefined;
+    const chatLoadStarted = new Promise<void>((resolve) => {
+      markChatStarted = resolve;
+    });
     const innerChat = replyingModel();
     const lazyChat = lazyLanguageModel("openai.responses", "gpt-5.4-mini", async () => {
+      markChatStarted?.();
       await new Promise<void>((resolve) => {
         releaseChat = resolve;
       });
@@ -271,6 +276,7 @@ describe("A key test's model at the gate", () => {
     const outerChat = inheritPreload({ ...lazyChat }, lazyChat);
     const gatedChat = gate.model(outerChat, "chat", service);
     const pendingChat = gatedChat.doGenerate({ prompt });
+    await chatLoadStarted;
     allowed = false;
     releaseChat?.();
     await expect(pendingChat).rejects.toThrow(ConsentRevokedError);
