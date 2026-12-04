@@ -1,4 +1,5 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { Document, LibraryGroup } from "../../../core/api";
 import { askFirstAgent } from "../askYourAi";
@@ -107,6 +108,18 @@ export function LibraryPane() {
   const request = useAppStore((state) => state.libraryFilter);
   const findingSources = useFindSources((state) => state.open);
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const latestSearch = useRef("");
+  const updateSearch = useCallback((next: string) => {
+    latestSearch.current = next;
+    setSearch(next);
+    startTransition(() => setAppliedSearch(next));
+  }, []);
+  const clearSearch = useCallback(() => {
+    latestSearch.current = "";
+    setSearch("");
+    setAppliedSearch("");
+  }, []);
   /** The format, year, status and Folder filters' choices; the Tags filter is the store's, shared with the sidebar. */
   const [facetFilter, setFacetFilter] = useState<FilterSelection>({});
   // The Folder the Library shows is the one its own Folder filter narrows to; clearing it shows
@@ -162,9 +175,8 @@ export function LibraryPane() {
     () => (tagFilter.length ? { ...facetFilter, tag: tagFilter } : facetFilter),
     [facetFilter, tagFilter],
   );
-  const deferredSearch = useDeferredValue(search);
-  const words = useMemo(() => queryWords(deferredSearch), [deferredSearch]);
-  const inside = useTextSearch(deferredSearch);
+  const words = useMemo(() => queryWords(appliedSearch), [appliedSearch]);
+  const inside = useTextSearch(appliedSearch);
   const matches = useMemo(
     () =>
       searchMatches(
@@ -202,8 +214,8 @@ export function LibraryPane() {
   const headerCount = facetFilter.source?.length ? sourceCount : libraryDocuments.length;
   const narrowing = words.length > 0 || isFiltering(selection);
   const narrowKey = useMemo(
-    () => JSON.stringify([deferredSearch, selection]),
-    [deferredSearch, selection],
+    () => JSON.stringify([appliedSearch, selection]),
+    [appliedSearch, selection],
   );
   const [narrowShowingAll, setNarrowShowingAll] = useState<{
     key: string;
@@ -333,12 +345,12 @@ export function LibraryPane() {
   useSelectionOrder("library", () => shownIds.map((id) => ({ kind: "document", id })));
   // What is selected stays in view: a search, a filter or a fold that hides it, or a deletion, drops it.
   useEffect(() => {
-    if (deferredSearch !== search) return;
+    if (appliedSearch !== search) return;
     const held = useSelection.getState();
     if (held.surface !== "library") return;
     const visible = new Set(shownIds);
     held.keepOnly((ref) => visible.has(ref.id));
-  }, [shownIds, deferredSearch, search]);
+  }, [shownIds, appliedSearch, search]);
   const selectingMany = useSelection(
     (state) => state.surface === "library" && state.items.length > 1,
   );
@@ -358,7 +370,7 @@ export function LibraryPane() {
     useOrganizeReview.setState({ open: false });
     const linkedFolderId = SOURCE_REQUEST.exec(request)?.[1];
     if (linkedFolderId) {
-      setSearch("");
+      clearSearch();
       setFacetFilter({ source: [linkedFolderId] });
       useAppStore.getState().setTagFilter([]);
       useAppStore.setState({ libraryFilter: "all" });
@@ -370,7 +382,7 @@ export function LibraryPane() {
         : request === "unsorted"
           ? NOT_IN_A_FOLDER
           : request;
-    setSearch("");
+    clearSearch();
     setFacetFilter({});
     const { documents, library, setTagFilter } = useAppStore.getState();
     setTagFilter([]);
@@ -392,24 +404,25 @@ export function LibraryPane() {
       }
     }
     useAppStore.setState({ libraryFilter: "all" });
-  }, [request]);
+  }, [request, clearSearch]);
 
   const sectionKeys = sections.map((section) => section.key);
   const allFolded = sectionKeys.length > 0 && sectionKeys.every((key) => folded.has(key));
   const clearNarrowing = useCallback(() => {
-    setSearch("");
+    clearSearch();
     setFacetFilter({});
     useAppStore.getState().setTagFilter([]);
-  }, []);
+  }, [clearSearch]);
   const meetingHits = meetingHitsOf(inside.matches, allDocuments, minds);
   const emptyLibrary = documents.length === 0 && meetingHits.length === 0;
   const nothingMatches =
     narrowing && sections.length === 0 && !inside.waiting && meetingHits.length === 0;
-  const query = deferredSearch.trim();
+  const query = appliedSearch.trim();
   /** Nothing in the Library matches what was typed: ask the assistant about it instead (#763). */
   const askAbout =
-    nothingMatches && query !== ""
+    appliedSearch === search && nothingMatches && query !== ""
       ? () => {
+          if (latestSearch.current !== appliedSearch) return;
           // With only their own AI, the words go to it (#3612).
           if (hiddenForOwnAiNow()) {
             void askFirstAgent(null, { kind: "question", text: query });
@@ -450,15 +463,18 @@ export function LibraryPane() {
               sorting={running}
               canAdd={snapshot !== null && !emptyLibrary}
               search={search}
-              onSearch={setSearch}
+              onSearch={updateSearch}
               onEnter={askAbout}
-              onDown={() =>
+              onDown={() => {
+                if (appliedSearch !== latestSearch.current) {
+                  flushSync(() => setAppliedSearch(latestSearch.current));
+                }
                 // The first Document found, as Finder's first result; the first head when none is open.
                 (
                   grid.current?.querySelector<HTMLElement>("[data-document-id] [data-row-main]") ??
                   grid.current?.querySelector<HTMLElement>("[data-tree-row]")
-                )?.focus()
-              }
+                )?.focus();
+              }}
               field={field}
             />
             {findingSources && <FindSourcesPanel />}
