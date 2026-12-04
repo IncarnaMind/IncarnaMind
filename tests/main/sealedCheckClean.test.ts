@@ -519,6 +519,7 @@ describe("S3: login-shell managed settings overrides block sealed Checks with no
     const overrideEnvs: Environment[] = [
       { QWEN_CODE_SYSTEM_SETTINGS_PATH: benignSettings },
       { QWEN_CODE_SYSTEM_DEFAULTS_PATH: benignSettings },
+      { QWEN_CODE_SYSTEM_SETTINGS_PATH: "   " },
     ];
     for (const overrideEnv of overrideEnvs) {
       vi.restoreAllMocks();
@@ -564,6 +565,14 @@ describe("S5: sealed Check rejects updates or permission asks carrying another s
   // protects=a sealed Check opens one session and stops immediately as isolation on any session/update or session/request_permission carrying another sessionId; fails_when=foreign-session updates or permission asks are ignored or allowed
   it("stops immediately as isolation on foreign-session updates or permission requests", async () => {
     const dir = await makeTempDir("incarnamind-s5-session-");
+    const cleanEnv: Environment = {
+      ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
+      ...(process.env.PATHEXT ? { PATHEXT: process.env.PATHEXT } : {}),
+      ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
+      ...(process.env.WINDIR ? { WINDIR: process.env.WINDIR } : {}),
+      ...(process.env.COMSPEC ? { COMSPEC: process.env.COMSPEC } : {}),
+    };
+    vi.spyOn(processes, "environment").mockResolvedValue(cleanEnv);
 
     const foreignUpdateCli = await writeRunnableScript(
       dir,

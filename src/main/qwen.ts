@@ -118,22 +118,21 @@ export function extractQwenToolNames(source: string): string[] {
   return names;
 }
 
-function envValue(
+function hasEnvValue(
   environment: Readonly<Record<string, string | undefined>>,
   name: string,
   platform: NodeJS.Platform,
-): string {
-  const exact = environment[name]?.trim();
-  if (exact) return exact;
-  if (platform !== "win32") return "";
+): boolean {
+  const exact = environment[name];
+  if (typeof exact === "string" && exact !== "") return true;
+  if (platform !== "win32") return false;
   const lower = name.toLowerCase();
   for (const [key, value] of Object.entries(environment)) {
-    if (key.toLowerCase() === lower && typeof value === "string") {
-      const trimmed = value.trim();
-      if (trimmed !== "") return trimmed;
+    if (key.toLowerCase() === lower && typeof value === "string" && value !== "") {
+      return true;
     }
   }
-  return "";
+  return false;
 }
 
 /**
@@ -176,8 +175,8 @@ export function hasQwenSystemSettingsEnvOverride(
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   return (
-    envValue(environment, "QWEN_CODE_SYSTEM_SETTINGS_PATH", platform) !== "" ||
-    envValue(environment, "QWEN_CODE_SYSTEM_DEFAULTS_PATH", platform) !== ""
+    hasEnvValue(environment, "QWEN_CODE_SYSTEM_SETTINGS_PATH", platform) ||
+    hasEnvValue(environment, "QWEN_CODE_SYSTEM_DEFAULTS_PATH", platform)
   );
 }
 
@@ -250,12 +249,13 @@ export async function createQwenScratchHome(
 ): Promise<QwenScratchHome> {
   const root = scratchRoot ?? tmpdir();
   await mkdir(root, { recursive: true });
-  const scratch = await realpath(await mkdtemp(join(root, prefix)));
+  const rawScratch = await mkdtemp(join(root, prefix));
   const cleanup = () =>
-    rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
+    rm(rawScratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
       console.warn("Could not remove a temporary Qwen Code scratch folder.");
     });
   try {
+    const scratch = await realpath(rawScratch);
     await chmod(scratch, 0o700);
     if (mark) await writeFile(join(scratch, mark), "", { mode: 0o600 });
     const home = join(scratch, "home");

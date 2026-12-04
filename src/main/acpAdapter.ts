@@ -1623,7 +1623,7 @@ export async function runAcpSealedCheck(
     ): OwnAiEnd | undefined => {
       if (!rpc) return undefined;
       const from = text(params.sessionId);
-      if (from !== "" && sessionId !== null && from !== sessionId) {
+      if (sessionId === null || (from !== "" && from !== sessionId)) {
         rpc.respond(id, asks.refusal(params));
         return stray("a permission ask for another session");
       }
