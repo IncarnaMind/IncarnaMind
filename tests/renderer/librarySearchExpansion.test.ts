@@ -18,6 +18,7 @@ vi.stubGlobal("document", initialDocument);
 vi.stubGlobal("window", initialDocument.defaultView);
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { flushSync } = await import("react-dom");
 
 function makeDoc(id: string, name: string): Document {
   return {
@@ -125,6 +126,7 @@ async function mountLibrary(options: {
   const [
     { commands },
     { addDocumentCommands },
+    { useComposer },
     { useAppStore },
     { useLibraryFolds },
     { useSelection },
@@ -132,6 +134,7 @@ async function mountLibrary(options: {
   ] = await Promise.all([
     import("../../src/renderer/src/commands/registry"),
     import("../../src/renderer/src/commands/addDocuments"),
+    import("../../src/renderer/src/composer"),
     import("../../src/renderer/src/store"),
     import("../../src/renderer/src/libraryFolds"),
     import("../../src/renderer/src/selection"),
@@ -141,6 +144,7 @@ async function mountLibrary(options: {
     if (!commands.get(command.id)) commands.register(command);
   }
 
+  useComposer.getState().askTaken();
   useLibraryFolds.setState({
     folded: new Set(),
     subOpen: new Set(),
@@ -160,28 +164,64 @@ async function mountLibrary(options: {
     tagFilter: [],
     libraryFilter: "all",
     minds: [],
+    chatReadiness: {
+      ready: true,
+      providers: [{ id: "openai", kind: "openai", ready: true }],
+    } as unknown as ReturnType<typeof useAppStore.getState>["chatReadiness"],
   });
 
   const container = document.createElement("div", {});
   document.body.append(container);
+  let active: Element | null = null;
+  const activeElement = () => (active?.isConnected ? active : document.body);
+  Object.defineProperty(document, "activeElement", {
+    configurable: true,
+    get: activeElement,
+  });
+  window.HTMLElement.prototype.focus = function () {
+    active = this;
+  };
   const root = createRoot(container);
   await act(async () => root.render(createElement(LibraryPane)));
 
-  async function typeSearch(value: string) {
+  function searchInput(): HTMLInputElement {
     const input = container.querySelector(
       '[data-testid="library-search"]',
     ) as HTMLInputElement | null;
     if (!input) throw new Error("library-search input missing");
+    return input;
+  }
+
+  function setInputValue(input: HTMLInputElement, value: string) {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, value);
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  }
+
+  function keydown(target: EventTarget, key: string) {
+    target.dispatchEvent(
+      Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), {
+        key,
+        isComposing: false,
+      }),
+    );
+  }
+
+  async function typeSearch(value: string) {
+    const input = searchInput();
     await act(async () => {
-      setter?.call(input, value);
-      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+      setInputValue(input, value);
     });
   }
 
   return {
     container,
+    activeElement,
+    searchInput,
+    setInputValue,
+    keydown,
     typeSearch,
+    useComposer,
     useLibraryFolds,
     useSelection,
     unmount: () => act(async () => root.unmount()),
@@ -304,6 +344,226 @@ describe("LibraryPane search expansion and selection retention", () => {
     // Clearing search must keep doc-text selected across both urgent and deferred renders.
     await typeSearch("");
     expect(useSelection.getState().items.map((item) => item.id)).toEqual([textOnly.id]);
+
+    await unmount();
+  });
+
+  // protects=pressing ArrowDown right after Escape or typing in Library search flushes the deferred filter before focusing the first row; fails_when=ArrowDown focuses a stale row from the previous search or loses focus when that row unmounts
+  test("ArrowDown focuses the first row of the current search even right after Escape or typing (English and Chinese)", async () => {
+    const board = makeFolder("f-board", "Board");
+    const contracts = makeFolder("f-contracts", "Contracts");
+    const financeZh = makeFolder("f-zh", "财务报表");
+    const risk = makeDoc("doc-risk", "Risk register.xlsx");
+    const lease = makeDoc("doc-lease", "Lease: Rotterdam warehouse.pdf");
+    const agreement = makeDoc("doc-agreement", "Supply agreement.docx");
+    const auditZh = makeDoc("doc-zh", "审计意见书.docx");
+    const assignments = [
+      { documentId: risk.id, groupId: board.id, manual: true, status: "assigned" },
+      { documentId: lease.id, groupId: contracts.id, manual: true, status: "assigned" },
+      { documentId: agreement.id, groupId: contracts.id, manual: true, status: "assigned" },
+      { documentId: auditZh.id, groupId: financeZh.id, manual: true, status: "assigned" },
+    ] as unknown as LibrarySnapshot["assignments"];
+
+    const {
+      container,
+      activeElement,
+      searchInput,
+      setInputValue,
+      keydown,
+      typeSearch,
+      useLibraryFolds,
+      unmount,
+    } = await mountLibrary({
+      documents: [risk, lease, agreement, auditZh],
+      groups: [board, contracts, financeZh],
+      assignments,
+    });
+
+    const input = searchInput();
+    const rowMain = (id: string) =>
+      container.querySelector(`[data-document-id="${id}"] [data-row-main]`);
+
+    // 1. Escape to clear -> restores the full list immediately so ArrowDown lands on Board's first row.
+    await typeSearch("agreement");
+    expect(container.querySelectorAll('[data-testid="library-document"]').length).toBe(1);
+    input.focus();
+    await act(async () => {
+      flushSync(() => keydown(input, "Escape"));
+      expect(input.value).toBe("");
+      expect(container.querySelectorAll('[data-testid="library-document"]').length).toBe(4);
+      keydown(input, "ArrowDown");
+    });
+    expect(activeElement()).toBe(rowMain(risk.id));
+
+    // 2. Narrowing (English) -> urgent input updates while deferred list still holds 4 rows -> immediate ArrowDown lands on matching row, not stale Board row.
+    input.focus();
+    await act(async () => {
+      flushSync(() => setInputValue(input, "rotterdam"));
+      expect(input.value).toBe("rotterdam");
+      expect(container.querySelectorAll('[data-testid="library-document"]').length).toBe(4);
+      keydown(input, "ArrowDown");
+    });
+    expect(activeElement()).toBe(rowMain(lease.id));
+
+    // 3. Narrowing (Chinese) -> immediate ArrowDown before transition commits: lands on 审计意见书.
+    input.focus();
+    await act(async () => {
+      flushSync(() => setInputValue(input, "审计"));
+      expect(input.value).toBe("审计");
+      keydown(input, "ArrowDown");
+    });
+    expect(activeElement()).toBe(rowMain(auditZh.id));
+
+    // 4. Clear button click -> immediate ArrowDown before transition commits: lands on Board's first row.
+    const clearButton = container.querySelector('[data-testid="library-search-clear"]');
+    expect(clearButton).not.toBeNull();
+    await act(async () => {
+      flushSync(() => clearButton?.dispatchEvent(new window.Event("click", { bubbles: true })));
+      expect(input.value).toBe("");
+      keydown(input, "ArrowDown");
+    });
+    expect(activeElement()).toBe(rowMain(risk.id));
+
+    // 5. Narrowing to zero matches -> immediate ArrowDown keeps focus in the search input.
+    input.focus();
+    await act(async () => {
+      flushSync(() => setInputValue(input, "no-such-document-xyz"));
+      keydown(input, "ArrowDown");
+    });
+    expect(activeElement()).toBe(input);
+
+    // 6. All sections folded -> Escape -> immediate ArrowDown focuses the first section head.
+    await typeSearch("agreement");
+    await act(async () => {
+      useLibraryFolds.getState().setAll([board.id, contracts.id, financeZh.id], false);
+    });
+    input.focus();
+    await act(async () => {
+      flushSync(() => keydown(input, "Escape"));
+      keydown(input, "ArrowDown");
+    });
+    const firstHead = container.querySelector('[data-section="f-board"] [data-tree-row]');
+    expect(firstHead).not.toBeNull();
+    expect(activeElement()).toBe(firstHead);
+
+    await unmount();
+  });
+
+  // protects=pressing Enter right after changing or clearing a zero-match Library search never submits the stale query; fails_when=Enter fires askAbout with the previous deferredSearch query
+  test("Enter does not submit a stale zero-match search right after Escape or editing", async () => {
+    vi.useFakeTimers();
+    const doc = makeDoc("doc-agreement", "Supply agreement.docx");
+    const { searchInput, setInputValue, keydown, typeSearch, useComposer, unmount } =
+      await mountLibrary({
+        documents: [doc],
+        groups: [],
+        assignments: [],
+      });
+
+    await typeSearch("zzzzz");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+
+    const input = searchInput();
+    input.focus();
+    await act(async () => {
+      flushSync(() => keydown(input, "Escape"));
+      keydown(input, "Enter");
+    });
+    expect(useComposer.getState().askWanted).toBeNull();
+
+    await typeSearch("zzzzz");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150);
+    });
+    input.focus();
+    await act(async () => {
+      flushSync(() => setInputValue(input, "agreement"));
+      keydown(input, "Enter");
+    });
+    expect(useComposer.getState().askWanted).toBeNull();
+
+    await unmount();
+  });
+
+  // protects=clearing Library search restores sub-Folder fold state synchronously and pressing ArrowLeft or clicking a search-expanded sub-Folder never flips its saved fold state open; fails_when=ArrowLeft after clearing search or while narrowing flips saved subOpen from false to true and pins the sub-Folder open
+  test("clearing search and pressing ArrowLeft on a sub-Folder keeps or closes its fold state", async () => {
+    const thesis = makeFolder("f-thesis", "Thesis: urban heat");
+    const chapter = makeFolder("f-chapter", "Chapter 2", thesis.id);
+    const notes = makeDoc("doc-notes", "Overview.md");
+    const sensor = makeDoc("doc-sensor", "Sensor readings.md");
+    const assignments = [
+      { documentId: notes.id, groupId: thesis.id, manual: true, status: "assigned" },
+      { documentId: sensor.id, groupId: chapter.id, manual: true, status: "assigned" },
+    ] as unknown as LibrarySnapshot["assignments"];
+
+    const { container, searchInput, setInputValue, keydown, typeSearch, useLibraryFolds, unmount } =
+      await mountLibrary({
+        documents: [notes, sensor],
+        groups: [thesis, chapter],
+        assignments,
+      });
+
+    const subfolderButton = () =>
+      container.querySelector('[data-testid="library-subfolder-name"]') as HTMLButtonElement | null;
+    const subfolderToggle = () =>
+      container.querySelector(
+        '[data-testid="library-subfolder-toggle"]',
+      ) as HTMLButtonElement | null;
+
+    expect(subfolderButton()?.getAttribute("aria-expanded")).toBe("false");
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(false);
+
+    // Narrow to the Document inside the closed sub-Folder: it opens inline while narrowing.
+    await typeSearch("Sensor");
+    expect(subfolderButton()?.getAttribute("aria-expanded")).toBe("true");
+
+    // 1. Pressing ArrowLeft or clicking while narrowing must not flip saved subOpen from false to true.
+    await act(async () => {
+      const btn = subfolderButton();
+      if (!btn) throw new Error("subfolder button missing");
+      btn.focus();
+      keydown(btn, "ArrowLeft");
+    });
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(false);
+    await act(async () => {
+      subfolderToggle()?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    });
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(false);
+
+    // 2. Clearing search then immediately focusing the sub-Folder and pressing ArrowLeft keeps it closed.
+    const input = searchInput();
+    await act(async () => {
+      flushSync(() => setInputValue(input, ""));
+      const btn = subfolderButton();
+      if (!btn) throw new Error("subfolder button missing");
+      btn.focus();
+      keydown(btn, "ArrowLeft");
+    });
+    expect(subfolderButton()?.getAttribute("aria-expanded")).toBe("false");
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(false);
+
+    // ArrowRight opens it again.
+    await act(async () => {
+      const btn = subfolderButton();
+      if (!btn) throw new Error("subfolder button missing");
+      keydown(btn, "ArrowRight");
+    });
+    expect(subfolderButton()?.getAttribute("aria-expanded")).toBe("true");
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(true);
+
+    // 3. With the sub-Folder saved open, searching then clearing and immediately pressing ArrowLeft closes it.
+    await typeSearch("Sensor");
+    await act(async () => {
+      flushSync(() => setInputValue(input, ""));
+      const btn = subfolderButton();
+      if (!btn) throw new Error("subfolder button missing");
+      btn.focus();
+      keydown(btn, "ArrowLeft");
+    });
+    expect(subfolderButton()?.getAttribute("aria-expanded")).toBe("false");
+    expect(useLibraryFolds.getState().subOpen.has(chapter.id)).toBe(false);
 
     await unmount();
   });
