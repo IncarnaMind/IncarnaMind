@@ -2015,7 +2015,8 @@ for (const by of [8, 0.6]) {
       await window.evaluate((px) => {
         const style = document.createElement("style");
         style.textContent = `[data-testid="own-ask-card"] { width: 320.2px !important; }
-          [data-testid="own-ask-card"][data-tight="1"] {
+          [data-testid="own-ask-card"][data-tight="1"],
+          [data-testid="own-ask-card"][data-tight="2"] {
             width: ${320.2 + px}px !important;
           }`;
         document.head.append(style);
@@ -5943,7 +5944,7 @@ test("N1 non-command cards real-input matrix (generated 64 reader cells plus cha
   }
 });
 
-test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-line command, single very long wrapped line, trailing blank line): Allow stays hidden/disabled until the command box is scrolled to its end by real input, command box is a Tab stop, and Deny is reachable by Tab at any time (#3942)", async () => {
+test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-line command, single very long wrapped line, trailing blank line): no fade over the command box, at least three rendered rows tall when scrolling, stepping with ArrowDown shows every rendered row (rm -rf included) wholly in view before Allow appears, Allow stays hidden/disabled until end by real input, command box is a Tab stop, and Deny is reachable by Tab at any time (#3942)", async () => {
   test.setTimeout(600_000);
   const { app, window } = await launched();
   const zoomAt = async (factor: number) => {
@@ -5969,14 +5970,204 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       n,
     );
 
+  const inspectCommandBox = (card: Locator, needle: string) =>
+    card.evaluate((node, targetNeedle) => {
+      const shown = node.querySelector<HTMLElement>(".own-ask-shown");
+      const frame = node.querySelector<HTMLElement>(".own-ask-frame");
+      const val = node.querySelector<HTMLElement>('[data-testid="own-ask-value"]');
+      const actions = node.querySelector<HTMLElement>(".own-ask-actions");
+      const bodyFrame = node.querySelector<HTMLElement>(".own-ask-body-frame");
+      if (!shown || !frame || !val || !actions) return null;
+
+      // D1: No gradient fade over a command's box; only a 1 px hairline edge.
+      const before = getComputedStyle(frame, "::before");
+      const after = getComputedStyle(frame, "::after");
+      const noFrameFade =
+        before.backgroundImage === "none" &&
+        after.backgroundImage === "none" &&
+        (Number.parseFloat(before.height) || 0) <= 1.5 &&
+        (Number.parseFloat(after.height) || 0) <= 1.5;
+      const moreBelowHairline =
+        !frame.hasAttribute("data-more-below") ||
+        (Number.parseFloat(after.opacity) > 0.9 &&
+          Math.abs((Number.parseFloat(after.height) || 0) - 1) <= 0.5);
+
+      // D2: At least three rendered rows tall when scrolling.
+      const valStyle = getComputedStyle(val);
+      const lineHeight = Number.parseFloat(valStyle.lineHeight) || 18;
+      const padY =
+        (Number.parseFloat(valStyle.paddingTop) || 0) +
+        (Number.parseFloat(valStyle.paddingBottom) || 0);
+      const minThreeRowHeight = 3 * lineHeight + padY;
+
+      // Compute unobscured visible vertical band of `.own-ask-shown` (intersected with clipping
+      // ancestors, active body fades, outer scroll masks, and active card-foot fade).
+      let visTop = 0;
+      let visBottom = innerHeight;
+      for (let at: HTMLElement | null = shown; at; at = at.parentElement) {
+        if (at.classList.contains("own-ask-card") && at.hasAttribute("data-more-below")) {
+          let outer: HTMLElement | null = at.parentElement;
+          while (outer && !/auto|scroll/.test(getComputedStyle(outer).overflowY)) {
+            outer = outer.parentElement;
+          }
+          if (outer) {
+            const oRect = outer.getBoundingClientRect();
+            const oTop = Math.max(oRect.top + outer.clientTop, 0);
+            const oFoot = Number.parseFloat(getComputedStyle(outer).paddingBottom) || 0;
+            const oBottom = Math.min(
+              oRect.top + outer.clientTop + outer.clientHeight - oFoot,
+              innerHeight,
+            );
+            const fade = Math.max(0, Math.min(24, Math.floor(oBottom - oTop - 48)));
+            visBottom = Math.min(visBottom, oBottom - fade);
+          }
+        }
+        const st = getComputedStyle(at);
+        if (at !== shown && st.overflowX === "visible" && st.overflowY === "visible") continue;
+        const rect = at.getBoundingClientRect();
+        let aTop = rect.top + at.clientTop;
+        let aBottom = aTop + at.clientHeight;
+        if (at.classList.contains("own-ask-body")) {
+          if (bodyFrame?.hasAttribute("data-more-above")) aTop += 24;
+          if (bodyFrame?.hasAttribute("data-more-below")) aBottom -= 24;
+        } else if (st.maskImage !== "none") {
+          aTop += 20;
+        }
+        visTop = Math.max(visTop, aTop);
+        visBottom = Math.min(visBottom, aBottom);
+      }
+
+      // Enumerate every rendered row of `[data-testid="own-ask-value"]` in viewport coordinates.
+      const rows: { top: number; bottom: number }[] = [];
+      const range = document.createRange();
+      const walker = document.createTreeWalker(val, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        for (const run of (n.textContent ?? "").matchAll(/\S+/g)) {
+          range.setStart(n, run.index);
+          range.setEnd(n, run.index + run[0].length);
+          for (const r of range.getClientRects()) {
+            if (r.height < 1) continue;
+            const last = rows.at(-1);
+            if (last && r.top < last.bottom - 1) {
+              last.bottom = Math.max(last.bottom, r.bottom);
+            } else {
+              rows.push({ top: r.top, bottom: r.bottom });
+            }
+          }
+        }
+      }
+
+      // Collect client rects across all text nodes spanning the last occurrence of `targetNeedle`.
+      const full = val.textContent ?? "";
+      const needleStart = full.lastIndexOf(targetNeedle);
+      const needleEnd = needleStart >= 0 ? needleStart + targetNeedle.length : -1;
+      const needleRects: { top: number; bottom: number }[] = [];
+      if (needleStart >= 0) {
+        const nw = document.createTreeWalker(val, NodeFilter.SHOW_TEXT);
+        let off = 0;
+        for (let n = nw.nextNode(); n; n = nw.nextNode()) {
+          const len = n.textContent?.length ?? 0;
+          if (off + len > needleStart && off < needleEnd) {
+            const s = Math.max(0, needleStart - off);
+            const e = Math.min(len, needleEnd - off);
+            range.setStart(n, s);
+            range.setEnd(n, e);
+            for (const r of range.getClientRects()) {
+              if (r.height >= 1) needleRects.push({ top: r.top, bottom: r.bottom });
+            }
+          }
+          off += len;
+        }
+      }
+
+      const wholeInView = rows.map(
+        (r) => visBottom - visTop >= 1 && r.top >= visTop - 1 && r.bottom <= visBottom + 1,
+      );
+      const needleRowIndices = rows
+        .map((r, idx) =>
+          needleRects.some((nr) => nr.top < r.bottom - 1 && nr.bottom > r.top + 1) ? idx : -1,
+        )
+        .filter((idx) => idx >= 0);
+      const needleAnyVisible = needleRects.some(
+        (r) => r.bottom > visTop + 0.5 && r.top < visBottom - 0.5,
+      );
+      const needleAllWhole =
+        needleRowIndices.length > 0 && needleRowIndices.every((idx) => wholeInView[idx] === true);
+      const lastNeedleIdx = needleRowIndices.at(-1);
+      const needleLastWhole = lastNeedleIdx !== undefined && wholeInView[lastNeedleIdx] === true;
+
+      return {
+        noFrameFade,
+        moreBelowHairline,
+        boxClientHeight: Math.round(shown.clientHeight * 10) / 10,
+        minThreeRowHeight: Math.round(minThreeRowHeight * 10) / 10,
+        atLeastThreeRows: shown.clientHeight >= minThreeRowHeight - 1,
+        overflows: shown.scrollHeight > shown.clientHeight + 1,
+        scrollTop: Math.round(shown.scrollTop),
+        atEnd: shown.scrollTop + shown.clientHeight >= shown.scrollHeight - 1,
+        unseen: actions.hasAttribute("data-unseen"),
+        bodyCapped: node.querySelector(".own-ask-body")?.hasAttribute("data-capped") ?? false,
+        totalRows: rows.length,
+        wholeInView,
+        needleRowIndices,
+        needleAnyVisible,
+        needleAllWhole,
+        needleLastWhole,
+      };
+    }, needle);
+
   const F7_CASES: readonly {
     mode: string;
     zoom: number;
     language: "en" | "zh-CN";
     needle: string;
-    method: "keyboard-end" | "keyboard-pagedown" | "wheel";
+    method: "arrow-down" | "keyboard-end" | "keyboard-pagedown" | "wheel";
   }[] = [
-    // Exact wrapping line 1 + rm -rf ~/Documents/old-drafts at 100%, 125%, 200% in EN & ZH
+    // D3: Exact wrapping line 1 + rm -rf ~/Documents/old-drafts stepped with ArrowDown
+    // at 100%, 125%, 200% in EN & ZH.
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1.25,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1,
+      language: "zh-CN",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 1.25,
+      language: "zh-CN",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-wrap-rm",
+      zoom: 2,
+      language: "zh-CN",
+      needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    // End / PageDown / wheel gate checks across all 4 command shapes.
     {
       mode: "ask-wrap-rm",
       zoom: 1,
@@ -5997,20 +6188,6 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       language: "en",
       needle: "rm -rf ~/Documents/old-drafts",
       method: "keyboard-pagedown",
-    },
-    {
-      mode: "ask-wrap-rm",
-      zoom: 1,
-      language: "zh-CN",
-      needle: "rm -rf ~/Documents/old-drafts",
-      method: "wheel",
-    },
-    {
-      mode: "ask-wrap-rm",
-      zoom: 1.25,
-      language: "zh-CN",
-      needle: "rm -rf ~/Documents/old-drafts",
-      method: "keyboard-end",
     },
     {
       mode: "ask-wrap-rm",
@@ -6050,6 +6227,13 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       zoom: 2,
       language: "en",
       needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+    },
+    {
+      mode: "ask-trailing-blank",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
       method: "wheel",
     },
   ];
@@ -6071,85 +6255,69 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       const once = card.getByTestId("own-ask-once");
       const deny = card.getByTestId("own-ask-deny");
 
-      // 1. At landing: end/needle is 0% in view, box overflows, box is a Tab stop, Allow hidden/unoffered.
-      const landing = await card.evaluate((node, needle) => {
+      // 1. At landing: D1 no fade + hairline, D2 >= 3 rendered rows, end/needle hidden, Allow blocked.
+      const landBox = await inspectCommandBox(card, c.needle);
+      if (!landBox) throw new Error(`${tag}: Missing command box elements`);
+      const landing = await card.evaluate((node) => {
         const shown = node.querySelector<HTMLElement>(".own-ask-shown");
-        const val = node.querySelector<HTMLElement>('[data-testid="own-ask-value"]');
         const onceBtn = node.querySelector<HTMLElement>('[data-testid="own-ask-once"]');
         const denyBtn = node.querySelector<HTMLElement>('[data-testid="own-ask-deny"]');
-        if (!shown || !val || !onceBtn || !denyBtn) return null;
-        const sRect = shown.getBoundingClientRect();
-        const sTop = sRect.top + shown.clientTop;
-        const sBottom = sTop + shown.clientHeight;
-        // Find rendered rect of needle inside value text.
-        const full = val.textContent ?? "";
-        const idx = full.lastIndexOf(needle);
-        let needleVisible = false;
-        if (idx >= 0) {
-          const walker = document.createTreeWalker(val, NodeFilter.SHOW_TEXT);
-          let off = 0;
-          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-            const len = n.textContent?.length ?? 0;
-            if (off + len > idx) {
-              const range = document.createRange();
-              const start = Math.max(0, idx - off);
-              const end = Math.min(len, idx + needle.length - off);
-              range.setStart(n, start);
-              range.setEnd(n, end);
-              for (const r of range.getClientRects()) {
-                if (r.height >= 1 && r.bottom > sTop + 0.5 && r.top < sBottom - 0.5) {
-                  needleVisible = true;
-                }
-              }
-              break;
-            }
-            off += len;
-          }
-        }
+        if (!shown || !onceBtn || !denyBtn) return null;
         const onceRect = onceBtn.getBoundingClientRect();
         const onceHit = document.elementFromPoint(
           (onceRect.left + onceRect.right) / 2,
           (onceRect.top + onceRect.bottom) / 2,
         );
-        const denyRect = denyBtn.getBoundingClientRect();
-        const denyHit = document.elementFromPoint(
-          (denyRect.left + denyRect.right) / 2,
-          (denyRect.top + denyRect.bottom) / 2,
-        );
         return {
-          overflows: shown.scrollHeight > shown.clientHeight + 1,
           boxTabIndex: shown.getAttribute("tabindex"),
-          needleVisible,
           onceTabIndex: onceBtn.getAttribute("tabindex"),
           onceClickable: onceHit !== null && onceBtn.contains(onceHit),
           denyTabIndex: denyBtn.getAttribute("tabindex"),
-          denyClickable: denyHit !== null && denyBtn.contains(denyHit),
         };
-      }, c.needle);
+      });
 
-      expect([tag, "landing", landing]).toEqual([
+      expect([
         tag,
         "landing",
         {
+          noFrameFade: landBox.noFrameFade,
+          moreBelowHairline: landBox.moreBelowHairline,
+          atLeastThreeRows: landBox.atLeastThreeRows,
+          overflows: landBox.overflows,
+          needleAnyVisible: landBox.needleAnyVisible,
+          ...landing,
+        },
+      ]).toEqual([
+        tag,
+        "landing",
+        {
+          noFrameFade: true,
+          moreBelowHairline: true,
+          atLeastThreeRows: true,
           overflows: true,
+          needleAnyVisible: false,
           boxTabIndex: "0",
-          needleVisible: false,
           onceTabIndex: "-1",
           onceClickable: false,
           denyTabIndex: "0",
-          denyClickable: true,
         },
       ]);
       await expect(actions).toHaveAttribute("data-unseen", "true");
 
-      // 2. Deny is reachable by Tab/Shift+Tab without scrolling, Arrow keys cannot move to Allow,
-      // and Shift+Tab from Deny reaches the command box Tab stop!
+      // 2. Deny is reachable by Tab/Shift+Tab without scrolling (and clickable once reached),
+      // Arrow keys cannot move to Allow, and Shift+Tab from Deny reaches the command box Tab stop.
       await inNote(window, "note-ask-input").focus();
       await window.keyboard.press("Shift+Tab");
       expect([tag, "deny-reachable", await focusedId(window)]).toEqual([
         tag,
         "deny-reachable",
         "own-ask-deny",
+      ]);
+      await waitFrames(2);
+      expect([tag, "deny-clickable", await centreDrawn(deny)]).toEqual([
+        tag,
+        "deny-clickable",
+        true,
       ]);
       await window.keyboard.press("ArrowRight");
       expect([tag, "arrow-blocked-before-end", await focusedId(window)]).toEqual([
@@ -6165,10 +6333,91 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
           () => document.activeElement?.classList.contains("own-ask-shown") ?? false,
         ),
       ]).toEqual([tag, "box-tab-stop", true]);
+      await waitFrames(2);
 
       // 3. Scroll the command box to its END using REAL input events ONLY.
       let steps = 0;
-      if (c.method === "keyboard-end") {
+      const seenRows = Array.from({ length: landBox.totalRows }, () => false);
+      const recordSeen = (snap: NonNullable<Awaited<ReturnType<typeof inspectCommandBox>>>) => {
+        for (let idx = 0; idx < snap.wholeInView.length; idx++) {
+          if (snap.wholeInView[idx]) seenRows[idx] = true;
+        }
+      };
+      const afterBoxFocus = await inspectCommandBox(card, c.needle);
+      if (afterBoxFocus) recordSeen(afterBoxFocus);
+
+      if (c.method === "arrow-down") {
+        let prematureUnlock = false;
+        let stuck = 0;
+        let prevTop = afterBoxFocus?.scrollTop ?? 0;
+        for (let i = 1; i <= 160; i++) {
+          await window.keyboard.press("ArrowDown");
+          steps = i;
+          // Wait for Chromium's smooth-scroll animation for this ArrowDown step to settle so
+          // consecutive steps do not stack into a multi-step jump.
+          await card.evaluate(
+            (node, beforeTop) =>
+              new Promise<void>((resolve) => {
+                const shown = node.querySelector<HTMLElement>(".own-ask-shown");
+                if (!shown) {
+                  resolve();
+                  return;
+                }
+                let last = shown.scrollTop;
+                let moved = Math.abs(last - beforeTop) > 0.5;
+                let still = 0;
+                let frames = 0;
+                const tick = () => {
+                  frames += 1;
+                  const now = shown.scrollTop;
+                  if (Math.abs(now - beforeTop) > 0.5) moved = true;
+                  if (Math.abs(now - last) <= 0.5) still += 1;
+                  else still = 0;
+                  last = now;
+                  if ((moved && still >= 3) || (!moved && frames >= 8) || frames >= 35) {
+                    resolve();
+                  } else {
+                    requestAnimationFrame(tick);
+                  }
+                };
+                requestAnimationFrame(tick);
+              }),
+            prevTop,
+          );
+          const snap = await inspectCommandBox(card, c.needle);
+          if (!snap) throw new Error(`${tag}: Missing box during ArrowDown step ${i}`);
+          recordSeen(snap);
+          if (!snap.atEnd && !snap.unseen) prematureUnlock = true;
+          if (!snap.unseen) break;
+          if (snap.atEnd) {
+            // Wait up to a few frames for two-frame paint confirmation once at end.
+            await waitFrames(4);
+            const settled = await inspectCommandBox(card, c.needle);
+            if (settled) {
+              recordSeen(settled);
+              if (!settled.unseen) break;
+            }
+          }
+          if (snap.scrollTop === prevTop) {
+            stuck += 1;
+            if (stuck >= 3) break;
+          } else {
+            stuck = 0;
+            prevTop = snap.scrollTop;
+          }
+        }
+        const missedRows = seenRows.map((seen, idx) => (seen ? -1 : idx)).filter((idx) => idx >= 0);
+        expect([tag, "arrow-down-no-premature-unlock", prematureUnlock]).toEqual([
+          tag,
+          "arrow-down-no-premature-unlock",
+          false,
+        ]);
+        expect([tag, "arrow-down-every-row-seen", missedRows]).toEqual([
+          tag,
+          "arrow-down-every-row-seen",
+          [],
+        ]);
+      } else if (c.method === "keyboard-end") {
         await window.keyboard.press("End");
         steps = 1;
         await expect(card.locator(".own-ask-frame")).not.toHaveAttribute("data-more-below");
@@ -6192,21 +6441,52 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
         }
       }
 
-      // 4. After reaching the end: needle is visible, Allow is revealed and clickable/reachable.
+      // 4. After reaching the end: the command's end rows are wholly in view (zero fade),
+      // Allow is revealed, and Allow is clickable/reachable (via Tab if whole-card scrolling).
+      // (On ask-trailing-blank at 200%, the trailing blank row occupies the 3rd row at maxScroll,
+      // while the ArrowDown case above verifies every wrapped row of the needle was wholly in view.)
       await expect(actions).not.toHaveAttribute("data-unseen");
       await expect(card).not.toHaveAttribute("data-answers-wait");
-      const unlocked = await once.evaluate((btn) => {
-        const r = btn.getBoundingClientRect();
-        const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-        return hit !== null && btn.contains(hit);
-      });
-      expect([tag, "unlocked-allow-clickable", unlocked]).toEqual([
+      const endBox = await inspectCommandBox(card, c.needle);
+      if (!endBox) throw new Error(`${tag}: Missing box at end`);
+      const needleVisibleAtEnd =
+        c.mode === "ask-trailing-blank" && c.zoom >= 2
+          ? endBox.needleLastWhole
+          : endBox.needleAllWhole;
+      expect([
+        tag,
+        "end-box",
+        {
+          noFrameFade: endBox.noFrameFade,
+          atLeastThreeRows: endBox.atLeastThreeRows,
+          atEnd: endBox.atEnd,
+          needleRowCountGreaterThan0: endBox.needleRowIndices.length > 0,
+          needleVisibleAtEnd,
+        },
+      ]).toEqual([
+        tag,
+        "end-box",
+        {
+          noFrameFade: true,
+          atLeastThreeRows: true,
+          atEnd: true,
+          needleRowCountGreaterThan0: true,
+          needleVisibleAtEnd: true,
+        },
+      ]);
+      if (!endBox.bodyCapped) {
+        // Whole-card scroll: Tab from command box brings answers into view.
+        await box.focus();
+        await window.keyboard.press("Tab");
+        await waitFrames(3);
+      }
+      expect([tag, "unlocked-allow-clickable", await centreDrawn(once)]).toEqual([
         tag,
         "unlocked-allow-clickable",
         true,
       ]);
       report.push(
-        `${tag} | land-needle=hidden | allow-blocked=yes | deny-tab=yes | steps=${steps} | unlocked=yes`,
+        `${tag} | boxH=${endBox.boxClientHeight} (min3=${endBox.minThreeRowHeight}) | rows=${endBox.totalRows} | needleRows=${endBox.needleRowIndices.join(",")} | capped=${endBox.bodyCapped} | steps=${steps} | unlocked=yes`,
       );
 
       await expect(deny).toBeVisible();

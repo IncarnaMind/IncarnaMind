@@ -4434,7 +4434,7 @@
   .own-ask-grants-box[data-open] {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 4px;
     padding: 0 16px 8px 32px;
     &[data-separated] {
       padding-top: 8px;
@@ -4528,6 +4528,13 @@
     font-size: var(--text-small);
     line-height: var(--text-small--line-height);
   }
+  /* A scrolling command box is at least three rendered rows tall at every zoom and window size (#3942). */
+  .own-ask-card[data-kind="command"] .own-ask-shown {
+    max-height: max(
+      calc(3 * var(--text-small--line-height) + 12px),
+      min(calc(12 * var(--text-small--line-height) + 12px), 33vh)
+    );
+  }
   /*
    * A box cut short fades out on the edge where more of it is, a scroll away (#3942): drawn over the
    * box, not masked, so its focus ring stays whole.
@@ -4554,6 +4561,17 @@
     &[data-more-above]::before,
     &[data-more-below]::after {
       opacity: 1;
+    }
+  }
+  /*
+   * No fade over a command's box (#3942): a fade hides text, and the command is never hidden. The
+   * scrollbar and a 1 px hairline edge say there is more.
+   */
+  .own-ask-card[data-kind="command"] .own-ask-frame {
+    &::before,
+    &::after {
+      height: 1px;
+      background: var(--color-rule-strong);
     }
   }
   .own-ask-lines {
@@ -4659,8 +4677,8 @@
       }
     }
     &:has(> .own-ask-answers[data-split]) {
-      gap: 6px;
-      padding-block: 8px 10px;
+      gap: 4px;
+      padding-block: 8px;
     }
   }
   /*
@@ -4748,25 +4766,25 @@
   }
   @media (max-height: 320px) {
     .note-ask-foot:has(.own-ask-card) {
-      padding-block: 0 2px;
+      padding-block: 0;
     }
     .note-ask-panel:has(.own-ask-card) .note-ask-panel-head {
       height: 24px;
       padding-top: 0;
     }
     .note-ask-panel-body:has(.own-ask-card) {
-      --scroll-head: 2px;
-      --scroll-foot: 2px;
+      --scroll-head: 0px;
+      --scroll-foot: 0px;
     }
     .note-ask-box:has(.own-ask-card) {
       & .note-ask-top {
-        padding-top: 2px;
+        padding-top: 0;
       }
       & .note-ask-pill {
-        height: 20px;
+        height: 24px;
       }
       & .note-ask-row {
-        padding-top: 2px;
+        padding-top: 0;
       }
       & .note-ask-round {
         width: 24px;
@@ -4774,27 +4792,28 @@
       }
       & .note-ask-input-text {
         min-height: 24px;
-        padding: 2px 0;
+        padding: 0;
+        line-height: 24px;
       }
       & .note-ask-under {
-        padding-block: 0 2px;
+        padding-block: 0;
       }
       & .note-ask-input-about {
-        min-height: 22px;
+        min-height: 24px;
       }
       & .note-ask-model {
-        height: 22px;
+        height: 24px;
       }
     }
     .own-ask-card .approval-head {
-      padding-block: 6px 4px;
+      padding-block: 4px;
     }
     .own-ask-card .own-ask-details {
-      padding-block: 4px 6px;
+      padding-block: 4px;
     }
     .own-ask-card .own-ask-actions,
     .own-ask-card .own-ask-actions:has(> .own-ask-answers[data-split]) {
-      padding-block: 4px 6px;
+      padding-block: 4px;
     }
   }
   @container own-ask (width < 190px) {
@@ -4809,7 +4828,7 @@
       & .approval-button,
       & .approval-button--primary,
       & .approval-button--ghost {
-        padding-inline: 6px;
+        padding-inline: 8px;
       }
     }
   }
@@ -10959,7 +10978,7 @@
     .mind-measure:has(.own-ask-card) {
       margin-inline: 8px;
       & .note-ask-panel-body {
-        padding-inline: 6px;
+        padding-inline: 4px;
       }
     }
   }

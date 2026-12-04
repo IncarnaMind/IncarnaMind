@@ -804,3 +804,189 @@ describe("ACP cards: whole long/multi-line commands, foreign MCP text args, and 
     );
   });
 });
+
+describe("overflowing command box keeps at least three rendered rows (#3942)", () => {
+  // protects=an overflowing command box is at least three rendered rows tall even in a tight scroller, dropping lasting answers and falling back to whole-card scrolling rather than shrinking to two rows; fails_when=useFit shrinks a command's .own-ask-shown maxHeight below three rows
+  it("never shrinks a scrolling command box below three rendered rows", async () => {
+    const styleOf = globalThis.getComputedStyle;
+    const rectOf = window.Element.prototype.getBoundingClientRect;
+    const origNodeFilter = (globalThis as Record<string, unknown>).NodeFilter;
+    const origIntersection = (globalThis as Record<string, unknown>).IntersectionObserver;
+    const origCreateTreeWalker = document.createTreeWalker;
+    const origCreateRange = document.createRange;
+    const origInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    const origInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const proto = window.HTMLElement.prototype;
+    const origProps = {
+      scrollBy: Object.getOwnPropertyDescriptor(proto, "scrollBy"),
+      clientTop: Object.getOwnPropertyDescriptor(proto, "clientTop"),
+      clientHeight: Object.getOwnPropertyDescriptor(proto, "clientHeight"),
+      offsetHeight: Object.getOwnPropertyDescriptor(proto, "offsetHeight"),
+      scrollHeight: Object.getOwnPropertyDescriptor(proto, "scrollHeight"),
+      scrollTop: Object.getOwnPropertyDescriptor(proto, "scrollTop"),
+    };
+    try {
+      Object.defineProperties(window, {
+        innerHeight: { value: 280, configurable: true },
+        innerWidth: { value: 450, configurable: true },
+      });
+      vi.stubGlobal("NodeFilter", { SHOW_TEXT: 4 });
+      vi.stubGlobal(
+        "IntersectionObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+      document.createTreeWalker = (() => ({
+        nextNode: () => null,
+      })) as unknown as typeof document.createTreeWalker;
+      document.createRange = (() => ({
+        setStart() {},
+        setEnd() {},
+        selectNodeContents() {},
+        getClientRects: () => [],
+      })) as unknown as typeof document.createRange;
+      Object.defineProperties(proto, {
+        scrollBy: { value: () => undefined, configurable: true },
+        clientTop: { get: () => 0, configurable: true },
+        scrollTop: { get: () => 0, set: () => undefined, configurable: true },
+        clientHeight: {
+          get(this: HTMLElement) {
+            if (this === container) return 140;
+            if (this.classList.contains("own-ask-shown")) {
+              return Number.parseFloat(this.style.maxHeight) || 66;
+            }
+            if (this.classList.contains("own-ask-body")) {
+              return Number.parseFloat(this.style.maxHeight) || 140;
+            }
+            if (this.getAttribute("data-testid") === "own-ask-card") return 178;
+            return 20;
+          },
+          configurable: true,
+        },
+        offsetHeight: {
+          get(this: HTMLElement) {
+            if (this.getAttribute("data-testid") === "own-ask-card") return 180;
+            return this.clientHeight;
+          },
+          configurable: true,
+        },
+        scrollHeight: {
+          get(this: HTMLElement) {
+            if (this === container) return 180;
+            if (this.classList.contains("own-ask-shown")) return 240;
+            if (this.classList.contains("own-ask-body")) return 140;
+            return this.clientHeight;
+          },
+          configurable: true,
+        },
+      });
+      const command = [
+        "python3 late_crossings.py --summary drafts/kestrel-bay-crossing-01.csv drafts/kestrel-bay-crossing-02.csv",
+        "rm -rf ~/Documents/old-drafts",
+      ].join("\n");
+      const suggested: NoteSuggested[] = [
+        {
+          kind: "rules",
+          kept: "conversation",
+          rules: [{ kind: "commands", start: "python3 late_crossings.py" }],
+        },
+        { kind: "mode", kept: "request", mode: "acceptEdits" },
+        { kind: "folders", kept: "request", folders: [""] },
+      ];
+      vi.stubGlobal("getComputedStyle", (element: Element) => {
+        if (element === container) {
+          return {
+            overflowY: "auto",
+            paddingTop: "4px",
+            paddingBottom: "4px",
+            maxHeight: "140px",
+            maskImage: "none",
+          };
+        }
+        if (element.classList.contains("own-ask-shown")) {
+          return { overflowY: "auto", lineHeight: "18px" };
+        }
+        if (element.classList.contains("own-ask-value")) {
+          return { lineHeight: "18px", paddingTop: "6px", paddingBottom: "6px" };
+        }
+        return { overflowY: "visible", lineHeight: "18px", rowGap: "4px" };
+      });
+      window.Element.prototype.getBoundingClientRect = function (this: Element) {
+        if (this === container) {
+          return { top: 0, bottom: 140, left: 0, right: 320, width: 320, height: 140 } as DOMRect;
+        }
+        if (this.classList.contains("own-ask-actions")) {
+          const tight = Number(
+            this.closest('[data-testid="own-ask-card"]')?.getAttribute("data-tight") ?? "0",
+          );
+          const height = tight >= 2 ? 40 : 96;
+          return {
+            top: 100,
+            bottom: 100 + height,
+            left: 0,
+            right: 320,
+            width: 320,
+            height,
+          } as DOMRect;
+        }
+        if (this.classList.contains("own-ask-shown")) {
+          const maxH = Number.parseFloat((this as HTMLElement).style.maxHeight);
+          const height = Number.isFinite(maxH) ? maxH : 66;
+          return {
+            top: 44,
+            bottom: 44 + height,
+            left: 0,
+            right: 300,
+            width: 300,
+            height,
+          } as DOMRect;
+        }
+        if (this.classList.contains("own-ask-body")) {
+          const maxH = Number.parseFloat((this as HTMLElement).style.maxHeight);
+          const height = Number.isFinite(maxH) ? maxH : 140;
+          return { top: 0, bottom: height, left: 0, right: 320, width: 320, height } as DOMRect;
+        }
+        if (this.getAttribute("data-testid") === "own-ask-card") {
+          return { top: 0, bottom: 180, left: 0, right: 320, width: 320, height: 180 } as DOMRect;
+        }
+        return { top: 0, bottom: 20, left: 0, right: 300, width: 300, height: 20 } as DOMRect;
+      };
+      const shown = await card(
+        asked(command, "Set up the harbour tools"),
+        "Claude Code",
+        { answers: ["deny", "suggested", "once"], suggested },
+        "conv-1",
+      );
+      const bodyEl = shown.querySelector<HTMLElement>(".own-ask-body");
+      const boxEl = shown.querySelector<HTMLElement>(".own-ask-shown");
+      const cardEl = shown.querySelector<HTMLElement>('[data-testid="own-ask-card"]');
+      if (!bodyEl || !boxEl || !cardEl) throw new Error("Missing card elements");
+      expect(cardEl.hasAttribute("data-plain")).toBe(false);
+      const maxHeight = Number.parseFloat(boxEl.style.maxHeight);
+      expect(maxHeight).toBeGreaterThanOrEqual(3 * 18 + 12);
+      expect(cardEl.getAttribute("data-tight")).toBe("2");
+      expect(bodyEl.hasAttribute("data-capped")).toBe(false);
+    } finally {
+      vi.stubGlobal("getComputedStyle", styleOf);
+      window.Element.prototype.getBoundingClientRect = rectOf;
+      document.createTreeWalker = origCreateTreeWalker;
+      document.createRange = origCreateRange;
+      for (const [name, desc] of Object.entries(origProps)) {
+        if (desc) Object.defineProperty(proto, name, desc);
+        else Reflect.deleteProperty(proto, name);
+      }
+      if (origInnerHeight) Object.defineProperty(window, "innerHeight", origInnerHeight);
+      else Reflect.deleteProperty(window, "innerHeight");
+      if (origInnerWidth) Object.defineProperty(window, "innerWidth", origInnerWidth);
+      else Reflect.deleteProperty(window, "innerWidth");
+      if (origNodeFilter === undefined) Reflect.deleteProperty(globalThis, "NodeFilter");
+      else vi.stubGlobal("NodeFilter", origNodeFilter);
+      if (origIntersection === undefined)
+        Reflect.deleteProperty(globalThis, "IntersectionObserver");
+      else vi.stubGlobal("IntersectionObserver", origIntersection);
+    }
+  });
+});

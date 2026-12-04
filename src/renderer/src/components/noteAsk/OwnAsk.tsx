@@ -356,10 +356,12 @@ function inPlace(part: HTMLElement) {
         ? band.bottom - cardFadeOf(outer)
         : band.bottom;
       const at = part.getBoundingClientRect();
+      const isCommandBox =
+        card.getAttribute("data-kind") === "command" && part.classList.contains("own-ask-shown");
       const valueEl = part.classList.contains("own-ask-shown")
         ? part.querySelector<HTMLElement>('[data-testid="own-ask-value"]')
         : null;
-      const lines = valueEl ? linesToSee(valueEl) : [];
+      const lines = !isCommandBox && valueEl ? linesToSee(valueEl) : [];
       const vTop = valueEl ? valueEl.getBoundingClientRect().top : 0;
       const first = lines[0];
       const last = lines.at(-1);
@@ -1002,16 +1004,27 @@ function bodyTextLines(body: HTMLElement): Drawn[] {
   return merged;
 }
 
+/** Total vertical padding of `.own-ask-value` inside `.own-ask-shown`. */
+function valuePadY(valueText: HTMLElement | null): number {
+  if (!valueText) return 12;
+  const style = getComputedStyle(valueText);
+  const top = Number.parseFloat(style.paddingTop);
+  const bottom = Number.parseFloat(style.paddingBottom);
+  return (Number.isFinite(top) ? top : 6) + (Number.isFinite(bottom) ? bottom : 6);
+}
+
 /**
- * Span in `body`'s scroll-content coordinates of the first two lines of a command. When the User
- * has scrolled inside `.own-ask-shown`, or blank leading lines push the command below the box,
- * targets the top two lines of `.own-ask-shown` itself so inner scrolling never destabilizes
- * `bodyMax` and blank leading lines remain unread until scrolled by the User (#3942).
+ * Span in `body`'s scroll-content coordinates of a command box to keep clear of body fades
+ * (#3942): for a short command that does not scroll, all rendered text lines until `read` (so
+ * `lookAt`'s first-and-last check clears fades on landing) and its first two lines once read;
+ * for an overflowing command box, its three rendered rows of text so no body fade overlaps any
+ * row of the three-row box.
  */
 function targetSpanInBody(
   body: HTMLElement,
   shown: HTMLElement | null,
   valueText: HTMLElement | null,
+  read: boolean,
 ): Drawn | null {
   if (!shown) return null;
   const bRect = body.getBoundingClientRect();
@@ -1019,21 +1032,60 @@ function targetSpanInBody(
   const sRect = shown.getBoundingClientRect();
   const sTop = sRect.top + shown.clientTop;
   const sBottom = sTop + shown.clientHeight;
-  if (valueText) {
-    const vTop0 = valueText.getBoundingClientRect().top + shown.scrollTop;
-    const lines = linesToSee(valueText);
-    const first = lines[0];
-    const last = lines.at(-1);
-    if (first && last && vTop0 + first.top >= sTop - 1 && vTop0 + last.bottom <= sBottom + 1) {
-      return { top: vTop0 + first.top - origin, bottom: vTop0 + last.bottom - origin };
+  const overflows = shown.scrollHeight > shown.clientHeight + 1;
+  if (!overflows && valueText) {
+    if (read) {
+      const vTop0 = valueText.getBoundingClientRect().top + shown.scrollTop;
+      const lines = linesToSee(valueText);
+      const first = lines[0];
+      const last = lines.at(-1);
+      if (first && last && vTop0 + first.top >= sTop - 1 && vTop0 + last.bottom <= sBottom + 1) {
+        return { top: vTop0 + first.top - origin, bottom: vTop0 + last.bottom - origin };
+      }
+    } else {
+      const lines = allLinesOf(valueText);
+      const first = lines[0];
+      const last = lines.at(-1);
+      if (first && last && first.top >= sTop - 1 && last.bottom <= sBottom + 1) {
+        return { top: first.top - origin, bottom: last.bottom - origin };
+      }
     }
   }
-  const padTop = valueText ? Number.parseFloat(getComputedStyle(valueText).paddingTop) || 6 : 6;
-  const line = Number.parseFloat(getComputedStyle(shown).lineHeight) || 18;
+  const style = valueText ? getComputedStyle(valueText) : null;
+  const padTop = style ? Number.parseFloat(style.paddingTop) || 6 : 6;
+  const padBottom = style ? Number.parseFloat(style.paddingBottom) || 6 : 6;
+  const line = Number.parseFloat(getComputedStyle(valueText ?? shown).lineHeight) || 18;
+  const textTop = sTop + padTop;
+  const textBottom = Math.max(textTop, Math.min(sBottom - padBottom, textTop + 3 * line));
   return {
-    top: sTop + padTop - origin,
-    bottom: Math.min(sBottom, sTop + padTop + 2 * line) - origin,
+    top: textTop - origin,
+    bottom: textBottom - origin,
   };
+}
+
+/**
+ * When a three-row command box is taller than its outer scroller's clear band and the User scrolls
+ * the command box to its end while it is on screen, advance the outer scroller so the command's
+ * end is not clipped below the scroller's edge (#3942).
+ */
+function revealCommandEnd(box: HTMLElement, card: HTMLElement | null) {
+  if (card?.getAttribute("data-kind") !== "command") return;
+  if (box.scrollHeight <= box.clientHeight + 1) return;
+  if (box.scrollTop + box.clientHeight < box.scrollHeight - 1) return;
+  const outer = scrollerOf(card);
+  if (!outer) return;
+  const band = shownIn(outer);
+  const topClear = band.top + (getComputedStyle(outer).maskImage !== "none" ? 20 : 0);
+  const bottomClear = card.hasAttribute("data-more-below")
+    ? band.bottom - cardFadeOf(outer)
+    : band.edge;
+  const clearHeight = bottomClear - topClear;
+  if (clearHeight < 1 || box.clientHeight <= clearHeight + 1) return;
+  const at = box.getBoundingClientRect();
+  if (at.bottom <= topClear + 1 || at.top >= bottomClear - 1) return;
+  if (at.bottom > bottomClear + 0.5) {
+    outer.scrollTop += Math.ceil(at.bottom - bottomClear);
+  }
 }
 
 /** Every line of a non-command card's whole sentence (title + facts), in `body` scroll coordinates. */
@@ -1198,19 +1250,21 @@ function setStyle(element: HTMLElement, name: string, value: string) {
 
 /**
  * How the card fits the box it is in (#3942). The box of the thing itself takes what the card
- * leaves, from twelve lines down to three; over the Note, where three would not fit, the box the
- * card is in grows over the Note, up to its top; then the card gives up what `Tight` says, in turn.
- * Where the card still exceeds its box, the upper body caps to line boundaries with top and bottom
- * fades so the answers and what lasting ones cover stay pinned at its foot. A lasting answer and
- * its covers line are one unit: where the pinned foot with the covers line plus the part to read
- * cannot fit, both drop and only Deny and Allow once remain; only a box too short even for that
- * scrolls as one piece. Open Details take no room from any of that: the box grows for them where it
- * can, else the upper body scrolls (#3988). An answer is drawn, takes a press and takes focus only
- * after the part to read (a command's first two lines, or for any other card every line of the
- * title and facts sentence) has been drawn whole and clear of every fade (`read`, `useDrawnOnce`);
- * once `read`, the pinned row stays through any scroll of the upper body, while a whole-card scroll
- * keeps the `short` rule. The half-line cut rule holds in every app-chosen state (landing, Details
- * toggle, zoom or resize settling) without snapping the User's own wheel or keyboard scroll.
+ * leaves, from twelve lines down to three (a command box never drops below three rendered rows);
+ * over the Note, where three would not fit, the box the card is in grows over the Note, up to its
+ * top; then the card gives up what `Tight` says, in turn. Where the card still exceeds its box,
+ * the upper body caps to line boundaries with top and bottom fades so the answers and what lasting
+ * ones cover stay pinned at its foot. A lasting answer and its covers line are one unit: where the
+ * pinned foot with the covers line plus the part to read cannot fit, both drop and only Deny and
+ * Allow once remain; only a box too short even for that scrolls as one piece. Open Details take no
+ * room from any of that: the box grows for them where it can, else the upper body scrolls (#3988).
+ * Allow controls show, take a press and take focus only after the part to read (an overflowing
+ * command box scrolled to its end, a short command's rendered lines, or for any other card every
+ * line of the title and facts sentence) has been drawn whole and clear of every fade (`read`,
+ * `useDrawnOnce`); Deny stays visible and reachable at any time. Once `read`, the pinned row stays
+ * through any scroll of the upper body, while a whole-card scroll keeps the `short` rule. The
+ * half-line cut rule holds in every app-chosen state (landing, Details toggle, zoom or resize
+ * settling) without snapping the User's own wheel or keyboard scroll.
  */
 function useFit(
   read: boolean,
@@ -1303,8 +1357,12 @@ function useFit(
       Number.parseFloat(edges.paddingBottom) || 0,
     ];
     const at = element.getBoundingClientRect();
-    const line = shown ? Number.parseFloat(getComputedStyle(shown).lineHeight) || 18 : 18;
-    const least = ((fit.tight >= 1 ? 2 : 3) * line + 12) * (shown ? 1 : 0);
+    const line = shown
+      ? Number.parseFloat(getComputedStyle(valueText.current ?? shown).lineHeight) || 18
+      : 18;
+    const padY = command ? valuePadY(valueText.current) : 12;
+    const minCommandBox = Math.ceil(3 * line + padY);
+    const least = shown ? (command ? minCommandBox : (fit.tight >= 1 ? 2 : 3) * line + 12) : 0;
     // What open Details say grows the box the card is in where it can, and is never made room for
     // by the rest of the card: a toggle changes the size of nothing above its link (#3988).
     const opened = [...element.querySelectorAll<HTMLElement>(".own-ask-granted")].reduce(
@@ -1376,7 +1434,7 @@ function useFit(
             bodyEl,
             availableBodyMax,
             command,
-            command ? targetSpanInBody(bodyEl, shown, valueText.current) : null,
+            command ? targetSpanInBody(bodyEl, shown, valueText.current, read) : null,
             command ? [] : sentenceLinesInBody(bodyEl, named.current),
             bodyTextLines(bodyEl),
           )
@@ -1391,7 +1449,8 @@ function useFit(
       const cardOverflows = bodyMax === null && naturalHeight > most - head - foot + 1;
       const fadeLoss = cardOverflows ? BODY_FADE + (edges.maskImage !== "none" ? 20 : 0) : 0;
       const lines = Math.floor(
-        (most - head - foot - fadeLoss - above - 2 * line - 12 - gap) / tall,
+        (most - head - foot - fadeLoss - above - (command ? minCommandBox : 2 * line + 12) - gap) /
+          tall,
       );
       says = Math.min(3, Math.max(0, lines));
     }
@@ -1447,30 +1506,29 @@ function useFit(
       block?.querySelector('[role="toolbar"] > button:not([hidden])') != null
         ? block.getBoundingClientRect()
         : undefined;
+    const reachSpan = command ? minCommandBox : 2 * line + 6;
     const reach =
       row !== undefined &&
       (bodyMax !== null
         ? bodyBox !== undefined && at.height <= bottom - top + 1
         : parts.some(
             (part) =>
-              Math.max(row.bottom, Math.min(part.bottom, part.top + 2 * line + 6)) -
+              Math.max(row.bottom, Math.min(part.bottom, part.top + reachSpan)) -
                 Math.min(row.top, part.top) <=
               bottom - top + 1,
           ));
 
     const now = fitting.current;
-    if (fit.tight === 0) {
-      now.at[0] = bodyMax === null ? Math.max(need, most + 1) : need;
-    } else if (bodyMax !== null) {
+    if (bodyMax !== null) {
       now.at[fit.tight] = Math.min(
         now.at[fit.tight] ?? Number.POSITIVE_INFINITY,
         need,
         Math.floor(most),
       );
     } else if ((now.at[fit.tight] ?? 0) <= most) {
-      now.at[fit.tight] = most + 1;
+      now.at[fit.tight] = Math.floor(most) + 1;
     }
-    const levels = open ? BOX_STEPS : NO_STEPS;
+    const levels = open && !command ? BOX_STEPS : NO_STEPS;
     const step = levels.indexOf(fit.tight);
     const looser = levels[step - 1];
     const tighter = levels[step + 1];
@@ -1487,12 +1545,10 @@ function useFit(
     const cap = Number.parseFloat(getComputedStyle(scroller).maxHeight);
     const view =
       opened > 0 && shut !== null ? shut : Number.isFinite(cap) ? cap : scroller.clientHeight;
+    const minRoom = command ? minCommandBox : (tight >= 1 ? 2 : 3) * line + 12;
     const room = shown
       ? Math.round(
-          Math.max(
-            (tight >= 1 ? 2 : 3) * line + 12,
-            Math.min(12 * line + 12, view - head - foot - rest),
-          ),
+          Math.max(minRoom, Math.min(Math.ceil(12 * line + padY), view - head - foot - rest)),
         )
       : null;
     // Its box as it is drawn from outside: over the Note, `most` stays as the box grows; elsewhere
@@ -2419,7 +2475,10 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
                     // first, and Tab goes on from it to them (#3988).
                     tabIndex={isCut || fit.short ? 0 : undefined}
                     aria-describedby={isCut && lineCount > 1 ? linesId : undefined}
-                    onScroll={cut.measure}
+                    onScroll={(event) => {
+                      cut.measure();
+                      revealCommandEnd(event.currentTarget, card.current);
+                    }}
                     style={fit.room === null ? undefined : { maxHeight: fit.room }}
                     className="own-ask-shown"
                   >
