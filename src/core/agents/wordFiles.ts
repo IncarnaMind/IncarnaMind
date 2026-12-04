@@ -47,15 +47,21 @@ export interface AgentWordFile extends AgentHandedFile {
   notSaved: string | null;
 }
 
+/** One checked Citation of a Word draft, with its backing Document id to recheck after awaits. */
+export interface DraftCitationEntry {
+  report: AgentCheckedCitation;
+  documentId?: string;
+  /** True when `documentId` came from near-citation or out-of-range advice (requires shared scope). */
+  fromAdvice?: true;
+}
+
 /** An agent's Markdown as Blocks under its title, as `create_mind` writes a Note of it. */
 export interface DraftBlocks {
   nodes: NodeJSON[];
-  citations: AgentCheckedCitation[];
+  citations: DraftCitationEntry[];
   refused: VisualLeftOut[];
   /** The Documents its Citations cite. */
   documentIds: string[];
-  /** Extra Document ids disclosed in Citation advice (#4050, #4033). */
-  disclosedDocumentIds?: string[];
 }
 
 export interface WordFileToolContext {
@@ -167,20 +173,47 @@ export function createWordFileTool(context: WordFileToolContext) {
             const why = made?.unreached(context.reaches(now)) ?? null;
             if (why) throw new AgentRefusedError("outside-scope", t(UNREACHED[why]));
           };
-          const kept = async () => {
+          const kept = async (inScopeNow: () => ReadonlySet<string>) => {
             if (!made) throw new Error("A Word file is saved only once it is written.");
             const { source, fileName, data } = made;
             const saved = await inWords(() => context.saveWordFile(source, fileName, data));
             const file: AgentSavedFile | undefined =
               saved.kind === "saved" ? saved.file : undefined;
+            const liveScope = inScopeNow();
+            const disclosedDocumentIds: string[] = [];
+            const citations = (draft?.citations ?? []).map((entry): AgentCheckedCitation => {
+              if (entry.documentId === undefined) return entry.report;
+              if (entry.fromAdvice) {
+                if (liveScope.has(entry.documentId)) {
+                  disclosedDocumentIds.push(entry.documentId);
+                  return entry.report;
+                }
+                return {
+                  ...entry.report,
+                  text: t("agents.propose.citationUnknownToken"),
+                };
+              }
+              if (entry.report.check !== "found" && !liveScope.has(entry.documentId)) {
+                return {
+                  cite: entry.report.cite,
+                  check: entry.report.check,
+                  document: null,
+                  location: null,
+                  quote: null,
+                  changed: false,
+                };
+              }
+              return entry.report;
+            });
             return {
               also: {
-                citations: draft?.citations ?? [],
+                citations,
                 refused: draft?.refused ?? [],
                 saved: file?.path ?? null,
                 notSaved: saved.kind === "not-saved" ? saved.why : null,
               },
               ...(file && { saved: file }),
+              ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
             };
           };
           const write = async (source: WordSource, at: string) => {
@@ -236,10 +269,6 @@ export function createWordFileTool(context: WordFileToolContext) {
               return {
                 file: { place: path, title, kind: "docx", bytes },
                 documentIds: blocks.documentIds,
-                ...(blocks.disclosedDocumentIds &&
-                  blocks.disclosedDocumentIds.length > 0 && {
-                    disclosedDocumentIds: blocks.disclosedDocumentIds,
-                  }),
               };
             },
             kept,

@@ -112,7 +112,7 @@ function findTagOccurrences(rawText: string, cite: string): { start: number; end
       at = idx + needle.length;
     }
   }
-  if (hits.length > 0 || !cite.startsWith("[cite:") || !cite.endsWith("]")) return hits;
+  if (!cite.startsWith("[cite:") || !cite.endsWith("]")) return hits;
   // A ref inside a `[cite:h1.1, h2.2]` list does not appear as a standalone `[cite:h1.1]`.
   const inner = cite.slice("[cite:".length, -1);
   if (inner === "") return hits;
@@ -120,12 +120,14 @@ function findTagOccurrences(rawText: string, cite: string): { start: number; end
   for (const match of rawText.matchAll(tagPattern)) {
     const tagText = match[0];
     const offset = match.index ?? 0;
+    const end = offset + tagText.length;
+    if (hits.some((each) => each.start === offset && each.end === end)) continue;
     const atInner = tagText.indexOf(inner, "[cite:".length);
     if (atInner === -1) continue;
     const before = tagText[atInner - 1] ?? "";
     const after = tagText[atInner + inner.length] ?? "";
     if (!/[a-z0-9.]/i.test(before) && !/[a-z0-9.]/i.test(after)) {
-      hits.push({ start: offset, end: offset + tagText.length });
+      hits.push({ start: offset, end });
     }
   }
   return hits;

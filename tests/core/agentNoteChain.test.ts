@@ -4599,7 +4599,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     expect(zhSub?.text).toContain("如果这不是你要引用的句子");
     const zhRange = zhWrite.citations.find((item) => item.cite === outOfRangeMulti);
     expect(zhRange?.text).toContain("在 ¶3 中：");
-    expect(zhRange?.text).toContain("1–3 句");
+    expect(zhRange?.text).toContain("共 3 句（编号 1–3）");
 
     await otherAgent.close();
   }, 120_000);
@@ -4882,6 +4882,111 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       folderId: "coast",
     });
     assertNoSecretLeak("save_as_word", savedWord.citations, ["[cite:ab23cd4f]", "[cite:ab23cd4]"]);
+
+    // Also verify post-wait revocation on save_as_word: a Document that WAS in scope during
+    // draftBlocks (so Citation advice suggested it) is redacted before kept() returns if revoked
+    // during handOver/saveWordFile.
+    let scopeNow = ["doc-revoked"];
+    const revokedKept = {
+      token: "cd45ef6a",
+      pairingId: "pairing",
+      passageId: "p-revoked",
+      documentId: "doc-revoked",
+      documentName: "Confidential Brief",
+      contentHash: "h-revoked",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Confidential brief salary is four hundred thousand.",
+    };
+    const revokeAccess = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        admit: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        reachOf: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        documentsIn: () => scopeNow,
+        liveDocuments: () => [
+          {
+            id: "doc-revoked",
+            name: "Confidential Brief",
+            contentHash: "h-revoked",
+            folderId: "coast",
+            kind: "markdown",
+          },
+        ],
+        recheck: () => ({
+          check: "found",
+          checkReason: null,
+          contentHash: "h-revoked",
+          passageId: "p-revoked",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+        }),
+        citations: {
+          documentsOf: () => new Set(["doc-revoked"]),
+          find: (_pairingId, token) => (token === revokedKept.token ? revokedKept : null),
+          near: (_pairingId, token) => (token === "cd45ef6b" ? [revokedKept] : []),
+          mint: () => {
+            throw new Error("unused");
+          },
+        },
+        wordFile: async () => ({
+          kind: "made",
+          data: new Uint8Array([1, 2, 3]),
+          fileName: "Revoked.docx",
+          unreached: () => null,
+        }),
+        saveWordFile: async () => {
+          scopeNow = [];
+          return {
+            kind: "saved",
+            file: { path: "/output/Revoked.docx", name: "Revoked.docx" },
+          };
+        },
+        handOver: async () => ({
+          file: {
+            id: "word-2",
+            pairingId: "pairing",
+            agent: "Codex",
+            title: "Revoked",
+            kind: "docx",
+            folderId: "coast",
+            documentId: null,
+            version: 1,
+            createdAt: "2026-11-01T09:00:00.000Z",
+            updatedAt: "2026-11-01T09:00:00.000Z",
+          },
+          version: 1,
+          mindId: null,
+          unread: null,
+          undo: async () => undefined,
+          settle: () => undefined,
+        }),
+      },
+    );
+    const revokedWord = await revokeAccess.saveAsWord({
+      title: "Revoked",
+      markdown: "Claim [cite:cd45ef6b].",
+      folderId: "coast",
+    });
+    const revokedReport = revokedWord.citations.find((each) => each.cite === "[cite:cd45ef6b]");
+    expect(revokedReport?.check).toBe("unknown");
+    expect(revokedReport?.text ?? "").not.toContain("cd45ef6a");
+    expect(revokedReport?.text ?? "").not.toContain("Confidential Brief");
+    expect(revokedReport?.text ?? "").not.toContain("four hundred thousand");
 
     doc.destroy();
     createdDoc.destroy();

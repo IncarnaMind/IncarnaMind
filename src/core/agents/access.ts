@@ -7590,12 +7590,20 @@ export function createAgentAccess(
   ): {
     texts: string[];
     extraReports: AgentCheckedCitation[];
+    extraReportSources: ReadonlyMap<
+      AgentCheckedCitation,
+      { documentId: string; fromAdvice?: true }
+    >;
     read: string[];
     disclosed: string[];
   } => {
     const { foundTags, byKey, failedReports, mintedFiles, read } = files;
+    const extraReportSources = new Map<
+      AgentCheckedCitation,
+      { documentId: string; fromAdvice?: true }
+    >();
     if (foundTags.length === 0) {
-      return { texts: [...texts], extraReports: [], read: [], disclosed: [] };
+      return { texts: [...texts], extraReports: [], extraReportSources, read: [], disclosed: [] };
     }
     const disclosed: string[] = [];
     let cachedNotShared: string | null | undefined;
@@ -7659,7 +7667,7 @@ export function createAgentAccess(
           : includeExcerpt
             ? `${t("agents.propose.citationNotFound")}\n${passageText}`
             : t("agents.propose.citationNotFoundShort");
-      failedReports.push({
+      const detailReport: AgentCheckedCitation = {
         cite: clip(raw, 120),
         check,
         document: citation.documentName,
@@ -7667,7 +7675,9 @@ export function createAgentAccess(
         quote: citation.quote,
         changed: false,
         text: detail,
-      });
+      };
+      extraReportSources.set(detailReport, { documentId: passage.documentId });
+      failedReports.push(detailReport);
       return null;
     };
 
@@ -7690,8 +7700,7 @@ export function createAgentAccess(
           index,
           recheckKept,
         );
-        if (advice.documentId !== undefined) disclosed.push(advice.documentId);
-        failedReports.push({
+        const report: AgentCheckedCitation = {
           cite: clip(raw, 120),
           check: "unknown",
           document: null,
@@ -7699,7 +7708,12 @@ export function createAgentAccess(
           quote: null,
           changed: false,
           text: advice.text,
-        });
+        };
+        if (advice.documentId !== undefined) {
+          disclosed.push(advice.documentId);
+          extraReportSources.set(report, { documentId: advice.documentId, fromAdvice: true });
+        }
+        failedReports.push(report);
         return null;
       }
       if (looked.status === "changed") {
@@ -7707,7 +7721,7 @@ export function createAgentAccess(
         const docName = looked.place ? documentNameInScope(looked.place.documentId) : null;
         if (looked.place && inScope.has(looked.place.documentId)) {
           read.push(looked.place.documentId);
-          failedReports.push({
+          const report: AgentCheckedCitation = {
             cite: clip(raw, 120),
             check: "not-found",
             document: docName,
@@ -7717,7 +7731,9 @@ export function createAgentAccess(
             text: docName
               ? t("agents.propose.citationHandleChangedNamed", { document: docName })
               : t("agents.propose.citationHandleChanged"),
-          });
+          };
+          extraReportSources.set(report, { documentId: looked.place.documentId });
+          failedReports.push(report);
         } else {
           const extra = extraNotShared();
           failedReports.push({
@@ -7747,7 +7763,7 @@ export function createAgentAccess(
           read.push(looked.place.documentId);
         }
         const extra = found === "changed" ? null : extraNotShared();
-        failedReports.push({
+        const report: AgentCheckedCitation = {
           cite: clip(raw, 120),
           check: "not-found",
           document: docName,
@@ -7764,7 +7780,11 @@ export function createAgentAccess(
                 ),
             ...(extra ? [extra] : []),
           ].join(" "),
-        });
+        };
+        if (found === "changed" && looked.place && inScope.has(looked.place.documentId)) {
+          extraReportSources.set(report, { documentId: looked.place.documentId });
+        }
+        failedReports.push(report);
         return null;
       }
       const citation = deps.citing.citeQuote(passage.passageId, looked.quote);
@@ -7794,8 +7814,7 @@ export function createAgentAccess(
       if (tag.kind === "malformed") {
         byKey.set(key, null);
         const advice = malformedTagAdvice(pairing, inScope, liveDocs(), tag.raw, recheckKept);
-        if (advice.documentId !== undefined) disclosed.push(advice.documentId);
-        failedReports.push({
+        const report: AgentCheckedCitation = {
           cite: clip(tag.raw, 120),
           check: "unknown",
           document: null,
@@ -7803,7 +7822,12 @@ export function createAgentAccess(
           quote: null,
           changed: false,
           text: advice.text,
-        });
+        };
+        if (advice.documentId !== undefined) {
+          disclosed.push(advice.documentId);
+          extraReportSources.set(report, { documentId: advice.documentId, fromAdvice: true });
+        }
+        failedReports.push(report);
         continue;
       }
       if (tag.kind === "sentence") {
@@ -7867,6 +7891,7 @@ export function createAgentAccess(
     return {
       texts: rewriteInlineQuoteTags(texts, (tag) => byKey.get(inlineTagKey(tag)) ?? null),
       extraReports: failedReports,
+      extraReportSources,
       read,
       disclosed,
     };
@@ -8798,19 +8823,27 @@ export function createAgentAccess(
       const tokens = tokensIn(pairing, inScope, [resolved]);
       const made = draftBlocks(resolved, tokens, visuals);
       const cited = [...tokens.values()];
-      const disclosedDocumentIds = [
-        ...cited.flatMap((each) => (each.disclosedDocumentId ? [each.disclosedDocumentId] : [])),
-        ...inline.disclosed,
-      ];
       return {
         nodes: underItsTitle(title, made.nodes).nodes,
-        citations: [...cited.map((each) => each.report), ...inline.extraReports],
+        citations: [
+          ...cited.map((each) => ({
+            report: each.report,
+            ...(each.cited
+              ? { documentId: each.cited.minted.documentId }
+              : each.disclosedDocumentId !== undefined
+                ? { documentId: each.disclosedDocumentId, fromAdvice: true as const }
+                : {}),
+          })),
+          ...inline.extraReports.map((report) => {
+            const source = inline.extraReportSources.get(report);
+            return source ? { report, ...source } : { report };
+          }),
+        ],
         refused: leftOut(made.refused),
         documentIds: [
           ...cited.flatMap((each) => (each.cited ? [each.cited.minted.documentId] : [])),
           ...inline.read,
         ],
-        ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
       };
     },
     wordFile: (source, at, reaches) => deps.wordFile(source, at, reaches),

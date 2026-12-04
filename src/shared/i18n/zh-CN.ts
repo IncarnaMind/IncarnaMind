@@ -8947,9 +8947,9 @@ export const zhCN = {
   "agents.propose.citationNearLocated":
     "未添加：找不到这条引用标识。你要找的是不是 {near}（“{quote}”，“{document}”，{location}）？如果这不是你要引用的句子，请带 cited: true 重新读取该段落。",
   "agents.propose.citationSentenceOutOfRange":
-    "未添加：第 {index} 句超出范围，“{document}”的该段落共有 1–{count} 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
+    "未添加：第 {index} 句超出范围，“{document}”的该段落共 {count} 句（编号 1–{count}）。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
   "agents.propose.citationSentenceOutOfRangeLocated":
-    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落共有 1–{count} 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
+    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落共 {count} 句（编号 1–{count}）。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
   "agents.propose.citationSentenceOutOfRangeOne":
     "未添加：第 {index} 句超出范围，“{document}”的该段落只有 1 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
   "agents.propose.citationSentenceOutOfRangeOneLocated":
