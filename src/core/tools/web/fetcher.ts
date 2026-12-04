@@ -138,7 +138,7 @@ export function createPublicFetch(options: PublicFetchOptions = {}): PublicFetch
       }
       closed = true;
       const { agent } = await loaded;
-      await agent.close();
+      if (!agent.destroyed && !agent.closed) await agent.close();
     },
   };
 }

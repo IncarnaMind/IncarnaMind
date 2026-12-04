@@ -327,8 +327,8 @@ export interface TranscriptsOptions {
    * Note now reads; what a cloud service is sent stays as it was.
    */
   wordsOf?(meetingId: string, first?: MeetingWords): MeetingWords;
-  /** Prepares any lazy converter needed by `lineText` / `lineWords` before a stream opens. */
-  prepareLineText?(): Promise<void>;
+  /** Prepares any lazy converter needed by `lineText` / `lineWords` before a stream opens; false if unavailable. */
+  prepareLineText?(): Promise<boolean>;
   /**
    * A line's text as the Transcript keeps it: a name the Meeting's words spell another way as
    * they spell it, and Chinese in the User's script, but for those words (#1031).
@@ -1154,6 +1154,15 @@ export function createTranscripts(options: TranscriptsOptions) {
     if (words.length > 0) transcriber.words(stream, words);
   }
 
+  function failEngine(state: State, live: Live, message: string): void {
+    live.pendingFrom ??= live.held[0]?.atMs ?? live.pushedMs;
+    live.held = [];
+    state.state = "behind";
+    log.warn("transcript.engineFailed", { meetingId: state.meetingId, message });
+    state.problem = { kind: "engine", message };
+    options.changed();
+  }
+
   /** Starts the engine for the live stream, once the model is downloaded; the audio waits meanwhile. */
   function startEngine(state: State): void {
     const live = state.live;
@@ -1169,27 +1178,29 @@ export function createTranscripts(options: TranscriptsOptions) {
       return;
     }
     if (state.state !== "behind") state.state = "preparing";
-    void Promise.all([model.load(), options.prepareLineText?.()]).then(([loaded]) => {
-      if (closed || state.live !== live) return;
-      if (!loaded) {
-        live.pendingFrom ??= live.held[0]?.atMs ?? live.pushedMs;
+    void Promise.all([model.load(), options.prepareLineText?.() ?? true]).then(
+      ([loaded, scriptReady]) => {
+        if (closed || state.live !== live) return;
+        if (!loaded || !scriptReady) {
+          failEngine(
+            state,
+            live,
+            !loaded
+              ? (model.status().error?.message ?? "")
+              : "Couldn't load the Chinese script converter.",
+          );
+          return;
+        }
+        live.started = true;
+        state.state = "live";
+        state.problem = null;
+        const held = live.held;
         live.held = [];
-        state.state = "behind";
-        const message = model.status().error?.message ?? "";
-        log.warn("transcript.engineFailed", { meetingId: state.meetingId, message });
-        state.problem = { kind: "engine", message };
+        for (const audio of held) pushTracks(state, live, audio);
+        live.backlogEnd = live.pushedMs;
         options.changed();
-        return;
-      }
-      live.started = true;
-      state.state = "live";
-      state.problem = null;
-      const held = live.held;
-      live.held = [];
-      for (const audio of held) pushTracks(state, live, audio);
-      live.backlogEnd = live.pushedMs;
-      options.changed();
-    });
+      },
+    );
   }
 
   function startCloud(state: State, live: Live): void {
@@ -1371,10 +1382,14 @@ export function createTranscripts(options: TranscriptsOptions) {
   }
 
   function choose(state: State, live: Live, cloud: NonNullable<TranscriptsOptions["cloud"]>): void {
-    Promise.all([cloud.start(meetingWords(state).sent), options.prepareLineText?.()]).then(
-      ([start]) => {
+    Promise.all([cloud.start(meetingWords(state).sent), options.prepareLineText?.() ?? true]).then(
+      ([start, scriptReady]) => {
         if (closed || state.live !== live) return;
         live.choosing = false;
+        if (!scriptReady) {
+          failEngine(state, live, "Couldn't load the Chinese script converter.");
+          return;
+        }
         if (start && "refused" in start) {
           const reason = start.refused === "key" ? "refused" : start.refused;
           state.fellBack = { route: start.route, atMs: live.pushedMs, reason };
@@ -1502,7 +1517,9 @@ export function createTranscripts(options: TranscriptsOptions) {
       at = Math.max(at, each.toMs);
     }
     if (toTranscribe.length === 0) return;
-    await options.prepareLineText?.();
+    if (options.prepareLineText && !(await options.prepareLineText())) {
+      throw new EngineError("Couldn't load the Chinese script converter.");
+    }
     const prefix = `${state.meetingId}:catch-up:${++streams}`;
     const opened: string[] = [];
     let microphoneStreams = 0;

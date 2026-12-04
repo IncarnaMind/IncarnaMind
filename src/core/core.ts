@@ -5823,7 +5823,7 @@ export function createCore(adapters: CoreAdapters): Core {
       log: adapters.log ?? silentLogger,
     });
   let loadedInScript: typeof import("./transcription/script").inScript | null = null;
-  let scriptLoad: Promise<void> | null = null;
+  let scriptLoad: Promise<boolean> | null = null;
   const transcripts =
     transcriber &&
     transcriptionModel &&
@@ -5891,16 +5891,18 @@ export function createCore(adapters: CoreAdapters): Core {
           first,
         ),
       prepareLineText: () => {
-        if (loadedInScript) return Promise.resolve();
+        if (loadedInScript) return Promise.resolve(true);
         scriptLoad ??= import("./transcription/script")
           .then((mod) => {
             loadedInScript = mod.inScript;
+            return true;
           })
           .catch((error: unknown) => {
             scriptLoad = null;
             (adapters.log ?? silentLogger).warn("transcript.scriptLoadFailed", {
               error: error instanceof Error ? error.name : "unknown",
             });
+            return false;
           });
         return scriptLoad;
       },

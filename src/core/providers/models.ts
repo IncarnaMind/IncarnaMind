@@ -16,7 +16,7 @@ import { createClaudeAccountChatModel } from "./claudeAccount/messages";
 import { createCopilotChatModel } from "./copilot/requests";
 import { withoutEmptyTurns } from "./emptyTurns";
 import { endpointUrl } from "./kinds";
-import { lazyLanguageModel } from "./lazyModel";
+import { inheritPreload, lazyLanguageModel } from "./lazyModel";
 import { createOllamaChatModel } from "./ollamaChat";
 import { DEFAULT_OLLAMA_SETTINGS, type OllamaModelSettings } from "./ollamaModels";
 import { withOpenRouterRouting } from "./openrouterRouting";
@@ -143,7 +143,8 @@ function withStrictSchema(model: ChatLanguageModel): ChatLanguageModel {
  */
 export const createAiSdkChatModel: ChatModelFactory = (spec) => {
   const request = catalogProviderOf(anthropicFor(spec.kind), spec.catalogId)?.request;
-  let model = providerModel(spec);
+  const base = providerModel(spec);
+  let model = base;
   if (!SCHEMA_AS_WRITTEN.has(spec.kind)) model = withStrictSchema(model);
   if (request?.store === false) {
     model = withoutStorage(model, spec.kind === "xai" ? "xai" : "openai");
@@ -157,7 +158,7 @@ export const createAiSdkChatModel: ChatModelFactory = (spec) => {
   const thinking = thinkingOptions(spec);
   if (thinking) model = withAnswerThinking(model, spec, thinking);
   // Last, so that no request of any provider carries a turn that said nothing (#2701).
-  return withoutEmptyTurns(model);
+  return inheritPreload(withoutEmptyTurns(model), base);
 };
 
 /** A Claude account's requests are Anthropic's Messages API, with what the catalog says of it. */
@@ -404,19 +405,16 @@ function providerModel(spec: ChatModelSpec): ChatLanguageModel {
       const extraBody = catalogProviderOfKind("openrouter")?.request?.body ?? {};
       // "strict" asks for streamed token usage; the body carries the provider's routing
       // preferences (no providers that keep or train on prompts).
-      return withOpenRouterRouting(
-        lazyLanguageModel("openrouter", spec.modelId, async () => {
-          const { createOpenRouter } = await import("@openrouter/ai-sdk-provider");
-          return createOpenRouter({
-            apiKey,
-            baseURL,
-            compatibility: "strict",
-            extraBody,
-          })(spec.modelId);
-        }),
-        baseURL,
-        globalThis.fetch,
-      );
+      const base = lazyLanguageModel("openrouter", spec.modelId, async () => {
+        const { createOpenRouter } = await import("@openrouter/ai-sdk-provider");
+        return createOpenRouter({
+          apiKey,
+          baseURL,
+          compatibility: "strict",
+          extraBody,
+        })(spec.modelId);
+      });
+      return inheritPreload(withOpenRouterRouting(base, baseURL, globalThis.fetch), base);
     }
     case "siliconflow":
     case "openai-compatible": {

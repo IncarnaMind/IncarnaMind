@@ -24,7 +24,7 @@
  */
 import { APICallError, wrapLanguageModel } from "ai";
 import { isRecord } from "../errors";
-import { lazyLanguageModel } from "./lazyModel";
+import { inheritPreload, lazyLanguageModel } from "./lazyModel";
 import type { ChatLanguageModel } from "./models";
 import type { OllamaModelSettings } from "./ollamaModels";
 
@@ -204,27 +204,30 @@ export function createOllamaChatModel(options: {
       fetch: ollamaFetch,
     })(options.modelId);
   });
-  return wrapLanguageModel({
-    model,
-    middleware: {
-      specificationVersion: "v4",
-      transformParams: async ({ params }) => ({
-        ...params,
-        // The provider warns of, and drops, the reasoning an earlier step sent back.
-        prompt: params.prompt.map((message) =>
-          message.role === "assistant"
-            ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") }
-            : message,
-        ),
-        providerOptions: {
-          ...params.providerOptions,
-          ollama: {
-            ...params.providerOptions?.ollama,
-            think: settings.think,
-            options: chatOptions(settings, params),
+  return inheritPreload(
+    wrapLanguageModel({
+      model,
+      middleware: {
+        specificationVersion: "v4",
+        transformParams: async ({ params }) => ({
+          ...params,
+          // The provider warns of, and drops, the reasoning an earlier step sent back.
+          prompt: params.prompt.map((message) =>
+            message.role === "assistant"
+              ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") }
+              : message,
+          ),
+          providerOptions: {
+            ...params.providerOptions,
+            ollama: {
+              ...params.providerOptions?.ollama,
+              think: settings.think,
+              options: chatOptions(settings, params),
+            },
           },
-        },
-      }),
-    },
-  });
+        }),
+      },
+    }),
+    model,
+  );
 }
