@@ -195,6 +195,8 @@ export function figureScheduleBook(
         const lineWalled =
           gate?.hasWall === true &&
           ((shows.citation !== null && isWallBlocked(gate.checkCitation(shows.citation))) ||
+            (line.input?.unitStatement?.citation !== undefined &&
+              isWallBlocked(gate.checkCitation(line.input.unitStatement.citation))) ||
             (line.range !== undefined && isWallBlocked(gate.checkCitation(line.range.citation))));
         const cited = lineWalled ? null : shows.citation;
         const sourceRow = cited

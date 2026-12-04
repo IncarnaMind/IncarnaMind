@@ -25,6 +25,8 @@ import { translate } from "../../shared/i18n";
 import { quotedName } from "../../shared/naming";
 import { askAgent } from "./askYourAi";
 import { mindTextLanguageOf } from "./citationFormatting";
+import { citationsOf } from "./editor/alreadyCited";
+import { shownClaims } from "./editor/claimChecks";
 import { checksHandedFile } from "./handedFiles";
 import {
   askInNote,
@@ -136,13 +138,13 @@ export async function sendInNote(
 }
 
 /** Drops fix quotes drawn from a kept-inside Folder outside `mindId`'s own wall (#4059). */
-function gateFixQuotes(
+export function gateFixQuotes(
   mindId: string,
   state: EditorState,
   sentences: readonly AskedSentence[],
 ): AskedSentence[] {
   const store = useAppStore.getState();
-  if (!store.library || !store.documents || !state.doc) return [...sentences];
+  if (!store.library || !store.documents || !state?.doc) return [...sentences];
   const folderId = store.minds?.find((each) => each.id === mindId)?.folderId ?? null;
   const gate = createWallGate({
     documents: store.documents,
@@ -150,35 +152,58 @@ function gateFixQuotes(
     hasWall: hasWallOutsideFolder(store.library, folderId),
   });
   if (gate.seesAllDocuments) return [...sentences];
+  const claimsById = new Map(
+    (state.plugins ? shownClaims(state) : []).map((claim) => [claim.check.id, claim]),
+  );
   const byId = new Map<
     string,
     {
       check: NonNullable<ReturnType<typeof readClaimCheck>>;
-      citations: Partial<CitationAttributes>[];
+      from: number;
+      to: number;
     }
   >();
-  state.doc.descendants((node) => {
-    for (const mark of node.marks) {
-      if (mark.type.name !== CLAIM_CHECK_MARK) continue;
-      const check = readClaimCheck(mark.attrs);
-      if (!check) continue;
-      let entry = byId.get(check.id);
-      if (!entry) {
-        entry = { check, citations: [] };
-        byId.set(check.id, entry);
-      }
+  const citations: { pos: number; attrs: Partial<CitationAttributes> }[] = [];
+  if (claimsById.size === 0) {
+    state.doc.descendants((node, pos) => {
       if (node.type.name === CITATION_NODE) {
-        entry.citations.push(node.attrs as Partial<CitationAttributes>);
+        citations.push({ pos, attrs: node.attrs as Partial<CitationAttributes> });
       }
-    }
-  });
+      for (const mark of node.marks) {
+        if (mark.type.name !== CLAIM_CHECK_MARK) continue;
+        const check = readClaimCheck(mark.attrs);
+        if (!check) continue;
+        const end = pos + node.nodeSize;
+        const entry = byId.get(check.id);
+        if (!entry) {
+          byId.set(check.id, { check, from: pos, to: end });
+        } else {
+          if (pos < entry.from) entry.from = pos;
+          if (end > entry.to) entry.to = end;
+        }
+      }
+    });
+  }
   return sentences.map((each) => {
     if (!each.quote) return each;
-    const found = each.checkId ? byId.get(each.checkId) : undefined;
-    if (found) {
-      const markWall = evaluateSentenceMarkWall(null, found.check, gate);
-      const citationsVisible = found.citations.every((cite) => canShowPassage(cite, gate));
+    const claim = each.checkId ? claimsById.get(each.checkId) : undefined;
+    if (claim) {
+      const markWall = evaluateSentenceMarkWall(null, claim.check, gate);
+      const citationsVisible = citationsOf(state, claim).every((cite) =>
+        canShowPassage(cite.attributes, gate),
+      );
       if (!markWall.withholdReason && !markWall.candidatesBlocked && citationsVisible) return each;
+    } else {
+      const found = each.checkId ? byId.get(each.checkId) : undefined;
+      if (found) {
+        const markWall = evaluateSentenceMarkWall(null, found.check, gate);
+        const spanCitations = citations.filter(
+          (cite) => cite.pos >= found.from && cite.pos < found.to,
+        );
+        const citationsVisible = spanCitations.every((cite) => canShowPassage(cite.attrs, gate));
+        if (!markWall.withholdReason && !markWall.candidatesBlocked && citationsVisible)
+          return each;
+      }
     }
     const { quote: _, ...withoutQuote } = each;
     return withoutQuote;

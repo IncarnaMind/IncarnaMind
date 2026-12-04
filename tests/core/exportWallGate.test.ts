@@ -12,14 +12,21 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import type { Core, Document, ExportMindOptions, RecordCiteResult } from "../../src/core";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
+import { createWallGate } from "../../src/core/checkRecord/wallGate";
+import { citationCard } from "../../src/core/exports/citationCards";
+import { footnoteOf } from "../../src/core/exports/index";
+import { failedSentences } from "../../src/core/exports/sentenceChecks";
+import { pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import { emptyFigureFinding } from "../../src/shared/figureChecks";
 import { readFigures } from "../../src/shared/figures";
+import { translate } from "../../src/shared/i18n";
 import { agentsAdapter, connectLegacyAgent, resultText } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { checkWellFormed, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
+import { fakePrinter } from "../helpers/printer";
 import { importWordBytes } from "../helpers/wordMinds";
 
 const ASKED = "2026-10-12T14:30:00.000Z";
@@ -120,10 +127,11 @@ async function inspectSharePage(
 
 async function setupFixture(language: "en" | "zh-CN", withAgents = false) {
   const dataDir = await createTempDataFolder();
-  const core = startCore(
-    dataDir,
-    withAgents ? { agents: await agentsAdapter(dataDir) } : undefined,
-  );
+  const { printed, printer } = fakePrinter();
+  const core = startCore(dataDir, {
+    printer,
+    ...(withAgents ? { agents: await agentsAdapter(dataDir) } : {}),
+  });
   await core.updateSettings({ user: { language } });
   if (withAgents) await core.setAgentsEnabled(true);
   const sources = await createTempDataFolder();
@@ -427,9 +435,12 @@ async function setupFixture(language: "en" | "zh-CN", withAgents = false) {
     dataDir,
     sources,
     core,
+    printed,
     mind,
     openDoc,
     secretDoc,
+    openEvidence,
+    secretEvidence,
     secretFigure,
     secretQuote,
     openQuote,
@@ -456,6 +467,9 @@ describe.each(["en", "zh-CN"] as const)(
       const shared = await inspectSharePage(fx.core, fx.mind.id, { citationCards: true });
       expect(shared.html).toContain(fx.secretFigure);
       expect(shared.html).toContain(fx.visibleVerdict);
+
+      await fx.core.exportMind(fx.mind.id, { format: "source-pack" });
+      expect(fx.printed.at(-1)?.body ?? "").toContain(fx.secretFigure);
 
       const savedSchedule = await fx.core.saveFigureScheduleExport(fx.mind.id);
       expect(savedSchedule.status).toBe("saved");
@@ -524,13 +538,22 @@ describe.each(["en", "zh-CN"] as const)(
       expect(card4?.querySelector(".card-verdict")).toBeNull();
       expect(card4?.textContent).not.toContain(fx.secretFigure);
 
-      // 4. Shared page WITHOUT citation cards, Markdown, and plain HTML carry no check reasons or secretFigure.
+      // 4. Shared page WITHOUT citation cards, Markdown, plain HTML, PDF, and source pack carry no walled secretFigure.
       const sharedPlain = await inspectSharePage(fx.core, fx.mind.id, { citationCards: false });
       expect(sharedPlain.html).not.toContain(fx.secretFigure);
       const md = decode((await fx.core.exportMind(fx.mind.id, { format: "markdown" })).data);
       expect(md).not.toContain(fx.secretFigure);
       const html = decode((await fx.core.exportMind(fx.mind.id, { format: "html" })).data);
       expect(html).not.toContain(fx.secretFigure);
+      await fx.core.exportMind(fx.mind.id, { format: "pdf" });
+      const printedPdf = fx.printed.at(-1);
+      expect(`${printedPdf?.body ?? ""}\n${(printedPdf?.notes ?? []).join("\n")}`).not.toContain(
+        fx.secretFigure,
+      );
+      await fx.core.exportMind(fx.mind.id, { format: "source-pack" });
+      const printedPack = fx.printed.at(-1);
+      expect(printedPack?.body ?? "").not.toContain(fx.secretFigure);
+      expect(printedPack?.body ?? "").toContain(fx.openQuote);
 
       // 5. Figure schedule Excel export withholds walled source figures and quotes across every xlsx XML part.
       const savedSchedule = await fx.core.saveFigureScheduleExport(fx.mind.id);
@@ -593,15 +616,59 @@ describe.each(["en", "zh-CN"] as const)(
       expect(shared.html).toContain(fx.secretFigure);
     });
 
-    // protects=asking a connected AI to fix a Contradicted sentence strips a quote from a kept-inside Document while keeping the sentence and verdict (#4059); fails_when=askAgent passes a walled quote through read_request.
-    test("strips a walled quote when asking a connected AI to fix a Contradicted sentence", async () => {
+    // protects=asking a connected AI to fix Contradicted sentences strips walled and out-of-reach quotes while keeping open quotes, and read_mind never carries check reasons (#4059); fails_when=askAgent leaks a walled or out-of-reach quote, drops an open quote, or read_mind carries walled check reasons.
+    test("strips walled and out-of-reach quotes in fix requests while keeping open quotes, and read_mind carries no check reasons", async () => {
       const fx = await setupFixture(language, true);
       const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+      const otherFolder = await fx.core.createLibraryGroup({ name: "Other Work", description: "" });
+      const [otherDoc] = await addAndProcess(fx.core, [
+        await writeSourceFile(
+          fx.sources,
+          "Other Memo.txt",
+          "Other memo states capex was $444,000.",
+        ),
+      ]);
+      if (!otherDoc) throw new Error("Expected Other Memo Document");
       await fx.core.moveToFolder({
         mindIds: [fx.mind.id],
         documentIds: [fx.openDoc.id],
         folderId: openFolder.id,
       });
+      await fx.core.assignDocumentGroup(otherDoc.id, otherFolder.id);
+      const sOpen = "Gross margin reached 40% in Q3.";
+      const sOther = "Capex was zero in Q3.";
+      const client = await connectToMind(fx.core, fx.mind.id);
+      writeMind(client, [
+        ...fx.blocks,
+        paragraph(
+          text(sOpen, [
+            checkMark(
+              [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+              "c-open-only",
+              "contradicted",
+              sOpen,
+              { says: fx.visibleVerdict, evidence: fx.openEvidence },
+            ),
+          ]),
+        ),
+        paragraph(
+          text(sOther, [
+            checkMark(
+              [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+              "c-other-reach",
+              "contradicted",
+              sOther,
+              {
+                says: "Other memo states capex was $444,000.",
+                evidence: fx.openEvidence,
+                readBeyondEvidence: [otherDoc.id],
+              },
+            ),
+          ]),
+        ),
+      ]);
+      await client.settled();
+
       const { pairing, launch } = await fx.core.connectAgent({
         name: "VS Code",
         client: "vscode",
@@ -610,8 +677,36 @@ describe.each(["en", "zh-CN"] as const)(
       });
       const agent = await connectLegacyAgent(launch);
       try {
-        await fx.wallSecret();
+        // 1. Before any Folder is kept inside: agent reach still strips unshared otherDoc quote while keeping open quote.
+        await fx.core.askAgent({
+          pairingId: pairing.id,
+          mindId: fx.mind.id,
+          ask: {
+            kind: "fix",
+            sentences: [
+              {
+                sentence: sOther,
+                verdict: "contradicted",
+                checkId: "c-other-reach",
+                quote: "Other memo states capex was $444,000.",
+              },
+              {
+                sentence: sOpen,
+                verdict: "contradicted",
+                checkId: "c-open-only",
+                quote: fx.openQuote,
+              },
+            ],
+          },
+        });
+        const reachBody = resultText(await agent.callTool({ name: "read_request", arguments: {} }));
+        expect(reachBody).toContain(sOther);
+        expect(reachBody).not.toContain("$444,000");
+        expect(reachBody).toContain(sOpen);
+        expect(reachBody).toContain(fx.openQuote);
 
+        // 2. With Secret Ledger kept inside: walled quote is stripped while open quote stays, and read_mind carries no check reasons.
+        await fx.wallSecret();
         await fx.core.askAgent({
           pairingId: pairing.id,
           mindId: fx.mind.id,
@@ -624,16 +719,333 @@ describe.each(["en", "zh-CN"] as const)(
                 checkId: "c-secret",
                 quote: fx.secretQuote,
               },
+              {
+                sentence: sOpen,
+                verdict: "contradicted",
+                checkId: "c-open-only",
+                quote: fx.openQuote,
+              },
             ],
           },
         });
-        const response = await agent.callTool({ name: "read_request", arguments: {} });
-        const body = resultText(response);
-        expect(body).toContain("Net debt was zero in Q3.");
-        expect(body).not.toContain(fx.secretFigure);
+        const wallBody = resultText(await agent.callTool({ name: "read_request", arguments: {} }));
+        expect(wallBody).toContain("Net debt was zero in Q3.");
+        expect(wallBody).not.toContain(fx.secretFigure);
+        expect(wallBody).toContain(sOpen);
+        expect(wallBody).toContain(fx.openQuote);
+
+        const plainMind = resultText(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: fx.mind.id } }),
+        );
+        expect(plainMind).not.toContain(fx.secretFigure);
+        const namedMind = resultText(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: fx.mind.id, named: true },
+          }),
+        );
+        expect(namedMind).not.toContain(fx.secretFigure);
       } finally {
         await agent.close();
       }
     });
+
+    // protects=deleted Document ids resolving by contentHash to a live walled Document, and gone Documents under a wall, are withheld across Word (with and without comments), shared page, and source pack (#4059); fails_when=hash-resolved walled Documents or gone Documents under a wall leak figures into exported files.
+    test("withholds deleted-id hash-resolved walled Documents and gone Documents under a wall in Word, shared page, and source pack", async () => {
+      const fx = await setupFixture(language);
+      const goneFigure = language === "zh-CN" ? "731,500 元" : "$731,500";
+      const goneQuote =
+        language === "zh-CN"
+          ? `已删密件载明备用金为 ${goneFigure}。`
+          : `Deleted Vault states reserve was ${goneFigure}.`;
+      const [goneDoc] = await addAndProcess(fx.core, [
+        await writeSourceFile(fx.sources, "Deleted Vault.txt", goneQuote),
+      ]);
+      if (!goneDoc) throw new Error("Expected Deleted Vault Document");
+      const hashToSecretEvidence = {
+        ...fx.secretEvidence,
+        documentId: "deleted-prior-doc-id",
+        documentName: "Prior Copy.txt",
+      };
+      const hashMind = await fx.core.createMind({ title: "Hash & Gone" });
+      const client = await connectToMind(fx.core, hashMind.id);
+      writeMind(client, [
+        paragraph(
+          text("Prior copy debt was zero.", [
+            checkMark(
+              [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+              "c-hash-secret",
+              "contradicted",
+              "Prior copy debt was zero.",
+              { says: fx.secretSays, evidence: hashToSecretEvidence },
+            ),
+          ]),
+          {
+            type: "citation",
+            attrs: {
+              ...hashToSecretEvidence,
+              check: "contradicted",
+              verdict: fx.secretSays,
+              verdictDocuments: ["deleted-prior-doc-id"],
+            },
+          },
+        ),
+        paragraph(
+          text("Reserve was zero.", [
+            checkMark(
+              [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+              "c-gone",
+              "contradicted",
+              "Reserve was zero.",
+              {
+                says: goneQuote,
+                evidence: fx.openEvidence,
+                readBeyondEvidence: [goneDoc.id],
+              },
+            ),
+          ]),
+          citationNode(fx.openDoc, "contradicted", fx.openQuote, {
+            verdict: goneQuote,
+            verdictDocuments: [fx.openDoc.id, goneDoc.id],
+          }),
+          citationNode(goneDoc, "not-found", goneQuote),
+        ),
+      ]);
+      await client.settled();
+
+      // Delete Deleted Vault so no live Document matches its id or contentHash.
+      await fx.core.deleteDocument(goneDoc.id);
+
+      // 1. With no kept-inside Folder: both hash-resolved Secret Ledger and gone Document's stored reason show as today.
+      const docxOpen = await inspectDocx(fx.core, hashMind.id, { commentFailedChecks: true });
+      expect(docxOpen.part("word/comments.xml")).toContain(fx.secretFigure);
+      expect(docxOpen.part("word/comments.xml")).toContain(goneFigure);
+      const sharedOpen = await inspectSharePage(fx.core, hashMind.id, { citationCards: true });
+      expect(sharedOpen.html).toContain(fx.secretFigure);
+      expect(sharedOpen.html).toContain(goneFigure);
+
+      // 2. With a kept-inside Folder (containing Secret Ledger): BOTH the hash-resolved walled
+      //    Document and the gone Document are withheld across Word (with/without comments),
+      //    shared page, and source pack.
+      await fx.wallSecret();
+      const docxWith = await inspectDocx(fx.core, hashMind.id, { commentFailedChecks: true });
+      expect(docxWith.allText).not.toContain(fx.secretFigure);
+      expect(docxWith.allText).not.toContain(goneFigure);
+      const docxWithout = await inspectDocx(fx.core, hashMind.id, { commentFailedChecks: false });
+      expect(docxWithout.allText).not.toContain(fx.secretFigure);
+      expect(docxWithout.allText).not.toContain(goneFigure);
+      const sharedWall = await inspectSharePage(fx.core, hashMind.id, { citationCards: true });
+      expect(sharedWall.html).not.toContain(fx.secretFigure);
+      expect(sharedWall.html).not.toContain(goneFigure);
+      await fx.core.exportMind(hashMind.id, { format: "source-pack" });
+      const packBody = fx.printed.at(-1)?.body ?? "";
+      expect(packBody).not.toContain(fx.secretFigure);
+      expect(packBody).not.toContain(goneFigure);
+    });
+
+    // protects=a carried Answer check with an unrecorded deciding Citation beside a rechecked sibling Citation withholds the unrecorded verdict in Word and shared page while keeping a tracked deciding Citation's visible verdict (#4053, #4059); fails_when=rechecking a sibling Citation exposes an unrecorded deciding Citation's walled figure in Word or shared page.
+    test("withholds an unrecorded deciding Citation verdict in carried Answer checks in Word and shared page beside a rechecked sibling", async () => {
+      const fx = await setupFixture(language);
+      const [openC, extraOpen] = await addAndProcess(fx.core, [
+        await writeSourceFile(fx.sources, "Open C.txt", "South Pier logged 44 berths in Q3."),
+        await writeSourceFile(fx.sources, "Extra Open.txt", "Public addendum."),
+      ]);
+      if (!openC || !extraOpen) throw new Error("Expected extra open Documents");
+
+      const buildAnswer = (decidingTracked: boolean) => ({
+        id: decidingTracked ? "ans-tracked" : "ans-legacy",
+        status: "done" as const,
+        text: "Gross margin reached 25%[^1] across 44 berths[^2].",
+        figures: [],
+        citations: [
+          {
+            marker: 1,
+            passageId: "p-open-1",
+            documentId: fx.openDoc.id,
+            documentName: fx.openDoc.name,
+            contentHash: fx.openDoc.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: fx.openQuote,
+            check: "contradicted" as const,
+            checkReason: null,
+            judgedAt: ASKED,
+            verdict: decidingTracked ? fx.visibleVerdict : fx.mixedSays,
+            ...(decidingTracked && { verdictDocuments: [fx.openDoc.id, extraOpen.id] }),
+          },
+          {
+            marker: 2,
+            passageId: "p-open-c",
+            documentId: openC.id,
+            documentName: openC.name,
+            contentHash: openC.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: "South Pier logged 44 berths in Q3.",
+            check: "found" as const,
+            checkReason: null,
+            judgedAt: ASKED,
+            verdictDocuments: [openC.id, extraOpen.id],
+          },
+        ],
+      });
+
+      const legacyMind = await fx.core.createMind({ title: "Carried legacy" });
+      const trackedMind = await fx.core.createMind({ title: "Carried tracked" });
+      const legacyClient = await connectToMind(fx.core, legacyMind.id);
+      const trackedClient = await connectToMind(fx.core, trackedMind.id);
+      const legacyAnswer = buildAnswer(false);
+      const trackedAnswer = buildAnswer(true);
+      writeMind(legacyClient, withAnswerChecks(pageBlocks(legacyAnswer), legacyAnswer, null));
+      writeMind(trackedClient, withAnswerChecks(pageBlocks(trackedAnswer), trackedAnswer, null));
+      await legacyClient.settled();
+      await trackedClient.settled();
+
+      await fx.wallSecret();
+
+      const legacyDocx = await inspectDocx(fx.core, legacyMind.id, { commentFailedChecks: true });
+      expect(legacyDocx.allText).not.toContain(fx.secretFigure);
+      const legacyDocxPlain = await inspectDocx(fx.core, legacyMind.id, {
+        commentFailedChecks: false,
+      });
+      expect(legacyDocxPlain.allText).not.toContain(fx.secretFigure);
+      const legacyShare = await inspectSharePage(fx.core, legacyMind.id, { citationCards: true });
+      expect(legacyShare.html).not.toContain(fx.secretFigure);
+
+      const trackedDocx = await inspectDocx(fx.core, trackedMind.id, { commentFailedChecks: true });
+      expect(trackedDocx.part("word/comments.xml")).toContain(fx.visibleVerdict);
+      const trackedShare = await inspectSharePage(fx.core, trackedMind.id, { citationCards: true });
+      expect(trackedShare.html).toContain(fx.visibleVerdict);
+    });
   },
 );
+
+describe("walled stored Document id resolving by contentHash to an open live Document (#4053, #4059)", () => {
+  // protects=when a Citation or check evidence stores a walled Document id that resolves by contentHash to an open live Document, Word footnotes/comments, sentence checks, and shared page cards all withhold its verdict and quote via the shared WallGate while keeping Citations of the open Document itself visible (#4053, #4059); fails_when=hash resolution drops the wall check on the stored Document id.
+  test("withholds verdict, reason, and quote across footnoteOf, citationCard, and failedSentences", () => {
+    const openDoc = { id: "open-live", name: "Open Report", contentHash: "hash-shared" };
+    const secretFigure = "$914,200";
+    const secretVerdict = `Private Copy says ${secretFigure}.`;
+    const openVerdict = "Open Report says 18%.";
+    const gate = createWallGate({
+      documents: [openDoc],
+      keptInside: (id) => (id === "secret-stored" ? "Private Folder" : null),
+      hasWall: true,
+    });
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("en", key, params);
+
+    const walledStoredCite = {
+      passageId: "p-stored",
+      documentId: "secret-stored",
+      documentName: "Private Copy",
+      contentHash: "hash-shared",
+      pageFrom: 1,
+      pageTo: 1,
+      location: { kind: "page" as const, from: 1, to: 1 },
+      quote: `Stored quote ${secretFigure}`,
+      check: "contradicted" as const,
+      verdict: secretVerdict,
+      verdictDocuments: ["secret-stored"],
+    };
+    const openCite = {
+      ...walledStoredCite,
+      documentId: "open-live",
+      documentName: "Open Report",
+      quote: "Open quote 18%",
+      verdict: openVerdict,
+      verdictDocuments: ["open-live"],
+    };
+
+    const walledFootnote = footnoteOf(
+      walledStoredCite,
+      [openDoc],
+      [],
+      "en",
+      { readableQuote: (attrs) => attrs.quote ?? null },
+      gate,
+    );
+    expect(walledFootnote.failed?.verdict).toBeNull();
+    expect(walledFootnote.failed?.quote).toBeNull();
+
+    const openFootnote = footnoteOf(
+      openCite,
+      [openDoc],
+      [],
+      "en",
+      { readableQuote: (attrs) => attrs.quote ?? null },
+      gate,
+    );
+    expect(openFootnote.failed?.verdict).toBe(openVerdict);
+
+    const walledCard = citationCard(walledStoredCite, {
+      language: "en",
+      documents: [openDoc],
+      kept: [],
+      units: () => [],
+      recheck: () => "failed",
+      t,
+      gate,
+    });
+    expect(walledCard.verdict).toBeNull();
+    expect(walledCard.quote).toBe("");
+    expect(walledCard.content).toEqual({ kind: "missing", quote: "" });
+
+    const openCard = citationCard(openCite, {
+      language: "en",
+      documents: [openDoc],
+      kept: [],
+      units: () => [],
+      recheck: () => "failed",
+      t,
+      gate,
+    });
+    expect(openCard.verdict).toBe(openVerdict);
+    expect(openCard.quote).toBe("Open quote 18%");
+
+    const ydoc = new Y.Doc();
+    const fragment = ydoc.getXmlFragment("content");
+    const p = new Y.XmlElement("paragraph");
+    const txt = new Y.XmlText();
+    txt.insert(0, "Net debt was zero.", {
+      claimCheck: {
+        id: "c-stored-wall",
+        request: "req-1",
+        action: "check-against-documents",
+        state: "contradicted",
+        reason: null,
+        detail: null,
+        text: "Net debt was zero.",
+        evidence: { ...walledStoredCite, check: "found" },
+        says: secretVerdict,
+        calculation: null,
+        scope: { folderId: null, widened: false },
+        versions: [{ documentId: openDoc.id, contentHash: openDoc.contentHash }],
+        excluded: [],
+        checkedAt: ASKED,
+      },
+    });
+    p.insert(0, [txt]);
+    fragment.insert(0, [p]);
+    const sentences = failedSentences(fragment, {
+      versions: new Map([[openDoc.id, openDoc.contentHash]]),
+      documents: [openDoc],
+      gate,
+      folderId: null,
+      scope: null,
+      title: "Stored wall",
+      scopeItemName: () => null,
+      sourceOf: (passage) => passage.documentName ?? "",
+      quoteOf: (passage) => passage.quote ?? "",
+    });
+    const gatedSentence = sentences.get("c-stored-wall");
+    expect(gatedSentence?.check).toBe("contradicted");
+    if (gatedSentence?.check === "contradicted") {
+      expect(gatedSentence.says).toBeNull();
+      expect(gatedSentence.quoted).toBeNull();
+    }
+    ydoc.destroy();
+  });
+});

@@ -487,15 +487,21 @@ export function createExports(deps: ExportsDependencies) {
 
   /** The source pack's PDF: the Mind's cited pages, as saved, with their quotes marked. */
   const sourcePack = async (prepared: Prepared): Promise<MindExport> => {
-    const { title, blocks, style, language, attributesOf, preview } = prepared;
+    const { title, blocks, style, language, attributesOf, preview, gate } = prepared;
     const citations = numberCitations(blocks, style.form, attributesOf);
     if (citations.length === 0) throw new Error(translate(language, "export.pack.empty"));
-    const pages = await packPages(citations, deps.citedPage);
+    const ownBlocked = (attributes: Partial<CitationAttributes>) =>
+      gateCitation(attributes, gate).ownBlocked;
+    const pages = await packPages(citations, (attributes) =>
+      ownBlocked(attributes) ? Promise.resolve(null) : deps.citedPage(attributes),
+    );
     const data = await printedPdf(deps.printer as Printer, {
       language,
       paper: deps.paper(),
       title: preview.fileName.slice(0, -".pdf".length),
-      body: renderSourcePack(title, pages, language, deps.readableQuote),
+      body: renderSourcePack(title, pages, language, (attributes) =>
+        ownBlocked(attributes) ? null : deps.readableQuote(attributes),
+      ),
       notes: [],
     });
     return {

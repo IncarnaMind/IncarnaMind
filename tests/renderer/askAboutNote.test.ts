@@ -1,8 +1,15 @@
-import type { EditorState } from "@tiptap/pm/state";
+import { getSchema } from "@tiptap/core";
+import { EditorState } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { AgentPairing, AskedSentence } from "../../src/core/api";
+import {
+  type AgentPairing,
+  type AskedSentence,
+  CITATION_NODE,
+  CLAIM_CHECK_MARK,
+} from "../../src/core/api";
 import type { askAgent } from "../../src/renderer/src/askYourAi";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { askInNote, NoteAsk, NoteAsked } from "../../src/renderer/src/ownAiInNote";
 
 /*
@@ -37,8 +44,17 @@ vi.mock("../../src/renderer/src/handedFiles", () => ({
 vi.mock("../../src/renderer/src/citationFormatting", () => ({
   mindTextLanguageOf: () => language.now,
 }));
+const storeState = vi.hoisted(() => ({
+  reportError,
+  library: null as {
+    groups: { id: string; name: string; parentId: string | null; keepInside: boolean }[];
+    documentWalls?: Record<string, { wallId: string; byUser: boolean }>;
+  } | null,
+  documents: null as { id: string; contentHash: string }[] | null,
+  minds: null as { id: string; folderId: string | null }[] | null,
+}));
 vi.mock("../../src/renderer/src/store", () => ({
-  useAppStore: { getState: () => ({ reportError }) },
+  useAppStore: { getState: () => storeState },
 }));
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
@@ -82,6 +98,9 @@ beforeEach(() => {
   shown.handedFile = false;
   language.now = "en";
   heldHere.clear();
+  storeState.library = null;
+  storeState.documents = null;
+  storeState.minds = null;
   useNoteAsks.setState({ byConversation: {}, pendingByPairing: {} });
 });
 
@@ -206,5 +225,184 @@ describe("a sentence being fixed", () => {
     await marks.set({ byConversation: { c1: running(second, [], "landed") } });
     expect(marks.shownNow).toEqual({ "check-fuel": null, "check-booking": null });
     await marks.unmount();
+  });
+});
+
+describe("wall-gating fix quotes in Note conversations (#4059)", () => {
+  const schema = getSchema(noteExtensions());
+  const makeCheckAttrs = (id: string, sentence: string, more: Record<string, unknown> = {}) => ({
+    id,
+    request: `req-${id}`,
+    action: "check-against-documents",
+    state: "contradicted",
+    reason: null,
+    detail: null,
+    text: sentence,
+    evidence: null,
+    says: null,
+    calculation: null,
+    scope: { folderId: null, widened: false },
+    versions: [],
+    excluded: [],
+    checkedAt: "2026-10-12T14:30:00.000Z",
+    ...more,
+  });
+
+  // protects=askToFix in a Note conversation strips quotes from walled sentences, unmarked walled Citations inside the sentence span, and walled stored ids resolving by contentHash to an open Document while keeping open quotes (#4053, #4059); fails_when=a walled quote reaches askInNote or an open quote is dropped.
+  test("strips walled quotes (including unmarked walled Citations and walled stored ids) while keeping open quotes", async () => {
+    ask.mockResolvedValue("started");
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Private Folder", parentId: null, keepInside: true }],
+      documentWalls: {
+        "secret-doc": { wallId: "wall-1", byUser: true },
+        "secret-stored": { wallId: "wall-1", byUser: true },
+      },
+    };
+    storeState.documents = [
+      { id: "open-doc", contentHash: "h-open" },
+      { id: "secret-doc", contentHash: "h-secret" },
+    ];
+    storeState.minds = [{ id: "mind", folderId: null }];
+
+    const doc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        // 1. Sentence with an UNMARKED walled Citation inside its span (evidence null).
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "Net debt was zero",
+              marks: [
+                {
+                  type: CLAIM_CHECK_MARK,
+                  attrs: makeCheckAttrs("c-unmarked-cite", "Net debt was zero.", {
+                    state: "unsupported",
+                    versions: [{ documentId: "open-doc", contentHash: "h-open" }],
+                  }),
+                },
+              ],
+            },
+            {
+              type: CITATION_NODE,
+              attrs: {
+                documentId: "secret-doc",
+                documentName: "Secret Ledger",
+                contentHash: "h-secret",
+                pageFrom: 1,
+                pageTo: 1,
+                quote: "Net debt reached $914,200.",
+              },
+            },
+            {
+              type: "text",
+              text: ".",
+              marks: [
+                {
+                  type: CLAIM_CHECK_MARK,
+                  attrs: makeCheckAttrs("c-unmarked-cite", "Net debt was zero.", {
+                    state: "unsupported",
+                    versions: [{ documentId: "open-doc", contentHash: "h-open" }],
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+        // 2. Sentence whose evidence stores a walled id resolving by contentHash to open-doc.
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "Stored debt was zero.",
+              marks: [
+                {
+                  type: CLAIM_CHECK_MARK,
+                  attrs: makeCheckAttrs("c-stored-wall", "Stored debt was zero.", {
+                    versions: [{ documentId: "secret-stored", contentHash: "h-open" }],
+                    evidence: {
+                      passageId: "p-stored",
+                      documentId: "secret-stored",
+                      documentName: "Private Copy",
+                      contentHash: "h-open",
+                      pageFrom: 1,
+                      pageTo: 1,
+                      quote: "Private Copy debt was $914,200.",
+                      check: "found",
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+        // 3. Open Contradicted sentence resting solely on open-doc.
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "Margin was 25%.",
+              marks: [
+                {
+                  type: CLAIM_CHECK_MARK,
+                  attrs: makeCheckAttrs("c-open", "Margin was 25%.", {
+                    versions: [{ documentId: "open-doc", contentHash: "h-open" }],
+                    evidence: {
+                      passageId: "p-open",
+                      documentId: "open-doc",
+                      documentName: "Open Report",
+                      contentHash: "h-open",
+                      pageFrom: 1,
+                      pageTo: 1,
+                      quote: "Open Report states margin was 18%.",
+                      check: "found",
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const editorState = EditorState.create({ doc });
+    const sentences: AskedSentence[] = [
+      {
+        sentence: "Net debt was zero.",
+        verdict: "unsupported",
+        checkId: "c-unmarked-cite",
+        quote: "Net debt reached $914,200.",
+      },
+      {
+        sentence: "Stored debt was zero.",
+        verdict: "contradicted",
+        checkId: "c-stored-wall",
+        quote: "Private Copy debt was $914,200.",
+      },
+      {
+        sentence: "Margin was 25%.",
+        verdict: "contradicted",
+        checkId: "c-open",
+        quote: "Open Report states margin was 18%.",
+      },
+    ];
+
+    expect(await askToFix(agent, "mind", editorState, sentences)).toBe(true);
+    const asked = ask.mock.calls[0]?.[1] as NoteAsked;
+    expect(asked.words).toContain("Net debt was zero.");
+    expect(asked.words).toContain("Stored debt was zero.");
+    expect(asked.words).not.toContain("$914,200");
+    expect(asked.words).toContain("Open Report states margin was 18%.");
+
+    // With no kept-inside Folder, all quotes pass through untouched.
+    ask.mockClear();
+    storeState.library = { groups: [], documentWalls: {} };
+    expect(await askToFix(agent, "mind", editorState, sentences)).toBe(true);
+    const openAsked = ask.mock.calls[0]?.[1] as NoteAsked;
+    expect(openAsked.words).toContain("$914,200");
+    expect(openAsked.words).toContain("Open Report states margin was 18%.");
   });
 });
