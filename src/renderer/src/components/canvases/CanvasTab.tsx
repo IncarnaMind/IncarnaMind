@@ -170,9 +170,10 @@ function pressHere(element: HTMLElement | null, key: CanvasKey): void {
 }
 
 /**
- * The `<webview>` itself, made by hand: its attributes are all in place before it is attached, and
- * `allowpopups` is one React would leave out. It lets a page's new window reach the main process,
- * which refuses it and offers its address to the User.
+ * The `<webview>` itself, made by hand: its initial attributes are all in place before it is
+ * attached (`title` updates in place on language changes without remounting), and `allowpopups`
+ * is one React would leave out. It lets a page's new window reach the main process, which refuses
+ * it and offers its address to the User.
  */
 function CanvasFrameView({
   url,
@@ -185,14 +186,15 @@ function CanvasFrameView({
 }) {
   const holder = useRef<HTMLDivElement>(null);
   const frameElement = useRef<HTMLElement | null>(null);
+  const titleRef = useRef(title);
+  titleRef.current = title;
   useLayoutEffect(() => {
     const element = document.createElement("webview");
     element.setAttribute("partition", CANVAS_PARTITION);
     element.setAttribute("allowpopups", "");
+    element.setAttribute("title", titleRef.current);
     element.dataset.testid = "canvas-frame";
-    // A Canvas without its own background renders on white paper in both themes, as a printed page
-    // would; a page that sets its own colours paints over it, while the tab's header follows the theme.
-    element.className = "flex h-full w-full bg-white [color-scheme:light]";
+    element.className = "flex h-full w-full";
     element.setAttribute("src", url);
     holder.current?.append(element);
     frameElement.current = element;
@@ -206,5 +208,5 @@ function CanvasFrameView({
   useLayoutEffect(() => {
     frameElement.current?.setAttribute("title", title);
   }, [title]);
-  return <div ref={holder} className="flex min-h-0 min-w-0 flex-1 bg-white [color-scheme:light]" />;
+  return <div ref={holder} className="flex min-h-0 min-w-0 flex-1" />;
 }
