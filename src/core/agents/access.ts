@@ -126,7 +126,7 @@ import {
 } from "../api";
 import type { CheckRecord } from "../checkRecord";
 import { plainText } from "../conversations/search";
-import type { CitationSource } from "../documents";
+import { type CitationSource, MAX_NAME_LENGTH } from "../documents";
 import { keywordTerms } from "../documents/keywords";
 import { MAX_NAMED_PARTIAL, notReadSummary } from "../documents/notRead";
 import type { SearchPage, WindowedPassage } from "../documents/search";
@@ -4115,8 +4115,11 @@ export function createAgentAccess(
     if (typeof value !== "string" || value.trim() === "") {
       throw new AgentRefusedError("invalid", `${what} must be text.`);
     }
-    if (value.length > 200) {
-      throw new AgentRefusedError("invalid", `${what} is longer than 200 characters.`);
+    if (value.length > MAX_NAME_LENGTH) {
+      throw new AgentRefusedError(
+        "invalid",
+        `${what} is longer than ${MAX_NAME_LENGTH} characters.`,
+      );
     }
     return value;
   };

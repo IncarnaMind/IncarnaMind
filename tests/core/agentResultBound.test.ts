@@ -401,28 +401,43 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(started.maxLines).toBe(OPENCODE_TOOL_OUTPUT.max_lines);
     expect(started.maxLines).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
 
-    // Every verified version >= 2.4.2 takes the derived bound; outside runs never do.
-    for (const version of ["2.4.2", "2.4.3", "2.5.0", "3.0.0"]) {
+    // Every canonical verified version >= 2.4.2 takes the derived bound; outside runs never do.
+    for (const version of ["2.4.2", "2.4.3", "2.5.0", "2.10.0", "3.0.0", "10.0.0"]) {
       expect(opencodeHonoursToolOutput(version)).toBe(true);
       expect(partBoundFor("opencode", true, version)).toEqual(started);
       expect(partBoundFor("opencode", false, version)).toEqual(fallback);
     }
 
-    // Any older, pre-release, malformed, empty, or absent version stays on 48,000.
+    // Any older, pre-release, leading-zero, whitespace-padded, extra-text, malformed, empty, or absent version stays on 48,000.
     for (const version of [
       undefined,
       null,
       "",
       " ",
       "unknown",
+      "0.0.0",
       "1.14.23",
       "2.1.4",
       "2.4.1",
+      "02.4.2",
+      "2.04.2",
+      "2.4.02",
+      "00.4.2",
+      "2.4.00",
+      " 2.4.2",
+      "2.4.2 ",
+      " 2.4.2 ",
+      "2.4.2\n",
       "2.4.2-rc.1",
+      "2.4.2+build.1",
+      "2.4.2.0",
+      "2.4",
       "v2.4.2",
+      "+2.4.2",
+      "99999999999999999999.0.0",
     ]) {
-      expect(opencodeHonoursToolOutput(version)).toBe(false);
-      expect(partBoundFor("opencode", true, version)).toEqual(fallback);
+      expect(opencodeHonoursToolOutput(version), String(version)).toBe(false);
+      expect(partBoundFor("opencode", true, version), String(version)).toEqual(fallback);
     }
 
     // A result at the exact derived byte cap fits both bytes and lines, and stays strictly below max_bytes.

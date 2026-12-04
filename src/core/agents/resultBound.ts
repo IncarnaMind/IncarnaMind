@@ -54,11 +54,14 @@ const OPENCODE_STARTED_PART_BOUND: ResultBound = {
   maxLines: OPENCODE_TOOL_OUTPUT.max_lines,
 };
 
+const CANONICAL_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
 function parseStableSemver(version: string | null | undefined): [number, number, number] | null {
   if (typeof version !== "string") return null;
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
+  const match = CANONICAL_SEMVER.exec(version);
   if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  const parts: [number, number, number] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  return parts.every(Number.isSafeInteger) ? parts : null;
 }
 
 /** Whether an OpenCode version reported at ACP `initialize` is verified to honour `tool_output`. */

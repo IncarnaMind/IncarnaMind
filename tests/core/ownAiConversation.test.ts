@@ -8512,7 +8512,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(request?.instructions).not.toContain("the note this message names");
     expect(request?.instructions).toContain("¶0+");
     expect(request?.instructions).toMatch(
-      /asking a question or for an answer[\s\S]*changes no Note[\s\S]*written into a Note/i,
+      /asking a question or for an answer[\s\S]*changes no Note[\s\S]*written into a Note, even when phrased as a question/i,
     );
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
     expect(request?.prompt).not.toContain("the User asks:");

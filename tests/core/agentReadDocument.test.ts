@@ -8,6 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { READ_PART_TOKENS } from "../../src/core/agents/access";
 import { estimateTokens } from "../../src/core/answers/context";
 import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
+import { MAX_NAME_LENGTH } from "../../src/core/documents";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import {
@@ -426,17 +427,29 @@ describe("an agent reading a Document", () => {
     const srcB = await createSourceFolder();
     const srcWalled = await createSourceFolder();
 
-    const [harbour, auditTwo, dupA, uuidNamed, renamedDoc] = await addAndProcess(core, [
-      await writeSourceFile(
-        srcA,
-        "Harbour report.md",
-        "# Harbour report\n\nBudget is 5,840,200.\n",
-      ),
-      await writeSourceFile(srcA, "Second audit.md", "# Second audit\n\nCrane uptime is 89.2%.\n"),
-      await writeSourceFile(srcA, "Shared brief.md", "# Shared brief A\n\nFrom operations.\n"),
-      await writeSourceFile(srcA, "Uuid host.md", "# UUID host\n\nNamed like a UUID.\n"),
-      await writeSourceFile(srcA, "old-draft.md", "# Board Pack\n\nRenamed document text.\n"),
-    ]);
+    const [harbour, auditTwo, dupA, uuidNamed, renamedDoc, longNamedDoc] = await addAndProcess(
+      core,
+      [
+        await writeSourceFile(
+          srcA,
+          "Harbour report.md",
+          "# Harbour report\n\nBudget is 5,840,200.\n",
+        ),
+        await writeSourceFile(
+          srcA,
+          "Second audit.md",
+          "# Second audit\n\nCrane uptime is 89.2%.\n",
+        ),
+        await writeSourceFile(srcA, "Shared brief.md", "# Shared brief A\n\nFrom operations.\n"),
+        await writeSourceFile(srcA, "Uuid host.md", "# UUID host\n\nNamed like a UUID.\n"),
+        await writeSourceFile(srcA, "old-draft.md", "# Board Pack\n\nRenamed document text.\n"),
+        await writeSourceFile(
+          srcA,
+          "long-title.md",
+          "# Long Title\n\nExact 500-char Document name.\n",
+        ),
+      ],
+    );
     const [dupB] = await addAndProcess(core, [
       await writeSourceFile(srcB, "Shared brief.md", "# Shared brief B\n\nFrom archive.\n"),
     ]);
@@ -451,6 +464,7 @@ describe("an agent reading a Document", () => {
       !dupB ||
       !uuidNamed ||
       !renamedDoc ||
+      !longNamedDoc ||
       !walledSecret ||
       !walledDup
     ) {
@@ -458,10 +472,13 @@ describe("an agent reading a Document", () => {
     }
 
     const fakeUuidName = "22222222-2222-4222-8222-222222222222";
+    const maxLengthName = `Harbour ${"x".repeat(MAX_NAME_LENGTH - "Harbour ".length)}`;
+    expect(maxLengthName).toHaveLength(MAX_NAME_LENGTH);
     await core.renameDocument(uuidNamed.id, fakeUuidName);
     await core.renameDocument(renamedDoc.id, "Board Pack");
+    await core.renameDocument(longNamedDoc.id, maxLengthName);
 
-    for (const doc of [harbour, auditTwo, dupA, uuidNamed, renamedDoc]) {
+    for (const doc of [harbour, auditTwo, dupA, uuidNamed, renamedDoc, longNamedDoc]) {
       await core.assignDocumentGroup(doc.id, folderA.id);
     }
     await core.assignDocumentGroup(dupB.id, folderB.id);
@@ -587,6 +604,44 @@ describe("an agent reading a Document", () => {
         });
         expect(byOldFile.isError).toBe(true);
         expect(resultText(byOldFile)).toBe(resultText(unknownSingle));
+
+        // 9. Exact name at MAX_NAME_LENGTH (500 chars) succeeds; MAX_NAME_LENGTH + 1 is refused.
+        const atMaxSingle = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: maxLengthName },
+        });
+        expect(atMaxSingle.isError).toBeFalsy();
+        expect((atMaxSingle.structuredContent as Read).documentId).toBe(longNamedDoc.id);
+        expect(resultText(atMaxSingle)).toContain("Exact 500-char Document name.");
+
+        const atMaxMany = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: [maxLengthName, "Harbour report"] },
+        });
+        expect(atMaxMany.isError).toBeFalsy();
+        const atMaxManyBody = atMaxMany.structuredContent as {
+          documents: { documentId: string }[];
+        };
+        expect(atMaxManyBody.documents.map((d) => d.documentId)).toEqual([
+          longNamedDoc.id,
+          harbour.id,
+        ]);
+
+        const overMax = `${maxLengthName}x`;
+        expect(overMax).toHaveLength(MAX_NAME_LENGTH + 1);
+        const overMaxSingle = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: overMax },
+        });
+        expect(overMaxSingle.isError).toBe(true);
+        expect(resultText(overMaxSingle)).toContain(`longer than ${MAX_NAME_LENGTH} characters`);
+
+        const overMaxMany = await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: [overMax] },
+        });
+        expect(overMaxMany.isError).toBe(true);
+        expect(resultText(overMaxMany)).toContain(`longer than ${MAX_NAME_LENGTH} characters`);
       } finally {
         await agent.close();
       }
