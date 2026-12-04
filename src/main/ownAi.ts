@@ -1165,9 +1165,7 @@ export function createOwnAi({
       let version =
         identity !== null && qwenPassed?.identity === identity ? qwenPassed.version : "";
       if (version === "") {
-        const checked = await qwenVersion(path, request.signal, {
-          ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
-        });
+        const checked = await qwenVersion(path, request.signal);
         if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
         version = checked.version;
       }

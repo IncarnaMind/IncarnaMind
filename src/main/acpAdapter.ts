@@ -1623,7 +1623,7 @@ export async function runAcpSealedCheck(
     ): OwnAiEnd | undefined => {
       if (!rpc) return undefined;
       const from = text(params.sessionId);
-      if (sessionId === null || (from !== "" && from !== sessionId)) {
+      if (sessionId === null || from !== sessionId) {
         rpc.respond(id, asks.refusal(params));
         return stray("a permission ask outside this check session");
       }
@@ -1644,8 +1644,12 @@ export async function runAcpSealedCheck(
     const handleSessionUpdate = (params: Record<string, unknown>): OwnAiEnd | undefined => {
       if (sessionId === null) return undefined;
       const from = text(params.sessionId);
-      if (from !== "" && from !== sessionId) {
-        return stray("a session update for another session");
+      if (from !== sessionId) {
+        return stray(
+          from === ""
+            ? "a session update with no session id"
+            : "a session update for another session",
+        );
       }
       const update = object(params.update);
       const kind = text(update.sessionUpdate);
@@ -1826,7 +1830,6 @@ export interface AcpProbeOptions {
   args: readonly string[];
   cwd?: string;
   env?: Record<string, string>;
-  replaceEnv?: boolean;
   signal?: AbortSignal;
   notedProcesses?: string;
   timeoutMs?: number;
@@ -1845,7 +1848,6 @@ export async function probeAcp(options: AcpProbeOptions): Promise<boolean> {
     child = await processes.spawn(options.path, [...options.args], {
       cwd: options.cwd ?? tmpdir(),
       ...(options.env && { env: options.env }),
-      ...(options.replaceEnv && { replaceEnv: true }),
       processGroup: true,
     });
   } catch {

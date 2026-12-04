@@ -34,7 +34,7 @@ export const SEALED_CHECK_LOCALE_ENV = [
   "LC_TIME",
 ] as const;
 
-/** Network-path variables a sealed Check inherits so the User's own proxy and extra CAs work. */
+/** Network-path variables a sealed Check inherits so the User's own proxy and CA trust work. */
 export const SEALED_CHECK_NETWORK_ENV = [
   "HTTPS_PROXY",
   "HTTP_PROXY",
@@ -43,6 +43,7 @@ export const SEALED_CHECK_NETWORK_ENV = [
   "http_proxy",
   "no_proxy",
   "NODE_EXTRA_CA_CERTS",
+  "NODE_USE_SYSTEM_CA",
 ] as const;
 
 /** Windows variables needed to start a child process and resolve `.cmd` shims. */
@@ -55,15 +56,13 @@ export const SEALED_CHECK_WINDOWS_PLATFORM_ENV = [
 ] as const;
 
 /**
- * Environment variables confining a child process's home, AppData, XDG folders, and temporary
+ * Environment variables confining a child process's home, XDG folders, and temporary
  * writes strictly inside a per-run scratch folder (#4049, ADR-0037).
  */
 export function isolatedHomeEnv(homeDir: string, tmpDir: string): Environment {
   return {
     HOME: homeDir,
     USERPROFILE: homeDir,
-    APPDATA: join(homeDir, "AppData", "Roaming"),
-    LOCALAPPDATA: join(homeDir, "AppData", "Local"),
     TMPDIR: tmpDir,
     TMP: tmpDir,
     TEMP: tmpDir,
@@ -130,7 +129,10 @@ export function buildSealedCheckEnv(options: SealedCheckEnvOptions): Environment
     for (const [name, value] of Object.entries(extra)) env[name] = value;
   }
   // Scratch home, AppData, XDG, and temp always win over anything in `source` or `extra`.
-  Object.assign(env, isolatedHomeEnv(homeDir, tmpDir));
+  Object.assign(env, isolatedHomeEnv(homeDir, tmpDir), {
+    APPDATA: join(homeDir, "AppData", "Roaming"),
+    LOCALAPPDATA: join(homeDir, "AppData", "Local"),
+  });
   return env;
 }
 

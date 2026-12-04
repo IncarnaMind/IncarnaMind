@@ -17,7 +17,7 @@ import {
 } from "./acpManagedSettings";
 import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
-import { buildSealedCheckEnv, type Environment } from "./processes";
+import { buildSealedCheckEnv, type Environment, isolatedHomeEnv } from "./processes";
 
 /** Lowest Qwen Code version probed with ACP v1 and `--disable-mcp-server`. */
 export const LOWEST_QWEN = "0.29.1";
@@ -28,6 +28,11 @@ export const QWEN_SEALED_CREDENTIAL_ENV = [
   "OPENAI_BASE_URL",
   "OPENAI_MODEL",
   "QWEN_MODEL",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_MODEL",
+  "GEMINI_API_KEY",
+  "GEMINI_MODEL",
 ] as const;
 
 /** Fixed Qwen Code switches keeping telemetry, usage statistics, and update checks off. */
@@ -281,77 +286,46 @@ export type QwenVersionResult =
   | { kind: "too-old"; found: string; lowest: string }
   | { kind: "unsupported"; found?: string };
 
-export interface QwenVersionOptions {
+export interface QwenSealedVersionScope {
   /** Existing scratch home to run `--version` inside (shared with a sealed Check). */
-  cwd?: string;
+  cwd: string;
   /** Prebuilt allowlisted environment to pass with `replaceEnv: true` (shared with a sealed Check). */
-  env?: Environment;
-  /** Parent folder for temporary scratch creation when `cwd`/`env` are not provided. */
-  scratchRoot?: string;
+  env: Environment;
 }
 
 /**
- * Checks `qwen --version` against `LOWEST_QWEN` using the allowlisted environment and a scratch
- * home (reading nothing under `~/.qwen` or `~/.env`), requiring the whole trimmed stdout to be the
- * version string (ADR-0037).
+ * Checks `qwen --version` against `LOWEST_QWEN` with no model call, requiring the whole trimmed
+ * stdout to be the version string. Without `sealed`, runs in the login shell's environment for
+ * status and Note conversations; when `sealed` is supplied (from `prepareQwenSealedCheck`), runs
+ * inside that scratch home with `replaceEnv: true` (ADR-0037).
  */
 export async function qwenVersion(
   path: string,
   signal?: AbortSignal,
-  options: QwenVersionOptions = {},
+  sealed?: QwenSealedVersionScope,
 ): Promise<QwenVersionResult> {
-  let rawScratch: string | null = null;
-  let cwd = options.cwd;
-  let env = options.env;
-  try {
-    if (cwd === undefined || env === undefined) {
-      const root = options.scratchRoot ?? tmpdir();
-      if (options.scratchRoot !== undefined) await mkdir(root, { recursive: true, mode: 0o700 });
-      rawScratch = await mkdtemp(join(root, "incarnamind-qwen-ver-"));
-      const scratch = await realpath(rawScratch);
-      await chmod(scratch, 0o700);
-      const { scratchHome, scratchTmp, scratchQwenDir } = await writeQwenScratchHome(scratch);
-      cwd = scratchHome;
-      env = buildQwenSealedEnv(
-        await processes.environment(),
-        scratchHome,
-        scratchTmp,
-        scratchQwenDir,
-      );
-    }
-    const result = await short(path, ["--version"], {
-      cwd,
-      env,
-      replaceEnv: true,
-      ...(signal && { signal }),
-    });
-    if (result.kind === "absent") return { kind: "absent" };
-    if (result.kind !== "exited" || result.code !== 0) {
-      return { kind: "unsupported" };
-    }
-    const parsed = parseExactSemver(result.stdout);
-    if (!parsed) {
-      const raw = result.stdout.trim();
-      return { kind: "unsupported", ...(raw !== "" && { found: raw }) };
-    }
-    if (older(parsed.core, LOWEST_QWEN)) {
-      return { kind: "too-old", found: parsed.version, lowest: LOWEST_QWEN };
-    }
-    return { kind: "ok", version: parsed.version };
-  } catch (error) {
-    console.warn("Could not prepare scratch folder for Qwen Code version check:", error);
+  const result = await short(path, ["--version"], {
+    ...(sealed && { cwd: sealed.cwd, env: sealed.env, replaceEnv: true }),
+    ...(signal && { signal }),
+  });
+  if (result.kind === "absent") return { kind: "absent" };
+  if (result.kind !== "exited" || result.code !== 0) {
     return { kind: "unsupported" };
-  } finally {
-    if (rawScratch !== null) {
-      await rm(rawScratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
-    }
   }
+  const parsed = parseExactSemver(result.stdout);
+  if (!parsed) {
+    const raw = result.stdout.trim();
+    return { kind: "unsupported", ...(raw !== "" && { found: raw }) };
+  }
+  if (older(parsed.core, LOWEST_QWEN)) {
+    return { kind: "too-old", found: parsed.version, lowest: LOWEST_QWEN };
+  }
+  return { kind: "ok", version: parsed.version };
 }
 
 /**
  * Verifies `qwen --acp` answers ACP v1 `initialize` with no model call, no session opened,
- * usage statistics and catalog refreshes disabled, allowlisted environment, and zero writes to the
- * User's own `~/.qwen`.
+ * usage statistics and catalog refreshes disabled, and zero writes to the User's own `~/.qwen`.
  */
 export async function probeQwenAcp(
   path: string,
@@ -367,22 +341,16 @@ export async function probeQwenAcp(
     const scratch = await realpath(rawScratch);
     await chmod(scratch, 0o700);
     const { scratchHome, scratchTmp, scratchQwenDir } = await writeQwenScratchHome(scratch);
-    const env = buildSealedCheckEnv({
-      source: await processes.environment(),
-      homeDir: scratchHome,
-      tmpDir: scratchTmp,
-      extra: {
-        QWEN_HOME: scratchQwenDir,
-        ...QWEN_SEALED_RUNTIME_ENV,
-      },
-    });
     return await probeAcp({
       agent: "Qwen Code",
       path,
       args: ["--acp"],
       cwd: scratchHome,
-      env,
-      replaceEnv: true,
+      env: {
+        ...isolatedHomeEnv(scratchHome, scratchTmp),
+        QWEN_HOME: scratchQwenDir,
+        ...QWEN_SEALED_RUNTIME_ENV,
+      },
       ...(signal && { signal }),
       ...(notedProcesses && { notedProcesses }),
     });
@@ -403,9 +371,7 @@ export async function qwenStatus(
   notedProcesses?: string,
   scratchRoot?: string,
 ): Promise<{ status: OwnAiStatus; version?: string }> {
-  const version = await qwenVersion(path, signal, {
-    ...(scratchRoot !== undefined && { scratchRoot }),
-  });
+  const version = await qwenVersion(path, signal);
   if (version.kind === "absent") return { status: { kind: "missing" } };
   if (version.kind === "too-old") {
     return { status: { kind: "too-old", found: version.found, lowest: version.lowest } };

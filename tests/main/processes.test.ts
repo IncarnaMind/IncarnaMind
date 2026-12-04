@@ -198,6 +198,7 @@ describe("The login-shell environment", () => {
       NO_PROXY: "localhost",
       no_proxy: "127.0.0.1",
       NODE_EXTRA_CA_CERTS: "/etc/ssl/custom-ca.pem",
+      NODE_USE_SYSTEM_CA: "1",
       NODE_OPTIONS: "--require /tmp/hook.js",
       NODE_PATH: "/tmp/modules",
       NODE_TLS_REJECT_UNAUTHORIZED: "0",
@@ -270,6 +271,7 @@ describe("The login-shell environment", () => {
         Pathext: ".COM;.EXE;.BAT;.CMD",
         SystemDrive: "C:",
         https_proxy: "http://127.0.0.1:8080",
+        node_use_system_ca: "1",
         NODE_OPTIONS: "--require evil.js",
       },
       homeDir: "C:\\scratch\\home",
@@ -282,6 +284,7 @@ describe("The login-shell environment", () => {
     }
     expect(winBuilt.HTTPS_PROXY).toBe("http://127.0.0.1:8080");
     expect(winBuilt.https_proxy).toBeUndefined();
+    expect(winBuilt.NODE_USE_SYSTEM_CA).toBe("1");
     expect(winBuilt.NODE_OPTIONS).toBeUndefined();
     expect(SEALED_CHECK_LOCALE_ENV).toContain("LANG");
     expect(SEALED_CHECK_LOCALE_ENV).toContain("LC_ALL");

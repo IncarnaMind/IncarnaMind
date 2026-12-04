@@ -9330,7 +9330,8 @@ export const zhCN = {
   "agents.asked.short.unkept": "部分未核对",
   "agents.asked.short.unavailable": "无法核对",
   "agents.asked.problem.timeout": "{agent} 超过 30 分钟仍未完成，核对已停止。再试一次。",
-  "agents.asked.problem.signed-out.apiKey": "{agent} 在这里没有配置 API 密钥。检查设置后再试一次。",
+  "agents.asked.problem.signed-out.apiKey":
+    "{agent} 在这里没有配置 API 密钥。检查它的设置后再试一次。",
   "agents.asked.problem.isolation.apiKey": "{agent} 尝试执行这次请求以外的操作，已停止。",
   "agents.ownCheck.openSettings": "打开设置",
   "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
