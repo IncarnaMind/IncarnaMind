@@ -381,13 +381,18 @@ export const CHECK_RECORD_NAMES = 20;
  * The lines the check record's summary holds: the count, then each file with why, at most
  * `CHECK_RECORD_NAMES` of them and a last line for the rest (#740).
  */
-export function unreadRecordLines(files: readonly UnreadFile[], t: Translate): string[] {
+export function unreadRecordLines(
+  files: readonly UnreadFile[],
+  t: Translate,
+  unnamed = 0,
+): string[] {
+  const total = files.length + unnamed;
   const shown = files.slice(0, CHECK_RECORD_NAMES).map((file) => unreadFileText(file, t));
-  const left = files.length - shown.length;
+  const left = total - shown.length;
   return [
-    unreadCountText(files, t),
+    t(total === 1 ? "unread.count.one" : "unread.count", { count: total }),
     ...shown,
-    ...(left > 0 ? [t("unread.more", { count: left })] : []),
+    ...(left > 0 && shown.length > 0 ? [t("unread.more", { count: left })] : []),
   ];
 }
 

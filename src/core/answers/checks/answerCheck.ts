@@ -74,6 +74,8 @@ export interface SupportResult {
   found?: readonly FoundPassage[];
   /** That look gave this result: the sentence was checked in the Answer's whole scope. */
   looked?: true;
+  /** Document ids read in the batch (and any scope look) that produced `verdict` (#4050). */
+  readDocuments?: readonly string[];
 }
 
 /** A sentence its batch read Unsupported, for the look in the Answer's scope. */
@@ -746,13 +748,29 @@ export function createAnswerCheck(options: AnswerCheckOptions) {
         for (const sentence of batch) settle(sentence, null, reply);
         return;
       }
+      const batchDocuments = [
+        ...new Set([
+          ...batchPassages(batch).flatMap((passage) =>
+            passage.documentId ? [passage.documentId] : [],
+          ),
+          ...batch.flatMap((sentence) =>
+            sentence.found.flatMap((citation) =>
+              citation.documentId ? [citation.documentId] : [],
+            ),
+          ),
+        ]),
+      ];
       for (const [index, sentence] of batch.entries()) {
         const verdict = reply.get(index + 1);
         if (sentence.place) {
           judgedUncited(sentence.place, verdict, batch);
           continue;
         }
-        const support = supportOf(verdict);
+        const rawSupport = supportOf(verdict);
+        const support =
+          rawSupport && batchDocuments.length > 0
+            ? { ...rawSupport, readDocuments: batchDocuments }
+            : rawSupport;
         if (support?.check === "unsupported" && options.look)
           unsupported.push({ sentence, support });
         else settle(sentence, support, null, verdict !== undefined);
@@ -789,6 +807,9 @@ export function createAnswerCheck(options: AnswerCheckOptions) {
                 signal: input.signal,
               });
               if (looked) {
+                const readDocuments = [
+                  ...new Set([...(support.readDocuments ?? []), ...(looked.readDocuments ?? [])]),
+                ];
                 result = {
                   check: looked.check,
                   // Still Unsupported, it keeps the line its batch or a rule gave it.
@@ -799,6 +820,7 @@ export function createAnswerCheck(options: AnswerCheckOptions) {
                   ...(looked.unsupported && { unsupported: looked.unsupported }),
                   ...(looked.check === "found" &&
                     looked.found.length > 0 && { found: looked.found }),
+                  ...(readDocuments.length > 0 && { readDocuments }),
                   looked: true,
                 };
               }
