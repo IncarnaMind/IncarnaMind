@@ -36,6 +36,7 @@ import {
   meetingTextItems,
   nameGroups,
   noteGroup,
+  opensInPreview,
   type PaletteGroup,
   type PaletteItem,
   rankedNamesAndActions,
@@ -228,6 +229,8 @@ function Palette() {
 
   const items = [...groups, ...asking].flatMap((group) => group.items);
   const active = activeOf(items, activeKey, waiting);
+  const previewable = opensInPreview(active);
+  const opensTab = previewable || (active?.kind === "object" && active.ref.kind === "canvas");
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the option chosen now is when to scroll, not what is read.
   useLayoutEffect(() => {
@@ -360,10 +363,21 @@ function Palette() {
           )
         )}
       </div>
-      <div className="flex h-9 shrink-0 items-center gap-4 border-t border-rule px-4 text-small whitespace-nowrap text-ink-meta">
+      <div
+        data-testid="palette-hints"
+        className="flex h-9 shrink-0 items-center gap-3 border-t border-rule px-4 text-small whitespace-nowrap text-ink-meta"
+      >
         <Hint keys="↑↓" label={t("palette.hint.move")} />
-        <Hint keys={keysHere("Enter")} label={t("palette.hint.open")} />
-        <Hint keys={keysHere("CmdOrCtrl+Enter")} label={t("palette.hint.openTab")} />
+        <Hint
+          keys={keysHere("Enter")}
+          label={t(previewable ? "palette.hint.preview" : "palette.hint.open")}
+        />
+        {opensTab && (
+          <Hint
+            keys={keysHere("CmdOrCtrl+Enter")}
+            label={t(previewable ? "palette.hint.keepTab" : "palette.hint.openTab")}
+          />
+        )}
         <span className="ml-auto min-w-0 truncate">{t("palette.hint.actionsOnly")}</span>
       </div>
     </dialog>

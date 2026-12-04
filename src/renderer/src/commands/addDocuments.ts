@@ -14,14 +14,13 @@ export const addDocumentCommands: readonly Command[] = [
     keywords: ["documents.add.keywords"],
     group: "main",
     reversible: true,
-    run: () => store().pickDocuments(),
+    run: () => store().pickDocumentsOrFolder(),
   },
-  // The one way in on day one (#1942): files and a folder are the same question.
+  // Kept for callers that invoke the combined picker by id; ⌘K lists documents.add once.
   {
     id: "documents.addFilesOrFolder",
-    // It waits for the User's choice in a file picker; the assistant adds a folder's files itself.
     assistant: false,
-    // What this computer's dialog does: files and a folder on macOS, files elsewhere (#1942).
+    palette: false,
     label: (_ctx, t) => t(addFilesLabel()),
     keywords: ["documents.add.keywords"],
     group: "main",

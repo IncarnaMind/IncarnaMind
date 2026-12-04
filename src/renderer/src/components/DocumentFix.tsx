@@ -118,9 +118,18 @@ export function DocumentFix({
       </ViewerMessage>
     );
   }
+  const showDot = document.status === "failed" && document.failure?.reason !== "pages-unread";
   return (
     <div data-testid="library-fix" className="pl-6 text-ui leading-5 text-ink-meta">
-      <p data-testid="library-fix-reason">{reason}</p>
+      <p data-testid="library-fix-reason">
+        {showDot && (
+          <span
+            aria-hidden="true"
+            className="mr-1.5 mb-px inline-block size-1.5 rounded-full bg-attention align-middle"
+          />
+        )}
+        {reason}
+      </p>
       {failedLine && <p>{failedLine}</p>}
       {actions.length > 0 && (
         <MetaLine
