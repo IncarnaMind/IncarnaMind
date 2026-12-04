@@ -421,6 +421,15 @@ export function createAgents(options: AgentsOptions) {
 
   const turnedOn = () => options.readValue(ENABLED_KEY) === true;
   const enabled = () => options.offered && turnedOn();
+  const hasHostedProgram = () =>
+    options.offered &&
+    livePairings().some(
+      (each) =>
+        each.client !== null &&
+        isNoteConversationClient(each.client) &&
+        options.consent.allows("hosted-agents", serviceOf(each)),
+    );
+  const shouldListen = () => enabled() || hasHostedProgram();
   const say = options.access.say;
 
   const livePairings = () =>
@@ -675,12 +684,12 @@ export function createAgents(options: AgentsOptions) {
     if (closed) throw refusal("off");
     const pairing = findPairing(pairingId);
     if (!pairing) throw refusal("unpaired");
-    if (!enabled()) throw refusal("off");
+    if (hosted ? !options.offered : !enabled()) throw refusal("off");
     if (options.localOnly()) throw refusal("local-mode");
     const service = serviceOf(pairing);
     const allowed = hosted
       ? options.consent.allows("hosted-agents", service) ||
-        options.consent.status("agents", service) === "accepted"
+        (enabled() && options.consent.status("agents", service) === "accepted")
       : options.consent.status("agents", service) === "accepted";
     if (!allowed) {
       throw refusal("consent");
@@ -1094,19 +1103,19 @@ export function createAgents(options: AgentsOptions) {
       listenProblemPath = defaultSocketProblemPath();
       throw socketError();
     }
-    if (enabled() && !listener) {
+    if (shouldListen() && !listener) {
       await syncListening();
       if (!listener) throw socketError();
-    } else if (!enabled() && listenProblem !== null) {
+    } else if (!shouldListen() && listenProblem !== null) {
       throw socketError();
     }
   };
 
-  /** Listens while connecting agents is on; stops when it is turned off. */
+  /** Listens while connecting agents or any hosted program is on; stops when neither is on. */
   const syncListening = (): Promise<void> => {
     listening = listening.then(async () => {
       if (closed) return;
-      if (enabled() && !listener) {
+      if (shouldListen() && !listener) {
         try {
           const opened = await listenForAgents(options.socketPath, serve, {
             signal: closing.signal,
@@ -1136,7 +1145,7 @@ export function createAgents(options: AgentsOptions) {
           // Another copy of IncarnaMind on this data folder is listening already, or the socket can't open.
           options.reportError(error);
         }
-      } else if (!enabled() && listener) {
+      } else if (!shouldListen() && listener) {
         listenProblem = null;
         listenProblemPath = null;
         await stopListening();
@@ -1264,6 +1273,9 @@ export function createAgents(options: AgentsOptions) {
     /** Rejects unless IncarnaMind's local agent socket can be reached (#3598). */
     ensureReachable,
 
+    /** Starts or stops the local listener to match outside-agent and hosted-program state. */
+    syncListening,
+
     /**
      * The agents the User can ask about this Note now (#3373): each would be let in, and reads it
      * as `read_mind` does; with no Note, each that would be let in. The one connected or used
@@ -1272,7 +1284,7 @@ export function createAgents(options: AgentsOptions) {
     askable(
       mindId: string | null,
       documentId?: string,
-      askableOptions?: { hosted?: boolean },
+      askableOptions?: { hosted?: boolean; includeTickedOnly?: boolean },
     ): AgentPairing[] {
       if (listenProblem !== null) return [];
       const mind =
@@ -1283,11 +1295,13 @@ export function createAgents(options: AgentsOptions) {
           ? pairing.lastUsedAt
           : pairing.createdAt;
       const hosted = askableOptions?.hosted === true;
+      const includeTickedOnly = askableOptions?.includeTickedOnly === true;
       return livePairings()
         .reverse()
         .filter((pairing) => {
           try {
-            const admitted = admissible(pairing.id, undefined, hosted);
+            const forHosted = hosted || (includeTickedOnly && tickedOnly.has(pairing.id));
+            const admitted = admissible(pairing.id, undefined, forHosted);
             const deps = lendingIn(admitted, mindId);
             const reached = reachedFolders(deps, admitted);
             if (mind && !pairingReaches(deps, admitted, mind, reached)) return false;
@@ -1442,16 +1456,20 @@ export function createAgents(options: AgentsOptions) {
         .then(async () => {
           const existing = livePairings().filter((each) => each.client === clientInput);
           if (onInput) {
-            if (!turnedOn()) {
-              await this.setEnabled(true);
+            if (!isSocketPathUsable(options.socketPath)) {
+              listenProblem = isWindowsPipe(options.socketPath) ? "untrusted" : "too-long";
+              listenProblemPath = defaultSocketProblemPath();
+              throw socketError();
             }
             let newlyConnected = false;
+            let createdId: string | null = null;
+            const previousConsents: ReturnType<typeof options.consent.choose>[] = [];
             if (existing.length === 0) {
               const taken = new Set(livePairings().map((each) => each.name.toLocaleLowerCase()));
               let name = def.name;
               for (let n = 2; taken.has(name.toLocaleLowerCase()); n += 1)
                 name = `${def.name} ${n}`;
-              await connectPairing(
+              const created = await connectPairing(
                 {
                   name,
                   client: clientInput,
@@ -1460,21 +1478,37 @@ export function createAgents(options: AgentsOptions) {
                 },
                 { tickedOnly: true, hostedOnly: true },
               );
+              createdId = created.pairing.id;
               newlyConnected = true;
             } else {
               for (const pairing of existing) {
-                options.consent.choose(["hosted-agents"], agentServiceOf(pairing));
+                previousConsents.push(
+                  options.consent.choose(["hosted-agents"], agentServiceOf(pairing)),
+                );
+              }
+            }
+            await syncListening();
+            if (!listener) {
+              if (createdId !== null) {
+                await disconnectPairing(createdId, { keepConversations: true });
+              } else {
+                for (const prevConsent of previousConsents) options.consent.putBack(prevConsent);
               }
               changed();
+              throw socketError();
             }
+            if (!newlyConnected) changed();
             return { settings: settings(), newlyConnected };
           }
           for (const pairing of existing) {
             options.consent.revoke("hosted-agents", serviceOf(pairing).id);
+          }
+          for (const pairing of existing) {
             if (tickedOnly.has(pairing.id)) {
               await disconnectPairing(pairing.id, { keepConversations: true });
             }
           }
+          await syncListening();
           changed();
           return { settings: settings(), newlyConnected: false };
         });

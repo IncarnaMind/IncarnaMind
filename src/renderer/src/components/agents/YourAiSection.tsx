@@ -72,7 +72,12 @@ export function useAgentsRead(): AgentsRead {
   const [clientsFailed, setClientsFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [switchShown, setSwitchShown] = useState(false);
-  if (!switchShown && settings && !settings.enabled && settings.pairings.length > 0) {
+  if (
+    !switchShown &&
+    settings &&
+    !settings.enabled &&
+    settings.pairings.some((each) => !(settings.tickedOnly ?? []).includes(each.id))
+  ) {
     setSwitchShown(true);
   }
   // A failed read stays said until one succeeds: the page doesn't go blank while Try again waits.

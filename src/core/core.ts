@@ -8244,6 +8244,7 @@ export function createCore(adapters: CoreAdapters): Core {
       if (pairing && consent.allows("hosted-agents", serviceOf(pairing))) continue;
       void ownAiConversations.stopPairing(pairingId);
     }
+    void agents.syncListening();
     events.emit("agents.changed", agents.settings());
   });
   ownAiConversations
@@ -10820,7 +10821,9 @@ export function createCore(adapters: CoreAdapters): Core {
         : available;
     },
     listAgentsToAsk: async (mindId, documentId) =>
-      agents.askable(typeof mindId === "string" && mindId !== "" ? mindId : null, documentId),
+      agents.askable(typeof mindId === "string" && mindId !== "" ? mindId : null, documentId, {
+        includeTickedOnly: true,
+      }),
     askAgent: (input) => agentAsk.ask(input),
     checkWithOwnAi(mindId, pairingId) {
       if (

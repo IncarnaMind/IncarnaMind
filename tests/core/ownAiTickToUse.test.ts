@@ -173,9 +173,10 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     const codexSettings = join(home, ".codex", "config.toml");
     const skillFile = join(home, ".agents", "skills", "incarnamind", "SKILL.md");
 
-    // 1. Tick Claude Code: enables agents, records consent, creates internal pairing, writes NOTHING.
+    // 1. Tick Claude Code: keeps ordinary outside-agent access off, records hosted consent, creates
+    // internal pairing, writes NOTHING.
     const ticked = await core.setOwnAiProgram("claude-code", true);
-    expect(ticked.enabled).toBe(true);
+    expect(ticked.enabled).toBe(false);
     expect(ticked.hostedEnabled).toEqual(["claude-code"]);
     expect(ticked.pairings).toHaveLength(1);
     expect(ticked.tickedOnly).toEqual([ticked.pairings[0]?.id]);
@@ -311,6 +312,22 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     await waitForTurns(1);
     expect(run.runs).toHaveLength(1);
     expect(run.runs[0]?.client).toBe("codex");
+
+    // When ordinary outside-agent access is turned off, ticking Claude Code on must keep
+    // `agents.enabled` false and keep an accepted external pairing's MCP calls refused.
+    await core.allowDataFlow("agents", serviceId);
+    await core.setAgentsEnabled(false);
+    const withAgentsOff = await core.setOwnAiProgram("claude-code", true);
+    expect(withAgentsOff.enabled).toBe(false);
+    const stillRefused = await externalClient.callTool({ name: "list_minds", arguments: {} });
+    expect(stillRefused.isError).toBe(true);
+    const claudeTurn = await core.askInNote({
+      mindId: note.id,
+      words: "Ask Claude with agents off",
+    });
+    expect(claudeTurn.kind).toBe("started");
+    await waitForTurns(2);
+    expect(run.runs[1]?.client).toBe("claude-code");
   });
 
   // protects=turning a program off stops active and queued turns and preserves every saved conversation, reply and Citation with zero purge calls; fails_when=unticking deletes saved conversations, drops Citations, or calls runner.purge
@@ -375,13 +392,16 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     await core.setOwnAiProgram("codex", false);
     await waitForTurns(2);
 
-    // Zero purge calls, queued follow-up never ran, and saved Turn 1 text + reply + Citation remain intact!
+    // Zero purge calls, queued follow-up never ran and transitioned to unsent (not stuck waiting),
+    // and saved Turn 1 text + reply + Citation remain intact!
     expect(run.purges).toEqual([]);
     expect(run.runs).toHaveLength(2);
     const savedAfter = await core.noteTurnsForMind(note.id);
     const turn1After = savedAfter.find((t) => t.request === "First saved question");
     expect(turn1After?.reply).toContain("212,000 riders");
     expect(turn1After?.citations.length).toBeGreaterThanOrEqual(1);
+    const queuedAfter = savedAfter.find((t) => t.request === "Queued follow-up");
+    expect(queuedAfter?.outcome).toBe("unsent");
 
     // Same guarantee for a ticked-only program (Claude Code): untick keeps saved conversation, Citation, and calls zero purge!
     run.setOnRun(null);
@@ -438,19 +458,42 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     expect(consentAsked).toContain("hosted-agents");
   });
 
-  // protects=an untargeted Note ask selects only from programs switched on and never gets blocked by a newer unticked external pairing; fails_when=an unticked external Codex pairing blocks an enabled Claude Code
+  // protects=an untargeted Note ask and its model/mode controls select only from programs switched on and never get blocked by a newer unticked external pairing; fails_when=an unticked external Codex pairing blocks an enabled Claude Code or mismatches controls
   it("picks from switched-on programs when no program is named (#4088 #6)", async () => {
     const { core, note, run, waitForTurns } = await setupEnv();
+    run.setOnRun(async (request) => {
+      if (request.client === "claude-code") {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: "sonnet",
+              resolvedModel: "sonnet",
+              displayName: "Sonnet",
+              description: "Fast",
+            },
+          ],
+        });
+      }
+      return { kind: "finished", reply: `Answered by ${request.client}.` };
+    });
     await core.setOwnAiProgram("claude-code", true);
     await core.setOwnAiProgram("codex", true);
     await core.setUpAgent({ client: "codex", folderIds: [ALL_SHARED_ID], propose: true });
     await core.setOwnAiProgram("codex", false);
 
-    // Claude Code is still On, Codex is Off (with a newer external pairing): untargeted ask runs Claude Code!
+    // Claude Code is still On, Codex is Off (with a newer external pairing): untargeted ask and
+    // its model/mode controls all select Claude Code!
     const started = await core.askInNote({ mindId: note.id, words: "Pick switched-on program" });
     expect(started.kind).toBe("started");
     await waitForTurns(1);
     expect(run.runs).toHaveLength(1);
     expect(run.runs[0]?.client).toBe("claude-code");
+
+    await core.chooseNoteMode(note.id, null, "auto");
+    const controls = await core.noteModels(note.id, null);
+    expect(controls.models.map((each) => each.value)).toEqual(["sonnet"]);
+    expect(controls.mode).toBe("auto");
+    expect(controls.chosen).toBe(true);
   });
 });

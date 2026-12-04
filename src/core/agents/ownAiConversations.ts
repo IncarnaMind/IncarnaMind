@@ -749,6 +749,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return numbering;
   };
   let checkRunSeq = 0;
+  const defaultPairing = (askable: readonly AgentPairing[]): AgentPairing | undefined => {
+    const eligible = askable.filter((each) => canRun(each));
+    if (options.isHostedEnabled) {
+      const enabledMatch = eligible.find((each) => options.isHostedEnabled?.(each) === true);
+      if (enabledMatch) return enabledMatch;
+    }
+    if (options.isHostedTakenBack) {
+      return eligible.find((each) => options.isHostedTakenBack?.(each) !== true);
+    }
+    return eligible[0];
+  };
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
   /** By turn, until it ends: the window that asked, while it is open (#3901). */
@@ -1369,17 +1380,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const existing =
       typeof requestedConversation === "string" ? conversationById(requestedConversation) : null;
     const askable = options.askable(mindId);
-    const selectUntargeted = (): AgentPairing | undefined => {
-      const eligible = askable.filter((each) => canRun(each));
-      if (options.isHostedEnabled) {
-        const enabledMatch = eligible.find((each) => options.isHostedEnabled?.(each) === true);
-        if (enabledMatch) return enabledMatch;
-      }
-      if (options.isHostedTakenBack) {
-        return eligible.find((each) => options.isHostedTakenBack?.(each) !== true);
-      }
-      return eligible[0];
-    };
     const pairing = existing
       ? askable.find(
           (each) =>
@@ -1389,7 +1389,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         )
       : pairingId !== undefined
         ? askable.find((each) => each.id === pairingId && canRun(each))
-        : selectUntargeted();
+        : defaultPairing(askable);
     const client = pairing && clientOf(pairing);
     if (!runner || !pairing || !client) return { kind: "link" };
     if (model !== undefined && !offers(client, model)) {
@@ -3061,7 +3061,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * request itself.
      */
     async runsOn(mindId: string): Promise<AgentPairing | null> {
-      const pairing = options.askable(mindId).find(canRun);
+      const pairing = defaultPairing(options.askable(mindId));
       const client = pairing && clientOf(pairing);
       if (!pairing || !client || !options.runner) return null;
       return (await options.runner.installed(client)) ? pairing : null;
@@ -3492,7 +3492,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         (existing
           ? askable.find((each) => each.id === existing.pairing_id && canRun(each))
           : undefined) ??
-        askable.find(canRun);
+        defaultPairing(askable);
       const client = pairing && clientOf(pairing);
       const models = client ? listed.get(client) : undefined;
       if (!models || !pairing || !client || options.heldBack(pairing, mindId))
@@ -3541,7 +3541,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     ): Promise<void> {
       const askable = options.askable(mindId);
       if (conversationId === null) {
-        const pairing = askable.find(canRun);
+        const pairing = defaultPairing(askable);
         const client = pairing && clientOf(pairing);
         if (!pairing || !client || !options.runner?.choosesModes(client)) return;
         if (mode === null) pendingModes.delete(pairing.id);
@@ -3652,20 +3652,35 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * revoked, keeping every saved conversation, reply, and Citation with zero purge calls.
      */
     async stopPairing(pairingId: string): Promise<void> {
-      const convIds = new Set(
-        db
-          .all<{ id: string }>(
-            "SELECT id FROM own_ai_conversations WHERE pairing_id = ? AND deleted_at IS NULL",
-            [pairingId],
-          )
-          .map((row) => row.id),
-      );
-      for (const [conversationId, queued] of held) {
-        if (convIds.has(conversationId) || queued.some((each) => each.pairing.id === pairingId)) {
-          const remaining = queued.filter((each) => each.pairing.id !== pairingId);
-          if (remaining.length === 0) held.delete(conversationId);
-          else held.set(conversationId, remaining);
+      for (const [conversationId, queued] of [...held.entries()]) {
+        const removed = queued.filter((each) => each.pairing.id === pairingId);
+        if (removed.length === 0) continue;
+        const remaining = queued.filter((each) => each.pairing.id !== pairingId);
+        const ids = removed.map((each) => each.turnId);
+        if (!options.lifetime.aborted) {
+          try {
+            db.run(
+              `UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ?
+               WHERE outcome = 'waiting' AND id IN (${ids.map(() => "?").join(", ")})`,
+              [options.now(), ...ids],
+            );
+          } catch (error) {
+            options.log.warn("agents.ownAiConversation.unsentNotKept", {
+              turnIds: ids.join(","),
+              error: error instanceof Error ? error.name : "unknown",
+              message: error instanceof Error ? error.message : String(error),
+            });
+            for (const each of removed) each.stays = true;
+            continue;
+          }
         }
+        if (remaining.length === 0) held.delete(conversationId);
+        else held.set(conversationId, remaining);
+        for (const id of ids) {
+          askers.delete(id);
+          windowless.delete(id);
+        }
+        toldHeld(conversationId);
       }
       const active = [...running.values()].filter((each) => each.pairing.id === pairingId);
       for (const each of active) each.stop.abort();
