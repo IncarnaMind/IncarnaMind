@@ -2,14 +2,18 @@
  * Single allowlist sanitizer for everything copied or dragged out of a Note (#4059).
  *
  * A node keeps embedded structured data only when its type is on `PLAIN_CLIPBOARD_NODES`
- * (plain rich-text structure that carries no source metadata) or every Document/Passage
- * source inside it passes the shared `WallGate` with a loaded Library. Every other node —
- * blocked figures, Charts, Analysis tables, DocumentChips, Comparison rows, and any
- * unknown/future node type — is flattened to what is visibly on screen and readable.
+ * (plain rich-text structure that carries no source or model metadata) or every Document/Passage
+ * source inside it passes the shared `WallGate` with a loaded Library. For any walled node that
+ * keeps its structural tag (`citation`, `comparisonRow`, `comparisonCell`, `question`, `answer`,
+ * blocked `table`), attributes are filtered through a per-attribute allowlist so only attributes
+ * that cannot hold text from a source or a model (plus the withheld Folder label) survive.
+ * Blocked figures, Charts, Analysis tables, DocumentChips, and any unknown/future node type
+ * are flattened to what is visibly on screen and readable.
  */
 import {
   DOMSerializer,
   Fragment,
+  type Mark,
   type Node as ProseMirrorNode,
   type Schema,
   Slice,
@@ -24,21 +28,26 @@ import {
   type CalculatedFigureAttributes,
   CHART_NODE,
   CITATION_NODE,
+  type CitationAttributes,
+  CLAIM_CHECK_MARK,
   COMPARISON_CELL_NODE,
   COMPARISON_ROW_NODE,
   COMPARISON_TABLE_NODE,
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   IMAGE_NODE,
+  INCLUDE_IN_CONTEXT_ATTRIBUTE,
   MISSING_NUMBER_NODE,
   NOTE_TAB_NODE,
   PAGE_BREAK_NODE,
   PICTURE_NODE,
+  PROPOSAL_ATTRIBUTE,
   QUESTION_BLOCK,
   type RetainedFigureAnalysis,
   TABLE_OF_CONTENTS_NODE,
   WORD_ATOM_NODE,
   WORD_BLOCK_NODE,
+  WORD_LOOK_ATTRIBUTE,
 } from "../../../core/api";
 import {
   canShowPassage,
@@ -65,7 +74,7 @@ import { translate } from "../../../shared/i18n";
 import type { Translate } from "../../../shared/locations";
 
 /**
- * Plain structural and text nodes that cannot embed Library Document or Passage source data.
+ * Plain structural and text nodes that cannot embed Library Document, Passage, or model metadata.
  * Container nodes in this set keep their type and recursively sanitize their children.
  * Any node outside this set and the verified handlers below is flattened by default.
  */
@@ -98,8 +107,69 @@ export const PLAIN_CLIPBOARD_NODES: ReadonlySet<string> = new Set([
   WORD_BLOCK_NODE,
   FOOTNOTE_NODE,
   COMPARISON_TABLE_NODE,
-  COMPARISON_CELL_NODE,
 ]);
+
+/**
+ * Per-attribute allowlist for walled or restricted nodes that keep their structural node type
+ * (#4059, R1). Only attributes that cannot hold text from a source Document or a model survive;
+ * every other attribute is omitted so ProseMirror resets it to its schema default.
+ */
+export const WALLED_NODE_ATTRIBUTES: Readonly<Record<string, ReadonlySet<string>>> = {
+  [CITATION_NODE]: new Set(["check", "pageChecked", "foundByCheck", "id", PROPOSAL_ATTRIBUTE]),
+  [COMPARISON_ROW_NODE]: new Set(),
+  [COMPARISON_CELL_NODE]: new Set(["questionId", "status", "edited", "problem"]),
+  [QUESTION_BLOCK]: new Set([BLOCK_ID_ATTRIBUTE, "providerId", "modelId", "forcedSkill"]),
+  [ANSWER_BLOCK]: new Set([
+    BLOCK_ID_ATTRIBUTE,
+    "questionId",
+    "providerId",
+    "modelId",
+    "status",
+    "errorKind",
+    "generatedMarks",
+  ]),
+  table: new Set([
+    BLOCK_ID_ATTRIBUTE,
+    WORD_LOOK_ATTRIBUTE,
+    INCLUDE_IN_CONTEXT_ATTRIBUTE,
+    PROPOSAL_ATTRIBUTE,
+  ]),
+};
+
+/**
+ * Per-attribute allowlist for nodes whose own sources passed the wall gate while another wall
+ * exists in the Library, stripping only `claimCheck` which may have read a walled Document.
+ */
+const OPEN_UNDER_WALL_ATTRIBUTES: Readonly<Record<string, ReadonlySet<string>>> = {
+  [CALCULATED_FIGURE_NODE]: new Set([
+    BLOCK_ID_ATTRIBUTE,
+    "figure",
+    "analysisId",
+    PROPOSAL_ATTRIBUTE,
+  ]),
+  [CHART_NODE]: new Set([
+    BLOCK_ID_ATTRIBUTE,
+    "kind",
+    "title",
+    "drawn",
+    "data",
+    "source",
+    INCLUDE_IN_CONTEXT_ATTRIBUTE,
+    PROPOSAL_ATTRIBUTE,
+  ]),
+};
+
+function allowAttributes(
+  node: ProseMirrorNode,
+  allowed: ReadonlySet<string>,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
+  for (const key of Object.keys(node.attrs)) {
+    if (allowed.has(key)) next[key] = node.attrs[key];
+  }
+  return { ...next, ...overrides };
+}
 
 export interface SanitizeContext {
   schema: Schema;
@@ -422,63 +492,94 @@ function sanitizeFragmentWithRuns(
     return true;
   });
 
-  const sanitizeChildren = (content: Fragment): Fragment =>
-    Fragment.fromArray(content.content.flatMap(sanitizeNode));
+  const sanitizeMarks = (marks: readonly Mark[]): readonly Mark[] =>
+    unrestricted || !marks.some((mark) => mark.type.name === CLAIM_CHECK_MARK)
+      ? marks
+      : marks.filter((mark) => mark.type.name !== CLAIM_CHECK_MARK);
 
-  const sanitizeNode = (node: ProseMirrorNode): ProseMirrorNode[] => {
+  type ComparisonRowState = "open" | "walled" | null;
+
+  const sanitizeChildren = (content: Fragment, rowState: ComparisonRowState): Fragment =>
+    Fragment.fromArray(content.content.flatMap((child) => sanitizeNode(child, rowState)));
+
+  const sanitizeNode = (node: ProseMirrorNode, rowState: ComparisonRowState): ProseMirrorNode[] => {
     const name = node.type.name;
+    const marks = sanitizeMarks(node.marks);
 
     if (PLAIN_CLIPBOARD_NODES.has(name)) {
-      return [node.isLeaf ? node : node.copy(sanitizeChildren(node.content))];
+      if (node.isLeaf) return [marks === node.marks ? node : node.mark(marks)];
+      const children = sanitizeChildren(node.content, rowState);
+      return [node.type.create(node.attrs, children, marks)];
     }
 
     if (name === CITATION_NODE) {
-      return [node];
+      if (unrestricted) return [node];
+      const rawDocId = typeof node.attrs.documentId === "string" ? node.attrs.documentId : "";
+      const rawDocName = typeof node.attrs.documentName === "string" ? node.attrs.documentName : "";
+      const citationAllowed = WALLED_NODE_ATTRIBUTES[CITATION_NODE] ?? new Set<string>();
+      if (rawDocId === "" && validWithheldLabels.has(rawDocName)) {
+        return [
+          node.type.create(
+            allowAttributes(node, citationAllowed, { documentName: rawDocName }),
+            node.content,
+            marks,
+          ),
+        ];
+      }
+      const gated = gateCitation(node.attrs as Partial<CitationAttributes>, gate);
+      if (!libraryLoaded || gated.ownBlocked) {
+        const label = withheldDocumentLabel(libraryLoaded ? (gated.own.walledFolder ?? "") : "", t);
+        return [
+          node.type.create(
+            allowAttributes(node, citationAllowed, { documentName: label }),
+            node.content,
+            marks,
+          ),
+        ];
+      }
+      if (
+        gated.verdict === null &&
+        (node.attrs.verdict !== undefined || node.attrs.verdictDocuments !== undefined)
+      ) {
+        return [
+          node.type.create(
+            { ...node.attrs, verdict: undefined, verdictDocuments: undefined },
+            node.content,
+            marks,
+          ),
+        ];
+      }
+      return [marks === node.marks ? node : node.mark(marks)];
     }
 
     if (name === QUESTION_BLOCK) {
-      const children = sanitizeChildren(node.content);
+      const children = sanitizeChildren(node.content, rowState);
       if (unrestricted) return [node.copy(children)];
-      return [
-        node.type.create(
-          {
-            ...node.attrs,
-            scopeFolderIds: null,
-            scopeTagIds: null,
-            scopeDocumentIds: null,
-          },
-          children,
-          node.marks,
-        ),
-      ];
+      const allowed = WALLED_NODE_ATTRIBUTES[QUESTION_BLOCK] ?? new Set<string>();
+      return [node.type.create(allowAttributes(node, allowed), children, marks)];
     }
 
     if (name === ANSWER_BLOCK) {
-      const children = sanitizeChildren(node.content);
+      const children = sanitizeChildren(node.content, rowState);
       if (unrestricted) return [node.copy(children)];
-      return [
-        node.type.create(
-          {
-            ...node.attrs,
-            toolCalls: null,
-            errorMessage: null,
-          },
-          children,
-          node.marks,
-        ),
-      ];
+      const allowed = WALLED_NODE_ATTRIBUTES[ANSWER_BLOCK] ?? new Set<string>();
+      return [node.type.create(allowAttributes(node, allowed), children, marks)];
     }
 
     if (name === CALCULATED_FIGURE_NODE) {
       const attrs = readCalculatedFigureAttributes(node.attrs);
       if (!attrs) {
         const shown = readCalculatedFigureEvidence(node.attrs)?.figure.shown ?? "";
-        return shown ? [schema.text(shown, node.marks)] : [];
+        return shown ? [schema.text(shown, marks)] : [];
       }
       if (!unrestricted && isFigureWallBlocked(attrs, runsById, gate, libraryLoaded)) {
-        return [schema.text(attrs.figure.shown, node.marks)];
+        return [schema.text(attrs.figure.shown, marks)];
       }
-      return [node];
+      if (!unrestricted && node.attrs.claimCheck !== null && node.attrs.claimCheck !== undefined) {
+        const allowed = OPEN_UNDER_WALL_ATTRIBUTES[CALCULATED_FIGURE_NODE] ?? new Set<string>();
+        return [node.type.create(allowAttributes(node, allowed), node.content, marks)];
+      }
+      return [marks === node.marks ? node : node.mark(marks)];
     }
 
     if (name === CHART_NODE) {
@@ -497,26 +598,22 @@ function sanitizeFragmentWithRuns(
         return flattenChartToNodes(chart, schema);
       }
       if (!unrestricted && node.attrs.claimCheck !== null && node.attrs.claimCheck !== undefined) {
-        return [node.type.create({ ...node.attrs, claimCheck: null }, node.content, node.marks)];
+        const allowed = OPEN_UNDER_WALL_ATTRIBUTES[CHART_NODE] ?? new Set<string>();
+        return [node.type.create(allowAttributes(node, allowed), node.content, marks)];
       }
-      return [node];
+      return [marks === node.marks ? node : node.mark(marks)];
     }
 
     if (name === "table") {
-      const children = sanitizeChildren(node.content);
+      const children = sanitizeChildren(node.content, rowState);
       if (!unrestricted) {
         const binding = readTableBinding(node.attrs[ANALYSIS_TABLE_ATTRIBUTE]);
         if (binding !== null && (!libraryLoaded || blockedRunIds.has(binding.id))) {
-          return [
-            node.type.create(
-              { ...node.attrs, [ANALYSIS_TABLE_ATTRIBUTE]: null },
-              children,
-              node.marks,
-            ),
-          ];
+          const allowed = WALLED_NODE_ATTRIBUTES.table ?? new Set<string>();
+          return [node.type.create(allowAttributes(node, allowed), children, marks)];
         }
       }
-      return [node.copy(children)];
+      return [node.type.create(node.attrs, children, marks)];
     }
 
     if (name === ANALYSIS_TABLE_NODE) {
@@ -526,40 +623,49 @@ function sanitizeFragmentWithRuns(
           return [];
         }
       }
-      return [node];
+      return [marks === node.marks ? node : node.mark(marks)];
     }
 
     if (name === COMPARISON_ROW_NODE) {
-      const children = sanitizeChildren(node.content);
-      if (!unrestricted) {
-        const documentId = typeof node.attrs.documentId === "string" ? node.attrs.documentId : "";
-        const currentName =
-          typeof node.attrs.documentName === "string" ? node.attrs.documentName : "";
-        if (documentId === "" && validWithheldLabels.has(currentName)) {
-          return [
-            node.type.create(
-              { ...node.attrs, documentId: null, documentName: currentName },
-              children,
-              node.marks,
-            ),
-          ];
-        }
-        const outcome = documentId ? gate.checkId(documentId) : null;
-        if (!libraryLoaded || outcome === null || isWallBlocked(outcome)) {
-          const label = withheldDocumentLabel(
-            libraryLoaded ? (outcome?.walledFolder ?? "") : "",
-            t,
-          );
-          return [
-            node.type.create(
-              { ...node.attrs, documentId: null, documentName: label },
-              children,
-              node.marks,
-            ),
-          ];
-        }
+      if (unrestricted) {
+        return [node.copy(sanitizeChildren(node.content, "open"))];
       }
-      return [node.copy(children)];
+      const rowAllowed = WALLED_NODE_ATTRIBUTES[COMPARISON_ROW_NODE] ?? new Set<string>();
+      const documentId = typeof node.attrs.documentId === "string" ? node.attrs.documentId : "";
+      const currentName =
+        typeof node.attrs.documentName === "string" ? node.attrs.documentName : "";
+      if (documentId === "" && validWithheldLabels.has(currentName)) {
+        const children = sanitizeChildren(node.content, "walled");
+        return [
+          node.type.create(
+            allowAttributes(node, rowAllowed, { documentId: null, documentName: currentName }),
+            children,
+            marks,
+          ),
+        ];
+      }
+      const outcome = documentId ? gate.checkId(documentId) : null;
+      if (!libraryLoaded || outcome === null || isWallBlocked(outcome)) {
+        const label = withheldDocumentLabel(libraryLoaded ? (outcome?.walledFolder ?? "") : "", t);
+        const children = sanitizeChildren(node.content, "walled");
+        return [
+          node.type.create(
+            allowAttributes(node, rowAllowed, { documentId: null, documentName: label }),
+            children,
+            marks,
+          ),
+        ];
+      }
+      return [node.type.create(node.attrs, sanitizeChildren(node.content, "open"), marks)];
+    }
+
+    if (name === COMPARISON_CELL_NODE) {
+      const children = sanitizeChildren(node.content, rowState);
+      if (unrestricted || rowState === "open") {
+        return [node.type.create(node.attrs, children, marks)];
+      }
+      const cellAllowed = WALLED_NODE_ATTRIBUTES[COMPARISON_CELL_NODE] ?? new Set<string>();
+      return [node.type.create(allowAttributes(node, cellAllowed), children, marks)];
     }
 
     if (name === DOCUMENT_CHIP_NODE) {
@@ -571,17 +677,17 @@ function sanitizeFragmentWithRuns(
             libraryLoaded ? (outcome?.walledFolder ?? "") : "",
             t,
           );
-          return [schema.text(label, node.marks)];
+          return [schema.text(label, marks)];
         }
       }
-      return [node];
+      return [marks === node.marks ? node : node.mark(marks)];
     }
 
     // Default: unknown or future node types never keep embedded structured data.
-    return flattenUnknownNode(node, sanitizeChildren, schema);
+    return flattenUnknownNode(node, (content) => sanitizeChildren(content, rowState), schema);
   };
 
-  return sanitizeChildren(fragment);
+  return sanitizeChildren(fragment, null);
 }
 
 function maxEdgeDepth(fragment: Fragment, side: "start" | "end"): number {

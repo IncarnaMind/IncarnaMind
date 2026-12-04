@@ -1,4 +1,5 @@
 import { type AnyExtension, Editor, type JSONContent, Node } from "@tiptap/core";
+import { NodeSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
@@ -16,14 +17,20 @@ import {
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   MIND_FIGURE_RUNS_FIELD,
+  QUESTION_BLOCK,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
-import { copyCalculatedFormula, copyEditorNode } from "../../src/renderer/src/clipboard";
+import {
+  copyCalculatedFormula,
+  copyEditorNode,
+  writeClipboardText,
+} from "../../src/renderer/src/clipboard";
 import {
   COPY_INCOMPLETE_ATTRIBUTE,
   CopyCitations,
   FIGURE_RUNS_ATTRIBUTE,
 } from "../../src/renderer/src/editor/copyCitations";
+import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 
@@ -62,11 +69,13 @@ function mountEditor({
   content,
   runs = [],
   folderId = null,
+  mindId = null,
   extraExtensions = [],
 }: {
   content: JSONContent;
   runs?: RetainedFigureAnalysis[];
   folderId?: string | null;
+  mindId?: string | null;
   extraExtensions?: AnyExtension[];
 }) {
   const doc = domDocument();
@@ -112,6 +121,7 @@ function mountEditor({
       CopyCitations.configure({
         figureRuns: () => runs,
         folderId: () => folderId,
+        mindId: () => mindId,
       }),
     ],
     content,
@@ -998,5 +1008,532 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(copiedPlain).toContain("Kept inside Vault");
     expect(copiedPlain).not.toContain("Secret Ledger");
     expect(copiedPlain).not.toContain("p. 1");
+  });
+
+  // protects=for every walled node, copy and drag enforce a per-attribute allowlist so only non-source/non-model structural attributes and the withheld Folder label survive — never data-message on a walled Comparison cell, data-kept-over on a walled Citation, or citationSupport/toolCalls/scope on Answer/Question (#4059, R1); fails_when=any walled ComparisonCell keeps data-message/data-resets-at/data-fill-id, any walled Citation keeps data-kept-over, or Answer/Question keeps source/model attributes on copy or drag.
+  test("enforces a per-attribute allowlist on walled Comparison cells, Citations, Questions, and Answers on copy and drag (R1)", () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.settings = { language: "en" };
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: QUESTION_BLOCK,
+          attrs: {
+            providerId: "anthropic",
+            modelId: "claude-sonnet",
+            forcedSkill: "review",
+            scopeFolderIds: ["wall-1"],
+            scopeTagIds: ["tag-secret"],
+            scopeDocumentIds: [secretDoc.id],
+          },
+          content: [{ type: "text", text: "Compare debt" }],
+        },
+        {
+          type: ANSWER_BLOCK,
+          attrs: {
+            questionId: "q-block-1",
+            providerId: "anthropic",
+            modelId: "claude-sonnet",
+            status: "done",
+            errorKind: null,
+            errorMessage: "Secret Ledger error text",
+            errorResetsAt: "2026-12-05T00:00:00Z",
+            errorSignInRoute: "anthropic",
+            generatedHash: "gen-hash-secret",
+            generatedMarks: true,
+            citationSupport: {
+              supported: 0,
+              contradicted: 1,
+              detail: "Secret Ledger says $914,200",
+            },
+            toolCalls: [{ name: "search", input: { query: "Secret Ledger" } }],
+          },
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                { type: "text", text: "Claim " },
+                {
+                  type: CITATION_NODE,
+                  attrs: {
+                    ...secretCitation,
+                    check: "found",
+                    checkReason: "unsure-word",
+                    unsure: ["914,200"],
+                    pageChecked: true,
+                    foundByCheck: true,
+                    keptOver: "h-newer-secret-version",
+                    verdict: "Secret Ledger confirms $914,200.",
+                    verdictDocuments: [secretDoc.id],
+                    id: "cite-walled-1",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: {
+            title: "Debt Audit",
+            questions: [
+              { id: "col-1", text: "Q3 debt?" },
+              { id: "col-2", text: "Scale check?" },
+            ],
+          },
+          content: [
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: secretDoc.id, documentName: "Secret Ledger" },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: {
+                    questionId: "col-1",
+                    status: "failed",
+                    edited: false,
+                    fillId: "fill-secret-1",
+                    problem: "not-found",
+                    message: "Secret Ledger does not disclose Q3 debt of $914,200.",
+                    resetsAt: "2026-12-05T00:00:00Z",
+                  },
+                  content: [{ type: "paragraph" }],
+                },
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: {
+                    questionId: "col-2",
+                    status: "failed",
+                    edited: false,
+                    fillId: "fill-secret-2",
+                    problem: "scale-changed",
+                    message: "$914.2 million",
+                  },
+                  content: [{ type: "paragraph" }],
+                },
+              ],
+            },
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: openDoc.id, documentName: "Open Report" },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: {
+                    questionId: "col-1",
+                    status: "failed",
+                    edited: false,
+                    problem: "not-found",
+                    message: "Open Report omits Q3 debt.",
+                  },
+                  content: [{ type: "paragraph" }],
+                },
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: {
+                    questionId: "col-2",
+                    status: "done",
+                    edited: true,
+                  },
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "$100,000" }] }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const editor = mountEditor({ content });
+    const fullSlice = editor.state.doc.slice(0, editor.state.doc.content.size);
+    const copied = editor.view.serializeForClipboard(fullSlice);
+    const html = copied.dom.innerHTML;
+
+    // Walled ComparisonRow keeps only withheld Folder label; walled ComparisonCells drop data-message, data-resets-at, data-fill-id.
+    const rows = [...copied.dom.querySelectorAll(`tr[data-type="${COMPARISON_ROW_NODE}"]`)];
+    expect(rows).toHaveLength(2);
+    const walledRow = rows[0];
+    const openRow = rows[1];
+    expect(walledRow?.getAttribute("data-document-id")).toBeNull();
+    expect(walledRow?.getAttribute("data-document-name")).toBe("Kept inside Vault");
+    const walledCells = [
+      ...(walledRow?.querySelectorAll(`td[data-type="${COMPARISON_CELL_NODE}"]`) ?? []),
+    ];
+    expect(walledCells).toHaveLength(2);
+    for (const cell of walledCells) {
+      expect(cell.getAttribute("data-message")).toBeNull();
+      expect(cell.getAttribute("data-resets-at")).toBeNull();
+      expect(cell.getAttribute("data-fill-id")).toBeNull();
+      expect(cell.getAttribute("data-question-id")).toBeTruthy();
+      expect(cell.getAttribute("data-status")).toBe("failed");
+      expect(cell.getAttribute("data-problem")).toBeTruthy();
+    }
+    expect(html).not.toContain("does not disclose Q3 debt");
+    expect(html).not.toContain("$914.2 million");
+    expect(html).not.toContain("fill-secret");
+    expect(html).not.toContain("2026-12-05");
+    // Open ComparisonRow and its cell stay intact.
+    expect(openRow?.getAttribute("data-document-id")).toBe(openDoc.id);
+    expect(openRow?.getAttribute("data-document-name")).toBe("Open Report");
+    const openCells = [
+      ...(openRow?.querySelectorAll(`td[data-type="${COMPARISON_CELL_NODE}"]`) ?? []),
+    ];
+    expect(openCells[0]?.getAttribute("data-message")).toBe("Open Report omits Q3 debt.");
+
+    // Walled Citation drops data-kept-over and every non-allowlisted attribute.
+    const citeSpan = copied.dom.querySelector(`span[data-type="${CITATION_NODE}"]`);
+    expect(citeSpan).not.toBeNull();
+    expect(citeSpan?.getAttribute("data-kept-over")).toBeNull();
+    expect(citeSpan?.getAttribute("data-unsure")).toBeNull();
+    expect(citeSpan?.getAttribute("data-check-reason")).toBeNull();
+    expect(citeSpan?.getAttribute("data-document-name")).toBeNull();
+    expect(citeSpan?.getAttribute("data-page-checked")).toBe("true");
+    expect(citeSpan?.getAttribute("data-found-by-check")).toBe("true");
+    expect(citeSpan?.getAttribute("data-citation-id")).toBe("cite-walled-1");
+    expect(html).not.toContain("h-newer-secret-version");
+
+    // Sanitized slice strips non-allowlisted attributes on Question and Answer nodes too.
+    const transformed = copied.slice;
+    const questionNode = transformed.content.child(0);
+    expect(questionNode.type.name).toBe(QUESTION_BLOCK);
+    expect(questionNode.attrs.providerId).toBe("anthropic");
+    expect(questionNode.attrs.modelId).toBe("claude-sonnet");
+    expect(questionNode.attrs.forcedSkill).toBe("review");
+    expect(questionNode.attrs.scopeFolderIds).toBeNull();
+    expect(questionNode.attrs.scopeTagIds).toBeNull();
+    expect(questionNode.attrs.scopeDocumentIds).toBeNull();
+
+    const answerNode = transformed.content.child(1);
+    expect(answerNode.type.name).toBe(ANSWER_BLOCK);
+    expect(answerNode.attrs.status).toBe("done");
+    expect(answerNode.attrs.generatedMarks).toBe(true);
+    expect(answerNode.attrs.toolCalls).toBeNull();
+    expect(answerNode.attrs.errorMessage).toBeNull();
+    expect(answerNode.attrs.errorResetsAt).toBeNull();
+    expect(answerNode.attrs.errorSignInRoute).toBeNull();
+    expect(answerNode.attrs.citationSupport).toBeNull();
+    expect(answerNode.attrs.generatedHash).toBeNull();
+
+    // Drag path also strips data-message and data-kept-over on dataTransfer.
+    editor.commands.selectAll();
+    const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+    editor.view.posAtCoords = () => ({ pos: 1, inside: 0 });
+    const dragged: Record<string, string> = {};
+    const ViewEvent = editor.view.dom.ownerDocument.defaultView?.Event ?? Event;
+    const dragEvent = new ViewEvent("dragstart", { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dragEvent, "clientX", { value: 1 });
+    Object.defineProperty(dragEvent, "clientY", { value: 1 });
+    Object.defineProperty(dragEvent, "dataTransfer", {
+      value: {
+        files: [],
+        items: [],
+        types: [],
+        clearData: () => {},
+        setData: (type: string, value: string) => {
+          dragged[type] = value;
+        },
+        setDragImage: () => {},
+      },
+    });
+    try {
+      editor.view.dom.dispatchEvent(dragEvent);
+    } finally {
+      editor.view.posAtCoords = origPosAtCoords;
+    }
+    const dragHtml = dragged["text/html"] ?? "";
+    expect(dragHtml).toContain('data-document-name="Kept inside Vault"');
+    expect(dragHtml).not.toContain("does not disclose Q3 debt");
+    expect(dragHtml).not.toContain("$914.2 million");
+    expect(dragHtml).not.toContain("h-newer-secret-version");
+    expect(dragHtml).not.toContain("fill-secret");
+    expect(dragHtml).toContain("Open Report omits Q3 debt.");
+
+    // Standalone ComparisonCell slice (without its enclosing ComparisonRow) fails closed under a wall.
+    let standaloneCellPos = -1;
+    let standaloneCellSize = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === COMPARISON_CELL_NODE && standaloneCellPos < 0) {
+        standaloneCellPos = pos;
+        standaloneCellSize = node.nodeSize;
+        return false;
+      }
+      return true;
+    });
+    expect(standaloneCellPos).toBeGreaterThan(0);
+    const cellOnlyCopy = editor.view.serializeForClipboard(
+      editor.state.doc.slice(standaloneCellPos, standaloneCellPos + standaloneCellSize),
+    );
+    expect(cellOnlyCopy.dom.innerHTML).not.toContain("data-message");
+    expect(cellOnlyCopy.dom.innerHTML).not.toContain("does not disclose Q3 debt");
+    expect(cellOnlyCopy.dom.innerHTML).not.toContain("data-resets-at");
+    expect(cellOnlyCopy.dom.innerHTML).not.toContain("data-fill-id");
+    expect(cellOnlyCopy.dom.innerHTML).toContain('data-question-id="col-1"');
+  });
+
+  // protects=copying a walled calculated figure keeps only the sanitized form on the system clipboard, restores the original figure when pasted back into the SAME Note (including Analysis figures), and pastes only the sanitized form into another Note or when the clipboard changed in between (#4059, R2); fails_when=same-Note paste loses the walled figure, system clipboard carries the original figure, another Note restores the figure, or a changed clipboard still restores it.
+  test("restores walled calculated figures on same-Note paste while keeping system clipboard and other-Note pastes sanitized (R2)", async () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.settings = { language: "en" };
+    storeState.reportError.mockClear();
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    const secretAnalysis = analysisFixture(secretCitation, "run-secret-r2", "$914,200");
+    const ydocA = new Y.Doc();
+    ydocA.getMap(MIND_FIGURE_RUNS_FIELD).set(secretAnalysis.run.id, secretAnalysis.run);
+    const ydocB = new Y.Doc();
+    onTestFinished(() => {
+      ydocA.destroy();
+      ydocB.destroy();
+    });
+
+    const noteAContent: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Formula " },
+            {
+              type: CALCULATED_FIGURE_NODE,
+              attrs: {
+                id: "fig-formula-r2",
+                figure: formulaFigure(secretCitation, "$914,200", 914200, "$1,828,400"),
+                analysisId: null,
+                claimCheck: { id: "chk-old", state: "supported", text: "$1,828,400" },
+              },
+            },
+            { type: "text", text: " Analysis " },
+            {
+              type: CALCULATED_FIGURE_NODE,
+              attrs: {
+                id: "fig-analysis-r2",
+                figure: secretAnalysis.figure,
+                analysisId: secretAnalysis.run.id,
+              },
+            },
+          ],
+        },
+        { type: "paragraph", content: [{ type: "text", text: "Paste target: " }] },
+      ],
+    };
+
+    const editorA = mountEditor({
+      content: noteAContent,
+      runs: [secretAnalysis.run],
+      folderId: null,
+      mindId: "mind-a",
+      extraExtensions: [FigureEvidence.configure({ doc: ydocA })],
+    });
+    const hostDoc = editorA.view.dom.ownerDocument;
+    const editorASameNote = new Editor({
+      element: hostDoc.createElement("div") as unknown as HTMLElement,
+      editorProps: { handleScrollToSelection: () => true },
+      extensions: [
+        ...noteExtensions(),
+        FigureEvidence.configure({ doc: ydocA }),
+        CopyCitations.configure({
+          figureRuns: () => [secretAnalysis.run],
+          folderId: () => null,
+          mindId: () => "mind-a",
+        }),
+      ],
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Pane 2: " }] }],
+      },
+    });
+    const editorB = new Editor({
+      element: hostDoc.createElement("div") as unknown as HTMLElement,
+      editorProps: { handleScrollToSelection: () => true },
+      extensions: [
+        ...noteExtensions(),
+        FigureEvidence.configure({ doc: ydocB }),
+        CopyCitations.configure({
+          figureRuns: () => [],
+          folderId: () => null,
+          mindId: () => "mind-b",
+        }),
+      ],
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Other: " }] }],
+      },
+    });
+    onTestFinished(() => {
+      editorASameNote.destroy();
+      editorB.destroy();
+    });
+
+    const makeClipboard = (initial: Record<string, string> = {}) => {
+      const bag: Record<string, string> = { ...initial };
+      return {
+        bag,
+        data: {
+          clearData: () => {
+            for (const key of Object.keys(bag)) delete bag[key];
+          },
+          getData: (type: string) => bag[type] ?? "",
+          setData: (type: string, value: string) => {
+            bag[type] = value;
+          },
+          files: [],
+          items: [],
+          types: Object.keys(bag),
+        },
+      };
+    };
+
+    const ViewEvent = hostDoc.defaultView?.Event ?? Event;
+    const fireClipboard = (
+      editor: Editor,
+      type: "copy" | "cut" | "paste",
+      clipboardData: ReturnType<typeof makeClipboard>["data"],
+    ) => {
+      const event = new ViewEvent(type, { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(event, "clipboardData", { value: clipboardData });
+      editor.view.dom.dispatchEvent(event);
+    };
+
+    const figureNodesIn = (editor: Editor) => {
+      const found: { id: unknown; analysisId: unknown; shown: string; claimCheck: unknown }[] = [];
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === CALCULATED_FIGURE_NODE) {
+          found.push({
+            id: node.attrs.id,
+            analysisId: node.attrs.analysisId,
+            shown: (node.attrs.figure as CalculatedFigure | null)?.shown ?? "",
+            claimCheck: node.attrs.claimCheck,
+          });
+        }
+        return true;
+      });
+      return found;
+    };
+
+    // 1. Copy the first paragraph (formula + Analysis walled figures) from Note A.
+    const firstParaEnd = editorA.state.doc.child(0).nodeSize - 1;
+    editorA.commands.setTextSelection({ from: 1, to: firstParaEnd });
+    const clipboard = makeClipboard();
+    fireClipboard(editorA, "copy", clipboard.data);
+
+    // System clipboard holds ONLY the sanitized form — never the original figure or run.
+    const sysHtml = clipboard.bag["text/html"] ?? "";
+    const sysPlain = clipboard.bag["text/plain"] ?? "";
+    expect(sysHtml).toContain("$1,828,400");
+    expect(sysHtml).toContain("$914,200");
+    expect(sysHtml).not.toContain("data-figure");
+    expect(sysHtml).not.toContain("Secret Ledger");
+    expect(sysHtml).not.toContain(secretDoc.id);
+    expect(sysHtml).not.toContain("run-secret-r2");
+    expect(sysHtml).not.toContain(FIGURE_RUNS_ATTRIBUTE);
+    expect(sysPlain).not.toContain("Secret Ledger");
+
+    // 2. Paste into ANOTHER Note B -> receives ONLY the sanitized form, zero calculatedFigure nodes.
+    editorB.commands.setTextSelection(editorB.state.doc.content.size - 1);
+    fireClipboard(editorB, "paste", clipboard.data);
+    expect(figureNodesIn(editorB)).toHaveLength(0);
+    expect(editorB.getText()).toContain("$1,828,400");
+    expect(editorB.getText()).toContain("$914,200");
+    expect(JSON.stringify(editorB.getJSON())).not.toContain("Secret Ledger");
+    expect(JSON.stringify(editorB.getJSON())).not.toContain("run-secret-r2");
+
+    // 3. Paste into the SAME Note A (macOS <meta charset='utf-8'> wrapper) -> restores BOTH figures with fresh IDs, no old claimCheck, and no FigureEvidence error.
+    const macClipboard = makeClipboard({
+      "text/html": `<meta charset='utf-8'>${sysHtml}`,
+      "text/plain": sysPlain,
+    });
+    editorA.commands.setTextSelection(editorA.state.doc.content.size - 1);
+    fireClipboard(editorA, "paste", macClipboard.data);
+    expect(storeState.reportError).not.toHaveBeenCalled();
+    const figuresAfterSamePaste = figureNodesIn(editorA);
+    expect(figuresAfterSamePaste).toHaveLength(4);
+    expect(figuresAfterSamePaste.filter((f) => f.shown === "$1,828,400")).toHaveLength(2);
+    expect(figuresAfterSamePaste.filter((f) => f.analysisId === "run-secret-r2")).toHaveLength(2);
+    expect(new Set(figuresAfterSamePaste.map((f) => f.id)).size).toBe(4);
+    const pastedFormula = figuresAfterSamePaste.find(
+      (f) => f.shown === "$1,828,400" && f.id !== "fig-formula-r2",
+    );
+    expect(pastedFormula?.claimCheck).toBeNull();
+
+    // 3b. Paste with Windows CF_HTML wrapper into a second view of the SAME Note (`mind-a`) restores cleanly across Schema instances.
+    const winClipboard = makeClipboard({
+      "text/html": `<html>\r\n<body>\r\n<!--StartFragment-->${sysHtml}<!--EndFragment-->\r\n</body>\r\n</html>`,
+      "text/plain": sysPlain.replace(/\n/g, "\r\n"),
+    });
+    editorASameNote.commands.setTextSelection(editorASameNote.state.doc.content.size - 1);
+    fireClipboard(editorASameNote, "paste", winClipboard.data);
+    expect(figureNodesIn(editorASameNote)).toHaveLength(2);
+
+    // 4. NodeSelection single walled figure copy + paste into SAME Note A restores; cut + paste into SAME Note A also restores.
+    const findFormulaPos = (editor: Editor, id: string) => {
+      let found = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === CALCULATED_FIGURE_NODE && node.attrs.id === id) {
+          found = pos;
+          return false;
+        }
+        return true;
+      });
+      return found;
+    };
+    const singleFigPos = findFormulaPos(editorA, "fig-formula-r2");
+    expect(singleFigPos).toBeGreaterThan(0);
+    editorA.view.dispatch(
+      editorA.state.tr.setSelection(NodeSelection.create(editorA.state.doc, singleFigPos)),
+    );
+    const singleClip = makeClipboard();
+    fireClipboard(editorA, "copy", singleClip.data);
+    expect(singleClip.bag["text/html"]).not.toContain("data-figure");
+    expect(singleClip.bag["text/plain"]).toBe("$1,828,400");
+    editorA.commands.setTextSelection(editorA.state.doc.content.size - 1);
+    fireClipboard(editorA, "paste", singleClip.data);
+    expect(figureNodesIn(editorA)).toHaveLength(5);
+
+    // Cut the original formula figure -> clipboard holds ONLY sanitized text -> paste back into Note A restores it.
+    const cutPos = findFormulaPos(editorA, "fig-formula-r2");
+    editorA.view.dispatch(
+      editorA.state.tr.setSelection(NodeSelection.create(editorA.state.doc, cutPos)),
+    );
+    const cutClip = makeClipboard();
+    fireClipboard(editorA, "cut", cutClip.data);
+    expect(cutClip.bag["text/html"]).not.toContain("data-figure");
+    expect(figureNodesIn(editorA)).toHaveLength(4);
+    editorA.commands.setTextSelection(editorA.state.doc.content.size - 1);
+    fireClipboard(editorA, "paste", cutClip.data);
+    expect(figureNodesIn(editorA)).toHaveLength(5);
+
+    // 5. External plain-text copy changed the clipboard in between -> NO restore in Note A.
+    const changedClip = makeClipboard({ "text/plain": "$1,828,400" });
+    editorA.commands.setTextSelection(editorA.state.doc.content.size - 1);
+    fireClipboard(editorA, "paste", changedClip.data);
+    expect(figureNodesIn(editorA)).toHaveLength(5);
+
+    // 6. Programmatic clipboard write (`writeClipboardText`) invalidates last internal copy -> replaying old clipboard does NOT restore.
+    const remainingFormula = figureNodesIn(editorA).find((f) => f.shown === "$1,828,400");
+    const replayPos = findFormulaPos(editorA, String(remainingFormula?.id ?? ""));
+    editorA.view.dispatch(
+      editorA.state.tr.setSelection(NodeSelection.create(editorA.state.doc, replayPos)),
+    );
+    const replayClip = makeClipboard();
+    fireClipboard(editorA, "copy", replayClip.data);
+    vi.stubGlobal("navigator", {
+      userAgent: "",
+      platform: "",
+      maxTouchPoints: 0,
+      clipboard: { writeText: async () => {} },
+    });
+    await writeClipboardText("outside");
+    editorA.commands.setTextSelection(editorA.state.doc.content.size - 1);
+    fireClipboard(editorA, "paste", replayClip.data);
+    expect(figureNodesIn(editorA)).toHaveLength(5);
   });
 });

@@ -3,15 +3,25 @@
  * footnotes, and text with markers and Sources. Added to every editor that shows Notes.
  */
 import { Extension } from "@tiptap/core";
+import UniqueID from "@tiptap/extension-unique-id";
 import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
 import { DOMSerializer, Fragment, Slice } from "@tiptap/pm/model";
 import { type EditorState, Plugin } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
+import type { EditorView } from "@tiptap/pm/view";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
+  type AnalysisTableBinding,
   CALCULATED_FIGURE_NODE,
   type CalculatedFigureAttributes,
+  CHART_NODE,
+  CLAIM_CHECK_MARK,
+  COMMENT_MARK,
+  NOTE_TAB_NODE,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
   type RetainedFigureAnalysis,
 } from "../../../core/api";
 import { InvalidInputError } from "../../../core/errors";
@@ -29,8 +39,10 @@ import type { SourceContext } from "../../../shared/sources";
 import { languageNow } from "../i18n";
 import { useAppStore } from "../store";
 import { rendererWallGate } from "../walls";
+import { withoutTableBindings } from "./analysisTableCommands";
 import { addFootnotes, copiedText, gateCopiedCitations, wordFootnoteHtml } from "./copyNotes";
 import { isRunWallBlocked, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
+import { titlePaste } from "./titleLine";
 
 export function sourceContext(): SourceContext {
   const { documents, keptCitationTexts } = useAppStore.getState();
@@ -115,6 +127,129 @@ const plainFragment = (fragment: Fragment, plain: ReadonlySet<string>, schema: S
 interface CopyCitationsOptions {
   figureRuns(blocks: readonly NodeJSON[]): readonly RetainedFigureAnalysis[];
   folderId?: () => string | null;
+  mindId?: () => string | null;
+}
+
+interface InternalCopyRecord {
+  noteKey: string | object;
+  folderId: string | null;
+  sliceJson: unknown;
+  html: string;
+  plain: string;
+}
+
+let lastInternalCopy: InternalCopyRecord | null = null;
+
+/** Clears any remembered in-app copy when another write overwrites the system clipboard (#4059, R2). */
+export function clearLastInternalCopy(): void {
+  lastInternalCopy = null;
+}
+
+const UNPASTEABLE_MARKS: ReadonlySet<string> = new Set([
+  CLAIM_CHECK_MARK,
+  PROPOSAL_INSERT_MARK,
+  PROPOSAL_DELETE_MARK,
+  COMMENT_MARK,
+]);
+
+const normalizeNewlines = (value: string): string => value.replace(/\r\n?/g, "\n");
+
+function normalizeClipboardHtml(html: string): string {
+  let normalized = normalizeNewlines(html).trim();
+  const startMarker = "<!--StartFragment-->";
+  const endMarker = "<!--EndFragment-->";
+  const start = normalized.indexOf(startMarker);
+  const end = normalized.lastIndexOf(endMarker);
+  if (start >= 0 && end > start) {
+    normalized = normalized.slice(start + startMarker.length, end).trim();
+  } else {
+    const body = normalized.match(
+      /^<html\b[^>]*>[\s\S]*?<body\b[^>]*>([\s\S]*)<\/body>[\s\S]*<\/html>$/i,
+    );
+    if (body?.[1] !== undefined) normalized = body[1].trim();
+  }
+  normalized = normalized.replace(/^\s*<meta\b[^>]*charset[^>]*>\s*/i, "");
+  return normalized.trim();
+}
+
+function matchesClipboard(
+  record: InternalCopyRecord,
+  data: DataTransfer | null | undefined,
+): boolean {
+  if (!data) return false;
+  const pastedHtml = normalizeClipboardHtml(data.getData("text/html") ?? "");
+  const pastedPlain = normalizeNewlines(data.getData("text/plain") ?? "");
+  if (record.html !== "") {
+    return pastedHtml === record.html && pastedPlain === record.plain;
+  }
+  return pastedHtml === "" && record.plain !== "" && pastedPlain === record.plain;
+}
+
+function noteKeyOf(view: EditorView, options: CopyCitationsOptions): string | object {
+  const id = options.mindId?.() ?? null;
+  return typeof id === "string" && id !== "" ? id : view;
+}
+
+function maxSliceDepth(fragment: Fragment, side: "start" | "end"): number {
+  let depth = 0;
+  let current = fragment;
+  while (current.childCount > 0) {
+    const edge = side === "start" ? current.firstChild : current.lastChild;
+    if (!edge || edge.isLeaf) break;
+    depth += 1;
+    current = edge.content;
+  }
+  return depth;
+}
+
+function stripUnpasteableFromFragment(fragment: Fragment): Fragment {
+  const nodes: ProseMirrorNode[] = [];
+  fragment.forEach((node) => {
+    if (node.type.name === NOTE_TAB_NODE) return;
+    const marks = node.marks.some((mark) => UNPASTEABLE_MARKS.has(mark.type.name))
+      ? node.marks.filter((mark) => !UNPASTEABLE_MARKS.has(mark.type.name))
+      : node.marks;
+    const stripProposal =
+      PROPOSAL_ATTRIBUTE in node.attrs && node.attrs[PROPOSAL_ATTRIBUTE] !== null;
+    const stripClaimCheck =
+      (node.type.name === CALCULATED_FIGURE_NODE || node.type.name === CHART_NODE) &&
+      node.attrs.claimCheck !== null &&
+      node.attrs.claimCheck !== undefined;
+    const attrs =
+      stripProposal || stripClaimCheck
+        ? {
+            ...node.attrs,
+            ...(stripProposal && { [PROPOSAL_ATTRIBUTE]: null }),
+            ...(stripClaimCheck && { claimCheck: null }),
+          }
+        : node.attrs;
+    if (node.isLeaf) {
+      nodes.push(
+        attrs === node.attrs
+          ? marks === node.marks
+            ? node
+            : node.mark(marks)
+          : node.type.create(attrs, null, marks),
+      );
+      return;
+    }
+    const children = stripUnpasteableFromFragment(node.content);
+    nodes.push(
+      attrs === node.attrs && marks === node.marks
+        ? node.copy(children)
+        : node.type.create(attrs, children, marks),
+    );
+  });
+  return Fragment.fromArray(nodes);
+}
+
+function stripUnpasteableFromSlice(slice: Slice): Slice {
+  const content = stripUnpasteableFromFragment(slice.content);
+  return new Slice(
+    content,
+    Math.min(slice.openStart, maxSliceDepth(content, "start")),
+    Math.min(slice.openEnd, maxSliceDepth(content, "end")),
+  );
 }
 
 /**
@@ -177,11 +312,61 @@ function sanitizeContext(
 
 export const CopyCitations = Extension.create<CopyCitationsOptions>({
   name: "copyCitations",
-  addOptions: () => ({ figureRuns: () => [], folderId: () => null }),
-  // Before the editor's own plain-text copy, which writes a Citation as its reference.
-  priority: 1000,
+  addOptions: () => ({ figureRuns: () => [], folderId: () => null, mindId: () => null }),
+  // Ahead of UniqueID/CarriedTableIds so same-Note paste restores the original slice before IDs
+  // are renewed, and ahead of FigureEvidence so same-Note Analysis figures paste without needing a
+  // walled run carrier on the system clipboard (#4059, R2).
+  priority: (UniqueID.config.priority ?? 0) + 2,
 
   addProseMirrorPlugins() {
+    let pendingCopy: {
+      slice: Slice;
+      noteKey: string | object;
+      folderId: string | null;
+      restricted: boolean;
+    } | null = null;
+    let draggedOriginal: Slice | null = null;
+    let hasActivePaste = false;
+    let activePasteSliceJson: unknown = null;
+    let restoredInternalPaste = false;
+
+    const captureCopy = (view: EditorView) => {
+      if (view.state.selection.empty) {
+        pendingCopy = null;
+        return false;
+      }
+      const raw = view.state.selection.content();
+      const ctx = sanitizeContext(view.state.schema, this.options);
+      pendingCopy = {
+        slice: cellsAsTheirTable(view.state, raw) ?? raw,
+        noteKey: noteKeyOf(view, this.options),
+        folderId: this.options.folderId?.() ?? null,
+        restricted: !ctx.libraryLoaded || !ctx.gate.seesAllDocuments,
+      };
+      return false;
+    };
+
+    const capturePaste = (view: EditorView, event: Event) => {
+      hasActivePaste = false;
+      activePasteSliceJson = null;
+      restoredInternalPaste = false;
+      if (!lastInternalCopy) return false;
+      const data = (event as ClipboardEvent).clipboardData;
+      if (!data) return false;
+      if (!matchesClipboard(lastInternalCopy, data)) {
+        lastInternalCopy = null;
+        return false;
+      }
+      if (
+        lastInternalCopy.noteKey === noteKeyOf(view, this.options) &&
+        lastInternalCopy.folderId === (this.options.folderId?.() ?? null)
+      ) {
+        hasActivePaste = true;
+        activePasteSliceJson = lastInternalCopy.sliceJson;
+      }
+      return false;
+    };
+
     return [
       new Plugin({
         // After the editor's own copy and cut handlers, which set the HTML: Word's conditional
@@ -190,9 +375,11 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
           // An outside agent's inert brackets (#352) are copied as the words read. Pasted into a
           // Note they are words the User typed: a paste makes a Citation only from a copied one.
           const rewrite = (event: Event) => {
+            const captured = pendingCopy;
+            pendingCopy = null;
             const data = (event as ClipboardEvent).clipboardData;
             let html = data?.getData("text/html") ?? "";
-            const text = data?.getData("text/plain");
+            const text = data?.getData("text/plain") ?? "";
             let noticed = false;
             if (html.includes(COPY_INCOMPLETE_ATTRIBUTE)) {
               const holder = view.dom.ownerDocument.implementation.createHTMLDocument("").body;
@@ -200,20 +387,38 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
               noticed = takeCopyNotice(holder);
               html = holder.innerHTML;
             }
-            if (data && html)
-              data.setData("text/html", withoutInertBrackets(wordFootnoteHtml(html)));
-            if (data && text) data.setData("text/plain", withoutInertBrackets(text));
+            const finalHtml = html ? withoutInertBrackets(wordFootnoteHtml(html)) : "";
+            const finalPlain = text ? withoutInertBrackets(text) : "";
+            if (data && finalHtml) data.setData("text/html", finalHtml);
+            if (data && finalPlain) data.setData("text/plain", finalPlain);
+            if (captured?.restricted && !noticed && data) {
+              const normalizedHtml = normalizeClipboardHtml(finalHtml);
+              const normalizedPlain = normalizeNewlines(finalPlain);
+              if (normalizedHtml !== "" || normalizedPlain !== "") {
+                lastInternalCopy = {
+                  noteKey: captured.noteKey,
+                  folderId: captured.folderId,
+                  sliceJson: stripUnpasteableFromSlice(captured.slice).toJSON(),
+                  html: normalizedHtml,
+                  plain: normalizedPlain,
+                };
+              } else {
+                lastInternalCopy = null;
+              }
+            } else if (data) {
+              lastInternalCopy = null;
+            }
             if (noticed) reportCopyNotice();
           };
-          // ProseMirror's own dragstart populates `dataTransfer` with the sanitized slice from
-          // `transformCopied` and stores that slice in `view.dragging`. Capture the original
-          // selection before ProseMirror runs and restore `view.dragging.slice` for same-editor
-          // moves so rearranging text inside one Note keeps figures intact, while external drags
-          // stay sanitized (#4059).
-          let draggedOriginal: Slice | null = null;
-          const captureInternalDrag = () => {
-            draggedOriginal = view.state.selection.empty ? null : view.state.selection.content();
+          const clearPaste = () => {
+            hasActivePaste = false;
+            activePasteSliceJson = null;
+            restoredInternalPaste = false;
           };
+          // ProseMirror's own dragstart populates `dataTransfer` with the sanitized slice from
+          // `transformCopied` and stores that slice in `view.dragging`. Restore
+          // `view.dragging.slice` for same-editor moves so rearranging text inside one Note keeps
+          // figures intact, while external drags stay sanitized (#4059).
           const restoreInternalMove = () => {
             const original = draggedOriginal;
             draggedOriginal = null;
@@ -222,18 +427,84 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
           };
           view.dom.addEventListener("copy", rewrite);
           view.dom.addEventListener("cut", rewrite);
-          view.dom.addEventListener("dragstart", captureInternalDrag, true);
+          view.dom.addEventListener("paste", clearPaste);
           view.dom.addEventListener("dragstart", restoreInternalMove);
           return {
             destroy: () => {
               view.dom.removeEventListener("copy", rewrite);
               view.dom.removeEventListener("cut", rewrite);
-              view.dom.removeEventListener("dragstart", captureInternalDrag, true);
+              view.dom.removeEventListener("paste", clearPaste);
               view.dom.removeEventListener("dragstart", restoreInternalMove);
             },
           };
         },
         props: {
+          handleDOMEvents: {
+            copy: (view) => captureCopy(view),
+            cut: (view) => captureCopy(view),
+            // Recognise our own last copy on paste into the same Note without ever putting the
+            // original on the system clipboard; if the clipboard changed in between, never restore
+            // (#4059, R2).
+            paste: (view, event) => capturePaste(view, event),
+            dragstart: (view) => {
+              draggedOriginal = view.state.selection.empty ? null : view.state.selection.content();
+              return false;
+            },
+          },
+          transformPasted: (slice, view, plainText) => {
+            const canRestore = hasActivePaste && !plainText && this.editor.isEditable;
+            const json = activePasteSliceJson;
+            hasActivePaste = false;
+            activePasteSliceJson = null;
+            restoredInternalPaste = false;
+            if (!canRestore) return slice;
+            try {
+              const restored = Slice.fromJSON(view.state.schema, json);
+              if (restored) {
+                restoredInternalPaste = true;
+                return restored;
+              }
+            } catch {
+              // Fall back to the sanitized clipboard slice if the saved JSON can't be read.
+            }
+            return slice;
+          },
+          handlePaste: (view, _event, slice) => {
+            const restored = restoredInternalPaste;
+            restoredInternalPaste = false;
+            if (!restored || !this.editor.isEditable) return false;
+            const blocks = clipboardBlocks(slice.content);
+            const analysis = calculatedFiguresIn(blocks).some(({ figure }) => figure.analysis);
+            const tables = boundTablesIn(blocks).length > 0;
+            if (!analysis && !tables) return false;
+            let targetSlice = slice;
+            if (tables) {
+              const held = boundTablesIn(view.state.doc.toJSON().content ?? []);
+              const repeated = (binding: AnalysisTableBinding) =>
+                held.some((each) => sameBinding(each, binding));
+              if (boundTablesIn(blocks).some(repeated)) {
+                targetSlice = new Slice(
+                  withoutTableBindings(slice.content, repeated),
+                  slice.openStart,
+                  slice.openEnd,
+                );
+              }
+            }
+            const prepared = titlePaste(view.state, targetSlice);
+            const tr = prepared?.transaction ?? view.state.tr;
+            if (!prepared?.inserted) {
+              const single =
+                targetSlice.openStart === 0 &&
+                targetSlice.openEnd === 0 &&
+                targetSlice.content.childCount === 1
+                  ? targetSlice.content.firstChild
+                  : null;
+              if (single) tr.replaceSelectionWith(single);
+              else tr.replaceSelection(targetSlice);
+            }
+            view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
+            return true;
+          },
           transformCopied: (slice) =>
             sanitizeCopiedSlice(
               cellsAsTheirTable(this.editor.state, slice) ?? slice,
@@ -245,6 +516,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             serializer.serializeFragment = (fragment, options, target) => {
               const ctx = sanitizeContext(this.editor.schema, this.options);
               const { gate, libraryLoaded } = ctx;
+              const walledFolderNames = libraryLoaded ? ctx.walledFolderNames : undefined;
               const working = sanitizeCopiedFragment(fragment, ctx);
 
               let left = working;
@@ -308,20 +580,21 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
                 marker.hidden = true;
                 out.appendChild(marker);
               }
-              gateCopiedCitations(out, left, gate, ctx.language);
-              addFootnotes(out, left, sourceContext(), gate);
+              gateCopiedCitations(out, left, gate, ctx.language, walledFolderNames);
+              addFootnotes(out, left, sourceContext(), gate, walledFolderNames);
               return out;
             };
             return serializer;
           })(),
           clipboardTextSerializer: (slice, view) => {
-            const state = useAppStore.getState();
-            const gate = rendererWallGate(
-              state.library ?? null,
-              state.documents,
-              this.options.folderId?.() ?? null,
+            const ctx = sanitizeContext(view.state.schema, this.options);
+            return copiedText(
+              slice.content,
+              view.state.schema,
+              sourceContext(),
+              ctx.gate,
+              ctx.libraryLoaded ? ctx.walledFolderNames : undefined,
             );
-            return copiedText(slice.content, view.state.schema, sourceContext(), gate);
           },
         },
       }),

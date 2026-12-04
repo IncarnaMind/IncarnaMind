@@ -885,6 +885,7 @@ function MindEditorView({
           figureRuns: (selected) => (doc ? figureRunsFor(doc, selected) : []),
           folderId: () =>
             useAppStore.getState().minds.find((each) => each.id === mindId)?.folderId ?? null,
+          mindId: () => mindId,
         }),
         FootnoteKeys,
         DocumentChipKeys,

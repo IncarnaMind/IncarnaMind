@@ -11,7 +11,7 @@ import type * as Y from "yjs";
 import type { CalculatedFigureAttributes, RetainedFigureAnalysis } from "../../core/api";
 import { calculatedSources } from "../../shared/figureRuns";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
-import { reportCopyNotice, takeCopyNotice } from "./editor/copyCitations";
+import { clearLastInternalCopy, reportCopyNotice, takeCopyNotice } from "./editor/copyCitations";
 import { wordFootnoteHtml } from "./editor/copyNotes";
 import { isFigureWallBlocked } from "./editor/copySanitizer";
 import { useNotices } from "./notices";
@@ -25,6 +25,7 @@ export function canWriteClipboardText(): boolean {
 export async function writeClipboardText(text: string): Promise<void> {
   if (!canWriteClipboardText()) throw new Error("Clipboard unavailable");
   await navigator.clipboard.writeText(text);
+  clearLastInternalCopy();
 }
 
 export async function writeClipboardHtml(
@@ -44,6 +45,7 @@ export async function writeClipboardHtml(
           "text/plain": new Blob([plainText], { type: "text/plain" }),
         }),
       ]);
+      clearLastInternalCopy();
       return;
     } catch (error) {
       if (!options.fallbackToText) throw error;
@@ -56,6 +58,7 @@ export async function writeClipboardHtml(
 
 export async function writeClipboardImage(blob: Blob): Promise<void> {
   await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+  clearLastInternalCopy();
 }
 
 export function execClipboardEdit(edit: "copy" | "cut"): boolean {
