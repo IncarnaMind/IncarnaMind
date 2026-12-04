@@ -249,20 +249,26 @@ rl.on("line", (line) => {
   if (msg.id === "perm-check-1" && globalThis.__permPrompt) {
     const { id, sessionId, spec } = globalThis.__permPrompt;
     globalThis.__permPrompt = null;
-    send({
-      method: "session/update",
-      params: { sessionId, update: spec.done },
-    });
-    send({
-      method: "session/update",
-      params: {
-        sessionId,
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "perm=" + JSON.stringify(msg.result?.outcome ?? null) },
+    if (spec.done) {
+      send({
+        method: "session/update",
+        params: { sessionId, update: spec.done },
+      });
+    }
+    for (const chunk of spec.replyChunks ?? [
+      "perm=" + JSON.stringify(msg.result?.outcome ?? null),
+    ]) {
+      send({
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: chunk },
+          },
         },
-      },
-    });
+      });
+    }
     send({ id, result: { stopReason: "end_turn" } });
     return;
   }
@@ -842,6 +848,48 @@ describe("general ACP adapter (#4049)", () => {
     expect(steps3.filter((step) => step.kind === "tool")).toEqual([
       { kind: "tool", name: "read_passages" },
       { kind: "tool", name: "read_passages", done: true },
+    ]);
+
+    // Case 4: an announced direct call whose permission is denied/refused with NO follow-up
+    // tool_call_update still closes with done:true, and whitespace-only message chunks do not emit said.
+    const steps4: OwnAiProgress[] = [];
+    const end4 = await runAcpConversation(splitIdentityProgram, {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: `perm-and-done:${JSON.stringify({
+        start: {
+          sessionUpdate: "tool_call",
+          toolCallId: "mcp_incarnamind_note_read_passages-1700000000-10",
+          status: "pending",
+        },
+        askToolCall: {
+          toolCallId: "mcp_incarnamind_note_read_passages-1700000000-10",
+          kind: "other",
+          title: "read_passages (incarnamind_note MCP Server)",
+        },
+        replyChunks: ["\n\n", "   ", "Done."],
+      })}`,
+      session: "gen-sess-1",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps4.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(end4).toEqual({
+      kind: "finished",
+      reply: "\n\n   Done.",
+    });
+    expect(steps4.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_passages" },
+      { kind: "tool", name: "read_passages", done: true },
+    ]);
+    expect(steps4.filter((step) => step.kind === "said")).toEqual([
+      { kind: "said", text: "\n\n   Done." },
     ]);
   });
 });

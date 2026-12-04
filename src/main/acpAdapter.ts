@@ -1053,21 +1053,33 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         }
       }
 
+      const finishRefusedDirect = (): boolean => {
+        if (callId === "") return false;
+        const directTool = announcedDirect.get(callId);
+        if (directTool === undefined) return false;
+        announcedDirect.delete(callId);
+        progress?.({ kind: "tool", name: directTool, done: true });
+        return true;
+      };
+
       const question = asks.question(params, merged, places, steering, serverName);
       if (!question) {
         denied = true;
         if (callId !== "") going.delete(callId);
         writer.respond(id, asks.refusal(params));
+        const closedDirect = finishRefusedDirect();
         const step = callId || String(id);
-        progress?.({
-          kind: "own",
-          id: step,
-          action: ownSteps.get(step) ?? {
-            kind: "other",
-            value: text(merged.name) || text(merged.title) || "tool",
-          },
-          state: "refused",
-        });
+        if (!closedDirect || ownSteps.has(step)) {
+          progress?.({
+            kind: "own",
+            id: step,
+            action: ownSteps.get(step) ?? {
+              kind: "other",
+              value: text(merged.name) || text(merged.title) || "tool",
+            },
+            state: "refused",
+          });
+        }
         if (helpers.isLive()) helpers.onAskDenied();
         return;
       }
@@ -1090,6 +1102,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             if (given === "deny") {
               denied = true;
               if (callId !== "") going.delete(callId);
+              finishRefusedDirect();
               if (helpers.isLive()) helpers.onAskDenied();
             } else if (given === "once" && callId !== "") {
               going.set(callId, performance.now());
@@ -1105,6 +1118,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             );
             denied = true;
             if (callId !== "") going.delete(callId);
+            finishRefusedDirect();
             if (helpers.isLive()) helpers.onAskDenied();
             writer.respond(id, answer("deny"));
           },

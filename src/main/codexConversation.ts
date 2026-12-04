@@ -211,7 +211,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
   const written = new Map<string, string>();
-  const ourTools = new Set<string>();
+  const ourTools = new Map<string, string>();
   const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
   let thought = "";
@@ -396,26 +396,41 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       else writer.unsupported(id, method);
       if (refusal) {
         const step = text(params.itemId) || String(id);
-        progress?.({
-          kind: "own",
-          id: step,
-          action: ownSteps.get(step) ?? {
-            kind: "other",
-            value: text(meta.tool_name) || text(params.reason) || method,
-          },
-          state: "refused",
-        });
+        const refusedOurTool = ourTools.get(step);
+        if (refusedOurTool !== undefined) {
+          ourTools.delete(step);
+          progress?.({ kind: "tool", name: refusedOurTool, done: true });
+        } else {
+          progress?.({
+            kind: "own",
+            id: step,
+            action: ownSteps.get(step) ?? {
+              kind: "other",
+              value: text(meta.tool_name) || text(params.reason) || method,
+            },
+            state: "refused",
+          });
+        }
       }
       return;
     }
     const waiting = new AbortController();
     questions.set(id, waiting);
     const { answer, ...asked } = question;
+    const finishRefusedOurTool = () => {
+      const step = text(params.itemId);
+      if (step === "") return;
+      const toolName = ourTools.get(step);
+      if (toolName === undefined) return;
+      ourTools.delete(step);
+      progress?.({ kind: "tool", name: toolName, done: true });
+    };
     own
       .ask(asked, waiting.signal)
       .then(
         (given) => {
           if (questions.get(id) === waiting && !waiting.signal.aborted) {
+            if (given === "deny") finishRefusedOurTool();
             const answered = answer(given);
             if (answered.decision === "cancel") cancelled = true;
             writer.respond(id, answered);
@@ -428,6 +443,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
             "A question of Codex's couldn't wait on the User, so it was refused:",
             error instanceof Error ? error.message : String(error),
           );
+          finishRefusedOurTool();
           const refused = answer("deny");
           if (refused.decision === "cancel") cancelled = true;
           writer.respond(id, refused);
@@ -471,8 +487,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     if (item.type === "mcpToolCall" && item.server === SERVER) {
       tellThought(null);
       going.set(id, performance.now());
-      if (id !== "") ourTools.add(id);
       const name = text(item.tool);
+      if (id !== "" && name !== "") ourTools.set(id, name);
       progress?.({ kind: "tool", name });
       progress?.({ kind: "tool", name, input: object(item.arguments) });
       return;
@@ -535,9 +551,16 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     going.delete(id);
     fileItems.delete(id);
     if (item.type === "mcpToolCall" && item.server === SERVER) {
+      const recorded = id !== "" ? ourTools.get(id) : undefined;
       const wasCurrentTurn = id === "" || ourTools.delete(id);
-      const name = text(item.tool);
+      const name = text(item.tool) || recorded || "";
       if (wasCurrentTurn && name !== "") progress?.({ kind: "tool", name, done: true });
+      return;
+    }
+    const recordedOurTool = id !== "" ? ourTools.get(id) : undefined;
+    if (recordedOurTool !== undefined) {
+      ourTools.delete(id);
+      progress?.({ kind: "tool", name: recordedOurTool, done: true });
       return;
     }
     const action = ownSteps.get(id);
@@ -687,7 +710,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           const said = `${written.get(id) ?? ""}${text(params.delta)}`.slice(0, run.maxReplyChars);
           written.set(id, said);
           kept.hold(wordsOf(id), Buffer.byteLength(said));
-          progress?.({ kind: "said", text: said });
+          if (said.trim() !== "") progress?.({ kind: "said", text: said });
         } else if (method === "item/reasoning/summaryTextDelta") {
           const delta = text(params.delta);
           if (delta === "") return undefined;

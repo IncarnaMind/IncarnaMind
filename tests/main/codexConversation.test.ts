@@ -1115,4 +1115,90 @@ rl.on("line", async (line) => {
       steps.slice(takenIdx + 1).filter((step) => step.kind === "tool" && step.done === true),
     ).toEqual([]);
   }, 15_000);
+
+  // protects=a refused/failed IncarnaMind Tool call emits done:true even without item/completed, and whitespace-only agentMessage deltas never emit said while keeping leading whitespace (#4046); fails_when=a refused call sticks on Reading or whitespace deltas flip the live line to Writing reply
+  it("reports refused IncarnaMind calls done and withholds said on whitespace-only deltas (#4046)", async () => {
+    const script = join(bin, "refused-and-ws.mjs");
+    await writeFile(
+      script,
+      `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") { send({ id: msg.id, result: {} }); return; }
+  if (msg.method === "thread/memoryMode/set") { send({ id: msg.id, result: {} }); return; }
+  if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "th-ws", cwd: process.cwd() }, approvalPolicy: "on-request" } });
+    return;
+  }
+  if (msg.method === "turn/start") {
+    send({ id: msg.id, result: { turn: { id: "turn-1" } } });
+    // 1. Announced IncarnaMind tool that fails before the server runs it (item/completed status: failed).
+    send({ method: "item/started", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "mcpToolCall", id: "rej-1", server: "incarnamind_note", tool: "read_passages", arguments: {} } } });
+    send({ method: "item/completed", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "mcpToolCall", id: "rej-1", server: "incarnamind_note", tool: "read_passages", status: "failed" } } });
+    // 2. Announced IncarnaMind tool refused via serverRequest with no follow-up item/completed.
+    send({ method: "item/started", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "mcpToolCall", id: "rej-2", server: "incarnamind_note", tool: "search", arguments: {} } } });
+    send({ id: 99, method: "mcpServer/elicitation/request", params: { itemId: "rej-2", serverName: "incarnamind_note", message: "form", requestedSchema: {} } });
+    return;
+  }
+  if (msg.id === 99) {
+    // 3. Whitespace-only deltas must not emit said; real text emits with accumulated whitespace preserved.
+    send({ method: "item/started", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "agentMessage", id: "msg-ws" } } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-ws", turnId: "turn-1", itemId: "msg-ws", delta: "\\n\\n" } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-ws", turnId: "turn-1", itemId: "msg-ws", delta: "   " } });
+    send({ method: "item/agentMessage/delta", params: { threadId: "th-ws", turnId: "turn-1", itemId: "msg-ws", delta: "Done." } });
+    send({ method: "item/completed", params: { threadId: "th-ws", turnId: "turn-1", item: { type: "agentMessage", id: "msg-ws", text: "\\n\\n   Done." } } });
+    send({ method: "turn/completed", params: { threadId: "th-ws", turn: { id: "turn-1", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+    const steps: OwnAiProgress[] = [];
+    const end = await runCodexConversation({
+      path: join(bin, "codex"),
+      cwd: bin,
+      server: SERVER,
+      tools: "all",
+      instructions: INSTRUCTIONS,
+      prompt: "go",
+      thread: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "\n\n   Done." });
+    expect(steps.filter((step) => step.kind === "tool" && step.done === true)).toEqual([
+      { kind: "tool", name: "read_passages", done: true },
+      { kind: "tool", name: "search", done: true },
+    ]);
+    expect(steps.filter((step) => step.kind === "said")).toEqual([
+      { kind: "said", text: "\n\n   Done." },
+      { kind: "said", text: "\n\n   Done." },
+    ]);
+  });
 });

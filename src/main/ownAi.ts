@@ -1480,6 +1480,7 @@ export function createOwnAi({
       // A run with its own abilities (#3653): its own calls as they go, by their ids, and until when
       // each command of them may run silently, as Claude Code's own time for it.
       const ownCalls = new Map<string, NonNullable<ReturnType<typeof actionOf>>>();
+      const ourTools = new Map<string, string>();
       const commands = new Map<string, { wait: number; until: number }>();
       let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
       const mode = (value: unknown) => {
@@ -1660,6 +1661,7 @@ export function createOwnAi({
               told: "",
               at: Number.NEGATIVE_INFINITY,
             });
+            if (id !== "") ourTools.set(id, name);
             progress?.({ kind: "tool", name });
           }
         } else if (event.type === "content_block_start" && block.type === "text") {
@@ -1713,7 +1715,7 @@ export function createOwnAi({
           );
         } else if (delta.type === "text_delta" && typeof delta.text === "string") {
           written = `${written}${delta.text}`.slice(0, MAX_REPLY_CHARS);
-          progress?.({ kind: "said", text: written });
+          if (written.trim() !== "") progress?.({ kind: "said", text: written });
         }
       };
       try {
@@ -1799,6 +1801,7 @@ export function createOwnAi({
                 const end = endOf(result);
                 failure = null;
                 written = "";
+                ourTools.clear();
                 progress?.({ kind: "answered", end });
               },
               readOn: (result: Record<string, unknown>) =>
@@ -1837,6 +1840,11 @@ export function createOwnAi({
                 const id = String(part.tool_use_id);
                 running.delete(id);
                 commands.delete(id);
+                const ourTool = ourTools.get(id);
+                if (ourTool !== undefined) {
+                  ourTools.delete(id);
+                  progress?.({ kind: "tool", name: ourTool, done: true });
+                }
                 const action = ownCalls.get(id);
                 if (action) {
                   ownCalls.delete(id);
@@ -1932,6 +1940,9 @@ export function createOwnAi({
               whole(part);
               if (ours(part.name) || !own) {
                 running.add(String(part.id));
+                if (ours(part.name) && typeof part.id === "string" && part.id !== "") {
+                  ourTools.set(part.id, String(part.name).slice(`mcp__${SERVER}__`.length));
+                }
                 continue;
               }
               const wait = waitOf(String(part.name ?? ""), part.input);
