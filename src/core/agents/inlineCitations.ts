@@ -59,7 +59,7 @@ const LIST_ITEM_WITH_HANDLE =
   /^([a-z2-9]{5,6})\.([1-9]\d{0,4})(?:\s*[-–—]\s*(?:([a-z2-9]{5,6})\.)?([1-9]\d{0,4}))?$/;
 const LIST_ITEM_SHORTHAND = /^\.?([1-9]\d{0,4})(?:\s*[-–—]\s*\.?([1-9]\d{0,4}))?$/;
 const SHORT_LIST_SHORTHAND = /^\.?([1-9]\d{0,4})([a-z]{2})$/;
-const SHORT_HANDLE_LOOKALIKE = /^\d+(?:\.\d*|[a-z])/i;
+const SHORT_HANDLE_LOOKALIKE = /^\d+(?:\.\d*|[a-z]|[-_,;:][1-9]\d*[a-z]{1,3}$)/i;
 const SHORT_UNCLOSED_LOOKALIKE = /^\d+\.\d/;
 const MAX_RANGE_SPAN = 20;
 const MAX_LIST_REFS = 40;

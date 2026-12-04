@@ -1065,6 +1065,7 @@ describe("short Citation handles (#4065)", () => {
         location: null,
         quote: null,
         changed: false,
+        text: translate("en", "agents.propose.citationUnknownHandle"),
       });
       expect(normalizeCite(checkResults[0]?.citations[0])).toEqual(expectedUnknownCheck);
       expect(normalizeCite(checkResults[1]?.citations[0])).toEqual(expectedUnknownCheck);

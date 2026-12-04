@@ -3,8 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { type AgentAccessDeps, forgetTold, MAX_DRAFT_CHARS } from "../../src/core/agents/access";
 import type { ToldVersionsState } from "../../src/core/agents/namedNotePlaces";
+import {
+  citeSpansOf,
+  createPassageCiteRegistry,
+  passageTextHash,
+} from "../../src/core/agents/passageCites";
 import { namedNote } from "../../src/core/agents/proposals";
 import { AgentRefusedError } from "../../src/core/agents/refusals";
+import { createConversationSessions } from "../../src/core/agents/sessionState";
+import { SHORT_CITE_BIGRAMS } from "../../src/core/agents/shortCiteHandles";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -12,6 +19,7 @@ import {
   NOTE_TAB_NODE,
   NOTE_TAB_TITLE_ATTRIBUTE,
 } from "../../src/core/api";
+import { migrate, openDatabase } from "../../src/core/storage";
 import { translate } from "../../src/shared/i18n";
 import { decideProposals, pendingProposals, resolveProposals } from "../../src/shared/proposals";
 import { agentsAdapter, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -35,7 +43,7 @@ interface Proposed {
   outline?: string[];
   outlineLeft?: string;
   found: number;
-  citations: { cite: string; check: string }[];
+  citations: { cite: string; check: string; text?: string }[];
 }
 
 interface ReadResult {
@@ -2263,8 +2271,8 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     120_000,
   );
 
-  // protects=when an in-app run replaces a paragraph with an unnamed block (e.g. horizontal rule) and the window applies it, a bare ¶+ hits the second bareAddUnknown refusal truthfully instead of misplacing; fails_when=the second refusal path is dead or misplaces before the rule
-  it("F5: reaches the second bareAddUnknown refusal when the last change's paragraph becomes unnamed after window apply", async () => {
+  // protects=replacing a paragraph with a horizontal rule keeps it named so ¶+ lands after it (#4033), while a lost endedAt block id still hits the bareAddUnknown refusal truthfully instead of misplacing; fails_when=a rule stays unnamed or the bareAddUnknown refusal path is dead
+  it("F5: continues with ¶+ after an applied rule and reaches bareAddUnknown when endedAt is missing", async () => {
     const doc = new Y.Doc();
     const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
     for (const [id, text] of [
@@ -2286,6 +2294,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       createdAt: "2026-11-01T00:00:00.000Z",
       updatedAt: "2026-11-01T00:00:00.000Z",
     };
+    const versions = new Map<string, ToldVersionsState>();
     let seq = 0;
     const access = accessAnswering(
       { asked: false, reason: "not-ready" },
@@ -2307,6 +2316,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
         minds: () => [mind],
         mindBlocks: (_id, look) => look(fragment),
         editMind: (_id, change) => change(fragment),
+        versions,
         newId: () => `f5-${++seq}`,
       },
       {
@@ -2333,18 +2343,33 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       decideProposals(fragment, () => true, "accept");
     });
 
+    // The horizontal rule keeps ¶2 after window apply, so ¶+ lands right after it as ¶3 (#4033).
+    const afterRule = await access.proposeChanges({
+      mindId: "m-f5",
+      version: step1.version,
+      changes: [{ paragraph: "¶+", text: "After rule." }],
+    });
+    expect(afterRule.status).toBe("applied");
+    expect(afterRule.wrote).toBe("¶3");
+
+    // When the recorded endedAt block id is absent from the Note, ¶+ still refuses with bareAddUnknown.
+    for (const state of versions.values()) {
+      for (const entry of state.told) {
+        if (entry.version === afterRule.version) entry.endedAt = "missing-block-id";
+      }
+    }
     await expect(
       access.proposeChanges({
         mindId: "m-f5",
-        version: step1.version,
-        changes: [{ paragraph: "¶+", text: "After rule." }],
+        version: afterRule.version,
+        changes: [{ paragraph: "¶+", text: "Lost anchor." }],
       }),
     ).rejects.toThrow(translate("en", "agents.propose.bareAddUnknown"));
 
     const step2 = await access.proposeChanges({
       mindId: "m-f5",
-      version: step1.version,
-      changes: [{ paragraph: "¶end+", text: "After rule." }],
+      version: afterRule.version,
+      changes: [{ paragraph: "¶end+", text: "At end." }],
     });
     expect(step2.status).toBe("applied");
     doc.destroy();
@@ -4065,4 +4090,1783 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       doc.destroy();
     }
   });
+});
+
+describe("Note chain tables, unknown Citations, and named non-prose Blocks (#4033)", () => {
+  // protects=heading, paragraph, list, colon lead-in, full-width pipes, multiple tables, and money+Citation cells sent together in one propose_changes call become real headings, paragraphs, lists, and tables on both untitled and titled empty Notes while mismatched delimiter widths stay refused; fails_when=a valid table following other text is refused as unmade rows, swallowed into a list item, or downgraded to plain pipe paragraphs
+  it("writes mixed heading, paragraph, list, colon, full-width pipe, and multi-table changes into empty and titled Notes", async () => {
+    const { core, agent, folder, documents } = await setup(
+      [],
+      [
+        {
+          name: "Audit-A.md",
+          text: "Cedarbrook operating budget reached $5,840,200 with 93.8% fleet availability.",
+        },
+        {
+          name: "Audit-B.md",
+          text: "Redstone operating budget reached $7,120,400 with 89.2% crane availability.",
+        },
+      ],
+    );
+    const readA = structured<{ passages: { text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: documents[0]?.id, cited: true },
+      }),
+    );
+    const readB = structured<{ passages: { text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: documents[1]?.id, cited: true },
+      }),
+    );
+    const citeA = /\[:\d+\.\d+[a-z]{2}\]/.exec(readA.passages[0]?.text ?? "")?.[0] ?? "";
+    const citeB = /\[:\d+\.\d+[a-z]{2}\]/.exec(readB.passages[0]?.text ?? "")?.[0] ?? "";
+    expect(citeA).not.toBe("");
+    expect(citeB).not.toBe("");
+
+    async function freshNote(initial: JSONContent[]) {
+      const m = await core.createMind({ folderId: folder.id });
+      const c = await connectToMind(core, m.id);
+      writeMind(c, initial);
+      await c.settled();
+      const v = (await readNamed(agent, m.id)).version ?? "";
+      return { mind: m, client: c, version: v };
+    }
+
+    const shapes: {
+      name: string;
+      text: string;
+      expectedTypes: string[];
+      expectedCitations?: number;
+    }[] = [
+      {
+        name: "heading + paragraph + table with blank line above header",
+        text: "## Comparison\n\nTwo ports side by side.\n\n| Port | Budget |\n| --- | --- |\n| Cedarbrook | $5,840,200 |\n| Redstone | $7,120,400 |",
+        expectedTypes: ["heading", "paragraph", "table"],
+      },
+      {
+        name: "heading + paragraph + table without blank line above header",
+        text: "## Comparison\nTwo ports side by side.\n| Port | Budget |\n| --- | --- |\n| Cedarbrook | $5,840,200 |\n| Redstone | $7,120,400 |",
+        expectedTypes: ["heading", "paragraph", "table"],
+      },
+      {
+        name: "English colon sentence directly above header row (no blank line)",
+        text: "## Summary\nKey audited figures:\n| Port | Availability |\n| --- | --- |\n| Cedarbrook | 93.8% |\n| Redstone | 89.2% |",
+        expectedTypes: ["heading", "paragraph", "table"],
+      },
+      {
+        name: "Chinese full-width colon directly above header row (no blank line)",
+        text: "## 对比结论\n两份报告的核心数据如下：\n| 港口 | 预算 |\n| --- | --- |\n| Cedarbrook | $5,840,200 |\n| Redstone | $7,120,400 |",
+        expectedTypes: ["heading", "paragraph", "table"],
+      },
+      {
+        name: "list item directly above header row (no blank line)",
+        text: "## Notes\n- Cedarbrook has higher availability\n- Redstone has the larger budget\n| Port | Budget |\n| --- | --- |\n| Cedarbrook | $5,840,200 |\n| Redstone | $7,120,400 |",
+        expectedTypes: ["heading", "bulletList", "table"],
+      },
+      {
+        name: "two tables in one change",
+        text: "## Budgets\n\n| Port | Budget |\n| --- | --- |\n| Cedarbrook | $5,840,200 |\n\n## Availability\n\n| Port | Rate |\n| --- | --- |\n| Redstone | 89.2% |",
+        expectedTypes: ["heading", "table", "heading", "table"],
+      },
+      {
+        name: "full-width pipes (｜) in Chinese comparison table",
+        text: "## 港口对比\n\n以下是两份审计报告的对比：\n｜指标｜Cedarbrook｜Redstone｜\n｜---｜---｜---｜\n｜预算｜$5,840,200｜$7,120,400｜\n｜可用率｜93.8%｜89.2%｜",
+        expectedTypes: ["heading", "paragraph", "table"],
+      },
+      {
+        name: "table cells holding both money amounts and Citation tokens",
+        text: `## Cited comparison\n\nVerified figures from both audits.\n\n| Port | Budget | Availability |\n| --- | --- | --- |\n| Cedarbrook | $5,840,200 ${citeA} | 93.8% ${citeA} |\n| Redstone | $7,120,400 ${citeB} | 89.2% ${citeB} |`,
+        expectedTypes: ["heading", "paragraph", "table"],
+        expectedCitations: 2,
+      },
+    ];
+
+    for (const kind of ["untitled", "titled"] as const) {
+      for (const shape of shapes) {
+        const initial =
+          kind === "untitled" ? [note("")] : [heading(1, "FY2025 Audit Comparison"), note("")];
+        const { mind: m, client: c, version } = await freshNote(initial);
+        const res = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: m.id,
+              version,
+              changes: [{ paragraph: "¶0+", text: shape.text }],
+            },
+          }),
+        );
+        expect(res.status, `${kind} / ${shape.name}`).toBe("applied");
+        if (shape.expectedCitations !== undefined) {
+          expect(res.found, `${kind} / ${shape.name} citations`).toBe(shape.expectedCitations);
+        }
+        await c.settled();
+        const docJson = readMind(c).toJSON() as JSONContent;
+        const blockTypes = (docJson.content ?? [])
+          .filter(
+            (node) =>
+              !(
+                node.type === "paragraph" &&
+                (node.content ?? []).every((child) => (child.text ?? "").trim() === "")
+              ),
+          )
+          .map((node) => node.type);
+        const expected =
+          kind === "titled" ? ["heading", ...shape.expectedTypes] : shape.expectedTypes;
+        expect(blockTypes, `${kind} / ${shape.name}`).toEqual(expected);
+      }
+    }
+
+    // A delimiter row with the wrong number of columns stays refused (both ASCII and full-width pipes).
+    for (const bad of [
+      "## Bad width\n\n| A | B | C |\n| --- | --- |\n| 1 | 2 | 3 |",
+      "## 宽竖线列数不匹配\n\n｜甲｜乙｜丙｜\n｜---｜---｜\n｜1｜2｜3｜",
+    ]) {
+      const { mind: m, version } = await freshNote([note("")]);
+      const msg = refusal(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: m.id,
+            version,
+            changes: [{ paragraph: "¶0+", text: bad }],
+          },
+        }),
+      );
+      expect(msg).toContain("make no table");
+    }
+  }, 120_000);
+
+  // protects=unknown Citation tokens and handles answer with exact paragraph name and either out-of-range sentence bounds or a unique distance-1 in-scope candidate (never auto-substituted, never leaking walled/unshared/other-pairing/workings Citations, and never suggesting at distance >= 2); fails_when=an agent has to re-read the whole Note to find or fix an unknown Citation, a near match is auto-substituted, or a walled/other-pairing Citation leaks
+  it("answers unknown Citation handles and tokens with exact fixes, paragraph names, and strict distance-1 / scope limits", async () => {
+    const { core, agent, folder, documents } = await setup(
+      [],
+      [
+        {
+          name: "Harbour.md",
+          text: [
+            "North pier handles twelve cargo ferries each morning.",
+            "South pier closes whenever gale warnings exceed forty knots.",
+            "East slipway opens at dawn for pilot launches.",
+          ].join(" "),
+        },
+        {
+          name: "Solo.md",
+          text: "Beacon light flashes green every four seconds.",
+        },
+        {
+          name: "Workings.md",
+          text: "Internal scratch estimate says twelve ferries run daily.",
+        },
+      ],
+    );
+    const harbourDoc = documents[0];
+    const soloDoc = documents[1];
+    const workingsDoc = documents[2];
+    if (!harbourDoc || !soloDoc || !workingsDoc) throw new Error("Expected three test documents.");
+    await core.setNotCited(workingsDoc.id, true);
+
+    // A second Folder outside this agent's reach, and a second pairing that CAN reach it.
+    const secretFolder = await core.createLibraryGroup({ name: "Walled", description: "Private." });
+    const secretSource = await createSourceFolder();
+    const secretPath = await writeSourceFile(
+      secretSource,
+      "Secret.md",
+      "Private merger price is ninety million dollars.",
+    );
+    const [secretDoc] = await addAndProcess(core, [secretPath]);
+    if (!secretDoc) throw new Error("Expected secret document.");
+    await core.assignDocumentGroup(secretDoc.id, secretFolder.id);
+    const otherPairing = await core.connectAgent({
+      name: "OtherAgent",
+      folderIds: [secretFolder.id],
+      propose: true,
+    });
+    const otherAgent = await connectLegacyAgent(otherPairing.launch);
+
+    const readHarbour = structured<{ passages: { passageId: string; text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: harbourDoc.id, cited: true },
+      }),
+    );
+    const readSolo = structured<{ passages: { passageId: string; text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: soloDoc.id, cited: true },
+      }),
+    );
+    const readWorkings = structured<{ passages: { passageId: string; text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: workingsDoc.id, cited: true },
+      }),
+    );
+    const readSecretOther = structured<{ passages: { passageId: string; text: string }[] }>(
+      await otherAgent.callTool({
+        name: "read_passages",
+        arguments: { documentId: secretDoc.id, cited: true },
+      }),
+    );
+    const harbourText = readHarbour.passages[0]?.text ?? "";
+    const harbour1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(harbourText);
+    const harbour2 = /\[:(\d+)\.2([a-z]{2})\]/.exec(harbourText);
+    const harbour3 = /\[:(\d+)\.3([a-z]{2})\]/.exec(harbourText);
+    const solo1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(readSolo.passages[0]?.text ?? "");
+    const workings1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(readWorkings.passages[0]?.text ?? "");
+    const secret1 = /\[:(\d+)\.1([a-z]{2})\]/.exec(readSecretOther.passages[0]?.text ?? "");
+    const harbourTag1 = harbour1?.[0] ?? "";
+    const harbourTag2 = harbour2?.[0] ?? "";
+    const harbourTag3 = harbour3?.[0] ?? "";
+    const harbourNum = harbour1?.[1] ?? "";
+    const harbour2Check = harbour2?.[2] ?? "";
+    const soloTag1 = solo1?.[0] ?? "";
+    const soloNum = solo1?.[1] ?? "";
+    const solo1Check = solo1?.[2] ?? "";
+    const workingsNum = workings1?.[1] ?? "";
+    const workings1Check = workings1?.[2] ?? "";
+    const secretTag1 = secret1?.[0] ?? "";
+    const secretNum = secret1?.[1] ?? "";
+    const secret1Check = secret1?.[2] ?? "";
+    expect(harbourTag1).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
+    expect(harbourTag2).toMatch(/^\[:\d+\.2[a-z]{2}\]$/);
+    expect(harbourTag3).toMatch(/^\[:\d+\.3[a-z]{2}\]$/);
+    expect(soloTag1).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
+    expect(secretTag1).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
+
+    const mintedOut = structured<{ citations: { cite: string | null }[] }>(
+      await agent.callTool({
+        name: "cite",
+        arguments: {
+          citations: [
+            {
+              passageId: readHarbour.passages[0]?.passageId ?? "",
+              quote: "North pier handles twelve cargo ferries each morning.",
+            },
+          ],
+        },
+      }),
+    );
+    const mintedTag = mintedOut.citations[0]?.cite ?? "";
+    const mintedToken = /^\[cite:([a-z2-9]{8})\]$/.exec(mintedTag)?.[1] ?? "";
+    expect(mintedToken).toHaveLength(8);
+
+    const secretMintedOut = structured<{ citations: { cite: string | null }[] }>(
+      await otherAgent.callTool({
+        name: "cite",
+        arguments: {
+          citations: [
+            {
+              passageId: readSecretOther.passages[0]?.passageId ?? "",
+              quote: "Private merger price is ninety million dollars.",
+            },
+          ],
+        },
+      }),
+    );
+    const secretToken =
+      /^\[cite:([a-z2-9]{8})\]$/.exec(secretMintedOut.citations[0]?.cite ?? "")?.[1] ?? "";
+    expect(secretToken).toHaveLength(8);
+
+    const flipChar = (ch: string) => (ch === "a" ? "b" : "a");
+    const subOne = (s: string) => flipChar(s[0] ?? "a") + s.slice(1);
+    const transposeEnd = (s: string) => {
+      const n = s.length;
+      if (s[n - 2] !== s[n - 1]) return `${s.slice(0, n - 2)}${s[n - 1]}${s[n - 2]}`;
+      return `${s[1]}${s[0]}${s.slice(2)}`;
+    };
+    const takenChecks = new Set([
+      harbour1?.[2] ?? "",
+      harbour2Check,
+      harbour3?.[2] ?? "",
+      solo1Check,
+      workings1Check,
+      secret1Check,
+    ]);
+    const subBigram = (target: string) =>
+      SHORT_CITE_BIGRAMS.find(
+        (b) =>
+          !takenChecks.has(b) &&
+          ((b[0] === target[0] && b[1] !== target[1]) ||
+            (b[0] !== target[0] && b[1] === target[1])),
+      ) ?? "aa";
+    const dist2Bigram = (target: string) =>
+      SHORT_CITE_BIGRAMS.find(
+        (b) => !takenChecks.has(b) && b[0] !== target[0] && b[1] !== target[1],
+      ) ?? "zz";
+
+    const harbour2SubCheck = subBigram(harbour2Check);
+    const harbour2Dist2Check = dist2Bigram(harbour2Check);
+    const typoHandleSub = `[:${harbourNum}.2${harbour2SubCheck}]`;
+    const typoHandleDel = `[:${harbourNum}.2${harbour2Check.slice(0, 1)}]`;
+    const typoHandleIns = `[:${harbourNum}.2${harbour2Check}z]`;
+    const typoHandleDropDot = `[:${harbourNum}2${harbour2Check}]`;
+    const typoHandleSep = `[:${harbourNum}-2${harbour2Check}]`;
+    const typoHandleDist2 = `[:${harbourNum}.2${harbour2Dist2Check}]`;
+    const typoTokenSub = `[cite:${subOne(mintedToken)}]`;
+    const typoTokenTranspose = `[cite:${transposeEnd(mintedToken)}]`;
+    const typoTokenDel = `[cite:${mintedToken.slice(0, -1)}]`;
+    const typoTokenIns = `[cite:${mintedToken}z]`;
+    const typoTokenDist2 = `[cite:${flipChar(mintedToken[0] ?? "a")}${flipChar(mintedToken[1] ?? "a")}${mintedToken.slice(2)}]`;
+    const otherPairingNearHandle = `[:9${secretNum}.1${subBigram(secret1Check)}]`;
+    const otherPairingNearToken = `[cite:${subOne(secretToken)}]`;
+    const outOfRangeMulti = `[:${harbourNum}.7${harbour2Dist2Check}]`;
+    const outOfRangeOne = `[:${soloNum}.2${solo1Check}]`;
+
+    // 1. Multi-paragraph + table propose_changes: paragraph names pinpoint each broken Citation,
+    //    allowing a one-shot targeted fix on ¶3 without re-reading the Note.
+    const m = await core.createMind({ folderId: folder.id });
+    const c = await connectToMind(core, m.id);
+    writeMind(c, [note("")]);
+    await c.settled();
+    const initialRead = await readNamed(agent, m.id);
+
+    const firstWrite = structured<
+      Proposed & { citations: { cite: string; check: string; text?: string }[] }
+    >(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: initialRead.version,
+          changes: [
+            {
+              paragraph: "¶0+",
+              text: [
+                "## Harbour Briefing",
+                "",
+                `North pier handles twelve ferries ${harbourTag1}.`,
+                "",
+                `South pier closes during severe gales ${typoHandleSub}.`,
+                "",
+                `East slipway opens early ${outOfRangeMulti}.`,
+                "",
+                "| Pier | Note |",
+                "| --- | --- |",
+                `| Beacon | Green flash ${outOfRangeOne} |`,
+                `| Cargo | Morning schedule ${typoTokenSub} |`,
+              ].join("\n"),
+            },
+          ],
+        },
+      }),
+    );
+    expect(firstWrite.status).toBe("applied");
+    expect(firstWrite.found).toBe(1);
+
+    const byCite = new Map(firstWrite.citations.map((item) => [item.cite, item]));
+    const subReport = byCite.get(typoHandleSub);
+    expect(subReport?.check).toBe("unknown");
+    expect(subReport?.text).toContain("In ¶2:");
+    expect(subReport?.text).toContain(harbourTag2);
+    expect(subReport?.text).toContain(
+      "South pier closes whenever gale warnings exceed forty knots.",
+    );
+    expect(subReport?.text).toContain("If this is not the sentence you meant, read that paragraph");
+
+    const rangeMultiReport = byCite.get(outOfRangeMulti);
+    expect(rangeMultiReport?.check).toBe("unknown");
+    expect(rangeMultiReport?.text).toContain("In ¶3:");
+    expect(rangeMultiReport?.text).toContain("1–3");
+    expect(rangeMultiReport?.text).not.toContain(harbourTag1);
+    expect(rangeMultiReport?.text).not.toContain(harbourTag3);
+    expect(rangeMultiReport?.text).toContain("Harbour");
+
+    const rangeOneReport = byCite.get(outOfRangeOne);
+    expect(rangeOneReport?.check).toBe("unknown");
+    expect(rangeOneReport?.text).toContain(soloTag1);
+    expect(rangeOneReport?.text).toContain("Beacon light flashes green every four seconds.");
+    expect(rangeOneReport?.text).toContain(
+      "If this is not the sentence you meant, read that paragraph",
+    );
+    expect(rangeOneReport?.text).toMatch(/^In ¶\d+:/);
+
+    const tokenSubReport = byCite.get(typoTokenSub);
+    expect(tokenSubReport?.check).toBe("unknown");
+    expect(tokenSubReport?.text).toContain(mintedTag);
+    expect(tokenSubReport?.text).toContain("North pier handles twelve cargo ferries each morning.");
+    expect(tokenSubReport?.text).toContain(
+      "If this is not the sentence you meant, read that paragraph",
+    );
+    expect(tokenSubReport?.text).toMatch(/^In ¶\d+:/);
+
+    // Never auto-substituted: only the 1 valid Citation landed on the Note.
+    await c.settled();
+    const afterFirst = readMind(c).toJSON() as JSONContent;
+    const countCitations = (node: JSONContent): number =>
+      (node.type === "citation" ? 1 : 0) +
+      (node.content ?? []).reduce((sum, child) => sum + countCitations(child), 0);
+    expect(countCitations(afterFirst)).toBe(1);
+
+    // Targeted fix on ¶2 ONLY using the version returned by firstWrite (NO read_mind call!).
+    const fixedP2 = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: firstWrite.version,
+          changes: [
+            {
+              paragraph: "¶2",
+              text: `South pier closes during severe gales ${harbourTag2}.`,
+            },
+          ],
+        },
+      }),
+    );
+    expect(fixedP2.status).toBe("applied");
+    expect(fixedP2.found).toBe(1);
+    await c.settled();
+    expect(countCitations(readMind(c).toJSON() as JSONContent)).toBe(2);
+
+    // 2. All other distance-1 forms (del, ins, drop-dot, wrong-sep, transpose) + distance >= 2 + other pairing isolation.
+    const m2 = await core.createMind({ folderId: folder.id });
+    const c2 = await connectToMind(core, m2.id);
+    writeMind(c2, [note("")]);
+    await c2.settled();
+    const r2 = await readNamed(agent, m2.id);
+    const secondWrite = structured<
+      Proposed & { citations: { cite: string; check: string; text?: string }[] }
+    >(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m2.id,
+          version: r2.version,
+          changes: [
+            {
+              paragraph: "¶0+",
+              text: [
+                `Del handle ${typoHandleDel}.`,
+                `Ins handle ${typoHandleIns}.`,
+                `Drop dot ${typoHandleDropDot}.`,
+                `Wrong sep ${typoHandleSep}.`,
+                `Dist2 handle ${typoHandleDist2}.`,
+                `Transpose token ${typoTokenTranspose}.`,
+                `Del token ${typoTokenDel}.`,
+                `Ins token ${typoTokenIns}.`,
+                `Dist2 token ${typoTokenDist2}.`,
+                `Other handle ${otherPairingNearHandle}.`,
+                `Other token ${otherPairingNearToken}.`,
+              ].join("\n\n"),
+            },
+          ],
+        },
+      }),
+    );
+    const byCite2 = new Map(secondWrite.citations.map((item) => [item.cite, item]));
+    for (const tag of [typoHandleDel, typoHandleIns, typoHandleDropDot, typoHandleSep]) {
+      expect(byCite2.get(tag)?.text, tag).toContain(harbourTag2);
+      expect(byCite2.get(tag)?.text, tag).toContain(
+        "South pier closes whenever gale warnings exceed forty knots.",
+      );
+    }
+    for (const tag of [typoTokenTranspose, typoTokenDel, typoTokenIns]) {
+      expect(byCite2.get(tag)?.text, tag).toContain(mintedTag);
+    }
+    expect(byCite2.get(typoHandleDist2)?.text).not.toContain(harbourTag2);
+    expect(byCite2.get(typoTokenDist2)?.text).not.toContain(mintedToken);
+    expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain(secretTag1);
+    expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain("Private merger");
+    expect(byCite2.get(otherPairingNearToken)?.text).not.toContain(secretToken);
+    expect(byCite2.get(otherPairingNearToken)?.text).not.toContain("Private merger");
+
+    // 3. check_citations also gives near advice on unknown tokens/handles.
+    const checked = structured<{ citations: { cite: string; check: string; text?: string }[] }>(
+      await agent.callTool({
+        name: "check_citations",
+        arguments: { text: `Draft claim ${typoTokenSub} and ${typoHandleSub}.` },
+      }),
+    );
+    expect(checked.citations.find((each) => each.cite === typoTokenSub)?.text).toContain(mintedTag);
+    expect(checked.citations.find((each) => each.cite === typoHandleSub)?.text).toContain(
+      harbourTag2,
+    );
+
+    // 4. Move Solo.md into the walled Folder: neither exact handle/token nor distance-1 typo may leak it.
+    await core.assignDocumentGroup(soloDoc.id, secretFolder.id);
+    const walledTypo = `[:${soloNum}.1${subBigram(solo1Check)}]`;
+    const workingsTypo = workingsNum ? `[:${workingsNum}.1${subBigram(workings1Check)}]` : "";
+    const walledChecked = structured<{
+      citations: { cite: string; check: string; text?: string }[];
+    }>(
+      await agent.callTool({
+        name: "check_citations",
+        arguments: {
+          text: `Walled near ${walledTypo} and range ${outOfRangeOne}${workingsTypo ? ` and ${workingsTypo}` : ""}.`,
+        },
+      }),
+    );
+    for (const item of walledChecked.citations) {
+      expect(item.text ?? "").not.toContain(soloTag1);
+      expect(item.text ?? "").not.toContain("Beacon light");
+      expect(item.text ?? "").not.toContain("Solo");
+      expect(item.text ?? "").not.toContain("Internal scratch estimate");
+    }
+
+    // 5. Chinese wording (zh-CN): near suggestion, out-of-range, and paragraph prefix.
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const mZh = await core.createMind({ folderId: folder.id });
+    const cZh = await connectToMind(core, mZh.id);
+    writeMind(cZh, [note("")]);
+    await cZh.settled();
+    const rZh = await readNamed(agent, mZh.id);
+    const zhWrite = structured<
+      Proposed & { citations: { cite: string; check: string; text?: string }[] }
+    >(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mZh.id,
+          version: rZh.version,
+          changes: [
+            {
+              paragraph: "¶0+",
+              text: `第一段内容。\n\n第二段有错别标识 ${typoHandleSub}。\n\n第三段越界 ${outOfRangeMulti}。`,
+            },
+          ],
+        },
+      }),
+    );
+    const zhSub = zhWrite.citations.find((item) => item.cite === typoHandleSub);
+    expect(zhSub?.text).toContain("在 ¶2 中：");
+    expect(zhSub?.text).toContain(harbourTag2);
+    expect(zhSub?.text).toContain("如果这不是你要引用的句子");
+    const zhRange = zhWrite.citations.find((item) => item.cite === outOfRangeMulti);
+    expect(zhRange?.text).toContain("在 ¶3 中：");
+    expect(zhRange?.text).toContain("共 3 句（编号 1–3）");
+
+    await otherAgent.close();
+  }, 120_000);
+
+  // protects=near Citation advice is strictly suppressed when 2+ in-scope candidates are at distance 1, or when the exact token belongs to a walled/unshared Document; fails_when=an ambiguous typo suggests one of two candidates or a walled token leaks a neighbor
+  it("suggests no near Citation when two in-scope candidates sit at distance 1, or when the exact token is walled", async () => {
+    const inScopeQuote1 = "Cedarbrook berth depth is twelve metres.";
+    const inScopeQuote2 = "Redstone berth depth is fourteen metres.";
+    const walledQuote = "Confidential reserve is eighty million.";
+    const keptByToken = new Map([
+      [
+        "ab23cd4e",
+        {
+          token: "ab23cd4e",
+          pairingId: "pairing",
+          passageId: "p-1",
+          documentId: "doc-in",
+          documentName: "Port A",
+          contentHash: "h1",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+          quote: inScopeQuote1,
+        },
+      ],
+      [
+        "ab23cd4f",
+        {
+          token: "ab23cd4f",
+          pairingId: "pairing",
+          passageId: "p-2",
+          documentId: "doc-in",
+          documentName: "Port A",
+          contentHash: "h1",
+          pageFrom: 2,
+          pageTo: 2,
+          location: null,
+          quote: inScopeQuote2,
+        },
+      ],
+      [
+        "ab23cd4g",
+        {
+          token: "ab23cd4g",
+          pairingId: "pairing",
+          passageId: "p-wall",
+          documentId: "doc-walled",
+          documentName: "Secret",
+          contentHash: "h2",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+          quote: walledQuote,
+        },
+      ],
+    ]);
+
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["doc-in"],
+        liveDocuments: () => [
+          { id: "doc-in", name: "Port A", contentHash: "h1", folderId: "coast", kind: "markdown" },
+          {
+            id: "doc-walled",
+            name: "Secret",
+            contentHash: "h2",
+            folderId: "walled",
+            kind: "markdown",
+          },
+        ],
+        recheck: (input) => ({
+          check: "found",
+          checkReason: null,
+          contentHash: input.documentId === "doc-in" ? "h1" : "h2",
+          passageId: input.quote === inScopeQuote1 ? "p-1" : "p-2",
+          pageFrom: input.pageFrom,
+          pageTo: input.pageTo,
+          location: input.location ?? null,
+        }),
+        citations: {
+          documentsOf: () => new Set(["doc-in"]),
+          find: (_pairingId, token) => keptByToken.get(token) ?? null,
+          near: (_pairingId, token) =>
+            [...keptByToken.values()].filter(
+              (each) => each.token !== token && each.token.slice(0, 7) === token.slice(0, 7),
+            ),
+          mint: () => {
+            throw new Error("unused");
+          },
+        },
+      },
+    );
+
+    // 2 in-scope candidates (`ab23cd4e` and `ab23cd4f`) at distance 1 from `ab23cd4h`: suggest NEITHER.
+    const ambiguous = await access.checkCitations({ text: "Ambiguous [cite:ab23cd4h]." });
+    const ambReport = ambiguous.citations[0];
+    expect(ambReport?.check).toBe("unknown");
+    expect(ambReport?.text).not.toContain("ab23cd4e");
+    expect(ambReport?.text).not.toContain("ab23cd4f");
+    expect(ambReport?.text).not.toContain("Cedarbrook");
+
+    // Exact walled token `ab23cd4g` even if only 1 in-scope token were near: never suggest anything or leak Secret.
+    keptByToken.delete("ab23cd4f");
+    const walledExact = await access.checkCitations({ text: "Walled exact [cite:ab23cd4g]." });
+    expect(walledExact.citations[0]?.text).not.toContain("ab23cd4e");
+    expect(walledExact.citations[0]?.text).not.toContain("Confidential");
+    expect(walledExact.citations[0]?.text).not.toContain("Secret");
+
+    // Now with ONLY 1 in-scope candidate (`ab23cd4e`) and `ab23cd4g` walled (excluded): `ab23cd4h` uniquely suggests `ab23cd4e`!
+    const unique = await access.checkCitations({ text: "Unique [cite:ab23cd4h]." });
+    expect(unique.citations[0]?.text).toContain("[cite:ab23cd4e]");
+    expect(unique.citations[0]?.text).toContain(inScopeQuote1);
+  });
+
+  // protects=near Citation advice never leaks an unshared Document admitted only via citedOutside on any Tool that prints advice (check_citations, propose_changes, create_mind, save_as_word) with no run grant; fails_when=a typo near an outside-cited token prints the unshared Document's name or quote
+  it("never suggests a cited-outside unshared Document on check_citations, propose_changes, create_mind, or save_as_word", async () => {
+    const secretQuote = "Private acquisition price is ninety million dollars.";
+    const outsideKept = {
+      token: "ab23cd4e",
+      pairingId: "pairing",
+      passageId: "p-secret",
+      documentId: "doc-outside",
+      documentName: "Secret",
+      contentHash: "h-secret",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: secretQuote,
+    };
+    const doc = new Y.Doc();
+    const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const createdDoc = new Y.Doc();
+    const createdFragment = createdDoc.getXmlFragment(MIND_CONTENT_FIELD);
+    let ids = 0;
+    const nextId = () => `leak-${++ids}`;
+    const noteRow = {
+      id: "m-scope",
+      title: "",
+      autoTitle: "",
+      folderId: "coast",
+      kind: "note" as const,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    };
+    const createdRow = {
+      id: "m-created",
+      title: "Draft",
+      autoTitle: "",
+      folderId: "coast",
+      kind: "note" as const,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    };
+    const fragOf = (id: string) => (id === createdRow.id ? createdFragment : fragment);
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        admit: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        reachOf: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        documentsIn: () => ["doc-in"],
+        citedOutside: (documentId) => documentId === "doc-outside",
+        citedFiles: () => ["doc-outside"],
+        liveDocuments: () => [
+          { id: "doc-in", name: "Port A", contentHash: "h1", folderId: "coast", kind: "markdown" },
+          {
+            id: "doc-outside",
+            name: "Secret",
+            contentHash: "h-secret",
+            folderId: null,
+            kind: "markdown",
+          },
+        ],
+        recheck: () => ({
+          check: "found",
+          checkReason: null,
+          contentHash: "h-secret",
+          passageId: "p-secret",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+        }),
+        citations: {
+          documentsOf: () => new Set(["doc-outside"]),
+          find: (_pairingId, token) => (token === outsideKept.token ? outsideKept : null),
+          near: (_pairingId, token) =>
+            token === "ab23cd4f" || token === "ab23cd4" ? [outsideKept] : [],
+          mint: () => {
+            throw new Error("unused");
+          },
+        },
+        minds: () => [noteRow, createdRow],
+        mindBlocks: (id, look) => look(fragOf(id)),
+        editMind: (id, change) => change(fragOf(id)),
+        editOwnMind: (id, change) => ({ value: change(fragOf(id)), step: nextId() }),
+        createMind: () => createdRow,
+        newId: nextId,
+        wordFile: async () => ({
+          kind: "made",
+          data: new Uint8Array([1, 2, 3]),
+          fileName: "Draft.docx",
+          unreached: () => null,
+        }),
+        saveWordFile: async () => ({
+          kind: "saved",
+          file: { path: "/output/Draft.docx", name: "Draft.docx" },
+        }),
+        handOver: async () => ({
+          file: {
+            id: "word-1",
+            pairingId: "pairing",
+            agent: "Codex",
+            title: "Draft",
+            kind: "docx",
+            folderId: "coast",
+            documentId: null,
+            version: 1,
+            createdAt: "2026-11-01T09:00:00.000Z",
+            updatedAt: "2026-11-01T09:00:00.000Z",
+          },
+          version: 1,
+          mindId: null,
+          unread: null,
+          undo: async () => undefined,
+          settle: () => undefined,
+        }),
+      },
+    );
+
+    const assertNoSecretLeak = (
+      label: string,
+      reports: readonly { cite: string; check: string; text?: string }[],
+      expectedCites: readonly string[] = ["[cite:ab23cd4f]"],
+    ) => {
+      for (const expected of expectedCites) {
+        const report = reports.find((each) => each.cite === expected);
+        expect(report?.check, `${label} ${expected}`).toBe("unknown");
+        expect(report?.text ?? "", `${label} ${expected}`).not.toContain("ab23cd4e");
+        expect(report?.text ?? "", `${label} ${expected}`).not.toContain("Secret");
+        expect(report?.text ?? "", `${label} ${expected}`).not.toContain("Private acquisition");
+      }
+    };
+
+    const checked = await access.checkCitations({ text: "Claim [cite:ab23cd4f]." });
+    assertNoSecretLeak("check_citations", checked.citations);
+
+    const initialRead = await access.readMind({ mindId: noteRow.id, named: true });
+    const proposed = await access.proposeChanges({
+      mindId: noteRow.id,
+      version: initialRead.version ?? "",
+      changes: [{ paragraph: "¶0+", text: "Claim [cite:ab23cd4f] and [cite:ab23cd4]." }],
+    });
+    assertNoSecretLeak("propose_changes", proposed.citations, [
+      "[cite:ab23cd4f]",
+      "[cite:ab23cd4]",
+    ]);
+
+    const created = await access.createMind({
+      title: "Draft",
+      markdown: "Claim [cite:ab23cd4f] and [cite:ab23cd4].",
+      folderId: "coast",
+    });
+    assertNoSecretLeak("create_mind", created.citations, ["[cite:ab23cd4f]", "[cite:ab23cd4]"]);
+
+    const savedWord = await access.saveAsWord({
+      title: "Draft",
+      markdown: "Claim [cite:ab23cd4f] and [cite:ab23cd4].",
+      folderId: "coast",
+    });
+    assertNoSecretLeak("save_as_word", savedWord.citations, ["[cite:ab23cd4f]", "[cite:ab23cd4]"]);
+
+    // Also verify post-wait revocation on save_as_word: a Document that WAS in scope during
+    // draftBlocks (so Citation advice suggested it) is redacted before kept() returns if revoked
+    // during handOver/saveWordFile.
+    let scopeNow = ["doc-revoked"];
+    const revokedKept = {
+      token: "cd45ef6a",
+      pairingId: "pairing",
+      passageId: "p-revoked",
+      documentId: "doc-revoked",
+      documentName: "Confidential Brief",
+      contentHash: "h-revoked",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Confidential brief salary is four hundred thousand.",
+    };
+    const revokeAccess = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        admit: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        reachOf: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        documentsIn: () => scopeNow,
+        liveDocuments: () => [
+          {
+            id: "doc-revoked",
+            name: "Confidential Brief",
+            contentHash: "h-revoked",
+            folderId: "coast",
+            kind: "markdown",
+          },
+        ],
+        recheck: () => ({
+          check: "found",
+          checkReason: null,
+          contentHash: "h-revoked",
+          passageId: "p-revoked",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+        }),
+        citations: {
+          documentsOf: () => new Set(["doc-revoked"]),
+          find: (_pairingId, token) => (token === revokedKept.token ? revokedKept : null),
+          near: (_pairingId, token) => (token === "cd45ef6b" ? [revokedKept] : []),
+          mint: () => {
+            throw new Error("unused");
+          },
+        },
+        wordFile: async () => ({
+          kind: "made",
+          data: new Uint8Array([1, 2, 3]),
+          fileName: "Revoked.docx",
+          unreached: () => null,
+        }),
+        saveWordFile: async () => {
+          scopeNow = [];
+          return {
+            kind: "saved",
+            file: { path: "/output/Revoked.docx", name: "Revoked.docx" },
+          };
+        },
+        handOver: async () => ({
+          file: {
+            id: "word-2",
+            pairingId: "pairing",
+            agent: "Codex",
+            title: "Revoked",
+            kind: "docx",
+            folderId: "coast",
+            documentId: null,
+            version: 1,
+            createdAt: "2026-11-01T09:00:00.000Z",
+            updatedAt: "2026-11-01T09:00:00.000Z",
+          },
+          version: 1,
+          mindId: null,
+          unread: null,
+          undo: async () => undefined,
+          settle: () => undefined,
+        }),
+      },
+    );
+    const revokedWord = await revokeAccess.saveAsWord({
+      title: "Revoked",
+      markdown: "Claim [cite:cd45ef6b].",
+      folderId: "coast",
+    });
+    const revokedReport = revokedWord.citations.find((each) => each.cite === "[cite:cd45ef6b]");
+    expect(revokedReport?.check).toBe("unknown");
+    expect(revokedReport?.text ?? "").not.toContain("cd45ef6a");
+    expect(revokedReport?.text ?? "").not.toContain("Confidential Brief");
+    expect(revokedReport?.text ?? "").not.toContain("four hundred thousand");
+
+    doc.destroy();
+    createdDoc.destroy();
+  });
+
+  // protects=save_as_word computes Citation advice once after saveWordFile completes against live scope and records only what it actually discloses; fails_when=scope growing during saveWordFile still emits a stale single suggestion, computes advice twice, or misreports disclosed Document ids
+  it("computes save_as_word Citation advice once after saveWordFile against live scope when scope grows during the save", async () => {
+    const quoteA = "Cedarbrook berth depth is twelve metres.";
+    const quoteB = "Redstone berth depth is fourteen metres.";
+    const keptA = {
+      token: "ab23cd4e",
+      pairingId: "pairing",
+      passageId: "p-a",
+      documentId: "doc-a",
+      documentName: "Port A",
+      contentHash: "h-a",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: quoteA,
+    };
+    const keptB = {
+      token: "ab23cd4f",
+      pairingId: "pairing",
+      passageId: "p-b",
+      documentId: "doc-b",
+      documentName: "Port B",
+      contentHash: "h-b",
+      pageFrom: 2,
+      pageTo: 2,
+      location: null,
+      quote: quoteB,
+    };
+
+    const runGrowCase = async (initialScope: string[], afterSaveScope: string[]) => {
+      let scopeNow = [...initialScope];
+      let savedReached = false;
+      const nearCalls: boolean[] = [];
+      const sessions = createConversationSessions();
+      sessions.begin("conv-save", false);
+      const access = accessAnswering(
+        { asked: false, reason: "not-ready" },
+        {
+          admit: (pairingId) => ({
+            id: pairingId,
+            name: "Codex",
+            folderIds: ["coast"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            propose: true,
+          }),
+          reachOf: (pairingId) => ({
+            id: pairingId,
+            name: "Codex",
+            folderIds: ["coast"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            propose: true,
+          }),
+          documentsIn: () => scopeNow,
+          liveDocuments: () => [
+            {
+              id: "doc-a",
+              name: "Port A",
+              contentHash: "h-a",
+              folderId: "coast",
+              kind: "markdown",
+            },
+            {
+              id: "doc-b",
+              name: "Port B",
+              contentHash: "h-b",
+              folderId: "coast",
+              kind: "markdown",
+            },
+          ],
+          recheck: (input) => ({
+            check: "found",
+            checkReason: null,
+            contentHash: input.documentId === "doc-a" ? "h-a" : "h-b",
+            passageId: input.documentId === "doc-a" ? "p-a" : "p-b",
+            pageFrom: input.pageFrom,
+            pageTo: input.pageTo,
+            location: null,
+          }),
+          citations: {
+            documentsOf: () => new Set(["doc-a", "doc-b"]),
+            find: (_pairingId, token) =>
+              token === keptA.token ? keptA : token === keptB.token ? keptB : null,
+            near: (_pairingId, token) => {
+              nearCalls.push(savedReached);
+              return token === "ab23cd4h" ? [keptA, keptB] : [];
+            },
+            mint: () => {
+              throw new Error("unused");
+            },
+          },
+          wordFile: async () => ({
+            kind: "made",
+            data: new Uint8Array([1, 2, 3]),
+            fileName: "Grow.docx",
+            unreached: () => null,
+          }),
+          saveWordFile: async () => {
+            scopeNow = [...afterSaveScope];
+            savedReached = true;
+            return {
+              kind: "saved",
+              file: { path: "/output/Grow.docx", name: "Grow.docx" },
+            };
+          },
+          handOver: async () => ({
+            file: {
+              id: "word-grow",
+              pairingId: "pairing",
+              agent: "Codex",
+              title: "Grow",
+              kind: "docx",
+              folderId: "coast",
+              documentId: null,
+              version: 1,
+              createdAt: "2026-11-01T09:00:00.000Z",
+              updatedAt: "2026-11-01T09:00:00.000Z",
+            },
+            version: 1,
+            mindId: null,
+            unread: null,
+            undo: async () => undefined,
+            settle: () => undefined,
+          }),
+        },
+        {
+          kind: "conversation",
+          tools: ["save_as_word"],
+          front: { mindId: "mind-1", selection: null, words: "save", folder: "/conv" },
+          noteDocumentsRead: (ids) => sessions.noteRead("conv-save", ids),
+          markReadsUnknown: () => sessions.markUnknown("conv-save"),
+          sessionReads: () => sessions.reads("conv-save"),
+        },
+      );
+      const saved = await access.saveAsWord({
+        title: "Grow",
+        markdown: "Claim [cite:ab23cd4h].",
+        folderId: "coast",
+      });
+      return {
+        report: saved.citations.find((each) => each.cite === "[cite:ab23cd4h]"),
+        nearCalls,
+        reads: sessions.reads("conv-save"),
+      };
+    };
+
+    // 1. Scope grows from 1 candidate (`doc-a`) to 2 candidates (`doc-a`, `doc-b`) during saveWordFile:
+    //    advice is computed once after save, sees 2 candidates, suggests NEITHER, and discloses NEITHER.
+    const grewToTwo = await runGrowCase(["doc-a"], ["doc-a", "doc-b"]);
+    expect(grewToTwo.nearCalls).toEqual([true]);
+    expect(grewToTwo.report?.check).toBe("unknown");
+    expect(grewToTwo.report?.text ?? "").not.toContain("ab23cd4e");
+    expect(grewToTwo.report?.text ?? "").not.toContain("ab23cd4f");
+    expect(grewToTwo.report?.text ?? "").not.toContain("Port A");
+    expect(grewToTwo.report?.text ?? "").not.toContain("Port B");
+    expect(grewToTwo.reads).toEqual([]);
+
+    // 2. Scope grows from 0 candidates to 1 candidate (`doc-a`) during saveWordFile:
+    //    advice is computed once after save, uniquely suggests `doc-a`, and discloses `doc-a`.
+    const grewToOne = await runGrowCase([], ["doc-a"]);
+    expect(grewToOne.nearCalls).toEqual([true]);
+    expect(grewToOne.report?.text).toContain("[cite:ab23cd4e]");
+    expect(grewToOne.report?.text).toContain(quoteA);
+    expect(grewToOne.reads).toEqual(["doc-a"]);
+
+    // 3. Out-of-range handle (`k3x9a2.2` on 1-sentence Solo.md): near handle `k3x9a3.2` (Harbour.md)
+    //    becomes shared during saveWordFile -> collapses from single suggestion to out-of-range without
+    //    naming either candidate, disclosing only `doc-solo`.
+    const soloQuote = "Beacon light flashes green every four seconds.";
+    const multiText =
+      "North pier handles twelve cargo ferries each morning. South pier closes whenever gale warnings exceed forty knots.";
+    const passages = new Map([
+      [
+        "p-solo",
+        {
+          passageId: "p-solo",
+          documentId: "doc-solo",
+          documentName: "Solo.md",
+          documentKind: "markdown" as const,
+          contentHash: "h-solo",
+          position: 0,
+          seq: 1,
+          pageFrom: 1,
+          pageTo: 1,
+          windowFrom: 0,
+          windowTo: 0,
+          location: null,
+          text: soloQuote,
+        },
+      ],
+      [
+        "p-multi",
+        {
+          passageId: "p-multi",
+          documentId: "doc-multi",
+          documentName: "Harbour.md",
+          documentKind: "markdown" as const,
+          contentHash: "h-multi",
+          position: 0,
+          seq: 2,
+          pageFrom: 2,
+          pageTo: 2,
+          windowFrom: 0,
+          windowTo: 0,
+          location: null,
+          text: multiText,
+        },
+      ],
+    ]);
+    const db = openDatabase(":memory:");
+    migrate(db);
+    let seq = 0;
+    const seed = (handle: string, passageId: string) => {
+      const p = passages.get(passageId);
+      if (!p) throw new Error("Expected passage.");
+      const spans = citeSpansOf(p.text);
+      db.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `wg-${++seq}`,
+          "pairing",
+          handle,
+          p.passageId,
+          p.contentHash,
+          passageTextHash(p.text, spans),
+          p.documentId,
+          0n,
+          null,
+          BigInt(seq),
+          "2026-11-01T09:00:00.000Z",
+          "2026-11-01T09:00:00.000Z",
+        ],
+      );
+    };
+    seed("k3x9a2", "p-solo");
+    seed("k3x9a3", "p-multi");
+    const passageCites = createPassageCiteRegistry({
+      storage: { db, now: () => "2026-11-01T09:00:00.000Z", newId: () => `wgi-${++seq}` },
+    });
+    const handleSessions = createConversationSessions();
+    handleSessions.begin("conv-handle", false);
+    let handleScope = ["doc-solo"];
+    try {
+      const handleAccess = accessAnswering(
+        { asked: false, reason: "not-ready" },
+        {
+          admit: (pairingId) => ({
+            id: pairingId,
+            name: "Codex",
+            folderIds: ["coast"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            propose: true,
+          }),
+          reachOf: (pairingId) => ({
+            id: pairingId,
+            name: "Codex",
+            folderIds: ["coast"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            propose: true,
+          }),
+          documentsIn: () => handleScope,
+          liveDocuments: () => [
+            {
+              id: "doc-solo",
+              name: "Solo.md",
+              contentHash: "h-solo",
+              folderId: "coast",
+              kind: "markdown",
+            },
+            {
+              id: "doc-multi",
+              name: "Harbour.md",
+              contentHash: "h-multi",
+              folderId: "coast",
+              kind: "markdown",
+            },
+          ],
+          passage: (id) => passages.get(id) ?? null,
+          passagesBetween: (docId) =>
+            [...passages.values()].filter((each) => each.documentId === docId),
+          passageCites,
+          citing: {
+            citeQuote: (passageId, quote) => {
+              const p = passages.get(passageId);
+              if (!p?.text.includes(quote)) return null;
+              return {
+                passageId: p.passageId,
+                documentId: p.documentId,
+                documentName: p.documentName,
+                contentHash: p.contentHash,
+                pageFrom: p.pageFrom,
+                pageTo: p.pageTo,
+                location: p.location,
+                quote,
+                check: "found",
+                checkReason: null,
+              };
+            },
+            locate: () => null,
+          },
+          wordFile: async () => ({
+            kind: "made",
+            data: new Uint8Array([1, 2, 3]),
+            fileName: "HandleGrow.docx",
+            unreached: () => null,
+          }),
+          saveWordFile: async () => {
+            handleScope = ["doc-solo", "doc-multi"];
+            return {
+              kind: "saved",
+              file: { path: "/output/HandleGrow.docx", name: "HandleGrow.docx" },
+            };
+          },
+          handOver: async () => ({
+            file: {
+              id: "word-handle",
+              pairingId: "pairing",
+              agent: "Codex",
+              title: "HandleGrow",
+              kind: "docx",
+              folderId: "coast",
+              documentId: null,
+              version: 1,
+              createdAt: "2026-11-01T09:00:00.000Z",
+              updatedAt: "2026-11-01T09:00:00.000Z",
+            },
+            version: 1,
+            mindId: null,
+            unread: null,
+            undo: async () => undefined,
+            settle: () => undefined,
+          }),
+        },
+        {
+          kind: "conversation",
+          tools: ["save_as_word"],
+          front: { mindId: "mind-1", selection: null, words: "save", folder: "/conv" },
+          noteDocumentsRead: (ids) => handleSessions.noteRead("conv-handle", ids),
+          markReadsUnknown: () => handleSessions.markUnknown("conv-handle"),
+          sessionReads: () => handleSessions.reads("conv-handle"),
+        },
+      );
+      const savedHandle = await handleAccess.saveAsWord({
+        title: "HandleGrow",
+        markdown: "Beacon [cite:k3x9a2.2].",
+        folderId: "coast",
+      });
+      const report = savedHandle.citations.find((each) => each.cite === "[cite:k3x9a2.2]");
+      expect(report?.check).toBe("unknown");
+      expect(report?.text).toContain("only 1 sentence");
+      expect(report?.text ?? "").not.toContain("[cite:k3x9a2.1]");
+      expect(report?.text ?? "").not.toContain("[cite:k3x9a3.2]");
+      expect(report?.text ?? "").not.toContain(soloQuote);
+      expect(handleSessions.reads("conv-handle")).toEqual(["doc-solo"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  // protects=out-of-range sentence handles apply the same unique distance-1 candidate rule across both own sentences and near handles: suggest only when exactly 1 in-scope candidate matches (with its quote and read-again fallback), otherwise state the range without naming a candidate; fails_when=a one-sentence handle suggests [cite:h.1] without its quote, ignores a colliding near handle h'.2, or suggests on distance >= 2
+  it("applies the unique distance-1 candidate rule to out-of-range sentence handles across own sentences and near handles", async () => {
+    const soloQuote = "Beacon light flashes green every four seconds.";
+    const multiS1 = "North pier handles twelve cargo ferries each morning.";
+    const multiS2 = "South pier closes whenever gale warnings exceed forty knots.";
+    const multiS3 = "East slipway opens at dawn for pilot launches.";
+    const longSentences = Array.from(
+      { length: 25 },
+      (_, idx) => `Berth report entry number ${idx + 1} recorded steady tidal clearance.`,
+    );
+    const passagesById = new Map([
+      [
+        "p-solo",
+        {
+          passageId: "p-solo",
+          documentId: "doc-solo",
+          documentName: "Solo.md",
+          documentKind: "markdown" as const,
+          contentHash: "h-solo",
+          position: 0,
+          seq: 1,
+          pageFrom: 1,
+          pageTo: 1,
+          windowFrom: 0,
+          windowTo: 0,
+          location: null,
+          text: soloQuote,
+        },
+      ],
+      [
+        "p-multi",
+        {
+          passageId: "p-multi",
+          documentId: "doc-multi",
+          documentName: "Harbour.md",
+          documentKind: "markdown" as const,
+          contentHash: "h-multi",
+          position: 0,
+          seq: 2,
+          pageFrom: 2,
+          pageTo: 2,
+          windowFrom: 0,
+          windowTo: 0,
+          location: null,
+          text: `${multiS1} ${multiS2} ${multiS3}`,
+        },
+      ],
+      [
+        "p-long",
+        {
+          passageId: "p-long",
+          documentId: "doc-long",
+          documentName: "Long.md",
+          documentKind: "markdown" as const,
+          contentHash: "h-long",
+          position: 0,
+          seq: 3,
+          pageFrom: 3,
+          pageTo: 3,
+          windowFrom: 0,
+          windowTo: 0,
+          location: null,
+          text: longSentences.join(" "),
+        },
+      ],
+    ]);
+    let inScopeIds = ["doc-solo"];
+    const db = openDatabase(":memory:");
+    migrate(db);
+    let seq = 0;
+    const seedHandle = (
+      handle: string,
+      passage: { passageId: string; documentId: string; contentHash: string; text: string },
+    ) => {
+      const spans = citeSpansOf(passage.text);
+      const hash = passageTextHash(passage.text, spans);
+      db.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `h-${++seq}`,
+          "pairing",
+          handle,
+          passage.passageId,
+          passage.contentHash,
+          hash,
+          passage.documentId,
+          0n,
+          null,
+          BigInt(seq),
+          "2026-11-01T09:00:00.000Z",
+          "2026-11-01T09:00:00.000Z",
+        ],
+      );
+    };
+    const soloHandle = "k3x9a2";
+    const multiHandle = "k3x9a3";
+    const longHandle = "k3x9a4";
+    const soloPassage = passagesById.get("p-solo");
+    const multiPassage = passagesById.get("p-multi");
+    const longPassage = passagesById.get("p-long");
+    if (!soloPassage || !multiPassage || !longPassage) throw new Error("Expected test passages.");
+    seedHandle(soloHandle, soloPassage);
+    seedHandle(multiHandle, multiPassage);
+    seedHandle(longHandle, longPassage);
+
+    const passageCites = createPassageCiteRegistry({
+      storage: { db, now: () => "2026-11-01T09:00:00.000Z", newId: () => `id-${++seq}` },
+    });
+    const doc = new Y.Doc();
+    const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const noteRow = {
+      id: "m-oor",
+      title: "",
+      autoTitle: "",
+      folderId: "coast",
+      kind: "note" as const,
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    };
+
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        admit: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        reachOf: (pairingId) => ({
+          id: pairingId,
+          name: "Codex",
+          folderIds: ["coast"],
+          createdAt: "2026-11-01T00:00:00.000Z",
+          propose: true,
+        }),
+        documentsIn: () => inScopeIds,
+        liveDocuments: () => [
+          {
+            id: "doc-solo",
+            name: "Solo.md",
+            contentHash: "h-solo",
+            folderId: "coast",
+            kind: "markdown",
+          },
+          {
+            id: "doc-multi",
+            name: "Harbour.md",
+            contentHash: "h-multi",
+            folderId: "coast",
+            kind: "markdown",
+          },
+          {
+            id: "doc-long",
+            name: "Long.md",
+            contentHash: "h-long",
+            folderId: "coast",
+            kind: "markdown",
+          },
+        ],
+        passage: (id) => passagesById.get(id) ?? null,
+        passagesBetween: (docId) =>
+          [...passagesById.values()].filter((each) => each.documentId === docId),
+        passageCites,
+        minds: () => [noteRow],
+        mindBlocks: (_id, look) => look(fragment),
+        editMind: (_id, change) => change(fragment),
+        editOwnMind: (_id, change) => ({ value: change(fragment), step: `step-${++seq}` }),
+        newId: () => `oor-${++seq}`,
+        citing: {
+          citeQuote: (passageId, quote) => {
+            const p = passagesById.get(passageId);
+            if (!p?.text.includes(quote)) return null;
+            return {
+              passageId: p.passageId,
+              documentId: p.documentId,
+              documentName: p.documentName,
+              contentHash: p.contentHash,
+              pageFrom: p.pageFrom,
+              pageTo: p.pageTo,
+              location: p.location,
+              quote,
+              check: "found",
+              checkReason: null,
+            };
+          },
+          locate: () => null,
+        },
+      },
+    );
+
+    try {
+      // Case 1: Only Solo.md (1 sentence) in scope — [cite:solo.2] has UNIQUE distance-1 candidate [cite:solo.1]
+      //         -> suggest WITH its quote and read-again wording on both check_citations and propose_changes!
+      const uniqueOne = await access.checkCitations({ text: `Beacon [cite:${soloHandle}.2].` });
+      expect(uniqueOne.citations[0]?.text).toContain(`[cite:${soloHandle}.1]`);
+      expect(uniqueOne.citations[0]?.text).toContain(soloQuote);
+      expect(uniqueOne.citations[0]?.text).toContain(
+        "If this is not the sentence you meant, read that paragraph",
+      );
+      expect(uniqueOne.citations[0]?.text).not.toContain(multiHandle);
+      expect(uniqueOne.citations[0]?.text).not.toContain("Harbour");
+
+      const initialRead = await access.readMind({ mindId: noteRow.id, named: true });
+      const proposedUnique = await access.proposeChanges({
+        mindId: noteRow.id,
+        version: initialRead.version ?? "",
+        changes: [{ paragraph: "¶0+", text: `Beacon [cite:${soloHandle}.2].` }],
+      });
+      expect(proposedUnique.citations[0]?.text).toContain(`[cite:${soloHandle}.1]`);
+      expect(proposedUnique.citations[0]?.text).toContain(soloQuote);
+      expect(proposedUnique.citations[0]?.text).toContain(
+        "If this is not the sentence you meant, read that paragraph",
+      );
+
+      // Case 2: Solo.md (1 sentence) alone with distance >= 2 index ([cite:solo.25]) -> 0 distance-1 candidates
+      //         -> out-of-range WITHOUT naming [cite:solo.1]!
+      const farOne = await access.checkCitations({ text: `Far [cite:${soloHandle}.25].` });
+      expect(farOne.citations[0]?.text).toContain("only 1 sentence");
+      expect(farOne.citations[0]?.text).not.toContain(`[cite:${soloHandle}.1]`);
+      expect(farOne.citations[0]?.text).not.toContain(soloQuote);
+
+      // Case 3: Solo.md (1 sentence) + near in-scope Multi.md (3 sentences, 1 edit away) -> [cite:solo.2] has
+      //         TWO distance-1 candidates (`solo.1` and `multi.2`): MUST NOT suggest either one!
+      inScopeIds = ["doc-solo", "doc-multi"];
+      const collided = await access.checkCitations({ text: `Collided [cite:${soloHandle}.2].` });
+      expect(collided.citations[0]?.text).toContain("only 1 sentence");
+      expect(collided.citations[0]?.text).not.toContain(`[cite:${soloHandle}.1]`);
+      expect(collided.citations[0]?.text).not.toContain(`[cite:${multiHandle}.2]`);
+      expect(collided.citations[0]?.text).not.toContain(soloQuote);
+      expect(collided.citations[0]?.text).not.toContain(multiS2);
+
+      // Case 4: Multi.md (3 sentences) with [cite:multi.5] -> distance 1 from 1, 2, 3 (multiple candidates)
+      //         -> out-of-range WITHOUT naming any [cite:...] candidate!
+      const multiAmbig = await access.checkCitations({ text: `Multi [cite:${multiHandle}.5].` });
+      expect(multiAmbig.citations[0]?.text).toContain("1–3");
+      expect(multiAmbig.citations[0]?.text).not.toContain(`[cite:${multiHandle}.1]`);
+      expect(multiAmbig.citations[0]?.text).not.toContain(`[cite:${multiHandle}.3]`);
+
+      // Case 5: Multi.md (3 sentences) with [cite:multi.30] -> ONLY sentence 3 is distance 1 ("3" vs "30")
+      //         -> uniquely suggests [cite:multi.3] WITH its quote!
+      const multiUnique = await access.checkCitations({
+        text: `Unique3 [cite:${multiHandle}.30].`,
+      });
+      expect(multiUnique.citations[0]?.text).toContain(`[cite:${multiHandle}.3]`);
+      expect(multiUnique.citations[0]?.text).toContain(multiS3);
+      expect(multiUnique.citations[0]?.text).toContain(
+        "If this is not the sentence you meant, read that paragraph",
+      );
+
+      // Case 6: Long.md (25 sentences, 1 edit from soloHandle) in scope: [cite:solo.25] has distance 2 from
+      //         solo.1 and distance 1 from long.25 -> uniquely suggests [cite:long.25] WITH its quote!
+      inScopeIds = ["doc-solo", "doc-multi", "doc-long"];
+      const crossNear = await access.checkCitations({ text: `Cross [cite:${soloHandle}.25].` });
+      expect(crossNear.citations[0]?.text).toContain(`[cite:${longHandle}.25]`);
+      expect(crossNear.citations[0]?.text).toContain(longSentences[24] ?? "");
+      expect(crossNear.citations[0]?.text).toContain(
+        "If this is not the sentence you meant, read that paragraph",
+      );
+    } finally {
+      doc.destroy();
+      db.close();
+    }
+  });
+
+  // protects=code blocks (with language, blank lines, and literal ¶), display formulas, and horizontal rules take ¶N names in named reads (both top-level and inside quotes/lists), stay whole across ranged reads and paging, can be rewritten, added after, or removed cleanly, and invalidate stale versions when edited by the User; fails_when=a code block, formula, or rule takes no name, splits at blank lines in from/to paging, cannot be edited/removed, or leaves an empty blockquote behind
+  it("names code blocks, display formulas, and horizontal rules so the AI can read, page, rewrite, add after, and remove them", async () => {
+    const { core, agent, folder } = await setup();
+    const m = await core.createMind({ folderId: folder.id });
+    const c = await connectToMind(core, m.id);
+    writeMind(c, [heading(1, "Technical Spec"), note("")]);
+    await c.settled();
+    const initial = await readNamed(agent, m.id);
+
+    const wrote = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: initial.version,
+          changes: [
+            {
+              paragraph: "¶0+",
+              text: [
+                "Lead paragraph.",
+                "",
+                "```ts",
+                'const marker = "¶2";',
+                "",
+                "export const rate = 1.25;",
+                "```",
+                "",
+                "$$",
+                "a^2 + b^2 = c^2 \\\\",
+                "E = mc^2",
+                "$$",
+                "",
+                "---",
+                "",
+                "> ```py",
+                "> print('in quote')",
+                "> ```",
+                "",
+                "- List lead.",
+                "",
+                "  ```sh",
+                "  echo ok",
+                "  ```",
+                "",
+                "Closing paragraph.",
+              ].join("\n"),
+            },
+          ],
+        },
+      }),
+    );
+    expect(wrote.status).toBe("applied");
+
+    // 1. Named read gives every codeBlock, blockMath, and horizontalRule its own ¶N name.
+    const named = await readNamed(agent, m.id);
+    expect(named.markdown).toContain("¶0 # Technical Spec");
+    expect(named.markdown).toContain("¶1 Lead paragraph.");
+    expect(named.markdown).toContain(
+      '¶2 ```typescript\nconst marker = "\\¶2";\n\nexport const rate = 1.25;\n```',
+    );
+    expect(named.markdown).toContain("¶3 $$\na^2 + b^2 = c^2 \\\\\nE = mc^2\n$$");
+    expect(named.markdown).toContain("¶4 ---");
+    expect(named.markdown).toContain("¶5 ```python\nprint('in quote')\n```");
+    expect(named.markdown).toContain("¶6 - List lead.");
+    expect(named.markdown).toContain("¶7 ```bash\necho ok\n```");
+    expect(named.markdown).toContain("¶8 Closing paragraph.");
+
+    // 2. Ranged reads across multi-blank-line codeBlock and multi-line blockMath keep each as ONE unit.
+    const onlyCode = await readNamed(agent, m.id, { from: "¶2", to: "¶2" });
+    expect(onlyCode.markdown).toBe(
+      '¶2 ```typescript\nconst marker = "\\¶2";\n\nexport const rate = 1.25;\n```',
+    );
+    expect(onlyCode.nextFrom).toBeUndefined();
+
+    const onlyMath = await readNamed(agent, m.id, { from: "¶3", to: "¶3" });
+    expect(onlyMath.markdown).toBe("¶3 $$\na^2 + b^2 = c^2 \\\\\nE = mc^2\n$$");
+
+    const codeThroughRule = await readNamed(agent, m.id, { from: "¶2", to: "¶4" });
+    expect(codeThroughRule.markdown).toContain("export const rate = 1.25;");
+    expect(codeThroughRule.markdown).toContain("E = mc^2");
+    expect(codeThroughRule.markdown).toContain("¶4 ---");
+    expect(codeThroughRule.markdown).not.toContain("¶5");
+
+    // 3. Rewrite codeBlock (changing language + keeping unescaped ¶2!), blockMath, nested codeBlock,
+    //    and add after horizontalRule (¶4+).
+    const updated = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: named.version,
+          changes: [
+            {
+              paragraph: "¶2",
+              text: '```js\nconst marker = "\\¶2";\nexport const rate = 2.5;\n```',
+            },
+            { paragraph: "¶3", text: "$$\nF = ma\n$$" },
+            { paragraph: "¶4+", text: "Added right after the rule." },
+            { paragraph: "¶7", text: "```bash\necho updated\n```" },
+          ],
+        },
+      }),
+    );
+    expect(updated.status).toBe("applied");
+
+    await c.settled();
+    const afterUpdate = readMind(c).toJSON() as JSONContent;
+    const codeNode = afterUpdate.content?.find((n) => n.type === "codeBlock");
+    expect(codeNode?.attrs?.language).toBe("javascript");
+    expect(codeNode?.content?.[0]?.text).toBe('const marker = "¶2";\nexport const rate = 2.5;');
+    const mathNode = afterUpdate.content?.find((n) => n.type === "blockMath");
+    expect(mathNode?.attrs?.latex).toBe("F = ma");
+
+    const reread = await readNamed(agent, m.id);
+    expect(reread.markdown).toContain(
+      '¶2 ```javascript\nconst marker = "\\¶2";\nexport const rate = 2.5;\n```',
+    );
+    expect(reread.markdown).toContain("¶3 $$\nF = ma\n$$");
+    expect(reread.markdown).toContain("¶4 ---");
+    expect(reread.markdown).toContain("¶5 Added right after the rule.");
+    expect(reread.markdown).toContain("¶6 ```python\nprint('in quote')\n```");
+    expect(reread.markdown).toContain("¶7 - List lead.");
+    expect(reread.markdown).toContain("¶8 ```bash\necho updated\n```");
+    expect(reread.markdown).toContain("¶9 Closing paragraph.");
+
+    // 4. Stale version is refused if the User edits the code block directly.
+    const staleVersion = reread.version ?? "";
+    const editedDoc: JSONContent = {
+      ...afterUpdate,
+      content: (afterUpdate.content ?? []).map((n) =>
+        n.type === "codeBlock" ? { ...n, content: [{ type: "text", text: "userEdit();" }] } : n,
+      ),
+    };
+    writeMind(c, editedDoc.content ?? []);
+    await c.settled();
+    const conflict = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: staleVersion,
+          changes: [{ paragraph: "¶2", text: "```js\noverwritten();\n```" }],
+        },
+      }),
+    );
+    expect(conflict).toBeTruthy();
+
+    // 5. Remove codeBlock (¶2), blockMath (¶3), horizontalRule (¶4), sole codeBlock inside blockquote (¶6),
+    //    and nested codeBlock inside listItem (¶8) while keeping the listItem's paragraph (¶7)!
+    const freshRead = await readNamed(agent, m.id);
+    const removedAll = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: freshRead.version,
+          changes: [
+            { paragraph: "¶2", remove: true },
+            { paragraph: "¶3", remove: true },
+            { paragraph: "¶4", remove: true },
+            { paragraph: "¶6", remove: true },
+            { paragraph: "¶8", remove: true },
+          ],
+        },
+      }),
+    );
+    expect(removedAll.status).toBe("applied");
+
+    await c.settled();
+    const finalDoc = readMind(c).toJSON() as JSONContent;
+    const finalTypes = (finalDoc.content ?? [])
+      .filter(
+        (n) =>
+          !(
+            n.type === "paragraph" &&
+            (n.content ?? []).every((child) => (child.text ?? "").trim() === "")
+          ),
+      )
+      .map((n) => n.type);
+    expect(finalTypes).toEqual(["heading", "paragraph", "paragraph", "bulletList", "paragraph"]);
+    const finalRead = await readNamed(agent, m.id);
+    expect(finalRead.markdown).toContain("¶1 Lead paragraph.");
+    expect(finalRead.markdown).toContain("¶2 Added right after the rule.");
+    expect(finalRead.markdown).toContain("¶3 - List lead.");
+    expect(finalRead.markdown).toContain("¶4 Closing paragraph.");
+    expect(finalRead.markdown).not.toContain("```");
+    expect(finalRead.markdown).not.toContain("$$");
+    expect(finalRead.markdown).not.toContain("---");
+
+    // 6. Ranged reads keep a 4-backtick codeBlock (holding inner ``` + blank line) and a blockMath
+    //    holding an internal blank line whole as single ¶N units.
+    const mEdge = await core.createMind({ folderId: folder.id });
+    const cEdge = await connectToMind(core, mEdge.id);
+    writeMind(cEdge, [
+      {
+        type: "codeBlock",
+        attrs: { id: "edge-code-1", language: "markdown" },
+        content: [{ type: "text", text: "```js\nhi()\n```\n\nmore()" }],
+      },
+      { type: "blockMath", attrs: { id: "edge-math-1", latex: "x = 1\n\ny = 2" } },
+      note("Tail."),
+    ]);
+    await cEdge.settled();
+    const edgeCode = await readNamed(agent, mEdge.id, { from: "¶1", to: "¶1" });
+    expect(edgeCode.markdown).toBe("¶1 ````markdown\n```js\nhi()\n```\n\nmore()\n````");
+    const edgeMath = await readNamed(agent, mEdge.id, { from: "¶2", to: "¶2" });
+    expect(edgeMath.markdown).toBe("¶2 $$\nx = 1\n\ny = 2\n$$");
+    const edgeTail = await readNamed(agent, mEdge.id, { from: "¶3", to: "¶3" });
+    expect(edgeTail.markdown).toBe("¶3 Tail.");
+  }, 120_000);
 });

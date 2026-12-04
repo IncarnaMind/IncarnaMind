@@ -166,10 +166,18 @@ import {
   createCanvasTools,
 } from "./canvases";
 import {
+  extractNearMalformedInner,
+  formatNearCitationAdvice,
+  formatOutOfRangeSentenceAdvice,
+  matchCitationParagraphs,
+  type NearCitationCandidate,
+} from "./citationAdvice";
+import {
   type AgentCitation,
   type AgentCitations,
   CITATION_TOKEN,
   citeTag,
+  isEditDistanceOne,
   randomCiteCode,
 } from "./citations";
 import type { FileCiting } from "./citedFiles";
@@ -221,6 +229,7 @@ import {
   HANDLE_STAND_IN,
   type PassageCiteLookup,
   type PassageCiteRegistry,
+  type PassageHandleInfo,
   type PassagePlace,
   type PassageSentenceSpan,
   sentenceSpansOf,
@@ -7237,6 +7246,217 @@ export function createAgentAccess(
       : null;
 
   /**
+   * Finds a unique live, in-scope, citable Citation of this pairing at edit distance 1 from
+   * `rawInner` (#4033, #4065). Short handles carry a leading `:` so they match only `[:P.Sxx]`
+   * handles and never collide with legacy 8-char tokens. Returns null whenever 0 or >= 2
+   * candidates match, and never crosses pairings or reveals walled/unshared/cited-outside Documents.
+   */
+  const uniqueNearCitation = (
+    pairing: AdmittedPairing,
+    inScope: ReadonlySet<string>,
+    live: readonly LiveDocument[],
+    rawInner: string,
+    recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
+    exactHandle?: { handle: string; index: number; inspected: PassageHandleInfo },
+  ): (NearCitationCandidate & { documentId: string }) | null => {
+    const byCite = new Map<string, NearCitationCandidate & { documentId: string }>();
+    const addSentenceCandidate = (ref: SentenceRef, cite: string): boolean => {
+      if (byCite.has(cite)) return true;
+      const resolved = resolveLiveSentenceHandle(pairing, inScope, ref, false);
+      if (resolved.status !== "found" || !resolved.citation || !resolved.passage) return true;
+      byCite.set(cite, {
+        cite,
+        quote: resolved.citation.quote,
+        document: resolved.citation.documentName,
+        documentId: resolved.passage.documentId,
+        location: label(
+          resolved.citation.location,
+          resolved.citation.pageFrom,
+          resolved.citation.pageTo,
+          resolved.passage.documentId,
+          resolved.citation.quote,
+        ),
+      });
+      return byCite.size <= 1;
+    };
+    if (rawInner.startsWith(":")) {
+      for (const ref of passageCites.nearShortSentenceRefs(pairing.id, rawInner.slice(1))) {
+        const cite = shortSentenceTag(ref.passageNumber, ref.index, ref.check);
+        if (
+          !addSentenceCandidate(
+            { handle: "", index: ref.index, passageNumber: ref.passageNumber, check: ref.check },
+            cite,
+          )
+        ) {
+          return null;
+        }
+      }
+      if (byCite.size !== 1) return null;
+      return byCite.values().next().value ?? null;
+    }
+    for (const kept of deps.citations.near(pairing.id, rawInner)) {
+      if (!inScope.has(kept.documentId) || deps.notCited(kept.passageId)) continue;
+      const now = recheck(kept);
+      if (now.check !== "found") continue;
+      const cite = citeTag(kept.token);
+      if (byCite.has(cite)) continue;
+      byCite.set(cite, {
+        cite,
+        quote: kept.quote,
+        document: withShownName(kept, live).documentName,
+        documentId: kept.documentId,
+        location: label(
+          now.location ?? kept.location,
+          now.pageFrom,
+          now.pageTo,
+          kept.documentId,
+          kept.quote,
+        ),
+      });
+      if (byCite.size > 1) return null;
+    }
+    for (const ref of passageCites.nearSentenceRefs(pairing.id, rawInner)) {
+      if (
+        !addSentenceCandidate(
+          { handle: ref.handle, index: ref.index },
+          sentenceTag(ref.handle, ref.index),
+        )
+      ) {
+        return null;
+      }
+    }
+    if (exactHandle && !deps.notCited(exactHandle.inspected.passageId)) {
+      const askedIndex = String(exactHandle.index);
+      for (let k = 1; k <= exactHandle.inspected.sentenceCount; k += 1) {
+        if (k === exactHandle.index || !isEditDistanceOne(String(k), askedIndex)) continue;
+        if (
+          !addSentenceCandidate(
+            { handle: exactHandle.handle, index: k },
+            sentenceTag(exactHandle.handle, k),
+          )
+        ) {
+          return null;
+        }
+      }
+    }
+    if (byCite.size !== 1) return null;
+    return byCite.values().next().value ?? null;
+  };
+
+  type CitationAdvice = { text: string; documentId?: string };
+
+  const unknownTokenAdvice = (
+    pairing: AdmittedPairing,
+    inScope: ReadonlySet<string>,
+    live: readonly LiveDocument[],
+    token: string,
+    recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
+  ): CitationAdvice => {
+    const near = uniqueNearCitation(pairing, inScope, live, token, recheck);
+    return near
+      ? { text: formatNearCitationAdvice(near, t), documentId: near.documentId }
+      : { text: t("agents.propose.citationUnknownToken") };
+  };
+
+  const unknownHandleAdvice = (
+    pairing: AdmittedPairing,
+    inScope: ReadonlySet<string>,
+    live: readonly LiveDocument[],
+    ref: SentenceRef,
+    recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
+  ): CitationAdvice => {
+    if (ref.passageNumber !== undefined && ref.check !== undefined) {
+      if (passageCites.ownsExactShortHandle(pairing.id, ref.passageNumber, ref.index, ref.check)) {
+        return { text: t("agents.propose.citationUnknownHandle") };
+      }
+      const inspected = passageCites.inspectNumber(pairing.id, ref.passageNumber, (id, place) =>
+        passageSnapshot(pairing, inScope, id, place),
+      );
+      const passage = inspected ? findPassageInScope(pairing, inScope, inspected.passageId) : null;
+      if (inspected && (!passage || deps.notCited(passage.passageId))) {
+        return { text: t("agents.propose.citationUnknownHandle") };
+      }
+      const inScopeInspected =
+        inspected && passage && inspected.sentenceCount > 0 ? inspected : null;
+      const near = uniqueNearCitation(
+        pairing,
+        inScope,
+        live,
+        `:${ref.passageNumber}.${ref.index}${ref.check}`,
+        recheck,
+      );
+      if (near) return { text: formatNearCitationAdvice(near, t), documentId: near.documentId };
+      if (inScopeInspected && passage && ref.index > inScopeInspected.sentenceCount) {
+        const where = passageReading(passage).location;
+        return {
+          text: formatOutOfRangeSentenceAdvice(
+            ref.index,
+            inScopeInspected.sentenceCount,
+            passage.documentName,
+            where,
+            t,
+          ),
+          documentId: passage.documentId,
+        };
+      }
+      return { text: t("agents.propose.citationUnknownHandle") };
+    }
+    const inspected = passageCites.inspectHandle(pairing.id, ref.handle, (id, place) =>
+      passageSnapshot(pairing, inScope, id, place),
+    );
+    const passage = inspected ? findPassageInScope(pairing, inScope, inspected.passageId) : null;
+    if (inspected && (!passage || deps.notCited(passage.passageId))) {
+      return { text: t("agents.propose.citationUnknownHandle") };
+    }
+    const inScopeInspected = inspected && passage && inspected.sentenceCount > 0 ? inspected : null;
+    const near = uniqueNearCitation(
+      pairing,
+      inScope,
+      live,
+      `${ref.handle}.${ref.index}`,
+      recheck,
+      inScopeInspected
+        ? { handle: ref.handle, index: ref.index, inspected: inScopeInspected }
+        : undefined,
+    );
+    if (near) return { text: formatNearCitationAdvice(near, t), documentId: near.documentId };
+    if (inScopeInspected && passage && ref.index > inScopeInspected.sentenceCount) {
+      const where = passageReading(passage).location;
+      return {
+        text: formatOutOfRangeSentenceAdvice(
+          ref.index,
+          inScopeInspected.sentenceCount,
+          passage.documentName,
+          where,
+          t,
+        ),
+        documentId: passage.documentId,
+      };
+    }
+    return { text: t("agents.propose.citationUnknownHandle") };
+  };
+
+  const malformedTagAdvice = (
+    pairing: AdmittedPairing,
+    inScope: ReadonlySet<string>,
+    live: readonly LiveDocument[],
+    raw: string,
+    recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
+  ): CitationAdvice => {
+    const inner = extractNearMalformedInner(raw);
+    if (inner !== null) {
+      const near = uniqueNearCitation(pairing, inScope, live, inner, recheck);
+      if (near) return { text: formatNearCitationAdvice(near, t), documentId: near.documentId };
+    }
+    return { text: t("agents.propose.citationMalformed") };
+  };
+
+  type PendingAdvice =
+    | { kind: "token"; token: string; existed: boolean }
+    | { kind: "handle"; ref: SentenceRef }
+    | { kind: "malformed"; raw: string };
+
+  /**
    * A token in proposed text, looked up for this pairing and checked again against its
    * Document as it is now: found, Needs re-check once the Document changed, or Quote not found.
    * One that isn't this agent's, or not of its Folders, cites nothing (`cited` null).
@@ -7247,12 +7467,39 @@ export function createAgentAccess(
     live: readonly LiveDocument[],
     token: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
-  ): { cited: CitedToken | null; report: AgentCheckedCitation; found: Citation | null } => {
+    deferAdvice = false,
+  ): {
+    cited: CitedToken | null;
+    report: AgentCheckedCitation;
+    found: Citation | null;
+    disclosedDocumentId?: string;
+    pendingAdvice?: PendingAdvice;
+  } => {
     const kept = deps.citations.find(pairing.id, token);
     if (!kept || !usable(inScope, kept.documentId)) {
+      if (deferAdvice) {
+        return {
+          cited: null,
+          found: null,
+          pendingAdvice: { kind: "token", token, existed: kept !== null },
+          report: {
+            cite: citeTag(token),
+            check: "unknown",
+            document: null,
+            location: null,
+            quote: null,
+            changed: false,
+            text: t("agents.propose.citationUnknownToken"),
+          },
+        };
+      }
+      const advice = kept
+        ? { text: t("agents.propose.citationUnknownToken") }
+        : unknownTokenAdvice(pairing, inScope, live, token, recheck);
       return {
         cited: null,
         found: null,
+        ...(advice.documentId !== undefined && { disclosedDocumentId: advice.documentId }),
         report: {
           cite: citeTag(token),
           check: "unknown",
@@ -7260,6 +7507,7 @@ export function createAgentAccess(
           location: null,
           quote: null,
           changed: false,
+          text: advice.text,
         },
       };
     }
@@ -7313,13 +7561,24 @@ export function createAgentAccess(
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
     texts: readonly string[],
+    deferAdvice = false,
   ) => {
     const live = deps.liveDocuments();
-    const tokens = new Map<string, { cited: CitedToken | null; report: AgentCheckedCitation }>();
+    const tokens = new Map<
+      string,
+      {
+        cited: CitedToken | null;
+        report: AgentCheckedCitation;
+        disclosedDocumentId?: string;
+        pendingAdvice?: PendingAdvice;
+      }
+    >();
     for (const each of texts) {
       for (const match of each.matchAll(CITATION_TOKEN)) {
         const token = match[1] ?? "";
-        if (!tokens.has(token)) tokens.set(token, checkToken(pairing, inScope, live, token));
+        if (!tokens.has(token)) {
+          tokens.set(token, checkToken(pairing, inScope, live, token, recheckKept, deferAdvice));
+        }
       }
     }
     return tokens;
@@ -7346,6 +7605,7 @@ export function createAgentAccess(
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
     ref: SentenceRef,
+    touch = true,
   ) =>
     ref.passageNumber !== undefined && ref.check !== undefined
       ? passageCites.resolveShort(
@@ -7354,9 +7614,14 @@ export function createAgentAccess(
           ref.index,
           ref.check,
           (id, place) => passageSnapshot(pairing, inScope, id, place),
+          { touch },
         )
-      : passageCites.resolve(pairing.id, ref.handle, ref.index, (id, place) =>
-          passageSnapshot(pairing, inScope, id, place),
+      : passageCites.resolve(
+          pairing.id,
+          ref.handle,
+          ref.index,
+          (id, place) => passageSnapshot(pairing, inScope, id, place),
+          { touch },
         );
 
   interface ResolvedInlineFiles {
@@ -7474,19 +7739,35 @@ export function createAgentAccess(
     inScope: ReadonlySet<string>,
     texts: readonly string[],
     files: ResolvedInlineFiles,
+    deferAdvice = false,
   ): {
     texts: string[];
     extraReports: AgentCheckedCitation[];
+    extraReportSources: ReadonlyMap<
+      AgentCheckedCitation,
+      { documentId?: string; pendingAdvice?: PendingAdvice }
+    >;
     read: string[];
+    disclosed: string[];
   } => {
     const { foundTags, byKey, failedReports, mintedFiles, read } = files;
+    const extraReportSources = new Map<
+      AgentCheckedCitation,
+      { documentId?: string; pendingAdvice?: PendingAdvice }
+    >();
     if (foundTags.length === 0) {
-      return { texts: [...texts], extraReports: [], read: [] };
+      return { texts: [...texts], extraReports: [], extraReportSources, read: [], disclosed: [] };
     }
+    const disclosed: string[] = [];
     let cachedNotShared: string | null | undefined;
     const extraNotShared = () => {
       if (cachedNotShared === undefined) cachedNotShared = notShared();
       return cachedNotShared;
+    };
+    let cachedLive: readonly LiveDocument[] | null = null;
+    const liveDocs = () => {
+      if (cachedLive === null) cachedLive = deps.liveDocuments();
+      return cachedLive;
     };
     let excerptTokens = 0;
 
@@ -7539,7 +7820,7 @@ export function createAgentAccess(
           : includeExcerpt
             ? `${t("agents.propose.citationNotFound")}\n${passageText}`
             : t("agents.propose.citationNotFoundShort");
-      failedReports.push({
+      const detailReport: AgentCheckedCitation = {
         cite: clip(raw, 120),
         check,
         document: citation.documentName,
@@ -7547,7 +7828,9 @@ export function createAgentAccess(
         quote: citation.quote,
         changed: false,
         text: detail,
-      });
+      };
+      extraReportSources.set(detailReport, { documentId: passage.documentId });
+      failedReports.push(detailReport);
       return null;
     };
 
@@ -7572,7 +7855,7 @@ export function createAgentAccess(
       byKey.set(singleKey, null);
       read.push(documentId);
       const docName = documentNameInScope(documentId);
-      failedReports.push({
+      const report: AgentCheckedCitation = {
         cite: clip(raw, 120),
         check: "not-found",
         document: docName,
@@ -7582,7 +7865,9 @@ export function createAgentAccess(
         text: docName
           ? t("agents.propose.citationHandleChangedNamed", { document: docName })
           : t("agents.propose.citationHandleChanged"),
-      });
+      };
+      extraReportSources.set(report, { documentId });
+      failedReports.push(report);
       return null;
     };
 
@@ -7590,7 +7875,36 @@ export function createAgentAccess(
       const singleKey = sentenceRefKey(ref);
       if (byKey.has(singleKey)) return byKey.get(singleKey) ?? null;
       const looked = resolvePassageCite(pairing, inScope, ref);
-      if (looked.status === "unknown") return unknownHandle(singleKey, raw);
+      if (looked.status === "unknown") {
+        byKey.set(singleKey, null);
+        if (deferAdvice) {
+          const report: AgentCheckedCitation = {
+            cite: clip(raw, 120),
+            check: "unknown",
+            document: null,
+            location: null,
+            quote: null,
+            changed: false,
+            text: t("agents.propose.citationUnknownHandle"),
+          };
+          extraReportSources.set(report, { pendingAdvice: { kind: "handle", ref } });
+          failedReports.push(report);
+          return null;
+        }
+        const advice = unknownHandleAdvice(pairing, inScope, liveDocs(), ref, recheckKept);
+        const report: AgentCheckedCitation = {
+          cite: clip(raw, 120),
+          check: "unknown",
+          document: null,
+          location: null,
+          quote: null,
+          changed: false,
+          text: advice.text,
+        };
+        if (advice.documentId !== undefined) disclosed.push(advice.documentId);
+        failedReports.push(report);
+        return null;
+      }
       if (looked.status === "changed") {
         if (
           looked.place &&
@@ -7628,15 +7942,32 @@ export function createAgentAccess(
       if (byKey.has(key)) continue;
       if (tag.kind === "malformed") {
         byKey.set(key, null);
-        failedReports.push({
+        if (deferAdvice) {
+          const report: AgentCheckedCitation = {
+            cite: clip(tag.raw, 120),
+            check: "unknown",
+            document: null,
+            location: null,
+            quote: null,
+            changed: false,
+            text: t("agents.propose.citationMalformed"),
+          };
+          extraReportSources.set(report, { pendingAdvice: { kind: "malformed", raw: tag.raw } });
+          failedReports.push(report);
+          continue;
+        }
+        const advice = malformedTagAdvice(pairing, inScope, liveDocs(), tag.raw, recheckKept);
+        const report: AgentCheckedCitation = {
           cite: clip(tag.raw, 120),
           check: "unknown",
           document: null,
           location: null,
           quote: null,
           changed: false,
-          text: t("agents.propose.citationMalformed"),
-        });
+          text: advice.text,
+        };
+        if (advice.documentId !== undefined) disclosed.push(advice.documentId);
+        failedReports.push(report);
         continue;
       }
       if (tag.kind === "sentence") {
@@ -7696,7 +8027,9 @@ export function createAgentAccess(
     return {
       texts: rewriteInlineQuoteTags(texts, (tag) => byKey.get(inlineTagKey(tag)) ?? null),
       extraReports: failedReports,
+      extraReportSources,
       read,
+      disclosed,
     };
   };
 
@@ -7746,6 +8079,7 @@ export function createAgentAccess(
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
     ref: SentenceRef,
+    touch = true,
   ): {
     status: "found" | "cant-check" | "not-found" | "changed" | "unknown";
     passage: WindowedPassage | null;
@@ -7762,7 +8096,7 @@ export function createAgentAccess(
       document: null,
       documentId: null,
     });
-    const looked = resolvePassageCite(pairing, inScope, ref);
+    const looked = resolvePassageCite(pairing, inScope, ref, touch);
     if (looked.status === "unknown") return unknownResult();
     const changedResult = (passageId: string, place: PassagePlace | undefined) => {
       if (place && inScope.has(place.documentId) && !isNotCitedPlace(passageId, place)) {
@@ -8587,14 +8921,103 @@ export function createAgentAccess(
           ? stillReaching(inlineFiles.read.filter((documentId) => !deps.citedOutside(documentId)))
           : deps.admit(pairingId);
       const inScope = new Set(scopeOf(pairing, undefined));
-      const inline = resolveInlineCitations(pairing, inScope, [written], inlineFiles);
+      const inline = resolveInlineCitations(pairing, inScope, [written], inlineFiles, true);
       const resolved = inline.texts[0] ?? "";
-      const tokens = tokensIn(pairing, inScope, [resolved]);
+      const tokens = tokensIn(pairing, inScope, [resolved], true);
       const made = draftBlocks(resolved, tokens, visuals);
       const cited = [...tokens.values()];
       return {
         nodes: underItsTitle(title, made.nodes).nodes,
-        citations: [...cited.map((each) => each.report), ...inline.extraReports],
+        finalizeCitations: () => {
+          let livePairing: AdmittedPairing | null = null;
+          try {
+            livePairing = deps.admit(pairingId);
+          } catch {
+            livePairing = null;
+          }
+          const liveScope = livePairing
+            ? new Set(scopeOf(livePairing, undefined))
+            : new Set<string>();
+          const liveDocs = livePairing ? deps.liveDocuments() : [];
+          const liveOwnFiles = livePairing
+            ? new Set(
+                deps
+                  .citedFiles()
+                  .filter((id) => deps.citations.documentsOf(livePairing.id).has(id)),
+              )
+            : new Set<string>();
+          const disclosedDocumentIds: string[] = [];
+          const resolvePending = (
+            report: AgentCheckedCitation,
+            pending: PendingAdvice,
+          ): AgentCheckedCitation => {
+            if (!livePairing) return report;
+            let advice: CitationAdvice;
+            if (pending.kind === "token") {
+              const keptNow = deps.citations.find(livePairing.id, pending.token);
+              advice =
+                pending.existed || keptNow !== null
+                  ? { text: t("agents.propose.citationUnknownToken") }
+                  : unknownTokenAdvice(
+                      livePairing,
+                      liveScope,
+                      liveDocs,
+                      pending.token,
+                      recheckKept,
+                    );
+            } else if (pending.kind === "handle") {
+              advice = unknownHandleAdvice(
+                livePairing,
+                liveScope,
+                liveDocs,
+                pending.ref,
+                recheckKept,
+              );
+            } else {
+              advice = malformedTagAdvice(
+                livePairing,
+                liveScope,
+                liveDocs,
+                pending.raw,
+                recheckKept,
+              );
+            }
+            if (advice.documentId !== undefined) disclosedDocumentIds.push(advice.documentId);
+            return { ...report, text: advice.text };
+          };
+          const redactIfRevoked = (
+            report: AgentCheckedCitation,
+            documentId: string | undefined,
+          ): AgentCheckedCitation => {
+            if (documentId === undefined) return report;
+            const allowed =
+              report.check === "found"
+                ? liveScope.has(documentId) || liveOwnFiles.has(documentId)
+                : liveScope.has(documentId);
+            if (allowed) return report;
+            return {
+              cite: report.cite,
+              check: report.check,
+              document: null,
+              location: null,
+              quote: null,
+              changed: false,
+            };
+          };
+          const citations = [
+            ...cited.map((each) =>
+              each.pendingAdvice
+                ? resolvePending(each.report, each.pendingAdvice)
+                : redactIfRevoked(each.report, each.cited?.minted.documentId),
+            ),
+            ...inline.extraReports.map((report) => {
+              const source = inline.extraReportSources.get(report);
+              if (source?.pendingAdvice) return resolvePending(report, source.pendingAdvice);
+              return redactIfRevoked(report, source?.documentId);
+            }),
+          ];
+          return { citations, disclosedDocumentIds };
+        },
         refused: leftOut(made.refused),
         documentIds: [
           ...cited.flatMap((each) => (each.cited ? [each.cited.minted.documentId] : [])),
@@ -10343,6 +10766,10 @@ export function createAgentAccess(
           seen.add(token);
           const kept = deps.citations.find(pairing.id, token);
           if (!kept || !usable(inScope, kept.documentId)) {
+            const advice = kept
+              ? { text: t("agents.propose.citationUnknownToken") }
+              : unknownTokenAdvice(pairing, inScope, live, token, recheckKept);
+            if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
             citations.push({
               cite: citeTag(token),
               check: "unknown",
@@ -10350,6 +10777,7 @@ export function createAgentAccess(
               location: null,
               quote: null,
               changed: false,
+              text: advice.text,
             });
             continue;
           }
@@ -10383,6 +10811,20 @@ export function createAgentAccess(
           if (seen.has(raw)) return confirmedHandles.has(raw);
           seen.add(raw);
           const resolved = resolveLiveSentenceHandle(pairing, inScope, ref);
+          if (resolved.status === "unknown") {
+            const advice = unknownHandleAdvice(pairing, inScope, live, ref, recheckKept);
+            if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
+            citations.push({
+              cite: raw,
+              check: "unknown",
+              document: null,
+              location: null,
+              quote: null,
+              changed: false,
+              text: advice.text,
+            });
+            return false;
+          }
           if (resolved.status === "changed") {
             if (resolved.documentId) checkedDocs.push(resolved.documentId);
             citations.push({
@@ -10398,7 +10840,7 @@ export function createAgentAccess(
             });
             return false;
           }
-          if (resolved.status === "unknown" || !resolved.citation || !resolved.passage) {
+          if (!resolved.citation || !resolved.passage) {
             citations.push({
               cite: raw,
               check: "unknown",
@@ -12463,10 +12905,24 @@ export function createAgentAccess(
             reportHookError("noteChanged", mind.id, pairing, error);
           }
         }
+        const touchedParagraphs = written.now.paragraphs.filter((p) =>
+          writtenInfo.blockIds.has(p.blockId),
+        );
         const citations = [
           ...[...tokens.values()].map((each) => each.report),
           ...inline.extraReports,
-        ];
+        ].map((report) => {
+          if (report.text === undefined || !needsLook(report)) return report;
+          const places = matchCitationParagraphs(report.cite, rawTexts, touchedParagraphs);
+          if (places.length === 0) return report;
+          return {
+            ...report,
+            text: t("agents.propose.citationInParagraph", {
+              where: paragraphStretches(places, t).text,
+              text: report.text,
+            }),
+          };
+        });
         let left: ReturnType<typeof deps.checkTask> | null = null;
         if (own) {
           try {
@@ -12520,6 +12976,12 @@ export function createAgentAccess(
                 { count: uncitedMore, mindId: mind.id },
               )
             : undefined;
+        const disclosedDocumentIds = [
+          ...[...tokens.values()].flatMap((each) =>
+            each.disclosedDocumentId ? [each.disclosedDocumentId] : [],
+          ),
+          ...inline.disclosed,
+        ];
         return {
           result: tellCitations(
             { kind: "note", id: mind.id },
@@ -12570,6 +13032,7 @@ export function createAgentAccess(
             ),
             ...inline.read,
           ],
+          ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
         };
       });
     },
@@ -12668,6 +13131,12 @@ export function createAgentAccess(
                 { count: uncitedMore, mindId: mind.id },
               )
             : undefined;
+        const disclosedDocumentIds = [
+          ...[...tokens.values()].flatMap((each) =>
+            each.disclosedDocumentId ? [each.disclosedDocumentId] : [],
+          ),
+          ...inline.disclosed,
+        ];
         return {
           result: tellCitations(
             { kind: "note", id: mind.id },
@@ -12691,6 +13160,7 @@ export function createAgentAccess(
             ),
             ...inline.read,
           ],
+          ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
           effects: [READ_DOCUMENTS, { action: "write", scope: { kind: "mind", mindId: mind.id } }],
         };
       });

@@ -22,6 +22,7 @@
 
 import type { MarkJSON, NodeJSON } from "../../shared/blockJson";
 import {
+  hasTablePipe,
   rowCells,
   type TableAlign,
   tableCellRanges,
@@ -56,9 +57,9 @@ const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}>/;
 /** A row that starts with a pipe: perhaps a table's heading row, once the row under it is written. */
-const PIPE_ROW = /^ {0,3}\|/;
+const PIPE_ROW = /^ {0,3}[|｜]/;
 /** A delimiter row, or what one looks like while it is still being written. */
-const PARTIAL_DELIMITER = /^[ \t|:-]*$/;
+const PARTIAL_DELIMITER = /^[ \t|｜:-]*$/;
 /** A line break written into a table cell, where a row can't break. */
 const BREAK_TAG = /<br[ \t]*\/?>/gi;
 const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
@@ -261,7 +262,13 @@ function parseBlocks(lines: readonly string[], open: boolean): NodeJSON[] {
       while (i < lines.length) {
         const current = lines[i] as string;
         if (QUOTE.test(current)) quoted.push(current.replace(/^ {0,3}> ?/, ""));
-        else if (!isBlank(current) && !startsBlock(current) && quoted.length > 0)
+        else if (
+          !isBlank(current) &&
+          !startsBlock(current) &&
+          !tableStart(lines, i) &&
+          !tablePending(lines, i, open) &&
+          quoted.length > 0
+        )
           quoted.push(current);
         else break;
         i++;
@@ -316,7 +323,7 @@ function parseTable(
   let i = start + 2;
   while (i < lines.length) {
     const line = lines[i] as string;
-    if (isBlank(line) || !line.includes("|") || startsBlock(line)) break;
+    if (isBlank(line) || !hasTablePipe(line) || startsBlock(line)) break;
     const writing = open && i === lines.length - 1;
     if (!writing || tableCellRanges(line).some((cell) => cell.end > cell.start)) {
       rows.push(tableRow(line, align, false, writing));
@@ -447,7 +454,12 @@ function parseList(
       }
       if (indentOf(line) >= item.contentIndent) {
         itemLines.push(dedent(line, item.contentIndent));
-      } else if (!startsBlock(line) && !isBlank(itemLines.at(-1) ?? "")) {
+      } else if (
+        !startsBlock(line) &&
+        !tableStart(lines, i) &&
+        !tablePending(lines, i, open) &&
+        !isBlank(itemLines.at(-1) ?? "")
+      ) {
         // A lazy continuation of the item's paragraph.
         itemLines.push(line.trimStart());
       } else {

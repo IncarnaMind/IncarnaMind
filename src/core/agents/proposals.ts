@@ -33,7 +33,7 @@ import { type CitedPlace, overlapsCitation } from "../../shared/citationOverlap"
 import { citationsBeforeTheStop } from "../../shared/citationStop";
 import { citationAttributesOf } from "../../shared/citations";
 import { INERT_BRACKET, inertBrackets } from "../../shared/inertBrackets";
-import type { TableAlign } from "../../shared/markdownTables";
+import { hasTablePipe, type TableAlign } from "../../shared/markdownTables";
 import { hasMarkIn, markValueOf } from "../../shared/markKeys";
 import {
   cellsInColumnsOf,
@@ -91,7 +91,7 @@ import {
   unescapeNames,
   unescapeOpening,
 } from "../edits/prompt";
-import { PICTURE_IN_NOTE } from "../exports/markdown";
+import { codeFence, PICTURE_IN_NOTE } from "../exports/markdown";
 import type { MindContent } from "../mindContent";
 import { createChanges, refusalOf, type WriteReport, type Wrote } from "../proposals/apply";
 import {
@@ -153,6 +153,8 @@ export interface NamedParagraph {
   users: "wrote" | "changed" | null;
   /** A picture or a chart (#3429): its rewrite replaces it whole. */
   visual?: true;
+  /** A code block, display formula, or horizontal rule (#4033): its rewrite replaces it whole. */
+  whole?: true;
   /** A heading Block (including the Note's title ¶0). */
   heading?: true;
   /**
@@ -778,16 +780,19 @@ export function namedNote(
   const takers = new Map<Y.XmlElement, string>();
   /** Whether the loop below names anything in `replacement`, as it names an added Block. */
   const takesAName = (replacement: Y.XmlElement) =>
-    (replacement.parent === blocks && visualLine(replacement) !== null) ||
-    textBlocksOf(replacement).some(({ element }) => {
+    namedBlocksOf(replacement, replacement.parent === blocks).some(({ element, whole }) => {
+      if (whole !== null) {
+        const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+        return typeof id === "string" && id !== "";
+      }
       for (let at: unknown = enclosingTable(element); at instanceof Y.XmlElement; at = at.parent) {
         if (at === replacement) return true;
       }
       const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
       return typeof id === "string" && id !== "" && escapeOpening(onceIn?.(id) ?? "").trim() !== "";
     });
-  // Put in the place of a Block that takes no name, such as code, a formula or a rule, the Block
-  // keeps its name, taken out, so a change by that name still lands in its place (#3970).
+  // Put in the place of a Block that takes no name, the Block keeps its name, taken out, so a
+  // change by that name still lands in its place (#3970).
   const replacing = (element: Y.XmlElement, blockId: string) => {
     const replacement = onceIn === null ? null : replacementOf(element, own);
     if (!replacement || !takesAName(replacement)) return false;
@@ -833,8 +838,8 @@ export function namedNote(
     });
     places.push(topOf(table, tops));
   };
-  for (const { element, visual } of namedBlocks(blocks)) {
-    const inTable = visual === null ? enclosingTable(element) : null;
+  for (const { element, whole, busy } of namedBlocks(blocks)) {
+    const inTable = whole === null ? enclosingTable(element) : null;
     if (inTable && !tableNames.has(inTable)) nameTable(inTable);
     if (inTable && replaced.has(inTable)) continue;
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
@@ -844,18 +849,18 @@ export function namedNote(
     const adding = addingRequest(element);
     const added = onceIn !== null && adding !== null && own?.has(adding) === true;
     if (adding !== null && !added) continue;
-    if (visual !== null) {
-      const waits =
-        !added && readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE)) !== null;
+    if (whole !== null) {
+      const waits = !added && pendingIn(element).size > 0;
       const taken = waits && onceIn !== null && onlyOwn(element, own);
+      const isVisual = element.nodeName === PICTURE_NODE || element.nodeName === CHART_NODE;
       paragraphs.push({
         name: paragraphName(paragraphs.length - (titled ? 1 : 0)),
         blockId,
-        text: visual,
-        held: waits && !taken ? "waiting" : null,
+        text: whole,
+        held: busy ? "busy" : waits && !taken ? "waiting" : null,
         users: null,
-        visual: true,
-        content: visualContent(element),
+        ...(isVisual ? { visual: true as const } : { whole: true as const }),
+        content: wholeBlockContent(element),
         ...(added && { yours: "added" as const }),
         ...(taken && { yours: "removed" as const }),
         ...takesOf(element),
@@ -1012,6 +1017,8 @@ export function namedNote(
 export interface WrittenSummary {
   /** Paragraph names this call wrote (newly added or rewritten), in Note order. */
   readonly names: readonly string[];
+  /** Block ids in `now` that this call added or rewrote (#4033). */
+  readonly blockIds: ReadonlySet<string>;
   /** Headings and tables this call wrote, in the named read's form, at most `maxOutline`. */
   readonly outline: readonly string[];
   /** Total headings and tables written by this call, before `maxOutline` clipping (#4033). */
@@ -1068,7 +1075,7 @@ export function writtenByChange(
   }
   const outlineKinds =
     hasHeadings && hasTables ? "both" : hasTables ? "tables" : ("headings" as const);
-  return { names, outline, outlineTotal, outlineKinds };
+  return { names, blockIds: writtenIds, outline, outlineTotal, outlineKinds };
 }
 
 /** What a paragraph must still hold for a change to it built on an older reading: see `settledOf`. */
@@ -1218,11 +1225,15 @@ function settledIn(
       if (!(child instanceof Y.XmlElement)) continue;
       if (TEXT_BLOCKS.has(child.nodeName)) {
         paragraph(child, path);
-      } else if (child.nodeName === PICTURE_NODE || child.nodeName === CHART_NODE) {
+      } else if (
+        child.nodeName === PICTURE_NODE ||
+        child.nodeName === CHART_NODE ||
+        (!table && NON_PROSE_BLOCKS.has(child.nodeName))
+      ) {
         const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
         parts.push(
           `${path}/${child.nodeName}:${proposalOf(child)}#${typeof id === "string" ? id : ""}`,
-          visualContent(child),
+          wholeBlockContent(child),
         );
       } else if (child.nodeName === NOTE_TAB_NODE) {
         const title = child.getAttribute(NOTE_TAB_TITLE_ATTRIBUTE);
@@ -1396,46 +1407,117 @@ function topOf(element: Y.XmlElement, tops: ReadonlyMap<unknown, number>): numbe
   return tops.get(top) ?? 0;
 }
 
-/**
- * What the Note is named by, in order: its paragraphs and headings at any depth, as `textBlocks`
- * lists them, and each picture and chart (#3429), with the line the agent reads for it.
- */
-function namedBlocks(blocks: Y.XmlFragment): { element: Y.XmlElement; visual: string | null }[] {
-  return blocks.toArray().flatMap((top): { element: Y.XmlElement; visual: string | null }[] => {
-    const visual = top instanceof Y.XmlElement ? visualLine(top) : null;
-    if (top instanceof Y.XmlElement && visual !== null) return [{ element: top, visual }];
-    return textBlocksOf(top).map(({ element }) => ({ element, visual: null }));
-  });
+const NON_PROSE_BLOCKS: ReadonlySet<string> = new Set(["codeBlock", "blockMath", "horizontalRule"]);
+const EMPTY_WRAPPERS: ReadonlySet<string> = new Set([
+  "listItem",
+  "taskItem",
+  "bulletList",
+  "orderedList",
+  "taskList",
+  "blockquote",
+]);
+
+function codeTextOf(block: Y.XmlElement): string {
+  let text = "";
+  for (const child of block.toArray()) {
+    if (!(child instanceof Y.XmlText)) continue;
+    for (const run of child.toDelta() as Run[]) {
+      if (typeof run.insert === "string") text += run.insert;
+    }
+  }
+  return text;
 }
 
 /**
- * A picture's or chart's own content, hashed: everything it holds but its id, the change waiting in
- * it and its check's mark, which the version of a paragraph's words leaves out too.
+ * The named Blocks inside `block`, in order: paragraphs and headings at any depth, pictures and
+ * charts at the top level (`topLevel`), and code blocks, display formulas, and horizontal rules
+ * outside Questions and tables (#3429, #4033).
  */
-function visualContent(block: Y.XmlElement): string {
+function namedBlocksOf(
+  block: unknown,
+  topLevel: boolean,
+): { element: Y.XmlElement; whole: string | null; busy: boolean }[] {
+  const found: { element: Y.XmlElement; whole: string | null; busy: boolean }[] = [];
+  const visit = (child: unknown, isTop: boolean, inTable: boolean, busy: boolean) => {
+    if (!(child instanceof Y.XmlElement) || child.nodeName === "question") return;
+    if (TEXT_BLOCKS.has(child.nodeName)) {
+      found.push({ element: child, whole: null, busy });
+      return;
+    }
+    if (!inTable) {
+      const whole = wholeBlockLine(child, isTop);
+      if (whole !== null) {
+        found.push({ element: child, whole, busy });
+        return;
+      }
+    }
+    const nextBusy =
+      busy || (child.nodeName === "answer" && child.getAttribute("status") === "streaming");
+    const nextTable = inTable || child.nodeName === "table";
+    for (const each of child.toArray()) visit(each, false, nextTable, nextBusy);
+  };
+  visit(block, topLevel, false, false);
+  return found;
+}
+
+/**
+ * What the Note is named by, in order: paragraphs and headings at any depth, pictures and charts
+ * (#3429), and code blocks, display formulas, and horizontal rules (#4033).
+ */
+function namedBlocks(
+  blocks: Y.XmlFragment,
+): { element: Y.XmlElement; whole: string | null; busy: boolean }[] {
+  return blocks.toArray().flatMap((top) => namedBlocksOf(top, true));
+}
+
+/**
+ * A non-prose Block's own content, hashed: everything it holds (attributes plus code text for a
+ * code block) but its id, the change waiting in it and its check's mark, which the version of a
+ * paragraph's words leaves out too.
+ */
+function wholeBlockContent(block: Y.XmlElement): string {
   const held = Object.entries(block.getAttributes())
     .filter(
       ([key]) =>
         key !== BLOCK_ID_ATTRIBUTE && key !== PROPOSAL_ATTRIBUTE && key !== CLAIM_CHECK_MARK,
     )
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  if (block.nodeName === "codeBlock") {
+    return targetHash(JSON.stringify([held, codeTextOf(block)]));
+  }
   return targetHash(JSON.stringify(held));
 }
 
 /**
- * A picture or chart as an agent writes one, without a picture's data: null for any other Block.
+ * A picture, chart, code block, display formula, or horizontal rule as an agent reads it by name:
+ * null for any other Block.
  */
-function visualLine(block: Y.XmlElement): string | null {
-  if (block.nodeName === PICTURE_NODE) {
+function wholeBlockLine(block: Y.XmlElement, topLevel: boolean): string | null {
+  if (topLevel && block.nodeName === PICTURE_NODE) {
     const src = block.getAttribute("src");
     const alt = block.getAttribute("alt");
     const at =
       typeof src === "string" && src !== "" && !src.startsWith("data:") ? src : PICTURE_IN_NOTE;
     return `![${escapeNames(typeof alt === "string" ? alt : "")}](${at})`;
   }
-  if (block.nodeName !== CHART_NODE) return null;
-  const { kind, title } = readChart(block.getAttributes());
-  return ["```chart", JSON.stringify({ kind, title: escapeNames(title) }), "```"].join("\n");
+  if (topLevel && block.nodeName === CHART_NODE) {
+    const { kind, title } = readChart(block.getAttributes());
+    return ["```chart", JSON.stringify({ kind, title: escapeNames(title) }), "```"].join("\n");
+  }
+  if (block.nodeName === "codeBlock") {
+    const rawLang = block.getAttribute("language");
+    const language = typeof rawLang === "string" ? rawLang : "";
+    return codeFence(language, escapeNames(codeTextOf(block)));
+  }
+  if (block.nodeName === "blockMath") {
+    const rawLatex = block.getAttribute("latex");
+    const latex = typeof rawLatex === "string" ? rawLatex : "";
+    return ["$$", escapeNames(latex), "$$"].join("\n");
+  }
+  if (block.nodeName === "horizontalRule") {
+    return "---";
+  }
+  return null;
 }
 
 /** One of the agent's changes, by the index of the named paragraph it is for. */
@@ -1669,7 +1751,7 @@ function rewriteText(
     const text = withoutName(written)
       .split("\n")
       .map((line) =>
-        withTokens(line, (part) => words(part, line.includes("|") ? inertBrackets : guard), marker),
+        withTokens(line, (part) => words(part, hasTablePipe(line) ? inertBrackets : guard), marker),
       )
       .join("\n");
     return { text, fresh, placed, kept: [...used] };
@@ -2577,7 +2659,7 @@ function writeChanges(
     }
     const { paragraph, element } = elementAt(change.at);
     if (paragraph.held) throw new HeldParagraph(paragraph, paragraph.held);
-    if (paragraph.visual || paragraph.table) {
+    if (paragraph.visual || paragraph.whole || paragraph.table) {
       const keeps = paragraph.table ? keepsOfTable(element) : undefined;
       if (keeps) keepsAt.set(change.at, keeps);
       replaces.push({
@@ -2656,6 +2738,17 @@ function writeChanges(
     const table = element && tableOf(element);
     return table && acceptedNode(table, options.request);
   };
+  const removableTarget = (element: Y.XmlElement): Y.XmlElement => {
+    let target = element;
+    while (
+      target.parent instanceof Y.XmlElement &&
+      EMPTY_WRAPPERS.has(target.parent.nodeName) &&
+      target.parent.length === 1
+    ) {
+      target = target.parent;
+    }
+    return target;
+  };
   // Taken out and put in its place, a Block is one change for the User to decide.
   const replaceWhole = (
     element: Y.XmlElement,
@@ -2667,7 +2760,9 @@ function writeChanges(
       request: options.request,
       ...(follows.length > 0 && { follows: [...follows] }),
     };
-    setProposal(element, blockProposal(proposal, "delete", targetText(element)));
+    const target = nodes.length === 0 ? removableTarget(element) : element;
+    setProposal(target, blockProposal(proposal, "delete", targetText(target)));
+    if (nodes.length === 0) return;
     const parent = element.parent instanceof Y.XmlElement ? element.parent : blocks;
     parent.insert(
       parent.toArray().indexOf(element) + 1,

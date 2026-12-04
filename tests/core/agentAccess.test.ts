@@ -821,6 +821,7 @@ for (const language of ["en", "zh-CN"] as const) {
         citations: {
           find: (pairingId, token) =>
             pairingId === kept.pairingId && token === kept.token ? kept : null,
+          near: () => [],
           mint: () => kept,
           documentsOf: () => new Set(),
         },
@@ -1301,7 +1302,9 @@ describe("a read by parts while its Documents change (#3970)", () => {
       }
       expect(follows).toBeGreaterThan(1);
       const words = (text: string) =>
-        text.replace(/\[:\d+\.\d+[a-z]{2}\] /g, "").replace(/\s+/g, "");
+        text
+          .replace(/(?:\[:\d+\.\d+[a-z]{2}\]|\[cite:[a-z2-9]{5,6}\.\d+\]) /g, "")
+          .replace(/\s+/g, "");
       expect(words(read.join(""))).toBe(words(texts.join("")));
     },
   );
@@ -2269,6 +2272,7 @@ describe("a long Note's draw while what its check reaches changes (#3946)", () =
         },
         citations: {
           find: () => null,
+          near: () => [],
           mint: (pairingId) => ({
             token: "rv1",
             pairingId,
@@ -2543,6 +2547,7 @@ describe("an example the User asks their AI in (#3791)", () => {
       citations: {
         documentsOf: () => new Set(),
         find: (_pairingId, token) => sharedCites.get(token) ?? null,
+        near: () => [],
         mint: (pairingId, citation) => {
           const minted: AgentCitation = {
             token: "ex9k2m4p",
@@ -3147,6 +3152,7 @@ describe("an example the User asks their AI in (#3791)", () => {
         citations: {
           documentsOf: () => new Set(),
           find: () => null,
+          near: () => [],
           mint: (pairingId, citation) => ({
             token: "ok123456",
             pairingId,

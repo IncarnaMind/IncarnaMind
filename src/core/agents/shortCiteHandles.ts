@@ -50,6 +50,9 @@ const BIGRAM_LIST =
  */
 export const SHORT_CITE_BIGRAMS: readonly string[] = BIGRAM_LIST.split(" ");
 export const SHORT_CITE_BIGRAM_SET: ReadonlySet<string> = new Set(SHORT_CITE_BIGRAMS);
+const SHORT_CITE_BIGRAM_INDEX: ReadonlyMap<string, number> = new Map(
+  SHORT_CITE_BIGRAMS.map((bigram, index) => [bigram, index]),
+);
 
 /**
  * Maximum sentences a Passage may hold to use `[:P.Sxx]` handles (421): above this count, `S` and
@@ -66,6 +69,8 @@ export const SHORT_CHECK_STAND_IN = "aa";
 
 /** Step co-prime to `SHORT_CITE_BIGRAMS.length` (422 = 2 * 211) so `5 * S mod 422` is bijective over `1..421`. */
 const CHECK_SENTENCE_STEP = 5;
+/** Multiplicative inverse of `CHECK_SENTENCE_STEP` mod 422 (`5 * 169 = 845 ≡ 1 mod 422`). */
+const CHECK_SENTENCE_STEP_INV = 169;
 
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -186,6 +191,16 @@ export function shortCiteCheckFromSeed(seed: number, sentenceNumber: number): st
   const mod = SHORT_CITE_BIGRAMS.length;
   const idx = (seed + CHECK_SENTENCE_STEP * (((sentenceNumber % mod) + mod) % mod)) % mod;
   return SHORT_CITE_BIGRAMS[idx] ?? "aa";
+}
+
+/** Unique sentence index `S` in `1..421` whose check bigram for `seed` is `bigram`, or `null`. */
+export function sentenceFromShortCheck(seed: number, bigram: string): number | null {
+  const idx = SHORT_CITE_BIGRAM_INDEX.get(bigram);
+  if (idx === undefined) return null;
+  const mod = SHORT_CITE_BIGRAMS.length;
+  const s = ((((idx - seed) % mod) + mod) % mod) * CHECK_SENTENCE_STEP_INV;
+  const resolved = s % mod;
+  return resolved >= 1 && resolved <= MAX_SHORT_HANDLE_SENTENCES ? resolved : null;
 }
 
 /**
