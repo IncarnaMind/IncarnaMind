@@ -411,6 +411,8 @@ export function createAgents(options: AgentsOptions) {
   };
   /** Starting and stopping the listener, one after another, so two quick toggles can't race. */
   let listening: Promise<void> = Promise.resolve();
+  /** Per-program queue for `setOwnAiProgram` so overlapping tick/untick calls never race. */
+  const programQueues = new Map<AgentClientId, Promise<unknown>>();
   let closed = false;
   const closing = new AbortController();
   let mcp: Promise<typeof import("./mcp")> | null = null;
@@ -1390,49 +1392,63 @@ export function createAgents(options: AgentsOptions) {
       onInput: unknown,
     ): Promise<{ settings: AgentSettings; newlyConnected: boolean }> {
       if (typeof clientInput !== "string" || !isNoteConversationClient(clientInput)) {
-        throw new InvalidInputError("Unknown command-line AI program.");
+        throw new InvalidInputError({ key: "error.agent.unknownProgram" });
       }
       if (typeof onInput !== "boolean") {
-        throw new InvalidInputError("enabled must be true or false.");
+        throw new InvalidInputError({ key: "error.agent.enabledChoice" });
       }
       const def = clientDefinition(clientInput);
-      if (!def) throw new InvalidInputError("Unknown command-line AI program.");
-      const existing = livePairings().filter((each) => each.client === clientInput);
-      if (onInput) {
-        if (!turnedOn()) {
-          await this.setEnabled(true);
-        }
-        let newlyConnected = false;
-        if (existing.length === 0) {
-          const taken = new Set(livePairings().map((each) => each.name.toLocaleLowerCase()));
-          let name = def.name;
-          for (let n = 2; taken.has(name.toLocaleLowerCase()); n += 1) name = `${def.name} ${n}`;
-          await connectPairing(
-            {
-              name,
-              client: clientInput,
-              folderIds: [ALL_SHARED_ID],
-              propose: true,
-            },
-            { tickedOnly: true, fullConsent: true },
-          );
-          newlyConnected = true;
-        } else {
+      if (!def) throw new InvalidInputError({ key: "error.agent.unknownProgram" });
+      const prev = programQueues.get(clientInput) ?? Promise.resolve();
+      const next = prev
+        .catch(() => undefined)
+        .then(async () => {
+          const existing = livePairings().filter((each) => each.client === clientInput);
+          if (onInput) {
+            if (!turnedOn()) {
+              await this.setEnabled(true);
+            }
+            let newlyConnected = false;
+            if (existing.length === 0) {
+              const taken = new Set(livePairings().map((each) => each.name.toLocaleLowerCase()));
+              let name = def.name;
+              for (let n = 2; taken.has(name.toLocaleLowerCase()); n += 1)
+                name = `${def.name} ${n}`;
+              await connectPairing(
+                {
+                  name,
+                  client: clientInput,
+                  folderIds: [ALL_SHARED_ID],
+                  propose: true,
+                },
+                { tickedOnly: true, fullConsent: true },
+              );
+              newlyConnected = true;
+            } else {
+              for (const pairing of existing) {
+                options.consent.choose(["agents", "hosted-agents"], agentServiceOf(pairing));
+              }
+              changed();
+            }
+            return { settings: settings(), newlyConnected };
+          }
           for (const pairing of existing) {
-            options.consent.choose(["agents", "hosted-agents"], agentServiceOf(pairing));
+            options.consent.revoke("hosted-agents", serviceOf(pairing).id);
+            if (tickedOnly.has(pairing.id)) {
+              await this.disconnect(pairing.id);
+            }
           }
           changed();
+          return { settings: settings(), newlyConnected: false };
+        });
+      programQueues.set(clientInput, next);
+      try {
+        return await next;
+      } finally {
+        if (programQueues.get(clientInput) === next) {
+          programQueues.delete(clientInput);
         }
-        return { settings: settings(), newlyConnected };
       }
-      for (const pairing of existing) {
-        options.consent.revoke("hosted-agents", serviceOf(pairing).id);
-        if (tickedOnly.has(pairing.id)) {
-          await this.disconnect(pairing.id);
-        }
-      }
-      changed();
-      return { settings: settings(), newlyConnected: false };
     },
 
     /** Hears each connection of a pairing's agent, and each pairing disconnected. */

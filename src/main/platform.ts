@@ -1119,6 +1119,14 @@ export async function createElectronAdapters(
     testOllamaApp === undefined
       ? { ...createOllamaModels(), running: async () => true }
       : undefined;
+  const cliFolders = async () =>
+    testAgentApplications ??
+    cliSearchFolders({
+      processEnv: process.env,
+      shellEnv: await loginShellProcesses.environment(),
+      platform: process.platform,
+      home: app.getPath("home"),
+    });
   return {
     ...(connectorDirectory !== undefined && { connectorDirectory }),
     ...(connectorRegistryUrl && { connectorRegistryUrl }),
@@ -1245,20 +1253,13 @@ export async function createElectronAdapters(
       openLink: openAgentLink,
       applications:
         testAgentApplications ?? appFolders(process.platform, app.getPath("home"), process.env),
-      commandFolders: async () =>
-        testAgentApplications ??
-        cliSearchFolders({
-          processEnv: process.env,
-          shellEnv: await loginShellProcesses.environment(),
-          platform: process.platform,
-          home: app.getPath("home"),
-        }),
+      commandFolders: cliFolders,
     },
     embedder: createUtilityProcessEmbedder({ fake: fakeEmbedder }),
     summarizeWithMeetingAgent,
     ...(import.meta.env.MODE !== "test"
       ? {
-          ownAi: createOwnAiWhenPlaced(ownAiPlaces),
+          ownAi: createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders }),
           claudeCodeInstaller: createClaudeCodeInstaller({
             home: homeFolder(),
             environment: () => loginShellProcesses.environment(),

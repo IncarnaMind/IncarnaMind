@@ -6343,6 +6343,8 @@ export const zhCN = {
   "error.firstRun.work": "这些不是设置里可选的工作类型。",
   "error.firstRun.noPicks": "没有可发送的选择。",
   "error.agent.proposeChoice": "是否允许智能体提出修改，必须是 true 或 false。",
+  "error.agent.unknownProgram": "未知的命令行 AI 程序。",
+  "error.agent.enabledChoice": "是否开启程序必须是 true 或 false。",
   "error.agent.nameTooLong": "智能体名称不能超过 {max} 个字符。",
   "error.agent.nameTaken": "已有名为“{name}”的智能体。",
   "error.agent.noFolders": "至少选择一个文件夹，供智能体读取。",
@@ -9030,19 +9032,18 @@ export const zhCN = {
   "agents.programs.installLink": "安装",
   "agents.programs.toggleAria": "在 IncarnaMind 中使用 {agent}",
   "agents.programs.consent.claude":
-    "核对和笔记请求在后台运行 Claude Code，用你的 Claude 订阅或 API 密钥。它可以读取你的文档和笔记，读取的内容会发给它的 AI 模型。",
+    "核对和笔记请求在后台运行 Claude Code，用你的 Claude 订阅或 API 密钥。它可以读取你的文档和笔记、写入或编辑笔记，读取的内容会发给它的 AI 模型。",
   "agents.programs.consent.codex":
-    "核对和笔记请求在后台运行 Codex，用你的 ChatGPT 订阅或 API 密钥。它可以读取你的文档和笔记，读取的内容会发给它的 AI 模型。",
+    "核对和笔记请求在后台运行 Codex，用你的 ChatGPT 订阅或 API 密钥。它可以读取你的文档和笔记、写入或编辑笔记，读取的内容会发给它的 AI 模型。",
   "agents.programs.consent.opencode":
-    "笔记请求在笔记的对话里运行 OpenCode。未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
+    "笔记请求在笔记的对话里运行 OpenCode，可读取你的文档并写入或编辑笔记。未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
   "agents.programs.consent.qwen":
-    "笔记请求在笔记的对话里运行 Qwen Code；可以直接在对话里让它核对，后台核对仅在已验证版本且有 API 密钥时可用。读取的内容会发给它的 AI 模型。",
+    "笔记请求在笔记的对话里运行 Qwen Code；可以直接在对话里让它核对，后台核对仅在已验证版本且有 API 密钥时可用。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
   "agents.programs.consent.kimi":
-    "笔记请求在笔记的对话里运行 Kimi Code；可以直接在对话里让它核对。读取的内容会发给它的 AI 模型。",
+    "笔记请求在笔记的对话里运行 Kimi Code；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
   "agents.programs.external.title": "也在 {agent} 中直接使用 IncarnaMind",
   "agents.programs.external.configured": "已配置",
-  "agents.programs.external.detail":
-    "将 IncarnaMind 添加到 {agent} 的设置并安装技能，方便在 {agent} 中直接访问你的文档。",
+  "agents.programs.external.detail": "将 IncarnaMind 添加到 {agent} 设置并安装技能。",
   "agents.programs.external.setupButton": "在 {agent} 中配置…",
   "agents.programs.otherAppsTitle": "其他 AI 应用",
   "agents.setup.bundle": "一键连接：打开 Claude 进行安装",

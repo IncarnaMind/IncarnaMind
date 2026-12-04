@@ -6735,6 +6735,8 @@ export const en = {
   "error.firstRun.work": "Those aren’t kinds of work the setup asks about.",
   "error.firstRun.noPicks": "There are no picks to send.",
   "error.agent.proposeChoice": "Whether an agent may propose changes must be true or false.",
+  "error.agent.unknownProgram": "Unknown command-line AI program.",
+  "error.agent.enabledChoice": "Whether a program is enabled must be true or false.",
   "error.agent.nameTooLong": "An agent’s name can be at most {max} characters.",
   "error.agent.nameTaken": "An agent named “{name}” is already connected.",
   "error.agent.noFolders": "Choose at least one Folder for the agent to read.",
@@ -9662,19 +9664,18 @@ export const en = {
   "agents.programs.installLink": "Install",
   "agents.programs.toggleAria": "Use {agent} in IncarnaMind",
   "agents.programs.consent.claude":
-    "Checks and note requests run Claude Code in the background on your Claude plan or API key. It can read your Documents and notes; what it reads goes to its AI model.",
+    "Checks and note requests run Claude Code in the background on your Claude plan or API key. It can read your Documents and notes and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.consent.codex":
-    "Checks and note requests run Codex in the background on your ChatGPT plan or API key. It can read your Documents and notes; what it reads goes to its AI model.",
+    "Checks and note requests run Codex in the background on your ChatGPT plan or API key. It can read your Documents and notes and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.consent.opencode":
-    "Note requests run OpenCode in the note’s conversation. With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
+    "Note requests run OpenCode in the note’s conversation and can read your Documents and write or edit notes. With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
   "agents.programs.consent.qwen":
-    "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks. What it reads goes to its AI model.",
+    "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.consent.kimi":
-    "Note requests run Kimi Code in the note’s conversation; ask for a check there. What it reads goes to its AI model.",
+    "Note requests run Kimi Code in the note’s conversation; ask for a check there. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.external.title": "Also use IncarnaMind from {agent} itself",
   "agents.programs.external.configured": "Set up",
-  "agents.programs.external.detail":
-    "Adds IncarnaMind to {agent}’s settings and installs its Skill so you can reach your Documents when working in {agent} directly.",
+  "agents.programs.external.detail": "Adds IncarnaMind to {agent} settings and installs its Skill.",
   "agents.programs.external.setupButton": "Set up in {agent}…",
   "agents.programs.otherAppsTitle": "Other AI apps",
   "agents.setup.bundle": "One click: Claude opens to install it",

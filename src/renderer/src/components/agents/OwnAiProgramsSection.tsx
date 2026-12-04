@@ -54,7 +54,7 @@ function consentLineFor(client: AgentClient, label: string, t: ReturnType<typeof
       return t("agents.programs.consent.opencode");
     case "qwen-code":
       return client.sealedCheckBlocked === "managed-settings"
-        ? t("agents.connect.background.managedSettings", { agent: label })
+        ? `${t("agents.programs.consent.qwen")} ${t("agents.connect.background.managedSettings", { agent: label })}`
         : t("agents.programs.consent.qwen");
     case "kimi-code":
       return t("agents.programs.consent.kimi");

@@ -43,7 +43,7 @@ import {
   StalledError,
   short,
 } from "./agentCommand";
-import { resolveCommandOnPath } from "./claudeBinary";
+import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
   ClaudeCodeHookError,
   ClaudeCodeIsolationError,
@@ -412,6 +412,7 @@ export function createOwnAi({
   acpToolsSettleMs,
   acpStepMs,
   acpScratchRoot,
+  extraSearchFolders,
 }: {
   command?: string | null;
   codexCommand?: string | null;
@@ -444,6 +445,8 @@ export function createOwnAi({
   acpStepMs?: number;
   /** Parent directory for ACP per-run scratch folders (tests override to isolate from tmpdir). */
   acpScratchRoot?: string;
+  /** Additional folders (matching Settings detection) checked when a CLI is not on login-shell PATH. */
+  extraSearchFolders?: () => Promise<readonly string[]>;
 } = {}): OwnAiRunner {
   const keptIn = conversations ?? formerConversations;
   const folderOf = (key: string) => {
@@ -908,12 +911,17 @@ export function createOwnAi({
     own: NonNullable<Parameters<OwnAiRunner["run"]>[0]["own"]>,
   ): ReturnType<OwnAiRunner["run"]> {
     // Always verify `>= 2.4.2` before ever invoking `opencode acp`, so an older binary can never
-    // contact port 49374 even when `run` is called directly without `status`.
-    let version = preflight.versionOf("opencode") ?? "";
+    // contact port 49374 even when `run` is called directly without `status` or the file changes.
+    const currentId = await binaryStatId(path);
+    let version =
+      currentId !== null && currentId === opencodeVersionId
+        ? (preflight.versionOf("opencode") ?? "")
+        : "";
     if (version === "") {
       const checked = await opencodeVersion(path, request.signal);
       if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
       version = checked.version;
+      opencodeVersionId = currentId;
       preflight.rememberVersion("opencode", version);
     }
     const ready = await folderReady(conversation.key);
@@ -1257,26 +1265,62 @@ export function createOwnAi({
     }
   });
   const preflight = createOwnAiPreflightCache<OwnAiClient>();
+  let opencodeVersionId: string | null = null;
+  const binaryStatId = async (filePath: string): Promise<string | null> => {
+    const info = await stat(filePath).catch(() => null);
+    return info ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}` : null;
+  };
+  const inAppBundle = (filePath: string) =>
+    filePath
+      .split(/[\\/]/)
+      .some((part) => /\.app$/i.test(part) || part.toLowerCase() === "windowsapps");
+  const fallbackResolve = async (cmd: string, forbidAppBundle = false): Promise<string | null> => {
+    if (!extraSearchFolders) return null;
+    const found = await resolveCommandInFolders(cmd, await extraSearchFolders());
+    if (!found) return null;
+    if (forbidAppBundle) {
+      const real = await realpath(found).catch(() => found);
+      if (inAppBundle(real)) return null;
+    }
+    return found;
+  };
   const claude = () =>
     command === null
       ? Promise.resolve(null)
-      : preflight.resolvePath("claude-code", () => resolveCommand(command));
+      : preflight.resolvePath(
+          "claude-code",
+          async () => (await resolveCommand(command)) ?? (await fallbackResolve(command)),
+        );
   const codex = () =>
     codexCommand === null
       ? Promise.resolve(null)
-      : preflight.resolvePath("codex", () => findCodex(codexCommand));
+      : preflight.resolvePath(
+          "codex",
+          async () =>
+            (await findCodex(codexCommand)) ?? (await fallbackResolve(codexCommand, true)),
+        );
   const opencode = () =>
     opencodeCommand === null
       ? Promise.resolve(null)
-      : preflight.resolvePath("opencode", () => findOpenCode(opencodeCommand));
+      : preflight.resolvePath(
+          "opencode",
+          async () =>
+            (await findOpenCode(opencodeCommand)) ?? (await fallbackResolve(opencodeCommand)),
+        );
   const qwen = () =>
     qwenCommand === null
       ? Promise.resolve(null)
-      : preflight.resolvePath("qwen-code", () => findQwen(qwenCommand));
+      : preflight.resolvePath(
+          "qwen-code",
+          async () => (await findQwen(qwenCommand)) ?? (await fallbackResolve(qwenCommand)),
+        );
   const kimi = () =>
     kimiCommand === null
       ? Promise.resolve(null)
-      : preflight.resolvePath("kimi-code", () => findKimi(kimiCommand));
+      : preflight.resolvePath(
+          "kimi-code",
+          async () => (await findKimi(kimiCommand)) ?? (await fallbackResolve(kimiCommand)),
+        );
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
   const opencodeModeCache = new Map<string, typeof OPENCODE_UNASKED_MODE | null>();
@@ -1284,6 +1328,7 @@ export function createOwnAi({
     preflight.invalidate(client);
     if (client === undefined || client === "opencode") {
       opencodeModeCache.clear();
+      opencodeVersionId = null;
     }
   };
 
@@ -1422,7 +1467,11 @@ export function createOwnAi({
         if (client === "opencode") {
           const path = await opencode();
           if (path === null) return { status: { kind: "missing" } };
-          return opencodeStatus(path, undefined, noted);
+          const checked = await opencodeStatus(path, undefined, noted);
+          if (checked.status.kind === "ready" && checked.version) {
+            opencodeVersionId = await binaryStatId(path);
+          }
+          return checked;
         }
         if (client === "qwen-code") {
           const path = await qwen();

@@ -400,10 +400,13 @@ describe("whether Codex can run a check", () => {
     const own = createOwnAi({ command: null, codexCommand: "codex" });
     await expect(own.status("codex")).resolves.toEqual({ kind: "ready" });
     await mode("old");
+    own.invalidatePreflight?.("codex");
     await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
     await mode("signed-out");
+    own.invalidatePreflight?.("codex");
     await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
     shell.PATH = "/nowhere";
+    own.invalidatePreflight?.("codex");
     await expect(own.installed("codex")).resolves.toBe(false);
     await expect(own.status("codex")).resolves.toEqual({ kind: "missing" });
     expect(starts.map((start) => start.args.join(" "))).toEqual([
@@ -429,8 +432,10 @@ describe("whether Codex can run a check", () => {
       await mkdir(linked);
       await symlink(join(app, "codex"), join(linked, "codex"));
       shell.PATH = linked;
+      own.invalidatePreflight?.("codex");
       await expect(own.installed("codex")).resolves.toBe(false);
       shell.PATH = app;
+      own.invalidatePreflight?.("codex");
       await expect(own.installed("codex")).resolves.toBe(false);
       expect(launch).not.toHaveBeenCalled();
     },
