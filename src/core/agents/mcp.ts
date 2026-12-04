@@ -724,12 +724,12 @@ export function createAgentServer(
     tool("propose_changes"),
     {
       title: "Change a Note",
-      description: `Change Note with version from read_mind (named), prompt (empty Note), or last propose_changes. ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after a read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send a table whole to its name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. Cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
+      description: `Change Note with version from read_mind (named), prompt, or propose_changes. ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send tables whole to their name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. Cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
       inputSchema: z.object({
         mindId: z.string(),
         version: z
           .string()
-          .describe("From read_mind (named), prompt (empty Note), or propose_changes."),
+          .describe("From read_mind (named), empty-Note prompt, or propose_changes."),
         changes: z
           .array(
             z.object({
