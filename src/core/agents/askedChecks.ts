@@ -138,6 +138,15 @@ export interface ConversationHears {
   calling?(tool: AgentToolName): CallHears;
   /** A call refused before it started, as its activity row records it. */
   called?(call: RunCall): void;
+  /** Records Document ids shown to this conversation through our Tools (#4050). */
+  noteDocumentsRead?(documentIds: readonly string[]): void;
+  /** Marks this conversation's read set as unknown (safe side under a wall, #4050). */
+  markReadsUnknown?(): void;
+  /**
+   * Document ids shown to this conversation so far in this session, or null when the session
+   * resumed with earlier reads unknown (#4050).
+   */
+  sessionReads?(): readonly string[] | null;
   /**
    * Begins the key of every check run this conversation's reports record under, so the turn's end
    * finalizes its own unkept evidence and no other check's (#4057).

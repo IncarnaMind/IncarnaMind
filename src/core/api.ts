@@ -492,8 +492,16 @@ export interface CreateMindInput {
  *   standing, so it opens these Notes read-only. Older content is version 65 content as it is: a
  *   mark with no record stands until its next check, and a file's fingerprint alone is still kept
  *   as the plain string.
+ * - 67: a `citation` node may carry `verdictDocuments` and a `claimCheck` mark (or one of its
+ *   `parts`) may carry `readBeyondEvidence`: the Document ids read when that verdict was written,
+ *   so an explanation that rests on an uncited Document is withheld once that Document is walled
+ *   or out of reach (#4050). An older version writes a Citation or mark again without those
+ *   fields; losing a Part's `readBeyondEvidence` makes the check read as an older one whose
+ *   explanation could print in an export after the uncited Document is walled, so it opens these
+ *   Notes read-only. Older content is version 66 content as it is: a mark or Citation without
+ *   those fields reads as having an unknown read set.
  */
-export const CONTENT_SCHEMA_VERSION = 66;
+export const CONTENT_SCHEMA_VERSION = 67;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
@@ -1260,6 +1268,14 @@ export const MIND_BLOCK_TIMES_FIELD = "blockTimes";
  * no entry (ADR-0003).
  */
 export const MIND_CHECK_UNREAD_FIELD = "checkUnread";
+
+/**
+ * The name of the Y.Map, beside a Mind's Blocks, that keeps the Document ids a connected AI was
+ * handed or read through our Tools in that session up to reporting check marks
+ * (`ClaimCheckAttributes.outside === true` with `providerId === null`), keyed by
+ * `ClaimCheckAttributes.request` (#4050). Ids only, no hashes, interned per unique set.
+ */
+export const MIND_CHECK_READ_FIELD = "checkRead";
 
 /**
  * A Question's Search scope (CONTEXT.md): the Folders, Tags and individual
@@ -3202,6 +3218,8 @@ export interface CitationAttributes {
   pageChecked?: boolean | null;
   /** One line on what the evidence says, when a claim check has one ("The agreement says 31 October 2026, p. 7"). */
   verdict?: string | null;
+  /** Document ids read in the batch (and any scope look) that wrote `verdict`, for check-record walling (#4050). */
+  verdictDocuments?: string[] | null;
   /**
    * The Answer's quoted words the check didn't find, when that is why `check` is "not-found"
    * (#483), or the page they were found running on to (#2504).
@@ -3256,6 +3274,8 @@ export interface Citation {
   quotedWordsFound?: string[];
   /** "unsupported" and "contradicted": what the Documents say of its sentence, in one plain sentence. */
   verdict?: string | null;
+  /** Document ids read in the batch (and any scope look) that wrote `verdict` (#4050). */
+  verdictDocuments?: string[];
   /**
    * The check of its sentence found its Passage in the Answer's scope and made it a Citation
    * (#3020): its card says so, in the Answer and in a Note made from it.
@@ -8318,6 +8338,8 @@ export interface ClaimCheckPart
   working?: CheckWorking;
   reason: ClaimCheckFailure | null;
   detail: string | null;
+  /** Document id behind an `outside-scope` detail name, so exports can gate it under a wall (#4050). */
+  detailDocumentId?: string;
   versions: CheckedVersion[];
   excluded: LeftOutDocument[];
   citedCaseUnchecked: boolean;
@@ -8325,6 +8347,12 @@ export interface ClaimCheckPart
   coverage?: ClaimPartCoverage;
   /** The Documents read whole to decide this part's absence (#1443): what backs it in place of a quote. */
   readDocuments?: readonly ClaimReadDocument[];
+  /**
+   * Document ids of Passages the check read and found for this Part beyond those stored on its
+   * evidence (ids only, no text, #4050). Absent on older marks or when every read Document is
+   * already stored on the Part's evidence.
+   */
+  readBeyondEvidence?: readonly string[];
   /**
    * For "supported": the Document's own line that says which currency a bare "$" in the part is,
    * and where it is (#2226).
@@ -8462,6 +8490,8 @@ export type ClaimJudgment =
       recordCites?: RecordCiteResult[];
       /** Documents read whole to decide an absence sentence, with every Location read. */
       readDocuments?: readonly ClaimReadDocument[];
+      /** Document ids of Passages read and found for this judgment beyond its stored evidence (#4050). */
+      readBeyondEvidence?: readonly string[];
     }
   | {
       verdict: "not-checked";
@@ -8470,11 +8500,15 @@ export type ClaimJudgment =
       reason: ClaimCheckFailure;
       /** "failed": the provider's message. */
       detail: string | null;
+      /** Document id behind an `outside-scope` detail name, so exports can gate it under a wall (#4050). */
+      detailDocumentId?: string;
       versions: CheckedVersion[];
       excluded: LeftOutDocument[];
       recordCites?: RecordCiteResult[];
       /** Documents read whole before the outcome, when an absence check needed them. */
       readDocuments?: readonly ClaimReadDocument[];
+      /** Document ids of Passages read and found for this judgment beyond its stored evidence (#4050). */
+      readBeyondEvidence?: readonly string[];
     };
 
 export type FigureLocator =
@@ -8726,6 +8760,8 @@ export interface ClaimCheckBasis {
   reason: ClaimCheckFailure | null;
   /** "failed": the provider's message. */
   detail: string | null;
+  /** Document id behind an `outside-scope` detail name, so exports can gate it under a wall (#4050). */
+  detailDocumentId?: string;
   /** The model that checked it; null on a mark made before it was kept. */
   providerId: string | null;
   modelId: string | null;
@@ -8771,6 +8807,12 @@ export interface ClaimCheckBasis {
   read?: WholeRead;
   /** The Answer a carried check came from (#2313); absent for a check the Note ran itself. */
   fromAnswer?: string;
+  /**
+   * Extra Document ids read when a carried check (`fromAnswer`) wrote its verdict, beyond
+   * `versions` (#4050). An empty array confirms the batch read set was tracked with no extra ids;
+   * absent on older carried marks written before batch read tracking.
+   */
+  readBeyondEvidence?: string[];
   /**
    * A carried check whose judgement read only the sentence's Citations (#2809): its card names
    * them, never a scope the check didn't search.

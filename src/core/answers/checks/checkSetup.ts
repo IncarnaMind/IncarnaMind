@@ -156,7 +156,7 @@ export function keptInside(
 export function citedOutsideScope(
   deps: Pick<ClaimCheckDependencies, "walledDocument" | "documents">,
   request: Pick<ClaimCheckRequest, "cited" | "scope">,
-): { name: string; every: boolean } | null {
+): { id: string; name: string; every: boolean } | null {
   const { scope, cited = [] } = request;
   const { documentIds } = scope;
   if (documentIds === null) return null;
@@ -167,12 +167,20 @@ export function citedOutsideScope(
     const source = passageId ? deps.documents.citationSource(passageId) : null;
     return source?.citedBy ? null : documentId;
   };
-  const named = cited.find((citation) => {
+  let found: { id: string; name: string } | null = null;
+  for (const citation of cited) {
     const documentId = outside(citation);
-    return documentId !== null && deps.walledDocument(documentId) === null;
-  });
-  return named
-    ? { name: named.documentName, every: cited.every((citation) => outside(citation) !== null) }
+    if (documentId !== null && deps.walledDocument(documentId) === null) {
+      found = { id: documentId, name: citation.documentName };
+      break;
+    }
+  }
+  return found
+    ? {
+        id: found.id,
+        name: found.name,
+        every: cited.every((citation) => outside(citation) !== null),
+      }
     : null;
 }
 
@@ -181,13 +189,18 @@ export function citedOutsideScope(
  * Supported and Contradicted stand on what it read, and Unsupported, which says the Documents
  * don't state it, is Not checked for want of that Document, named by `name`.
  */
-export function withoutDocumentLeftOut(result: ClaimCheckResult, name: string): ClaimCheckResult {
+export function withoutDocumentLeftOut(
+  result: ClaimCheckResult,
+  name: string,
+  documentId?: string,
+): ClaimCheckResult {
   return result.verdict !== "unsupported" || result.kept
     ? result
     : {
         verdict: "not-checked",
         reason: "outside-scope",
         detail: name,
+        ...(documentId ? { detailDocumentId: documentId } : {}),
         versions: result.versions,
         excluded: result.excluded,
         ...(result.recordCites && { recordCites: result.recordCites }),
@@ -209,7 +222,10 @@ const ROWS_NOT_READ =
 
 export function setUpRun(
   deps: Pick<ClaimCheckDependencies, "documents" | "evidence" | "callMark">,
-  request: Pick<ClaimCheckRequest, "claim" | "cited" | "scope" | "about" | "callIn" | "mindId">,
+  request: Pick<
+    ClaimCheckRequest,
+    "claim" | "cited" | "figures" | "sends" | "scope" | "about" | "callIn" | "mindId"
+  >,
   results: Pick<CheckResults, "readVersion" | "leftOut">,
   /** The model is offered `calculate`, the calculator Answers use (ADR-0021). */
   calculates = false,
@@ -282,6 +298,23 @@ export function setUpRun(
     ]),
   ];
   const notedPartial = new Set<string>(citedDocumentIds);
+  const promptDocuments = new Set<string>();
+  for (const cited of request.cited ?? []) {
+    if (cited.documentId) promptDocuments.add(cited.documentId);
+  }
+  if (request.sends === undefined || request.sends.includes("worked-figures")) {
+    for (const figure of request.figures ?? []) {
+      for (const input of figure.calculated?.figure.inputs ?? []) {
+        if (input.citation.documentId) promptDocuments.add(input.citation.documentId);
+        if (input.unitStatement?.citation.documentId) {
+          promptDocuments.add(input.unitStatement.citation.documentId);
+        }
+      }
+      for (const citation of figure.analysisRecord?.citations ?? []) {
+        if (citation.documentId) promptDocuments.add(citation.documentId);
+      }
+    }
+  }
   for (const passage of citedPassages) results.readVersion(passage.documentId, passage.contentHash);
   const citedShown = citedPassages.length > 0 ? session.show(citedPassages.map(asPassage)) : null;
   // A tool in the model's hands: it works a figure out from numbers quoted from the Passages and
@@ -359,7 +392,10 @@ export function setUpRun(
           ]),
         ].filter((id) => !notedPartial.has(id));
         const partial = candidateIds.length > 0 ? deps.documents.unreadPartial(candidateIds) : [];
-        for (const entry of partial) notedPartial.add(entry.id);
+        for (const entry of partial) {
+          notedPartial.add(entry.id);
+          promptDocuments.add(entry.id);
+        }
         const summary = notReadSummary(partial.map(({ name, notRead }) => ({ name, notRead })));
         if (summary) {
           return {
@@ -389,6 +425,14 @@ export function setUpRun(
     decisions,
     citedShown,
     citedDocumentIds,
+    /** Records Document ids whose names were shown to the judge outside Passages (e.g. `notRead`). */
+    notePromptDocuments: (ids: readonly string[]) => {
+      for (const id of ids) if (id !== "") promptDocuments.add(id);
+    },
+    readDocumentIds: (): string[] => {
+      const read = session.documentsRead();
+      return [...new Set([...read.passages, ...read.searched, ...promptDocuments])];
+    },
     citedByTool: () => citedByTool,
     searches: () => searches,
     // The Passages a Citation quotes are shown from the scope, so a verdict on them has looked;

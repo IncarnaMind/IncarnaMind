@@ -511,7 +511,12 @@ const withQuoted = ({ quoted, ...why }: UnsupportedReason): UnsupportedReason =>
 /** A result written onto its mark. */
 function withJudgment(check: ClaimCheckBasis, result: ClaimJudgment, at: string): ClaimCheckBasis {
   // A mark holds no key without a value: with one, Tie out figures never saw its checks end.
-  const { recordCites: _earlier, readDocuments: _gone, ...rest } = check;
+  const {
+    recordCites: _earlier,
+    readDocuments: _gone,
+    detailDocumentId: _detailDoc,
+    ...rest
+  } = check;
   const basis: ClaimCheckBasis =
     result.readDocuments === undefined ? rest : { ...rest, readDocuments: result.readDocuments };
   const common = {
@@ -528,6 +533,7 @@ function withJudgment(check: ClaimCheckBasis, result: ClaimJudgment, at: string)
           state: "not-checked",
           reason: result.reason,
           detail: result.detail,
+          ...(result.detailDocumentId ? { detailDocumentId: result.detailDocumentId } : {}),
           evidence: null,
           says: null,
           unsupported: null,
@@ -570,11 +576,17 @@ function withResult(
   // Verify anchors a whole row to its first cell (#1368); its contextual claim has different offsets.
   if (result.parts && sourceText !== check.text) {
     const evidence = result.parts.flatMap((part) => part.evidence);
+    const readBeyondEvidence = [
+      ...new Set(result.parts.flatMap((part) => part.readBeyondEvidence ?? [])),
+    ];
     // A row's correction names words of its contextual claim, not of the cell it is anchored to.
     let anchored = result;
     if (anchored.verdict !== "not-checked") {
       const { correction: _row, ...judged } = anchored;
       anchored = judged;
+    }
+    if (readBeyondEvidence.length > 0) {
+      anchored = { ...anchored, readBeyondEvidence };
     }
     const everyQuote = result.parts.some((part) => part.restsOnEveryQuote);
     result = {
@@ -1792,6 +1804,7 @@ export function createChecks(options: ChecksOptions) {
         return [
           {
             passageId,
+            documentId: source.documentId,
             documentName: source.documentName,
             location,
             text: source.text,
@@ -1957,9 +1970,20 @@ export function createChecks(options: ChecksOptions) {
       agentLibraryVersion?: string | null,
       share?: CheckShare,
       runKey?: string,
+      sessionReadIds?: readonly string[] | null,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion, share, runKey),
+        judgedOutside.land(
+          mindId,
+          reach,
+          agent,
+          task,
+          judged,
+          agentLibraryVersion,
+          share,
+          runKey,
+          sessionReadIds,
+        ),
       ),
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),

@@ -206,6 +206,19 @@ export function PrivacySettings() {
         </SettingsSection>
       </div>
 
+      <div data-testid="own-ai-steps-note" role="note">
+        <SettingsSection title={t("privacy.ownAiSteps.title")}>
+          <SettingsHelp>
+            <DetailsLine
+              testId="privacy-own-ai-steps"
+              details={t("privacy.ownAiSteps.body.details")}
+            >
+              {t("privacy.ownAiSteps.body")}
+            </DetailsLine>
+          </SettingsHelp>
+        </SettingsSection>
+      </div>
+
       <AiUseSettings />
 
       {/* Only a copy built with a crash-report address can send reports, so only it offers them. */}
