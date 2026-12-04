@@ -93,6 +93,10 @@ const CONSENT_FACTS = [
   "agents.connect.codexInstructions",
   // That OpenCode sends to OpenCode's own servers when no model is set up in it (#3653).
   "agents.connect.opencodeServers",
+  // That Qwen Code and Kimi Code run in the note's conversation (and Qwen under sealed checks; #4049).
+  "agents.connect.background.qwen",
+  "agents.connect.background.kimi",
+  "agents.connect.background.managedSettings",
   // One-press Claude Code install disclosure, browser sign-in security fact, and plan fallback (#3638).
   "agents.install.disclosure",
   "agents.install.settings.detail",

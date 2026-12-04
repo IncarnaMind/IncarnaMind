@@ -55,6 +55,7 @@ export function AgentPairingRow({
   awaitingInstall,
   shimOutOfDate = false,
   isBundleClient = false,
+  sealedCheckBlocked,
   broken,
   onRepaired,
   folders,
@@ -74,6 +75,8 @@ export function AgentPairingRow({
   shimOutOfDate?: boolean;
   /** Whether this pairing's agent installs a bundle file that can be reopened to upgrade. */
   isBundleClient?: boolean;
+  /** Managed system settings on this computer limit this program to Note conversations only (#4049). */
+  sealedCheckBlocked?: "managed-settings";
   /** The program its entry starts has gone since it was connected, so it needs a Repair (#3644). */
   broken: boolean;
   /** Its Repair wrote the entry again. */
@@ -262,6 +265,13 @@ export function AgentPairingRow({
               >
                 {t("agents.sorting.shareTags")}
               </button>
+            </span>
+          )}
+          {sealedCheckBlocked === "managed-settings" && (
+            <span data-testid="agent-pairing-managed-settings" className="block">
+              {t("agents.connect.background.managedSettings", {
+                agent: pairingInSentence(pairing, t),
+              })}
             </span>
           )}
           {broken && (

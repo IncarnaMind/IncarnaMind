@@ -6,7 +6,10 @@
  */
 import type * as Y from "yjs";
 import {
+  type ContentKind,
   type Document,
+  type DocumentFailure,
+  type DocumentKind,
   type LibrarySnapshot,
   type LinkedFolder,
   MIND_CHECK_UNREAD_FIELD,
@@ -28,7 +31,81 @@ export const UNREAD_REASON_KEYS: Record<UnreadReason, MessageKey> = {
   "too-large": "unread.reason.too-large",
   pages: "unread.reason.pages",
   parts: "unread.reason.parts",
+  binary: "unread.reason.binary",
+  misnamed: "unread.reason.misnamed",
+  "older-office": "unread.reason.olderOffice",
+  empty: "unread.reason.empty",
+  "empty-pictures": "unread.reason.emptyPictures",
+  "empty-sheets": "unread.reason.emptySheets",
 };
+
+/**
+ * Why a Document of `kind` with no text has none (#4032): a PDF is a scan, a picture has no text
+ * in it, a workbook's cells are empty, a Word file's or a deck's text may be in its pictures,
+ * which aren't read, and any other file is empty.
+ */
+export function noTextReason(kind: DocumentKind): UnreadReason {
+  switch (kind) {
+    case "pdf":
+      return "scan";
+    case "image":
+      return "picture";
+    case "xlsx":
+      return "empty-sheets";
+    case "docx":
+    case "pptx":
+      return "empty-pictures";
+    default:
+      return "empty";
+  }
+}
+
+/**
+ * The extension a misnamed file is renamed to end in (#4032), or for a Word, Excel or PowerPoint
+ * 97–2003 file under a newer one's name, the newer format it is saved as.
+ */
+const MISNAMED_EXTENSIONS: Readonly<Record<ContentKind, string>> = {
+  pdf: ".pdf",
+  docx: ".docx",
+  xlsx: ".xlsx",
+  pptx: ".pptx",
+  rtf: ".rtf",
+  doc: ".docx",
+  xls: ".xlsx",
+  ppt: ".pptx",
+};
+
+/** What a misnamed file is called by its kind, in either language: the app or format's name. */
+export const CONTENT_KIND_NAMES: Readonly<Record<ContentKind, string>> = {
+  pdf: "PDF",
+  docx: "Word",
+  xlsx: "Excel",
+  pptx: "PowerPoint",
+  rtf: "RTF",
+  doc: "Word 97–2003",
+  xls: "Excel 97–2003",
+  ppt: "PowerPoint 97–2003",
+};
+
+export const isContentKind = (value: string): value is ContentKind =>
+  Object.hasOwn(MISNAMED_EXTENSIONS, value);
+
+/** A Word, Excel or PowerPoint 97–2003 file, which is saved in the newer format, not renamed. */
+export const isOlderOffice = (kind: ContentKind): kind is "doc" | "xls" | "ppt" =>
+  kind === "doc" || kind === "xls" || kind === "ppt";
+
+/** The newer format an older Office file is saved as or converted to. */
+export const newerFormatOf = (kind: "doc" | "xls" | "ppt"): "docx" | "xlsx" | "pptx" =>
+  kind === "doc" ? "docx" : kind === "xls" ? "xlsx" : "pptx";
+
+/** The extension a failed Document's line names (#4032): what to rename or save it as; else null. */
+export function failureExtension(
+  failure: Pick<DocumentFailure, "reason" | "contentKind">,
+): string | null {
+  return failure.reason === "misnamed" && failure.contentKind
+    ? MISNAMED_EXTENSIONS[failure.contentKind]
+    : null;
+}
 
 const REASONS = Object.keys(UNREAD_REASON_KEYS) as UnreadReason[];
 
@@ -40,12 +117,85 @@ export function unreadCountText(files: readonly UnreadFile[], t: Translate): str
 const withThousandSeparators = (number: number) =>
   String(number).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
+/** Names as a line lists them: each quoted, at most a few, then how many more. */
+function namesText(names: readonly string[], t: Translate): string {
+  const shown = names.slice(0, NAMED_PARTS).map((name) => `“${name}”`);
+  const more = names.length - shown.length;
+  return [...shown, ...(more > 0 ? [t("unread.more", { count: more })] : [])].join(
+    t("unread.parts.names.separator"),
+  );
+}
+
+/** A line names at most this many attached or embedded files, then counts the rest. */
+const NAMED_PARTS = 3;
+
+/** Human-readable display name for a stored text encoding label (#4032). */
+const ENCODING_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  "utf-8": "UTF-8",
+  "utf-16le": "UTF-16LE",
+  "utf-16be": "UTF-16BE",
+  gb18030: "GB18030",
+  shift_jis: "Shift-JIS",
+  big5: "Big5",
+  "euc-jp": "EUC-JP",
+  "euc-kr": "EUC-KR",
+  "windows-1250": "Windows-1250",
+  "windows-1251": "Windows-1251",
+  "windows-1252": "Windows-1252",
+  "windows-1253": "Windows-1253",
+  "windows-1254": "Windows-1254",
+  "windows-1255": "Windows-1255",
+  "windows-1256": "Windows-1256",
+  "windows-1257": "Windows-1257",
+  "windows-1258": "Windows-1258",
+  "windows-874": "Windows-874",
+  "iso-8859-15": "ISO-8859-15",
+  "koi8-r": "KOI8-R",
+};
+
+export function encodingDisplayName(encoding: string): string {
+  return ENCODING_DISPLAY_NAMES[encoding.toLowerCase()] ?? encoding.toUpperCase();
+}
+
 /**
- * What of a workbook wasn't read (#740): its hidden sheets, and the sheets its rows were cut
- * short in, named.
+ * What of a Document wasn't read: a workbook's hidden sheets and the sheets its rows were cut
+ * short in, named (#740); a text's unreadable characters or uncertain encoding, and a PDF's
+ * attached files and a Word file's embedded ones (#4032).
  */
-export function unreadPartsText(parts: UnreadParts, t: Translate): string {
+export function unreadPartsText(
+  parts: UnreadParts,
+  t: Translate,
+  options?: { linked?: boolean },
+): string {
   const segments: string[] = [];
+  if (parts.characters) {
+    segments.push(t(options?.linked ? "unread.parts.charactersLinked" : "unread.parts.characters"));
+  } else if (parts.encoding) {
+    segments.push(
+      t(options?.linked ? "unread.parts.encodingLinked" : "unread.parts.encoding", {
+        encoding: encodingDisplayName(parts.encoding),
+      }),
+    );
+  }
+  const attachments = parts.attachments ?? [];
+  if (attachments.length > 0) {
+    segments.push(
+      t(
+        attachments.length === 1
+          ? "unread.parts.attachments.one"
+          : "unread.parts.attachments.other",
+        { names: namesText(attachments, t) },
+      ),
+    );
+  }
+  const embedded = parts.embedded ?? [];
+  if (embedded.length > 0) {
+    segments.push(
+      t(embedded.length === 1 ? "unread.parts.embedded.one" : "unread.parts.embedded.other", {
+        names: namesText(embedded, t),
+      }),
+    );
+  }
   if (parts.hiddenSheets.length > 0) {
     segments.push(
       t(
@@ -73,15 +223,22 @@ export function unreadPartsText(parts: UnreadParts, t: Translate): string {
   return segments.join(t("unread.parts.separator"));
 }
 
-/** "Contract.doc: Format not read yet (.doc)…", as the list and the check record say it. */
+/**
+ * "Contract.doc: Format not read yet (.doc)…", as the list and the check record say it. A scan's
+ * line says it is one, then what of it else wasn't read: the files attached to it (#4032).
+ */
 export function unreadFileText(
-  file: Pick<UnreadFile, "name" | "reason" | "extension" | "parts">,
+  file: Pick<UnreadFile, "name" | "reason" | "extension" | "parts" | "linked">,
   t: Translate,
 ): string {
+  const parts = file.parts ? unreadPartsText(file.parts, t, { linked: file.linked }) : "";
+  const why = t(UNREAD_REASON_KEYS[file.reason], { extension: file.extension ?? "" });
   const reason =
-    file.reason === "parts" && file.parts
-      ? unreadPartsText(file.parts, t)
-      : t(UNREAD_REASON_KEYS[file.reason], { extension: file.extension ?? "" });
+    file.reason === "parts" && parts
+      ? parts
+      : parts
+        ? t("unread.file.alsoParts", { reason: why, parts })
+        : why;
   return `${file.name}${t("unread.file.reason", { reason })}`;
 }
 
@@ -116,18 +273,45 @@ export function partsOf(value: unknown): UnreadParts | null {
           : [],
       )
     : null;
-  return hiddenSheets && sheetsNotRead && rowsCut ? { hiddenSheets, rowsCut, sheetsNotRead } : null;
+  if (!hiddenSheets || !sheetsNotRead || !rowsCut) return null;
+  const attachments = names(value.attachments);
+  const embedded = names(value.embedded);
+  const encoding =
+    typeof value.encoding === "string" && value.encoding !== "" ? value.encoding : undefined;
+  return {
+    hiddenSheets,
+    rowsCut,
+    sheetsNotRead,
+    ...(value.characters === true && { characters: true as const }),
+    ...(encoding && { encoding }),
+    ...(attachments && attachments.length > 0 && { attachments }),
+    ...(embedded && embedded.length > 0 && { embedded }),
+  };
 }
 
-/** Whether a workbook said some of it wasn't read (#740). */
-export const unreadOfParts = (parts: UnreadParts): boolean =>
+/** Whether a workbook said some of its sheets or rows weren't read (#740). */
+export const sheetsUnreadOf = (parts: UnreadParts): boolean =>
   parts.hiddenSheets.length > 0 || parts.rowsCut.length > 0 || parts.sheetsNotRead.length > 0;
 
-/** What workbooks and CSVs left unread, counted, for an export that doesn't name files (#740, #3962). */
+/** Whether a Document said some of it wasn't read (#740, #4032). */
+export const unreadOfParts = (parts: UnreadParts): boolean =>
+  sheetsUnreadOf(parts) ||
+  parts.characters === true ||
+  (typeof parts.encoding === "string" && parts.encoding !== "") ||
+  (parts.attachments?.length ?? 0) > 0 ||
+  (parts.embedded?.length ?? 0) > 0;
+
+/**
+ * What workbooks, CSVs and other files left unread, counted, for an export that doesn't name files
+ * (#740, #3962, #4032).
+ */
 export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): string[] {
   let hidden = 0;
   let sheetCut = 0;
   let fileCut = 0;
+  let characters = 0;
+  let encodings = 0;
+  let inside = 0;
   for (const file of files) {
     if (!file.parts) continue;
     hidden += file.parts.hiddenSheets.length;
@@ -136,8 +320,36 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
       else sheetCut += 1;
     }
     sheetCut += file.parts.sheetsNotRead.length;
+    if (file.parts.characters) characters += 1;
+    else if (file.parts.encoding) encodings += 1;
+    inside += (file.parts.attachments?.length ?? 0) + (file.parts.embedded?.length ?? 0);
   }
   return [
+    ...(characters > 0
+      ? [
+          t(
+            characters === 1
+              ? "unread.parts.charactersCount.one"
+              : "unread.parts.charactersCount.other",
+            { count: characters },
+          ),
+        ]
+      : []),
+    ...(encodings > 0
+      ? [
+          t(
+            encodings === 1 ? "unread.parts.encodingCount.one" : "unread.parts.encodingCount.other",
+            { count: encodings },
+          ),
+        ]
+      : []),
+    ...(inside > 0
+      ? [
+          t(inside === 1 ? "unread.parts.insideCount.one" : "unread.parts.insideCount.other", {
+            count: inside,
+          }),
+        ]
+      : []),
     ...(hidden > 0
       ? [
           t(hidden === 1 ? "unread.parts.hidden.one" : "unread.parts.hidden.other", {
@@ -206,6 +418,7 @@ function keptFiles(value: unknown): Omit<UnreadFile, "id">[] {
           ? each.pages.filter((page): page is number => Number.isInteger(page) && page >= 1)
           : [],
         ...(parts ? { parts } : {}),
+        ...(each.linked === true && { linked: true as const }),
       },
     ];
   });
@@ -231,7 +444,7 @@ export function recordCheckUnread(
     // Without a file's path, which is this computer's, not the Mind's.
     unread.set(
       request,
-      files.map(({ name, reason, extension, documentId, pages, parts }) => ({
+      files.map(({ name, reason, extension, documentId, pages, parts, linked }) => ({
         name,
         reason,
         extension,
@@ -242,8 +455,13 @@ export function recordCheckUnread(
             hiddenSheets: [...parts.hiddenSheets],
             rowsCut: parts.rowsCut.map((each) => ({ ...each })),
             sheetsNotRead: [...parts.sheetsNotRead],
+            ...(parts.characters && { characters: true }),
+            ...(parts.encoding && { encoding: parts.encoding }),
+            ...(parts.attachments && { attachments: [...parts.attachments] }),
+            ...(parts.embedded && { embedded: [...parts.embedded] }),
           },
         }),
+        ...(linked && { linked: true }),
       })),
     );
   });

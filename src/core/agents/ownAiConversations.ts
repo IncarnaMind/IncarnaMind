@@ -43,6 +43,7 @@ import {
 } from "../answers/citedVersions";
 import {
   AGENT_TOOLS,
+  type AgentClientId,
   type AgentLaunch,
   type AgentPairing,
   type AgentToolName,
@@ -137,6 +138,9 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   stalled: "stalled",
   compaction: "compaction",
   unsupported: "failed",
+  "check-unsupported": "failed",
+  "managed-settings": "failed",
+  "unsafe-settings": "unsafe-settings",
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
@@ -259,6 +263,8 @@ export interface OwnAiConversationsOptions {
   noteStatus(): (mindId: string, fallback: string) => { title: string; deleted: boolean };
   /** Display name of a connection, for History rows and permanent-delete prompts. */
   agentName(pairingId: string): string;
+  /** Client program of a connection, for program-specific delete confirmation wording (#4049). */
+  agentClient?(pairingId: string): AgentClientId | null;
   /** The Note's meeting while it records or is paused; null for a Note with none. */
   liveMeeting?(mindId: string): OwnAiLiveMeeting | null;
   /** The interface's language, by its English name, for the lines the User reads. */
@@ -2689,7 +2695,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             listener(wanted);
           }
           return () => {
-            if (modeHears.get(conversation.id) === listener) modeHears.delete(conversation.id);
+            if (modeHears.get(conversation.id) === listener) {
+              modeHears.delete(conversation.id);
+              modeAnswers.get(conversation.id)?.();
+            }
           };
         },
       };
@@ -3276,16 +3285,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         list.push({ mindId: each.mind_id, title: note.title, deleted: note.deleted });
         notesByConversation.set(each.conversation_id, list);
       }
-      return rows.map((row) => ({
-        id: row.id,
-        pairingId: row.pairing_id,
-        agent: options.agentName(row.pairing_id),
-        title: row.title,
-        firstRequest: row.first_request ?? "",
-        notes: notesByConversation.get(row.id) ?? [],
-        updatedAt: row.last_at,
-        running: running.has(row.id),
-      }));
+      return rows.map((row) => {
+        const client = options.agentClient?.(row.pairing_id) ?? null;
+        return {
+          id: row.id,
+          pairingId: row.pairing_id,
+          agent: options.agentName(row.pairing_id),
+          ...(client !== null && { client }),
+          title: row.title,
+          firstRequest: row.first_request ?? "",
+          notes: notesByConversation.get(row.id) ?? [],
+          updatedAt: row.last_at,
+          running: running.has(row.id),
+        };
+      });
     },
 
     /** The newest live conversation that touched `mindId` (for `pairingId` when given), or null (#3731). */
@@ -3409,6 +3422,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (!hear || told === undefined) return;
       modeBefore.set(conversation.id, before);
       // A request running now answers at once, switched or not: what the input shows next is true.
+      modeAnswers.get(conversation.id)?.();
       await new Promise<void>((resolve) => {
         const done = () => {
           clearTimeout(timer);

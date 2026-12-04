@@ -1,8 +1,10 @@
 /**
  * General ACP v1 adapter tests (#4049): verifies `runAcpConversation`, `probeAcp` and
  * `deleteAcpSessions` drive a non-OpenCode ACP program using its own settings (per-session
- * `mcpServers`, custom spawn args, `session/load` resume, default error classification) without
- * any OpenCode-specific env vars, config files or child-session hooks.
+ * `mcpServers`, custom spawn args, handshake-driven `session/resume` vs `session/load` with
+ * history replay suppression, advertised model config option id, protocol-code missing-session
+ * classification, and default error classification) without any OpenCode-specific env vars,
+ * config files or child-session hooks.
  */
 import { spawn as spawnNode } from "node:child_process";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
@@ -13,12 +15,18 @@ import type { OwnAiProgress } from "../../src/core/adapters";
 import {
   type AcpConversationRun,
   type AcpProgram,
+  acpConfigOf,
   defaultAcpFailure,
   deleteAcpSessions,
+  missingAcpSession,
   probeAcp,
   runAcpConversation,
 } from "../../src/main/acpAdapter";
-import { OPENCODE_CONVERSATION_ONLY_TOOLS } from "../../src/main/opencodeAcp";
+import { KIMI_ACP_PROGRAM } from "../../src/main/kimiAcp";
+import {
+  isMissingOpenCodeSession,
+  OPENCODE_CONVERSATION_ONLY_TOOLS,
+} from "../../src/main/opencodeAcp";
 import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
@@ -31,6 +39,7 @@ import {
   refusalOfOpenCode,
 } from "../../src/main/opencodeAsks";
 import { createOpenCodeHelpers } from "../../src/main/opencodeHelpers";
+import { QWEN_ACP_PROGRAM } from "../../src/main/qwenAcp";
 
 const launch = vi.hoisted(() => vi.fn());
 const shell = vi.hoisted(() => ({ PATH: "", HOME: "" }));
@@ -43,36 +52,136 @@ vi.mock("../../src/main/processes", () => ({
 
 const FAKE_ACP_SCRIPT = `
 import { createInterface } from "node:readline";
+const mode = process.env.FAKE_ACP_MODE || "load-only";
+const modelConfigId = process.env.FAKE_ACP_MODEL_CONFIG_ID || "model";
 const rl = createInterface({ input: process.stdin });
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+const seenMethods = [];
+let setConfigSeen = null;
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
+  if (msg.method) seenMethods.push(msg.method);
   if (msg.method === "initialize") {
+    const agentCapabilities =
+      mode === "resume-and-load"
+        ? { loadSession: true, sessionCapabilities: { resume: {} } }
+        : mode === "no-reconnect"
+          ? {}
+          : { loadSession: true };
     send({
       id: msg.id,
       result: {
         protocolVersion: 1,
         agentInfo: { name: "generic-acp", version: "1.0.0" },
-        agentCapabilities: { loadSession: true },
+        agentCapabilities,
       },
     });
     return;
   }
   if (msg.method === "session/new") {
+    if (mode === "no-reconnect") {
+      send({ id: msg.id, error: { code: -32603, message: "unexpected session/new on reconnect" } });
+      return;
+    }
     const servers = Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [];
     send({
       id: msg.id,
       result: {
         sessionId: "gen-sess-1",
         configOptions: [
-          { id: "model", category: "model", currentValue: "fast", options: [{ value: "fast", name: "Fast" }] },
+          {
+            id: modelConfigId,
+            category: "model",
+            currentValue: "fast",
+            options: [
+              { value: "fast", name: "Fast" },
+              { value: "smart", name: "Smart" },
+            ],
+          },
         ],
       },
     });
     globalThis.__servers = servers;
     return;
   }
+  if (msg.method === "session/set_config_option") {
+    if (msg.params?.configId !== modelConfigId) {
+      send({
+        id: msg.id,
+        error: { code: -32602, message: "Unknown configId: " + String(msg.params?.configId) },
+      });
+      return;
+    }
+    setConfigSeen = msg.params;
+    send({
+      id: msg.id,
+      result: {
+        configOptions: [
+          {
+            id: modelConfigId,
+            category: "model",
+            currentValue: msg.params.value,
+            options: [
+              { value: "fast", name: "Fast" },
+              { value: "smart", name: "Smart" },
+            ],
+          },
+        ],
+      },
+    });
+    return;
+  }
   if (msg.method === "session/resume") {
+    if (msg.params?.sessionId === "missing-code") {
+      send({ id: msg.id, error: { code: -32002, message: "Resource not found" } });
+      return;
+    }
+    if (msg.params?.sessionId === "db-down") {
+      send({
+        id: msg.id,
+        error: { code: -32000, message: "No session database connection is available" },
+      });
+      return;
+    }
+    send({ id: msg.id, result: { sessionId: msg.params.sessionId } });
+    return;
+  }
+  if (msg.method === "session/load") {
+    if (msg.params?.sessionId === "missing-code") {
+      send({ id: msg.id, error: { code: -32002, message: "Resource not found" } });
+      return;
+    }
+    if (msg.params?.sessionId === "db-down") {
+      send({
+        id: msg.id,
+        error: { code: -32000, message: "No session database connection is available" },
+      });
+      return;
+    }
+    // Replay yesterday's message and edit before answering session/load (as ACP CLIs can do).
+    send({
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Yesterday's reply." },
+        },
+      },
+    });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "old-edit-1",
+          status: "completed",
+          kind: "edit",
+          rawInput: { file_path: "old.txt", content: "old" },
+        },
+      },
+    });
     send({ id: msg.id, result: { sessionId: msg.params.sessionId } });
     return;
   }
@@ -104,13 +213,19 @@ rl.on("line", (line) => {
       send({ id: msg.id, result: { stopReason: "end_turn" } });
       return;
     }
+    const via = seenMethods.includes("session/resume")
+      ? "resume"
+      : seenMethods.includes("session/load")
+        ? "load"
+        : "new";
+    const cfg = setConfigSeen ? " configId=" + setConfigSeen.configId + "=" + setConfigSeen.value : "";
     send({
       method: "session/update",
       params: {
         sessionId: msg.params.sessionId,
         update: {
           sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "server=" + firstServer + " reply=" + text },
+          content: { type: "text", text: "via=" + via + " server=" + firstServer + cfg + " reply=" + text },
         },
       },
     });
@@ -118,7 +233,19 @@ rl.on("line", (line) => {
     return;
   }
   if (msg.method === "session/delete") {
-    send({ id: msg.id, result: {} });
+    const id = msg.params?.sessionId;
+    if (id === "gen-sess-1") {
+      send({ id: msg.id, result: {} });
+    } else if (id === "missing-code") {
+      send({ id: msg.id, error: { code: -32002, message: "Resource not found" } });
+    } else if (id === "db-down") {
+      send({
+        id: msg.id,
+        error: { code: -32000, message: "No session database connection is available" },
+      });
+    } else {
+      send({ id: msg.id, error: { code: -32602, message: "Unexpected sessionId: " + String(id) } });
+    }
   }
 });
 `;
@@ -127,7 +254,7 @@ let dir: string;
 let scriptPath: string;
 let starts: { args: string[]; env: Record<string, string> }[];
 
-const GENERIC_PROGRAM: AcpProgram<AcpConversationRun> = {
+const baseProgram = (extraEnv: Record<string, string> = {}): AcpProgram<AcpConversationRun> => ({
   agent: "GenericAcp",
   serverName: "incarnamind_note",
   asks: {
@@ -144,7 +271,7 @@ const GENERIC_PROGRAM: AcpProgram<AcpConversationRun> = {
     return {
       kind: "ready",
       args: ["--acp"],
-      env: { GENERIC_ACP_FLAG: "1" },
+      env: { GENERIC_ACP_FLAG: "1", ...extraEnv },
       mcpServers: [
         {
           name: "incarnamind_note",
@@ -153,9 +280,12 @@ const GENERIC_PROGRAM: AcpProgram<AcpConversationRun> = {
           env: Object.entries(run.server.env).map(([name, value]) => ({ name, value })),
         },
       ],
+      instructions: { kind: "delivered" },
     };
   },
-};
+});
+
+const GENERIC_PROGRAM = baseProgram();
 
 beforeEach(async () => {
   dir = await realpath(await mkdtemp(join(tmpdir(), "acp-adapter-")));
@@ -215,7 +345,7 @@ describe("general ACP adapter (#4049)", () => {
       stallMs: 10_000,
     });
 
-    expect(end).toEqual({ kind: "finished", reply: "server=incarnamind_note reply=hello" });
+    expect(end).toEqual({ kind: "finished", reply: "via=new server=incarnamind_note reply=hello" });
     expect(kept).toEqual(["gen-sess-1"]);
     expect(starts).toHaveLength(1);
     expect(starts[0]?.args).toEqual(["--acp"]);
@@ -224,6 +354,215 @@ describe("general ACP adapter (#4049)", () => {
     expect(steps.some((step) => step.kind === "models" && step.models[0]?.value === "fast")).toBe(
       true,
     );
+  });
+
+  // protects=general missingAcpSession matches protocol code -32002 only while OpenCode keeps its program-specific fallback, and service errors mentioning "session" are never treated as deleted or lost-conversation; fails_when=a DB outage returns true on delete or lost-conversation on resume
+  it("classifies missing sessions by protocol code in the general adapter and keeps text matches program-specific", async () => {
+    expect(missingAcpSession({ code: -32002, message: "Resource not found" })).toBe(true);
+    expect(missingAcpSession({ code: -32601, message: "session not found" })).toBe(false);
+    expect(
+      missingAcpSession({ code: -32000, message: "No session database connection is available" }),
+    ).toBe(false);
+    expect(
+      missingAcpSession({
+        code: -32602,
+        message: "Invalid params: session not found: ses_00000000000000000000000000",
+      }),
+    ).toBe(false);
+
+    // OpenCode's real missing-session reply matches in OpenCode's settings only; service outages do not.
+    expect(
+      isMissingOpenCodeSession({
+        code: -32602,
+        message: "Invalid params: session not found: ses_00000000000000000000000000",
+      }),
+    ).toBe(true);
+    expect(isMissingOpenCodeSession({ code: -32002, message: "Resource not found" })).toBe(true);
+    expect(
+      isMissingOpenCodeSession({
+        code: -32000,
+        message: "No session database connection is available",
+      }),
+    ).toBe(false);
+    expect(isMissingOpenCodeSession({ code: -32601, message: "session not found" })).toBe(false);
+
+    // Deleting a valid session + a -32002 missing session returns true; a DB outage on the second returns false.
+    expect(
+      await deleteAcpSessions({
+        agent: "GenericAcp",
+        path: "generic-acp",
+        args: ["--acp"],
+        sessions: ["gen-sess-1", "missing-code"],
+        cwd: dir,
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).toBe(true);
+    expect(
+      await deleteAcpSessions({
+        agent: "GenericAcp",
+        path: "generic-acp",
+        args: ["--acp"],
+        sessions: ["gen-sess-1", "db-down"],
+        cwd: dir,
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).toBe(false);
+
+    // Reconnecting on -32002 reports lost-conversation; a DB outage stays a service failure.
+    const missing = await runAcpConversation(GENERIC_PROGRAM, {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: "hello",
+      session: "missing-code",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(missing).toEqual({ kind: "failed", reason: "lost-conversation" });
+
+    const dbDown = await runAcpConversation(GENERIC_PROGRAM, {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: "hello",
+      session: "db-down",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(dbDown).toEqual({ kind: "failed", reason: "service" });
+  });
+
+  // protects=session/set_config_option sends the config option id advertised with category "model", not hardcoded "model"; fails_when=a program advertising id "engine" with category "model" rejects configId "model"
+  it("sets the model using the advertised config option id whose category is model", async () => {
+    const parsed = acpConfigOf({
+      configOptions: [
+        {
+          id: "engine",
+          category: "model",
+          currentValue: "fast",
+          options: [{ value: "fast" }, { value: "smart" }],
+        },
+      ],
+    });
+    expect(parsed.modelConfigId).toBe("engine");
+
+    const end = await runAcpConversation(baseProgram({ FAKE_ACP_MODEL_CONFIG_ID: "engine" }), {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: "check",
+      session: null,
+      model: "smart",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({
+      kind: "finished",
+      reply: "via=new server=incarnamind_note configId=engine=smart reply=check",
+    });
+
+    // Programs advertising id "model" (such as OpenCode and Qwen Code) send the exact same request.
+    const standard = await runAcpConversation(baseProgram({ FAKE_ACP_MODEL_CONFIG_ID: "model" }), {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: "check",
+      session: null,
+      model: "smart",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(standard).toEqual({
+      kind: "finished",
+      reply: "via=new server=incarnamind_note configId=model=smart reply=check",
+    });
+  });
+
+  // protects=reconnect selects session/resume when advertised, session/load (suppressing replayed history) when only loadSession is advertised, and fails with lost-conversation without silently starting a fresh session when neither is advertised; fails_when=wrong reconnect method is called, replay leaks into progress, or session/new runs silently
+  it("chooses session/resume or session/load from handshake capabilities and never starts fresh silently", async () => {
+    // 1. Handshake advertises sessionCapabilities.resume -> uses session/resume.
+    const resumed = await runAcpConversation(baseProgram({ FAKE_ACP_MODE: "resume-and-load" }), {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: "today",
+      session: "gen-sess-1",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(resumed).toEqual({ kind: "finished", reply: "via=resume server=none reply=today" });
+
+    // 2. Handshake advertises only loadSession: true -> uses session/load and suppresses replayed history.
+    const steps: OwnAiProgress[] = [];
+    const loaded = await runAcpConversation(baseProgram({ FAKE_ACP_MODE: "load-only" }), {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: "today",
+      session: "gen-sess-1",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(loaded).toEqual({ kind: "finished", reply: "via=load server=none reply=today" });
+    expect(steps.some((step) => step.kind === "said" && step.text.includes("Yesterday"))).toBe(
+      false,
+    );
+    expect(steps.some((step) => step.kind === "own")).toBe(false);
+
+    // 3. Handshake advertises neither resume nor load -> fails as lost-conversation, never calls session/new.
+    const keptOnFail: string[] = [];
+    const cannotReconnect = await runAcpConversation(
+      baseProgram({ FAKE_ACP_MODE: "no-reconnect" }),
+      {
+        path: "generic-acp",
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        instructions: "Use tools.",
+        prompt: "today",
+        session: "gen-sess-1",
+        kept: async (id) => {
+          keptOnFail.push(id);
+        },
+        own: { ask: async () => "deny" },
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      },
+    );
+    expect(cannotReconnect).toEqual({ kind: "failed", reason: "lost-conversation" });
+    expect(keptOnFail).toEqual([]);
   });
 
   // protects=defaultAcpFailure, probeAcp and deleteAcpSessions work generically for any ACP program; fails_when=probe/delete fail or errors misclassify
@@ -240,16 +579,6 @@ describe("general ACP adapter (#4049)", () => {
       signal: AbortSignal.timeout(5_000),
     });
     expect(ok).toBe(true);
-
-    const deleted = await deleteAcpSessions({
-      agent: "GenericAcp",
-      path: "generic-acp",
-      args: ["--acp"],
-      sessions: ["gen-sess-1"],
-      cwd: dir,
-      signal: AbortSignal.timeout(5_000),
-    });
-    expect(deleted).toBe(true);
 
     const failed = await runAcpConversation(GENERIC_PROGRAM, {
       path: "generic-acp",
@@ -344,9 +673,11 @@ describe("general ACP adapter (#4049)", () => {
     expect(inProgressSteps.some((step) => step.kind === "outside")).toBe(true);
   });
 
-  // protects=OpenCode's conversation-only exempt list is empty (todowrite is not exempt), and the ACP adapter exempts only exact configured names while near-misses, subagents, and child-session calls stay non-exempt (#4050); fails_when=OpenCode exempts todowrite or the ACP adapter exempts a near-miss/subagent/child-session tool
-  it("keeps OpenCode's exempt list empty and marks only exact configured ACP tools conversationOnly (#4050)", async () => {
+  // protects=OpenCode, Qwen Code and Kimi Code keep empty conversation-only exempt lists (todowrite/todo_write are not exempt), and the ACP adapter exempts only exact configured names while near-misses, subagents, and child-session calls stay non-exempt (#4050); fails_when=any ACP program exempts its own tools or the ACP adapter exempts a near-miss/subagent/child-session tool
+  it("keeps ACP programs' exempt lists empty and marks only exact configured ACP tools conversationOnly (#4050)", async () => {
     expect(OPENCODE_CONVERSATION_ONLY_TOOLS.size).toBe(0);
+    expect(QWEN_ACP_PROGRAM.conversationOnlyTools?.size ?? 0).toBe(0);
+    expect(KIMI_ACP_PROGRAM.conversationOnlyTools?.size ?? 0).toBe(0);
     const makeProgram = (exempt: ReadonlySet<string>): AcpProgram<AcpConversationRun> => ({
       ...GENERIC_PROGRAM,
       conversationOnlyTools: exempt,

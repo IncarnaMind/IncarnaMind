@@ -341,11 +341,6 @@ const HELD_KEPT = /\uE004(\d{1,4})\uE005/g;
 const heldKept = (n: number) => `\uE004${n}\uE005`;
 const HOLDING_KEPT = /[\uE004\uE005]/g;
 
-/** A Block an unaccepted Proposal adds, or one inside it: not in the Note yet. */
-function addedByProposal(element: Y.XmlElement): boolean {
-  return addingRequest(element) !== null;
-}
-
 /** The request of the Proposal that adds this element, itself or a Block it is inside. */
 function addingRequest(element: Y.XmlElement): string | null {
   for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
@@ -939,13 +934,17 @@ export function namedNote(
     ]
       .filter((part) => part !== null && part !== undefined)
       .join(" ");
+  const tabs = words.untitledTab
+    ? tabLines(blocks, words.untitledTab, onceIn !== null ? own : undefined)
+    : [];
   const version = targetHash(
-    paragraphs
-      .map(
+    [
+      ...paragraphs.map(
         (paragraph) =>
           `${paragraph.blockId}\u0000${paragraph.yours ?? paragraph.held ?? ""}\u0000${paragraph.users ?? ""}\u0000${paragraph.text}\u0000${paragraph.content ?? ""}`,
-      )
-      .join("\u0001"),
+      ),
+      ...tabs.map((tab) => `${NOTE_TAB_NODE}\u0000${tab.at}\u0000${tab.text}`),
+    ].join("\u0001"),
   );
   const labels = [words.waiting, words.busy, options.users?.wrote, options.users?.changed].filter(
     (label): label is string => typeof label === "string" && label !== "",
@@ -999,7 +998,7 @@ export function namedNote(
       outlineItems.push({ at: place, blockId: head.blockId, kind: "table", line: headLine });
     }
   });
-  if (words.untitledTab) shown.push(...tabLines(blocks, words.untitledTab));
+  shown.push(...tabs);
   const text = shown
     .sort((a, b) => a.at - b.at)
     .map((each) => each.text)
@@ -1225,6 +1224,11 @@ function settledIn(
           `${path}/${child.nodeName}:${proposalOf(child)}#${typeof id === "string" ? id : ""}`,
           visualContent(child),
         );
+      } else if (child.nodeName === NOTE_TAB_NODE) {
+        const title = child.getAttribute(NOTE_TAB_TITLE_ATTRIBUTE);
+        parts.push(
+          `${path}/${child.nodeName}:${proposalOf(child)}#${typeof title === "string" ? title : ""}`,
+        );
       } else if (child.nodeName === "table" && !table) {
         // Named as `namedNote` names it, a table holds what its cells hold (#3958).
         const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
@@ -1252,25 +1256,27 @@ function settledIn(
 
 /**
  * Where each tab of the Note starts, as an agent reads and writes it (#3414), by its place among
- * the top-level Blocks: none in a Note without tabs, nor for a tab a change still waits to add.
+ * the top-level Blocks: none in a Note without tabs, nor for a tab another's change still waits
+ * to add. This run's own held tab additions read in place, and its removals stay hidden.
  * The Blocks before the first tab Block are the first tab, with no title of its own.
  */
 function tabLines(
   blocks: Y.XmlFragment,
   untitled: (number: number) => string,
+  own?: ReadonlySet<string>,
 ): { at: number; text: string }[] {
-  const starts = blocks
-    .toArray()
-    .flatMap((block, at) =>
-      block instanceof Y.XmlElement && block.nodeName === NOTE_TAB_NODE && !addedByProposal(block)
-        ? [{ block, at }]
-        : [],
-    );
+  const starts = blocks.toArray().flatMap((block, at) => {
+    if (!(block instanceof Y.XmlElement) || block.nodeName !== NOTE_TAB_NODE) return [];
+    const adding = addingRequest(block);
+    if (adding !== null && own?.has(adding) !== true) return [];
+    if (takenOutBy(block, own)) return [];
+    return [{ block, at }];
+  });
   const leading = (starts[0]?.at ?? 0) > 0;
   return starts.map(({ block, at }, index) => {
     const title = block.getAttribute(NOTE_TAB_TITLE_ATTRIBUTE);
-    const own = typeof title === "string" ? title.trim() : "";
-    return { at, text: tabFence(own || untitled(index + (leading ? 2 : 1))) };
+    const label = typeof title === "string" ? title.trim() : "";
+    return { at, text: tabFence(label || untitled(index + (leading ? 2 : 1))) };
   });
 }
 

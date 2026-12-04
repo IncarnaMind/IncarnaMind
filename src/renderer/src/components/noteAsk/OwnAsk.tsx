@@ -1206,6 +1206,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
   const titleId = useId();
   const { action } = question;
   const shown = shownOf(action);
+  const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
   const facts = factsWords(t, language, action, agent);
   const card = useRef<HTMLFieldSetElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -1247,12 +1248,27 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
             {facts}
           </p>
         )}
+        {action.noDetail && (
+          <p data-testid="own-ask-no-detail" className="approval-explanation">
+            {t("ownAsk.noDetail", { agent })}
+          </p>
+        )}
       </div>
-      {shown !== null && (
+      {(shown !== null || content !== "") && (
         <div ref={box} className="own-ask-shown">
-          <pre ref={text} data-testid="own-ask-value" className="own-ask-value own-ask-text">
-            {shown}
-          </pre>
+          {shown !== null && (
+            <pre ref={text} data-testid="own-ask-value" className="own-ask-value own-ask-text">
+              {shown}
+            </pre>
+          )}
+          {content !== "" && (
+            <pre
+              data-testid="own-ask-content"
+              className="own-ask-value own-ask-text own-ask-content"
+            >
+              {content}
+            </pre>
+          )}
         </div>
       )}
       <div data-unseen={!read || undefined} className="approval-actions own-ask-actions">
@@ -1312,10 +1328,14 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
   const [opened, setOpened] = useState(false);
   const command = action.kind === "command";
   const shown = shownOf(action);
+  const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
   // A command is always shown whole (#3942): what the User allows is what runs, which no line of
   // the app's own can say all of, as a shell alias or function of the User's changes it. A skill's
-  // arguments too: its heading names only the skill, and they change what it does.
-  const always = command || (action.kind === "skill" && shown !== null);
+  // arguments, or a tool/step whose arguments arrived only as text content, stay open whole too.
+  const always =
+    command ||
+    (action.kind === "skill" && shown !== null) ||
+    ((action.kind === "tool" || action.kind === "other") && content !== "");
   const open = always || opened;
   const purpose = command ? (action.description ?? action.reason) : undefined;
   const purposeText = purpose === undefined ? t("ownAsk.noPurpose", { agent }) : visible(purpose);
@@ -1568,7 +1588,6 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
   ];
   const line = firstLine(t, action, agent);
   const facts = factsWords(t, language, action, agent);
-  const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
   const showable = shown !== null || content !== "";
   // A command of one line says nothing of its length: one line it wraps past its box is not "1 line".
   const lineCount = command && shown !== null ? shown.split("\n").length : 0;
@@ -1641,6 +1660,11 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         {action.unsure && (
           <p id={steersId} data-testid="own-ask-unsure" className="approval-explanation">
             {t("ownAsk.unsure")}
+          </p>
+        )}
+        {action.noDetail && (
+          <p data-testid="own-ask-no-detail" className="approval-explanation">
+            {t("ownAsk.noDetail", { agent })}
           </p>
         )}
         {showable && !always && (

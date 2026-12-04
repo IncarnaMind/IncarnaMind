@@ -2,8 +2,8 @@ import { citedLocation, type LiveDocument } from "../../shared/citations";
 import { differenceText, figurePlaceText, sourceValueText } from "../../shared/figureSchedule";
 import { translate } from "../../shared/i18n";
 import { unreadRecordLines } from "../../shared/unreadFiles";
+import { escapeHtml } from "../exports/escapeHtml";
 import { figureReason, statusWord } from "../exports/figureScheduleBook";
-import { escapeHtml } from "../exports/printHtml";
 import type { Language } from "../language";
 import type { CheckRecord } from "./index";
 import {

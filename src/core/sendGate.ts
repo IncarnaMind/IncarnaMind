@@ -13,6 +13,7 @@ import type { CloudReadPermit, DataFlowId, ExternalService } from "./api";
 import type { Consent } from "./consent";
 import { ConsentNeededError, ConsentRevokedError, LocalModeError } from "./errors";
 import type { ApiEmbeddingModel } from "./providers/embeddings";
+import { pendingModelLoad } from "./providers/lazyModel";
 import type { ChatLanguageModel } from "./providers/models";
 import type { ApiRerankingModel } from "./providers/rerank";
 
@@ -39,6 +40,13 @@ function checkedBefore<T extends object>(model: T, method: string, check: () => 
       if (key !== method || typeof value !== "function") return value;
       return (...args: unknown[]) => {
         check();
+        const loading = pendingModelLoad(target);
+        if (loading) {
+          return loading.then(() => {
+            check();
+            return Reflect.apply(value, target, args);
+          });
+        }
         return Reflect.apply(value, target, args);
       };
     },
@@ -89,21 +97,33 @@ export function createSendGate(consent: Consent, localOnly: () => boolean) {
         }
         check(flowId, service);
       };
+      const checkAll = (
+        prompt: readonly { content: string | readonly { type: string; mediaType?: string }[] }[],
+      ) => {
+        allowed();
+        if (flowId === "classification" && carriesImages(prompt)) {
+          check("scan-images", service);
+        }
+      };
       return wrapLanguageModel({
         model,
         middleware: {
           specificationVersion: "v4",
-          wrapGenerate: ({ doGenerate, params }) => {
-            allowed();
-            if (flowId === "classification" && carriesImages(params.prompt)) {
-              check("scan-images", service);
+          wrapGenerate: async ({ doGenerate, params }) => {
+            checkAll(params.prompt);
+            const loading = pendingModelLoad(model);
+            if (loading) {
+              await loading;
+              checkAll(params.prompt);
             }
             return doGenerate();
           },
-          wrapStream: ({ doStream, params }) => {
-            allowed();
-            if (flowId === "classification" && carriesImages(params.prompt)) {
-              check("scan-images", service);
+          wrapStream: async ({ doStream, params }) => {
+            checkAll(params.prompt);
+            const loading = pendingModelLoad(model);
+            if (loading) {
+              await loading;
+              checkAll(params.prompt);
             }
             return doStream();
           },
@@ -121,12 +141,22 @@ export function createSendGate(consent: Consent, localOnly: () => boolean) {
         model,
         middleware: {
           specificationVersion: "v4",
-          wrapGenerate: ({ doGenerate }) => {
+          wrapGenerate: async ({ doGenerate }) => {
             stopInLocalMode("chat", service);
+            const loading = pendingModelLoad(model);
+            if (loading) {
+              await loading;
+              stopInLocalMode("chat", service);
+            }
             return doGenerate();
           },
-          wrapStream: ({ doStream }) => {
+          wrapStream: async ({ doStream }) => {
             stopInLocalMode("chat", service);
+            const loading = pendingModelLoad(model);
+            if (loading) {
+              await loading;
+              stopInLocalMode("chat", service);
+            }
             return doStream();
           },
         },

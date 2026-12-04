@@ -181,12 +181,12 @@ function converse({
   meanwhile,
   runMs,
   stallMs,
-  opencodeStepMs,
+  acpStepMs,
   settleMs = 80,
   waitForToolsListed,
-  opencodeToolsReadyMs,
-  opencodeToolsSettleMs = 0,
-  opencodeScratchRoot,
+  acpToolsReadyMs,
+  acpToolsSettleMs = 0,
+  acpScratchRoot,
   maxRunBytes,
   prompt = "In their note “Tides”, the User asks: count the late crossings",
   formerConversations,
@@ -198,12 +198,12 @@ function converse({
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
   runMs?: number;
   stallMs?: number;
-  opencodeStepMs?: number;
+  acpStepMs?: number;
   settleMs?: number;
   waitForToolsListed?: (signal: AbortSignal) => Promise<void>;
-  opencodeToolsReadyMs?: number;
-  opencodeToolsSettleMs?: number;
-  opencodeScratchRoot?: string;
+  acpToolsReadyMs?: number;
+  acpToolsSettleMs?: number;
+  acpScratchRoot?: string;
   maxRunBytes?: number;
   prompt?: string;
   formerConversations?: string;
@@ -219,11 +219,11 @@ function converse({
     ...(formerConversations !== undefined && { formerConversations }),
     ...(runMs !== undefined && { runMs }),
     ...(stallMs !== undefined && { stallMs }),
-    ...(opencodeStepMs !== undefined && { opencodeStepMs }),
+    ...(acpStepMs !== undefined && { acpStepMs }),
     settleMs,
-    ...(opencodeToolsReadyMs !== undefined && { opencodeToolsReadyMs }),
-    opencodeToolsSettleMs,
-    ...(opencodeScratchRoot !== undefined && { opencodeScratchRoot }),
+    ...(acpToolsReadyMs !== undefined && { acpToolsReadyMs }),
+    acpToolsSettleMs,
+    ...(acpScratchRoot !== undefined && { acpScratchRoot }),
     ...(maxRunBytes !== undefined && { maxRunBytes }),
   });
   const ended = own.run({
@@ -1067,7 +1067,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
 
     // 1. Normal completion + child shell env check: token file is 0o600 while alive, shell sees only {file:...}, removed on exit.
     await mode("conv-shell-env");
-    const okRun = converse({ opencodeScratchRoot: scratchRoot });
+    const okRun = converse({ acpScratchRoot: scratchRoot });
     expect(await okRun.ended).toEqual({ kind: "finished", reply: "Checked shell env." });
     const tokenCheck = JSON.parse(await readFile(join(bin, "token-check.json"), "utf8")) as {
       tokenPath: string;
@@ -1096,7 +1096,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
 
     // 2. Error exit removes token file and scratch folder.
     await mode("conv-eof");
-    expect(await converse({ opencodeScratchRoot: scratchRoot }).ended).toEqual({
+    expect(await converse({ acpScratchRoot: scratchRoot }).ended).toEqual({
       kind: "failed",
       reason: "other",
     });
@@ -1107,7 +1107,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const stop = new AbortController();
     const cancelled = converse({
       signal: stop.signal,
-      opencodeScratchRoot: scratchRoot,
+      acpScratchRoot: scratchRoot,
       answer: () => new Promise<NoteAnswer>(() => {}),
     });
     await expect.poll(() => cancelled.asked.length, { timeout: 10_000 }).toBe(1);
@@ -1133,7 +1133,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       const root = join(bin, name);
       await mkdir(root, { recursive: true });
       starts = [];
-      expect(await converse({ opencodeScratchRoot: root }).ended, JSON.stringify(name)).toEqual({
+      expect(await converse({ acpScratchRoot: root }).ended, JSON.stringify(name)).toEqual({
         kind: "failed",
         reason: "unusable-path",
       });
@@ -1209,8 +1209,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("");
     await clearRequests();
     const fast = converse({
-      opencodeScratchRoot: scratchRoot,
-      opencodeToolsReadyMs: 2_000,
+      acpScratchRoot: scratchRoot,
+      acpToolsReadyMs: 2_000,
       waitForToolsListed: () => Promise.resolve(),
     });
     expect(await fast.ended).toEqual({ kind: "finished", reply: "Done." });
@@ -1221,8 +1221,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await clearRequests();
     const slowGate = Promise.withResolvers<void>();
     const slow = converse({
-      opencodeScratchRoot: scratchRoot,
-      opencodeToolsReadyMs: 5_000,
+      acpScratchRoot: scratchRoot,
+      acpToolsReadyMs: 5_000,
       waitForToolsListed: () => slowGate.promise,
     });
     await expect.poll(async () => (await sent("session/new")).length, { timeout: 10_000 }).toBe(1);
@@ -1239,8 +1239,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await clearRequests();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const timedOut = converse({
-      opencodeScratchRoot: scratchRoot,
-      opencodeToolsReadyMs: 120,
+      acpScratchRoot: scratchRoot,
+      acpToolsReadyMs: 120,
       waitForToolsListed: (sig) =>
         new Promise<void>((_resolve, reject) => {
           sig.addEventListener("abort", () => reject(sig.reason), { once: true });
@@ -1258,7 +1258,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("");
     expect(
       await converse({
-        opencodeScratchRoot: scratchRoot,
+        acpScratchRoot: scratchRoot,
         waitForToolsListed: () => Promise.resolve(),
       }).ended,
     ).toEqual({ kind: "finished", reply: "Done." });
@@ -1269,8 +1269,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await clearRequests();
     const resumedTimeout = converse({
       resume: true,
-      opencodeScratchRoot: scratchRoot,
-      opencodeToolsReadyMs: 120,
+      acpScratchRoot: scratchRoot,
+      acpToolsReadyMs: 120,
       waitForToolsListed: (sig) =>
         new Promise<void>((_resolve, reject) => {
           sig.addEventListener("abort", () => reject(sig.reason), { once: true });
@@ -1299,8 +1299,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const stopDuringWait = new AbortController();
     const stoppedRun = converse({
       signal: stopDuringWait.signal,
-      opencodeScratchRoot: scratchRoot,
-      opencodeToolsReadyMs: 60_000,
+      acpScratchRoot: scratchRoot,
+      acpToolsReadyMs: 60_000,
       waitForToolsListed: neverReady,
     });
     await expect
@@ -1320,8 +1320,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("early-exit-after-session");
     const earlyStartedAt = performance.now();
     const earlyExit = converse({
-      opencodeScratchRoot: scratchRoot,
-      opencodeToolsReadyMs: 60_000,
+      acpScratchRoot: scratchRoot,
+      acpToolsReadyMs: 60_000,
       waitForToolsListed: neverReady,
     });
     expect(await earlyExit.ended).toEqual({ kind: "failed", reason: "other" });
@@ -1337,8 +1337,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("early-exit-delete-fails");
     expect(
       await converse({
-        opencodeScratchRoot: scratchRoot,
-        opencodeToolsReadyMs: 60_000,
+        acpScratchRoot: scratchRoot,
+        acpToolsReadyMs: 60_000,
         waitForToolsListed: neverReady,
       }).ended,
     ).toEqual({ kind: "failed", reason: "other" });
@@ -1354,8 +1354,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const resumedStopped = converse({
       resume: true,
       signal: stopResumed.signal,
-      opencodeScratchRoot: scratchRoot,
-      opencodeToolsReadyMs: 60_000,
+      acpScratchRoot: scratchRoot,
+      acpToolsReadyMs: 60_000,
       waitForToolsListed: neverReady,
     });
     await expect
@@ -1367,8 +1367,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(
       await converse({
         resume: true,
-        opencodeScratchRoot: scratchRoot,
-        opencodeToolsReadyMs: 60_000,
+        acpScratchRoot: scratchRoot,
+        acpToolsReadyMs: 60_000,
         waitForToolsListed: neverReady,
       }).ended,
     ).toEqual({ kind: "failed", reason: "other" });
@@ -1834,7 +1834,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
 
     // Open tool call at stall limit -> MUST still fail as stalled (never stoppedAnswering).
     await mode("conv-helper-open-tool-stall");
-    const openTool = converse({ settleMs: 60, opencodeStepMs: 80, stallMs: 220 });
+    const openTool = converse({ settleMs: 60, acpStepMs: 80, stallMs: 220 });
     expect(await openTool.ended).toEqual({ kind: "failed", reason: "stalled" });
   });
 });

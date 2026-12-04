@@ -239,6 +239,8 @@ const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
+  "qwen-code": "Qwen Code",
+  "kimi-code": "Kimi Code",
 };
 
 /**
@@ -509,7 +511,11 @@ export const saidInReply = (said: string, reply: string): boolean => {
  */
 export const ASKS_NOTHING: ReadonlySet<string> = new Set([
   "auto",
+  "autoEdit",
+  "auto_edit",
+  "auto-edit",
   "bypassPermissions",
+  "yolo",
   // Codex's approval policy (reused by OpenCode when write, edit or shell runs unasked), Codex's
   // full access, and a reviewer of its own that decides in the User's place.
   "never",

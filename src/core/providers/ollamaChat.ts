@@ -23,8 +23,8 @@
  *   shape the provider reads, so they keep their message.
  */
 import { APICallError, wrapLanguageModel } from "ai";
-import { createOllama } from "ollama-ai-provider-v2";
 import { isRecord } from "../errors";
+import { inheritPreload, lazyLanguageModel } from "./lazyModel";
 import type { ChatLanguageModel } from "./models";
 import type { OllamaModelSettings } from "./ollamaModels";
 
@@ -196,31 +196,38 @@ export function createOllamaChatModel(options: {
   fetch?: typeof globalThis.fetch;
 }): ChatLanguageModel {
   const { settings } = options;
-  const provider = createOllama({
-    baseURL: `${options.baseUrl}/api`,
-    fetch: createOllamaFetch(settings, options.fetch, options.modelId),
+  const ollamaFetch = createOllamaFetch(settings, options.fetch, options.modelId);
+  const model = lazyLanguageModel("ollama.responses", options.modelId, async () => {
+    const { createOllama } = await import("ollama-ai-provider-v2");
+    return createOllama({
+      baseURL: `${options.baseUrl}/api`,
+      fetch: ollamaFetch,
+    })(options.modelId);
   });
-  return wrapLanguageModel({
-    model: provider(options.modelId),
-    middleware: {
-      specificationVersion: "v4",
-      transformParams: async ({ params }) => ({
-        ...params,
-        // The provider warns of, and drops, the reasoning an earlier step sent back.
-        prompt: params.prompt.map((message) =>
-          message.role === "assistant"
-            ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") }
-            : message,
-        ),
-        providerOptions: {
-          ...params.providerOptions,
-          ollama: {
-            ...params.providerOptions?.ollama,
-            think: settings.think,
-            options: chatOptions(settings, params),
+  return inheritPreload(
+    wrapLanguageModel({
+      model,
+      middleware: {
+        specificationVersion: "v4",
+        transformParams: async ({ params }) => ({
+          ...params,
+          // The provider warns of, and drops, the reasoning an earlier step sent back.
+          prompt: params.prompt.map((message) =>
+            message.role === "assistant"
+              ? { ...message, content: message.content.filter((part) => part.type !== "reasoning") }
+              : message,
+          ),
+          providerOptions: {
+            ...params.providerOptions,
+            ollama: {
+              ...params.providerOptions?.ollama,
+              think: settings.think,
+              options: chatOptions(settings, params),
+            },
           },
-        },
-      }),
-    },
-  });
+        }),
+      },
+    }),
+    model,
+  );
 }

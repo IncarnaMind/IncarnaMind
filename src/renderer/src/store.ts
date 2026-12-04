@@ -30,6 +30,7 @@ import type {
   Settings,
   SettingsPatch,
   Skill,
+  SkipReason,
   Tag,
   TranscriptSpeakers,
   UnboundFolder,
@@ -155,6 +156,8 @@ export interface SkippedFileInfo {
   name: string;
   /** Absolute, for Show in Finder; null for a file a drag named but this computer has no path for. */
   path: string | null;
+  /** Why it was skipped, where the core said (#4032). */
+  reason?: SkipReason;
 }
 
 export interface AppState extends LayoutSlice {
@@ -1044,18 +1047,18 @@ export const useAppStore = create<AppState>()((set, get) => {
     const linkable: LinkingFolder[] = folders.map((path) => ({ path, preview: null, error: null }));
     const skipped: SkippedFileInfo[] = [];
     const seen = new Set<string>();
-    const addSkipped = (name: string, path: string | null) => {
+    const addSkipped = (name: string, path: string | null, reason?: SkipReason) => {
       const key = path ?? name;
       if (seen.has(key)) return;
       seen.add(key);
-      skipped.push({ name, path });
+      skipped.push({ name, path, ...(reason && { reason }) });
     };
     for (const name of notOnDisk) addSkipped(name, null);
-    for (const { path } of result.skipped) {
+    for (const { path, reason } of result.skipped) {
       // A folder (the drop didn't say) can't be added, but can be linked: only a folder has a preview.
       const preview = await core.previewLinkedFolder(path).catch(() => null);
       if (preview) linkable.push({ path, preview, error: null });
-      else addSkipped(fileName(path), path);
+      else addSkipped(fileName(path), path, reason);
     }
     documentUpdates.flush();
     set((state) => {
