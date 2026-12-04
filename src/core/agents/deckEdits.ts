@@ -19,7 +19,7 @@ import type { DeckChange, DeckCitationRecord } from "../exports/pptxPatch/deckCh
 import type { ShapeBox } from "../exports/pptxPatch/shapeEdit";
 import type { AdmittedPairing } from "./access";
 import type { AgentCitation } from "./citations";
-import { CITATION_OR_HANDLE_TAG, extractCitationToken } from "./inlineCitations";
+import { extractCitationToken, rewriteInlineQuoteTags, sentenceRefTag } from "./inlineCitations";
 import { AgentRefusedError } from "./refusals";
 import {
   DEFAULT_RESULT_BOUND,
@@ -364,9 +364,12 @@ function boundDeckResult(
   return fitWhile(bound.bytes, buildClipped, bound).result;
 }
 
+const MINTED_CITE_TAG = /\[cite:([a-z0-9]{8})\]/g;
+
 /**
- * Strips inline `[cite:...]` tokens from paragraphs while collecting them alongside any explicit
- * `citations` array, resolving each token only when minted for this pairing and still in reach.
+ * Strips inline `[cite:...]` and `[:P.Sxx]` tags (including malformed or slipped handles) from
+ * paragraphs while collecting them alongside any explicit `citations` array, resolving each token
+ * only when minted for this pairing and still in reach.
  */
 function resolveChangeCitations(
   context: DeckEditToolContext,
@@ -376,16 +379,25 @@ function resolveChangeCitations(
   unfound: string[],
 ): { cleaned: string[]; citations: DeckCitationRecord[] } {
   const tokens: string[] = [];
-  const cleaned = paragraphs.map((paragraph) =>
+  const malformed: string[] = [];
+  const scanned = rewriteInlineQuoteTags(paragraphs, (tag) => {
+    if (tag.kind === "sentence") {
+      tokens.push(extractCitationToken(tag.raw));
+    } else if (tag.kind === "sentence-list") {
+      for (const ref of tag.refs) {
+        tokens.push(extractCitationToken(sentenceRefTag(ref)));
+      }
+    } else {
+      malformed.push(tag.raw);
+    }
+    return null;
+  });
+  const cleaned = scanned.map((paragraph) =>
     paragraph
-      .replace(
-        CITATION_OR_HANDLE_TAG,
-        (_full, citeToken: string | undefined, shortToken: string | undefined) => {
-          const token = citeToken ?? shortToken;
-          if (token) tokens.push(token);
-          return "";
-        },
-      )
+      .replace(MINTED_CITE_TAG, (_full, token: string) => {
+        tokens.push(token);
+        return "";
+      })
       .replace(/\s{2,}/g, " ")
       .replace(/\s+([.,;:!?])/g, "$1")
       .trimEnd(),
@@ -405,6 +417,11 @@ function resolveChangeCitations(
     const resolved = context.resolveCitation(pairing, token);
     if (resolved) citations.push(toDeckCitation(resolved, context.t));
     else unfound.push(token);
+  }
+  for (const raw of malformed) {
+    if (seen.has(raw)) continue;
+    seen.add(raw);
+    unfound.push(raw);
   }
   return { cleaned, citations };
 }

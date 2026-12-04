@@ -9,6 +9,11 @@
  * Every non-minted citation tag (including malformed or unclosed tags and slipped short handles)
  * is parsed and either confirmed word-for-word into real minted tokens or stripped cleanly with a
  * plain-words report so no raw handle or `[quote not found]` lands in the Note.
+ *
+ * Known limit (#4065): prose outside Markdown code spans and fenced code blocks that looks like a
+ * short handle or slipped handle (for example `[:1.2ka]` or `[:1.2]`) is treated as a handle —
+ * stripped when it does not resolve and always reported back to the caller, never silently removed.
+ * Code spans (`` `[:1.2ka]` ``) and fenced code blocks stay literal.
  */
 
 import { shortSentenceTag } from "./shortCiteHandles";

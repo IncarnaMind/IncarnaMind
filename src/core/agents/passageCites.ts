@@ -11,7 +11,14 @@
 import { targetHash } from "../../shared/proposals";
 import type { Database } from "../storage";
 import { CITE_ALPHABET, randomCiteCode } from "./citations";
-import { SHORT_CITE_BIGRAM_SET, shortCiteCheck, shortSentenceTag } from "./shortCiteHandles";
+import {
+  passageCheckSeed,
+  SHORT_CITE_BIGRAM_SET,
+  SHORT_NUMBER_STAND_IN,
+  shortCiteCheck,
+  shortCiteCheckFromSeed,
+  shortSentenceTag,
+} from "./shortCiteHandles";
 
 const RUN_PREFIX_LENGTH = 2;
 const PASSAGE_CODE_LENGTH = 4;
@@ -686,13 +693,7 @@ export function createPassageCiteRegistry(options?: {
     if (!store) return { status: "unknown" };
     const entry = store.byNumber.get(passageNumber);
     if (!entry) return { status: "unknown" };
-    const expected = shortCiteCheck(
-      entry.pairingId,
-      entry.passageId,
-      entry.contentHash,
-      entry.textHash,
-      index,
-    );
+    const expected = shortCiteCheck(entry.pairingId, entry.passageId, entry.contentHash, index);
     if (check !== expected) return { status: "unknown" };
     return resolveEntry(store, entry, index, passageOf);
   };
@@ -701,14 +702,8 @@ export function createPassageCiteRegistry(options?: {
     entry: StoredEntry & { number: number },
     spans: readonly PassageSentenceSpan[],
   ): PassageCiteEntry => {
-    const checkOf = (sentenceNumber: number) =>
-      shortCiteCheck(
-        entry.pairingId,
-        entry.passageId,
-        entry.contentHash,
-        entry.textHash,
-        sentenceNumber,
-      );
+    const seed = passageCheckSeed(entry.pairingId, entry.passageId, entry.contentHash);
+    const checkOf = (sentenceNumber: number) => shortCiteCheckFromSeed(seed, sentenceNumber);
     return {
       handle: entry.handle,
       number: entry.number,
@@ -785,6 +780,18 @@ export function createPassageCiteRegistry(options?: {
     resolve,
 
     resolveShort,
+
+    /**
+     * Widest stand-in Passage number for measuring a result before indexing up to `pending` new
+     * Passages: at least `SHORT_NUMBER_STAND_IN` (5 digits), widening to all-9s of the widest
+     * number that could be issued once a pairing's counter nears or passes 99,999 (#4065).
+     */
+    standInNumber(pairingId: string, pending = 1): number {
+      const store = storeOf(pairingId);
+      const added = Number.isFinite(pending) && pending > 0 ? Math.floor(pending) : 1;
+      const maxNumber = Math.max(store.nextNumber - 1 + added, SHORT_NUMBER_STAND_IN);
+      return 10 ** String(maxNumber).length - 1;
+    },
 
     forgetPairing(pairingId: string, at?: string): void {
       const store = perPairing.get(pairingId);

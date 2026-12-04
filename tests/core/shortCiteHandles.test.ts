@@ -18,6 +18,7 @@ import {
   createPassageCiteRegistry,
   passageTextHash,
 } from "../../src/core/agents/passageCites";
+import { DEFAULT_RESULT_BOUND, resultFits } from "../../src/core/agents/resultBound";
 import {
   SHORT_CITE_BIGRAM_SET,
   SHORT_CITE_BIGRAMS,
@@ -161,10 +162,29 @@ describe("short Citation handles (#4065)", () => {
       expect(SHORT_CITE_BIGRAM_SET.has(forbidden)).toBe(false);
     }
 
-    // Determinism and domain isolation.
-    const c1 = shortCiteCheck("pair-1", "pass-1", "ch-1", "th-1", 1);
-    expect(shortCiteCheck("pair-1", "pass-1", "ch-1", "th-1", 1)).toBe(c1);
+    // Determinism, domain isolation, and exact-by-construction within-Passage guarantee (#4065).
+    const c1 = shortCiteCheck("pair-1", "pass-1", "ch-1", 1);
+    expect(shortCiteCheck("pair-1", "pass-1", "ch-1", 1)).toBe(c1);
     expect(SHORT_CITE_BIGRAM_SET.has(c1)).toBe(true);
+
+    // Exhaustive S = 1..421 guarantee: every sentence index in 1..421 gets a distinct check bigram,
+    // so every change to S (off-by-1, wrong digit, swapped digits) and every change to xx is caught.
+    for (let trial = 1; trial <= 5; trial++) {
+      const seen = new Set<string>();
+      for (let s = 1; s <= 421; s++) {
+        seen.add(shortCiteCheck("pair-exact", `pass-${trial}`, `ch-${trial}`, s));
+      }
+      expect(seen.size).toBe(421);
+    }
+
+    // Reviewer's 22 -> 23 case: zero collisions across 1,000 Passages.
+    let collide22to23 = 0;
+    for (let p = 1; p <= 1_000; p++) {
+      const c22 = shortCiteCheck("pair-22-23", `pass-${p}`, `ch-${p}`, 22);
+      const c23 = shortCiteCheck("pair-22-23", `pass-${p}`, `ch-${p}`, 23);
+      if (c22 === c23) collide22to23++;
+    }
+    expect(collide22to23).toBe(0);
 
     // 8,000-sentence slip simulation (200 Passages x 40 sentences).
     const passages = 200;
@@ -173,7 +193,7 @@ describe("short Citation handles (#4065)", () => {
     const handles: { p: number; s: number; xx: string; inner: string }[] = [];
     for (let p = 1; p <= passages; p++) {
       for (let s = 1; s <= sentencesPerPassage; s++) {
-        const xx = shortCiteCheck("pair-sim", `pass-${p}`, `ch-${p}`, `th-${p}`, s);
+        const xx = shortCiteCheck("pair-sim", `pass-${p}`, `ch-${p}`, s);
         const inner = `${p}.${s}${xx}`;
         valid.add(inner);
         handles.push({ p, s, xx, inner });
@@ -187,21 +207,30 @@ describe("short Citation handles (#4065)", () => {
     let transAccept = 0;
     let offTotal = 0;
     let offAccept = 0;
+    let samePassageSubAccept = 0;
+    let samePassageTransAccept = 0;
     for (const { p, s, xx, inner } of handles) {
+      const dot = inner.indexOf(".");
       for (let i = 0; i < inner.length; i++) {
         if (inner[i] === ".") continue;
         for (const ch of alphabet) {
           if (ch === inner[i]) continue;
           const mutated = inner.slice(0, i) + ch + inner.slice(i + 1);
           subTotal++;
-          if (valid.has(mutated)) subAccept++;
+          if (valid.has(mutated)) {
+            subAccept++;
+            if (i > dot) samePassageSubAccept++;
+          }
         }
       }
       for (let i = 0; i < inner.length - 1; i++) {
         if (inner[i] === inner[i + 1]) continue;
         const mutated = inner.slice(0, i) + inner[i + 1] + inner[i] + inner.slice(i + 2);
         transTotal++;
-        if (valid.has(mutated)) transAccept++;
+        if (valid.has(mutated)) {
+          transAccept++;
+          if (i > dot) samePassageTransAccept++;
+        }
       }
       for (const delta of [-1, 1]) {
         offTotal++;
@@ -209,9 +238,12 @@ describe("short Citation handles (#4065)", () => {
       }
     }
 
+    expect(offTotal).toBe(16_000);
+    expect(offAccept).toBe(0);
+    expect(samePassageSubAccept).toBe(0);
+    expect(samePassageTransAccept).toBe(0);
     expect(subAccept / subTotal).toBeLessThan(0.003);
     expect(transAccept / transTotal).toBeLessThan(0.003);
-    expect(offAccept / offTotal).toBeLessThan(0.005);
   });
 
   // protects=monotonic Passage numbers P are never reused for another Passage after LRU eviction, tombstone pruning, forgetPairing (flushed or unflushed), or restart (#4065); fails_when=any previously allocated P is ever assigned again
@@ -819,6 +851,415 @@ describe("short Citation handles (#4065)", () => {
     } finally {
       await agent.close();
       await core.close();
+    }
+  });
+
+  // protects=slipped short handles in deck edits are stripped and reported, handle-shaped prose outside code spans is always reported while code spans/fences stay literal, and revoked/not-cited handles are answered identically to unknown handles (#4065); fails_when=deck edits keep [:1.1a] raw, prose handles disappear silently, or unshared/not-cited handles reveal existence
+  it("strips slipped handles in deck edits, keeps prose handle lookalikes reported, and answers unshared or not-cited handles identically to unknown handles", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const sources = await createSourceFolder();
+    const shared = await core.createLibraryGroup({ name: "Shared", description: "Shared docs." });
+    const privateFolder = await core.createLibraryGroup({
+      name: "Private",
+      description: "Not shared.",
+    });
+    const [docRevoke, docNotCited] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Harbour.md",
+        "Harbour fees rose twelve percent in spring. Freight volume stayed steady.",
+      ),
+      await writeSourceFile(
+        sources,
+        "Workings.md",
+        "Internal working sheet estimates margin at forty percent.",
+      ),
+    ]);
+    if (!docRevoke || !docNotCited) throw new Error("Documents were not added.");
+    await core.assignDocumentGroup(docRevoke.id, shared.id);
+    await core.assignDocumentGroup(docNotCited.id, shared.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [shared.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const read1 = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: docRevoke.id, cited: true },
+        }),
+      );
+      const read2 = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: docNotCited.id, cited: true },
+        }),
+      );
+      const revokeHandle = read1.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
+      const notCitedHandle = read2.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
+      const unknownHandle = "[:999.1aa]";
+      expect(revokeHandle).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
+      expect(notCitedHandle).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
+
+      // 1. Deck edits strip slipped handles like [:1.1a] and report them in unfoundCitations,
+      // while inline code spans stay literal.
+      const deckPath = join(sources, "Deck.pptx");
+      const slideXml = sp({
+        id: 2,
+        name: "Box",
+        spPr: xfrm(457_200, 914_400, 5_000_000, 914_400),
+        body: txBody(para("Initial.")),
+      });
+      await writeFile(deckPath, new Uint8Array(pptxOf({ slides: [{ shapes: slideXml }] })));
+      const [deckDoc] = await addAndProcess(core, [deckPath]);
+      if (!deckDoc) throw new Error("Deck was not added.");
+      await core.assignDocumentGroup(deckDoc.id, shared.id);
+      const deckInfo = structured<{ version: string }>(
+        await agent.callTool({ name: "read_deck", arguments: { documentId: deckDoc.id } }),
+      );
+      const slippedDeck = structured<{ status: string; unfoundCitations?: string[] }>(
+        await agent.callTool({
+          name: "propose_deck_changes",
+          arguments: {
+            documentId: deckDoc.id,
+            version: deckInfo.version,
+            summary: "Slipped deck handle check",
+            changes: [
+              {
+                kind: "text",
+                slide: 1,
+                shape: "2",
+                paragraphs: [
+                  `Harbour fees rose [:1.1a] with valid ${revokeHandle} and literal \`[:1.1a]\`.`,
+                ],
+              },
+              {
+                kind: "notes",
+                slide: 1,
+                paragraphs: ["Speaker note slipped [:2.3b]."],
+              },
+            ],
+          },
+        }),
+      );
+      expect(slippedDeck.status).toBe("waiting");
+      expect(slippedDeck.unfoundCitations).toEqual(["[:1.1a]", "[:2.3b]"]);
+      const waitingDeck = (await core.deckProposals(deckDoc.id))[0];
+      const textItem = waitingDeck?.items.find((item) => item.change.kind === "text");
+      const notesItem = waitingDeck?.items.find((item) => item.change.kind === "notes");
+      expect(textItem?.after).toContain("`[:1.1a]`");
+      expect(textItem?.after.replace("`[:1.1a]`", "")).not.toContain("[:1.1a]");
+      expect(notesItem?.after).not.toContain("[:2.3b]");
+
+      // 2. Prose looking like a handle outside code spans is always reported, while code spans and fences stay literal.
+      const proseCreated = structured<{
+        mindId: string;
+        citations: { cite: string; check: string; text?: string }[];
+      }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Prose Handle Limit",
+            folderId: shared.id,
+            markdown: [
+              "Prose token [:42.7ka] and lookalike [:42.7] outside code.",
+              "Inline code `[:42.7ka]` and `[:42.7]` stay literal.",
+              "```txt\n[:42.7ka]\n[:42.7]\n```",
+            ].join("\n\n"),
+          },
+        }),
+      );
+      expect(proseCreated.citations).toEqual([
+        expect.objectContaining({
+          cite: "[:42.7ka]",
+          check: "unknown",
+          text: translate("en", "agents.propose.citationUnknownHandle"),
+        }),
+        expect.objectContaining({
+          cite: "[:42.7]",
+          check: "unknown",
+          text: translate("en", "agents.propose.citationMalformed"),
+        }),
+      ]);
+      const proseBody = withoutInertBrackets(
+        (await inspectCitations(core, proseCreated.mindId)).text,
+      );
+      expect(proseBody).toContain("Prose token and lookalike outside code.");
+      expect(proseBody).toContain("Inline code [:42.7ka] and [:42.7] stay literal.");
+      expect(proseBody).toContain("[:42.7ka]\n[:42.7]");
+
+      // 3. Revoke docRevoke and mark docNotCited as not-cited; both must answer identically to unknownHandle.
+      await core.assignDocumentGroup(docRevoke.id, privateFolder.id);
+      await core.setNotCited(docNotCited.id, true);
+
+      const normalizeCite = (
+        entry: { cite: string; [key: string]: unknown } | undefined,
+      ): Record<string, unknown> => {
+        const { cite: _cite, ...rest } = entry ?? { cite: "" };
+        return rest;
+      };
+
+      const noteResults = await Promise.all(
+        [revokeHandle, notCitedHandle, unknownHandle].map((handle, i) =>
+          agent
+            .callTool({
+              name: "create_mind",
+              arguments: {
+                title: `Uniform ${i}`,
+                folderId: shared.id,
+                markdown: `Claim ${i} ${handle}.`,
+              },
+            })
+            .then((res) =>
+              structured<{
+                mindId: string;
+                found: number;
+                citations: { cite: string; [key: string]: unknown }[];
+              }>(res),
+            ),
+        ),
+      );
+      expect(noteResults.map((r) => r.found)).toEqual([0, 0, 0]);
+      const expectedUnknownNoteReport = normalizeCite(noteResults[2]?.citations[0]);
+      expect(expectedUnknownNoteReport).toEqual({
+        check: "unknown",
+        document: null,
+        location: null,
+        quote: null,
+        changed: false,
+        text: translate("en", "agents.propose.citationUnknownHandle"),
+      });
+      expect(normalizeCite(noteResults[0]?.citations[0])).toEqual(expectedUnknownNoteReport);
+      expect(normalizeCite(noteResults[1]?.citations[0])).toEqual(expectedUnknownNoteReport);
+
+      const checkResults = await Promise.all(
+        [revokeHandle, notCitedHandle, unknownHandle].map((handle) =>
+          agent
+            .callTool({
+              name: "check_citations",
+              arguments: { text: `Claim ${handle}.` },
+            })
+            .then((res) =>
+              structured<{ citations: { cite: string; [key: string]: unknown }[] }>(res),
+            ),
+        ),
+      );
+      const expectedUnknownCheck = normalizeCite(checkResults[2]?.citations[0]);
+      expect(expectedUnknownCheck).toEqual({
+        check: "unknown",
+        document: null,
+        location: null,
+        quote: null,
+        changed: false,
+      });
+      expect(normalizeCite(checkResults[0]?.citations[0])).toEqual(expectedUnknownCheck);
+      expect(normalizeCite(checkResults[1]?.citations[0])).toEqual(expectedUnknownCheck);
+
+      const showRefusals = await Promise.all(
+        [revokeHandle, notCitedHandle, unknownHandle].map((handle) =>
+          agent.callTool({ name: "show_citation", arguments: { cite: handle } }).then(refusal),
+        ),
+      );
+      expect(showRefusals[0]).toBe(showRefusals[2]);
+      expect(showRefusals[1]).toBe(showRefusals[2]);
+
+      const mindForCheck = noteResults[0]?.mindId;
+      if (!mindForCheck) throw new Error("Missing mindId.");
+      const checkTask = structured<{ task: string }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mindForCheck } }),
+      );
+      const reportResults = await Promise.all(
+        [revokeHandle, notCitedHandle, unknownHandle].map((handle) =>
+          agent
+            .callTool({
+              name: "report_check",
+              arguments: {
+                mindId: mindForCheck,
+                task: checkTask.task,
+                results: [{ n: 1, verdict: "supported", cites: [handle] }],
+              },
+            })
+            .then((res) => structured<{ marked: number; unreported: number[] }>(res)),
+        ),
+      );
+      expect(reportResults[0]).toEqual(reportResults[2]);
+      expect(reportResults[1]).toEqual(reportResults[2]);
+
+      const deckHidden = await Promise.all(
+        [revokeHandle, notCitedHandle, unknownHandle].map((handle) =>
+          agent
+            .callTool({
+              name: "propose_deck_changes",
+              arguments: {
+                documentId: deckDoc.id,
+                version: deckInfo.version,
+                summary: "Hidden handle check",
+                changes: [
+                  {
+                    kind: "text",
+                    slide: 1,
+                    shape: "2",
+                    paragraphs: [`Claim ${handle}.`],
+                  },
+                ],
+              },
+            })
+            .then((res) => structured<{ status: string; unfoundCitations?: string[] }>(res)),
+        ),
+      );
+      expect(deckHidden.map((r) => r.unfoundCitations?.length ?? 0)).toEqual([1, 1, 1]);
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  });
+
+  // protects=read-bound stand-in widens from the pairing's largest issued Passage number past 99,999 so parted reads and phrase search stay inside resultBound (#4065); fails_when=a pairing past 99,999 overflows resultBound because measurement still uses 5-digit 99_999
+  it("widens the read-bound stand-in past 99,999 so parted reads and phrase search stay within resultBound", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const canvasFiles = createCanvasFiles(join(dataDir, "Canvases"));
+    const openCore = async () =>
+      startCore(dataDir, {
+        keychain,
+        canvasFiles,
+        agents: await agentsAdapter(dataDir),
+      });
+
+    // 1. Unit verification of standInNumber across the 99,999 -> 100,000 width boundary.
+    const unitDb = openDatabase(join(dataDir, "standin-unit.sqlite"));
+    try {
+      migrate(unitDb);
+      const reg = createPassageCiteRegistry({
+        storage: {
+          db: unitDb,
+          now: () => "2026-04-15T10:00:00.000Z",
+          newId: () => "00000000-0000-4000-8000-000000000001",
+        },
+      });
+      expect(reg.standInNumber("pair-fresh", 1)).toBe(99_999);
+      unitDb.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, number, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 1, ?, ?, NULL)`,
+        [
+          "seed-edge",
+          "pair-edge",
+          "aa2345",
+          BigInt(99_998),
+          "p-edge",
+          "ch-edge",
+          "th-edge",
+          "2026-04-15T10:00:00.000Z",
+          "2026-04-15T10:00:00.000Z",
+        ],
+      );
+      expect(reg.standInNumber("pair-edge", 1)).toBe(99_999);
+      expect(reg.standInNumber("pair-edge", 2)).toBe(999_999);
+      expect(reg.standInNumber("pair-edge", 1_000_000)).toBe(9_999_999);
+    } finally {
+      unitDb.close();
+    }
+
+    // 2. End-to-end parted read_passages and phrase search seeded past 99,999.
+    const core1 = await openCore();
+    const coast = await core1.createLibraryGroup({ name: "Coast", description: "Long docs." });
+    const denseSection = (n: number) =>
+      `## Section ${n}\n\n` +
+      Array.from(
+        { length: 40 },
+        (_, i) =>
+          `Beacon signal ${n}.${i + 1} recorded steady tidal pressure across berth ${(i % 9) + 1}.`,
+      ).join(" ");
+    const longDoc = Array.from({ length: 20 }, (_, idx) => denseSection(idx + 1)).join("\n\n");
+    const [doc] = await addAndProcess(core1, [
+      await writeSourceFile(sources, "LongLog.md", longDoc),
+    ]);
+    if (!doc) throw new Error("LongLog wasn't added.");
+    await core1.assignDocumentGroup(doc.id, coast.id);
+    await core1.setAgentsEnabled(true);
+    const { pairing, launch } = await core1.connectAgent({
+      name: "Agent",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    await core1.close();
+
+    // Seed the pairing's handle table at number = 100,000 so every newly issued handle has >= 6 digits.
+    const rawDb = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      rawDb.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, number, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 1, ?, ?, NULL)`,
+        [
+          "seed-100k",
+          pairing.id,
+          "bb2345",
+          BigInt(100_000),
+          "p-seed-100k",
+          "ch-seed-100k",
+          "th-seed-100k",
+          "2026-04-15T10:00:00.000Z",
+          "2026-04-15T10:00:00.000Z",
+        ],
+      );
+    } finally {
+      rawDb.close();
+    }
+
+    const core2 = await openCore();
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const part1 = structured<{
+        part: number;
+        parts: number;
+        plan: string;
+        documents: { text?: string }[];
+      }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { folderId: coast.id, part: 1, cited: true },
+        }),
+      );
+      expect(part1.parts).toBeGreaterThanOrEqual(2);
+      expect(resultFits(part1, DEFAULT_RESULT_BOUND)).toBe(true);
+      const part1Text = part1.documents.map((each) => each.text ?? "").join("\n");
+      expect(part1Text).toMatch(/\[:10000\d\.\d+[a-z]{2}\]/);
+
+      const part2 = structured<{ documents: { text?: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { folderId: coast.id, part: 2, plan: part1.plan, cited: true },
+        }),
+      );
+      expect(resultFits(part2, DEFAULT_RESULT_BOUND)).toBe(true);
+
+      const phraseRes = structured<{ documents: { sentences?: { cite?: string }[] }[] }>(
+        await agent.callTool({
+          name: "search",
+          arguments: {
+            phrases: ["Beacon signal"],
+            documentIds: [doc.id],
+            cited: true,
+          },
+        }),
+      );
+      expect(resultFits(phraseRes, DEFAULT_RESULT_BOUND)).toBe(true);
+      const phraseCites = phraseRes.documents.flatMap((d) =>
+        (d.sentences ?? []).map((s) => s.cite ?? ""),
+      );
+      expect(phraseCites.some((c) => /^\[:1000\d{2}\.\d+[a-z]{2}\]$/.test(c))).toBe(true);
+    } finally {
+      await agent.close();
+      await core2.close();
     }
   });
 });

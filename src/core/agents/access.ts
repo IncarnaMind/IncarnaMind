@@ -302,7 +302,7 @@ import {
   sheetEntryKeys,
   sheetNameOfCellRef,
 } from "./sheetParts";
-import { SHORT_CHECK_STAND_IN, SHORT_NUMBER_STAND_IN, shortSentenceTag } from "./shortCiteHandles";
+import { SHORT_CHECK_STAND_IN, shortSentenceTag } from "./shortCiteHandles";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
@@ -3695,26 +3695,27 @@ export function createAgentAccess(
     passage: WindowedPassage,
     window: { start: number; end: number },
     cited: boolean,
-    measuring = false,
+    measuringStandIn?: number,
   ): AgentReadResult["passages"][number] => {
     const reading = passageReading(passage, window);
     let textShown = passage.text.slice(window.start, window.end);
     let timedShown = reading.timedText;
     if (cited && !deps.notCited(passage.passageId)) {
       // Measured with a handle as long as a real one, so a Passage the result leaves out takes none.
-      const indexed = measuring
-        ? {
-            number: SHORT_NUMBER_STAND_IN,
-            spans: citeSpansOf(passage.text),
-            checkOf: () => SHORT_CHECK_STAND_IN,
-          }
-        : passageCites.indexPassage(
-            pairing.id,
-            passage.passageId,
-            passage.contentHash,
-            passage.text,
-            placeOf(passage),
-          );
+      const indexed =
+        measuringStandIn !== undefined
+          ? {
+              number: measuringStandIn,
+              spans: citeSpansOf(passage.text),
+              checkOf: () => SHORT_CHECK_STAND_IN,
+            }
+          : passageCites.indexPassage(
+              pairing.id,
+              passage.passageId,
+              passage.contentHash,
+              passage.text,
+              placeOf(passage),
+            );
       textShown = formatCitedWindow(passage.text, window.start, window.end, indexed);
       if (timedShown !== undefined) {
         timedShown = formatCitedTimedText(timedShown, indexed);
@@ -3782,12 +3783,13 @@ export function createAgentAccess(
     passage: WindowedPassage,
     window: { start: number; end: number },
     cited: boolean,
+    standIn: number,
   ): JsonSize => {
     // A Passage's words never change under its id, so each listing weighs only what is new.
-    const key = `${passage.passageId}${PIECE}${window.start}${PIECE}${window.end}${PIECE}${cited}${PIECE}${deps.notCited(passage.passageId)}`;
+    const key = `${passage.passageId}${PIECE}${window.start}${PIECE}${window.end}${PIECE}${cited}${PIECE}${standIn}${PIECE}${deps.notCited(passage.passageId)}`;
     const kept = servedSizes.get(key);
     if (kept) return kept;
-    const entry = readEntry(pairing, passage, window, cited, true);
+    const entry = readEntry(pairing, passage, window, cited, standIn);
     const size = jsonSize(cited ? [wordsOfEntry(entry)] : entry);
     if (servedSizes.size >= MAX_SERVED_SIZES) servedSizes.clear();
     servedSizes.set(key, size);
@@ -4284,6 +4286,7 @@ export function createAgentAccess(
       ascii: Math.max(0, grown.ascii - settled.ascii),
       bytes: Math.max(0, grown.bytes - settled.bytes),
     };
+    const standIn = made.cited ? passageCites.standInNumber(pairing.id, MAX_PARTED_PASSAGES) : 0;
     const weighed: PartDocument[] = [];
     const names = new Map<string, string>();
     const counted = new Map<string, CountedDocument>();
@@ -4328,7 +4331,7 @@ export function createAgentAccess(
         passages: windowsOf(passages).map(({ passage, window }) => ({
           passageId: passage.passageId,
           position: passage.position,
-          size: servedSize(pairing, passage, window, made.cited),
+          size: servedSize(pairing, passage, window, made.cited, standIn),
         })),
       });
     }
@@ -4806,6 +4809,8 @@ export function createAgentAccess(
       ...since,
       ...rereadOf(reread),
     };
+    const total = read.reduce((sum, each) => sum + each.planned.length + each.grown.length, 0);
+    const standIn = cited ? passageCites.standInNumber(pairing.id, total) : 0;
     const build = (count: number, measuring: boolean): AgentPartResult => {
       // Every planned segment before any grown text: what the plan counted fits the part, so only
       // a Passage longer than weighed, or lines beside it, can cut one, never text written since.
@@ -4864,7 +4869,7 @@ export function createAgentAccess(
               : { kind: "whole" };
         }
         const given = entries.map(({ passage, window }) =>
-          readEntry(pairing, passage, window, cited, measuring),
+          readEntry(pairing, passage, window, cited, measuring ? standIn : undefined),
         );
         return {
           documentId: each.documentId,
@@ -4885,7 +4890,6 @@ export function createAgentAccess(
         ...unreadField,
       };
     };
-    const total = read.reduce((sum, each) => sum + each.planned.length + each.grown.length, 0);
     const { count } = fitWhileBound(total, (taken) => build(taken, true), partBound);
     const folder =
       "folderId" in asked
@@ -5103,10 +5107,6 @@ export function createAgentAccess(
         }),
       };
     };
-    const standIn = (passage: WindowedPassage, index: number) =>
-      deps.notCited(passage.passageId)
-        ? null
-        : shortSentenceTag(SHORT_NUMBER_STAND_IN, index, SHORT_CHECK_STAND_IN);
     const cited = (passage: WindowedPassage, index: number) =>
       deps.notCited(passage.passageId)
         ? null
@@ -5129,6 +5129,14 @@ export function createAgentAccess(
     // page of one that wasn't read (#3995).
     const partial = notReadSummary(partialFor(readNow));
     const rest = untold.slice(0, MAX_PHRASE_PAGE_DOCUMENTS);
+    const standInNumber = passageCites.standInNumber(
+      pairing.id,
+      rest.reduce((sum, each) => sum + each.hits.shown.length, 0),
+    );
+    const standIn = (passage: WindowedPassage, index: number) =>
+      deps.notCited(passage.passageId)
+        ? null
+        : shortSentenceTag(standInNumber, index, SHORT_CHECK_STAND_IN);
     const none =
       read === 0 ? [] : phrases.filter((_, index) => !held.has(index)).map((phrase) => phrase.text);
     const build = (
@@ -7235,6 +7243,15 @@ export function createAgentAccess(
     return `${tag.kind}\u0000${tag.ref}\u0000${tag.quote}`;
   };
 
+  const isNotCitedPlace = (passageId: string, place?: PassagePlace): boolean => {
+    if (deps.notCited(passageId)) return true;
+    if (!place) return false;
+    const atPlace =
+      deps.passagesBetween(place.documentId, place.position, place.position)[0] ??
+      deps.passagesBetween(place.documentId, 0, 0)[0];
+    return atPlace !== undefined && deps.notCited(atPlace.passageId);
+  };
+
   const resolvePassageCite = (
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
@@ -7447,99 +7464,68 @@ export function createAgentAccess(
     const documentNameInScope = (documentId: string): string | null =>
       inScope.has(documentId) ? (deps.documentsNamed([documentId])[0]?.name ?? null) : null;
 
+    const unknownHandle = (singleKey: string, raw: string): null => {
+      byKey.set(singleKey, null);
+      failedReports.push({
+        cite: clip(raw, 120),
+        check: "unknown",
+        document: null,
+        location: null,
+        quote: null,
+        changed: false,
+        text: t("agents.propose.citationUnknownHandle"),
+      });
+      return null;
+    };
+
+    const changedHandle = (singleKey: string, raw: string, documentId: string): null => {
+      byKey.set(singleKey, null);
+      const docName = documentNameInScope(documentId);
+      failedReports.push({
+        cite: clip(raw, 120),
+        check: "not-found",
+        document: docName,
+        location: null,
+        quote: null,
+        changed: true,
+        text: docName
+          ? t("agents.propose.citationHandleChangedNamed", { document: docName })
+          : t("agents.propose.citationHandleChanged"),
+      });
+      return null;
+    };
+
     const resolveSentenceRef = (ref: SentenceRef, raw: string): string | null => {
       const singleKey = sentenceRefKey(ref);
       if (byKey.has(singleKey)) return byKey.get(singleKey) ?? null;
       const looked = resolvePassageCite(pairing, inScope, ref);
-      if (looked.status === "unknown") {
-        byKey.set(singleKey, null);
-        failedReports.push({
-          cite: clip(raw, 120),
-          check: "unknown",
-          document: null,
-          location: null,
-          quote: null,
-          changed: false,
-          text: t("agents.propose.citationUnknownHandle"),
-        });
-        return null;
-      }
+      if (looked.status === "unknown") return unknownHandle(singleKey, raw);
       if (looked.status === "changed") {
-        byKey.set(singleKey, null);
-        const docName = looked.place ? documentNameInScope(looked.place.documentId) : null;
-        if (looked.place && inScope.has(looked.place.documentId)) {
-          failedReports.push({
-            cite: clip(raw, 120),
-            check: "not-found",
-            document: docName,
-            location: null,
-            quote: null,
-            changed: true,
-            text: docName
-              ? t("agents.propose.citationHandleChangedNamed", { document: docName })
-              : t("agents.propose.citationHandleChanged"),
-          });
-        } else {
-          const extra = extraNotShared();
-          failedReports.push({
-            cite: clip(raw, 120),
-            check: "not-found",
-            document: null,
-            location: null,
-            quote: null,
-            changed: false,
-            text: [t("agents.propose.citationHandleOutOfReach"), ...(extra ? [extra] : [])].join(
-              " ",
-            ),
-          });
+        if (
+          looked.place &&
+          inScope.has(looked.place.documentId) &&
+          !isNotCitedPlace(looked.passageId, looked.place)
+        ) {
+          return changedHandle(singleKey, raw, looked.place.documentId);
         }
-        return null;
+        return unknownHandle(singleKey, raw);
       }
       const found = handledPassage(pairing, inScope, looked);
       const passage = found === "changed" ? null : found;
-      if (passage && deps.notCited(passage.passageId)) {
-        throw new AgentRefusedError("invalid", WORKINGS_NOT_CITED);
-      }
+      if (passage && deps.notCited(passage.passageId)) return unknownHandle(singleKey, raw);
       if (!passage) {
-        byKey.set(singleKey, null);
-        const docName =
-          found === "changed" && looked.place ? documentNameInScope(looked.place.documentId) : null;
-        const extra = found === "changed" ? null : extraNotShared();
-        failedReports.push({
-          cite: clip(raw, 120),
-          check: "not-found",
-          document: docName,
-          location: null,
-          quote: null,
-          changed: found === "changed",
-          text: [
-            found === "changed" && docName
-              ? t("agents.propose.citationHandleChangedNamed", { document: docName })
-              : t(
-                  found === "changed"
-                    ? "agents.propose.citationHandleChanged"
-                    : "agents.propose.citationHandleOutOfReach",
-                ),
-            ...(extra ? [extra] : []),
-          ].join(" "),
-        });
-        return null;
+        if (
+          found === "changed" &&
+          looked.place &&
+          inScope.has(looked.place.documentId) &&
+          !isNotCitedPlace(looked.passageId, looked.place)
+        ) {
+          return changedHandle(singleKey, raw, looked.place.documentId);
+        }
+        return unknownHandle(singleKey, raw);
       }
       const citation = deps.citing.citeQuote(passage.passageId, looked.quote);
-      if (!citation) {
-        byKey.set(singleKey, null);
-        const extra = extraNotShared();
-        failedReports.push({
-          cite: clip(raw, 120),
-          check: "not-found",
-          document: null,
-          location: null,
-          quote: null,
-          changed: false,
-          text: [t("agents.propose.citationHandleOutOfReach"), ...(extra ? [extra] : [])].join(" "),
-        });
-        return null;
-      }
+      if (!citation) return unknownHandle(singleKey, raw);
       const replacement = recordPassageCitation(raw, passage, citation);
       byKey.set(singleKey, replacement);
       return replacement;
@@ -7670,26 +7656,25 @@ export function createAgentAccess(
     inScope: ReadonlySet<string>,
     ref: SentenceRef,
   ): {
-    status: "found" | "cant-check" | "not-found" | "changed" | "out-of-scope" | "unknown";
+    status: "found" | "cant-check" | "not-found" | "changed" | "unknown";
     passage: WindowedPassage | null;
     citation: Citation | null;
     changed: boolean;
     document: string | null;
     documentId: string | null;
   } => {
+    const unknownResult = () => ({
+      status: "unknown" as const,
+      passage: null,
+      citation: null,
+      changed: false,
+      document: null,
+      documentId: null,
+    });
     const looked = resolvePassageCite(pairing, inScope, ref);
-    if (looked.status === "unknown") {
-      return {
-        status: "unknown",
-        passage: null,
-        citation: null,
-        changed: false,
-        document: null,
-        documentId: null,
-      };
-    }
-    const changedResult = (place: PassagePlace | undefined) => {
-      if (place && inScope.has(place.documentId)) {
+    if (looked.status === "unknown") return unknownResult();
+    const changedResult = (passageId: string, place: PassagePlace | undefined) => {
+      if (place && inScope.has(place.documentId) && !isNotCitedPlace(passageId, place)) {
         const document = deps.documentsNamed([place.documentId])[0]?.name ?? null;
         return {
           status: "changed" as const,
@@ -7700,39 +7685,14 @@ export function createAgentAccess(
           documentId: place.documentId,
         };
       }
-      return {
-        status: "out-of-scope" as const,
-        passage: null,
-        citation: null,
-        changed: false,
-        document: null,
-        documentId: null,
-      };
+      return unknownResult();
     };
-    if (looked.status === "changed") return changedResult(looked.place);
+    if (looked.status === "changed") return changedResult(looked.passageId, looked.place);
     const found = handledPassage(pairing, inScope, looked);
-    if (found === "changed") return changedResult(looked.place);
-    if (!found || deps.notCited(found.passageId)) {
-      return {
-        status: "out-of-scope",
-        passage: null,
-        citation: null,
-        changed: false,
-        document: null,
-        documentId: null,
-      };
-    }
+    if (found === "changed") return changedResult(looked.passageId, looked.place);
+    if (!found || deps.notCited(found.passageId)) return unknownResult();
     const citation = deps.citing.citeQuote(found.passageId, looked.quote);
-    if (!citation) {
-      return {
-        status: "out-of-scope",
-        passage: null,
-        citation: null,
-        changed: false,
-        document: null,
-        documentId: null,
-      };
-    }
+    if (!citation) return unknownResult();
     const status =
       citation.check === "found" || citation.check === "cant-check" ? citation.check : "not-found";
     return {
@@ -9848,7 +9808,7 @@ export function createAgentAccess(
         );
       const notFoundTag = (quote: string): string => unverifiedTag("not-found", quote);
       const cantCheckTag = (quote: string): string => unverifiedTag("cant-check", quote);
-      const resolveSentence = (ref: SentenceRef): string => {
+      const resolveSentence = (ref: SentenceRef): string | null => {
         const resolved = resolveLiveSentenceHandle(pairing, inScope, ref);
         if (resolved.status === "found" && resolved.citation) {
           return citeTag(mint(pairing, resolved.citation).token);
@@ -9882,7 +9842,9 @@ export function createAgentAccess(
             "",
           );
         }
-        return notFoundTag("");
+        // Short handles carry a check bigram; a wrong-check or unresolved short handle is stripped
+        // with nothing stored rather than keeping a synthetic empty not-found Citation (#4065).
+        return ref.passageNumber !== undefined ? null : notFoundTag("");
       };
       const rewritten =
         rewriteInlineQuoteTags([reply], (tag) => {
@@ -9893,12 +9855,12 @@ export function createAgentAccess(
             const seenTokens = new Set<string>();
             for (const ref of tag.refs) {
               const tok = resolveSentence(ref);
-              if (!seenTokens.has(tok)) {
+              if (tok !== null && !seenTokens.has(tok)) {
                 seenTokens.add(tok);
                 minted.push(tok);
               }
             }
-            return minted.length > 0 ? minted.join(" ") : notFoundTag("");
+            return minted.length > 0 ? minted.join(" ") : null;
           }
           if (tag.kind === "passage") {
             if (tag.ref === "" || tag.quote === "" || tag.quote.length > MAX_QUOTE_CHARS) {
@@ -10271,17 +10233,6 @@ export function createAgentAccess(
           if (seen.has(raw)) return confirmedHandles.has(raw);
           seen.add(raw);
           const resolved = resolveLiveSentenceHandle(pairing, inScope, ref);
-          if (resolved.status === "unknown") {
-            citations.push({
-              cite: raw,
-              check: "unknown",
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-            });
-            return false;
-          }
           if (resolved.status === "changed") {
             citations.push({
               cite: raw,
@@ -10296,10 +10247,10 @@ export function createAgentAccess(
             });
             return false;
           }
-          if (resolved.status === "out-of-scope" || !resolved.citation || !resolved.passage) {
+          if (resolved.status === "unknown" || !resolved.citation || !resolved.passage) {
             citations.push({
               cite: raw,
-              check: "not-found",
+              check: "unknown",
               document: null,
               location: null,
               quote: null,

@@ -917,12 +917,15 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       }),
     );
     const revokedOut = revoked.citations.find((each) => each.cite === eastHandle);
-    expect(revokedOut?.check).toBe("not-found");
-    expect(revokedOut?.document).toBeNull();
-    expect(revokedOut?.quote).toBeNull();
-    expect(revokedOut?.text).toContain(translate("en", "agents.propose.citationHandleOutOfReach"));
-    expect(revokedOut?.text).toContain(translate("en", "agents.notShared"));
-    expect(revokedOut?.text).not.toContain("420");
+    expect(revokedOut).toEqual({
+      cite: eastHandle,
+      check: "unknown",
+      document: null,
+      location: null,
+      quote: null,
+      changed: false,
+      text: translate("en", "agents.propose.citationUnknownHandle"),
+    });
     expect((await inspectMind(core, revoked.mindId)).citations).toHaveLength(0);
 
     const fenced = structured<CreatedOut>(
@@ -965,8 +968,15 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       }),
     );
     const deletedOut = afterDelete.citations.find((each) => each.cite === springHandle);
-    expect(deletedOut?.check).toBe("not-found");
-    expect(deletedOut?.text).toContain(translate("en", "agents.propose.citationHandleOutOfReach"));
+    expect(deletedOut).toEqual({
+      cite: springHandle,
+      check: "unknown",
+      document: null,
+      location: null,
+      quote: null,
+      changed: false,
+      text: translate("en", "agents.propose.citationUnknownHandle"),
+    });
     expect((await inspectMind(core, afterDelete.mindId)).citations).toHaveLength(0);
 
     const activity = await core.listAgentActivity(pairing.id);

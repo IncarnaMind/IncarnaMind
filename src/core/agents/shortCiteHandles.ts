@@ -1,9 +1,10 @@
 /**
  * Short self-contained sentence Citation handles (#4065): each sentence of a cited Passage carries
  * `[:P.Sxx]` on both read and write, where `P` is a monotonic per-pairing Passage number (never
- * reused), `S` is the 1-based sentence index, and `xx` is a 2-letter check bigram derived via
- * portable synchronous SHA-256 over `(pairingId, passageId, contentHash, textHash, S)` into 422
- * single-token bigrams.
+ * reused), `S` is the 1-based sentence index, and `xx` is a 2-letter check bigram computed as
+ * `(H + 5 * S) mod 422` where `H` is portable synchronous SHA-256 over Passage-level values
+ * `(pairingId, passageId, contentHash)`. Because `gcd(5, 422) = 1`, every change to `S` within a
+ * Passage (for `S` in `1..421`) and every change to `xx` is caught by construction.
  */
 
 const BIGRAM_LIST =
@@ -41,9 +42,15 @@ const BIGRAM_LIST =
 export const SHORT_CITE_BIGRAMS: readonly string[] = BIGRAM_LIST.split(" ");
 export const SHORT_CITE_BIGRAM_SET: ReadonlySet<string> = new Set(SHORT_CITE_BIGRAMS);
 
-/** Conservative stand-in number and check bigram for weighing a result before indexing Passages. */
+/**
+ * Minimum stand-in Passage number and check bigram for weighing a result before indexing Passages.
+ * Callers widen the stand-in from the pairing's largest issued number when numbers pass 99,999.
+ */
 export const SHORT_NUMBER_STAND_IN = 99_999;
 export const SHORT_CHECK_STAND_IN = "aa";
+
+/** Step co-prime to `SHORT_CITE_BIGRAMS.length` (422 = 2 * 211) so `5 * S mod 422` is bijective over `1..421`. */
+const CHECK_SENTENCE_STEP = 5;
 
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -139,30 +146,49 @@ export function sha256(data: Uint8Array): Uint8Array {
 const textEncoder = new TextEncoder();
 
 /**
- * Derives the 2-letter check bigram for sentence `sentenceNumber` of a Passage from
- * `(pairingId, passageId, contentHash, textHash, sentenceNumber)` (#4065). Both `pairingId` and
- * `passageId` are random UUIDs unknown to a Document's text, so a Document cannot forge valid
- * handles and slips in `P`, `S`, or `xx` are caught without storing a separate key.
+ * Passage-level check seed `H mod 422` over `(pairingId, passageId, contentHash)` (#4065). Both
+ * `pairingId` and `passageId` are random UUIDs unknown to any Document's text, so a Document
+ * cannot forge a valid handle; sentence-text validation for growing Transcripts and segmenter
+ * updates stays on the stored `textHash` and `leading` sentences in `passageCites.ts`.
  */
-export function shortCiteCheck(
+export function passageCheckSeed(
   pairingId: string,
   passageId: string,
   contentHash: string,
-  textHash: string,
-  sentenceNumber: number,
-): string {
-  const digest = sha256(
-    textEncoder.encode(
-      `${pairingId}\u0000${passageId}\u0000${contentHash}\u0000${textHash}\u0000${sentenceNumber}`,
-    ),
-  );
+): number {
+  const digest = sha256(textEncoder.encode(`${pairingId}\u0000${passageId}\u0000${contentHash}`));
   const val =
     (((digest[0] ?? 0) << 24) |
       ((digest[1] ?? 0) << 16) |
       ((digest[2] ?? 0) << 8) |
       (digest[3] ?? 0)) >>>
     0;
-  return SHORT_CITE_BIGRAMS[val % SHORT_CITE_BIGRAMS.length] ?? "aa";
+  return val % SHORT_CITE_BIGRAMS.length;
+}
+
+/** Check bigram from an already-computed Passage seed `seed` and 1-based sentence index `S`. */
+export function shortCiteCheckFromSeed(seed: number, sentenceNumber: number): string {
+  const mod = SHORT_CITE_BIGRAMS.length;
+  const idx = (seed + CHECK_SENTENCE_STEP * (((sentenceNumber % mod) + mod) % mod)) % mod;
+  return SHORT_CITE_BIGRAMS[idx] ?? "aa";
+}
+
+/**
+ * Derives the 2-letter check bigram `(H + 5 * S) mod 422` for sentence `sentenceNumber` of a
+ * Passage (#4065). Since `gcd(5, 422) = 1` and the 422 values map one to one onto
+ * `SHORT_CITE_BIGRAMS`, every change of `S` within a Passage (for `S < 422`) and every change of
+ * the check letters is caught by construction; a slip in `P` has a 1-in-422 collision chance.
+ */
+export function shortCiteCheck(
+  pairingId: string,
+  passageId: string,
+  contentHash: string,
+  sentenceNumber: number,
+): string {
+  return shortCiteCheckFromSeed(
+    passageCheckSeed(pairingId, passageId, contentHash),
+    sentenceNumber,
+  );
 }
 
 /** Self-contained short Citation handle shown on read and written back (`[:P.Sxx]`). */

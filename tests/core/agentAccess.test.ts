@@ -2590,14 +2590,12 @@ describe("an example the User asks their AI in (#3791)", () => {
       documentId: "credit-results",
     });
 
-    // Grantless access without askedIn keeps the example Document outside reach on both persist and hydrate.
+    // Grantless access without askedIn keeps the example Document outside reach on both persist and hydrate,
+    // stripping the out-of-scope handle without storing a synthetic not-found Citation (#4065).
     const grantlessAccess = accessAnswering({ asked: false, reason: "not-ready" }, overrides);
     const grantlessPersisted = grantlessAccess.persistReplyCitations(`Revenue rose. ${handle}`);
-    expect(grantlessPersisted.reply).not.toContain("ex9k2m4p");
-    expect(grantlessPersisted.citations[0]?.citation).toMatchObject({
-      check: "not-found",
-      documentId: "",
-    });
+    expect(grantlessPersisted.reply).toBe("Revenue rose.");
+    expect(grantlessPersisted.citations).toEqual([]);
     const grantlessHydrated = grantlessAccess.citationsNow(["ex9k2m4p"]);
     expect(grantlessHydrated[0]).toMatchObject({
       report: { check: "unknown" },
@@ -3108,5 +3106,96 @@ describe("an example the User asks their AI in (#3791)", () => {
       },
     });
     expect(recheck).not.toHaveBeenCalled();
+  });
+
+  // protects=persistReplyCitations strips wrong-check, unknown, and out-of-scope short handles without storing synthetic not-found Citations (#4065); fails_when=a slipped or out-of-scope handle persists a synthetic not-found citation row or leaves raw handle text in the reply
+  it("strips wrong-check, unknown, and out-of-scope short handles in persistReplyCitations without storing synthetic citations", async () => {
+    const passageCites = createPassageCiteRegistry();
+    const tidePassage = passageOf("tides", "tides");
+    let folderDocs = ["tides"];
+    let notCitedIds = new Set<string>();
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        passageCites,
+        documentsIn: () => folderDocs,
+        liveDocuments: () => [{ id: "tides", name: "Tides", contentHash: tidePassage.contentHash }],
+        documentsNamed: (ids) =>
+          ids.includes("tides") ? [{ id: "tides", name: "Tides", kind: "markdown" }] : [],
+        search: async () => [tidePassage],
+        passage: (id) => (id === tidePassage.passageId ? tidePassage : null),
+        passagesBetween: (docId) => (docId === "tides" ? [tidePassage] : []),
+        notCited: (passageId) => notCitedIds.has(passageId),
+        citing: {
+          locate: () => null,
+          citeQuote: (passageId, quote) =>
+            passageId === tidePassage.passageId
+              ? {
+                  passageId: tidePassage.passageId,
+                  documentId: "tides",
+                  documentName: "Tides",
+                  contentHash: tidePassage.contentHash,
+                  pageFrom: tidePassage.pageFrom,
+                  pageTo: tidePassage.pageTo,
+                  location: null,
+                  quote,
+                  check: "found",
+                  checkReason: null,
+                }
+              : null,
+        },
+        citations: {
+          documentsOf: () => new Set(),
+          find: () => null,
+          mint: (pairingId, citation) => ({
+            token: "ok123456",
+            pairingId,
+            passageId: citation.passageId,
+            documentId: citation.documentId,
+            documentName: citation.documentName,
+            contentHash: citation.contentHash,
+            pageFrom: citation.pageFrom,
+            pageTo: citation.pageTo,
+            location: citation.location,
+            quote: citation.quote,
+          }),
+        },
+      },
+    );
+
+    const found = await access.search({ query: "tides", cited: true });
+    const match = found.passages[0]?.text.match(/\[:(\d+)\.(\d+)([a-z]{2})\]/);
+    const goodHandle = match?.[0] ?? "";
+    expect(goodHandle).not.toBe("");
+    const wrongCheck = `[:${match?.[1]}.${match?.[2]}${match?.[3] === "aa" ? "ab" : "aa"}]`;
+    const unknownHandle = "[:999.1aa]";
+
+    const persisted = access.persistReplyCitations(
+      `Wrong check ${wrongCheck}. Unknown ${unknownHandle}. Bad list [:999.1aa, .2ab]. Good ${goodHandle}.`,
+    );
+    expect(persisted.reply).not.toContain(wrongCheck);
+    expect(persisted.reply).not.toContain(unknownHandle);
+    expect(persisted.reply).not.toContain("[:999.1aa");
+    expect(persisted.reply).toMatch(/Good \[cite:[a-z0-9]{8}\]\.$/);
+    expect(persisted.citations).toEqual([]);
+
+    // Mixed list keeps the valid handle and silently drops the wrong-check sibling without synthetic citations.
+    const mixedList = access.persistReplyCitations(
+      `Mixed [:1.${match?.[2]}${match?.[3]}, .${match?.[2]}${match?.[3] === "aa" ? "ab" : "aa"}].`,
+    );
+    expect(mixedList.reply).toMatch(/^Mixed \[cite:[a-z0-9]{8}\]\.$/);
+    expect(mixedList.citations).toEqual([]);
+
+    // Not-cited Document handle and revoked Document handle are both stripped with zero synthetic citations.
+    notCitedIds = new Set([tidePassage.passageId]);
+    const notCitedPersisted = access.persistReplyCitations(`Working ${goodHandle}.`);
+    expect(notCitedPersisted.reply).toBe("Working.");
+    expect(notCitedPersisted.citations).toEqual([]);
+
+    notCitedIds = new Set();
+    folderDocs = [];
+    const revokedPersisted = access.persistReplyCitations(`Unshared ${goodHandle}.`);
+    expect(revokedPersisted.reply).toBe("Unshared.");
+    expect(revokedPersisted.citations).toEqual([]);
   });
 });
