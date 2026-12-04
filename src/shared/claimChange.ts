@@ -20,7 +20,7 @@ export type ChangeProblem =
   | "object"
   | "too-long";
 
-const CITE_TOKEN = /\[cite:[^\]]*\]/i;
+const CITE_TOKEN = /\[cite:[^\]]*\]|\[:\d+(?:\.\d*|[a-z])[^\]]*\]/i;
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
 
 /** What is wrong with a change as given, or null when it can be kept. */

@@ -520,7 +520,7 @@ describe("an outside agent has a figure worked out by IncarnaMind (#3363)", () =
       ).replaceAll(cite, "…");
     said.push(await byCite(theirs));
     expect(said.at(-1)).toBe(await byCite("[cite:zzzzzzzz]"));
-    expect(said.at(-1)).toMatch(/give the \[cite:…\] of a quote you can read now/);
+    expect(said.at(-1)).toMatch(/give the \[:…\] or \[cite:…\] of a quote you can read now/);
     expect(runtime.jobs).toHaveLength(0);
 
     const listed = await run(

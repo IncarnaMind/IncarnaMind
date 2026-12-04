@@ -54,11 +54,14 @@ export async function called(agent: Agent, name: string, args: Record<string, un
   };
 }
 
-/** The [cite:…] a given Passage puts before `sentence`, as the agent copies it. */
+/** The citation handle a given Passage puts before `sentence`, as the agent copies it. */
 export function citeOf(passage: string, sentence: string): string | null {
   const at = passage.indexOf(sentence);
   if (at < 0) return null;
-  return [...passage.slice(0, at).matchAll(/\[cite:[^\]\s]+\]/g)].at(-1)?.[0] ?? null;
+  return (
+    [...passage.slice(0, at).matchAll(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]\s]+\]/g)].at(-1)?.[0] ??
+    null
+  );
 }
 
 /** The Note's id in a run's prompt. */

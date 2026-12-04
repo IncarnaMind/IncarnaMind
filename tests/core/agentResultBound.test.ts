@@ -106,7 +106,8 @@ function minutes(language: Language, n: number, chars: number, breaks = true): s
   return breaks ? lines.join("\n") : lines.join(language === "en" ? " " : "");
 }
 
-const tokensIn = (text: string) => [...text.matchAll(/\[cite:[^\]]+\]/g)].map((match) => match[0]);
+const tokensIn = (text: string) =>
+  [...text.matchAll(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\]/g)].map((match) => match[0]);
 const structured = <T>(result: unknown): T => {
   const { isError, structuredContent } = result as { isError?: boolean; structuredContent: T };
   expect(isError ?? false, resultText(result)).toBe(false);
@@ -810,7 +811,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         expect(made.found).toBe(300 - bad);
         for (const each of made.citations) {
           expect(each.check).not.toBe("found");
-          expect(each.cite).toMatch(/^\[cite:/);
+          expect(each.cite).toMatch(/^(\[cite:|\[:)/);
         }
         if (bad > made.citations.length) {
           expect(made.left).toContain("read_mind");
@@ -1478,8 +1479,10 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         }),
       );
       const token =
-        minted.passages.map((p) => p.text.match(/\[cite:[^\]]+\]/)?.[0]).find(Boolean) ?? "";
-      expect(token).toMatch(/^\[cite:[^\]]+\]$/);
+        minted.passages
+          .map((p) => p.text.match(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\]/)?.[0])
+          .find(Boolean) ?? "";
+      expect(token).toMatch(/^\[:\d+\.\d+[a-z]{2}\]$/);
 
       const mind = await core.createMind({ title: "Draft", folderId: folder.id });
       const initial = structured<{ version: string }>(
