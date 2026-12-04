@@ -1613,6 +1613,7 @@ export const zhCN = {
   "claim.absenceBesideFact": "有依据；句中说没有的内容未核对。",
   "claim.reason.kept-inside": "仅在“{detail}”内使用",
   "claim.reason.outside-scope": "“{detail}”不在这篇笔记的搜索范围内。",
+  "claim.reason.outside-scope.unnamed": "有一份文档不在这篇笔记的搜索范围内。",
   "claim.reason.rows-run-failed": "未核对：根据“{detail}”重算失败。重新核对可再试一次。",
   "claim.reason.rows-run-timed-out": "未核对：根据“{detail}”重算这个数字超过了 1 分钟。",
   "claim.reason.rows-unavailable": "未核对：这台电脑无法运行 Python，未能根据“{detail}”重算。",
@@ -3959,6 +3960,10 @@ export const zhCN = {
   "privacy.screen.sendsPicture": "问题需要看图时，还可能发送一张画面。",
   "privacy.screen.stop": "停止会议录音后，截取的画面和识别出的文字会被删除。",
   "privacy.screen.body": "只在本机读取你选择的窗口。",
+  "privacy.ownAiSteps.title": "你自己的 AI 的步骤",
+  "privacy.ownAiSteps.body": "IncarnaMind 只看到你自己的 AI 在步骤里做的事。",
+  "privacy.ownAiSteps.body.details":
+    "在笔记的对话里，你自己的 AI 是否读过 IncarnaMind 之外的内容，取决于它在步骤里做的事——Claude Code 仅查找可用工具的步骤，以及 Codex 制定计划的步骤不算。你的设置在没有步骤的情况下交给它的文字（指令文件及其引入的文件、钩子和它自己的记忆），IncarnaMind 看不到，也不会因此隐藏核对原因。",
   "privacy.aiUse.title": "AI 使用记录",
   "privacy.aiUse.body": "记录 AI 写了什么、核对了什么。",
   "privacy.aiUse.private":

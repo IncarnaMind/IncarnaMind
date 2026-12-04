@@ -41,7 +41,15 @@ import {
   ClaudeCodeReadOnError,
   runClaudeCodeTurn,
 } from "./claudeCode";
-import { actionOf, allowed, oursIn, type Places, questionOf, REFUSED } from "./claudeCodeAsks";
+import {
+  actionOf,
+  allowed,
+  CLAUDE_CODE_CONVERSATION_ONLY_TOOLS,
+  oursIn,
+  type Places,
+  questionOf,
+  REFUSED,
+} from "./claudeCodeAsks";
 import { codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { deleteCodexThreads, runCodexConversation } from "./codexConversation";
 import {
@@ -1483,6 +1491,7 @@ export function createOwnAi({
       // A run with its own abilities (#3653): its own calls as they go, by their ids, and until when
       // each command of them may run silently, as Claude Code's own time for it.
       const ownCalls = new Map<string, NonNullable<ReturnType<typeof actionOf>>>();
+      const conversationOnlyCalls = new Set<string>();
       const commands = new Map<string, { wait: number; until: number }>();
       let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
       const mode = (value: unknown) => {
@@ -1953,11 +1962,13 @@ export function createOwnAi({
                 const action = ownCalls.get(id);
                 if (action) {
                   ownCalls.delete(id);
+                  const conversationOnly = conversationOnlyCalls.delete(id);
                   progress?.({
                     kind: "own",
                     id,
                     action,
                     state: part.is_error === true ? "failed" : "done",
+                    ...(conversationOnly && { conversationOnly: true as const }),
                   });
                 }
               }
@@ -2041,19 +2052,33 @@ export function createOwnAi({
                 progress?.({ kind: "said", text: part.text.slice(0, MAX_REPLY_CHARS) });
               }
               if (stray(part)) throw new StrayRunError("a call to a tool of its own");
-              if (part.type !== "tool_use") continue;
-              whole(part);
-              if (ours(part.name) || !own) {
+              const isToolUse = typeof part.type === "string" && part.type.endsWith("tool_use");
+              if (!isToolUse) continue;
+              if (part.type === "tool_use") whole(part);
+              if (part.type === "tool_use" && (ours(part.name) || !own)) {
                 running.add(String(part.id));
                 continue;
               }
-              const wait = waitOf(String(part.name ?? ""), part.input);
+              if (!own) continue;
+              const toolName = String(part.name ?? "");
+              const wait = waitOf(toolName, part.input);
               if (wait > 0)
                 commands.set(String(part.id), { wait, until: performance.now() + wait });
-              const action = actionOf(String(part.name ?? ""), part.input, places);
+              const action = actionOf(toolName, part.input, places);
               if (action) {
-                ownCalls.set(String(part.id), action);
-                progress?.({ kind: "own", id: String(part.id), action, state: "going" });
+                const callId = String(part.id);
+                const conversationOnly = CLAUDE_CODE_CONVERSATION_ONLY_TOOLS.has(toolName);
+                ownCalls.set(callId, action);
+                if (conversationOnly) conversationOnlyCalls.add(callId);
+                progress?.({
+                  kind: "own",
+                  id: callId,
+                  action,
+                  state: "going",
+                  ...(conversationOnly && { conversationOnly: true as const }),
+                });
+              } else {
+                progress?.({ kind: "outside" });
               }
             }
           },

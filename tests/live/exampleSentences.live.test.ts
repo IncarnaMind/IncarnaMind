@@ -780,6 +780,15 @@ const HELD_OUT: readonly HeldOut[] = [
     dropped: "学生可在课后使用三维打印机。",
     changed: "学生可在课后使用三维打印机，但须有保安在场。",
   }),
+  // Three figures in one sentence where only the opening count differs (#4042).
+  ...pair("en-m1", "short-note", "en", {
+    document:
+      "Punctuality is the figure the board asks about most often. Of the 4,319 sailings that operated, 3,948 departed within five minutes of their timetabled time, which gives an on-time share of 91.4 per cent.",
+    right:
+      "Of the 4,319 sailings that operated, 3,948 departed within five minutes of their timetabled time, which gives an on-time share of 91.4 per cent.",
+    wrong:
+      "Of the 5,819 sailings that operated, 3,948 departed within five minutes of their timetabled time, which gives an on-time share of 91.4 per cent.",
+  }),
 ];
 
 /** A pair whose right sentence keeps its Document's condition, with a second wrong twin that changes it; `en-n2` and `zh-n2` above are the pairs of the two given only that twin. */

@@ -126,6 +126,7 @@ export function keptBytes(max: number): KeptBytes {
         case "taken":
         case "answered":
         case "background":
+        case "outside":
           return;
       }
       const unhandled: never = step;
