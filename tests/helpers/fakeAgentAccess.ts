@@ -129,6 +129,7 @@ export function accessAnswering(
     versions: new Map(),
     citations: {
       find: () => null,
+      near: () => [],
       mint: () => {
         throw new Error("Not called.");
       },

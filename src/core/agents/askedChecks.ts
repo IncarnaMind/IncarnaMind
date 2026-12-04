@@ -193,6 +193,10 @@ export interface CallHears {
   onShareTask?(mindId: string, task: string): void;
   /** Called when a check in this turn hits a repeated whole-call refusal (#4057). */
   onCheckRepeated?(mindId: string, detail?: RepeatedRefusalDetail): void;
+  /** Signals that `propose_changes` is about to commit `requestId` into `mindId` (#4046). */
+  landingDraft?(mindId: string, requestId: string, callId?: string): void;
+  /** Clears the matching streamed draft for `mindId` when `propose_changes` fails or is refused (#4046). */
+  clearDraft?(mindId: string, callId?: string): void;
 }
 
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */

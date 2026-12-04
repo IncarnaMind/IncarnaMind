@@ -1033,11 +1033,56 @@ describe.each(["en", "zh-CN"] as const)(
           prompt: typeof item.prompt === "function" ? item.prompt() : item.prompt,
         });
       }
-      firstRun.resolve();
-
       expect(delivered).toHaveLength(1);
       expect(delivered[0]?.prompt).toContain(sOpen);
       expect(delivered[0]?.prompt).not.toContain(fx.openQuote);
+
+      // 4. Positive control: move openDoc back out, queue via already-registered meanwhile while open,
+      // and leave open through delivery -> quote is delivered.
+      await fx.core.assignDocumentGroup(fx.openDoc.id, openFolder.id);
+      adapterQueue.length = 0;
+      const heldOpen = await fx.core.askInNote({
+        mindId: fx.mind.id,
+        words: "",
+        pairingId: pairing.id,
+        conversationId: started.conversationId,
+        fixAsk: true,
+        fix: { sentences: fixSentences, language },
+      });
+      expect(heldOpen.kind).toBe("sent");
+      if (heldOpen.kind !== "sent") return;
+      await fx.core.sendNowInNote(started.conversationId, heldOpen.turnId);
+      expect(adapterQueue).toHaveLength(1);
+      const openDelivered =
+        typeof adapterQueue[0]?.prompt === "function"
+          ? adapterQueue[0].prompt()
+          : adapterQueue[0]?.prompt;
+      expect(openDelivered).toContain(fx.openQuote);
+
+      // 5. Adapter-queue-then-wall: queue via already-registered meanwhile while open, THEN move
+      // openDoc behind the wall BEFORE adapter delivery -> old quote must NOT be delivered.
+      adapterQueue.length = 0;
+      const heldQueued = await fx.core.askInNote({
+        mindId: fx.mind.id,
+        words: "",
+        pairingId: pairing.id,
+        conversationId: started.conversationId,
+        fixAsk: true,
+        fix: { sentences: fixSentences, language },
+      });
+      expect(heldQueued.kind).toBe("sent");
+      if (heldQueued.kind !== "sent") return;
+      await fx.core.sendNowInNote(started.conversationId, heldQueued.turnId);
+      expect(adapterQueue).toHaveLength(1);
+      await fx.core.assignDocumentGroup(fx.openDoc.id, secretFolder.id);
+      const walledAfterQueue =
+        typeof adapterQueue[0]?.prompt === "function"
+          ? adapterQueue[0].prompt()
+          : adapterQueue[0]?.prompt;
+      firstRun.resolve();
+
+      expect(walledAfterQueue).toContain(sOpen);
+      expect(walledAfterQueue).not.toContain(fx.openQuote);
     });
 
     // protects=walled Citations withhold their source name and location across Word (comments, footnotes, Bibliography, listed citations, APA), shared page (found, not-found, contradicted cards), source pack, and Comparison exports (#4059); fails_when=any export reveals the walled Document's name or page location.

@@ -1562,6 +1562,20 @@ export function createAgents(options: AgentsOptions) {
       }
     },
 
+    draftTarget(
+      pairingId: string,
+      mindId: string,
+      front: Pick<ConversationRun["front"], "mindId" | "selection">,
+      version?: string,
+    ) {
+      try {
+        return createAgentAccess(accessDeps, pairingId).draftTarget(mindId, front, version);
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) throw error;
+        return null;
+      }
+    },
+
     readNamed(pairingId: string, ref: AgentReadNamedRef) {
       let access = replyCitations.get(pairingId);
       if (!access) {

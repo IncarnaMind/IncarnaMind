@@ -166,27 +166,29 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
       }
       const shows = lineShows(line, language);
       const status = shows.status;
-      const lineWalled =
-        "withheldDocument" in parent ||
-        (gate.hasWall &&
-          ((shows.citation !== null && isWallBlocked(gate.checkCitation(shows.citation))) ||
-            (line.input?.unitStatement?.citation !== undefined &&
-              isWallBlocked(gate.checkCitation(line.input.unitStatement.citation))) ||
-            (line.range !== undefined && isWallBlocked(gate.checkCitation(line.range.citation)))));
-      const sourceOutcome =
-        shows.citation !== null
-          ? gate.checkCitation(shows.citation)
-          : line.range !== undefined
-            ? gate.checkCitation(line.range.citation)
-            : null;
+      const childOutcomes = [
+        shows.citation !== null ? gate.checkCitation(shows.citation) : null,
+        line.input?.unitStatement?.citation !== undefined
+          ? gate.checkCitation(line.input.unitStatement.citation)
+          : null,
+        line.range !== undefined ? gate.checkCitation(line.range.citation) : null,
+      ].filter((outcome) => outcome !== null);
+      const blockedOutcome = childOutcomes.find(isWallBlocked) ?? null;
+      const lineWalled = "withheldDocument" in parent || (gate.hasWall && blockedOutcome !== null);
+      const nameCell =
+        lineWalled && line.cell
+          ? line.cell.label
+            ? `${line.cell.label}: ${line.cell.note}`
+            : line.cell.note
+          : shows.name;
       return [
         "",
-        shows.name,
+        nameCell,
         lineWalled ? "" : (shows.value ?? ""),
         lineWalled
           ? "withheldDocument" in parent && parent.withheldDocument
             ? parent.withheldDocument
-            : withheldDocumentLabel(sourceOutcome?.walledFolder ?? "", t)
+            : withheldDocumentLabel(blockedOutcome?.walledFolder ?? "", t)
           : shows.formula !== null
             ? `${t("figures.calculated")} · ${shows.formula}`
             : shows.citation

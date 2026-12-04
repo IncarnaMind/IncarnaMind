@@ -18,6 +18,7 @@ import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
   ANSWER_BLOCK,
+  BLOCK_ID_ATTRIBUTE,
   CALCULATED_FIGURE_NODE,
   type CalculatedFigure,
   type CalculatedFigureAttributes,
@@ -104,6 +105,7 @@ export interface SanitizeContext {
   schema: Schema;
   gate: WallGate;
   libraryLoaded: boolean;
+  walledFolderNames?: ReadonlySet<string>;
   language: Language;
   figureRuns: (blocks: readonly NodeJSON[]) => readonly RetainedFigureAnalysis[];
 }
@@ -349,7 +351,9 @@ function resolveRuns(fragment: Fragment, ctx: SanitizeContext): ResolvedRuns {
   }
   const rawBlocks = fragment.content.map((node) => node.toJSON() as NodeJSON);
   const chartFigureBlocks: NodeJSON[] = [];
+  let hasFigureNode = false;
   fragment.descendants((node) => {
+    if (node.type.name === CALCULATED_FIGURE_NODE) hasFigureNode = true;
     if (node.type.name === CHART_NODE) {
       for (const row of listedRows(readChart(node.attrs).data)) {
         for (const val of row.values) {
@@ -364,7 +368,14 @@ function resolveRuns(fragment: Fragment, ctx: SanitizeContext): ResolvedRuns {
     }
     return true;
   });
-  const hasFigures = calculatedFiguresIn(rawBlocks).length > 0 || chartFigureBlocks.length > 0;
+  let hasFigures = hasFigureNode || chartFigureBlocks.length > 0;
+  if (!hasFigures) {
+    try {
+      hasFigures = calculatedFiguresIn(rawBlocks).length > 0;
+    } catch {
+      hasFigures = true;
+    }
+  }
   const rawBoundTables = boundTablesIn(rawBlocks);
   if (hasFigures || rawBoundTables.length > 0) {
     let availableRuns: readonly RetainedFigureAnalysis[] = [];
@@ -394,10 +405,22 @@ function sanitizeFragmentWithRuns(
   ctx: SanitizeContext,
   resolved: ResolvedRuns,
 ): Fragment {
-  const { schema, gate, libraryLoaded, language } = ctx;
+  const { schema, gate, libraryLoaded, language, walledFolderNames } = ctx;
   const { runsById, blockedRunIds } = resolved;
   const unrestricted = gate.seesAllDocuments && libraryLoaded;
   const t: Translate = (key, params) => translate(language, key, params);
+  const validWithheldLabels = new Set<string>(
+    libraryLoaded
+      ? [...(walledFolderNames ?? [])].map((folder) => withheldDocumentLabel(folder, t))
+      : [],
+  );
+  const tableBlockIds = new Set<unknown>();
+  fragment.descendants((node) => {
+    if (node.type.name === "table" && node.attrs[BLOCK_ID_ATTRIBUTE]) {
+      tableBlockIds.add(node.attrs[BLOCK_ID_ATTRIBUTE]);
+    }
+    return true;
+  });
 
   const sanitizeChildren = (content: Fragment): Fragment =>
     Fragment.fromArray(content.content.flatMap(sanitizeNode));
@@ -464,6 +487,13 @@ function sanitizeFragmentWithRuns(
         !unrestricted &&
         isChartWallBlocked(node.attrs.data, chart, runsById, gate, libraryLoaded)
       ) {
+        if (
+          chart.source.kind === "table" &&
+          chart.source.blockId !== null &&
+          tableBlockIds.has(chart.source.blockId)
+        ) {
+          return [];
+        }
         return flattenChartToNodes(chart, schema);
       }
       if (!unrestricted && node.attrs.claimCheck !== null && node.attrs.claimCheck !== undefined) {
@@ -503,6 +533,17 @@ function sanitizeFragmentWithRuns(
       const children = sanitizeChildren(node.content);
       if (!unrestricted) {
         const documentId = typeof node.attrs.documentId === "string" ? node.attrs.documentId : "";
+        const currentName =
+          typeof node.attrs.documentName === "string" ? node.attrs.documentName : "";
+        if (documentId === "" && validWithheldLabels.has(currentName)) {
+          return [
+            node.type.create(
+              { ...node.attrs, documentId: null, documentName: currentName },
+              children,
+              node.marks,
+            ),
+          ];
+        }
         const outcome = documentId ? gate.checkId(documentId) : null;
         if (!libraryLoaded || outcome === null || isWallBlocked(outcome)) {
           const label = withheldDocumentLabel(

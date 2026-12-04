@@ -110,7 +110,7 @@ export function wordLookCss(mindId: string, look: WordLook): string {
     pageWidth(look) ? `${scope} { max-width: ${pt(pageWidth(look))}; }` : "",
     // A table reaching past the text's width widens the page; the text keeps its own.
     look.width && pageWidth(look) > look.width
-      ? `${scope} .mind-editor > :not(.tableWrapper) { max-width: ${pt(look.width)}; }`
+      ? `${scope} .mind-editor > :not(.tableWrapper, .mind-streamed-draft), ${scope} .mind-editor > .mind-streamed-draft > :not(.tableWrapper) { max-width: ${pt(look.width)}; }`
       : "",
     // A list draws its own indents, over a paragraph's own format too.
     `${scope} li > [${WORD_LOOK_DOM_ATTRIBUTE}] { margin-left: 0 !important; margin-right: 0 !important; text-indent: 0 !important; }`,

@@ -8940,6 +8940,21 @@ export const zhCN = {
     "未添加：共享给此智能体的文件夹中没有段落“{passageId}”。请原样填写 search 或 read_passages 返回的 passageId。",
   "agents.propose.citationUnknownHandle":
     "未添加：该句引用标识无效或已过期，请带 cited: true 重新读取该段落。",
+  "agents.propose.citationUnknownToken":
+    "未添加：找不到这条引用标识，它可能不是本次生成的，或不在共享的文件夹中。请带 cited: true 读取该段落并使用句子引用标识，或调用 cite。",
+  "agents.propose.citationNear":
+    "未添加：找不到这条引用标识。你要找的是不是 {near}（“{quote}”，“{document}”）？如果这不是你要引用的句子，请带 cited: true 重新读取该段落。",
+  "agents.propose.citationNearLocated":
+    "未添加：找不到这条引用标识。你要找的是不是 {near}（“{quote}”，“{document}”，{location}）？如果这不是你要引用的句子，请带 cited: true 重新读取该段落。",
+  "agents.propose.citationSentenceOutOfRange":
+    "未添加：第 {index} 句超出范围，“{document}”的该段落共 {count} 句（编号 1–{count}）。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
+  "agents.propose.citationSentenceOutOfRangeLocated":
+    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落共 {count} 句（编号 1–{count}）。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
+  "agents.propose.citationSentenceOutOfRangeOne":
+    "未添加：第 {index} 句超出范围，“{document}”的该段落只有 1 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
+  "agents.propose.citationSentenceOutOfRangeOneLocated":
+    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落只有 1 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
+  "agents.propose.citationInParagraph": "在 {where} 中：{text}",
   "agents.propose.citationHandleOutOfReach":
     "未添加：该段落已不再共享或已变更，请带 cited: true 重新读取文档。",
   "agents.propose.citationHandleChanged":
@@ -9335,6 +9350,9 @@ export const zhCN = {
   "agents.asked.short.unkept": "部分未核对",
   "agents.asked.short.unavailable": "无法核对",
   "agents.asked.problem.timeout": "{agent} 超过 30 分钟仍未完成，核对已停止。再试一次。",
+  "agents.asked.problem.signed-out.apiKey":
+    "{agent} 在这里没有配置 API 密钥。检查它的设置后再试一次。",
+  "agents.asked.problem.isolation.apiKey": "{agent} 尝试执行这次请求以外的操作，已停止。",
   "agents.ownCheck.openSettings": "打开设置",
   "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "agents.ownCheck.problem.signed-out.other":
@@ -9354,6 +9372,8 @@ export const zhCN = {
     "{agent} 已结束，但没有标记这篇笔记。再试一次，或在 {agent} 中提问。",
   "agents.ownCheck.problem.isolation":
     "你所在组织设置的钩子或插件让 {agent} 无法在这里运行。改为在 {agent} 中提问。",
+  "agents.ownCheck.problem.isolation.sealed":
+    "{agent} 尝试执行这次核对以外的操作，已停止。请改在这篇笔记的对话里让它核对。",
   "agents.ownCheck.problem.access": "{agent} 已无法读取这篇笔记，核对已停止。",
   "agents.ownCheck.problem.beyond-reach":
     "这篇笔记要核对的文档超出了 {agent} 的可读范围。请在“设置”中检查它的文件夹权限。",
@@ -9443,6 +9463,7 @@ export const zhCN = {
   "noteAsk.doing.read_mind.any": "正在读笔记",
   "noteAsk.doing.search.any": "正在搜索你的文档",
   "noteAsk.doing.propose_changes.any": "正在写修改",
+  "noteDraft.goToWriting": "前往正在写入处",
   "noteAsk.doing.create_mind.any": "正在写新笔记",
   "noteAsk.doing.own.command": "正在运行命令",
   "noteAsk.doing.own.write": "正在写入文件",

@@ -538,6 +538,17 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(draggedHtml).not.toContain("data-analysis-table");
     expect(draggedHtml).toContain("fig-formula-open");
     expect(draggedHtml).toContain("run-open");
+    // Same-editor move preserves the original unsanitized slice in `view.dragging` so rearranging
+    // text inside one Note does not flatten the User's own figures (#4059).
+    expect(editor.view.dragging?.move).toBe(true);
+    let draggingHasSecretFigure = false;
+    editor.view.dragging?.slice.content.descendants((node) => {
+      if (node.type.name === CALCULATED_FIGURE_NODE && node.attrs.id === "fig-formula-secret") {
+        draggingHasSecretFigure = true;
+      }
+      return true;
+    });
+    expect(draggingHasSecretFigure).toBe(true);
 
     // Partial selection inside one cell of a blocked Analysis table must not leak the table's
     // `analysisTable` binding through ProseMirror's `data-pm-slice` ancestor context.
@@ -839,7 +850,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const html = copied.dom.innerHTML;
     expect(html).not.toContain("Secret Ledger");
     expect(html).not.toContain(secretDoc.id);
-    expect(html).toContain("Kept inside Vault");
+    expect(html).toContain('data-document-name="Kept inside Vault"');
     expect(html).toContain("Open Report");
     expect(html).toContain(openDoc.id);
     expect(copied.text).not.toContain("Secret Ledger");

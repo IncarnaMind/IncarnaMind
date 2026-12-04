@@ -24,12 +24,18 @@ import { translate } from "../../src/shared/i18n";
 
 const state = vi.hoisted(() => ({
   language: "en" as "en" | "zh-CN",
+  library: {
+    groups: [] as { id: string; name: string; parentId: string | null; keepInside: boolean }[],
+    documentWalls: {} as Record<string, { wallId: string; byUser: boolean }>,
+  },
   reportError: vi.fn(),
   copied: vi.fn(),
 }));
 vi.mock("../../src/renderer/src/store", () => {
   const store = {
-    library: { groups: [], documentWalls: {} },
+    get library() {
+      return state.library;
+    },
     documents: [],
     minds: [],
     settings: { language: "en" },
@@ -827,4 +833,96 @@ test("a figure not checked yet has nothing to open: Enter says so", async () => 
   await press(mainOf("unread"), "Enter");
   expect(actions.onOpenSource).not.toHaveBeenCalled();
   expect(notices.useNotices.getState().confirmation?.message).toBe("figures.notCheckedNotice");
+});
+
+// protects=Copy on FigureScheduleView withholds workbook formulas when only workbook.cell.input is walled, and withholds the original Analysis value on walled differing-cell rows (#4059); fails_when=walled workbook formula or walled Analysis difference value appears in copied HTML or plain text.
+test("withholds walled workbook cell-input formulas and walled Analysis difference values on Copy (#4059)", async () => {
+  const prevLibrary = state.library;
+  state.library = {
+    groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+    documentWalls: { doc: { wallId: "wall-1", byUser: true } },
+  };
+  try {
+    const wbRow = row("wb-cell-only", 1, {
+      source: null,
+      sourceInput: null,
+      calculated: {
+        id: "wb-cell-only",
+        analysisId: null,
+        figure: {
+          label: "Net debt",
+          formula: "",
+          inputs: [],
+          value: 914200,
+          unit: { kind: "plain" },
+          approximate: false,
+          shown: "914,200",
+          show: { language: "en", as: "number", decimals: 0, scale: null },
+          literals: [],
+          engine: FORMULA_VERSION,
+          written: null,
+          workbook: {
+            cell: {
+              sheet: "SecretSheet",
+              ref: "B4",
+              label: "Total Debt",
+              formula: "SUM(B2:B3)",
+              value: 914200,
+              input,
+            },
+            steps: [],
+            formulaCells: 1,
+            moreInputs: 0,
+            saved: 914200,
+            savedShown: "914,200",
+            text: null,
+            changes: [],
+            kept: [],
+            engine: 1,
+          },
+        },
+      },
+    });
+    const diffRow = row("analysis-diff", 2, {
+      source: null,
+      sourceInput: null,
+      analysisRecord: {
+        recalculated: true,
+        citations: [citation],
+      },
+      analysisTable: {
+        title: "Secret Analysis",
+        columns: [
+          {
+            column: 1,
+            heading: "Amount",
+            rule: null,
+            rows: 1,
+            differs: [{ row: 1, label: "Total", note: "10", analysis: "914,200" }],
+            footed: [],
+          },
+        ],
+      },
+    });
+
+    await render(schedule([wbRow, diffRow]));
+    const diffParent = mainOf("analysis-diff");
+    await click(diffParent);
+    await press(diffParent, "ArrowRight");
+    await press(diffParent, "a", { ctrlKey: true });
+    await press(diffParent, "c", { ctrlKey: true });
+    await act(async () => {});
+
+    expect(state.copied).toHaveBeenCalled();
+    const [plain = "", html = ""] = (state.copied.mock.calls.at(-1) ?? []) as [string?, string?];
+    for (const payload of [plain, html]) {
+      expect(payload).toContain("Kept inside Vault");
+      expect(payload).toContain("Total: 10");
+      expect(payload).not.toContain("SecretSheet");
+      expect(payload).not.toContain("SUM(B2:B3)");
+      expect(payload).not.toContain("914,200");
+    }
+  } finally {
+    state.library = prevLibrary;
+  }
 });

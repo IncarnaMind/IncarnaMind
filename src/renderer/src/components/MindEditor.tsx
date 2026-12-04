@@ -171,6 +171,7 @@ import {
   skillSlashItems,
 } from "../editor/slashItems";
 import { deckSlides, SlideBreaks } from "../editor/slideBreaks";
+import { StreamedDraft } from "../editor/streamedDraft";
 import { Suggestions } from "../editor/suggestions";
 import { TableMenu } from "../editor/TableMenu";
 import { TableOfContentsView } from "../editor/TableOfContentsView";
@@ -993,6 +994,7 @@ function MindEditorView({
           undoKeys: () => shortcutLabel("edit.undo"),
         }),
         WritingPlace,
+        StreamedDraft.configure({ mindId, doc }),
         Suggestions.configure({
           request: (request) => askForSuggestion(mindId, doc, request),
           cancel: (requestId) =>

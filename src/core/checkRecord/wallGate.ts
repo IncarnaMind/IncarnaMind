@@ -543,6 +543,12 @@ export function gateFigureScheduleRow(
     push(input.citation);
     push(input.unitStatement?.citation);
   }
+  const workbook = row.calculated?.figure.workbook;
+  if (workbook) {
+    push(workbook.cell.input?.citation);
+    push(workbook.cell.input?.unitStatement?.citation);
+    push(workbook.text?.citation);
+  }
   for (const proof of row.sourceFooting ?? []) {
     for (const input of proof.inputs) {
       push(input.citation);
@@ -579,7 +585,10 @@ export function gateFigureScheduleRow(
     reason: null,
     analysisRecord: undefined,
     calculated: row.calculated
-      ? { ...row.calculated, figure: { ...row.calculated.figure, inputs: [] } }
+      ? {
+          ...row.calculated,
+          figure: { ...row.calculated.figure, inputs: [], workbook: undefined },
+        }
       : null,
     withheldDocument,
   };

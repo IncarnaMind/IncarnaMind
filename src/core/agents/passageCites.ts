@@ -9,7 +9,7 @@
  */
 import { targetHash } from "../../shared/proposals";
 import type { Database } from "../storage";
-import { CITE_ALPHABET, randomCiteCode } from "./citations";
+import { CITE_ALPHABET, isEditDistanceOne, randomCiteCode } from "./citations";
 
 const RUN_PREFIX_LENGTH = 2;
 const PASSAGE_CODE_LENGTH = 4;
@@ -96,6 +96,20 @@ export type PassageCiteResolve =
       place?: PassagePlace;
     }
   | ({ status: "ok" } & PassageCiteLookup);
+
+export interface PassageHandleInfo {
+  handle: string;
+  passageId: string;
+  contentHash: string;
+  textHash: string;
+  sentenceCount: number;
+  place?: PassagePlace;
+}
+
+export interface NearSentenceRef {
+  handle: string;
+  index: number;
+}
 
 export interface PassageCiteStorage {
   db: Database;
@@ -544,6 +558,7 @@ export function createPassageCiteRegistry(options?: {
     handle: string,
     index: number,
     passageOf?: (passageId: string, place?: PassagePlace) => PassageTextSnapshot | null,
+    options?: { touch?: boolean },
   ): PassageCiteResolve => {
     if (!Number.isInteger(index) || index < 1) return { status: "unknown" };
     if (!storage && !handle.startsWith(runPrefix)) return { status: "unknown" };
@@ -585,7 +600,7 @@ export function createPassageCiteRegistry(options?: {
 
     const span = entry.spans[index - 1];
     if (!span) return { status: "unknown" };
-    touch(store, entry);
+    if (options?.touch !== false) touch(store, entry);
     return {
       status: "ok",
       passageId: resolvedPassageId,
@@ -595,6 +610,93 @@ export function createPassageCiteRegistry(options?: {
       leading: entry.spans.slice(0, index).map((each) => each.text),
       ...(entry.place && { place: entry.place }),
     };
+  };
+
+  /**
+   * Live sentence count of a handle owned by `pairingId` when its Passage still matches, so an
+   * out-of-range sentence index can report the valid `1..sentenceCount` range without leaking
+   * handles whose Passage changed or left reach (#4033).
+   */
+  const inspectHandle = (
+    pairingId: string,
+    handle: string,
+    passageOf?: (passageId: string, place?: PassagePlace) => PassageTextSnapshot | null,
+  ): PassageHandleInfo | null => {
+    if (!storage && !handle.startsWith(runPrefix)) return null;
+    const store = storage ? storeOf(pairingId) : perPairing.get(pairingId);
+    const entry = store?.byHandle.get(handle);
+    if (!entry) return null;
+    let resolvedPassageId = entry.passageId;
+    if (passageOf) {
+      const live = passageOf(entry.passageId, entry.place);
+      const liveSpans = live !== null ? citeSpansOf(live.text) : null;
+      const matches =
+        live !== null &&
+        liveSpans !== null &&
+        live.contentHash === entry.contentHash &&
+        passageTextHash(live.text, liveSpans) === entry.textHash;
+      if (!matches) return null;
+      if (live.passageId) resolvedPassageId = live.passageId;
+      if (entry.spans === null) entry.spans = liveSpans;
+    } else if (entry.spans === null) {
+      return null;
+    }
+    return {
+      handle: entry.handle,
+      passageId: resolvedPassageId,
+      contentHash: entry.contentHash,
+      textHash: entry.textHash,
+      sentenceCount: entry.spans.length,
+      ...(entry.place && { place: entry.place }),
+    };
+  };
+
+  const POSITIVE_INDEX = /^[1-9]\d{0,4}$/;
+
+  /**
+   * Sentence refs (`handle.index`) owned by `pairingId` whose string form is at edit distance 1
+   * from `rawInner` (excluding exact-handle index mismatches, which `inspectHandle` reports as
+   * out-of-range) (#4033).
+   */
+  const nearSentenceRefs = (pairingId: string, rawInner: string): NearSentenceRef[] => {
+    if (rawInner.length < 4) return [];
+    const store = storage ? storeOf(pairingId) : perPairing.get(pairingId);
+    if (!store) return [];
+    const dot = rawInner.indexOf(".");
+    const singleDot = dot !== -1 && rawInner.indexOf(".", dot + 1) === -1;
+    const left = singleDot ? rawInner.slice(0, dot) : "";
+    const right = singleDot ? rawInner.slice(dot + 1) : "";
+    const rightIndex = singleDot && POSITIVE_INDEX.test(right) ? Number(right) : null;
+    const found: NearSentenceRef[] = [];
+    const seen = new Set<string>();
+    const add = (handle: string, index: number) => {
+      const tag = `${handle}.${index}`;
+      if (seen.has(tag) || !isEditDistanceOne(tag, rawInner)) return;
+      seen.add(tag);
+      found.push({ handle, index });
+    };
+    for (const handle of store.byHandle.keys()) {
+      const hLen = handle.length;
+      if (rawInner.length < hLen + 1) continue;
+      if (singleDot) {
+        if (rightIndex !== null && isEditDistanceOne(handle, left)) {
+          add(handle, rightIndex);
+        }
+        // Adjacent transposition of the last handle character and the dot (`k3x9a.22` vs `k3x9a2.2`).
+        if (left === handle.slice(0, -1) && right.startsWith(handle[hLen - 1] ?? "")) {
+          const rest = right.slice(1);
+          if (POSITIVE_INDEX.test(rest)) add(handle, Number(rest));
+        }
+      } else if (dot === -1 && rawInner.startsWith(handle)) {
+        const droppedDot = rawInner.slice(hLen);
+        if (POSITIVE_INDEX.test(droppedDot)) add(handle, Number(droppedDot));
+        if (rawInner.length >= hLen + 2) {
+          const wrongSep = rawInner.slice(hLen + 1);
+          if (POSITIVE_INDEX.test(wrongSep)) add(handle, Number(wrongSep));
+        }
+      }
+    }
+    return found;
   };
 
   return {
@@ -660,6 +762,10 @@ export function createPassageCiteRegistry(options?: {
     },
 
     resolve,
+
+    inspectHandle,
+
+    nearSentenceRefs,
 
     forgetPairing(pairingId: string, at?: string): void {
       perPairing.delete(pairingId);

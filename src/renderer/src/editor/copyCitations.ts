@@ -153,6 +153,7 @@ function sanitizeContext(
   schema: Schema;
   gate: ReturnType<typeof rendererWallGate>;
   libraryLoaded: boolean;
+  walledFolderNames: ReadonlySet<string>;
   language: ReturnType<typeof languageNow>;
   figureRuns: CopyCitationsOptions["figureRuns"];
 } {
@@ -161,10 +162,14 @@ function sanitizeContext(
   const libraryLoaded = library !== null;
   const folderId = options.folderId?.() ?? null;
   const gate = rendererWallGate(library, state.documents, folderId);
+  const walledFolderNames = new Set(
+    (library?.groups ?? []).filter((group) => group.keepInside).map((group) => group.name),
+  );
   return {
     schema,
     gate,
     libraryLoaded,
+    walledFolderNames,
     language: languageNow(),
     figureRuns: options.figureRuns,
   };
@@ -200,12 +205,31 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             if (data && text) data.setData("text/plain", withoutInertBrackets(text));
             if (noticed) reportCopyNotice();
           };
+          // ProseMirror's own dragstart populates `dataTransfer` with the sanitized slice from
+          // `transformCopied` and stores that slice in `view.dragging`. Capture the original
+          // selection before ProseMirror runs and restore `view.dragging.slice` for same-editor
+          // moves so rearranging text inside one Note keeps figures intact, while external drags
+          // stay sanitized (#4059).
+          let draggedOriginal: Slice | null = null;
+          const captureInternalDrag = () => {
+            draggedOriginal = view.state.selection.empty ? null : view.state.selection.content();
+          };
+          const restoreInternalMove = () => {
+            const original = draggedOriginal;
+            draggedOriginal = null;
+            const dragging = view.dragging;
+            if (dragging?.move && original) dragging.slice = original;
+          };
           view.dom.addEventListener("copy", rewrite);
           view.dom.addEventListener("cut", rewrite);
+          view.dom.addEventListener("dragstart", captureInternalDrag, true);
+          view.dom.addEventListener("dragstart", restoreInternalMove);
           return {
             destroy: () => {
               view.dom.removeEventListener("copy", rewrite);
               view.dom.removeEventListener("cut", rewrite);
+              view.dom.removeEventListener("dragstart", captureInternalDrag, true);
+              view.dom.removeEventListener("dragstart", restoreInternalMove);
             },
           };
         },
