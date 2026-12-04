@@ -1629,6 +1629,7 @@ export function createOwnAi({
         }
       >();
       const emittedDraftCalls = new Set<string>();
+      let nextDraftSeq = 0;
       const flushDraft = (call: {
         id: string;
         draftCallId?: string;
@@ -1717,8 +1718,10 @@ export function createOwnAi({
           }
         }
         if (event.type === "content_block_start" && block.type === "tool_use" && ours(block.name)) {
+          const existing = writing.get(index);
+          if (existing) letGo(index, !existing.input);
           const name = String(block.name).slice(`mcp__${SERVER}__`.length);
-          const id = typeof block.id === "string" ? block.id : "";
+          const id = typeof block.id === "string" ? block.id.trim() : "";
           writing.set(index, {
             id,
             name,
@@ -1729,7 +1732,7 @@ export function createOwnAi({
             ...(name === "propose_changes"
               ? {
                   parser: new StreamedWriteParser(),
-                  draftCallId: id || `call-${index}`,
+                  draftCallId: id || `call-${++nextDraftSeq}-${index}`,
                   draftPending: new Map(),
                   draftAt: Number.NEGATIVE_INFINITY,
                   draftTimer: null,
