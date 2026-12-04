@@ -271,18 +271,16 @@ function citationAttrsFromSpan(span: HTMLElement): Cited {
 
 /**
  * Per-attribute DOM allowlist for a walled Citation `<span>` (#4059, R1): only non-source,
- * non-model structural attributes survive in clipboard HTML. Every other attribute (including
- * `data-verdict`, `data-quote`, `data-kept-over`, `data-unsure`, `data-document-name`, etc. and
- * any future attribute) is removed.
+ * non-model fixed-enum/boolean attributes survive in clipboard HTML. Every other attribute
+ * (including `data-citation-id`, `data-proposal`, `data-proposal-id`, `data-verdict`,
+ * `data-quote`, `data-kept-over`, `data-unsure`, `data-document-name`, etc. and any future
+ * attribute) is removed.
  */
 export const WALLED_CITATION_DOM_ATTRIBUTES: ReadonlySet<string> = new Set([
   "data-type",
   "data-check",
   "data-page-checked",
   "data-found-by-check",
-  "data-citation-id",
-  "data-proposal",
-  "data-proposal-id",
 ]);
 
 /**
@@ -310,6 +308,11 @@ export function gateCopiedCitations(
   spans.forEach((span, index) => {
     const attrs = aligned ? (citations[index] ?? {}) : citationAttrsFromSpan(span);
     const gated = gateCitation(attrs, gate);
+    if (!gate.seesAllDocuments) {
+      span.removeAttribute("data-citation-id");
+      span.removeAttribute("data-proposal");
+      span.removeAttribute("data-proposal-id");
+    }
     if (gated.verdict === null) {
       span.removeAttribute("data-verdict");
       span.removeAttribute("data-verdict-documents");
@@ -406,22 +409,7 @@ function withRowsAsTable(fragment: Fragment, schema: Schema): Fragment {
     : fragment;
 }
 
-function hasFootnoteCitation(fragment: Fragment): boolean {
-  let found = false;
-  fragment.descendants((node) => {
-    if (node.type.name === FOOTNOTE_NODE) {
-      node.descendants((child) => {
-        if (child.type.name === CITATION_NODE) found = true;
-        return !found;
-      });
-      return false;
-    }
-    return !found;
-  });
-  return found;
-}
-
-/** "" when the copy holds no table and no Citation, so the editor's own text stands. */
+/** "" when the copy holds no table and no Citation (and no wall is active), so the editor's own text stands. */
 export function copiedText(
   copy: Fragment,
   schema: Schema,
@@ -432,10 +420,8 @@ export function copiedText(
   const fragment = withRowsAsTable(copy, schema);
   const citations = citationsIn(fragment);
   const tables = tablesIn(fragment);
-  const gatedFootnoteCite = Boolean(
-    gate && !gate.seesAllDocuments && hasFootnoteCitation(fragment),
-  );
-  if (citations.length === 0 && tables.size === 0 && !gatedFootnoteCite) return "";
+  const underWall = Boolean(gate && !gate.seesAllDocuments);
+  if (!underWall && citations.length === 0 && tables.size === 0) return "";
   const numbers = noteNumbers(citations, context, gate, walledFolderNames);
   const repeats = besideRepeats(fragment, numbers);
   const t: Translate = (key, params) => translate(context.language, key, params);

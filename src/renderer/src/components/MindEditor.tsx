@@ -232,7 +232,7 @@ import {
 import { resumeTabCloseFocus, takeContentFocus } from "../tabFocus";
 import { useWalls } from "../turnWall";
 import { useUndo } from "../undo";
-import { keptInsideName, type WallLibrary, wallsOf } from "../walls";
+import { hasWallOutsideFolder, keptInsideName, type WallLibrary, wallsOf } from "../walls";
 import { forgetReadMind, publishReadMindEmpty } from "./assistant/readMind";
 import { CompareSheet } from "./CompareSheet";
 import { StartGuide, useIsExample } from "./GettingStarted";
@@ -830,6 +830,9 @@ function MindEditorView({
   const editor = useEditor(
     {
       editable: !readOnly,
+      // CopyCitations owns plain-text serialization from the sanitized slice so Tiptap's core
+      // serializer never bypasses `transformCopied` by reading raw `editor.state.doc` (#4059).
+      enableCoreExtensions: { clipboardTextSerializer: false },
       editorProps: editorPropsFor(label, emptyFormula),
       shouldRerenderOnTransaction: false,
       extensions: [
@@ -840,6 +843,11 @@ function MindEditorView({
           questionView: ReactNodeViewRenderer(QuestionView),
           answerView: ReactNodeViewRenderer(AnswerView),
           citationView,
+          underWall: () => {
+            const state = useAppStore.getState();
+            const folderId = state.minds.find((each) => each.id === mindId)?.folderId ?? null;
+            return hasWallOutsideFolder(state.library ?? null, folderId);
+          },
           calculatedFigureView: ReactNodeViewRenderer(
             (props) => <CalculatedFigureView {...props} doc={doc} />,
             { as: "span" },

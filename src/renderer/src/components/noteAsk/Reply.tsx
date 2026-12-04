@@ -127,6 +127,7 @@ export function Reply({
   const editor = useEditor(
     {
       editable: false,
+      enableCoreExtensions: { clipboardTextSerializer: false },
       shouldRerenderOnTransaction: false,
       content: docOf(text, citations, checkDoc),
       editorProps: PROPS,

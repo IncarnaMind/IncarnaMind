@@ -1,4 +1,4 @@
-import { type AnyExtension, Editor, type JSONContent, Node } from "@tiptap/core";
+import { type AnyExtension, Editor, getSchema, type JSONContent, Node } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
@@ -11,6 +11,7 @@ import {
   type CalculatedFigure,
   CHART_NODE,
   CITATION_NODE,
+  type Citation,
   COMPARISON_CELL_NODE,
   COMPARISON_ROW_NODE,
   COMPARISON_TABLE_NODE,
@@ -29,6 +30,7 @@ import {
   COPY_INCOMPLETE_ATTRIBUTE,
   CopyCitations,
   FIGURE_RUNS_ATTRIBUTE,
+  INTERNAL_COPY_MARK_ATTRIBUTE,
 } from "../../src/renderer/src/editor/copyCitations";
 import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
@@ -114,6 +116,7 @@ function mountEditor({
   const element = doc.createElement("div", {});
   const editor = new Editor({
     element: element as unknown as HTMLElement,
+    enableCoreExtensions: { clipboardTextSerializer: false },
     editorProps: { handleScrollToSelection: () => true },
     extensions: [
       ...noteExtensions(),
@@ -177,7 +180,7 @@ function currencyNumber(quote: string, chars: string, value: number) {
 }
 
 function formulaFigure(
-  citation: typeof secretCitation,
+  citation: Citation,
   inputChars: string,
   inputValue: number,
   shown: string,
@@ -262,7 +265,7 @@ function workbookFigure(
   };
 }
 
-function analysisFixture(citation: typeof secretCitation, runId: string, shown: string) {
+function analysisFixture(citation: Citation, runId: string, shown: string) {
   const figure: CalculatedFigure = {
     label: "Analysis sum",
     formula: "",
@@ -741,7 +744,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const fullSlice = editor.state.doc.slice(0, editor.state.doc.content.size);
     const copied = editor.view.serializeForClipboard(fullSlice);
     const html = copied.dom.innerHTML;
-    expect(html).toContain("Quarterly Debt Chart");
+    expect(html).not.toContain("Quarterly Debt Chart");
+    expect(html).toContain("Kept inside Vault");
     expect(html).toContain("Visible Widget Summary");
     expect(html).not.toContain("data-data");
     expect(html).not.toContain("data-payload");
@@ -749,7 +753,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(html).not.toContain(secretDoc.id);
     expect(html).not.toContain("SecretSheet");
     expect(html).not.toContain("Secret revenue was");
-    expect(copied.text).toContain("Quarterly Debt Chart");
+    expect(copied.text).not.toContain("Quarterly Debt Chart");
+    expect(copied.text).toContain("Kept inside Vault");
     expect(copied.text).toContain("Visible Widget Summary");
     expect(copied.text).not.toContain("Secret Ledger");
     expect(copied.text).not.toContain("p. 1");
@@ -781,16 +786,19 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       editor.view.posAtCoords = origPosAtCoords;
     }
     const dragHtml = dragged["text/html"] ?? "";
+    expect(dragHtml).not.toContain("Quarterly Debt Chart");
+    expect(dragHtml).toContain("Kept inside Vault");
     expect(dragHtml).toContain("Visible Widget Summary");
     expect(dragHtml).not.toContain("data-data");
     expect(dragHtml).not.toContain("data-payload");
     expect(dragHtml).not.toContain("Secret Ledger");
     expect(dragHtml).not.toContain("SecretSheet");
 
-    // Open Library positive control: an unwalled Chart keeps its structured data-data attribute,
+    // Open Library positive control: an unwalled Chart keeps its title and structured data-data attribute,
     // while an unknown custom node is still flattened by default.
     storeState.library = { groups: [], documentWalls: {} };
     const openCopy = editor.view.serializeForClipboard(fullSlice);
+    expect(openCopy.dom.innerHTML).toContain("Quarterly Debt Chart");
     expect(openCopy.dom.innerHTML).toContain("data-data");
     expect(openCopy.dom.innerHTML).not.toContain("data-payload");
   });
@@ -860,10 +868,14 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const html = copied.dom.innerHTML;
     expect(html).not.toContain("Secret Ledger");
     expect(html).not.toContain(secretDoc.id);
+    expect(html).not.toContain("Audit");
+    expect(html).not.toContain("Cell A");
     expect(html).toContain('data-document-name="Kept inside Vault"');
     expect(html).toContain("Open Report");
     expect(html).toContain(openDoc.id);
+    expect(html).toContain("Cell B");
     expect(copied.text).not.toContain("Secret Ledger");
+    expect(copied.text).not.toContain("Cell A");
     expect(copied.text).toContain("Kept inside Vault");
   });
 
@@ -1155,7 +1167,15 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const copied = editor.view.serializeForClipboard(fullSlice);
     const html = copied.dom.innerHTML;
 
-    // Walled ComparisonRow keeps only withheld Folder label; walled ComparisonCells drop data-message, data-resets-at, data-fill-id.
+    // Walled ComparisonTable drops title/instruction/questions when any row is walled;
+    // walled ComparisonRow keeps only withheld Folder label; walled ComparisonCells drop data-message,
+    // data-resets-at, data-fill-id, data-question-id, and cell text.
+    const tableEl = copied.dom.querySelector(`table[data-type="${COMPARISON_TABLE_NODE}"]`);
+    expect(tableEl?.getAttribute("data-title")).toBeNull();
+    expect(tableEl?.getAttribute("data-questions")).toBeNull();
+    expect(tableEl?.getAttribute("data-instruction")).toBeNull();
+    expect(html).not.toContain("Debt Audit");
+    expect(html).not.toContain("Q3 debt?");
     const rows = [...copied.dom.querySelectorAll(`tr[data-type="${COMPARISON_ROW_NODE}"]`)];
     expect(rows).toHaveLength(2);
     const walledRow = rows[0];
@@ -1170,7 +1190,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       expect(cell.getAttribute("data-message")).toBeNull();
       expect(cell.getAttribute("data-resets-at")).toBeNull();
       expect(cell.getAttribute("data-fill-id")).toBeNull();
-      expect(cell.getAttribute("data-question-id")).toBeTruthy();
+      expect(cell.getAttribute("data-question-id")).toBeNull();
       expect(cell.getAttribute("data-status")).toBe("failed");
       expect(cell.getAttribute("data-problem")).toBeTruthy();
     }
@@ -1186,25 +1206,26 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     ];
     expect(openCells[0]?.getAttribute("data-message")).toBe("Open Report omits Q3 debt.");
 
-    // Walled Citation drops data-kept-over and every non-allowlisted attribute.
+    // Walled Citation drops data-kept-over, data-citation-id, and every non-allowlisted attribute.
     const citeSpan = copied.dom.querySelector(`span[data-type="${CITATION_NODE}"]`);
     expect(citeSpan).not.toBeNull();
     expect(citeSpan?.getAttribute("data-kept-over")).toBeNull();
     expect(citeSpan?.getAttribute("data-unsure")).toBeNull();
     expect(citeSpan?.getAttribute("data-check-reason")).toBeNull();
     expect(citeSpan?.getAttribute("data-document-name")).toBeNull();
+    expect(citeSpan?.getAttribute("data-citation-id")).toBeNull();
     expect(citeSpan?.getAttribute("data-page-checked")).toBe("true");
     expect(citeSpan?.getAttribute("data-found-by-check")).toBe("true");
-    expect(citeSpan?.getAttribute("data-citation-id")).toBe("cite-walled-1");
     expect(html).not.toContain("h-newer-secret-version");
+    expect(html).not.toContain("cite-walled-1");
 
     // Sanitized slice strips non-allowlisted attributes on Question and Answer nodes too.
     const transformed = copied.slice;
     const questionNode = transformed.content.child(0);
     expect(questionNode.type.name).toBe(QUESTION_BLOCK);
-    expect(questionNode.attrs.providerId).toBe("anthropic");
-    expect(questionNode.attrs.modelId).toBe("claude-sonnet");
-    expect(questionNode.attrs.forcedSkill).toBe("review");
+    expect(questionNode.attrs.providerId).toBeNull();
+    expect(questionNode.attrs.modelId).toBeNull();
+    expect(questionNode.attrs.forcedSkill).toBeNull();
     expect(questionNode.attrs.scopeFolderIds).toBeNull();
     expect(questionNode.attrs.scopeTagIds).toBeNull();
     expect(questionNode.attrs.scopeDocumentIds).toBeNull();
@@ -1252,6 +1273,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(dragHtml).not.toContain("$914.2 million");
     expect(dragHtml).not.toContain("h-newer-secret-version");
     expect(dragHtml).not.toContain("fill-secret");
+    expect(dragHtml).not.toContain("Debt Audit");
+    expect(dragHtml).not.toContain("cite-walled-1");
     expect(dragHtml).toContain("Open Report omits Q3 debt.");
 
     // Standalone ComparisonCell slice (without its enclosing ComparisonRow) fails closed under a wall.
@@ -1273,7 +1296,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(cellOnlyCopy.dom.innerHTML).not.toContain("does not disclose Q3 debt");
     expect(cellOnlyCopy.dom.innerHTML).not.toContain("data-resets-at");
     expect(cellOnlyCopy.dom.innerHTML).not.toContain("data-fill-id");
-    expect(cellOnlyCopy.dom.innerHTML).toContain('data-question-id="col-1"');
+    expect(cellOnlyCopy.dom.innerHTML).not.toContain("data-question-id");
+    expect(cellOnlyCopy.dom.innerHTML).not.toContain("col-1");
   });
 
   // protects=copying a walled calculated figure keeps only the sanitized form on the system clipboard, restores the original figure when pasted back into the SAME Note (including Analysis figures), and pastes only the sanitized form into another Note or when the clipboard changed in between (#4059, R2); fails_when=same-Note paste loses the walled figure, system clipboard carries the original figure, another Note restores the figure, or a changed clipboard still restores it.
@@ -1535,5 +1559,704 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     editorA.commands.setTextSelection(editorA.state.doc.content.size - 1);
     fireClipboard(editorA, "paste", replayClip.data);
     expect(figureNodesIn(editorA)).toHaveLength(5);
+  });
+
+  // protects=generic schema-wide canary test: for every node and mark type in the Note schema, filling every attribute and walled/unproven text slot with a canary string from a withheld Document leaks the canary into neither clipboard HTML, clipboard plain text, drag dataTransfer, nor the sanitized ProseMirror slice under a wall, while keeping plain User prose, plain User footnotes, open comparison tables, and walled calculatedFigure shown values readable (#4059, R1); fails_when=any schema node or mark attribute or walled/unproven text slot leaks the canary string.
+  test("schema-wide canary: no node or mark attribute or walled/unproven text slot leaks on copy, drag, or slice under a wall", () => {
+    const CANARY = "CANARY_WITHHELD_SECRET_991";
+    const secretCanaryDoc = {
+      id: "doc-canary-secret",
+      contentHash: "h-canary-secret",
+      name: `${CANARY} Document`,
+    };
+    const secretCanaryCite = {
+      passageId: `p-${CANARY}`,
+      documentId: secretCanaryDoc.id,
+      documentName: secretCanaryDoc.name,
+      contentHash: secretCanaryDoc.contentHash,
+      pageFrom: 7,
+      pageTo: 7,
+      location: { kind: "rows" as const, from: 1, to: 1, sheet: `Sheet-${CANARY}` },
+      quote: `Quote ${CANARY} was $914,200.`,
+      yourNoteAt: `note-${CANARY}`,
+      check: "found" as const,
+      checkReason: "quote-not-on-pages" as const,
+      unsure: [CANARY],
+      pageChecked: true as const,
+      verdict: `Verdict ${CANARY}`,
+      verdictDocuments: [secretCanaryDoc.id],
+      quotedWords: { answer: [{ text: CANARY, found: false }], closest: null },
+      keptOver: `kept-${CANARY}`,
+      foundByCheck: true as const,
+      id: `cite-id-${CANARY}`,
+    };
+    const canaryRun = analysisFixture(secretCanaryCite, `run-${CANARY}`, "$914,200");
+    canaryRun.run.title = `Run ${CANARY}`;
+    canaryRun.run.code = `result("total", 914200) # ${CANARY}`;
+
+    storeState.documents = [secretCanaryDoc, openDoc];
+    storeState.settings = { language: "en" };
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretCanaryDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    const schema = getSchema(noteExtensions());
+
+    // Generic attribute filler: populates EVERY schema attribute key on a node or mark type with a
+    // canary payload appropriate for that attribute's schema shape.
+    const fillCanaryAttrs = (
+      typeName: string,
+      specAttrs: Record<string, { default?: unknown }> | undefined,
+    ): Record<string, unknown> => {
+      const attrs: Record<string, unknown> = {};
+      for (const [key, spec] of Object.entries(specAttrs ?? {})) {
+        if (key === "proposal") {
+          attrs[key] = { kind: "insert", id: `prop-${CANARY}` };
+        } else if (key === "claimCheck") {
+          attrs[key] = { id: `chk-${CANARY}`, state: "contradicted", reason: CANARY, text: CANARY };
+        } else if (key === "paragraphFormat") {
+          attrs[key] = { align: CANARY, left: 12 };
+        } else if (key === ANALYSIS_TABLE_ATTRIBUTE) {
+          attrs[key] = { id: canaryRun.run.id, table: { result: `tbl-${CANARY}` } };
+        } else if (key === "level") {
+          attrs[key] = 2;
+        } else if (key === "start" || key === "colspan" || key === "rowspan") {
+          attrs[key] = 1;
+        } else if (key === "colwidth") {
+          attrs[key] = [100];
+        } else if (
+          key === "checked" ||
+          key === "edited" ||
+          key === "endnote" ||
+          key === "continues"
+        ) {
+          attrs[key] = true;
+        } else if (key === "width" || key === "height" || key === "size") {
+          attrs[key] = 42;
+        } else if (key === "src") {
+          attrs[key] = `data:image/png;base64,${CANARY}`;
+        } else if (key === "href") {
+          attrs[key] = `https://example.com/${CANARY}`;
+        } else if (key === "info") {
+          attrs[key] = { comment: CANARY };
+        } else if (
+          key === "scopeFolderIds" ||
+          key === "scopeTagIds" ||
+          key === "scopeDocumentIds"
+        ) {
+          attrs[key] = [CANARY];
+        } else if (key === "toolCalls" || key === "citationSupport") {
+          attrs[key] = [{ detail: CANARY }];
+        } else if (key === "questions") {
+          attrs[key] = [
+            { id: `q-${CANARY}`, text: `Question ${CANARY}`, label: `Label ${CANARY}` },
+          ];
+        } else if (key === "latex") {
+          // User math formula stays readable outside walled containers; test non-latex attrs on math.
+          attrs[key] = "x + 1";
+        } else if (typeof spec.default === "boolean") {
+          attrs[key] = true;
+        } else {
+          attrs[key] = `${typeName}-${key}-${CANARY}`;
+        }
+      }
+      return attrs;
+    };
+
+    // Build marks covering EVERY mark type in the schema, with every mark attribute filled with CANARY.
+    const allMarkNames = Object.keys(schema.marks);
+    const nonExclusiveMarks: { type: string; attrs?: Record<string, unknown> }[] = [];
+    const perMarkParagraphs: JSONContent[] = [];
+    for (const [markName, markType] of Object.entries(schema.marks)) {
+      const attrs = fillCanaryAttrs(markName, markType.spec.attrs);
+      const markJson =
+        Object.keys(attrs).length > 0 ? { type: markName, attrs } : { type: markName };
+      nonExclusiveMarks.push(markJson);
+      perMarkParagraphs.push({
+        type: "paragraph",
+        content: [{ type: "text", text: `Mark-${markName}`, marks: [markJson] }],
+      });
+    }
+
+    const baseCanaryFigure = formulaFigure(secretCanaryCite, "$914,200", 914200, "$1,828,400");
+    const canaryFormula = `rev_${CANARY} * 2`;
+    const canaryFigure: CalculatedFigure = {
+      ...baseCanaryFigure,
+      label: `FigLabel-${CANARY}`,
+      formula: canaryFormula,
+      inputs: baseCanaryFigure.inputs.map((input) => ({
+        ...input,
+        name: `rev_${CANARY}`,
+        label: `InputLabel-${CANARY}`,
+      })),
+      literals: [{ text: "2", value: 2, at: canaryFormula.indexOf("2") }],
+      written: `Written-${CANARY}`,
+    };
+
+    // Build blocks covering EVERY node type in schema.nodes with every attribute and walled/unproven text slot filled with CANARY.
+    const coveredNodes = new Set<string>(["doc", "text"]);
+    const record = (type: string) => {
+      coveredNodes.add(type);
+      return type;
+    };
+
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: record("noteTab"),
+          attrs: fillCanaryAttrs("noteTab", schema.nodes.noteTab?.spec.attrs),
+          content: [{ type: "text", text: `Tab-${CANARY}` }],
+        },
+        {
+          type: record("heading"),
+          attrs: fillCanaryAttrs("heading", schema.nodes.heading?.spec.attrs),
+          content: [{ type: "text", text: "User heading" }],
+        },
+        {
+          type: record("paragraph"),
+          attrs: fillCanaryAttrs("paragraph", schema.nodes.paragraph?.spec.attrs),
+          content: [
+            { type: "text", text: "User prose " },
+            {
+              type: record(CITATION_NODE),
+              attrs: {
+                ...fillCanaryAttrs(CITATION_NODE, schema.nodes[CITATION_NODE]?.spec.attrs),
+                ...secretCanaryCite,
+              },
+            },
+            {
+              type: record(DOCUMENT_CHIP_NODE),
+              attrs: { documentId: secretCanaryDoc.id, name: `Chip-${CANARY}` },
+            },
+            {
+              type: record(CALCULATED_FIGURE_NODE),
+              attrs: {
+                id: `fig-${CANARY}`,
+                figure: canaryFigure,
+                analysisId: null,
+                claimCheck: { id: `chk-${CANARY}`, reason: CANARY, text: CANARY },
+                proposal: { kind: "insert", id: `prop-${CANARY}` },
+              },
+            },
+            {
+              type: record("wordAtom"),
+              attrs: fillCanaryAttrs("wordAtom", schema.nodes.wordAtom?.spec.attrs),
+            },
+            {
+              type: record("image"),
+              attrs: fillCanaryAttrs("image", schema.nodes.image?.spec.attrs),
+            },
+            {
+              type: record("pageBreak"),
+              attrs: fillCanaryAttrs("pageBreak", schema.nodes.pageBreak?.spec.attrs),
+            },
+            {
+              type: record("missingNumber"),
+              attrs: fillCanaryAttrs("missingNumber", schema.nodes.missingNumber?.spec.attrs),
+            },
+            {
+              type: record("inlineMath"),
+              attrs: fillCanaryAttrs("inlineMath", schema.nodes.inlineMath?.spec.attrs),
+            },
+            {
+              type: record("hardBreak"),
+              attrs: fillCanaryAttrs("hardBreak", schema.nodes.hardBreak?.spec.attrs),
+            },
+            // Walled footnote: both source attr and text around walled Citation carry CANARY.
+            {
+              type: record(FOOTNOTE_NODE),
+              attrs: fillCanaryAttrs(FOOTNOTE_NODE, schema.nodes[FOOTNOTE_NODE]?.spec.attrs),
+              content: [
+                { type: "text", text: `FootnoteText-${CANARY} ` },
+                { type: CITATION_NODE, attrs: secretCanaryCite },
+              ],
+            },
+            // Imported Word footnote (has `source` attr, no Citation): unproven origin is withheld.
+            {
+              type: FOOTNOTE_NODE,
+              attrs: fillCanaryAttrs(FOOTNOTE_NODE, schema.nodes[FOOTNOTE_NODE]?.spec.attrs),
+              content: [{ type: "text", text: `WordFootnote-${CANARY}` }],
+            },
+            // Plain User footnote (`source: null, endnote: null`, positive control: stays readable, id/proposal stripped).
+            {
+              type: FOOTNOTE_NODE,
+              attrs: {
+                ...fillCanaryAttrs(FOOTNOTE_NODE, schema.nodes[FOOTNOTE_NODE]?.spec.attrs),
+                source: null,
+                endnote: null,
+              },
+              content: [{ type: "text", text: "Plain user footnote" }],
+            },
+          ],
+        },
+        // Blocked Analysis table caption paragraph (text slot carries CANARY).
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: `Caption-${CANARY}` },
+            {
+              type: record(ANALYSIS_TABLE_NODE),
+              attrs: fillCanaryAttrs(
+                ANALYSIS_TABLE_NODE,
+                schema.nodes[ANALYSIS_TABLE_NODE]?.spec.attrs,
+              ),
+            },
+          ],
+        },
+        {
+          type: record(CHART_NODE),
+          attrs: {
+            ...fillCanaryAttrs(CHART_NODE, schema.nodes[CHART_NODE]?.spec.attrs),
+            kind: "bar",
+            title: `ChartTitle-${CANARY}`,
+            drawn: [0],
+            source: { kind: "manual", note: CANARY },
+            data: {
+              labelHeading: `Axis-${CANARY}`,
+              series: [`Series-${CANARY}`],
+              rows: [
+                {
+                  label: `Row-${CANARY}`,
+                  values: [
+                    {
+                      value: 914200,
+                      shown: `Shown-${CANARY}`,
+                      unit: { kind: "currency", code: "USD" },
+                      scale: 1,
+                      citation: secretCanaryCite,
+                      from: { kind: "cell", row: 1, column: 1 },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        {
+          type: record("wordBlock"),
+          attrs: fillCanaryAttrs("wordBlock", schema.nodes.wordBlock?.spec.attrs),
+        },
+        {
+          type: record("picture"),
+          attrs: fillCanaryAttrs("picture", schema.nodes.picture?.spec.attrs),
+        },
+        {
+          type: record("tableOfContents"),
+          attrs: fillCanaryAttrs("tableOfContents", schema.nodes.tableOfContents?.spec.attrs),
+        },
+        {
+          type: record("horizontalRule"),
+          attrs: fillCanaryAttrs("horizontalRule", schema.nodes.horizontalRule?.spec.attrs),
+        },
+        {
+          type: record("blockMath"),
+          attrs: fillCanaryAttrs("blockMath", schema.nodes.blockMath?.spec.attrs),
+        },
+        {
+          type: record("blockquote"),
+          attrs: fillCanaryAttrs("blockquote", schema.nodes.blockquote?.spec.attrs),
+          content: [{ type: "paragraph", content: [{ type: "text", text: "User quote" }] }],
+        },
+        {
+          type: record("codeBlock"),
+          attrs: fillCanaryAttrs("codeBlock", schema.nodes.codeBlock?.spec.attrs),
+          content: [{ type: "text", text: "const x = 1;" }],
+        },
+        {
+          type: record("bulletList"),
+          attrs: fillCanaryAttrs("bulletList", schema.nodes.bulletList?.spec.attrs),
+          content: [
+            {
+              type: record("listItem"),
+              attrs: fillCanaryAttrs("listItem", schema.nodes.listItem?.spec.attrs),
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Bullet item" }] }],
+            },
+          ],
+        },
+        {
+          type: record("orderedList"),
+          attrs: fillCanaryAttrs("orderedList", schema.nodes.orderedList?.spec.attrs),
+          content: [
+            {
+              type: "listItem",
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Ordered item" }] }],
+            },
+          ],
+        },
+        {
+          type: record("taskList"),
+          attrs: fillCanaryAttrs("taskList", schema.nodes.taskList?.spec.attrs),
+          content: [
+            {
+              type: record("taskItem"),
+              attrs: fillCanaryAttrs("taskItem", schema.nodes.taskItem?.spec.attrs),
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Task item" }] }],
+            },
+          ],
+        },
+        {
+          type: record("table"),
+          attrs: fillCanaryAttrs("table", schema.nodes.table?.spec.attrs),
+          content: [
+            {
+              type: record("tableRow"),
+              attrs: fillCanaryAttrs("tableRow", schema.nodes.tableRow?.spec.attrs),
+              content: [
+                {
+                  type: record("tableHeader"),
+                  attrs: fillCanaryAttrs("tableHeader", schema.nodes.tableHeader?.spec.attrs),
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Header" }] }],
+                },
+                {
+                  type: record("tableCell"),
+                  attrs: fillCanaryAttrs("tableCell", schema.nodes.tableCell?.spec.attrs),
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Plain cell" }] }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: record(QUESTION_BLOCK),
+          attrs: fillCanaryAttrs(QUESTION_BLOCK, schema.nodes[QUESTION_BLOCK]?.spec.attrs),
+          content: [{ type: "text", text: "User question" }],
+        },
+        {
+          type: record(ANSWER_BLOCK),
+          attrs: fillCanaryAttrs(ANSWER_BLOCK, schema.nodes[ANSWER_BLOCK]?.spec.attrs),
+          content: [{ type: "paragraph", content: [{ type: "text", text: "Answer body" }] }],
+        },
+        // Walled ComparisonTable (has a walled row -> title, instruction, questions, walled row & cell text/attrs all withheld).
+        {
+          type: record(COMPARISON_TABLE_NODE),
+          attrs: fillCanaryAttrs(
+            COMPARISON_TABLE_NODE,
+            schema.nodes[COMPARISON_TABLE_NODE]?.spec.attrs,
+          ),
+          content: [
+            {
+              type: record(COMPARISON_ROW_NODE),
+              attrs: { documentId: secretCanaryDoc.id, documentName: `RowDoc-${CANARY}` },
+              content: [
+                {
+                  type: record(COMPARISON_CELL_NODE),
+                  attrs: fillCanaryAttrs(
+                    COMPARISON_CELL_NODE,
+                    schema.nodes[COMPARISON_CELL_NODE]?.spec.attrs,
+                  ),
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: `WalledCellText-${CANARY}` }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        // Open ComparisonTable positive control (no walled rows while Library is loaded -> stays readable).
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: {
+            title: "Open Comparison Title",
+            instruction: "Open instruction",
+            questions: [{ id: "oq-1", text: "Open Q" }],
+          },
+          content: [
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: openDoc.id, documentName: "Open Report" },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "oq-1", status: "done" },
+                  content: [
+                    { type: "paragraph", content: [{ type: "text", text: "Open cell answer" }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        ...perMarkParagraphs,
+      ],
+    };
+
+    // Guardrail: fail if ANY node type in the Note schema is missing from the canary document.
+    expect([...coveredNodes].sort()).toEqual(Object.keys(schema.nodes).sort());
+    expect(allMarkNames.length).toBeGreaterThan(0);
+
+    const editor = mountEditor({ content, runs: [canaryRun.run], folderId: null });
+    const fullSlice = editor.state.doc.slice(0, editor.state.doc.content.size);
+
+    // 1. Copy path (`serializeForClipboard`)
+    const copied = editor.view.serializeForClipboard(fullSlice);
+    expect(copied.dom.innerHTML).not.toContain(CANARY);
+    expect(copied.text).not.toContain(CANARY);
+    expect(JSON.stringify(copied.slice.toJSON())).not.toContain(CANARY);
+
+    // Positive controls: plain User prose, plain User footnote, open ComparisonTable, and walled figure shown value survive.
+    expect(copied.dom.innerHTML).toContain("User prose");
+    expect(copied.dom.innerHTML).toContain("Plain user footnote");
+    expect(copied.dom.innerHTML).toContain("Open Comparison Title");
+    expect(copied.dom.innerHTML).toContain("Open cell answer");
+    expect(copied.dom.innerHTML).toContain("$1,828,400");
+    expect(copied.dom.innerHTML).toContain("Kept inside Vault");
+
+    // 2. Drag path (`dragstart` -> `dataTransfer`)
+    editor.commands.selectAll();
+    const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+    editor.view.posAtCoords = () => ({ pos: 1, inside: 0 });
+    const dragged: Record<string, string> = {};
+    const ViewEvent = editor.view.dom.ownerDocument.defaultView?.Event ?? Event;
+    const dragEvent = new ViewEvent("dragstart", { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dragEvent, "clientX", { value: 1 });
+    Object.defineProperty(dragEvent, "clientY", { value: 1 });
+    Object.defineProperty(dragEvent, "dataTransfer", {
+      value: {
+        files: [],
+        items: [],
+        types: [],
+        clearData: () => {},
+        setData: (type: string, value: string) => {
+          dragged[type] = value;
+        },
+        setDragImage: () => {},
+      },
+    });
+    try {
+      editor.view.dom.dispatchEvent(dragEvent);
+    } finally {
+      editor.view.posAtCoords = origPosAtCoords;
+    }
+    expect(dragged["text/html"]).toBeTruthy();
+    expect(dragged["text/html"] ?? "").not.toContain(CANARY);
+    expect(dragged["text/plain"] ?? "").not.toContain(CANARY);
+
+    // 3. Lone dropped node (`wordAtom` alone): empty sanitized slice must not fall back to raw doc text.
+    let atomPos = -1;
+    let atomSize = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "wordAtom" && atomPos < 0) {
+        atomPos = pos;
+        atomSize = node.nodeSize;
+        return false;
+      }
+      return true;
+    });
+    expect(atomPos).toBeGreaterThan(0);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, atomPos)),
+    );
+    const atomCopy = editor.view.serializeForClipboard(
+      editor.state.doc.slice(atomPos, atomPos + atomSize),
+    );
+    expect(atomCopy.dom.innerHTML).not.toContain(CANARY);
+    expect(atomCopy.text).toBe("");
+  });
+
+  // protects=closing a Note clears its last-copy record, restoring a copy requires our in-memory random HTML mark (not identical visible bytes alone), repeated pastes into the same open Note work, and every pasted Citation under a wall gets a fresh id whether or not the original still exists (#4059, R2 & R3); fails_when=closing the Note leaves restore active, byte-equal external HTML without our random mark restores, or a cut/deleted Citation keeps its old id on paste under a wall.
+  test("clears last-copy on Note close, requires random HTML mark for restore, and assigns fresh Citation ids under a wall (R2 & R3)", () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.settings = { language: "en" };
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    const editor = mountEditor({
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Val " },
+              {
+                type: CALCULATED_FIGURE_NODE,
+                attrs: {
+                  id: "fig-nonce-1",
+                  figure: formulaFigure(secretCitation, "$914,200", 914200, "$1,828,400"),
+                  analysisId: null,
+                },
+              },
+              { type: "text", text: " " },
+              {
+                type: CITATION_NODE,
+                attrs: { ...openCitation, id: "open-cite-orig-id" },
+              },
+              {
+                type: CITATION_NODE,
+                attrs: { ...secretCitation, id: "secret-cite-orig-id" },
+              },
+            ],
+          },
+          { type: "paragraph", content: [{ type: "text", text: "End: " }] },
+        ],
+      },
+      folderId: null,
+      mindId: "mind-r2-r3",
+    });
+
+    const hostDoc = editor.view.dom.ownerDocument;
+    const ViewEvent = hostDoc.defaultView?.Event ?? Event;
+    const makeClipboard = (initial: Record<string, string> = {}) => {
+      const bag: Record<string, string> = { ...initial };
+      return {
+        bag,
+        data: {
+          clearData: () => {
+            for (const key of Object.keys(bag)) delete bag[key];
+          },
+          getData: (type: string) => bag[type] ?? "",
+          setData: (type: string, value: string) => {
+            bag[type] = value;
+          },
+          files: [],
+          items: [],
+          types: Object.keys(bag),
+        },
+      };
+    };
+    const fire = (
+      target: Editor,
+      type: "copy" | "cut" | "paste",
+      clipboardData: ReturnType<typeof makeClipboard>["data"],
+    ) => {
+      const event = new ViewEvent(type, { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(event, "clipboardData", { value: clipboardData });
+      target.view.dom.dispatchEvent(event);
+    };
+    const countFigures = (target: Editor) => {
+      let n = 0;
+      target.state.doc.descendants((node) => {
+        if (node.type.name === CALCULATED_FIGURE_NODE) n += 1;
+        return true;
+      });
+      return n;
+    };
+    const citationIdsIn = (target: Editor) => {
+      const ids: unknown[] = [];
+      target.state.doc.descendants((node) => {
+        if (node.type.name === CITATION_NODE) ids.push(node.attrs.id ?? null);
+        return true;
+      });
+      return ids;
+    };
+
+    // 1. Copy first paragraph (figure + open Citation + secret Citation).
+    const firstEnd = editor.state.doc.child(0).nodeSize - 1;
+    editor.commands.setTextSelection({ from: 1, to: firstEnd });
+    const clip = makeClipboard();
+    fire(editor, "copy", clip.data);
+    const html = clip.bag["text/html"] ?? "";
+    const plain = clip.bag["text/plain"] ?? "";
+    // Clipboard carries a random copy mark and NEVER carries the original figure or Citation ids.
+    expect(html).toContain(`${INTERNAL_COPY_MARK_ATTRIBUTE}=`);
+    expect(html).not.toContain("data-figure");
+    expect(html).not.toContain("open-cite-orig-id");
+    expect(html).not.toContain("secret-cite-orig-id");
+
+    // 2. Forged/external clipboard with identical visible bytes EXCEPT without our random mark -> NO restore!
+    const strippedHtml = html.replace(
+      new RegExp(`<span[^>]*${INTERNAL_COPY_MARK_ATTRIBUTE}=[^>]*><\\/span>`, "gi"),
+      "",
+    );
+    expect(strippedHtml).not.toContain(`${INTERNAL_COPY_MARK_ATTRIBUTE}=`);
+    const forgedClip = makeClipboard({ "text/html": strippedHtml, "text/plain": plain });
+    const endParaStart = editor.state.doc.child(0).nodeSize + 1;
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    fire(editor, "paste", forgedClip.data);
+    expect(countFigures(editor)).toBe(1);
+    // Remove the forged paste from paragraph 2 so step 3's cut removes every Citation from `doc`.
+    editor.commands.deleteRange({ from: endParaStart, to: editor.state.doc.content.size - 1 });
+    editor.commands.insertContentAt(endParaStart, "End: ");
+    expect(citationIdsIn(editor)).toEqual(["open-cite-orig-id", "secret-cite-orig-id"]);
+
+    // 3. Re-copy and paste TWICE into the same open Note -> both pastes restore the figure, and even after deleting the original Citations (cut + paste), every pasted Citation gets a fresh id under a wall (R3)!
+    editor.commands.setTextSelection({ from: 1, to: firstEnd });
+    const cutClip = makeClipboard();
+    fire(editor, "cut", cutClip.data);
+    expect(countFigures(editor)).toBe(0);
+    expect(citationIdsIn(editor)).toHaveLength(0);
+
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    fire(editor, "paste", cutClip.data);
+    expect(countFigures(editor)).toBe(1);
+    const idsAfterFirstPaste = citationIdsIn(editor);
+    expect(idsAfterFirstPaste).toHaveLength(2);
+    expect(idsAfterFirstPaste).not.toContain("open-cite-orig-id");
+    expect(idsAfterFirstPaste).not.toContain("secret-cite-orig-id");
+    expect(idsAfterFirstPaste.every((id) => typeof id === "string" && id.length > 0)).toBe(true);
+
+    // Second paste of the same copy into the same open Note also works while the Note stays open.
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    fire(editor, "paste", cutClip.data);
+    expect(countFigures(editor)).toBe(2);
+    const idsAfterSecondPaste = citationIdsIn(editor);
+    expect(idsAfterSecondPaste).toHaveLength(4);
+    expect(new Set(idsAfterSecondPaste).size).toBe(4);
+
+    // 4. Close the Note (`destroy()`) -> clears last-copy record so reopening the same `mindId` does NOT restore!
+    editor.destroy();
+    const reopened = new Editor({
+      element: hostDoc.createElement("div") as unknown as HTMLElement,
+      editorProps: { handleScrollToSelection: () => true },
+      extensions: [
+        ...noteExtensions({ underWall: () => true }),
+        CopyCitations.configure({
+          figureRuns: () => [],
+          folderId: () => null,
+          mindId: () => "mind-r2-r3",
+        }),
+      ],
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Reopened: " }] }],
+      },
+    });
+    onTestFinished(() => reopened.destroy());
+    reopened.commands.setTextSelection(reopened.state.doc.content.size - 1);
+    fire(reopened, "paste", cutClip.data);
+    expect(countFigures(reopened)).toBe(0);
+    expect(JSON.stringify(reopened.getJSON())).not.toContain(INTERNAL_COPY_MARK_ATTRIBUTE);
+
+    // 5. Direct Citation schema check (`citationSchema.ts:41`): with `underWall: () => true` and NO CopyCitations,
+    // cutting a Citation (so the original is gone from `doc`) and pasting it still assigns a fresh id (R3).
+    const directEditor = new Editor({
+      element: hostDoc.createElement("div") as unknown as HTMLElement,
+      editorProps: { handleScrollToSelection: () => true },
+      extensions: [...noteExtensions({ underWall: () => true })],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: CITATION_NODE, attrs: { ...openCitation, id: "direct-cite-orig-id" } },
+            ],
+          },
+          { type: "paragraph", content: [{ type: "text", text: "Target: " }] },
+        ],
+      },
+    });
+    onTestFinished(() => directEditor.destroy());
+    const directClip = makeClipboard();
+    directEditor.commands.setTextSelection({
+      from: 1,
+      to: directEditor.state.doc.child(0).nodeSize - 1,
+    });
+    fire(directEditor, "cut", directClip.data);
+    expect(citationIdsIn(directEditor)).toHaveLength(0);
+    expect(directClip.bag["text/html"]).toContain('data-citation-id="direct-cite-orig-id"');
+    directEditor.commands.setTextSelection(directEditor.state.doc.content.size - 1);
+    fire(directEditor, "paste", directClip.data);
+    const directIds = citationIdsIn(directEditor);
+    expect(directIds).toHaveLength(1);
+    expect(directIds[0]).not.toBe("direct-cite-orig-id");
+    expect(typeof directIds[0]).toBe("string");
   });
 });

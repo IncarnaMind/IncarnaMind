@@ -34,6 +34,7 @@ import {
   reportDraftGrowth,
   subscribeNoteDrafts,
 } from "../noteDrafts";
+import { clearLastInternalCopy } from "./copyCitations";
 import { VisibleTextSelection } from "./myNotes";
 import { IncrementalDraftDom } from "./streamedDraftDom";
 import { blockAt } from "./writingPlace";
@@ -612,6 +613,7 @@ export const StreamedDraft = Extension.create<StreamedDraftOptions>({
                 return false;
               }
               event.preventDefault();
+              clearLastInternalCopy();
               event.clipboardData?.clearData();
               event.clipboardData?.setData("text/plain", "");
               event.clipboardData?.setData("text/html", "");

@@ -103,6 +103,7 @@ export function AnswerText({
   const editor = useEditor(
     {
       editable: false,
+      enableCoreExtensions: { clipboardTextSerializer: false },
       shouldRerenderOnTransaction: false,
       content: docOf(blocks),
       editorProps: editorPropsFor(label),

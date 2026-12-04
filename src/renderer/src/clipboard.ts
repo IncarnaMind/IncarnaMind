@@ -23,6 +23,7 @@ export function canWriteClipboardText(): boolean {
 }
 
 export async function writeClipboardText(text: string): Promise<void> {
+  clearLastInternalCopy();
   if (!canWriteClipboardText()) throw new Error("Clipboard unavailable");
   await navigator.clipboard.writeText(text);
   clearLastInternalCopy();
@@ -33,6 +34,7 @@ export async function writeClipboardHtml(
   plainText: string,
   options: { fallbackToText?: boolean } = {},
 ): Promise<void> {
+  clearLastInternalCopy();
   if (
     typeof ClipboardItem !== "undefined" &&
     typeof navigator !== "undefined" &&
@@ -57,6 +59,7 @@ export async function writeClipboardHtml(
 }
 
 export async function writeClipboardImage(blob: Blob): Promise<void> {
+  clearLastInternalCopy();
   await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
   clearLastInternalCopy();
 }
@@ -112,7 +115,7 @@ export async function copyEditorNode(editor: Editor, node: ProseMirrorNode): Pro
   for (const run of dom.querySelectorAll(".citation-glue")) run.replaceWith(...run.childNodes);
   const noticed = takeCopyNotice(dom);
   const html = withoutInertBrackets(wordFootnoteHtml(dom.innerHTML));
-  const plain = withoutInertBrackets(text.trim());
+  const plain = html === "" ? "" : withoutInertBrackets(text.trim());
   await writeClipboardHtml(html, plain, { fallbackToText: true });
   if (noticed) reportCopyNotice();
 }
