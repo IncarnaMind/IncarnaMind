@@ -43,7 +43,7 @@ function structured<T>(result: unknown): T {
   return structuredContent as T;
 }
 
-const withoutHandles = (text: string) => text.replace(/\[cite:[a-z0-9]+\.\d+\]\s*/g, "");
+const withoutHandles = (text: string) => text.replace(/\[:\d+\.\d+[a-z]{2}\]\s*/g, "");
 
 /**
  * Multi-line Document whose Passage 0 ends with emoji-heavy lines so the last Passage overlaps ~10
@@ -114,7 +114,7 @@ async function readWholeInParts(
         ? doc.text
         : (doc.passages ?? []).map((each) => each.text).join("\n\n");
     if (cited) {
-      handles.push(...(raw.match(/\[cite:[a-z0-9]+\.\d+\]/g) ?? []));
+      handles.push(...(raw.match(/\[:\d+\.\d+[a-z]{2}\]/g) ?? []));
     }
     chunks.push(cited ? withoutHandles(raw) : raw);
   }

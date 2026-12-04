@@ -1,21 +1,41 @@
 /**
- * Inline citations carried inside `propose_changes`, `create_mind`, and `save_as_word` (#3753):
- * - sentence handles from `cited: true` (`[cite:<handle>.<n>]`, plus lists/ranges such as
+ * Inline citations carried inside `propose_changes`, `create_mind`, and `save_as_word` (#3753, #4065):
+ * - short sentence handles from `cited: true` (`[:P.Sxx]`, plus comma lists such as
+ *   `[:7.2ka, 7.3bd]` or `[:7.2ka, .3bd]`)
+ * - legacy sentence handles (`[cite:<handle>.<n>]`, plus lists/ranges such as
  *   `[cite:<handle>.2-3]` or `[cite:<handle>.2, <handle>.3]`)
  * - inline exact quotes (`[cite:passageId: exact quote]` or `[cite:path: exact quote]`, with
  *   ASCII or full-width `:`/`：` and `|`/`｜` separators)
- * Every non-minted `[cite:…]` tag (including malformed or unclosed tags and bare handles without
- * `.n`) is parsed and either confirmed word-for-word into real minted tokens or stripped cleanly
- * with a plain-words report so no raw `[cite:…]` text or `[quote not found]` lands in the Note.
+ * Every non-minted citation tag (including malformed or unclosed tags and slipped short handles)
+ * is parsed and either confirmed word-for-word into real minted tokens or stripped cleanly with a
+ * plain-words report so no raw handle or `[quote not found]` lands in the Note.
+ *
+ * Known limit (#4065): prose outside Markdown code spans and fenced code blocks that looks like a
+ * short handle or slipped handle (for example `[:1.2ka]` or `[:1.2]`) is treated as a handle —
+ * stripped when it does not resolve and always reported back to the caller, never silently removed.
+ * Code spans (`` `[:1.2ka]` ``) and fenced code blocks stay literal.
  */
 
+import { shortSentenceTag } from "./shortCiteHandles";
+
 export interface SentenceRef {
+  /** Legacy 5-6 char passage handle, or stringified passage number for short handles. */
   handle: string;
   index: number;
+  /** Present on short handles (`[:P.Sxx]`, #4065). */
+  passageNumber?: number;
+  check?: string;
 }
 
 export type ParsedInlineTag =
-  | { kind: "sentence"; handle: string; index: number; raw: string }
+  | {
+      kind: "sentence";
+      handle: string;
+      index: number;
+      passageNumber?: number;
+      check?: string;
+      raw: string;
+    }
   | { kind: "sentence-list"; refs: readonly SentenceRef[]; raw: string }
   | { kind: "passage"; ref: string; quote: string; raw: string }
   | { kind: "file"; ref: string; quote: string; raw: string }
@@ -27,15 +47,83 @@ const MINTED_TOKEN_INNER = /^[a-z0-9]{8}$/;
 export const SENTENCE_REF_INNER = /^([a-z2-9]{5,6})\.([1-9]\d{0,4})$/;
 export const SENTENCE_REF_TAG = /^\[cite:([a-z2-9]{5,6})\.([1-9]\d{0,4})\]$/;
 export const SENTENCE_REF_GLOBAL = /\[cite:([a-z2-9]{5,6})\.([1-9]\d{0,4})\]/g;
-export const CITATION_OR_HANDLE_TAG = /\[cite:([a-z0-9]{1,32}|[a-z2-9]{5,6}\.[1-9]\d{0,4})\]/g;
-export const CITATION_OR_HANDLE_EXACT = /^\[cite:([a-z0-9]{1,32}|[a-z2-9]{5,6}\.[1-9]\d{0,4})\]$/;
+export const SHORT_SENTENCE_REF_INNER = /^([1-9]\d{0,8})\.([1-9]\d{0,4})([a-z]{2})$/;
+export const SHORT_SENTENCE_REF_TAG = /^\[:([1-9]\d{0,8})\.([1-9]\d{0,4})([a-z]{2})\]$/;
+export const SHORT_SENTENCE_REF_GLOBAL = /\[:([1-9]\d{0,8})\.([1-9]\d{0,4})([a-z]{2})\]/g;
+export const CITATION_OR_HANDLE_TAG =
+  /\[(?:cite:([a-z0-9]{1,32}|[a-z2-9]{5,6}\.[1-9]\d{0,4})|:([1-9]\d{0,8}\.[1-9]\d{0,4}[a-z]{2}))\]/g;
+export const CITATION_OR_HANDLE_EXACT =
+  /^\[(?:cite:([a-z0-9]{1,32}|[a-z2-9]{5,6}\.[1-9]\d{0,4})|:([1-9]\d{0,8}\.[1-9]\d{0,4}[a-z]{2}))\]$/;
 
 const LIST_ITEM_WITH_HANDLE =
   /^([a-z2-9]{5,6})\.([1-9]\d{0,4})(?:\s*[-–—]\s*(?:([a-z2-9]{5,6})\.)?([1-9]\d{0,4}))?$/;
 const LIST_ITEM_SHORTHAND = /^\.?([1-9]\d{0,4})(?:\s*[-–—]\s*\.?([1-9]\d{0,4}))?$/;
+const SHORT_LIST_SHORTHAND = /^\.?([1-9]\d{0,4})([a-z]{2})$/;
+const SHORT_HANDLE_LOOKALIKE = /^\d+(?:\.\d*|[a-z]|[-_,;:][1-9]\d*[a-z]{1,3}$)/i;
+const SHORT_UNCLOSED_LOOKALIKE = /^\d+\.\d/;
 const MAX_RANGE_SPAN = 20;
 const MAX_LIST_REFS = 40;
+const MAX_SHORT_TAG_LENGTH = 600;
 const QUOTE_SEPARATORS = new Set([":", "：", "|", "｜"]);
+
+/** Extracts the inner token from a bracketed `[cite:…]` or `[:P.Sxx]` tag, or returns `raw` trimmed. */
+export function extractCitationToken(raw: string): string {
+  const trimmed = raw.trim();
+  const match = CITATION_OR_HANDLE_EXACT.exec(trimmed);
+  return match?.[1] ?? match?.[2] ?? trimmed;
+}
+
+/** Extracts every unique inner token from `[cite:…]` and `[:P.Sxx]` tags in `text`. */
+export function extractCitationTokens(text: string): string[] {
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  for (const match of text.matchAll(CITATION_OR_HANDLE_TAG)) {
+    const token = match[1] ?? match[2];
+    if (token && !seen.has(token)) {
+      seen.add(token);
+      tokens.push(token);
+    }
+  }
+  return tokens;
+}
+
+/** Parses a single sentence handle in either short (`[:P.Sxx]` / `P.Sxx`) or legacy (`[cite:h.S]` / `h.S`) form. */
+export function parseSentenceHandle(input: string): SentenceRef | null {
+  const trimmed = input.trim();
+  const shortMatch = SHORT_SENTENCE_REF_TAG.exec(trimmed) ?? SHORT_SENTENCE_REF_INNER.exec(trimmed);
+  if (shortMatch?.[1] && shortMatch[2] && shortMatch[3]) {
+    return {
+      handle: shortMatch[1],
+      index: Number(shortMatch[2]),
+      passageNumber: Number(shortMatch[1]),
+      check: shortMatch[3],
+    };
+  }
+  const legacyMatch = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
+  if (legacyMatch?.[1] && legacyMatch[2]) {
+    return {
+      handle: legacyMatch[1],
+      index: Number(legacyMatch[2]),
+    };
+  }
+  return null;
+}
+
+/** Formats a parsed `SentenceRef` back to its canonical bracketed handle form. */
+export function sentenceRefTag(ref: SentenceRef): string {
+  if (ref.passageNumber !== undefined && ref.check !== undefined) {
+    return shortSentenceTag(ref.passageNumber, ref.index, ref.check);
+  }
+  return `[cite:${ref.handle}.${ref.index}]`;
+}
+
+/** Collision-free lookup key distinguishing short handles (including check bigram) from legacy ones. */
+export function sentenceRefKey(ref: SentenceRef): string {
+  if (ref.passageNumber !== undefined && ref.check !== undefined) {
+    return `short\u0000${ref.passageNumber}\u0000${ref.index}\u0000${ref.check}`;
+  }
+  return `legacy\u0000${ref.handle}\u0000${ref.index}`;
+}
 
 const looksLikePath = (ref: string) =>
   ref.startsWith("/") || ref.startsWith("~") || WINDOWS_DRIVE.test(ref) || ref.includes("\\");
@@ -145,8 +233,12 @@ function matchInlineTag(
       return { tag: { kind: "malformed", raw: source.slice(at, stop) }, end: stop };
     }
     if (ch === "[") {
-      // A new `[cite:` before the current tag closes means the earlier tag had an unbalanced `[`.
-      if (!isEscaped(source, i) && source.startsWith("[cite:", i)) {
+      // A new `[cite:` or short `[:P.Sxx]` before the current tag closes means an unbalanced `[`.
+      if (
+        !isEscaped(source, i) &&
+        (source.startsWith("[cite:", i) ||
+          (source.startsWith("[:", i) && SHORT_HANDLE_LOOKALIKE.test(source.slice(i + 2, i + 16))))
+      ) {
         const raw = source.slice(at, i).trimEnd();
         return { tag: { kind: "malformed", raw }, end: i };
       }
@@ -237,6 +329,117 @@ function matchInlineTag(
   return { tag: { kind: "malformed", raw }, end };
 }
 
+function parseShortSentenceList(inner: string): SentenceRef[] | null {
+  const parts = inner
+    .split(/[,，、;；]+/)
+    .map((each) => each.trim())
+    .filter((each) => each !== "");
+  if (parts.length < 2) return null;
+  const refs: SentenceRef[] = [];
+  let lastPassage: number | null = null;
+  for (const part of parts) {
+    const full = SHORT_SENTENCE_REF_INNER.exec(part);
+    if (full?.[1] && full[2] && full[3]) {
+      const passageNumber = Number(full[1]);
+      refs.push({
+        handle: full[1],
+        index: Number(full[2]),
+        passageNumber,
+        check: full[3],
+      });
+      if (refs.length > MAX_LIST_REFS) return null;
+      lastPassage = passageNumber;
+      continue;
+    }
+    const short = lastPassage !== null ? SHORT_LIST_SHORTHAND.exec(part) : null;
+    if (short?.[1] && short[2] && lastPassage !== null) {
+      refs.push({
+        handle: String(lastPassage),
+        index: Number(short[1]),
+        passageNumber: lastPassage,
+        check: short[2],
+      });
+      if (refs.length > MAX_LIST_REFS) return null;
+      continue;
+    }
+    return null;
+  }
+  return refs.length > 0 ? refs : null;
+}
+
+/**
+ * Parses a short handle tag (`[:P.Sxx]`, a comma list of them, or a slipped handle attempt)
+ * starting at `at`. Leaves non-handle bracketed text such as POSIX classes (`[:alpha:]`),
+ * smileys (`[:)]`), or bare numbers (`[:30]`) untouched (#4065).
+ */
+function matchShortInlineTag(
+  source: string,
+  at: number,
+): { tag: ParsedInlineTag; end: number } | null {
+  if (!source.startsWith("[:", at)) return null;
+  const innerStart = at + 2;
+  const limit = Math.min(source.length, at + MAX_SHORT_TAG_LENGTH);
+  let i = innerStart;
+  let end = -1;
+  while (i < limit) {
+    const ch = source[i];
+    if (ch === "\n") {
+      const stop = i > at && source[i - 1] === "\r" ? i - 1 : i;
+      const inner = source.slice(innerStart, stop);
+      return SHORT_UNCLOSED_LOOKALIKE.test(inner)
+        ? { tag: { kind: "malformed", raw: source.slice(at, stop) }, end: stop }
+        : null;
+    }
+    if (
+      ch === "[" &&
+      !isEscaped(source, i) &&
+      (source.startsWith("[cite:", i) || source.startsWith("[:", i))
+    ) {
+      const raw = source.slice(at, i).trimEnd();
+      const inner = raw.slice(2);
+      return SHORT_UNCLOSED_LOOKALIKE.test(inner)
+        ? { tag: { kind: "malformed", raw }, end: i }
+        : null;
+    }
+    if (ch === "]" && !isEscaped(source, i)) {
+      end = i + 1;
+      break;
+    }
+    i++;
+  }
+  if (end === -1) {
+    const inner = source.slice(innerStart, limit);
+    return SHORT_UNCLOSED_LOOKALIKE.test(inner)
+      ? { tag: { kind: "malformed", raw: source.slice(at, limit) }, end: limit }
+      : null;
+  }
+
+  const raw = source.slice(at, end);
+  const inner = source.slice(innerStart, end - 1);
+  const single = SHORT_SENTENCE_REF_INNER.exec(inner);
+  if (single?.[1] && single[2] && single[3]) {
+    return {
+      tag: {
+        kind: "sentence",
+        handle: single[1],
+        index: Number(single[2]),
+        passageNumber: Number(single[1]),
+        check: single[3],
+        raw,
+      },
+      end,
+    };
+  }
+  const list = parseShortSentenceList(inner);
+  if (list) {
+    return { tag: { kind: "sentence-list", refs: list, raw }, end };
+  }
+  if (SHORT_HANDLE_LOOKALIKE.test(inner.trim())) {
+    return { tag: { kind: "malformed", raw }, end };
+  }
+  return null;
+}
+
 function isEscaped(source: string, at: number): boolean {
   let slashes = 0;
   for (let i = at - 1; i >= 0 && source[i] === "\\"; i--) slashes++;
@@ -270,7 +473,9 @@ function scanOne(
     while (trimmed > 0 && (out[trimmed - 1] === " " || out[trimmed - 1] === "\t")) trimmed--;
     const trailing = out.slice(trimmed);
     const keepHardBreak = atLineEnd && /^ {2,}$/.test(trailing);
-    const followedByNextTag = after < source.length && source.startsWith("[cite:", after);
+    const followedByNextTag =
+      after < source.length &&
+      (source.startsWith("[cite:", after) || source.startsWith("[:", after));
     if (!keepHardBreak) {
       out = out.slice(0, trimmed);
       if (
@@ -329,8 +534,12 @@ function scanOne(
       at += ticks;
       continue;
     }
-    if (ch === "[" && !isEscaped(source, at) && source.startsWith("[cite:", at)) {
-      const matched = matchInlineTag(source, at, lineUnclosedBrackets, inTableRow);
+    if (ch === "[" && !isEscaped(source, at)) {
+      const matched = source.startsWith("[cite:", at)
+        ? matchInlineTag(source, at, lineUnclosedBrackets, inTableRow)
+        : source.startsWith("[:", at)
+          ? matchShortInlineTag(source, at)
+          : null;
       if (matched) {
         if (replace === null) {
           found.push(matched.tag);

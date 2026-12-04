@@ -1239,7 +1239,10 @@ export function selectedForRequest(
  * and a reply leaves them out until it shows them as chips too.
  */
 export const withoutCitations = (reply: string) =>
-  reply.replace(/\s?\[cite:(?:[^\]\n[]|\[[^\]\n]*\])*(?:\]|$)/g, "");
+  reply.replace(
+    /\s?(?:\[cite:(?:[^\]\n[]|\[[^\]\n]*\])*(?:\]|$)|\[:\d+(?:$|(?:\.\d*|[a-zA-Z])[^\]\n[]*(?:\]|$)))/g,
+    "",
+  );
 
 /** The first words of a reply, as one line: its Markdown marks gone. */
 export const firstWordsOf = (reply: string): string =>
