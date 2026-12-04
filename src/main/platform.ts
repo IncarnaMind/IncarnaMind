@@ -7,7 +7,6 @@ import { connect } from "node:net";
 import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { app, net, safeStorage, session, shell } from "electron";
-import { Agent, fetch as undiciFetch } from "undici";
 import {
   type AnalysisRuntime,
   type AudioCapture,
@@ -770,14 +769,27 @@ function webStandIn(): CoreAdapters["web"] {
 
 /** Test builds: a page saved by its address is fetched from the stand-in too, whatever its host. */
 function standInPageFetch(port: number): PageFetch {
-  const agent = new Agent({
-    connect: (_options, callback) => {
-      const socket = connect(port, "127.0.0.1");
-      socket.once("connect", () => callback(null, socket));
-      socket.once("error", (failure) => callback(failure, null));
-    },
-  });
-  return (address, init) => undiciFetch(address, { ...init, dispatcher: agent });
+  let pending: Promise<{
+    agent: import("undici").Agent;
+    undiciFetch: typeof import("undici").fetch;
+  }> | null = null;
+  const load = () => {
+    pending ??= import("undici").then(({ Agent, fetch: undiciFetch }) => ({
+      agent: new Agent({
+        connect: (_options, callback) => {
+          const socket = connect(port, "127.0.0.1");
+          socket.once("connect", () => callback(null, socket));
+          socket.once("error", (failure) => callback(failure, null));
+        },
+      }),
+      undiciFetch,
+    }));
+    return pending;
+  };
+  return async (address, init) => {
+    const { agent, undiciFetch } = await load();
+    return undiciFetch(address, { ...init, dispatcher: agent });
+  };
 }
 
 /**

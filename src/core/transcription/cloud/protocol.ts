@@ -14,3 +14,15 @@ export const ELEVENLABS_MODEL = "scribe_v2_realtime";
 export const SPEECHMATICS_MODEL = "enhanced";
 export const GLADIA_MODEL = "solaria-1";
 export const XAI_STT_MODEL = "grok-voice-transcribe-2.0";
+
+/** The header a service reads the key from, and what comes before the key in it. */
+export interface CloudAuth {
+  header: string;
+  prefix: string;
+}
+
+export const BEARER: CloudAuth = { header: "Authorization", prefix: "Bearer " };
+
+/** No header at all for an empty key: a server of the User's own may take none. */
+export const authHeaders = (apiKey: string, auth: CloudAuth = BEARER): Record<string, string> =>
+  apiKey === "" ? {} : { [auth.header]: `${auth.prefix}${apiKey}` };

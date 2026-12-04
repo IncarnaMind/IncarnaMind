@@ -27,7 +27,7 @@ import {
   type ToolSet,
   tool,
 } from "ai";
-import Ajv, { type ValidateFunction } from "ajv";
+import type { default as AjvInstance, ValidateFunction } from "ajv";
 import { escapedInStrings } from "../../shared/jsonText";
 import type { ChatLanguageModel } from "../providers/models";
 import {
@@ -74,18 +74,34 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
  * and `coerceTypes`, which also takes text as the number or true/false a
  * schema wants, and null as any of these).
  */
-const ajv = new Ajv({
-  allErrors: true,
-  strict: false,
-  coerceTypes: true,
-  validateFormats: false,
-  logger: false,
-});
+let ajvPromise: Promise<AjvInstance> | null = null;
+
+function loadAjv(): Promise<AjvInstance> {
+  ajvPromise ??= import("ajv")
+    .then(
+      ({ default: Ajv }) =>
+        new Ajv({
+          allErrors: true,
+          strict: false,
+          coerceTypes: true,
+          validateFormats: false,
+          logger: false,
+        }),
+    )
+    .catch((error: unknown) => {
+      ajvPromise = null;
+      throw error;
+    });
+  return ajvPromise;
+}
 
 /** Compiled schemas, by their JSON: null for one Ajv can't compile, whose calls go unchecked. */
 const validators = new Map<string, ValidateFunction | null>();
 
-function validatorFor(schema: Record<string, unknown>): ValidateFunction | null {
+async function validatorFor(
+  schema: Record<string, unknown>,
+): Promise<{ ajv: AjvInstance; validate: ValidateFunction | null }> {
+  const ajv = await loadAjv();
   const key = JSON.stringify(schema);
   let validate = validators.get(key);
   if (validate === undefined) {
@@ -96,7 +112,7 @@ function validatorFor(schema: Record<string, unknown>): ValidateFunction | null 
     }
     validators.set(key, validate);
   }
-  return validate;
+  return { ajv, validate };
 }
 
 function readJsonText(value: unknown): unknown {
@@ -154,8 +170,8 @@ function forTool(input: Record<string, unknown>, schema: Record<string, unknown>
  */
 function checkedSchema(schema: Record<string, unknown>) {
   return jsonSchema<Record<string, unknown>>(schema, {
-    validate: (value) => {
-      const validate = validatorFor(schema);
+    validate: async (value) => {
+      const { ajv, validate } = await validatorFor(schema);
       if (!validate || validate(isPlainObject(value) ? asMeant(value, schema) : value)) {
         return { success: true, value: value as Record<string, unknown> };
       }
