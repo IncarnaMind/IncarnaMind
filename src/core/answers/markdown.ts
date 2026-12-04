@@ -32,18 +32,21 @@ import {
 export interface MarkdownOptions {
   /** The text may continue: hold back, or close, what is unfinished at its end. */
   streaming?: boolean;
+  /** While streaming, draw a table row only once its line ends (`\n`) (#4046). */
+  completeTableRows?: boolean;
 }
 
 /** Markdown as Blocks; at least one (an empty paragraph). */
 export function markdownToBlocks(markdown: string, options: MarkdownOptions = {}): NodeJSON[] {
   const streaming = options.streaming ?? false;
+  const completeTableRows = options.completeTableRows ?? false;
   let text = markdown.replace(/\r\n?/g, "\n");
   if (streaming) {
     // A last line that is only the start of a marker ("1", "-", "##", "``", "$") could still become anything.
     const lineStart = text.lastIndexOf("\n") + 1;
     if (PARTIAL_MARKER.test(text.slice(lineStart))) text = text.slice(0, lineStart);
   }
-  const blocks = parseBlocks(text.split("\n"), streaming);
+  const blocks = parseBlocks(text.split("\n"), streaming, completeTableRows);
   return blocks.length > 0 ? blocks : [{ type: "paragraph" }];
 }
 
@@ -121,7 +124,11 @@ function tablePending(lines: readonly string[], i: number, open: boolean): boole
 }
 
 /** `open`: the last line may continue, so what ends there is unfinished. */
-function parseBlocks(lines: readonly string[], open: boolean): NodeJSON[] {
+function parseBlocks(
+  lines: readonly string[],
+  open: boolean,
+  completeTableRows = false,
+): NodeJSON[] {
   const blocks: NodeJSON[] = [];
   /** A `\[` before this line has no `\]` before its blank line, so it is text without looking again (#2438). */
   let noCloserUntil = 0;
@@ -153,6 +160,7 @@ function parseBlocks(lines: readonly string[], open: boolean): NodeJSON[] {
       const inner = parseBlocks(
         lines.slice(i + 1, end).map((each) => dedent(each, width)),
         open && end >= lines.length,
+        completeTableRows,
       );
       const [first] = inner;
       if (first?.type === "orderedList") first.attrs = { ...first.attrs, startLevel: level };
@@ -251,7 +259,7 @@ function parseBlocks(lines: readonly string[], open: boolean): NodeJSON[] {
     if (tablePending(lines, i, open)) break;
     const align = tableStart(lines, i);
     if (align) {
-      const table = parseTable(lines, i, align, open);
+      const table = parseTable(lines, i, align, open, completeTableRows);
       blocks.push(table.block);
       i = table.next;
       continue;
@@ -273,7 +281,7 @@ function parseBlocks(lines: readonly string[], open: boolean): NodeJSON[] {
         else break;
         i++;
       }
-      const content = parseBlocks(quoted, open && i >= lines.length);
+      const content = parseBlocks(quoted, open && i >= lines.length, completeTableRows);
       blocks.push({
         type: "blockquote",
         content: content.length ? content : [{ type: "paragraph" }],
@@ -282,7 +290,7 @@ function parseBlocks(lines: readonly string[], open: boolean): NodeJSON[] {
     }
 
     if (LIST_ITEM.test(line)) {
-      const list = parseList(lines, i, open);
+      const list = parseList(lines, i, open, completeTableRows);
       blocks.push(list.block);
       i = list.next;
       continue;
@@ -318,6 +326,7 @@ function parseTable(
   start: number,
   align: readonly TableAlign[],
   open: boolean,
+  completeTableRows = false,
 ): { block: NodeJSON; next: number } {
   const rows = [tableRow(lines[start] as string, align, true, false)];
   let i = start + 2;
@@ -325,12 +334,22 @@ function parseTable(
     const line = lines[i] as string;
     if (isBlank(line) || !hasTablePipe(line) || startsBlock(line)) break;
     const writing = open && i === lines.length - 1;
+    if (writing && completeTableRows) break;
     if (!writing || tableCellRanges(line).some((cell) => cell.end > cell.start)) {
       rows.push(tableRow(line, align, false, writing));
     }
     i++;
   }
   return { block: { type: "table", content: rows }, next: i };
+}
+
+/** Parses one complete table row line into its TipTap JSON row node (#4046). */
+export function parseTableRow(
+  line: string,
+  align: readonly TableAlign[],
+  header = false,
+): NodeJSON {
+  return tableRow(line, align, header, false);
 }
 
 /**
@@ -430,6 +449,7 @@ function parseList(
   lines: readonly string[],
   start: number,
   open: boolean,
+  completeTableRows = false,
 ): { block: NodeJSON; next: number } {
   const firstMarker = listMarker(lines[start] as string) as ListMarker;
   const ordered = isOrdered(firstMarker.marker);
@@ -467,7 +487,7 @@ function parseList(
       }
       i++;
     }
-    const content = parseBlocks(itemLines, open && i >= lines.length);
+    const content = parseBlocks(itemLines, open && i >= lines.length, completeTableRows);
     if (content[0]?.type !== "paragraph") content.unshift({ type: "paragraph" });
     items.push({ type: "listItem", content });
 

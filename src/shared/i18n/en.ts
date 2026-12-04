@@ -10138,6 +10138,7 @@ export const en = {
   "noteAsk.doing.read_mind.any": "Reading the note",
   "noteAsk.doing.search.any": "Searching your Documents",
   "noteAsk.doing.propose_changes.any": "Writing the change",
+  "noteDraft.goToWriting": "Go to writing",
   "noteAsk.doing.create_mind.any": "Writing a new note",
   "noteAsk.doing.own.command": "Running a command",
   "noteAsk.doing.own.write": "Writing a file",

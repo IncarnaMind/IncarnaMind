@@ -1927,6 +1927,33 @@
     position: relative;
     margin-left: auto;
   }
+  /* Quiet control at the Note's foot when the User scrolled away from a live streamed write (#4046). */
+  .mind-go-to-writing {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-inline: auto;
+    padding: 4px 10px;
+    border: 1px solid var(--color-rule);
+    border-radius: 9999px;
+    background: var(--color-sheet);
+    font-family: var(--font-sans);
+    font-size: var(--text-small);
+    line-height: 20px;
+    color: var(--color-ink-secondary);
+    cursor: pointer;
+    pointer-events: auto;
+
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+  }
   .note-check-frame {
     position: relative;
   }
@@ -6712,6 +6739,63 @@
   /* The paragraph the assistant is writing anew, until its change is in (#202). */
   .mind-rewriting {
     color: var(--color-ink-meta);
+  }
+  /* A straight-in replacement hides the old block without touching the document (#4046). */
+  .mind-editor .mind-rewriting-hidden.mind-rewriting-hidden {
+    display: none;
+  }
+  /*
+   * Render-only streamed draft filling a Note while `propose_changes` is being written (#4046):
+   * unsettled text in ink-meta (≥4.5:1 light & dark), zero decorative motion, mirroring `.mind-editor`'s
+   * exact block spacing and Word look so landing swaps with zero jump.
+   */
+  .mind-editor > .mind-streamed-draft {
+    color: var(--color-ink-meta);
+    user-select: none;
+    pointer-events: none;
+
+    :where(th) {
+      color: var(--color-ink-meta);
+    }
+    :where(code, blockquote, .code-block > pre) {
+      color: var(--color-ink-meta);
+    }
+    [data-word-look] {
+      color: var(--color-ink-meta);
+    }
+  }
+  :where(.mind-editor > .mind-streamed-draft) > * {
+    margin-block: 0;
+    margin-top: var(--block-gap);
+  }
+  :where(.mind-editor > .mind-streamed-draft) > * + * {
+    --block-gap: 16px;
+  }
+  :where(.mind-editor > .mind-streamed-draft) > * + :is(h1, h2, h3, h4, h5, h6) {
+    --block-gap: 32px;
+  }
+  :where(.mind-editor > .mind-streamed-draft) > hr {
+    margin-block: 28px;
+  }
+  :where(.mind-editor > .mind-streamed-draft) > .tableWrapper + * {
+    margin-top: var(--block-gap);
+  }
+  .mind-editor > * + .mind-streamed-draft--heading-first {
+    --block-gap: 32px;
+  }
+  /* Taking the first visible block's place, or a Word-look paragraph's, adds no extra top gap. */
+  .mind-editor > .mind-rewriting-hidden:first-child + .mind-streamed-draft,
+  .mind-editor > .mind-rewriting-hidden.note-tab-start + .mind-streamed-draft,
+  .mind-editor > .mind-streamed-draft--first.mind-streamed-draft--first,
+  .mind-editor > .mind-streamed-draft--word-look.mind-streamed-draft--word-look {
+    --block-gap: 0px;
+  }
+  .mind-editor > .mind-streamed-draft.proposal-node--insert.mind-streamed-draft--waiting {
+    color: var(--color-ink-meta);
+  }
+  .mind-editor-frame:has(.mind-streamed-draft) .end-hint,
+  .mind-editor:has(> .mind-streamed-draft) > :is(p, h1).is-empty::before {
+    display: none;
   }
   /* Being written: a pulsing accent dot. Waiting for approval: an attention dot. */
   .answer-writing {

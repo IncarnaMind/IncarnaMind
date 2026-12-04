@@ -47,6 +47,7 @@ export function keptBytes(max: number): KeptBytes {
   let words: string | null = null;
   let wordsCounted = 0;
   const steps = new Set<string>();
+  const draftBytes = new Map<string, number>();
   const add = (piece: string) => {
     if (!whole) bytes += bytesOf(piece) + ENTRY_BYTES;
   };
@@ -98,6 +99,20 @@ export function keptBytes(max: number): KeptBytes {
           return;
         case "models":
           hold("models", bytesOf(JSON.stringify(step.models)));
+          return;
+        case "draft": {
+          let added = 0;
+          for (const change of step.changes) {
+            if (change.textDelta) added += bytesOf(change.textDelta);
+          }
+          const next = (draftBytes.get(step.callId) ?? 0) + added;
+          draftBytes.set(step.callId, next);
+          hold(`draft ${step.callId}`, next);
+          return;
+        }
+        case "draftEnd":
+          draftBytes.delete(step.callId);
+          hold(`draft ${step.callId}`, 0);
           return;
         case "heard":
         case "compacting":

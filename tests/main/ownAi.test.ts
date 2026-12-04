@@ -21,7 +21,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
-import type { NoteAnswer } from "../../src/core/api";
+import { createStreamedDrafts } from "../../src/core/agents/streamedDrafts";
+import type { NoteAnswer, NoteDraftEvent } from "../../src/core/api";
 import { runClaudeCodeTurn } from "../../src/main/claudeCode";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { keptBytes } from "../../src/main/keptBytes";
@@ -4067,6 +4068,19 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
         input: { citations: [{ passageId: "p-one", quote: "the kickoff call" }] },
       },
       { kind: "tool", name: "propose_changes" },
+      {
+        kind: "draft",
+        callId: "call-1-2",
+        mindId: "m1",
+        version: "v1",
+        changes: [
+          {
+            index: 0,
+            paragraph: "¶0+",
+            textDelta: "# Onboarding\n\nData migration was hard",
+          },
+        ],
+      },
       { kind: "writing", tool: "propose_changes", text: "Data migration was hard" },
     ]);
   });
@@ -4997,5 +5011,141 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       expect(nonExemptSteps.length).toBeGreaterThan(0);
       expect(steps.some((s) => s.kind === "own" && s.conversationOnly === true)).toBe(false);
     }
+  }, 30_000);
+
+  // protects=successive streamed propose_changes messages without a provider id receive distinct invented callIds within a run so closing/landing the first never drops the second's deltas, while provider ids stay verbatim (#4046); fails_when=ownAi reuses call-0 across messages lacking block.id
+  it("invents distinct draft callIds for successive no-id messages at index 0 while preserving provider ids (#4046)", async () => {
+    const firstInput = JSON.stringify({
+      mindId: "mind-1",
+      version: "v1",
+      changes: [{ paragraph: "¶end+", text: "First streamed paragraph." }],
+    });
+    const secondInput = JSON.stringify({
+      mindId: "mind-1",
+      version: "v2",
+      changes: [{ paragraph: "¶end+", text: "Second streamed paragraph." }],
+    });
+    const thirdInput = JSON.stringify({
+      mindId: "mind-1",
+      version: "v3",
+      changes: [{ paragraph: "¶end+", text: "Third streamed paragraph." }],
+    });
+
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        const part = (event) => say({ type: "stream_event", event });
+        const streamCall = (raw, id) => {
+          part({ type: "message_start", message: {} });
+          part({
+            type: "content_block_start",
+            index: 0,
+            content_block: {
+              type: "tool_use",
+              ...(id !== undefined ? { id } : {}),
+              name: "mcp__incarnamind__propose_changes",
+              input: {},
+            },
+          });
+          part({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: raw } });
+          part({ type: "content_block_stop", index: 0 });
+        };
+        let first = true;
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user" || !first) return;
+          first = false;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["mcp__incarnamind__propose_changes"]))});
+          streamCall(${JSON.stringify(firstInput)});
+          streamCall(${JSON.stringify(secondInput)});
+          streamCall(${JSON.stringify(thirdInput)}, "toolu_real_3");
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });
+      `,
+    });
+
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-noid-drafts-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    const draftSteps: Extract<OwnAiProgress, { kind: "draft" }>[] = [];
+    const end = await createOwnAi({ conversations, maxRunBytes: CAP }).run({
+      client: "claude-code",
+      server: SERVER,
+      tools: "all",
+      own: { ask: async () => "deny" },
+      instructions: INSTRUCTIONS,
+      prompt: "Write three paragraphs in succession.",
+      conversation: {
+        key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a99",
+        sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e99",
+        resume: false,
+      },
+      progress: (step) => {
+        if (step.kind === "draft") draftSteps.push(step);
+      },
+      signal: new AbortController().signal,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(draftSteps).toHaveLength(3);
+
+    const [firstStep, secondStep, thirdStep] = draftSteps;
+    if (!firstStep || !secondStep || !thirdStep) throw new Error("Expected three draft steps.");
+    expect(firstStep.callId).toBeTruthy();
+    expect(secondStep.callId).toBeTruthy();
+    expect(secondStep.callId).not.toBe(firstStep.callId);
+    expect(thirdStep.callId).toBe("toolu_real_3");
+
+    // Feed message 1 and message 2 through the draft store: landing message 1 closes its id,
+    // yet message 2 still streams and lands while a late replay of message 1 stays dropped.
+    const events: NoteDraftEvent[] = [];
+    const store = createStreamedDrafts((event) => events.push(event));
+    const resolveTarget = () => ({
+      emptyNote: false,
+      hasSelection: false,
+      resolveAnchor: () => ({ kind: "end" as const }),
+      modeFor: () => "apply" as const,
+    });
+
+    const firstApplied = store.applyDelta({
+      conversationId: "conv-1",
+      callId: firstStep.callId,
+      mindId: firstStep.mindId,
+      version: firstStep.version,
+      changes: firstStep.changes,
+      resolveTarget,
+    });
+    expect(firstApplied).toBe(true);
+    expect(store.landing("conv-1", firstStep.mindId, "req-1")).toBe(true);
+
+    // Closed id stays closed on replay.
+    expect(
+      store.applyDelta({
+        conversationId: "conv-1",
+        callId: firstStep.callId,
+        mindId: firstStep.mindId,
+        version: firstStep.version,
+        changes: firstStep.changes,
+        resolveTarget,
+      }),
+    ).toBe(false);
+
+    // Message 2's distinct invented id streams and lands cleanly.
+    const secondApplied = store.applyDelta({
+      conversationId: "conv-1",
+      callId: secondStep.callId,
+      mindId: secondStep.mindId,
+      version: secondStep.version,
+      changes: secondStep.changes,
+      resolveTarget,
+    });
+    expect(secondApplied).toBe(true);
+    expect(store.landing("conv-1", secondStep.mindId, "req-2")).toBe(true);
+    expect(events.filter((e) => e.kind === "landing")).toHaveLength(2);
   }, 30_000);
 });

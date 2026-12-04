@@ -152,6 +152,7 @@ import {
   type AskedChecks,
   type CallHears,
   type CheckRefusalCause,
+  type ConversationRun,
   type RunGrant,
   replyTurnIdOf,
   type SelectedInBlock,
@@ -317,6 +318,7 @@ import {
   sheetNameOfCellRef,
 } from "./sheetParts";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
+import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
@@ -1211,6 +1213,15 @@ export interface AgentAccess {
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
    */
   noteFolderParts(mindId: string): AgentNoteFolderParts | null;
+  /**
+   * Resolves a streamed `propose_changes` call's target Note mode and paragraph anchors (#4046);
+   * returns null when the pairing cannot write to `mindId`.
+   */
+  draftTarget(
+    mindId: string,
+    front: Pick<ConversationRun["front"], "mindId" | "selection">,
+    version?: string,
+  ): DraftTargetResolver | null;
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
   /** `search` with `phrases`: each sentence holding one, in every Document in scope (#3970). */
   searchPhrases(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentPhraseResult>;
@@ -1246,7 +1257,7 @@ export interface AgentAccess {
    * Changes a Note: at once in a Note this agent wrote, as a step the User can undo (#3371);
    * in any other, as changes that wait for the User (#352).
    */
-  proposeChanges(input: AgentProposeInput): Promise<AgentProposed>;
+  proposeChanges(input: AgentProposeInput, callId?: string): Promise<AgentProposed>;
   /** Writes a new Note in one of the pairing's Folders (#3306): there at once, as the agent's text. */
   createMind(input: AgentCreateInput): Promise<AgentCreated>;
   /** Has a Note the agent wrote checked claim by claim against its Folder's Documents (#3317). */
@@ -2361,6 +2372,17 @@ function insideSelection(
       now.endsWith(words.after)
     );
   });
+}
+
+/** Whether a conversation-originated change applies straight in under the active front selection. */
+function askedChangeApplies(
+  front: { selection: readonly SelectedInBlock[] | null } | null,
+  placed: readonly NamedChange[],
+  note: NamedNote,
+): boolean {
+  return (
+    front !== null && (front.selection === null || insideSelection(placed, note, front.selection))
+  );
 }
 
 interface ChangeCounts {
@@ -10550,6 +10572,108 @@ export function createAgentAccess(
       return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
     },
 
+    draftTarget(mindId, front, version) {
+      let pairing: AdmittedPairing;
+      let mind: Mind;
+      try {
+        pairing = deps.admit(pairingId);
+        if (!pairing.propose) return null;
+        mind = mindInScope(pairing, mindId);
+      } catch (error) {
+        if (error instanceof AgentRefusedError) return null;
+        throw error;
+      }
+      const own = wrote(pairing, mind.id);
+      const frontForNote = !own && front.mindId === mind.id ? front : null;
+      const inScope = new Set(scopeOf(pairing, undefined));
+      const note = deps.mindBlocks(mind.id, (blocks) =>
+        namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
+      );
+      const emptyNote = note.paragraphs.every((p) => p.name === "¶0");
+      const indexByBlockId = new Map<string, number>();
+      const currentBlockIds = new Set<string>();
+      const currentByNumber = new Map<number, string>();
+      for (let i = 0; i < note.paragraphs.length; i += 1) {
+        const p = note.paragraphs[i];
+        if (!p) continue;
+        indexByBlockId.set(p.blockId, i);
+        currentBlockIds.add(p.blockId);
+        const n = Number(p.name.slice(1));
+        if (Number.isInteger(n)) currentByNumber.set(n, p.blockId);
+      }
+      const key = versionKey(pairing, mind.id);
+      const toldState = version ? deps.versions.get(key) : undefined;
+      const toldVersion =
+        version && toldState
+          ? toldState.told.find((entry) => entry.version === version)
+          : undefined;
+      const blockIdFor = (n: number): string | null => {
+        if (toldVersion) {
+          const mapped = toldVersion.blocks.get(n);
+          if (mapped !== undefined) return currentBlockIds.has(mapped) ? mapped : null;
+          return null;
+        }
+        return currentByNumber.get(n) ?? null;
+      };
+      return {
+        emptyNote,
+        hasSelection: front.selection !== null,
+        modeFor(parts) {
+          if (own) return "apply";
+          if (frontForNote === null) return "waiting";
+          if (frontForNote.selection === null) return "apply";
+          const placed: NamedChange[] = [];
+          for (const part of parts) {
+            if (part.anchor.kind === "replace") {
+              const at = indexByBlockId.get(part.anchor.blockId);
+              if (at === undefined) return "waiting";
+              placed.push(
+                part.remove ? { kind: "remove", at } : { kind: "rewrite", at, text: part.text },
+              );
+            } else {
+              const after =
+                part.anchor.kind === "top"
+                  ? null
+                  : part.anchor.kind === "after"
+                    ? (indexByBlockId.get(part.anchor.blockId) ?? null)
+                    : note.paragraphs.length > 0
+                      ? note.paragraphs.length - 1
+                      : null;
+              placed.push({ kind: "add", after, text: part.text });
+            }
+          }
+          return askedChangeApplies(frontForNote, placed, note) ? "apply" : "waiting";
+        },
+        resolveAnchor(paragraph, previous) {
+          const read = PARAGRAPH_NAME.exec(paragraph.trim());
+          if (!read) return null;
+          if (read[3] === "end") return { kind: "end" };
+          const n = read[1] === undefined ? null : Number(read[1]);
+          const plus = read[2] === "+";
+          if (n === null) {
+            if (previous) {
+              return previous.kind === "replace"
+                ? { kind: "after", blockId: previous.blockId }
+                : previous;
+            }
+            const endedAt = toldVersion?.endedAt;
+            if (endedAt === TOP_ENDED_AT) return { kind: "top" };
+            if (typeof endedAt === "string" && currentBlockIds.has(endedAt)) {
+              return { kind: "after", blockId: endedAt };
+            }
+            return { kind: "end" };
+          }
+          if (n === 0 && plus) {
+            const titleId = currentByNumber.get(0);
+            return titleId ? { kind: "after", blockId: titleId } : { kind: "top" };
+          }
+          const blockId = blockIdFor(n);
+          if (!blockId) return null;
+          return plus ? { kind: "after", blockId } : { kind: "replace", blockId };
+        },
+      };
+    },
+
     readNamed({ documentId, documentIds, passageId, folderId }) {
       const pairing = deps.reachOf(pairingId);
       const reach = new Set(scopeOf(pairing, undefined));
@@ -12190,7 +12314,7 @@ export function createAgentAccess(
       });
     },
 
-    proposeChanges(input) {
+    proposeChanges(input, callId) {
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
       const effects: Effect[] = [
         READ_DOCUMENTS,
@@ -12198,7 +12322,8 @@ export function createAgentAccess(
       ];
       const known = deps.minds().find((mind) => mind.id === mindId);
       const named = known ? mindName(known) : "";
-      return call("propose_changes", named, effects, async (admitted, hears) => {
+      let draftLanded = false;
+      const runPropose = async (admitted: AdmittedPairing, hears: CallHears | null) => {
         if (!admitted.propose) {
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
@@ -12630,10 +12755,7 @@ export function createAgentAccess(
             placedAtEndFromRead,
             placedAfterAccepted,
           } = assertVersionAndPlace(blocks);
-          askedHere =
-            mode === "standard" &&
-            front !== null &&
-            (front.selection === null || insideSelection(placed, note, front.selection));
+          askedHere = mode === "standard" && askedChangeApplies(front, placed, note);
           // A change that waits for the User never takes back this run's own, which applies: rejected,
           // it would leave neither.
           const overOwn =
@@ -12652,6 +12774,10 @@ export function createAgentAccess(
           }
           // What the request itself applied: the run's other requests' changes, though they read as
           // in, are theirs to count and to take back (#3765).
+          if (!draftLanded) {
+            draftLanded = true;
+            hears?.landingDraft?.(mind.id, request, callId);
+          }
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
           const proposed = proposeNamed(blocks, note, placed, {
@@ -12871,6 +12997,9 @@ export function createAgentAccess(
         } catch (error) {
           if (error instanceof AgentRefusedError) throw error;
           throw mapWriteError(error);
+        }
+        if (written.kinds.length === 0) {
+          hears?.clearDraft?.(mind.id, callId);
         }
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
@@ -13095,6 +13224,13 @@ export function createAgentAccess(
           ],
           ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
         };
+      };
+      return call("propose_changes", named, effects, async (admitted, hears) => {
+        try {
+          return await runPropose(admitted, hears);
+        } finally {
+          if (!draftLanded && mindId !== "") hears?.clearDraft?.(mindId, callId);
+        }
       });
     },
 
