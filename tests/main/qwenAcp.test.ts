@@ -1214,21 +1214,23 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       expect(end, `Qwen ${ver}`).toEqual({ kind: "failed", reason: "check-unsupported" });
     }
 
-    // Malformed, multi-line, prefixed, suffixed, empty, or missing outputs never pass exact version parsing.
+    // Malformed, trailing-word, leading-banner, empty, or missing outputs fail both unsealed and sealed version parsing.
     expect(parseExactSemver("0.29.1\r\n")).toEqual({
       version: "0.29.1",
       core: "0.29.1",
       prerelease: false,
     });
-    expect(parseWholeSemver("2.3.1\nextra")).toBeNull();
+    expect(parseWholeSemver("2.3.1\nextra")).toEqual({
+      version: "2.3.1",
+      core: "2.3.1",
+      prerelease: false,
+    });
+    expect(parseExactSemver("2.3.1\nextra")).toBeNull();
     for (const [label, out] of [
       ["4-part", "0.29.1.4"],
       ["tilde", "0.29.1~rc1"],
       ["trailing-word", "0.29.1 extra"],
-      ["multi-line", "0.29.1\nextra"],
       ["leading-line", "banner\n0.29.1"],
-      ["prefixed", "qwen 0.29.1"],
-      ["v-prefixed", "v0.29.1"],
       ["empty", ""],
       ["whitespace", "   \n"],
       ["missing-version", "qwen"],
@@ -1259,6 +1261,282 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(await qwenStatus(oldQwen)).toEqual({
       status: { kind: "too-old", found: "0.28.5", lowest: "0.29.1" },
     });
+  });
+
+  it.each([
+    ["bare semver", "0.29.1", true],
+    ["v-prefixed semver", "v0.29.1", false],
+    ["program-prefixed semver", "qwen 0.29.1", false],
+    ["multi-line first-line semver", "0.29.1\nextra", false],
+  ] as const)(
+    "handles %s on unsealed status/conversation paths (parseWholeSemver) vs sealed Check (parseExactSemver)",
+    async (label, versionOut, sealedAllowed) => {
+      const dir = await makeTempDir("incarnamind-qwen-ver-form-");
+      const convRoot = join(dir, "conversations");
+      await mkdir(convRoot, { recursive: true });
+      const cli = await writeFakeCli(
+        dir,
+        "qwen-ver-form.mjs",
+        `
+        import { createInterface } from "node:readline";
+        if (process.argv.includes("--version")) {
+          process.stdout.write(${JSON.stringify(`${versionOut}\n`)});
+          process.exit(0);
+        }
+        const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+        createInterface({ input: process.stdin }).on("line", (line) => {
+          if (!line.trim()) return;
+          const msg = JSON.parse(line);
+          if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+          else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "vf1" } });
+          else if (msg.method === "session/prompt") {
+            send({ method: "session/update", params: { sessionId: "vf1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+            send({ id: msg.id, result: { stopReason: "end_turn" } });
+          }
+        });
+        `,
+      );
+
+      // Unsealed paths (qwenVersion, qwenStatus, runOnQwen Note conversation) keep main's parseWholeSemver.
+      expect(await qwenVersion(cli), `unsealed qwenVersion (${label})`).toEqual({
+        kind: "ok",
+        version: "0.29.1",
+      });
+      expect(
+        await qwenStatus(cli, undefined, undefined, dir),
+        `unsealed qwenStatus (${label})`,
+      ).toEqual({
+        status: { kind: "ready" },
+        version: "0.29.1",
+      });
+      const ownAi = createOwnAi({
+        command: null,
+        codexCommand: null,
+        opencodeCommand: null,
+        qwenCommand: cli,
+        conversations: convRoot,
+        acpScratchRoot: dir,
+      });
+      const convEnd = await ownAi.run({
+        client: "qwen-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        instructions: "Help.",
+        prompt: "Hi.",
+        conversation: {
+          key: "33333333-3333-4333-8333-333333333333",
+          sessionId: "33333333-3333-4333-8333-333333333333",
+          resume: false,
+        },
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(convEnd, `unsealed runOnQwen (${label})`).toEqual({ kind: "finished", reply: "ok" });
+
+      // Sealed Check requires exact bare semver on whole trimmed stdout.
+      const sealedEnd = await runQwenSealedCheck({
+        path: cli,
+        server: DUMMY_SERVER,
+        tools: ["check_mind_yourself"],
+        instructions: "Check.",
+        prompt: "Check.",
+        systemSettingsPath: join(dir, "absent.json"),
+        systemDefaultsPath: join(dir, "absent-defaults.json"),
+        scratchRoot: dir,
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      });
+      expect(sealedEnd, `sealed Check (${label})`).toEqual(
+        sealedAllowed
+          ? { kind: "finished", reply: "ok" }
+          : { kind: "failed", reason: "unsupported" },
+      );
+    },
+  );
+
+  it("preserves every restored unsealed behaviour across qwenStatus, probeQwenAcp, runOnQwen, and runQwenConversation", async () => {
+    const dir = await makeTempDir("incarnamind-qwen-unsealed-main-");
+    const realHome = join(dir, "real-home");
+    const voltaHome = join(dir, "volta-home");
+    const realAppData = join(dir, "real-appdata");
+    const realLocalAppData = join(dir, "real-local-appdata");
+    const convRoot = join(dir, "conversations");
+    await mkdir(join(realHome, ".qwen", "updates", "npm"), { recursive: true });
+    await mkdir(join(realHome, ".volta"), { recursive: true });
+    await mkdir(voltaHome, { recursive: true });
+    await mkdir(realAppData, { recursive: true });
+    await mkdir(realLocalAppData, { recursive: true });
+    await mkdir(convRoot, { recursive: true });
+    await writeFile(
+      join(realHome, ".qwen", "updates", "npm", "active.json"),
+      JSON.stringify({ version: "v0.29.1" }),
+    );
+    const preloadHit = join(dir, "unsealed-preload.txt");
+    const preloadScript = join(dir, "unsealed-preload.cjs");
+    await writeFile(
+      preloadScript,
+      `require("node:fs").writeFileSync(${JSON.stringify(preloadHit)}, "LOADED");\n`,
+    );
+    const nodeOptionsValue = `--require="${preloadScript.replaceAll("\\", "/")}"`;
+
+    const recordFile = join(dir, "unsealed-spawns.jsonl");
+    const shimCli = await writeFakeCli(
+      dir,
+      "qwen-unsealed-shim.mjs",
+      `
+      import { appendFileSync, existsSync, readFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { createInterface } from "node:readline";
+      appendFileSync(${JSON.stringify(recordFile)}, JSON.stringify({
+        argv: process.argv.slice(2),
+        cwd: process.cwd(),
+        env: { ...process.env },
+      }) + "\\n");
+      if (!process.env.VOLTA_HOME) process.exit(2);
+      if (process.argv.includes("--version")) {
+        if (!existsSync(join(process.env.HOME || "", ".volta"))) process.exit(3);
+        const qwenHome = process.env.QWEN_HOME || join(process.env.HOME || "", ".qwen");
+        const active = join(qwenHome, "updates", "npm", "active.json");
+        console.log(existsSync(active) ? JSON.parse(readFileSync(active, "utf8")).version : "0.28.0");
+        process.exit(0);
+      }
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "us1" } });
+        else if (msg.method === "session/prompt") {
+          send({ method: "session/update", params: { sessionId: "us1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "unsealed-ok" } } } });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const loginEnv: Record<string, string> = {
+      ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
+      ...(process.env.PATHEXT ? { PATHEXT: process.env.PATHEXT } : {}),
+      ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
+      ...(process.env.WINDIR ? { WINDIR: process.env.WINDIR } : {}),
+      ...(process.env.COMSPEC ? { COMSPEC: process.env.COMSPEC } : {}),
+      ...(process.env.SYSTEMDRIVE ? { SYSTEMDRIVE: process.env.SYSTEMDRIVE } : {}),
+      HOME: realHome,
+      USERPROFILE: realHome,
+      VOLTA_HOME: voltaHome,
+      APPDATA: realAppData,
+      LOCALAPPDATA: realLocalAppData,
+      NODE_OPTIONS: nodeOptionsValue,
+      UNRELATED_LOGIN_SECRET: "kept-in-unsealed",
+    };
+
+    const launcher = createProcessLauncher(async () => loginEnv);
+    const envSpy = vi.spyOn(processes, "environment").mockResolvedValue(loginEnv);
+    const spawnSpy = vi
+      .spyOn(processes, "spawn")
+      .mockImplementation((cmd, args, options) => launcher.spawn(cmd, args, options));
+    try {
+      // 1. qwenStatus: unsealed --version + unsealed probeQwenAcp both inherit login env; probe keeps APPDATA/LOCALAPPDATA untouched while confining HOME to scratch.
+      expect(await qwenStatus(shimCli, undefined, undefined, dir)).toEqual({
+        status: { kind: "ready" },
+        version: "0.29.1",
+      });
+      const statusCalls = (await readFile(recordFile, "utf8"))
+        .trim()
+        .split("\n")
+        .map(
+          (line) => JSON.parse(line) as { argv: string[]; env: Record<string, string | undefined> },
+        );
+      expect(statusCalls).toHaveLength(2);
+      const [statusVer, statusProbe] = statusCalls;
+      expect(statusVer?.argv).toEqual(["--version"]);
+      expect(statusVer?.env.HOME).toBe(realHome);
+      expect(statusVer?.env.VOLTA_HOME).toBe(voltaHome);
+      expect(statusVer?.env.APPDATA).toBe(realAppData);
+      expect(statusVer?.env.LOCALAPPDATA).toBe(realLocalAppData);
+      expect(statusVer?.env.UNRELATED_LOGIN_SECRET).toBe("kept-in-unsealed");
+
+      expect(statusProbe?.argv).toEqual(["--acp"]);
+      expect(statusProbe?.env.HOME).not.toBe(realHome);
+      expect(statusProbe?.env.QWEN_USAGE_STATISTICS_ENABLED).toBe("false");
+      expect(statusProbe?.env.VOLTA_HOME).toBe(voltaHome);
+      expect(statusProbe?.env.APPDATA).toBe(realAppData);
+      expect(statusProbe?.env.LOCALAPPDATA).toBe(realLocalAppData);
+      expect(statusProbe?.env.UNRELATED_LOGIN_SECRET).toBe("kept-in-unsealed");
+
+      // 2. runOnQwen (via createOwnAi.run with uncached qwenPassed): both its --version check and Note conversation inherit the full login env.
+      await rm(recordFile, { force: true });
+      await rm(preloadHit, { force: true });
+      const ownAi = createOwnAi({
+        command: null,
+        codexCommand: null,
+        opencodeCommand: null,
+        qwenCommand: shimCli,
+        conversations: convRoot,
+        acpScratchRoot: dir,
+      });
+      const convEnd = await ownAi.run({
+        client: "qwen-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        instructions: "Help.",
+        prompt: "Hi.",
+        conversation: {
+          key: "44444444-4444-4444-8444-444444444444",
+          sessionId: "44444444-4444-4444-8444-444444444444",
+          resume: false,
+        },
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(convEnd).toEqual({ kind: "finished", reply: "unsealed-ok" });
+      expect(existsSync(preloadHit), "runOnQwen keeps login NODE_OPTIONS").toBe(true);
+      const runCalls = (await readFile(recordFile, "utf8"))
+        .trim()
+        .split("\n")
+        .map(
+          (line) => JSON.parse(line) as { argv: string[]; env: Record<string, string | undefined> },
+        );
+      expect(runCalls).toHaveLength(2);
+      const [convVer, convAcp] = runCalls;
+      expect(convVer?.argv).toEqual(["--version"]);
+      expect(convAcp?.argv[0]).toBe("--acp");
+      for (const [label, call] of [
+        ["runOnQwen version", convVer],
+        ["runQwenConversation acp", convAcp],
+      ] as const) {
+        expect(call?.env.HOME, label).toBe(realHome);
+        expect(call?.env.VOLTA_HOME, label).toBe(voltaHome);
+        expect(call?.env.APPDATA, label).toBe(realAppData);
+        expect(call?.env.LOCALAPPDATA, label).toBe(realLocalAppData);
+        expect(call?.env.NODE_OPTIONS, label).toBe(nodeOptionsValue);
+        expect(call?.env.UNRELATED_LOGIN_SECRET, label).toBe("kept-in-unsealed");
+      }
+
+      // 3. On the exact same shim/auto-updated install, sealed Check still fails closed in scratch.
+      await rm(preloadHit, { force: true });
+      const sealedEnd = await runQwenSealedCheck({
+        path: shimCli,
+        server: DUMMY_SERVER,
+        tools: ["check_mind_yourself"],
+        instructions: "Check.",
+        prompt: "Check.",
+        systemSettingsPath: join(dir, "absent.json"),
+        systemDefaultsPath: join(dir, "absent-defaults.json"),
+        scratchRoot: dir,
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      });
+      expect(sealedEnd).toEqual({ kind: "failed", reason: "unsupported" });
+      expect(existsSync(preloadHit), "sealed Check never fires login NODE_OPTIONS").toBe(false);
+    } finally {
+      envSpy.mockRestore();
+      spawnSpy.mockRestore();
+    }
   });
 
   it("builds sealed Check and sealed version-check env strictly from allowlist via createProcessLauncher while keeping status, probes, and Note conversations on the login env", async () => {

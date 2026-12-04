@@ -294,16 +294,19 @@ export function formatAcpFirstPrompt(instructions: string, prompt: string): stri
 const STRICT_SEMVER = /^(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 /**
- * Parses a whole semver token from single-line `--version` stdout (allowing `"0.71.1"`,
- * `"v0.71.1"`, or `"<program> 0.71.1"`). Rejects multi-line output and non-semver suffixes such as
- * `"0.71.1.4"` or `"0.71.1~rc1"` (#4049).
+ * Parses a whole semver token from `--version` stdout (allowing `"0.71.1"`, `"v0.71.1"`, or
+ * `"<program> 0.71.1"`). Rejects non-semver suffixes such as `"0.71.1.4"` or `"0.71.1~rc1"` so a
+ * partial prefix never passes the exact sealed-Check version gate (#4049).
  */
 export function parseWholeSemver(
   stdout: string,
 ): { version: string; core: string; prerelease: boolean } | null {
-  const trimmed = stdout.trim();
-  if (trimmed === "" || /[\r\n]/.test(trimmed)) return null;
-  const tokens = trimmed.split(/\s+/);
+  const firstLine = stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line !== "");
+  if (!firstLine) return null;
+  const tokens = firstLine.split(/\s+/);
   const candidate = tokens.length === 1 ? tokens[0] : tokens.length === 2 ? tokens[1] : undefined;
   if (!candidate) return null;
   const stripped = candidate.startsWith("v") ? candidate.slice(1) : candidate;

@@ -14,6 +14,7 @@ import {
   inspectManagedSystemScopes,
   type ManagedSettingsCheck,
   parseExactSemver,
+  parseWholeSemver,
 } from "./acpManagedSettings";
 import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
@@ -294,10 +295,10 @@ export interface QwenSealedVersionScope {
 }
 
 /**
- * Checks `qwen --version` against `LOWEST_QWEN` with no model call, requiring the whole trimmed
- * stdout to be the version string. Without `sealed`, runs in the login shell's environment for
- * status and Note conversations; when `sealed` is supplied (from `prepareQwenSealedCheck`), runs
- * inside that scratch home with `replaceEnv: true` (ADR-0037).
+ * Checks `qwen --version` against `LOWEST_QWEN` with no model call. Without `sealed`, runs in the
+ * login shell's environment with `parseWholeSemver` for status and Note conversations; when
+ * `sealed` is supplied (from `prepareQwenSealedCheck`), runs inside that scratch home with
+ * `replaceEnv: true` and `parseExactSemver` (ADR-0037).
  */
 export async function qwenVersion(
   path: string,
@@ -312,7 +313,7 @@ export async function qwenVersion(
   if (result.kind !== "exited" || result.code !== 0) {
     return { kind: "unsupported" };
   }
-  const parsed = parseExactSemver(result.stdout);
+  const parsed = sealed ? parseExactSemver(result.stdout) : parseWholeSemver(result.stdout);
   if (!parsed) {
     const raw = result.stdout.trim();
     return { kind: "unsupported", ...(raw !== "" && { found: raw }) };
