@@ -711,11 +711,14 @@ export function createPassageCiteRegistry(options?: {
   };
 
   /**
-   * Resolves a short handle `[:P.Sxx]` inside `pairingId`'s own store only. Rejects `S > 421` and
-   * Passages whose sentence count exceeds `MAX_SHORT_HANDLE_SENTENCES` (421), which keep legacy
-   * `[cite:xxxxxx.S]` handles. Known limit: a handle from another pairing's session can match this
-   * pairing's own Passage at the same `P` with probability 1 in 422; it can only ever resolve to
-   * this pairing's own Passage within its own scope (#4065).
+   * Resolves a short handle `[:P.Sxx]` inside `pairingId`'s own store only. Rejects `S > 421`
+   * (`unknown`); Passages indexed with more than `MAX_SHORT_HANDLE_SENTENCES` (421) sentences
+   * receive no Passage number and emit legacy `[cite:xxxxxx.S]` handles. For any already-issued
+   * `P` and `1 <= S <= 421` with a matching check bigram, delegates directly to `resolveEntry` so
+   * it behaves identically to the legacy `[cite:xxxxxx.S]` handle across live growth, fresh reads,
+   * and restarts. Known limit: a handle from another pairing's session can match this pairing's own
+   * Passage at the same `P` with probability 1 in 422; it can only ever resolve to this pairing's
+   * own Passage within its own scope (#4065).
    */
   const resolveShort = (
     pairingId: string,
@@ -739,20 +742,9 @@ export function createPassageCiteRegistry(options?: {
     if (!store) return { status: "unknown" };
     const entry = store.byNumber.get(passageNumber);
     if (!entry) return { status: "unknown" };
-    if (entry.spans !== null && entry.spans.length > MAX_SHORT_HANDLE_SENTENCES) {
-      return { status: "unknown" };
-    }
     const expected = shortCiteCheck(entry.pairingId, entry.passageId, entry.contentHash, index);
     if (check !== expected) return { status: "unknown" };
-    const resolved = resolveEntry(store, entry, index, passageOf, options);
-    if (
-      resolved.status === "ok" &&
-      entry.spans !== null &&
-      entry.spans.length > MAX_SHORT_HANDLE_SENTENCES
-    ) {
-      return { status: "unknown" };
-    }
-    return resolved;
+    return resolveEntry(store, entry, index, passageOf, options);
   };
 
   const publicEntry = (
@@ -825,7 +817,7 @@ export function createPassageCiteRegistry(options?: {
 
   /**
    * Live sentence count of a short-numbered Passage owned by `pairingId` when its Passage still
-   * matches and holds at most `MAX_SHORT_HANDLE_SENTENCES` (421) sentences (#4033, #4065).
+   * matches (#4033, #4065).
    */
   const inspectNumber = (
     pairingId: string,
@@ -836,10 +828,7 @@ export function createPassageCiteRegistry(options?: {
     const store = storage ? storeOf(pairingId) : perPairing.get(pairingId);
     const entry = store?.byNumber.get(passageNumber);
     if (!entry) return null;
-    if (entry.spans !== null && entry.spans.length > MAX_SHORT_HANDLE_SENTENCES) return null;
-    const info = inspectStoredEntry(entry, passageOf);
-    if (!info || info.sentenceCount > MAX_SHORT_HANDLE_SENTENCES) return null;
-    return info;
+    return inspectStoredEntry(entry, passageOf);
   };
 
   /**
@@ -942,7 +931,6 @@ export function createPassageCiteRegistry(options?: {
     const found: NearShortSentenceRef[] = [];
     const seen = new Set<string>();
     for (const [passageNumber, entry] of store.byNumber.entries()) {
-      if (entry.spans !== null && entry.spans.length > MAX_SHORT_HANDLE_SENTENCES) continue;
       const pStr = String(passageNumber);
       if (rawInner.length < Math.max(3, pStr.length + 2) || rawInner.length > pStr.length + 8) {
         continue;

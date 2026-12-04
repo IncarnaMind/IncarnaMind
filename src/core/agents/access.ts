@@ -7366,9 +7366,6 @@ export function createAgentAccess(
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
   ): CitationAdvice => {
     if (ref.passageNumber !== undefined && ref.check !== undefined) {
-      if (passageCites.ownsExactShortHandle(pairing.id, ref.passageNumber, ref.index, ref.check)) {
-        return { text: t("agents.propose.citationUnknownHandle") };
-      }
       const inspected = passageCites.inspectNumber(pairing.id, ref.passageNumber, (id, place) =>
         passageSnapshot(pairing, inScope, id, place),
       );
@@ -7378,6 +7375,14 @@ export function createAgentAccess(
       }
       const inScopeInspected =
         inspected && passage && inspected.sentenceCount > 0 ? inspected : null;
+      // Suppress advice for exact handles of out-of-scope, revoked, not-cited, or changed Passages,
+      // but never suppress out-of-range advice for an unissued sentence index on a live in-scope Passage.
+      if (
+        (!inScopeInspected || ref.index <= inScopeInspected.sentenceCount) &&
+        passageCites.ownsExactShortHandle(pairing.id, ref.passageNumber, ref.index, ref.check)
+      ) {
+        return { text: t("agents.propose.citationUnknownHandle") };
+      }
       const near = uniqueNearCitation(
         pairing,
         inScope,

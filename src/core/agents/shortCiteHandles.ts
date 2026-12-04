@@ -55,8 +55,11 @@ const SHORT_CITE_BIGRAM_INDEX: ReadonlyMap<string, number> = new Map(
 );
 
 /**
- * Maximum sentences a Passage may hold to use `[:P.Sxx]` handles (421): above this count, `S` and
- * `S + 422` would share a check bigram, so the whole Passage keeps legacy `[cite:xxxxxx.S]` handles (#4065).
+ * Maximum sentence count for issuing `[:P.Sxx]` handles (421): Passages read with more than 421
+ * sentences receive no Passage number and keep legacy `[cite:xxxxxx.S]` handles for all sentences
+ * so `S` and `S + 422` never share a check bigram. Already-issued short handles (`S <= 421`) keep
+ * resolving identically to legacy handles if a live Transcript later grows past 421 sentences;
+ * short handles with `S > 421` stay unknown (#4065).
  */
 export const MAX_SHORT_HANDLE_SENTENCES = SHORT_CITE_BIGRAMS.length - 1;
 

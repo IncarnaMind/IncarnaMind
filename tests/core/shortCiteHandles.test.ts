@@ -42,6 +42,7 @@ import {
 } from "../helpers/agents";
 import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { accessAnswering } from "../helpers/fakeAgentAccess";
 import { handOver } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -1412,6 +1413,418 @@ describe("short Citation handles (#4065)", () => {
         expect(created).toMatchObject({ found: 2, citations: [] });
         const quotes = (await inspectCitations(core, created.mindId)).citations.map((c) => c.quote);
         expect(quotes).toEqual(["First!", "Last!"]);
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=when a live Transcript read at 421 sentences grows to 422 sentences, already-issued `[:P.Sxx]` handles behave identically to the corresponding legacy `[cite:xxxxxx.S]` handles in every state (at 421, grown to 422 same session, after fresh legacy read at 422, on mid-transcript edit, and after restart), while `S > 421` in short form stays unknown (#4065, R1); fails_when=a short handle issued before growth is refused or diverges from legacy `[cite:xxxxxx.S]`
+  it("keeps issued short handles identical to legacy handles when a live Transcript grows past 421 sentences (R1)", async () => {
+    const dataDir = await createTempDataFolder();
+    const dbPath = join(dataDir, DATABASE_FILE);
+    const db = openDatabase(dbPath);
+    migrate(db, migrations);
+
+    const makeTranscript = (count: number, first = "Start1!") =>
+      [first, ...Array.from({ length: count - 2 }, (_, i) => `M${i + 2}!`), `End${count}!`].join(
+        " ",
+      );
+    const text421 = makeTranscript(421);
+    const text422 = `${text421} End422!`;
+    const text422Edited = `${makeTranscript(421, "Changed1!")} End422!`;
+    expect(citeSpansOf(text421)).toHaveLength(421);
+    expect(citeSpansOf(text422)).toHaveLength(422);
+    expect(citeSpansOf(text422Edited)).toHaveLength(422);
+
+    const docId = "doc-transcript";
+    const docName = "Live Hearing";
+    let current = {
+      passageId: "p-tr-421",
+      documentId: docId,
+      documentName: docName,
+      documentKind: "transcript" as const,
+      contentHash: "ch-tr-421",
+      position: 0,
+      seq: 0,
+      text: text421,
+      windowFrom: 0,
+      windowTo: text421.length,
+      pageFrom: 1,
+      pageTo: 1,
+      location: { kind: "page" as const, from: 1, to: 1 },
+    };
+
+    let idSeq = 0;
+    const makeSession = () => {
+      const registry = createPassageCiteRegistry({
+        runPrefix: "tr",
+        storage: {
+          db,
+          now: () => "2026-11-01T09:00:00.000Z",
+          newId: () => `row-${++idSeq}`,
+        },
+      });
+      const access = accessAnswering(
+        { asked: false, reason: "not-ready" },
+        {
+          documentsIn: () => [docId],
+          documentsNamed: (ids) =>
+            ids.includes(docId) ? [{ id: docId, name: docName, kind: "transcript" }] : [],
+          liveDocuments: () => [{ id: docId, name: docName, contentHash: current.contentHash }],
+          passage: (id) => (id === current.passageId ? current : null),
+          passagesBetween: (id, from, to) =>
+            id === docId && from <= 0 && to >= 0 ? [current] : [],
+          citing: {
+            citeQuote: (passageId, quote) => {
+              if (passageId !== current.passageId || !current.text.includes(quote)) return null;
+              return {
+                passageId: current.passageId,
+                documentId: docId,
+                documentName: docName,
+                contentHash: current.contentHash,
+                pageFrom: 1,
+                pageTo: 1,
+                location: current.location,
+                quote,
+                check: "found",
+                checkReason: null,
+              };
+            },
+            locate: () => null,
+          },
+          passageCites: registry,
+        },
+      );
+      return { registry, access };
+    };
+
+    const normalizeCheck = (
+      res: {
+        citations: {
+          cite: string;
+          check: string;
+          document: string | null;
+          quote: string | null;
+          changed: boolean;
+          text?: string;
+        }[];
+      },
+      tag: string,
+    ) => {
+      const hit = res.citations.find((c) => c.cite === tag);
+      if (!hit) throw new Error(`Missing citation result for ${tag}`);
+      return {
+        check: hit.check,
+        document: hit.document,
+        quote: hit.quote,
+        changed: hit.changed,
+        text: hit.text,
+      };
+    };
+
+    try {
+      // State 1: Read at 421 sentences -> emits short handles [:1.Sxx]; grab both short and legacy forms.
+      const s1 = makeSession();
+      const read1 = await s1.access.readPassages({ documentId: docId, cited: true });
+      const text1 = read1.passages.map((p) => p.text).join("\n");
+      const short1 = text1.match(/(\[:1\.1[a-z]{2}\]) Start1!/)?.[1] ?? "";
+      const short421 = text1.match(/(\[:1\.421[a-z]{2}\]) End421!/)?.[1] ?? "";
+      expect(short1).toMatch(/^\[:1\.1[a-z]{2}\]$/);
+      expect(short421).toMatch(/^\[:1\.421[a-z]{2}\]$/);
+      expect(text1).not.toContain("[cite:");
+      s1.registry.flush();
+
+      const row1 = db.get<{ handle: string; number: number | bigint | null }>(
+        "SELECT handle, number FROM agent_passage_handles WHERE pairing_id = ? AND passage_id = ?",
+        ["pairing", "p-tr-421"],
+      );
+      expect(row1).toBeTruthy();
+      const legacyHandle1 = row1?.handle ?? "";
+      expect(Number(row1?.number)).toBe(1);
+      const legacy1 = `[cite:${legacyHandle1}.1]`;
+      const legacy421 = `[cite:${legacyHandle1}.421]`;
+      const short422 = shortSentenceTag(
+        1,
+        422,
+        shortCiteCheck("pairing", "p-tr-421", "ch-tr-421", 422),
+      );
+      const legacy422Old = `[cite:${legacyHandle1}.422]`;
+
+      const state1Check = await s1.access.checkCitations({
+        text: `${short1} ${legacy1} ${short421} ${legacy421}`,
+      });
+      expect(normalizeCheck(state1Check, short1)).toEqual(normalizeCheck(state1Check, legacy1));
+      expect(normalizeCheck(state1Check, short1)).toMatchObject({
+        check: "found",
+        quote: "Start1!",
+        changed: false,
+      });
+      expect(normalizeCheck(state1Check, short421)).toEqual(normalizeCheck(state1Check, legacy421));
+      expect(normalizeCheck(state1Check, short421)).toMatchObject({
+        check: "found",
+        quote: "End421!",
+        changed: false,
+      });
+
+      // State 2: Grow live Transcript to 422 sentences in the same session (no fresh read yet).
+      current = {
+        ...current,
+        passageId: "p-tr-422",
+        contentHash: "ch-tr-422",
+        text: text422,
+        windowTo: text422.length,
+      };
+      const state2Check = await s1.access.checkCitations({
+        text: `${short1} ${legacy1} ${short421} ${legacy421} ${short422} ${legacy422Old}`,
+      });
+      expect(normalizeCheck(state2Check, short1)).toEqual(normalizeCheck(state2Check, legacy1));
+      expect(normalizeCheck(state2Check, short1)).toMatchObject({
+        check: "found",
+        quote: "Start1!",
+        changed: true,
+      });
+      expect(normalizeCheck(state2Check, short421)).toEqual(normalizeCheck(state2Check, legacy421));
+      expect(normalizeCheck(state2Check, short421)).toMatchObject({
+        check: "found",
+        quote: "End421!",
+        changed: true,
+      });
+      expect(normalizeCheck(state2Check, short422)).toMatchObject({ check: "unknown" });
+      expect(normalizeCheck(state2Check, legacy422Old)).toMatchObject({ check: "unknown" });
+
+      // State 3: Fresh read after growth to 422 -> emits legacy handles; earlier short & legacy stay identical.
+      const read2 = await s1.access.readPassages({ documentId: docId, cited: true });
+      const text2 = read2.passages.map((p) => p.text).join("\n");
+      expect(text2).not.toMatch(/\[:\d+\.\d+[a-z]{2}\]/);
+      const freshLegacy1 = text2.match(/(\[cite:[a-z2-9]{6}\.1\]) Start1!/)?.[1] ?? "";
+      const freshLegacy422 = text2.match(/(\[cite:[a-z2-9]{6}\.422\]) End422!/)?.[1] ?? "";
+      expect(freshLegacy1).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
+      expect(freshLegacy422).toMatch(/^\[cite:[a-z2-9]{6}\.422\]$/);
+      s1.registry.flush();
+
+      const state3Check = await s1.access.checkCitations({
+        text: `${short1} ${legacy1} ${short421} ${legacy421} ${freshLegacy422} ${short422}`,
+      });
+      expect(normalizeCheck(state3Check, short1)).toEqual(normalizeCheck(state3Check, legacy1));
+      expect(normalizeCheck(state3Check, short1)).toMatchObject({
+        check: "found",
+        quote: "Start1!",
+        changed: true,
+      });
+      expect(normalizeCheck(state3Check, short421)).toEqual(normalizeCheck(state3Check, legacy421));
+      expect(normalizeCheck(state3Check, short421)).toMatchObject({
+        check: "found",
+        quote: "End421!",
+        changed: true,
+      });
+      expect(normalizeCheck(state3Check, freshLegacy422)).toMatchObject({
+        check: "found",
+        quote: "End422!",
+        changed: false,
+      });
+      expect(normalizeCheck(state3Check, short422)).toMatchObject({ check: "unknown" });
+
+      // Same-session destructive edit above sentence 421: both earlier short & legacy refuse identically ("changed").
+      const saved422 = current;
+      current = {
+        ...current,
+        passageId: "p-tr-422-edit",
+        contentHash: "ch-tr-422-edit",
+        text: text422Edited,
+        windowTo: text422Edited.length,
+      };
+      const editedCheck = await s1.access.checkCitations({ text: `${short421} ${legacy421}` });
+      expect(normalizeCheck(editedCheck, short421)).toEqual(normalizeCheck(editedCheck, legacy421));
+      expect(normalizeCheck(editedCheck, short421)).toMatchObject({
+        check: "not-found",
+        document: docName,
+        changed: true,
+      });
+      current = saved422;
+
+      // State 4: Restart (fresh registry hydrated from SQLite) while Transcript stands at 422.
+      const s2 = makeSession();
+      const state4Check = await s2.access.checkCitations({
+        text: `${short1} ${legacy1} ${short421} ${legacy421} ${freshLegacy1} ${freshLegacy422} ${short422}`,
+      });
+      expect(normalizeCheck(state4Check, short1)).toEqual(normalizeCheck(state4Check, legacy1));
+      expect(normalizeCheck(state4Check, short1)).toMatchObject({
+        check: "not-found",
+        document: docName,
+        changed: true,
+      });
+      expect(normalizeCheck(state4Check, short421)).toEqual(normalizeCheck(state4Check, legacy421));
+      expect(normalizeCheck(state4Check, short421)).toMatchObject({
+        check: "not-found",
+        document: docName,
+        changed: true,
+      });
+      expect(normalizeCheck(state4Check, freshLegacy1)).toMatchObject({
+        check: "found",
+        quote: "Start1!",
+        changed: false,
+      });
+      expect(normalizeCheck(state4Check, freshLegacy422)).toMatchObject({
+        check: "found",
+        quote: "End422!",
+        changed: false,
+      });
+      expect(normalizeCheck(state4Check, short422)).toMatchObject({ check: "unknown" });
+    } finally {
+      db.close();
+    }
+  });
+
+  // protects=a 1-sentence in-scope Passage given unissued sentence 2 with a mathematically valid check receives out-of-range advice rather than generic unknown, while revoked-scope handles (exact, unissued, or typo) always get generic unknown with zero scope disclosure (#4065, R2); fails_when=valid check on unissued S=2 suppresses out-of-range advice or revoked-scope handles leak document names
+  it("gives out-of-range advice for unissued sentence 2 with valid check on a 1-sentence in-scope Passage while keeping revoked scope silent (R2)", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const core = await startCore(dataDir, {
+      keychain,
+      agents: await agentsAdapter(dataDir),
+    });
+    try {
+      const coast = await core.createLibraryGroup({ name: "Coast", description: "" });
+      const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+      const briefPath = await writeSourceFile(
+        sources,
+        "Brief.md",
+        "Only one sentence in this document.",
+      );
+      const secretPath = await writeSourceFile(sources, "Secret.md", "Private one-sentence file.");
+      const [briefDoc, secretDoc] = await addAndProcess(core, [briefPath, secretPath]);
+      if (!briefDoc || !secretDoc) throw new Error("Documents weren't added.");
+      await core.assignDocumentGroup(briefDoc.id, coast.id);
+      await core.assignDocumentGroup(secretDoc.id, vault.id);
+      await core.setAgentsEnabled(true);
+      const conn = await core.connectAgent({
+        name: "Advisor",
+        folderIds: [coast.id, vault.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(conn.launch);
+      try {
+        const readBrief = structured<{ passages: { text: string }[] }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { documentId: briefDoc.id, cited: true },
+          }),
+        );
+        const readSecret = structured<{ passages: { text: string }[] }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { documentId: secretDoc.id, cited: true },
+          }),
+        );
+        const briefTag1 = readBrief.passages[0]?.text.match(/\[:1\.1([a-z]{2})\]/)?.[0] ?? "";
+        const briefCheck1 = readBrief.passages[0]?.text.match(/\[:1\.1([a-z]{2})\]/)?.[1] ?? "";
+        const secretTag1 = readSecret.passages[0]?.text.match(/\[:2\.1([a-z]{2})\]/)?.[0] ?? "";
+        expect(briefTag1).toMatch(/^\[:1\.1[a-z]{2}\]$/);
+        expect(secretTag1).toMatch(/^\[:2\.1[a-z]{2}\]$/);
+
+        // Read the stored Passage rows from SQLite to compute exact valid check bigrams for unissued S=2.
+        const rawDb = openDatabase(join(dataDir, DATABASE_FILE));
+        let briefS2Valid: string;
+        let secretS2Valid: string;
+        try {
+          const rows = rawDb.all<{
+            number: number | bigint;
+            passage_id: string;
+            content_hash: string;
+          }>(
+            "SELECT number, passage_id, content_hash FROM agent_passage_handles WHERE pairing_id = ? AND number IN (1, 2) ORDER BY number ASC",
+            [conn.pairing.id],
+          );
+          const r1 = rows.find((r) => Number(r.number) === 1);
+          const r2 = rows.find((r) => Number(r.number) === 2);
+          if (!r1 || !r2) throw new Error("Expected persisted short handle rows.");
+          briefS2Valid = shortSentenceTag(
+            1,
+            2,
+            shortCiteCheck(conn.pairing.id, r1.passage_id, r1.content_hash, 2),
+          );
+          secretS2Valid = shortSentenceTag(
+            2,
+            2,
+            shortCiteCheck(conn.pairing.id, r2.passage_id, r2.content_hash, 2),
+          );
+        } finally {
+          rawDb.close();
+        }
+        const briefS2Typo = shortSentenceTag(1, 2, briefCheck1);
+
+        // 1. In-scope 1-sentence Passage given unissued S=2 with valid check -> out-of-range advice (NOT generic unknown).
+        const checkedInScope = structured<{
+          citations: { cite: string; check: string; text?: string }[];
+        }>(
+          await agent.callTool({
+            name: "check_citations",
+            arguments: { text: `Valid check ${briefS2Valid}. Off-by-one ${briefS2Typo}.` },
+          }),
+        );
+        const byCiteIn = new Map(checkedInScope.citations.map((c) => [c.cite, c]));
+        const validS2Report = byCiteIn.get(briefS2Valid);
+        expect(validS2Report?.check).toBe("unknown");
+        expect(validS2Report?.text).toContain("Brief");
+        expect(validS2Report?.text).toContain("1 sentence");
+        expect(validS2Report?.text).not.toBe(
+          translate("en", "agents.propose.citationUnknownHandle"),
+        );
+        const typoS2Report = byCiteIn.get(briefS2Typo);
+        expect(typoS2Report?.check).toBe("unknown");
+        expect(typoS2Report?.text).toContain(briefTag1);
+
+        // Also verify propose_changes returns out-of-range advice for briefS2Valid.
+        const mind = await core.createMind({ folderId: coast.id });
+        const listed = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: mind.id, named: true },
+          }),
+        );
+        const proposed = structured<{
+          citations: { cite: string; check: string; text?: string }[];
+        }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: mind.id,
+              version: listed.version,
+              changes: [{ paragraph: "¶0+", text: `Claim ${briefS2Valid}.` }],
+            },
+          }),
+        );
+        const proposedHit = proposed.citations.find((c) => c.cite === briefS2Valid);
+        expect(proposedHit?.check).toBe("unknown");
+        expect(proposedHit?.text).toContain("Brief");
+        expect(proposedHit?.text).toContain("1 sentence");
+        expect(proposedHit?.text).not.toBe(translate("en", "agents.propose.citationUnknownHandle"));
+
+        // 2. Revoke Vault: exact handle, valid-check unissued S=2, and distance-1 typo all get generic unknown with ZERO leak.
+        await core.updateAgent(conn.pairing.id, { folderIds: [coast.id] });
+        const secretTypo = `${secretTag1.slice(0, -2)}${secretTag1.at(-2) === "z" ? "a" : "z"}]`;
+        const checkedRevoked = structured<{
+          citations: { cite: string; check: string; text?: string }[];
+        }>(
+          await agent.callTool({
+            name: "check_citations",
+            arguments: {
+              text: `Exact ${secretTag1}. Unissued ${secretS2Valid}. Typo ${secretTypo}.`,
+            },
+          }),
+        );
+        const generic = translate("en", "agents.propose.citationUnknownHandle");
+        for (const tag of [secretTag1, secretS2Valid, secretTypo]) {
+          const hit = checkedRevoked.citations.find((c) => c.cite === tag);
+          expect(hit?.check, tag).toBe("unknown");
+          expect(hit?.text, tag).toBe(generic);
+          expect(hit?.text, tag).not.toContain("Secret");
+          expect(hit?.text, tag).not.toContain("Private one-sentence");
+        }
       } finally {
         await agent.close();
       }
