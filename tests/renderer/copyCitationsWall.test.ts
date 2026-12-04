@@ -1,15 +1,24 @@
-import { Editor, type JSONContent } from "@tiptap/core";
+import { type AnyExtension, Editor, type JSONContent, Node } from "@tiptap/core";
 import { DOMParser } from "linkedom";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
+import * as Y from "yjs";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
+  ANSWER_BLOCK,
   CALCULATED_FIGURE_NODE,
   type CalculatedFigure,
+  CHART_NODE,
   CITATION_NODE,
+  COMPARISON_CELL_NODE,
+  COMPARISON_ROW_NODE,
+  COMPARISON_TABLE_NODE,
+  DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
+  MIND_FIGURE_RUNS_FIELD,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
+import { copyCalculatedFormula, copyEditorNode } from "../../src/renderer/src/clipboard";
 import {
   COPY_INCOMPLETE_ATTRIBUTE,
   CopyCitations,
@@ -27,6 +36,7 @@ const storeState = vi.hoisted(() => ({
     | null
     | undefined,
   documents: [] as { id: string; contentHash: string; name?: string }[],
+  minds: [] as { id: string; folderId: string | null }[],
   keptCitationTexts: [],
   settings: { language: "en" as "en" | "zh-CN" },
   reportError: vi.fn(),
@@ -52,10 +62,12 @@ function mountEditor({
   content,
   runs = [],
   folderId = null,
+  extraExtensions = [],
 }: {
   content: JSONContent;
   runs?: RetainedFigureAnalysis[];
   folderId?: string | null;
+  extraExtensions?: AnyExtension[];
 }) {
   const doc = domDocument();
   vi.stubGlobal("document", doc);
@@ -96,6 +108,7 @@ function mountEditor({
     editorProps: { handleScrollToSelection: () => true },
     extensions: [
       ...noteExtensions(),
+      ...extraExtensions,
       CopyCitations.configure({
         figureRuns: () => runs,
         folderId: () => folderId,
@@ -610,5 +623,369 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(text).not.toContain("p. 1");
     expect(text).toContain("Kept inside Private Folder");
     expect(text).toContain("Open Report, p. 2");
+  });
+
+  // protects=clipboard and drag use an allowlist sanitizer so Charts embedding walled Citations or figures AND any unknown/future custom node type carrying embedded source data are flattened to visible readable text with zero structured metadata leaked (#4059, D2); fails_when=copy or drag leaves data-data on a walled Chart or leaves embedded source attributes on an unknown node type.
+  test("allowlist sanitizer flattens walled Charts and unknown custom nodes on copy and drag (D2)", () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.settings = { language: "en" };
+
+    const CustomSourceWidget = Node.create({
+      name: "customSourceWidget",
+      group: "block",
+      atom: true,
+      selectable: true,
+      addAttributes() {
+        return {
+          payload: {
+            default: null,
+            renderHTML: (attrs: Record<string, unknown>) =>
+              attrs.payload ? { "data-payload": JSON.stringify(attrs.payload) } : {},
+          },
+        };
+      },
+      renderHTML({ HTMLAttributes }) {
+        return [
+          "div",
+          { ...HTMLAttributes, "data-type": "customSourceWidget" },
+          "Visible Widget Summary",
+        ];
+      },
+      renderText() {
+        return "Visible Widget Summary";
+      },
+    });
+
+    const walledChartFigure = workbookFigure(secretCitation, "$914,200", 914200, "$914,200");
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: CHART_NODE,
+          attrs: {
+            kind: "bar",
+            title: "Quarterly Debt Chart",
+            drawn: [0],
+            data: {
+              labelHeading: "Period",
+              series: ["Debt"],
+              rows: [
+                {
+                  label: "Q3",
+                  values: [
+                    {
+                      value: 914200,
+                      shown: "$914,200",
+                      unit: { kind: "currency", code: "USD" },
+                      scale: 1,
+                      citation: secretCitation,
+                      citations: [secretCitation],
+                      figure: {
+                        id: "fig-chart-secret",
+                        figure: walledChartFigure,
+                        analysisId: null,
+                      },
+                      from: { kind: "cell", row: 1, column: 1 },
+                    },
+                  ],
+                },
+              ],
+            },
+            source: { kind: "table", blockId: "tbl-1" },
+          },
+        },
+        {
+          type: "customSourceWidget",
+          attrs: {
+            payload: {
+              documentId: secretDoc.id,
+              documentName: "Secret Ledger",
+              quote: "Secret revenue was $914,200.",
+            },
+          },
+        },
+      ],
+    };
+
+    const editor = mountEditor({
+      content,
+      extraExtensions: [CustomSourceWidget],
+    });
+
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    const fullSlice = editor.state.doc.slice(0, editor.state.doc.content.size);
+    const copied = editor.view.serializeForClipboard(fullSlice);
+    const html = copied.dom.innerHTML;
+    expect(html).toContain("Quarterly Debt Chart");
+    expect(html).toContain("Visible Widget Summary");
+    expect(html).not.toContain("data-data");
+    expect(html).not.toContain("data-payload");
+    expect(html).not.toContain("Secret Ledger");
+    expect(html).not.toContain(secretDoc.id);
+    expect(html).not.toContain("SecretSheet");
+    expect(html).not.toContain("Secret revenue was");
+    expect(copied.text).toContain("Quarterly Debt Chart");
+    expect(copied.text).toContain("Visible Widget Summary");
+    expect(copied.text).not.toContain("Secret Ledger");
+    expect(copied.text).not.toContain("p. 1");
+
+    // Drag path exercises the exact same allowlist sanitizer.
+    editor.commands.selectAll();
+    const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+    editor.view.posAtCoords = () => ({ pos: 1, inside: 0 });
+    const dragged: Record<string, string> = {};
+    const ViewEvent = editor.view.dom.ownerDocument.defaultView?.Event ?? Event;
+    const dragEvent = new ViewEvent("dragstart", { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dragEvent, "clientX", { value: 1 });
+    Object.defineProperty(dragEvent, "clientY", { value: 1 });
+    Object.defineProperty(dragEvent, "dataTransfer", {
+      value: {
+        files: [],
+        items: [],
+        types: [],
+        clearData: () => {},
+        setData: (type: string, value: string) => {
+          dragged[type] = value;
+        },
+        setDragImage: () => {},
+      },
+    });
+    try {
+      editor.view.dom.dispatchEvent(dragEvent);
+    } finally {
+      editor.view.posAtCoords = origPosAtCoords;
+    }
+    const dragHtml = dragged["text/html"] ?? "";
+    expect(dragHtml).toContain("Visible Widget Summary");
+    expect(dragHtml).not.toContain("data-data");
+    expect(dragHtml).not.toContain("data-payload");
+    expect(dragHtml).not.toContain("Secret Ledger");
+    expect(dragHtml).not.toContain("SecretSheet");
+
+    // Open Library positive control: an unwalled Chart keeps its structured data-data attribute,
+    // while an unknown custom node is still flattened by default.
+    storeState.library = { groups: [], documentWalls: {} };
+    const openCopy = editor.view.serializeForClipboard(fullSlice);
+    expect(openCopy.dom.innerHTML).toContain("data-data");
+    expect(openCopy.dom.innerHTML).not.toContain("data-payload");
+  });
+
+  // protects=walled DocumentChips and ComparisonRows are flattened/redacted on copy while open ones stay intact (#4059, D2); fails_when=a walled DocumentChip or ComparisonRow leaks documentId or documentName into clipboard HTML or text.
+  test("redacts walled DocumentChips and ComparisonRows on copy while keeping open ones (D2)", () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.settings = { language: "en" };
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "See " },
+            {
+              type: DOCUMENT_CHIP_NODE,
+              attrs: { documentId: secretDoc.id, name: "Secret Ledger" },
+            },
+            { type: "text", text: " and " },
+            {
+              type: DOCUMENT_CHIP_NODE,
+              attrs: { documentId: openDoc.id, name: "Open Report" },
+            },
+          ],
+        },
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: { title: "Audit" },
+          content: [
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: secretDoc.id, documentName: "Secret Ledger" },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q-1", status: "done" },
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Cell A" }] }],
+                },
+              ],
+            },
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: openDoc.id, documentName: "Open Report" },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q-1", status: "done" },
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Cell B" }] }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const editor = mountEditor({ content });
+    const copied = editor.view.serializeForClipboard(
+      editor.state.doc.slice(0, editor.state.doc.content.size),
+    );
+    const html = copied.dom.innerHTML;
+    expect(html).not.toContain("Secret Ledger");
+    expect(html).not.toContain(secretDoc.id);
+    expect(html).toContain("Kept inside Vault");
+    expect(html).toContain("Open Report");
+    expect(html).toContain(openDoc.id);
+    expect(copied.text).not.toContain("Secret Ledger");
+    expect(copied.text).toContain("Kept inside Vault");
+  });
+
+  // protects=Copy formula (CalculatedFigureView / ChartValueFigure) and Answer copy (AnswerView) route through the single gated clipboard module so walled formulas, sheets, quotes, and source names never reach the clipboard (#4059, D3); fails_when=Copy formula writes a walled workbook/formula expression or Answer copy writes raw node.textContent.
+  test("gates Copy formula and Answer copy through src/renderer/src/clipboard.ts (D3)", async () => {
+    storeState.documents = [secretDoc, openDoc];
+    storeState.minds = [
+      { id: "mind-outside", folderId: null },
+      { id: "mind-inside", folderId: "wall-1" },
+    ];
+    storeState.settings = { language: "en" };
+
+    const writtenTexts: string[] = [];
+    const writtenItems: Record<string, string>[] = [];
+    vi.stubGlobal("navigator", {
+      userAgent: "",
+      platform: "",
+      maxTouchPoints: 0,
+      clipboard: {
+        writeText: async (text: string) => {
+          writtenTexts.push(text);
+        },
+        write: async (items: { types: string[]; getType: (t: string) => Promise<Blob> }[]) => {
+          for (const item of items) {
+            const entry: Record<string, string> = {};
+            for (const type of item.types) {
+              entry[type] = await (await item.getType(type)).text();
+            }
+            writtenItems.push(entry);
+          }
+        },
+      },
+    });
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        readonly types: string[];
+        constructor(private readonly data: Record<string, Blob>) {
+          this.types = Object.keys(data);
+        }
+        async getType(type: string): Promise<Blob> {
+          const blob = this.data[type];
+          if (!blob) throw new Error(`Missing type ${type}`);
+          return blob;
+        }
+      },
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+
+    const walledWorkbook = {
+      id: "fig-wb-1",
+      figure: workbookFigure(secretCitation, "$914,200", 914200, "$914,200"),
+      analysisId: null,
+    };
+    const walledFormula = {
+      id: "fig-fm-1",
+      figure: formulaFigure(secretCitation, "$914,200", 914200, "$1,828,400"),
+      analysisId: null,
+    };
+    const secretAnalysis = analysisFixture(secretCitation, "run-secret-d3", "$914,200");
+    const ydoc = new Y.Doc();
+    ydoc.getMap(MIND_FIGURE_RUNS_FIELD).set(secretAnalysis.run.id, secretAnalysis.run);
+    onTestFinished(() => ydoc.destroy());
+
+    // Under wall from outside Note: Copy formula writes ONLY visible shown value, never formula/sheet.
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+    await copyCalculatedFormula(walledWorkbook, null, "mind-outside");
+    await copyCalculatedFormula(walledFormula, null, "mind-outside");
+    await copyCalculatedFormula(
+      { id: "fig-an-1", figure: secretAnalysis.figure, analysisId: secretAnalysis.run.id },
+      ydoc,
+      "mind-outside",
+    );
+    expect(writtenTexts).toEqual(["$914,200", "$1,828,400", "$914,200"]);
+
+    // Missing Library fails closed too.
+    writtenTexts.length = 0;
+    storeState.library = null;
+    await copyCalculatedFormula(walledWorkbook, null, "mind-outside");
+    expect(writtenTexts).toEqual(["$914,200"]);
+
+    // From a Note inside the same walled Folder, or in an open Library, full formula copies.
+    writtenTexts.length = 0;
+    storeState.library = {
+      groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+      documentWalls: { [secretDoc.id]: { wallId: "wall-1", byUser: true } },
+    };
+    await copyCalculatedFormula(walledWorkbook, null, "mind-inside");
+    await copyCalculatedFormula(walledFormula, null, "mind-inside");
+    expect(writtenTexts).toEqual(["=SUM(B2:B3)", "rev * 2"]);
+
+    // AnswerView "answer.copy" (`copyEditorNode`) routes through CopyCitations allowlist sanitizer.
+    writtenItems.length = 0;
+    const editor = mountEditor({
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: ANSWER_BLOCK,
+            attrs: { status: "done" },
+            content: [
+              {
+                type: "paragraph",
+                content: [
+                  { type: "text", text: "Answer claim " },
+                  {
+                    type: CITATION_NODE,
+                    attrs: {
+                      ...secretCitation,
+                      check: "contradicted",
+                      verdict: "Secret Ledger contradicts claim ($914,200).",
+                      verdictDocuments: [secretDoc.id],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      folderId: null,
+    });
+    const answerNode = editor.state.doc.firstChild;
+    expect(answerNode?.type.name).toBe(ANSWER_BLOCK);
+    if (answerNode) {
+      await copyEditorNode(editor, answerNode);
+    }
+    expect(writtenItems).toHaveLength(1);
+    const copiedHtml = writtenItems[0]?.["text/html"] ?? "";
+    const copiedPlain = writtenItems[0]?.["text/plain"] ?? "";
+    expect(copiedHtml).toContain("Answer claim");
+    expect(copiedHtml).toContain("Kept inside Vault");
+    expect(copiedHtml).not.toContain("Secret Ledger");
+    expect(copiedHtml).not.toContain("$914,200");
+    expect(copiedHtml).not.toContain("p. 1");
+    expect(copiedPlain).toContain("Answer claim");
+    expect(copiedPlain).toContain("Kept inside Vault");
+    expect(copiedPlain).not.toContain("Secret Ledger");
+    expect(copiedPlain).not.toContain("p. 1");
   });
 });

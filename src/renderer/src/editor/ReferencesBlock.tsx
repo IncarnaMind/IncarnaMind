@@ -18,6 +18,7 @@ import { missingDetails } from "../../../shared/references";
 import { sourceEntry, sourcesOf } from "../../../shared/sources";
 import { retryFormatting, useMindFormatting } from "../citationFormatting";
 import { useCitationStylePicker, useStyleLabel } from "../citationStylePicker";
+import { writeClipboardHtml } from "../clipboard";
 import { CiteAsPanel } from "../components/CiteAsPanel";
 import { ChevronDownLineIcon } from "../components/icons";
 import { ProblemLine } from "../components/ProblemLine";
@@ -137,12 +138,7 @@ export function ReferencesBlock({
           });
     const { text, html } = bibliographyClipboard(copiedEntries, t("export.needsDetails"));
     try {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/plain": new Blob([text], { type: "text/plain" }),
-          "text/html": new Blob([html], { type: "text/html" }),
-        }),
-      ]);
+      await writeClipboardHtml(html, text);
       setCopied(true);
     } catch (error) {
       setCopyProblem(errorMessage(error, t));

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AgentClient, AgentClientId } from "../../../../core/api";
 import { clientInSentence } from "../../../../shared/agentNames";
 import type { AgentConnectOutcome } from "../../agentConnection";
+import { writeClipboardText } from "../../clipboard";
 import { core } from "../../core";
 import { useLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../store";
@@ -38,7 +39,7 @@ export function ConnectManyResult({
 
   const copy = async (id: string, text: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboardText(text);
       setCopiedId(id);
     } catch (error) {
       reportError(error);

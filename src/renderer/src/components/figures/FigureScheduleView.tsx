@@ -21,6 +21,7 @@ import {
   sourceOf,
 } from "../../../../shared/figureSchedule";
 import { sourceText } from "../../../../shared/sources";
+import { writeClipboardHtml } from "../../clipboard";
 import { useLanguage, useT } from "../../i18n";
 import { useNotices } from "../../notices";
 import { extendThroughRows, useSelectedOn, useSelection, useSelectionOrder } from "../../selection";
@@ -209,13 +210,7 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
     const html = `<table><tr>${head.map((cell) => `<th>${escaped(cell)}</th>`).join("")}</tr>${body
       .map((cells) => `<tr>${cells.map((cell) => `<td>${escaped(cell)}</td>`).join("")}</tr>`)
       .join("")}</table>`;
-    navigator.clipboard
-      .write([
-        new ClipboardItem({
-          "text/plain": new Blob([text], { type: "text/plain" }),
-          "text/html": new Blob([html], { type: "text/html" }),
-        }),
-      ])
+    writeClipboardHtml(html, text)
       .then(() => useNotices.getState().confirm("info.copied"))
       .catch(useAppStore.getState().reportError);
   };

@@ -8,7 +8,15 @@
 import { realpath } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Writable } from "node:stream";
-import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
+import {
+  type OwnAiAsk,
+  type OwnAiEnd,
+  type OwnAiFailure,
+  type OwnAiModel,
+  type OwnAiProgress,
+  type OwnAiPrompt,
+  resolveOwnAiPrompt,
+} from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
@@ -123,13 +131,14 @@ export interface CodexConversation {
   tools: readonly string[] | "all";
   instructions: string;
   prompt: string;
+  deliverPrompt?: () => string;
   /** The thread Codex keeps the conversation as, to continue; null for a new one. */
   thread: string | null;
   /** Told the thread's id once Codex opened it, before the prompt goes. */
   kept(threadId: string): Promise<void>;
   own: {
     ask(asked: OwnAiAsk, signal: AbortSignal): Promise<NoteAnswer>;
-    meanwhile?(send: (id: string, prompt: string) => void): void;
+    meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
   };
   model?: string;
   listModels?: boolean;
@@ -185,8 +194,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   let turning = false;
   let first = true;
   // Requests sent meanwhile (#3765): steered into the turn going, or waiting for the next.
-  const queued: { id: string; prompt: string }[] = [];
-  const steered = new Map<string, string>();
+  const queued: { id: string; prompt: OwnAiPrompt }[] = [];
+  const steered = new Map<string, OwnAiPrompt>();
   // Each user-sent message gets at most one byte-cap reset (#3815).
   const knownSent = new Set<string>();
   const bytesReset = new Set<string>();
@@ -258,7 +267,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     tool_output_token_limit: TOOL_OUTPUT_TOKENS,
   };
 
-  const startTurn = (prompt: string, id: string | null) => {
+  const startTurn = (prompt: OwnAiPrompt, id: string | null) => {
     if (!rpc || threadId === null) return;
     if (first) run.started?.();
     first = false;
@@ -270,7 +279,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       "turn/start",
       {
         threadId,
-        input: [{ type: "text", text: prompt }],
+        input: [{ type: "text", text: resolveOwnAiPrompt(prompt) }],
         ...(id !== null && { clientUserMessageId: id }),
       },
       (message) => {
@@ -285,14 +294,14 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     );
   };
 
-  const steer = (id: string, prompt: string) => {
+  const steer = (id: string, prompt: OwnAiPrompt) => {
     if (!rpc || threadId === null || turnId === null) return;
     steered.set(id, prompt);
     rpc.request(
       "turn/steer",
       {
         threadId,
-        input: [{ type: "text", text: prompt }],
+        input: [{ type: "text", text: resolveOwnAiPrompt(prompt) }],
         expectedTurnId: turnId,
         clientUserMessageId: id,
       },
@@ -309,7 +318,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     for (const { id, prompt } of queued.splice(0)) steer(id, prompt);
   };
   // One line for every request sent meanwhile: a later one never goes ahead of one still waiting.
-  const send = (id: string, prompt: string) => {
+  const send = (id: string, prompt: OwnAiPrompt) => {
     knownSent.add(id);
     queued.push({ id, prompt });
     flush();
@@ -340,7 +349,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       if (set.error !== undefined)
         throw new Error("Codex didn't keep the thread out of its memories.");
       void run.kept(id).then(
-        () => startTurn(run.prompt, null),
+        () => startTurn(run.deliverPrompt ?? run.prompt, null),
         (error: unknown) => {
           console.warn("Could not keep the id of Codex's thread:", error);
           tree.end();

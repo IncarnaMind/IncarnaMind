@@ -140,7 +140,9 @@ async function rewrite(agent: Agent, mindId: string, changes: [string, string][]
 /** The requests the User sends into a run while it goes, as the command line is given them (#3765). */
 const meanwhileOf = (request: RunRequest) => {
   const sent: { id: string; prompt: string }[] = [];
-  request.own?.meanwhile?.((id, prompt) => sent.push({ id, prompt }));
+  request.own?.meanwhile?.((id, prompt) =>
+    sent.push({ id, prompt: typeof prompt === "function" ? prompt() : prompt }),
+  );
   return sent;
 };
 

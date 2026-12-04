@@ -5,6 +5,7 @@ import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
 import { countUniqueReads } from "../../../../shared/noteRead";
+import { writeClipboardText } from "../../clipboard";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
@@ -730,9 +731,9 @@ function Turn({
                 aria-label={t("noteColumn.copy")}
                 title={t("noteColumn.copy")}
                 onClick={() =>
-                  void navigator.clipboard
-                    .writeText(withoutCitations(turn.reply))
-                    .catch(useAppStore.getState().reportError)
+                  void writeClipboardText(withoutCitations(turn.reply)).catch(
+                    useAppStore.getState().reportError,
+                  )
                 }
                 className="note-column-icon"
               >

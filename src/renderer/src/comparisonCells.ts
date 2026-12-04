@@ -30,6 +30,7 @@ import {
   signOffsOf,
 } from "../../shared/signOffs";
 import { sourceText } from "../../shared/sources";
+import { writeClipboardHtml } from "./clipboard";
 import type { ComparisonCellHandle, ComparisonCellTarget } from "./comparisonCellHandle";
 import { comparisonCellKey, comparisonCellRef } from "./comparisonCellHandle";
 import { useComparisonCells } from "./comparisonCellState";
@@ -431,27 +432,12 @@ export async function copyComparisonCells(
   const plain = text.trim();
   const noticed = takeCopyNotice(dom);
   try {
-    if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/html": new Blob([wordFootnoteHtml(dom.innerHTML)], { type: "text/html" }),
-          "text/plain": new Blob([plain], { type: "text/plain" }),
-        }),
-      ]);
-      if (noticed) reportCopyNotice();
-    } else {
-      await navigator.clipboard.writeText(plain);
-      if (noticed) reportCopyNotice();
-    }
+    await writeClipboardHtml(wordFootnoteHtml(dom.innerHTML), plain, { fallbackToText: true });
+    if (noticed) reportCopyNotice();
   } catch (error) {
-    try {
-      await navigator.clipboard.writeText(plain);
-      if (noticed) reportCopyNotice();
-    } catch (fallback) {
-      console.warn("Comparison cell copy failed.", error, fallback);
-      useAppStore.getState().reportError(fallback);
-      return false;
-    }
+    console.warn("Comparison cell copy failed.", error);
+    useAppStore.getState().reportError(error);
+    return false;
   }
   useNotices
     .getState()

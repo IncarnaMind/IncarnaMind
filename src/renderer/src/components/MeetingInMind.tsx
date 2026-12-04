@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Meeting } from "../../../core/api";
+import { writeClipboardText } from "../clipboard";
 import { commands } from "../commands/registry";
 import { useDismissOnEscape } from "../escapeDismiss";
 import { useGap, useLanguage, useT } from "../i18n";
@@ -114,7 +115,7 @@ function MeetingStart({ meeting }: { meeting: Meeting }) {
 
   const copyNotice = async () => {
     try {
-      await navigator.clipboard.writeText(
+      await writeClipboardText(
         [
           t(keptForGood ? "meetings.start.noticeTextKept" : "meetings.start.noticeText"),
           t("meetings.start.noticeText.screen"),

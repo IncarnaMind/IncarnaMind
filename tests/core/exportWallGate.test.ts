@@ -930,6 +930,116 @@ describe.each(["en", "zh-CN"] as const)(
       expect(prompts[1]).not.toContain(fx.openQuote);
     });
 
+    // protects=a fix message pushed via Send now before the runner registers meanwhile, or held inside a runner/adapter queue while a turn runs, is formatted strictly at delivery after re-running allowFixQuote against current walls (#4059, D1); fails_when=a pre-formatted prompt string keeps an old quote after its Document moves behind a kept-inside Folder.
+    test("formats Send now fix requests strictly at delivery across ownAiConversations and runner queues after a Document is walled (D1)", async () => {
+      const delivered: { id: string; prompt: string }[] = [];
+      let registerMeanwhile:
+        | ((send: (id: string, prompt: string | (() => string)) => void) => void)
+        | undefined;
+      const firstRun = Promise.withResolvers<void>();
+      const runnerReady = Promise.withResolvers<void>();
+      const ownAi: OwnAiRunner = {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        choosesModes: () => true,
+        async purge() {
+          return true;
+        },
+        async run(request) {
+          request.started?.();
+          registerMeanwhile = request.own?.meanwhile as typeof registerMeanwhile;
+          runnerReady.resolve();
+          await firstRun.promise;
+          return { kind: "finished", reply: "Done." };
+        },
+      };
+      const fx = await setupFixture(language, true, ownAi);
+      const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+      await fx.core.moveToFolder({
+        mindIds: [fx.mind.id],
+        documentIds: [fx.openDoc.id],
+        folderId: openFolder.id,
+      });
+      const secretFolder = await fx.wallSecret();
+
+      const sOpen = "Gross margin reached 40% in Q3.";
+      const client = await connectToMind(fx.core, fx.mind.id);
+      writeMind(client, [
+        ...fx.blocks,
+        paragraph(
+          text(sOpen, [
+            checkMark(
+              [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+              "c-open-d1",
+              "contradicted",
+              sOpen,
+              { says: fx.visibleVerdict, evidence: fx.openEvidence },
+            ),
+          ]),
+        ),
+      ]);
+      await client.settled();
+
+      const { pairing } = await fx.core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [openFolder.id],
+        propose: true,
+      });
+      await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+
+      const started = await fx.core.askInNote({
+        mindId: fx.mind.id,
+        words: "Initial check.",
+        pairingId: pairing.id,
+      });
+      expect(started.kind).toBe("started");
+      if (started.kind !== "started") return;
+      await runnerReady.promise;
+
+      const fixSentences = [
+        {
+          sentence: sOpen,
+          verdict: "contradicted" as const,
+          checkId: "c-open-d1",
+          quote: fx.openQuote,
+        },
+      ];
+
+      // 1. Hold a fix request while openDoc is open, then click Send now BEFORE meanwhile registers.
+      const held = await fx.core.askInNote({
+        mindId: fx.mind.id,
+        words: "",
+        pairingId: pairing.id,
+        conversationId: started.conversationId,
+        fixAsk: true,
+        fix: { sentences: fixSentences, language },
+      });
+      expect(held.kind).toBe("sent");
+      if (held.kind !== "sent") return;
+      await fx.core.sendNowInNote(started.conversationId, held.turnId);
+
+      // 2. Move openDoc behind the kept-inside Folder BEFORE meanwhile registers.
+      await fx.core.assignDocumentGroup(fx.openDoc.id, secretFolder.id);
+
+      // 3. Runner now registers meanwhile and buffers in its adapter queue until delivery.
+      const adapterQueue: { id: string; prompt: string | (() => string) }[] = [];
+      registerMeanwhile?.((id, prompt) => {
+        adapterQueue.push({ id, prompt });
+      });
+      for (const item of adapterQueue) {
+        delivered.push({
+          id: item.id,
+          prompt: typeof item.prompt === "function" ? item.prompt() : item.prompt,
+        });
+      }
+      firstRun.resolve();
+
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]?.prompt).toContain(sOpen);
+      expect(delivered[0]?.prompt).not.toContain(fx.openQuote);
+    });
+
     // protects=walled Citations withhold their source name and location across Word (comments, footnotes, Bibliography, listed citations, APA), shared page (found, not-found, contradicted cards), source pack, and Comparison exports (#4059); fails_when=any export reveals the walled Document's name or page location.
     test("withholds walled Citation source name and location across Bibliography, listed, APA, not-found/found cards, and Comparison exports (F4)", async () => {
       const fx = await setupFixture(language);

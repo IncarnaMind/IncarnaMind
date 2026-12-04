@@ -10,6 +10,7 @@ import type { ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
+import { type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
 import { entryBytes, type KeptBytes } from "./keptBytes";
@@ -24,6 +25,7 @@ export interface ClaudeCodeTurn {
   scratch: string;
   systemPrompt: string;
   prompt: string;
+  deliverPrompt?: () => string;
   signal: AbortSignal;
   /** What IncarnaMind keeps of the turn (`keptOfClaudeCode`, and the pieces counted where kept); past its most, it is stopped. */
   kept: KeptBytes;
@@ -78,7 +80,7 @@ export interface ClaudeCodeTurn {
      * it goes (#3765). `taken` hears each, by its id, as Claude Code echoes it back on taking it;
      * `answered`, each result that ends a request before the last.
      */
-    meanwhile?(send: (id: string, prompt: string) => void): void;
+    meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
     taken?(id: string): void;
     answered?(result: Record<string, unknown>, nextId?: string): void;
     /**
@@ -427,15 +429,15 @@ function readOwnTurn(
   let input: Writable | null = null;
   // Sent before the prompt could go, then sent and not yet echoed, oldest first; the first echo
   // is the prompt's own.
-  const held: { id: string; prompt: string }[] = [];
+  const held: { id: string; prompt: OwnAiPrompt }[] = [];
   const untaken: string[] = [];
   let promptTaken = false;
-  const send = (id: string, prompt: string) => {
+  const send = (id: string, prompt: OwnAiPrompt) => {
     if (!prompted || !input) {
       held.push({ id, prompt });
       return;
     }
-    write(input, userMessage(prompt));
+    write(input, userMessage(resolveOwnAiPrompt(prompt)));
     untaken.push(id);
   };
   // Nothing goes before Claude Code takes the hook, so a wait on it ends well before the stall.
@@ -537,7 +539,7 @@ function readOwnTurn(
             });
           }
           prompted = true;
-          write(stdin, userMessage(turn.prompt));
+          write(stdin, userMessage(turn.deliverPrompt ? turn.deliverPrompt() : turn.prompt));
           for (const each of held.splice(0)) send(each.id, each.prompt);
           if (own.modes) {
             stopHearing = own.modes.hear((mode) => {

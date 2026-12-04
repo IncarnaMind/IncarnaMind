@@ -27,6 +27,7 @@ import type {
   OwnAiFailure,
   OwnAiModel,
   OwnAiProgress,
+  OwnAiPrompt,
   OwnAiRunner,
   OwnAiStatus,
 } from "../adapters";
@@ -1512,6 +1513,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       selection,
       model,
       ...(fixAsk && { fixAsk: true as const }),
+      ...(fixInput !== null && { fix: fixInput }),
     });
     if (stopped.signal.aborted) run.stop.abort();
     options.changed?.(conversation.id);
@@ -1530,6 +1532,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     selection: SelectedInBlock[] | null;
     model: string | undefined;
     fixAsk?: true;
+    fix?: NoteFixRequest;
   }): Running {
     const { mindId, pairing, conversation } = first;
     const stop = new AbortController();
@@ -1636,6 +1639,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       selection: null,
       model: message.model,
       ...(message.fixAsk && { fixAsk: true as const }),
+      ...(message.fix !== undefined && { fix: message.fix }),
     });
     return true;
   }
@@ -1663,6 +1667,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     selection: SelectedInBlock[] | null;
     model: string | undefined;
     fixAsk?: true;
+    fix?: NoteFixRequest;
     stop: AbortController;
     live: Live;
   }): Promise<void> {
@@ -1687,16 +1692,45 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const initial = turn.live.usage();
     let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks());
     let current = latest as Taken | null;
-    // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; the end
-    // of the last request ended, told again while those wait for the next to be taken.
+    // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
+    // requests store their structured `fix` and format strictly at delivery (#4059).
     const sent: {
       turnId: string;
-      prompt: string;
       words: string;
       fixAsk?: true;
       fix?: NoteFixRequest;
     }[] = [];
-    let send: ((id: string, prompt: string) => void) | null = null;
+    let send: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
+    const formatSentAtDelivery = (entry: (typeof sent)[number]): string => {
+      const wordsNow = entry.fix ? fixWordsFor(pairing.id, mindId, entry.fix) : entry.words;
+      if (entry.fix && wordsNow !== entry.words) {
+        entry.words = wordsNow;
+        try {
+          db.run("UPDATE own_ai_turns SET request = ?, updated_at = ? WHERE id = ?", [
+            wordsNow,
+            options.now(),
+            entry.turnId,
+          ]);
+        } catch {
+          // Delivery still uses the freshly gated request text.
+        }
+      }
+      // About the whole Note, as the record keeps it: the selection was the first request's.
+      const meeting = options.liveMeeting?.(mindId) ?? null;
+      notePromptDisclosures(conversation.id, meeting);
+      return promptOf(
+        options.titleOf(mindId),
+        mindId,
+        wordsNow,
+        "",
+        "",
+        meeting,
+        options.language?.() ?? null,
+        options.checksWritten?.() ?? false,
+      );
+    };
+    const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
+      entry.fix ? () => formatSentAtDelivery(entry) : formatSentAtDelivery(entry);
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
     // request its AI works on, which `take` moves on to one sent meanwhile, about the whole Note.
     const front: ConversationRun["front"] = {
@@ -2154,6 +2188,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             selection: null,
             model: turn.model,
             ...(first.fixAsk && { fixAsk: true as const }),
+            ...(first.fix !== undefined && { fix: first.fix }),
           });
         })();
       for (const each of going ? next : rest)
@@ -2411,28 +2446,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       waiting.give(answer);
     };
     turn.live.send = (id, sentWords, fixAsk, fix) => {
-      const wordsNow = fix ? fixWordsFor(pairing.id, mindId, fix) : sentWords;
-      // About the whole Note, as the record keeps it: the selection was the first request's.
-      const meeting = options.liveMeeting?.(mindId) ?? null;
-      notePromptDisclosures(conversation.id, meeting);
-      const prompt = promptOf(
-        options.titleOf(mindId),
-        mindId,
-        wordsNow,
-        "",
-        "",
-        meeting,
-        options.language?.() ?? null,
-        options.checksWritten?.() ?? false,
-      );
-      sent.push({
+      const entry: (typeof sent)[number] = {
         turnId: id,
-        prompt,
-        words: wordsNow,
+        words: sentWords,
         ...(fixAsk && { fixAsk: true as const }),
         ...(fix !== undefined && { fix }),
-      });
-      send?.(id, prompt);
+      };
+      sent.push(entry);
+      if (send) send(id, promptForSent(entry));
       turn.live.told();
     };
     // Every window hears at once of a message sent or held, while the request before still runs
@@ -2750,9 +2771,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (lost) stop.abort();
     });
     // Each run is given what waits to be taken: a run begun anew after a lost conversation too.
-    const meanwhile = (write: (id: string, prompt: string) => void) => {
+    const meanwhile = (write: (id: string, prompt: OwnAiPrompt) => void) => {
       send = write;
-      for (const each of sent) write(each.turnId, each.prompt);
+      for (const each of sent) write(each.turnId, promptForSent(each));
     };
     // The mode a run starts in, the one the input shows, and how it hears one chosen as it runs.
     const modesFor = (start: string | undefined) => {
@@ -2781,9 +2802,36 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
     };
     const runOnce = (resume: boolean, sid: string) => {
-      const meeting = options.liveMeeting?.(mindId) ?? null;
-      const folderParts = options.noteFolderParts?.(pairing.id, mindId) ?? null;
-      notePromptDisclosures(conversation.id, meeting, folderParts);
+      const formatInitial = () => {
+        const wordsNow = turn.fix ? fixWordsFor(pairing.id, mindId, turn.fix) : turn.request;
+        if (turn.fix && wordsNow !== turn.request) {
+          turn.request = wordsNow;
+          try {
+            db.run("UPDATE own_ai_turns SET request = ?, updated_at = ? WHERE id = ?", [
+              wordsNow,
+              options.now(),
+              turnId,
+            ]);
+          } catch {
+            // Delivery still uses the freshly gated request text.
+          }
+        }
+        const meeting = options.liveMeeting?.(mindId) ?? null;
+        const folderParts = options.noteFolderParts?.(pairing.id, mindId) ?? null;
+        notePromptDisclosures(conversation.id, meeting, folderParts);
+        return promptOf(
+          options.titleOf(mindId),
+          mindId,
+          wordsNow,
+          turn.quote,
+          turn.caret,
+          meeting,
+          options.language?.() ?? null,
+          options.checksWritten?.() ?? false,
+          folderParts,
+        );
+      };
+      const initialPrompt = formatInitial();
       return options.runner
         ? options.runner
             .run({
@@ -2793,17 +2841,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               tools: "all",
               own: { ask, meanwhile },
               instructions: INSTRUCTIONS,
-              prompt: promptOf(
-                options.titleOf(mindId),
-                mindId,
-                turn.request,
-                turn.quote,
-                turn.caret,
-                meeting,
-                options.language?.() ?? null,
-                options.checksWritten?.() ?? false,
-                folderParts,
-              ),
+              prompt: initialPrompt,
+              ...(turn.fix !== undefined && { deliverPrompt: formatInitial }),
               conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),
               ...(options.runner?.choosesModes(client) && {

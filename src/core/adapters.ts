@@ -1968,6 +1968,13 @@ export interface OwnAiModel {
  * The User's own command-line AI, started once for a job the User pressed, with no window and no
  * chat kept (ADR-0032). The desktop app runs Claude Code and Codex (src/main/ownAi.ts).
  */
+/** A prompt handed to a running agent: either ready text or a lazy builder evaluated at delivery (#4059). */
+export type OwnAiPrompt = string | (() => string);
+
+/** Evaluates a lazy or static agent prompt right when the adapter sends it (#4059). */
+export const resolveOwnAiPrompt = (prompt: OwnAiPrompt): string =>
+  typeof prompt === "function" ? prompt() : prompt;
+
 export interface OwnAiRunner {
   /** Whether the agent's command is on this computer, found without starting anything of it. */
   installed(client: OwnAiClient): Promise<boolean>;
@@ -2009,10 +2016,12 @@ export interface OwnAiRunner {
        * (#3765), each with an id its "taken" step names. The agent takes them in order, at its next
        * step or once its reply ends, and the run goes on until each one has its answer.
        */
-      meanwhile?(send: (id: string, prompt: string) => void): void;
+      meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
     };
     instructions: string;
     prompt: string;
+    /** Optional lazy prompt builder evaluated right when the adapter delivers the initial turn (#4059). */
+    deliverPrompt?: () => string;
     conversation?: { key: string; sessionId: string; resume: boolean };
     /** One of the values a run's "models" step gave; absent: the agent's own default. */
     model?: string;
