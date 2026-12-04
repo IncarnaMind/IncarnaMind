@@ -964,6 +964,22 @@ async function run(message) {
       });
       return;
     }
+    if (mode === "remove-paragraph") {
+      const read = await use("read_mind", { mindId, named: true });
+      await use("propose_changes", {
+        mindId,
+        version: read?.version,
+        changes: [{ paragraph: "¶2", remove: true }],
+      });
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: chinese ? "已删除第 2 个段落。" : "I removed the second paragraph.",
+      });
+      return;
+    }
     if (mode === "rewrite-all") {
       // Rewrites every body paragraph in the Note so > half the User's text changes and waits for confirmation.
       const read = await use("read_mind", { mindId, named: true });

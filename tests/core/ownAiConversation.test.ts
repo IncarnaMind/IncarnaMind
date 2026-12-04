@@ -2610,9 +2610,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
     const end = await ended();
     expect(end?.applied).toEqual([]);
-    expect(end?.waiting).toEqual([
-      expect.objectContaining({ mindId, title: "Ferry notes", count: expect.any(Number) }),
-    ]);
+    expect(end?.waiting).toEqual([{ mindId, title: "Ferry notes", count: expect.any(Number) }]);
     expect(why).toBe(translate("en", "agents.propose.outsideSelection"));
     await client.settled();
     expect(shownWithChanges(client).join("\n")).toContain("{+");
@@ -2627,11 +2625,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const otherEnd = await other.ended();
     expect(otherEnd?.applied).toEqual([]);
     expect(otherEnd?.waiting).toEqual([
-      expect.objectContaining({
-        mindId: other.otherId,
-        title: "Fares",
-        count: expect.any(Number),
-      }),
+      { mindId: other.otherId, title: "Fares", count: expect.any(Number) },
     ]);
   });
 
@@ -8746,9 +8740,11 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     expect(await core.latestNoteConversation(mindId, secondPairing.pairing.id)).toBe(conv2);
   });
 
-  // protects=own-AI turns persist changeKind ("wrote" on an empty Note vs "changed" on a populated Note), waitingCount when changes wait in turn.mindId, and firstBlockId pointing at the first Block this turn touched; fails_when=firstBlockId is missing, empty-Note writes report "changed", or waiting changes in turn.mindId drop waitingCount
-  it("persists changeKind, waitingCount, and firstBlockId for turns that change their own Note", async () => {
+  // protects=own-AI turns persist per-Note changes (own Note, created Notes, other changed Notes, paragraph removals, table removals, request ids, and surviving Block ids) across reads from SQLite; fails_when=other Notes vanish on reload, table or paragraph removals produce no entry, request ids are missing, or surviving neighbor Block ids are dropped
+  it("persists noteChanges for own Note, other Notes, created Notes, paragraph removals, and table removals", async () => {
     let emptyMindId = "";
+    let otherMindId = "";
+    let tableMindId = "";
     const run = runner(async (agent, request) => {
       if (request.prompt.includes("write empty")) {
         const read = structured<{ version: string }>(
@@ -8767,18 +8763,88 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
         });
         return { kind: "finished", reply: "Drafted the note." };
       }
-      if (request.prompt.includes("edit existing")) {
-        await rewrite(agent, mindId, [[FARES, "Updated ferry fare note."]]);
-        return { kind: "finished", reply: "Updated the fare line." };
+      if (request.prompt.includes("other and create")) {
+        await agent.callTool({
+          name: "create_mind",
+          arguments: { title: "Delay brief", markdown: "Created summary." },
+        });
+        await rewrite(agent, otherMindId, [[FARES, "Updated ferry fare note."]]);
+        return { kind: "finished", reply: "Created Delay brief and proposed a change to Fares." };
+      }
+      if (request.prompt.includes("remove paragraph")) {
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId, named: true },
+          }),
+        );
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: "¶2", remove: true }],
+          },
+        });
+        return { kind: "finished", reply: "Removed the second paragraph." };
+      }
+      if (request.prompt.includes("add then remove table")) {
+        const read1 = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: tableMindId, named: true },
+          }),
+        );
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: tableMindId,
+            version: read1.version,
+            changes: [
+              { paragraph: "¶1+", text: "| Route | Vessels |\n| --- | --- |\n| North | 2 |" },
+            ],
+          },
+        });
+        return { kind: "finished", reply: "Added the table." };
+      }
+      if (request.prompt.includes("remove table only")) {
+        const read = structured<{ version: string; markdown?: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: tableMindId, named: true },
+          }),
+        );
+        const tableName = (read.markdown ?? "").match(/^(¶\d+)\s+\(table/m)?.[1] ?? "¶2";
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: tableMindId,
+            version: read.version,
+            changes: [{ paragraph: tableName, remove: true }],
+          },
+        });
+        return { kind: "finished", reply: "Removed the table." };
       }
       return { kind: "finished", reply: "Nothing changed." };
     });
     const paired = await written(run.adapter);
-    const { core, mindId, claude, ended } = paired;
+    const { core, mindId, otherId, claude, ended } = paired;
+    otherMindId = otherId;
     const folderId = (await core.listMinds()).find((m) => m.id === mindId)?.folderId ?? null;
     const emptyMind = await core.createMind({ title: "Blank draft", folderId });
     emptyMindId = emptyMind.id;
+    const tableMind = await core.createMind({ title: "Fleet register", folderId });
+    tableMindId = tableMind.id;
+    const tableClient = await connectToMind(core, tableMindId);
+    tableClient.doc.transact(() => {
+      const para = new Y.XmlElement("paragraph");
+      para.setAttribute("id", "tbl-intro");
+      para.insert(0, [new Y.XmlText("Introductory line before the table.")]);
+      tableClient.blocks.insert(tableClient.blocks.length, [para]);
+    });
+    await tableClient.settled();
 
+    // 1. Write into empty Note -> filled: true, added: 2, request id & blockIds persisted.
     const convEmpty = convOf(
       await core.askInNote({
         mindId: emptyMindId,
@@ -8789,20 +8855,105 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     await ended(1);
     const emptyTurn = (await core.noteConversation(convEmpty))[0];
     expect(emptyTurn?.changedCount).toBe(2);
-    expect(emptyTurn?.changeKind).toBe("wrote");
-    expect(emptyTurn?.waitingCount ?? 0).toBe(0);
-    expect(typeof emptyTurn?.firstBlockId).toBe("string");
-    expect((emptyTurn?.firstBlockId ?? "").length).toBeGreaterThan(0);
+    expect(emptyTurn?.noteChanges).toHaveLength(1);
+    expect(emptyTurn?.noteChanges?.[0]).toMatchObject({
+      mindId: emptyMindId,
+      filled: true,
+      added: 2,
+      changed: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+      waiting: 0,
+    });
+    expect(emptyTurn?.noteChanges?.[0]?.requests).toHaveLength(1);
+    expect(emptyTurn?.noteChanges?.[0]?.blockIds.length).toBeGreaterThanOrEqual(2);
 
-    const convEdit = convOf(
-      await core.askInNote({ mindId, words: "edit existing", pairingId: claude.pairing.id }),
+    // 2. Other Notes (created Note + waiting proposal on another Note) persist in SQLite.
+    const convOther = convOf(
+      await core.askInNote({
+        mindId,
+        words: "other and create",
+        pairingId: claude.pairing.id,
+      }),
     );
     await ended(2);
-    const editTurn = (await core.noteConversation(convEdit))[0];
-    expect(editTurn?.changedCount).toBe(1);
-    expect(editTurn?.changeKind).toBe("changed");
-    expect(typeof editTurn?.firstBlockId).toBe("string");
-    expect((editTurn?.firstBlockId ?? "").length).toBeGreaterThan(0);
+    const otherTurn = (await core.noteConversation(convOther))[0];
+    expect(otherTurn?.changedCount).toBe(0);
+    expect(otherTurn?.noteChanges).toHaveLength(2);
+    const createdCard = otherTurn?.noteChanges?.find((each) => each.created);
+    const proposedOtherCard = otherTurn?.noteChanges?.find((each) => each.mindId === otherId);
+    expect(createdCard?.title).toBe("Delay brief");
+    expect(proposedOtherCard).toMatchObject({
+      mindId: otherId,
+      changed: 1,
+      waiting: 1,
+    });
+    expect(proposedOtherCard?.requests).toHaveLength(1);
+    expect(proposedOtherCard?.blockIds.length).toBeGreaterThanOrEqual(1);
+
+    // 3. Paragraph-only removal persists removed count & surviving neighbor Block id.
+    const convRemovePara = convOf(
+      await core.askInNote({
+        mindId,
+        words: "remove paragraph",
+        pairingId: claude.pairing.id,
+        conversationId: null,
+      }),
+    );
+    await ended(3);
+    const removeParaTurn = (await core.noteConversation(convRemovePara))[0];
+    expect(removeParaTurn?.noteChanges).toHaveLength(1);
+    expect(removeParaTurn?.noteChanges?.[0]).toMatchObject({
+      mindId,
+      changed: 1,
+      added: 0,
+      removed: 1,
+      tablesAdded: 0,
+      tablesRemoved: 0,
+    });
+    expect(removeParaTurn?.noteChanges?.[0]?.blockIds.length).toBeGreaterThanOrEqual(1);
+
+    // 4. Table-only addition, then table-only removal persists tablesRemoved: 1 & neighbor Block id.
+    const convTable = convOf(
+      await core.askInNote({
+        mindId: tableMindId,
+        words: "add then remove table",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(4);
+    await tableClient.settled();
+    // Accept the added table proposal so the next turn removes a live table.
+    const { decideProposals } = await import("../../src/shared/proposals");
+    tableClient.doc.transact(() => {
+      decideProposals(tableClient.blocks, () => true, "accept");
+    });
+    await tableClient.settled();
+
+    await core.askInNote({
+      mindId: tableMindId,
+      words: "remove table only",
+      pairingId: claude.pairing.id,
+      conversationId: convTable,
+    });
+    await ended(5);
+    const tableTurns = await core.noteConversation(convTable);
+    expect(tableTurns[0]?.noteChanges?.[0]).toMatchObject({
+      mindId: tableMindId,
+      tablesAdded: 1,
+      tablesRemoved: 0,
+    });
+    expect(tableTurns[1]?.noteChanges).toHaveLength(1);
+    expect(tableTurns[1]?.noteChanges?.[0]).toMatchObject({
+      mindId: tableMindId,
+      changed: 0,
+      added: 0,
+      removed: 0,
+      tablesAdded: 0,
+      tablesRemoved: 1,
+    });
+    expect(tableTurns[1]?.noteChanges?.[0]?.blockIds).toContain("tbl-intro");
   });
 
   // protects=a database written by main's pre-#3731 schema (migration 167, one conversation per Note) upgrades cleanly with zero data loss: deleted turns stay scrubbed, untitled Notes use auto_title, #3765 new_after/anew boundaries split into separate conversations, every pre-upgrade conversation appears in History with its Note, latestNoteConversation finds it, and continuing across another Note resumes the session (#3731); fails_when=deleted turns regain Note titles, new_after turns stay merged, untitled Notes get empty titles, or continuing across another Note fails

@@ -41,12 +41,13 @@ export function madeStepsOf(steps: readonly NoteStep[]): NoteStep[] {
       if (existing !== undefined) {
         const previous = result[existing];
         if (kind === "changed" && previous?.kind === "call" && madeKind(previous) === "changed") {
-          const requests = [...(previous.requests ?? []), ...(step.requests ?? [])];
+          const requests = [...new Set([...(previous.requests ?? []), ...(step.requests ?? [])])];
+          const blockIds = [...new Set([...(previous.blockIds ?? []), ...(step.blockIds ?? [])])];
           result[existing] = {
             ...previous,
             waiting: (previous.waiting ?? 0) + (step.waiting ?? 0),
             ...(requests.length > 0 && { requests }),
-            firstBlockId: previous.firstBlockId ?? step.firstBlockId ?? null,
+            ...(blockIds.length > 0 && { blockIds }),
           };
         }
         continue;

@@ -3808,11 +3808,9 @@ export const migrations: readonly Migration[] = [
   {
     version: 177,
     description:
-      "Record waiting count, change kind, and first changed Block on own-AI turns so each reply's Note card opens at its change",
+      "Persist per-Note changes (own Note and others, request ids, and touched Block ids) on own-AI turns",
     sql: `
-      ALTER TABLE own_ai_turns ADD COLUMN waiting_count INTEGER NOT NULL DEFAULT 0;
-      ALTER TABLE own_ai_turns ADD COLUMN change_kind TEXT;
-      ALTER TABLE own_ai_turns ADD COLUMN first_block_id TEXT;
+      ALTER TABLE own_ai_turns ADD COLUMN note_changes TEXT NOT NULL DEFAULT '[]';
     `,
   },
 ];

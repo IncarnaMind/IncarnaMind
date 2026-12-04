@@ -2847,7 +2847,7 @@ test("the conversation follows across Notes at rest and during a run, marks Note
     await setLanguage(window, "zh-CN");
     await expect(group.getByTestId("note-ask-open")).toHaveText("打开“Harbour notes”");
     await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
-    await expect(changedCard).toContainText("修改了 1 段");
+    await expect(changedCard).toContainText("修改了 1 个段落");
     await expect(changedCard).toContainText("打开");
 
     // Clicking Open switches back to Harbour notes, where the added paragraph and Undo are shown.
@@ -3171,7 +3171,7 @@ test("upgrading a pre-#3731 per-Note database shows the first opened Note's prio
   }
 });
 
-test("a finished reply that changes the conversation's own Note shows the shared Note card, scrolls to that reply's first change (folding an upward panel in narrow windows), stays after Undo, shows waiting changes, disables when deleted, and is keyboard reachable in English and Chinese", async () => {
+test("a finished reply that changes the conversation's own Note or other Notes shows the shared Note card, survives reload, keeps waiting counts live and turn-scoped, scrolls to that reply's first change or Note top after Undo, shows removals, disables when deleted, and is keyboard reachable in English and Chinese", async () => {
   const { app, window } = await launched();
   try {
     await acceptPlainTextKeys(window);
@@ -3191,6 +3191,13 @@ test("a finished reply that changes the conversation's own Note shows the shared
       ],
       { folderId },
     );
+    const timetable = await writeNote(
+      window,
+      "Ferry timetable",
+      [{ text: "The 07:40 crossing leaves at 07:40." }],
+      { folderId },
+    );
+    await writeFile(join(bin, "mode.other"), timetable);
     await open(window, harbour);
 
     const group = window.locator('[data-testid="tab-group"][data-focused]');
@@ -3259,16 +3266,21 @@ test("a finished reply that changes the conversation's own Note shows the shared
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     await expect(addedHeading).toBeInViewport();
 
-    // After Undo, the card stays and still opens the Note.
+    // After Undo, the card stays and Open jumps to the Note's top (never leaving cursor/scroll at the bottom).
     await setWindowSize(app, window, 1440, 900);
     await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
     await expect(column).toBeVisible();
     await pointAndClick(window, column.getByTestId("note-ask-undo"));
     await expect(column.getByTestId("note-ask-undo")).toHaveCount(0);
     await expect(frontMind(window)).not.toContainText("Ferry interviews");
+    await scroller.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     await expect(column.getByTestId("note-column-made").first()).toBeVisible();
     await pointAndClick(window, column.getByTestId("note-column-made").first());
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", harbour);
+    await expect(frontMind(window).getByText("Harbour operations log entry 1:")).toBeInViewport();
 
     // Waiting changes in the conversation's own Note: card says "2 changes wait" (EN) / "2 处修改等你确认" (ZH).
     await open(window, pier);
@@ -3290,21 +3302,78 @@ test("a finished reply that changes the conversation's own Note shows the shared
     await expect(waitingCard.locator(".note-column-made-open")).toHaveText("打开");
     await expect(
       column.getByTestId("note-column-made").first().locator(".note-column-made-kind"),
-    ).toHaveText("修改了 2 段");
+    ).toHaveText("修改了 2 个段落");
     await capture(window, "own-note-card-zh");
 
     await setLanguage(window, "en");
-    await pointAndClick(window, waitingCard);
-    await expect(frontMind(window)).toHaveAttribute("data-mind-id", pier);
+    // Accepting one held waiting change drops the card live 2 -> 1; rejecting/accepting the second drops 1 -> what changed.
+    await pointAndClick(window, window.getByTestId("change-accept"));
+    await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("1 change waits");
+    await pointAndClick(window, window.getByTestId("applied-apply"));
+    await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("Changed 2 paragraphs");
+
+    // Paragraph-only removal gets a card with removal wording in EN and zh-CN.
+    const beforeRemove = (await outcomesOf(window, pier)).length;
+    await nextRun("remove-paragraph");
+    await pointAndClick(window, column.getByTestId("note-ask-input"));
+    await window.keyboard.type("Remove the second paragraph");
+    await window.keyboard.press("Enter");
+    await ended(window, pier, beforeRemove);
+    const removeCard = column.getByTestId("note-column-made").last();
+    await expect(removeCard.locator(".note-column-made-kind")).toHaveText("Removed 1 paragraph");
+    await setLanguage(window, "zh-CN");
+    await expect(removeCard.locator(".note-column-made-kind")).toHaveText("删除了 1 个段落");
+    await setLanguage(window, "en");
+
+    // Turn that creates a Note and proposes a waiting change to another Note: cards survive a full reload,
+    // and accepting the waiting change drops its live count to 0 and shows what changed.
+    const beforeMake = (await outcomesOf(window, pier)).length;
+    await nextRun("make");
+    await pointAndClick(window, column.getByTestId("note-ask-input"));
+    await window.keyboard.type("Write up the delays in a new note and update the timetable");
+    await window.keyboard.press("Enter");
+    await ended(window, pier, beforeMake);
+
+    await window.reload();
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", pier, { timeout: 30_000 });
+    const reloadedGroup = window.locator('[data-testid="tab-group"][data-focused]');
+    await pointAndClick(window, reloadedGroup.getByTestId("note-ask-conversation-toggle"));
+    await expect(window.getByTestId("note-column")).toBeVisible();
+    const reloadedColumn = window.getByTestId("note-column");
+    const reloadedTurns = reloadedColumn.getByTestId("note-column-turn");
+    // Earlier resolved waiting turn on Pier keeps "Changed 2 paragraphs" after reload (never inherits another turn's waiting proposals).
+    await expect(
+      reloadedTurns.nth(1).getByTestId("note-column-made").locator(".note-column-made-kind"),
+    ).toHaveText("Changed 2 paragraphs");
+    await expect(
+      reloadedTurns.nth(2).getByTestId("note-column-made").locator(".note-column-made-kind"),
+    ).toHaveText("Removed 1 paragraph");
+    // Both other-Note cards (created Note + waiting proposal on Ferry timetable) survive reload!
+    const makeCards = reloadedTurns.nth(3).getByTestId("note-column-made");
+    await expect(makeCards).toHaveCount(2);
+    await expect(makeCards.nth(0).locator(".note-column-made-title")).toHaveText(
+      "Ferry delays: what the interviews say",
+    );
+    await expect(makeCards.nth(0).locator(".note-column-made-kind")).toHaveText("Note");
+    const timetableCard = makeCards.nth(1);
+    await expect(timetableCard.locator(".note-column-made-title")).toHaveText("Ferry timetable");
+    await expect(timetableCard.locator(".note-column-made-kind")).toHaveText("1 change waits");
+    // Open Ferry timetable via its card and accept the waiting change -> count drops live to "Changed 1 paragraph".
+    await capture(window, "own-note-card-reloaded-en");
+    await pointAndClick(window, timetableCard);
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", timetable);
+    await pointAndClick(window, window.getByTestId("proposals-accept-all"));
+    await expect(timetableCard.locator(".note-column-made-kind")).toHaveText("Changed 1 paragraph");
 
     // Deleted Note: card becomes disabled and hides Open.
     await open(window, harbour);
+    const pierCardAfterReload = reloadedTurns.nth(1).getByTestId("note-column-made");
     await window.evaluate(async (id) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.deleteMind(id);
     }, pier);
-    await expect(waitingCard).toBeDisabled();
-    await expect(waitingCard.locator(".note-column-made-open")).toHaveCount(0);
+    await expect(pierCardAfterReload).toBeDisabled();
+    await expect(pierCardAfterReload.locator(".note-column-made-open")).toHaveCount(0);
   } finally {
     await app.close();
   }

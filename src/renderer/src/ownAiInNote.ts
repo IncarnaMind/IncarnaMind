@@ -20,6 +20,7 @@ import type {
   NoteQuestion,
   NoteSelectionBlock,
   NoteStep,
+  NoteTurnChange,
   NoteTurnEvent,
   NoteTurnProblem,
 } from "../../core/api";
@@ -192,24 +193,18 @@ export interface NoteTrail {
   waitedMs: number;
   /** Paragraphs changed at once in `mindId`. */
   changed: number;
-  /** Tables added/changed at once in `mindId`. */
-  tables?: number;
-  /** Changes left waiting in `mindId`. */
-  waiting?: number;
-  /** Whether this turn wrote into an empty Note, changed an existing one, or added tables only. */
-  changeKind?: "wrote" | "changed" | "tables" | null;
-  /** First Block id in `mindId` touched by this turn, for Open. */
-  firstBlockId?: string | null;
-  /** Proposal request ids written to `mindId` by this turn, for Open and live waiting counts. */
-  requests?: string[];
+  /** Every Note created or changed by this turn so far, deduplicated one per Note. */
+  noteChanges?: NoteTurnChange[];
 }
 
 export const useNoteTrails = create<{ byTurn: Readonly<Record<string, NoteTrail>> }>(() => ({
   byTurn: {},
 }));
 
-const sum = (applied: readonly NoteChangeApplied[], field: "changed" | "added" | "tables") =>
-  applied.reduce((total, each) => total + each[field], 0);
+const sum = (
+  applied: readonly NoteChangeApplied[],
+  field: "changed" | "added" | "tables" | "tablesRemoved",
+) => applied.reduce((total, each) => total + (each[field] ?? 0), 0);
 
 const changedInNote = (event: Pick<NoteTurnEvent, "mindId" | "applied">) => {
   const here = event.applied.filter((each) => each.mindId === event.mindId);
@@ -217,36 +212,15 @@ const changedInNote = (event: Pick<NoteTurnEvent, "mindId" | "applied">) => {
 };
 
 function keepTrail(event: NoteTurnEvent): void {
-  const appliedHere = event.applied.filter((each) => each.mindId === event.mindId);
-  const appliedChanged = sum(appliedHere, "changed");
-  const appliedAdded = sum(appliedHere, "added");
-  const appliedTables = sum(appliedHere, "tables");
-  const changed = Math.max(0, appliedChanged + appliedAdded);
-  const waitingEntry = event.waiting.find((each) => each.mindId === event.mindId);
-  const waitingCount = Math.max(0, waitingEntry?.count ?? 0);
-  const eventRequests = [
-    ...appliedHere.map((each) => each.request),
-    ...(waitingEntry?.requests ?? []),
-  ];
-  const eventFirstBlock =
-    appliedHere.find((each) => each.firstBlockId)?.firstBlockId ??
-    waitingEntry?.firstBlockId ??
-    null;
-  const eventKind: NoteTrail["changeKind"] =
-    changed > 0
-      ? appliedHere.some((each) => each.filled) && appliedChanged <= 0
-        ? "wrote"
-        : "changed"
-      : appliedTables > 0
-        ? "tables"
-        : null;
+  const changed = changedInNote(event);
   useNoteTrails.setState((state) => {
     const was = state.byTurn[event.turnId];
     const ended = event.state !== "working";
     const now = Date.now();
     const asking = !ended && event.questions.length > 0;
     const since = was?.askingSince ?? null;
-    const requests = [...new Set([...(was?.requests ?? []), ...eventRequests])];
+    const noteChanges =
+      event.noteChanges && event.noteChanges.length > 0 ? event.noteChanges : was?.noteChanges;
     return {
       byTurn: {
         ...state.byTurn,
@@ -267,11 +241,7 @@ function keepTrail(event: NoteTurnEvent): void {
           askingSince: asking ? (since ?? now) : null,
           waitedMs: (was?.waitedMs ?? 0) + (since !== null && !asking ? now - since : 0),
           changed: Math.max(changed, was?.changed ?? 0),
-          tables: Math.max(appliedTables, was?.tables ?? 0),
-          waiting: Math.max(waitingCount, was?.waiting ?? 0),
-          changeKind: eventKind ?? was?.changeKind ?? null,
-          firstBlockId: was?.firstBlockId ?? eventFirstBlock,
-          ...(requests.length > 0 && { requests }),
+          ...(noteChanges && { noteChanges }),
         },
       },
     };
@@ -459,11 +429,12 @@ const nameOf = (mindId: string, pairingId: string) => {
 const rowOf = (mindId: string, applied: readonly NoteChangeApplied[]): ChangedMind => ({
   mindId,
   created: false,
-  filled: false,
+  filled: applied.some((each) => each.filled),
   requests: applied.map((each) => each.request),
   wrote: sum(applied, "added"),
   changed: sum(applied, "changed"),
   tables: sum(applied, "tables"),
+  ...(sum(applied, "tablesRemoved") > 0 && { tablesRemoved: true as const }),
   charts: 0,
   chartNotDrawn: null,
   unlinkedSources: 0,
@@ -504,12 +475,19 @@ function heard(event: NoteTurnEvent): void {
   if (was?.turnId === event.turnId && was.state !== "working" && event.state === "working") return;
   // Stopped, the request leaves no reply (#3677); what it wrote here before Stop stays, with its
   // line and Undo, as at an end (ADR-0034).
+  const changedOwn = (event.noteChanges ?? []).some((each) => each.mindId === event.mindId);
   const tablesHere = sum(
     event.applied.filter((each) => each.mindId === event.mindId),
     "tables",
   );
   const waitingHere = event.waiting.find((each) => each.mindId === event.mindId)?.count ?? 0;
-  if (event.state === "stopped" && changedHere === 0 && tablesHere === 0 && waitingHere === 0) {
+  if (
+    event.state === "stopped" &&
+    changedHere === 0 &&
+    !changedOwn &&
+    tablesHere === 0 &&
+    waitingHere === 0
+  ) {
     putConversation(event.conversationId, null);
     applyEnded(event);
     return;

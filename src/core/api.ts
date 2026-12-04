@@ -13978,7 +13978,12 @@ export interface NoteChangeApplied {
    */
   changed: number;
   added: number;
+  /** Whole paragraphs/headings removed when no paragraphs were added or edited. */
+  removed?: number;
+  /** Tables added or removed whole. */
   tables: number;
+  /** Tables removed whole (subset of `tables`). */
+  tablesRemoved?: number;
   /**
    * In a Note the agent wrote: applied already, with its own Undo there (#3371), so nothing is left
    * for the window to apply; the line still counts it.
@@ -13986,8 +13991,35 @@ export interface NoteChangeApplied {
   own?: true;
   /** The Note held no body paragraphs before this change, so it was written rather than changed. */
   filled?: true;
-  /** First Block id touched by this change, so Open can scroll to it. */
-  firstBlockId?: string | null;
+  /** Surviving Block ids touched by this change, first change first, so Open can scroll to it. */
+  blockIds?: string[];
+}
+
+/** One Note created or changed by an own-AI conversation turn, persisted so its card survives reload. */
+export interface NoteTurnChange {
+  mindId: string;
+  /** Current Note title, or last known title when deleted. */
+  title: string;
+  /** True when this turn created this Note via `create_mind`. */
+  created?: true;
+  /** True when this turn wrote into a Note that held no body paragraphs. */
+  filled?: true;
+  /** Paragraphs changed (or mixed edits/adds/removals). */
+  changed: number;
+  /** Paragraphs added whole. */
+  added: number;
+  /** Paragraphs removed whole (equals `changed` when removals-only). */
+  removed: number;
+  /** Tables added whole. */
+  tablesAdded: number;
+  /** Tables removed whole. */
+  tablesRemoved: number;
+  /** Changes left waiting at turn end; live counts come from `requests`. */
+  waiting: number;
+  /** Proposal request ids written to this Note by this turn, tying waiting proposals to this turn. */
+  requests: string[];
+  /** Surviving Block ids touched by this turn in this Note, first change first. */
+  blockIds: string[];
 }
 
 /** One request in a conversation with the User's own AI and how it went (ADR-0034, #3731). */
@@ -14035,12 +14067,8 @@ export interface NoteTurn {
   mode: string | null;
   /** Paragraphs changed at once in `mindId` by this turn (#3731). */
   changedCount: number;
-  /** Changes left waiting in `mindId` by this turn (0 when none). */
-  waitingCount?: number;
-  /** Whether this turn wrote into an empty Note, changed an existing one, or added tables only. */
-  changeKind?: "wrote" | "changed" | "tables" | null;
-  /** First Block id in `mindId` touched by this turn, so Open can scroll to it. */
-  firstBlockId?: string | null;
+  /** Every Note created or changed by this turn (own Note and others), persisted across reloads. */
+  noteChanges?: NoteTurnChange[];
   /** Its AI ended it at a question it was told no to: what it asked didn't run (#3653). */
   endedAtAsk?: true;
 }
@@ -14195,15 +14223,11 @@ export interface NoteTurnEvent {
   /** When the request was sent, ISO 8601 UTC: the line counts the seconds from it. */
   startedAt: string;
   applied: NoteChangeApplied[];
-  waiting: {
-    mindId: string;
-    title: string;
-    count: number;
-    requests?: string[];
-    firstBlockId?: string | null;
-  }[];
+  waiting: { mindId: string; title: string; count: number }[];
   /** The Notes it wrote, to open from the line. */
   made: { mindId: string; title: string }[];
+  /** Every Note created or changed by this turn so far, deduplicated one per Note. */
+  noteChanges?: NoteTurnChange[];
   fresh: boolean;
   /**
    * The Note's conversation began before its AI kept its own abilities, so this request began a
@@ -14288,8 +14312,8 @@ export type NoteStep =
       waiting?: number;
       /** Proposal request id(s) written by this call, so Open can scroll to its change. */
       requests?: string[];
-      /** First Block id touched by this call, so Open can scroll to it. */
-      firstBlockId?: string | null;
+      /** Surviving Block ids touched by this call, first change first. */
+      blockIds?: string[];
       /** False when the call was refused or failed. */
       done?: boolean;
       /** The file it saved in the Output location, which the User can open or show (#3751). */
