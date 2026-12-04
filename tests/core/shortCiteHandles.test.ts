@@ -1832,4 +1832,237 @@ describe("short Citation handles (#4065)", () => {
       await core.close();
     }
   });
+
+  // protects=when a 1-sentence live Transcript grows without a fresh read, an unissued S=2 with the valid original check and an off-by-1 typo keep the exact same out-of-range/near advice as before growth, revoked and not-cited guards stay silent, and S=423 stays unknown even when the check collides with S=1 (#4065, R2); fails_when=growth causes inspectNumber to return null and ownsExactShortHandle suppresses advice to generic unknown, or revoked scope leaks document name, or S=423 resolves
+  it("keeps out-of-range and near advice when a 1-sentence live Transcript grows without a fresh read while guarding revoked scope and S=423 (R2 grown)", async () => {
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    migrate(db, migrations);
+
+    const docId = "doc-live-call";
+    const docName = "Live Call";
+    const text1 = "Opening line.";
+    const text2 = "Opening line. Second line.";
+    const text423 = [
+      "Opening line.",
+      ...Array.from({ length: 422 }, (_, i) => `Turn ${i + 2}.`),
+    ].join(" ");
+    const textEdited = "Edited opening. Second line.";
+    expect(citeSpansOf(text1)).toHaveLength(1);
+    expect(citeSpansOf(text2)).toHaveLength(2);
+    expect(citeSpansOf(text423)).toHaveLength(423);
+
+    let inScopeIds: string[] = [docId];
+    let markedNotCited = false;
+    let current = {
+      passageId: "p-call-1",
+      documentId: docId,
+      documentName: docName,
+      documentKind: "transcript" as const,
+      contentHash: "ch-call-1",
+      position: 0,
+      seq: 0,
+      text: text1,
+      windowFrom: 0,
+      windowTo: text1.length,
+      pageFrom: 1,
+      pageTo: 1,
+      location: { kind: "page" as const, from: 1, to: 1 },
+    };
+
+    let idSeq = 0;
+    const registry = createPassageCiteRegistry({
+      runPrefix: "lc",
+      storage: {
+        db,
+        now: () => "2026-11-01T09:00:00.000Z",
+        newId: () => `row-${++idSeq}`,
+      },
+    });
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => inScopeIds,
+        documentsNamed: (ids) =>
+          ids.includes(docId) ? [{ id: docId, name: docName, kind: "transcript" }] : [],
+        liveDocuments: () => [{ id: docId, name: docName, contentHash: current.contentHash }],
+        notCited: () => markedNotCited,
+        passage: (id) => (id === current.passageId ? current : null),
+        passagesBetween: (id, from, to) => (id === docId && from <= 0 && to >= 0 ? [current] : []),
+        citing: {
+          citeQuote: (passageId, quote) => {
+            if (passageId !== current.passageId || !current.text.includes(quote)) return null;
+            return {
+              passageId: current.passageId,
+              documentId: docId,
+              documentName: docName,
+              contentHash: current.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              location: current.location,
+              quote,
+              check: "found",
+              checkReason: null,
+            };
+          },
+          locate: () => null,
+        },
+        passageCites: registry,
+      },
+    );
+
+    const generic = translate("en", "agents.propose.citationUnknownHandle");
+    const hitOf = (
+      res: {
+        citations: {
+          cite: string;
+          check: string;
+          quote: string | null;
+          changed: boolean;
+          text?: string;
+        }[];
+      },
+      tag: string,
+    ) => {
+      const hit = res.citations.find((c) => c.cite === tag);
+      if (!hit) throw new Error(`Missing citation result for ${tag}`);
+      return hit;
+    };
+
+    try {
+      // Read the 1-sentence live Transcript.
+      const read1 = await access.readPassages({ documentId: docId, cited: true });
+      const textRead = read1.passages.map((p) => p.text).join("\n");
+      const match1 = textRead.match(/(\[:1\.1([a-z]{2})\]) Opening line\./);
+      const tag1 = match1?.[1] ?? "";
+      const check1 = match1?.[2] ?? "";
+      expect(tag1).toMatch(/^\[:1\.1[a-z]{2}\]$/);
+      registry.flush();
+
+      const row = db.get<{ handle: string }>(
+        "SELECT handle FROM agent_passage_handles WHERE pairing_id = ? AND number = 1",
+        ["pairing"],
+      );
+      const legacyHandle = row?.handle ?? "";
+      expect(legacyHandle).toBeTruthy();
+
+      const check2 = shortCiteCheck("pairing", "p-call-1", "ch-call-1", 2);
+      const check423 = shortCiteCheck("pairing", "p-call-1", "ch-call-1", 423);
+      expect(check423).toBe(check1);
+      const s2Valid = shortSentenceTag(1, 2, check2);
+      const s2Typo = shortSentenceTag(1, 2, check1);
+      const s423 = shortSentenceTag(1, 423, check423);
+      const legacy2 = `[cite:${legacyHandle}.2]`;
+
+      // Baseline before growth: S=1 found, valid-check S=2 gets out-of-range advice, S=2 typo gets near advice, S=423 stays unknown.
+      const before = await access.checkCitations({
+        text: `${tag1} ${s2Valid} ${s2Typo} ${s423} ${legacy2}`,
+      });
+      expect(hitOf(before, tag1)).toMatchObject({
+        check: "found",
+        quote: "Opening line.",
+        changed: false,
+      });
+      const beforeS2Valid = hitOf(before, s2Valid);
+      const beforeS2Typo = hitOf(before, s2Typo);
+      const beforeS423 = hitOf(before, s423);
+      const beforeLegacy2 = hitOf(before, legacy2);
+      expect(beforeS2Valid.check).toBe("unknown");
+      expect(beforeS2Valid.text).toContain(docName);
+      expect(beforeS2Valid.text).toContain("1 sentence");
+      expect(beforeS2Valid.text).not.toBe(generic);
+      expect(beforeS2Typo.check).toBe("unknown");
+      expect(beforeS2Typo.text).toContain(tag1);
+      expect(beforeS423.check).toBe("unknown");
+      expect(beforeLegacy2.check).toBe("unknown");
+      expect(beforeLegacy2.text).toContain(docName);
+
+      // Append a second sentence without a fresh read.
+      current = {
+        ...current,
+        passageId: "p-call-2",
+        contentHash: "ch-call-2",
+        text: text2,
+        windowTo: text2.length,
+      };
+      const afterGrow2 = await access.checkCitations({
+        text: `${tag1} ${s2Valid} ${s2Typo} ${s423} ${legacy2}`,
+      });
+      expect(hitOf(afterGrow2, tag1)).toMatchObject({
+        check: "found",
+        quote: "Opening line.",
+        changed: true,
+      });
+      expect(hitOf(afterGrow2, s2Valid).check).toBe("unknown");
+      expect(hitOf(afterGrow2, s2Valid).text).toBe(beforeS2Valid.text);
+      expect(hitOf(afterGrow2, s2Typo).check).toBe("unknown");
+      expect(hitOf(afterGrow2, s2Typo).text).toBe(beforeS2Typo.text);
+      expect(hitOf(afterGrow2, s423).check).toBe("unknown");
+      expect(hitOf(afterGrow2, s423).quote).toBeNull();
+      expect(hitOf(afterGrow2, legacy2).check).toBe("unknown");
+      expect(hitOf(afterGrow2, legacy2).text).toBe(beforeLegacy2.text);
+
+      // Even if the live Transcript grows to 423 sentences, S=423 stays unknown despite check423 === check1.
+      current = {
+        ...current,
+        passageId: "p-call-423",
+        contentHash: "ch-call-423",
+        text: text423,
+        windowTo: text423.length,
+      };
+      const afterGrow423 = await access.checkCitations({
+        text: `${tag1} ${s2Valid} ${s423}`,
+      });
+      expect(hitOf(afterGrow423, tag1)).toMatchObject({
+        check: "found",
+        quote: "Opening line.",
+        changed: true,
+      });
+      expect(hitOf(afterGrow423, s2Valid).check).toBe("unknown");
+      expect(hitOf(afterGrow423, s2Valid).text).toBe(beforeS2Valid.text);
+      expect(hitOf(afterGrow423, s423).check).toBe("unknown");
+      expect(hitOf(afterGrow423, s423).quote).toBeNull();
+
+      // Revoke scope after growth: every handle gets generic unknown with ZERO Document or quote disclosure.
+      inScopeIds = [];
+      const afterRevoke = await access.checkCitations({
+        text: `${tag1} ${s2Valid} ${s2Typo} ${s423} ${legacy2}`,
+      });
+      for (const tag of [tag1, s2Valid, s2Typo, s423, legacy2]) {
+        const hit = hitOf(afterRevoke, tag);
+        expect(hit.check, tag).toBe("unknown");
+        expect(hit.text, tag).toBe(generic);
+        expect(hit.text, tag).not.toContain(docName);
+        expect(hit.text, tag).not.toContain("Opening line");
+      }
+
+      // Restore scope, mark notCited after growth: every handle stays generic unknown with ZERO disclosure.
+      inScopeIds = [docId];
+      markedNotCited = true;
+      const afterNotCited = await access.checkCitations({
+        text: `${tag1} ${s2Valid} ${s2Typo} ${s423} ${legacy2}`,
+      });
+      for (const tag of [tag1, s2Valid, s2Typo, s423, legacy2]) {
+        const hit = hitOf(afterNotCited, tag);
+        expect(hit.check, tag).toBe("unknown");
+        expect(hit.text, tag).toBe(generic);
+        expect(hit.text, tag).not.toContain(docName);
+      }
+
+      // Destructive edit to sentence 1 (in scope, citable): S=1 reports changed/not-found, unissued S=2 stays generic unknown.
+      markedNotCited = false;
+      current = {
+        ...current,
+        passageId: "p-call-edit",
+        contentHash: "ch-call-edit",
+        text: textEdited,
+        windowTo: textEdited.length,
+      };
+      const afterEdit = await access.checkCitations({ text: `${tag1} ${s2Valid}` });
+      expect(hitOf(afterEdit, tag1)).toMatchObject({ check: "not-found", changed: true });
+      expect(hitOf(afterEdit, s2Valid)).toMatchObject({ check: "unknown", text: generic });
+    } finally {
+      db.close();
+    }
+  });
 });

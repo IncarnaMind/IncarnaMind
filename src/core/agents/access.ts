@@ -7358,6 +7358,17 @@ export function createAgentAccess(
       : { text: t("agents.propose.citationUnknownToken") };
   };
 
+  const inspectedStandsAtPlace = (
+    inspected: PassageHandleInfo | null,
+    passage: WindowedPassage | null,
+  ): boolean =>
+    inspected !== null &&
+    passage !== null &&
+    (passage.contentHash === inspected.contentHash ||
+      (inspected.place?.before !== undefined &&
+        textBefore(passage.documentId, passage.contentHash)?.[passage.position] ===
+          inspected.place.before));
+
   const unknownHandleAdvice = (
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
@@ -7374,7 +7385,12 @@ export function createAgentAccess(
         return { text: t("agents.propose.citationUnknownHandle") };
       }
       const inScopeInspected =
-        inspected && passage && inspected.sentenceCount > 0 ? inspected : null;
+        inspected &&
+        passage &&
+        inspected.sentenceCount > 0 &&
+        inspectedStandsAtPlace(inspected, passage)
+          ? inspected
+          : null;
       // Suppress advice for exact handles of out-of-scope, revoked, not-cited, or changed Passages,
       // but never suppress out-of-range advice for an unissued sentence index on a live in-scope Passage.
       if (
@@ -7413,7 +7429,13 @@ export function createAgentAccess(
     if (inspected && (!passage || deps.notCited(passage.passageId))) {
       return { text: t("agents.propose.citationUnknownHandle") };
     }
-    const inScopeInspected = inspected && passage && inspected.sentenceCount > 0 ? inspected : null;
+    const inScopeInspected =
+      inspected &&
+      passage &&
+      inspected.sentenceCount > 0 &&
+      inspectedStandsAtPlace(inspected, passage)
+        ? inspected
+        : null;
     const near = uniqueNearCitation(
       pairing,
       inScope,

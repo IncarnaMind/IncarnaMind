@@ -782,9 +782,23 @@ export function createPassageCiteRegistry(options?: {
         liveSpans !== null &&
         live.contentHash === entry.contentHash &&
         passageTextHash(live.text, liveSpans) === entry.textHash;
-      if (!matches) return null;
-      if (live.passageId) resolvedPassageId = live.passageId;
-      if (entry.spans === null) entry.spans = liveSpans;
+      if (matches) {
+        if (live.passageId) resolvedPassageId = live.passageId;
+        if (entry.spans === null) entry.spans = liveSpans;
+      } else if (
+        live !== null &&
+        liveSpans !== null &&
+        entry.spans !== null &&
+        entry.place?.before !== undefined &&
+        entry.spans.every((span, at) => liveSpans[at]?.text === span.text)
+      ) {
+        // Live Transcript grew without modifying any indexed sentence (#3970, #4065): keep the
+        // indexed `entry.spans` untouched (so unissued indices never resolve) while returning the
+        // live `passageId` so the caller can verify scope, `notCited`, and `place.before`.
+        if (live.passageId) resolvedPassageId = live.passageId;
+      } else {
+        return null;
+      }
     } else if (entry.spans === null) {
       return null;
     }
