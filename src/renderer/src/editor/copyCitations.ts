@@ -43,7 +43,12 @@ import { rendererWallGate } from "../walls";
 import { withoutTableBindings } from "./analysisTableCommands";
 import { withoutCitationIds } from "./citationSchema";
 import { addFootnotes, copiedText, gateCopiedCitations, wordFootnoteHtml } from "./copyNotes";
-import { isRunWallBlocked, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
+import {
+  blockedSelectionLabel,
+  isRunWallBlocked,
+  sanitizeCopiedFragment,
+  sanitizeCopiedSlice,
+} from "./copySanitizer";
 import {
   clearLastInternalCopy,
   getLastInternalCopy,
@@ -293,6 +298,7 @@ function sanitizeContext(
   schema: Schema;
   gate: ReturnType<typeof rendererWallGate>;
   libraryLoaded: boolean;
+  documents: ReturnType<typeof useAppStore.getState>["documents"];
   walledFolderNames: ReadonlySet<string>;
   language: ReturnType<typeof languageNow>;
   figureRuns: CopyCitationsOptions["figureRuns"];
@@ -309,6 +315,7 @@ function sanitizeContext(
     schema,
     gate,
     libraryLoaded,
+    documents: state.documents,
     walledFolderNames,
     language: languageNow(),
     figureRuns: options.figureRuns,
@@ -538,17 +545,39 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             view.dispatch(tr.scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
             return true;
           },
-          transformCopied: (slice) =>
-            sanitizeCopiedSlice(
-              cellsAsTheirTable(this.editor.state, slice) ?? slice,
-              sanitizeContext(this.editor.schema, this.options),
-            ),
+          transformCopied: (slice, view) => {
+            const ctx = sanitizeContext(view.state.schema, this.options);
+            const prepared = cellsAsTheirTable(view.state, slice) ?? slice;
+            if (!ctx.libraryLoaded || !ctx.gate.seesAllDocuments) {
+              const { selection } = view.state;
+              if (
+                !selection.empty &&
+                (slice.eq(selection.content()) ||
+                  slice.eq(view.state.doc.slice(selection.from, selection.to)))
+              ) {
+                const blockedLabel = blockedSelectionLabel(view.state, ctx);
+                if (blockedLabel !== null) {
+                  if (blockedLabel === "") return Slice.empty;
+                  const paragraph = view.state.schema.nodes.paragraph;
+                  return paragraph
+                    ? new Slice(
+                        Fragment.from(paragraph.create(null, view.state.schema.text(blockedLabel))),
+                        0,
+                        0,
+                      )
+                    : Slice.empty;
+                }
+              }
+            }
+            return sanitizeCopiedSlice(prepared, ctx);
+          },
           clipboardSerializer: (() => {
             const base = DOMSerializer.fromSchema(this.editor.schema);
             const serializer = new DOMSerializer(base.nodes, base.marks);
             serializer.serializeFragment = (fragment, options, target) => {
               const ctx = sanitizeContext(this.editor.schema, this.options);
               const { gate, libraryLoaded } = ctx;
+              const restricted = !libraryLoaded || !gate.seesAllDocuments;
               const walledFolderNames = libraryLoaded ? ctx.walledFolderNames : undefined;
               const working = sanitizeCopiedFragment(fragment, ctx);
 
@@ -557,9 +586,12 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
               let failure: unknown = null;
               const blocks = clipboardBlocks(working);
               // An Analysis's table goes with the record of its run, as an Analysis figure does (#2378).
+              // Under a wall, figures flatten to shown text and Analysis bindings are stripped, so
+              // no `data-incarnamind-figure-runs` carrier leaves the Note (#4059).
               if (
-                calculatedFiguresIn(blocks).some(({ figure }) => figure.analysis) ||
-                boundTablesIn(blocks).length > 0
+                !restricted &&
+                (calculatedFiguresIn(blocks).some(({ figure }) => figure.analysis) ||
+                  boundTablesIn(blocks).length > 0)
               ) {
                 // Each Analysis figure is tried on its own: one whose saved inputs are complete
                 // keeps its node and record, whatever shares its Block (#2378).
@@ -638,11 +670,15 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             if (text !== "") return text;
             const { schema } = view.state;
             const copied = schema.topNodeType.create(null, content);
+            // Respect the slice's open depth so partial list/code/table/CJK selections match
+            // `main`'s exact leading/trailing newlines without reading raw `editor.state.doc`.
+            const from = Math.min(slice.openStart, copied.content.size);
+            const to = Math.max(from, copied.content.size - slice.openEnd);
             return getTextBetween(
               copied,
-              { from: 0, to: copied.content.size },
+              { from, to },
               { textSerializers: getTextSerializersFromSchema(schema) },
-            ).replace(/^\n+|\n+$/g, "");
+            );
           },
         },
       }),

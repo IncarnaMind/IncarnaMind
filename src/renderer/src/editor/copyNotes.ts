@@ -284,6 +284,25 @@ export const WALLED_CITATION_DOM_ATTRIBUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Per-attribute DOM allowlist for an open Citation `<span>` when a wall is active (#4059):
+ * keeps only the open Document's identity, numeric page/location, and badge flags, stripping
+ * every free-text / check-detail attribute (`data-quote`, `data-check-reason`, `data-verdict`,
+ * `data-verdict-documents`, `data-unsure`, `data-quoted-words`, `data-kept-over`, `data-your-note-at`,
+ * `data-citation-id`, `data-proposal`, etc.).
+ */
+export const OPEN_UNDER_WALL_CITATION_DOM_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "data-type",
+  "data-document-id",
+  "data-document-name",
+  "data-page-from",
+  "data-page-to",
+  "data-location",
+  "data-check",
+  "data-page-checked",
+  "data-found-by-check",
+]);
+
+/**
  * Strips non-allowlisted attributes from copied Citation HTML using the shared wall gate (#4059),
  * so clipboard HTML never carries check output, source text, or source identity drawn from a
  * kept-inside Folder. With no kept-inside Folder, every attribute stays as it was.
@@ -308,21 +327,25 @@ export function gateCopiedCitations(
   spans.forEach((span, index) => {
     const attrs = aligned ? (citations[index] ?? {}) : citationAttrsFromSpan(span);
     const gated = gateCitation(attrs, gate);
-    if (!gate.seesAllDocuments) {
-      span.removeAttribute("data-citation-id");
-      span.removeAttribute("data-proposal");
-      span.removeAttribute("data-proposal-id");
-    }
-    if (gated.verdict === null) {
-      span.removeAttribute("data-verdict");
-      span.removeAttribute("data-verdict-documents");
-    }
     if (gated.ownBlocked) {
       for (const attr of [...span.attributes]) {
         if (!WALLED_CITATION_DOM_ATTRIBUTES.has(attr.name)) span.removeAttribute(attr.name);
       }
       const label = resolvedWithheldLabel(attrs, gated.own.walledFolder, validLabels, t);
       span.textContent = `[${label}]`;
+      return;
+    }
+    if (!gate.seesAllDocuments) {
+      for (const attr of [...span.attributes]) {
+        if (!OPEN_UNDER_WALL_CITATION_DOM_ATTRIBUTES.has(attr.name)) {
+          span.removeAttribute(attr.name);
+        }
+      }
+      return;
+    }
+    if (gated.verdict === null) {
+      span.removeAttribute("data-verdict");
+      span.removeAttribute("data-verdict-documents");
     }
   });
 }

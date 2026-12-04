@@ -1,5 +1,13 @@
-import { type AnyExtension, Editor, getSchema, type JSONContent, Node } from "@tiptap/core";
-import { NodeSelection } from "@tiptap/pm/state";
+import {
+  type AnyExtension,
+  Editor,
+  Extension,
+  getSchema,
+  type JSONContent,
+  Node,
+} from "@tiptap/core";
+import { NodeSelection, Plugin } from "@tiptap/pm/state";
+import { CellSelection } from "@tiptap/pm/tables";
 import { DOMParser } from "linkedom";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
@@ -31,7 +39,9 @@ import {
   CopyCitations,
   FIGURE_RUNS_ATTRIBUTE,
   INTERNAL_COPY_MARK_ATTRIBUTE,
+  sourceContext,
 } from "../../src/renderer/src/editor/copyCitations";
+import { copiedText } from "../../src/renderer/src/editor/copyNotes";
 import { FigureEvidence } from "../../src/renderer/src/editor/figureEvidence";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { FORMULA_VERSION } from "../../src/shared/formula";
@@ -491,28 +501,30 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const copied = editor.view.serializeForClipboard(fullSlice);
     const html = copied.dom.innerHTML;
 
-    // Visible figure values stay in the text.
+    // Visible figure values stay in the text; under a wall, default-deny flattens every
+    // calculatedFigure (open or walled) to shown text and withholds blocked Analysis table cells.
     expect(html).toContain("$1,828,400");
     expect(html).toContain("$914,200");
     expect(html).toContain("$200,000");
     expect(html).toContain("$100,000");
-    // Zero walled source identity, sheet, quote, run id, or table binding survives.
+    expect(html).toContain("Kept inside Vault");
+    // Zero walled source identity, sheet, quote, run id, figure metadata, or blocked table cell text survives.
     expect(html).not.toContain("Secret Ledger");
     expect(html).not.toContain(secretDoc.id);
     expect(html).not.toContain("SecretSheet");
     expect(html).not.toContain("Secret revenue was");
+    expect(html).not.toContain("Row 1");
     expect(html).not.toContain("run-secret");
     expect(html).not.toContain("fig-formula-secret");
     expect(html).not.toContain("fig-workbook-secret");
     expect(html).not.toContain("fig-analysis-secret");
+    expect(html).not.toContain("fig-formula-open");
+    expect(html).not.toContain("fig-analysis-open");
+    expect(html).not.toContain("data-figure");
+    expect(html).not.toContain(FIGURE_RUNS_ATTRIBUTE);
+    expect(html).not.toContain("run-open");
     expect(html).not.toContain("data-analysis-table");
     expect(html).not.toContain(COPY_INCOMPLETE_ATTRIBUTE);
-
-    // Open figures and open analysis run stay intact.
-    expect(html).toContain("fig-formula-open");
-    expect(html).toContain("fig-analysis-open");
-    expect(html).toContain(FIGURE_RUNS_ATTRIBUTE);
-    expect(html).toContain("run-open");
 
     // Drag uses the same ProseMirror clipboard serialization path (`dragstart` -> `serializeForClipboard`).
     editor.commands.selectAll();
@@ -544,13 +556,17 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const draggedHtml = dragged["text/html"] ?? "";
     expect(draggedHtml).toContain("$1,828,400");
     expect(draggedHtml).toContain("$914,200");
+    expect(draggedHtml).toContain("$200,000");
+    expect(draggedHtml).toContain("$100,000");
     expect(draggedHtml).not.toContain("Secret Ledger");
     expect(draggedHtml).not.toContain(secretDoc.id);
     expect(draggedHtml).not.toContain("SecretSheet");
+    expect(draggedHtml).not.toContain("Row 1");
     expect(draggedHtml).not.toContain("run-secret");
+    expect(draggedHtml).not.toContain("run-open");
+    expect(draggedHtml).not.toContain("data-figure");
+    expect(draggedHtml).not.toContain(FIGURE_RUNS_ATTRIBUTE);
     expect(draggedHtml).not.toContain("data-analysis-table");
-    expect(draggedHtml).toContain("fig-formula-open");
-    expect(draggedHtml).toContain("run-open");
     // Same-editor move preserves the original unsanitized slice in `view.dragging` so rearranging
     // text inside one Note does not flatten the User's own figures (#4059).
     expect(editor.view.dragging?.move).toBe(true);
@@ -563,10 +579,13 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     });
     expect(draggingHasSecretFigure).toBe(true);
 
-    // Partial selection inside one cell of a blocked Analysis table must not leak the table's
-    // `analysisTable` binding through ProseMirror's `data-pm-slice` ancestor context.
+    // Partial selection inside one cell of a blocked Analysis table withholds the cell content
+    // whole (both via active `TextSelection` and via open-table `doc.slice`) so neither cell text
+    // nor `analysisTable` binding leaves the Note.
     let rowCellPos: number | null = null;
+    let tablePos: number | null = null;
     editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "table" && tablePos === null) tablePos = pos;
       if (node.isText && node.text === "Row 1" && rowCellPos === null) {
         rowCellPos = pos;
         return false;
@@ -574,14 +593,24 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       return true;
     });
     expect(rowCellPos).not.toBeNull();
-    if (rowCellPos !== null) {
-      const cellSlice = editor.state.doc.slice(rowCellPos, rowCellPos + 5);
-      const cellCopy = editor.view.serializeForClipboard(cellSlice);
-      expect(cellCopy.dom.innerHTML).toContain("Row 1");
-      expect(cellCopy.dom.innerHTML).not.toContain("run-secret");
-      expect(cellCopy.dom.innerHTML).not.toContain("analysisTable");
-      expect(cellCopy.dom.innerHTML).not.toContain("summary");
-      expect(cellCopy.dom.innerHTML).not.toContain("data-analysis-table");
+    expect(tablePos).not.toBeNull();
+    if (rowCellPos !== null && tablePos !== null) {
+      editor.commands.setTextSelection({ from: rowCellPos, to: rowCellPos + 5 });
+      const selCopy = editor.view.serializeForClipboard(editor.state.selection.content());
+      expect(selCopy.dom.innerHTML).not.toContain("Row 1");
+      expect(selCopy.text).not.toContain("Row 1");
+      expect(selCopy.dom.innerHTML).toContain("Kept inside Vault");
+      expect(selCopy.dom.innerHTML).not.toContain("run-secret");
+      expect(selCopy.dom.innerHTML).not.toContain("analysisTable");
+      expect(selCopy.dom.innerHTML).not.toContain("summary");
+      expect(selCopy.dom.innerHTML).not.toContain("data-analysis-table");
+
+      const tableSliceCopy = editor.view.serializeForClipboard(
+        editor.state.doc.slice(tablePos, rowCellPos + 5),
+      );
+      expect(tableSliceCopy.dom.innerHTML).not.toContain("Row 1");
+      expect(tableSliceCopy.text).not.toContain("Row 1");
+      expect(tableSliceCopy.dom.innerHTML).toContain("Kept inside Vault");
     }
 
     // Missing Library state fails closed for ALL calculated figures (even open ones).
@@ -590,15 +619,20 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(missingLibCopy.dom.innerHTML).not.toContain("data-figure");
     expect(missingLibCopy.dom.innerHTML).not.toContain(FIGURE_RUNS_ATTRIBUTE);
     expect(missingLibCopy.dom.innerHTML).not.toContain("data-analysis-table");
+    expect(missingLibCopy.dom.innerHTML).not.toContain("Row 1");
     expect(missingLibCopy.dom.innerHTML).not.toContain("Open Report");
 
-    // Open Library positive control: all calculated figures keep data-figure and runs.
+    // Open Library positive control: all calculated figures, runs, and table cells stay intact.
     storeState.library = { groups: [], documentWalls: {} };
     const openCopy = editor.view.serializeForClipboard(fullSlice);
     expect(openCopy.dom.innerHTML).toContain("fig-formula-secret");
     expect(openCopy.dom.innerHTML).toContain("fig-workbook-secret");
     expect(openCopy.dom.innerHTML).toContain("fig-analysis-secret");
+    expect(openCopy.dom.innerHTML).toContain("fig-formula-open");
+    expect(openCopy.dom.innerHTML).toContain("fig-analysis-open");
     expect(openCopy.dom.innerHTML).toContain("run-secret");
+    expect(openCopy.dom.innerHTML).toContain("run-open");
+    expect(openCopy.dom.innerHTML).toContain("Row 1");
   });
 
   // protects=clipboard HTML and plain text withhold walled Citation document name and location, showing "Kept inside <Folder>" instead (#4059); fails_when=clipboard footnotes or plain-text Sources reveal a walled Document's name or page number.
@@ -746,7 +780,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const html = copied.dom.innerHTML;
     expect(html).not.toContain("Quarterly Debt Chart");
     expect(html).toContain("Kept inside Vault");
-    expect(html).toContain("Visible Widget Summary");
+    // Default deny: unknown custom node is dropped completely (never flattened to rendered text).
+    expect(html).not.toContain("Visible Widget Summary");
     expect(html).not.toContain("data-data");
     expect(html).not.toContain("data-payload");
     expect(html).not.toContain("Secret Ledger");
@@ -755,11 +790,11 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(html).not.toContain("Secret revenue was");
     expect(copied.text).not.toContain("Quarterly Debt Chart");
     expect(copied.text).toContain("Kept inside Vault");
-    expect(copied.text).toContain("Visible Widget Summary");
+    expect(copied.text).not.toContain("Visible Widget Summary");
     expect(copied.text).not.toContain("Secret Ledger");
     expect(copied.text).not.toContain("p. 1");
 
-    // Drag path exercises the exact same allowlist sanitizer.
+    // Drag path exercises the exact same default-deny sanitizer.
     editor.commands.selectAll();
     const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
     editor.view.posAtCoords = () => ({ pos: 1, inside: 0 });
@@ -788,19 +823,18 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     const dragHtml = dragged["text/html"] ?? "";
     expect(dragHtml).not.toContain("Quarterly Debt Chart");
     expect(dragHtml).toContain("Kept inside Vault");
-    expect(dragHtml).toContain("Visible Widget Summary");
+    expect(dragHtml).not.toContain("Visible Widget Summary");
     expect(dragHtml).not.toContain("data-data");
     expect(dragHtml).not.toContain("data-payload");
     expect(dragHtml).not.toContain("Secret Ledger");
     expect(dragHtml).not.toContain("SecretSheet");
 
-    // Open Library positive control: an unwalled Chart keeps its title and structured data-data attribute,
-    // while an unknown custom node is still flattened by default.
+    // Open Library positive control: with no wall, copy matches `main` untouched.
     storeState.library = { groups: [], documentWalls: {} };
     const openCopy = editor.view.serializeForClipboard(fullSlice);
     expect(openCopy.dom.innerHTML).toContain("Quarterly Debt Chart");
     expect(openCopy.dom.innerHTML).toContain("data-data");
-    expect(openCopy.dom.innerHTML).not.toContain("data-payload");
+    expect(openCopy.dom.innerHTML).toContain("Visible Widget Summary");
   });
 
   // protects=walled DocumentChips and ComparisonRows are flattened/redacted on copy while open ones stay intact (#4059, D2); fails_when=a walled DocumentChip or ComparisonRow leaks documentId or documentName into clipboard HTML or text.
@@ -1198,13 +1232,15 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(html).not.toContain("$914.2 million");
     expect(html).not.toContain("fill-secret");
     expect(html).not.toContain("2026-12-05");
-    // Open ComparisonRow and its cell stay intact.
+    // Open ComparisonRow keeps its verified open Document identity and open cell prose, while
+    // default-deny still drops non-User-authored free-text `data-message` under a wall.
     expect(openRow?.getAttribute("data-document-id")).toBe(openDoc.id);
     expect(openRow?.getAttribute("data-document-name")).toBe("Open Report");
     const openCells = [
       ...(openRow?.querySelectorAll(`td[data-type="${COMPARISON_CELL_NODE}"]`) ?? []),
     ];
-    expect(openCells[0]?.getAttribute("data-message")).toBe("Open Report omits Q3 debt.");
+    expect(openCells[0]?.getAttribute("data-message")).toBeNull();
+    expect(openCells[1]?.textContent).toContain("$100,000");
 
     // Walled Citation drops data-kept-over, data-citation-id, and every non-allowlisted attribute.
     const citeSpan = copied.dom.querySelector(`span[data-type="${CITATION_NODE}"]`);
@@ -1275,7 +1311,8 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(dragHtml).not.toContain("fill-secret");
     expect(dragHtml).not.toContain("Debt Audit");
     expect(dragHtml).not.toContain("cite-walled-1");
-    expect(dragHtml).toContain("Open Report omits Q3 debt.");
+    expect(dragHtml).not.toContain("Open Report omits Q3 debt.");
+    expect(dragHtml).toContain("$100,000");
 
     // Standalone ComparisonCell slice (without its enclosing ComparisonRow) fails closed under a wall.
     let standaloneCellPos = -1;
@@ -1694,7 +1731,102 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       written: `Written-${CANARY}`,
     };
 
-    // Build blocks covering EVERY node type in schema.nodes with every attribute and walled/unproven text slot filled with CANARY.
+    // Unknown custom node types (both leaf atom and block container) to prove default-deny drops them.
+    const UnknownCanaryLeaf = Node.create({
+      name: "unknownCanaryLeaf",
+      group: "block",
+      atom: true,
+      selectable: true,
+      addAttributes() {
+        return {
+          payload: {
+            default: null,
+            renderHTML: (attrs: Record<string, unknown>) =>
+              attrs.payload ? { "data-payload": String(attrs.payload) } : {},
+          },
+        };
+      },
+      renderHTML({ HTMLAttributes }) {
+        return [
+          "div",
+          { ...HTMLAttributes, "data-type": "unknownCanaryLeaf" },
+          `UnknownLeaf-${CANARY}`,
+        ];
+      },
+      renderText() {
+        return `UnknownLeaf-${CANARY}`;
+      },
+    });
+    const UnknownCanaryContainer = Node.create({
+      name: "unknownCanaryContainer",
+      group: "block",
+      content: "block+",
+      addAttributes() {
+        return {
+          payload: {
+            default: null,
+            renderHTML: (attrs: Record<string, unknown>) =>
+              attrs.payload ? { "data-payload": String(attrs.payload) } : {},
+          },
+        };
+      },
+      renderHTML({ HTMLAttributes }) {
+        return ["section", { ...HTMLAttributes, "data-type": "unknownCanaryContainer" }, 0];
+      },
+    });
+
+    // Cross-referenced open Citation: own Document is open, but every free-text field carries
+    // CANARY AND `verdictDocuments` cross-references the walled Document.
+    const crossRefOpenCite = {
+      passageId: `p-open-${CANARY}`,
+      documentId: openDoc.id,
+      documentName: `SpoofedOpenName-${CANARY}`,
+      contentHash: openDoc.contentHash,
+      pageFrom: 2,
+      pageTo: 2,
+      location: { kind: "rows" as const, from: 2, to: 2, sheet: `OpenSheet-${CANARY}` },
+      quote: `OpenQuote-${CANARY} was $100,000.`,
+      yourNoteAt: `open-note-${CANARY}`,
+      check: "contradicted" as const,
+      checkReason: "quote-not-on-pages" as const,
+      unsure: [CANARY],
+      pageChecked: true as const,
+      verdict: `CrossVerdict-${CANARY}`,
+      verdictDocuments: [secretCanaryDoc.id],
+      quotedWords: { answer: [{ text: CANARY, found: false }], closest: null },
+      keptOver: `kept-open-${CANARY}`,
+      foundByCheck: true as const,
+      id: `cross-cite-${CANARY}`,
+    };
+
+    const openFigureFormula = `open_${CANARY} * 2`;
+    const openFigureCite = { ...openCitation, quote: `OpenFigQuote-${CANARY} $100,000.` };
+    const baseOpenFigure = formulaFigure(openFigureCite, "$100,000", 100000, "$200,000");
+    const openCanaryFigure: CalculatedFigure = {
+      ...baseOpenFigure,
+      label: `OpenFigLabel-${CANARY}`,
+      formula: openFigureFormula,
+      inputs: baseOpenFigure.inputs.map((input) => ({
+        ...input,
+        name: `open_${CANARY}`,
+        label: `OpenInputLabel-${CANARY}`,
+      })),
+      literals: [{ text: "2", value: 2, at: openFigureFormula.indexOf("2") }],
+      written: `OpenWritten-${CANARY}`,
+    };
+
+    const nestedWalledInlines: JSONContent[] = [
+      { type: CITATION_NODE, attrs: secretCanaryCite },
+      {
+        type: DOCUMENT_CHIP_NODE,
+        attrs: { documentId: secretCanaryDoc.id, name: `NestedChip-${CANARY}` },
+      },
+      { type: "wordAtom", attrs: fillCanaryAttrs("wordAtom", schema.nodes.wordAtom?.spec.attrs) },
+      { type: "image", attrs: fillCanaryAttrs("image", schema.nodes.image?.spec.attrs) },
+    ];
+
+    // Build blocks covering EVERY node type in schema.nodes with every attribute, nested container
+    // children, cross-references between nodes, and unknown node types filled with CANARY.
     const coveredNodes = new Set<string>(["doc", "text"]);
     const record = (type: string) => {
       coveredNodes.add(type);
@@ -1726,9 +1858,19 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
                 ...secretCanaryCite,
               },
             },
+            // Open Citation whose free-text attrs carry CANARY and whose `verdictDocuments` names the walled Document.
+            {
+              type: CITATION_NODE,
+              attrs: crossRefOpenCite,
+            },
             {
               type: record(DOCUMENT_CHIP_NODE),
               attrs: { documentId: secretCanaryDoc.id, name: `Chip-${CANARY}` },
+            },
+            // Open DocumentChip with spoofed CANARY name -> must resolve to live "Open Report".
+            {
+              type: DOCUMENT_CHIP_NODE,
+              attrs: { documentId: openDoc.id, name: `OpenChipSpoof-${CANARY}` },
             },
             {
               type: record(CALCULATED_FIGURE_NODE),
@@ -1738,6 +1880,15 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
                 analysisId: null,
                 claimCheck: { id: `chk-${CANARY}`, reason: CANARY, text: CANARY },
                 proposal: { kind: "insert", id: `prop-${CANARY}` },
+              },
+            },
+            // Open CalculatedFigure carrying CANARY in label/formula/quote/written -> flattens to "$200,000".
+            {
+              type: CALCULATED_FIGURE_NODE,
+              attrs: {
+                id: `fig-open-${CANARY}`,
+                figure: openCanaryFigure,
+                analysisId: null,
               },
             },
             {
@@ -1773,6 +1924,15 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
                 { type: CITATION_NODE, attrs: secretCanaryCite },
               ],
             },
+            // Footnote citing an open Citation whose `verdictDocuments` names the walled Document.
+            {
+              type: FOOTNOTE_NODE,
+              attrs: { source: null, endnote: null },
+              content: [
+                { type: "text", text: `CrossFootnote-${CANARY} ` },
+                { type: CITATION_NODE, attrs: crossRefOpenCite },
+              ],
+            },
             // Imported Word footnote (has `source` attr, no Citation): unproven origin is withheld.
             {
               type: FOOTNOTE_NODE,
@@ -1791,7 +1951,7 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
             },
           ],
         },
-        // Blocked Analysis table caption paragraph (text slot carries CANARY).
+        // Blocked Analysis table caption paragraph AND blocked Analysis table with canary cell text.
         {
           type: "paragraph",
           content: [
@@ -1805,6 +1965,63 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
             },
           ],
         },
+        {
+          type: record("table"),
+          attrs: fillCanaryAttrs("table", schema.nodes.table?.spec.attrs),
+          content: [
+            {
+              type: record("tableRow"),
+              attrs: fillCanaryAttrs("tableRow", schema.nodes.tableRow?.spec.attrs),
+              content: [
+                {
+                  type: record("tableHeader"),
+                  attrs: fillCanaryAttrs("tableHeader", schema.nodes.tableHeader?.spec.attrs),
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: `AnalysisHdr-${CANARY}` }],
+                    },
+                  ],
+                },
+                {
+                  type: record("tableCell"),
+                  attrs: fillCanaryAttrs("tableCell", schema.nodes.tableCell?.spec.attrs),
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: `AnalysisCell-${CANARY}` }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        // Plain User table (no analysisTable binding) with nested walled inline nodes.
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Header" }] }],
+                },
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "Plain cell " }, ...nestedWalledInlines],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        // Walled Chart
         {
           type: record(CHART_NODE),
           attrs: {
@@ -1826,6 +2043,35 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
                       unit: { kind: "currency", code: "USD" },
                       scale: 1,
                       citation: secretCanaryCite,
+                      from: { kind: "cell", row: 1, column: 1 },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        // Open Chart under a wall (free-text title/labels/source carry CANARY -> dropped by default deny).
+        {
+          type: CHART_NODE,
+          attrs: {
+            kind: "bar",
+            title: `OpenChartTitle-${CANARY}`,
+            drawn: [0],
+            source: { kind: "manual", note: `OpenChartSource-${CANARY}` },
+            data: {
+              labelHeading: `OpenAxis-${CANARY}`,
+              series: [`OpenSeries-${CANARY}`],
+              rows: [
+                {
+                  label: `OpenRow-${CANARY}`,
+                  values: [
+                    {
+                      value: 100000,
+                      shown: `OpenShown-${CANARY}`,
+                      unit: { kind: "currency", code: "USD" },
+                      scale: 1,
+                      citation: openCitation,
                       from: { kind: "cell", row: 1, column: 1 },
                     },
                   ],
@@ -1857,7 +2103,12 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
         {
           type: record("blockquote"),
           attrs: fillCanaryAttrs("blockquote", schema.nodes.blockquote?.spec.attrs),
-          content: [{ type: "paragraph", content: [{ type: "text", text: "User quote" }] }],
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "User quote " }, ...nestedWalledInlines],
+            },
+          ],
         },
         {
           type: record("codeBlock"),
@@ -1871,7 +2122,12 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
             {
               type: record("listItem"),
               attrs: fillCanaryAttrs("listItem", schema.nodes.listItem?.spec.attrs),
-              content: [{ type: "paragraph", content: [{ type: "text", text: "Bullet item" }] }],
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Bullet item " }, ...nestedWalledInlines],
+                },
+              ],
             },
           ],
         },
@@ -1881,7 +2137,12 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
           content: [
             {
               type: "listItem",
-              content: [{ type: "paragraph", content: [{ type: "text", text: "Ordered item" }] }],
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Ordered item " }, ...nestedWalledInlines],
+                },
+              ],
             },
           ],
         },
@@ -1892,27 +2153,10 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
             {
               type: record("taskItem"),
               attrs: fillCanaryAttrs("taskItem", schema.nodes.taskItem?.spec.attrs),
-              content: [{ type: "paragraph", content: [{ type: "text", text: "Task item" }] }],
-            },
-          ],
-        },
-        {
-          type: record("table"),
-          attrs: fillCanaryAttrs("table", schema.nodes.table?.spec.attrs),
-          content: [
-            {
-              type: record("tableRow"),
-              attrs: fillCanaryAttrs("tableRow", schema.nodes.tableRow?.spec.attrs),
               content: [
                 {
-                  type: record("tableHeader"),
-                  attrs: fillCanaryAttrs("tableHeader", schema.nodes.tableHeader?.spec.attrs),
-                  content: [{ type: "paragraph", content: [{ type: "text", text: "Header" }] }],
-                },
-                {
-                  type: record("tableCell"),
-                  attrs: fillCanaryAttrs("tableCell", schema.nodes.tableCell?.spec.attrs),
-                  content: [{ type: "paragraph", content: [{ type: "text", text: "Plain cell" }] }],
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Task item " }, ...nestedWalledInlines],
                 },
               ],
             },
@@ -1926,9 +2170,14 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
         {
           type: record(ANSWER_BLOCK),
           attrs: fillCanaryAttrs(ANSWER_BLOCK, schema.nodes[ANSWER_BLOCK]?.spec.attrs),
-          content: [{ type: "paragraph", content: [{ type: "text", text: "Answer body" }] }],
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "Answer body " }, ...nestedWalledInlines],
+            },
+          ],
         },
-        // Walled ComparisonTable (has a walled row -> title, instruction, questions, walled row & cell text/attrs all withheld).
+        // Walled ComparisonTable (nested blockquote & paragraph inside walled cell carry CANARY).
         {
           type: record(COMPARISON_TABLE_NODE),
           attrs: fillCanaryAttrs(
@@ -1951,34 +2200,95 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
                       type: "paragraph",
                       content: [{ type: "text", text: `WalledCellText-${CANARY}` }],
                     },
+                    {
+                      type: "blockquote",
+                      content: [
+                        {
+                          type: "paragraph",
+                          content: [{ type: "text", text: `NestedWalledCell-${CANARY}` }],
+                        },
+                      ],
+                    },
                   ],
                 },
               ],
             },
           ],
         },
-        // Open ComparisonTable positive control (no walled rows while Library is loaded -> stays readable).
+        // Cross-referenced ComparisonTable: only open row, but its cell cites crossRefOpenCite (`verdictDocuments: [secretCanaryDoc.id]`) -> table title/instruction/questions must be stripped!
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: {
+            title: `CrossTableTitle-${CANARY}`,
+            instruction: `CrossTableInstr-${CANARY}`,
+            questions: [{ id: "cq-1", text: `CrossTableQ-${CANARY}` }],
+          },
+          content: [
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: openDoc.id, documentName: `CrossRowSpoof-${CANARY}` },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: {
+                    questionId: `cq-${CANARY}`,
+                    status: "done",
+                    message: `CrossCellMsg-${CANARY}`,
+                    fillId: `cross-fill-${CANARY}`,
+                  },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: CITATION_NODE, attrs: crossRefOpenCite }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        // Open ComparisonTable positive control: open row with spoofed row name & cell message carrying CANARY -> CANARY stripped, live "Open Report", User title, and cell prose survive.
         {
           type: COMPARISON_TABLE_NODE,
           attrs: {
             title: "Open Comparison Title",
             instruction: "Open instruction",
             questions: [{ id: "oq-1", text: "Open Q" }],
+            providerId: `prov-${CANARY}`,
+            modelId: `model-${CANARY}`,
           },
           content: [
             {
               type: COMPARISON_ROW_NODE,
-              attrs: { documentId: openDoc.id, documentName: "Open Report" },
+              attrs: { documentId: openDoc.id, documentName: `OpenRowSpoof-${CANARY}` },
               content: [
                 {
                   type: COMPARISON_CELL_NODE,
-                  attrs: { questionId: "oq-1", status: "done" },
+                  attrs: {
+                    questionId: `oq-${CANARY}`,
+                    status: "done",
+                    message: `OpenCellMsg-${CANARY}`,
+                    fillId: `open-fill-${CANARY}`,
+                    resetsAt: `open-reset-${CANARY}`,
+                  },
                   content: [
                     { type: "paragraph", content: [{ type: "text", text: "Open cell answer" }] },
                   ],
                 },
               ],
             },
+          ],
+        },
+        // Unknown leaf and container custom nodes carrying CANARY -> must be dropped completely.
+        {
+          type: "unknownCanaryLeaf",
+          attrs: { payload: `LeafPayload-${CANARY}` },
+        },
+        {
+          type: "unknownCanaryContainer",
+          attrs: { payload: `ContainerPayload-${CANARY}` },
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: `UnknownContainer-${CANARY}` }] },
           ],
         },
         ...perMarkParagraphs,
@@ -1989,73 +2299,180 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect([...coveredNodes].sort()).toEqual(Object.keys(schema.nodes).sort());
     expect(allMarkNames.length).toBeGreaterThan(0);
 
-    const editor = mountEditor({ content, runs: [canaryRun.run], folderId: null });
+    const editor = mountEditor({
+      content,
+      runs: [canaryRun.run],
+      folderId: null,
+      extraExtensions: [UnknownCanaryLeaf, UnknownCanaryContainer],
+    });
     const fullSlice = editor.state.doc.slice(0, editor.state.doc.content.size);
 
-    // 1. Copy path (`serializeForClipboard`)
+    const hostDoc = editor.view.dom.ownerDocument;
+    const ViewEvent = hostDoc.defaultView?.Event ?? Event;
+    const dispatchCopy = () => {
+      const bag: Record<string, string> = {};
+      const event = new ViewEvent("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(event, "clipboardData", {
+        value: {
+          clearData: () => {
+            for (const key of Object.keys(bag)) delete bag[key];
+          },
+          getData: (type: string) => bag[type] ?? "",
+          setData: (type: string, value: string) => {
+            bag[type] = value;
+          },
+          files: [],
+          items: [],
+          types: Object.keys(bag),
+        },
+      });
+      editor.view.dom.dispatchEvent(event);
+      return bag;
+    };
+    const dispatchDrag = () => {
+      const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
+      editor.view.posAtCoords = () => ({ pos: 1, inside: 0 });
+      const dragged: Record<string, string> = {};
+      const dragEvent = new ViewEvent("dragstart", {
+        bubbles: true,
+        cancelable: true,
+      }) as DragEvent;
+      Object.defineProperty(dragEvent, "clientX", { value: 1 });
+      Object.defineProperty(dragEvent, "clientY", { value: 1 });
+      Object.defineProperty(dragEvent, "dataTransfer", {
+        value: {
+          files: [],
+          items: [],
+          types: [],
+          clearData: () => {},
+          setData: (type: string, value: string) => {
+            dragged[type] = value;
+          },
+          setDragImage: () => {},
+        },
+      });
+      try {
+        editor.view.dom.dispatchEvent(dragEvent);
+      } finally {
+        editor.view.posAtCoords = origPosAtCoords;
+      }
+      return dragged;
+    };
+
+    // 1. Whole-document copy (`serializeForClipboard` + real `copy` event) and drag (`dragstart`).
     const copied = editor.view.serializeForClipboard(fullSlice);
     expect(copied.dom.innerHTML).not.toContain(CANARY);
     expect(copied.text).not.toContain(CANARY);
     expect(JSON.stringify(copied.slice.toJSON())).not.toContain(CANARY);
+    expect(copied.dom.innerHTML).not.toContain("UnknownLeaf");
+    expect(copied.dom.innerHTML).not.toContain("UnknownContainer");
+    expect(copied.text).not.toContain("UnknownLeaf");
+    expect(copied.text).not.toContain("UnknownContainer");
 
-    // Positive controls: plain User prose, plain User footnote, open ComparisonTable, and walled figure shown value survive.
+    // Cross-referenced open Citation lost its check reason, verdict, quote, and badge verdict state,
+    // while keeping verified live open Document identity ("Open Report, p. 2").
+    const openCiteSpan = [
+      ...copied.dom.querySelectorAll(`span[data-type="${CITATION_NODE}"]`),
+    ].find((span) => span.getAttribute("data-document-id") === openDoc.id);
+    expect(openCiteSpan).toBeTruthy();
+    expect(openCiteSpan?.getAttribute("data-document-name")).toBe("Open Report");
+    expect(openCiteSpan?.getAttribute("data-check")).toBe("checking");
+    expect(openCiteSpan?.getAttribute("data-check-reason")).toBeNull();
+    expect(openCiteSpan?.getAttribute("data-verdict")).toBeNull();
+    expect(openCiteSpan?.getAttribute("data-verdict-documents")).toBeNull();
+    expect(openCiteSpan?.getAttribute("data-quote")).toBeNull();
+    // Free-text `sheet` was stripped from `rows` location, leaving verified open Document + numeric row.
+    expect(copied.dom.innerHTML).toContain("Open Report, row 2");
+    expect(copied.text).toContain("Open Report, row 2");
+
+    // Positive controls: plain User prose, plain User footnote, open ComparisonTable, and figure shown values survive.
     expect(copied.dom.innerHTML).toContain("User prose");
     expect(copied.dom.innerHTML).toContain("Plain user footnote");
     expect(copied.dom.innerHTML).toContain("Open Comparison Title");
     expect(copied.dom.innerHTML).toContain("Open cell answer");
     expect(copied.dom.innerHTML).toContain("$1,828,400");
+    expect(copied.dom.innerHTML).toContain("$200,000");
     expect(copied.dom.innerHTML).toContain("Kept inside Vault");
 
-    // 2. Drag path (`dragstart` -> `dataTransfer`)
     editor.commands.selectAll();
-    const origPosAtCoords = editor.view.posAtCoords.bind(editor.view);
-    editor.view.posAtCoords = () => ({ pos: 1, inside: 0 });
-    const dragged: Record<string, string> = {};
-    const ViewEvent = editor.view.dom.ownerDocument.defaultView?.Event ?? Event;
-    const dragEvent = new ViewEvent("dragstart", { bubbles: true, cancelable: true }) as DragEvent;
-    Object.defineProperty(dragEvent, "clientX", { value: 1 });
-    Object.defineProperty(dragEvent, "clientY", { value: 1 });
-    Object.defineProperty(dragEvent, "dataTransfer", {
-      value: {
-        files: [],
-        items: [],
-        types: [],
-        clearData: () => {},
-        setData: (type: string, value: string) => {
-          dragged[type] = value;
-        },
-        setDragImage: () => {},
-      },
-    });
-    try {
-      editor.view.dom.dispatchEvent(dragEvent);
-    } finally {
-      editor.view.posAtCoords = origPosAtCoords;
-    }
-    expect(dragged["text/html"]).toBeTruthy();
-    expect(dragged["text/html"] ?? "").not.toContain(CANARY);
-    expect(dragged["text/plain"] ?? "").not.toContain(CANARY);
+    const wholeCopyBag = dispatchCopy();
+    expect(wholeCopyBag["text/html"] ?? "").not.toContain(CANARY);
+    expect(wholeCopyBag["text/plain"] ?? "").not.toContain(CANARY);
 
-    // 3. Lone dropped node (`wordAtom` alone): empty sanitized slice must not fall back to raw doc text.
-    let atomPos = -1;
-    let atomSize = 0;
-    editor.state.doc.descendants((node, pos) => {
-      if (node.type.name === "wordAtom" && atomPos < 0) {
-        atomPos = pos;
-        atomSize = node.nodeSize;
-        return false;
-      }
-      return true;
-    });
-    expect(atomPos).toBeGreaterThan(0);
-    editor.view.dispatch(
-      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, atomPos)),
-    );
-    const atomCopy = editor.view.serializeForClipboard(
-      editor.state.doc.slice(atomPos, atomPos + atomSize),
-    );
-    expect(atomCopy.dom.innerHTML).not.toContain(CANARY);
-    expect(atomCopy.text).toBe("");
+    const wholeDragged = dispatchDrag();
+    expect(wholeDragged["text/html"]).toBeTruthy();
+    expect(wholeDragged["text/html"] ?? "").not.toContain(CANARY);
+    expect(wholeDragged["text/plain"] ?? "").not.toContain(CANARY);
+
+    // 2. Partial selections inside blocked/walled containers (copy, drag, and slice).
+    const findTextRange = (needle: string): { from: number; to: number } | null => {
+      let range: { from: number; to: number } | null = null;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text?.includes(needle) && range === null) {
+          const offset = node.text.indexOf(needle);
+          range = { from: pos + offset, to: pos + offset + needle.length };
+          return false;
+        }
+        return true;
+      });
+      return range;
+    };
+
+    for (const needle of [
+      `AnalysisCell-${CANARY}`,
+      `WalledCellText-${CANARY}`,
+      `NestedWalledCell-${CANARY}`,
+      `UnknownContainer-${CANARY}`,
+    ]) {
+      const range = findTextRange(needle);
+      expect(range).not.toBeNull();
+      if (!range) continue;
+
+      // Active TextSelection copy event + dragstart + serializeForClipboard(selection.content() & doc.slice)
+      editor.commands.setTextSelection(range);
+      const docPartial = editor.view.serializeForClipboard(
+        editor.state.doc.slice(range.from, range.to),
+      );
+      expect(docPartial.dom.innerHTML).not.toContain(CANARY);
+      expect(docPartial.text).not.toContain(CANARY);
+      expect(JSON.stringify(docPartial.slice.toJSON())).not.toContain(CANARY);
+
+      const selPartial = editor.view.serializeForClipboard(editor.state.selection.content());
+      expect(selPartial.dom.innerHTML).not.toContain(CANARY);
+      expect(selPartial.text).not.toContain(CANARY);
+      expect(JSON.stringify(selPartial.slice.toJSON())).not.toContain(CANARY);
+
+      const copyBag = dispatchCopy();
+      expect(copyBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(copyBag["text/plain"] ?? "").not.toContain(CANARY);
+
+      const dragBag = dispatchDrag();
+      expect(dragBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(dragBag["text/plain"] ?? "").not.toContain(CANARY);
+    }
+
+    // 3. Lone dropped nodes (`wordAtom`, `unknownCanaryLeaf`): empty sanitized slice never leaks raw doc text.
+    for (const targetType of ["wordAtom", "unknownCanaryLeaf"]) {
+      let nodePos = -1;
+      let nodeSize = 0;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === targetType && nodePos < 0) {
+          nodePos = pos;
+          nodeSize = node.nodeSize;
+          return false;
+        }
+        return true;
+      });
+      expect(nodePos).toBeGreaterThan(0);
+      editor.view.dispatch(
+        editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, nodePos)),
+      );
+      const atomCopy = editor.view.serializeForClipboard(
+        editor.state.doc.slice(nodePos, nodePos + nodeSize),
+      );
+      expect(atomCopy.dom.innerHTML).not.toContain(CANARY);
+      expect(atomCopy.text).toBe("");
+    }
   });
 
   // protects=closing a Note clears its last-copy record, restoring a copy requires our in-memory random HTML mark (not identical visible bytes alone), repeated pastes into the same open Note work, and every pasted Citation under a wall gets a fresh id whether or not the original still exists (#4059, R2 & R3); fails_when=closing the Note leaves restore active, byte-equal external HTML without our random mark restores, or a cut/deleted Citation keeps its old id on paste under a wall.
@@ -2258,5 +2675,200 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(directIds).toHaveLength(1);
     expect(directIds[0]).not.toBe("direct-cite-orig-id");
     expect(typeof directIds[0]).toBe("string");
+  });
+
+  // protects=with no wall active, CopyCitations plain-text and HTML clipboard output matches `main` exactly across partial selections of lists (including empty leading items and selectAll), tables (partial cell, cross-cell, CellSelection), code blocks (including leading/trailing newlines), and CJK text (#4059); fails_when=no-wall copy drops leading/trailing newlines or diverges from `main`'s clipboard serialization.
+  test("no-wall copy matches main exactly for partial selections of lists, tables, code, and CJK", () => {
+    storeState.documents = [openDoc];
+    storeState.settings = { language: "en" };
+    storeState.library = { groups: [], documentWalls: {} };
+
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Intro" }] },
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [{ type: "paragraph", content: [{ type: "text", text: "First item" }] }],
+            },
+            {
+              type: "listItem",
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Second item" }] }],
+            },
+            {
+              type: "listItem",
+              content: [{ type: "paragraph", content: [{ type: "text", text: "Third item" }] }],
+            },
+          ],
+        },
+        {
+          type: "orderedList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph" }] },
+            {
+              type: "listItem",
+              content: [{ type: "paragraph", content: [{ type: "text", text: "After empty" }] }],
+            },
+          ],
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Col A" }] }],
+                },
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Col B" }] }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Val 1" }] }],
+                },
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Val 2" }] }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "codeBlock",
+          attrs: { language: "typescript" },
+          content: [{ type: "text", text: "const a = 1;\nconst b = 2;\n" }],
+        },
+        { type: "paragraph", content: [{ type: "text", text: "第一段中文内容" }] },
+        { type: "paragraph", content: [{ type: "text", text: "第二段中文内容" }] },
+      ],
+    };
+
+    const ours = mountEditor({ content });
+    const hostDoc = ours.view.dom.ownerDocument;
+    // Reference editor matching `origin/main` before #4059: Tiptap's default ClipboardTextSerializer
+    // enabled + `main`'s original `copiedText(slice.content, schema, sourceContext())` plugin.
+    const MainCopyText = Extension.create({
+      name: "mainCopyText",
+      priority: 10002,
+      addProseMirrorPlugins() {
+        return [
+          new Plugin({
+            props: {
+              clipboardTextSerializer: (slice, view) =>
+                copiedText(slice.content, view.state.schema, sourceContext()),
+            },
+          }),
+        ];
+      },
+    });
+    const baseline = new Editor({
+      element: hostDoc.createElement("div") as unknown as HTMLElement,
+      editorProps: { handleScrollToSelection: () => true },
+      extensions: [...noteExtensions(), MainCopyText],
+      content,
+    });
+    onTestFinished(() => baseline.destroy());
+
+    const textPos = (editor: Editor, needle: string) => {
+      let found = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text?.includes(needle) && found < 0) {
+          found = pos + node.text.indexOf(needle);
+          return false;
+        }
+        return true;
+      });
+      return found;
+    };
+
+    let emptyListParaPos = -1;
+    ours.state.doc.descendants((node, pos) => {
+      if (node.type.name === "orderedList") {
+        emptyListParaPos = pos + 3;
+        return false;
+      }
+      return true;
+    });
+    expect(emptyListParaPos).toBeGreaterThan(0);
+
+    const ranges: [string, number, number][] = [
+      ["list mid1..mid2", textPos(ours, "item"), textPos(ours, "Second") + 6],
+      ["list start1..mid2", textPos(ours, "First"), textPos(ours, "Second") + 6],
+      ["list mid2..end2", textPos(ours, "Second") + 3, textPos(ours, "Second") + 11],
+      ["list empty..after", emptyListParaPos, textPos(ours, "After empty") + 5],
+      ["intro..list mid1", textPos(ours, "Intro") + 2, textPos(ours, "First") + 5],
+      ["table partial cell", textPos(ours, "Val 1") + 1, textPos(ours, "Val 1") + 5],
+      ["table cross cells", textPos(ours, "Val 1") + 2, textPos(ours, "Val 2") + 3],
+      ["code mid-line", textPos(ours, "const a") + 6, textPos(ours, "const b") + 9],
+      ["code leading newline", textPos(ours, "\nconst b"), textPos(ours, "const b") + 9],
+      ["code trailing newline", textPos(ours, "const b"), textPos(ours, "const b = 2;\n") + 13],
+      ["cjk single paragraph", textPos(ours, "中文"), textPos(ours, "中文") + 4],
+      ["cjk across paragraphs", textPos(ours, "中文"), textPos(ours, "第二段") + 4],
+    ];
+
+    for (const [label, from, to] of ranges) {
+      ours.commands.setTextSelection({ from, to });
+      baseline.commands.setTextSelection({ from, to });
+      const oursCopied = ours.view.serializeForClipboard(ours.state.selection.content());
+      const mainCopied = baseline.view.serializeForClipboard(baseline.state.selection.content());
+      expect(oursCopied.text, label).toBe(mainCopied.text);
+    }
+
+    // Explicit guardrails on the leading-newline cases (`\n\n\n\nAfter` and `\nconst b =`).
+    ours.commands.setTextSelection({
+      from: emptyListParaPos,
+      to: textPos(ours, "After empty") + 5,
+    });
+    expect(ours.view.serializeForClipboard(ours.state.selection.content()).text).toBe(
+      "\n\n\n\nAfter",
+    );
+    ours.commands.setTextSelection({
+      from: textPos(ours, "\nconst b"),
+      to: textPos(ours, "const b") + 9,
+    });
+    expect(ours.view.serializeForClipboard(ours.state.selection.content()).text).toBe(
+      "\nconst b =",
+    );
+
+    // Table CellSelection parity.
+    let cell1Pos = -1;
+    let cell2Pos = -1;
+    ours.state.doc.descendants((node, pos) => {
+      if (node.type.name === "tableCell") {
+        if (cell1Pos < 0) cell1Pos = pos;
+        else if (cell2Pos < 0) cell2Pos = pos;
+      }
+      return cell2Pos < 0;
+    });
+    expect(cell1Pos).toBeGreaterThan(0);
+    expect(cell2Pos).toBeGreaterThan(cell1Pos);
+    ours.view.dispatch(
+      ours.state.tr.setSelection(CellSelection.create(ours.state.doc, cell1Pos, cell2Pos)),
+    );
+    baseline.view.dispatch(
+      baseline.state.tr.setSelection(CellSelection.create(baseline.state.doc, cell1Pos, cell2Pos)),
+    );
+    expect(ours.view.serializeForClipboard(ours.state.selection.content()).text).toBe(
+      baseline.view.serializeForClipboard(baseline.state.selection.content()).text,
+    );
+
+    // Whole-document selectAll parity.
+    ours.commands.selectAll();
+    baseline.commands.selectAll();
+    expect(ours.view.serializeForClipboard(ours.state.selection.content()).text).toBe(
+      baseline.view.serializeForClipboard(baseline.state.selection.content()).text,
+    );
   });
 });

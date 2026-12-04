@@ -519,8 +519,9 @@ describe("Citations side by side with one note (#3654)", () => {
     gateCopiedCitations(root, fragment, gate);
     const spans = [...root.querySelectorAll('span[data-type="citation"]')];
     expect(spans[0]?.getAttribute("data-verdict")).toBeNull();
-    expect(spans[0]?.getAttribute("data-quote")).toBe("Open quote");
-    expect(spans[1]?.getAttribute("data-verdict")).toBe("Open Report says 18%");
+    expect(spans[0]?.getAttribute("data-quote")).toBeNull();
+    expect(spans[1]?.getAttribute("data-verdict")).toBeNull();
+    expect(spans[1]?.getAttribute("data-quote")).toBeNull();
     expect(spans[2]?.getAttribute("data-verdict")).toBeNull();
     expect(spans[2]?.getAttribute("data-quote")).toBeNull();
     expect(root.innerHTML).not.toContain(secretFigure);
@@ -529,7 +530,7 @@ describe("Citations side by side with one note (#3654)", () => {
     );
   });
 
-  // protects=clipboard HTML withholds walled stored Document ids resolving by contentHash to an open live Document and keeps legacy verdicts when no Folder is kept inside (#4053, #4059); fails_when=hash resolution bypasses the stored id wall check or an unwalled copy loses its verdict.
+  // protects=clipboard HTML withholds walled stored Document ids resolving by contentHash to an open live Document, drops free-text attributes under a wall, and keeps legacy verdicts and quotes when no Folder is kept inside (#4053, #4059); fails_when=hash resolution bypasses the stored id wall check, free-text attributes survive under a wall, or an unwalled copy loses its verdict or quote.
   test("withholds walled stored id resolving by contentHash to an open Document, and keeps verdicts with no wall", () => {
     const docs = [{ id: "open", contentHash: "h-shared" }];
     const secretFigure = "$914,200";
@@ -586,7 +587,7 @@ describe("Citations side by side with one note (#3654)", () => {
     expect(walledSpans[0]?.getAttribute("data-verdict")).toBeNull();
     expect(walledSpans[0]?.getAttribute("data-quote")).toBeNull();
     expect(walledSpans[1]?.getAttribute("data-verdict")).toBeNull();
-    expect(walledSpans[1]?.getAttribute("data-quote")).toBe("Open quote 18%");
+    expect(walledSpans[1]?.getAttribute("data-quote")).toBeNull();
     expect(walledRoot.innerHTML).not.toContain(secretFigure);
 
     const openRoot = buildRoot();
