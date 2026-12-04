@@ -88,6 +88,7 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   // A check works in a folder of the run's own, never a conversation's.
   folder: "failed",
   unmoved: "failed",
+  missing: "failed",
   other: "failed",
   "too-much": "too-much",
   "too-long": "failed",

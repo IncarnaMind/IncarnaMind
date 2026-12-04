@@ -369,6 +369,7 @@ export function createOwnAiWhenPlaced(
     choosesModes: (client) => any().choosesModes(client),
     installed: (client) => any().installed(client),
     status: (client) => any().status(client),
+    preflightFresh: (client) => any().preflightFresh?.(client) ?? Promise.resolve(true),
     invalidatePreflight: (client) => {
       placed?.invalidatePreflight?.(client);
       unplaced?.invalidatePreflight?.(client);
@@ -786,7 +787,8 @@ export function createOwnAi({
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> {
     const path = await codex();
-    if (path !== null && request.conversation && request.own) {
+    if (request.conversation && request.own) {
+      if (path === null) return { kind: "failed", reason: "missing" };
       return runCodexOwn(request, path, request.conversation, request.own);
     }
     if (path === null || request.conversation || request.tools === "all") {
@@ -1046,7 +1048,7 @@ export function createOwnAi({
   ): ReturnType<OwnAiRunner["run"]> {
     if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
     const path = await opencode();
-    if (path === null) return { kind: "failed", reason: "unsupported" };
+    if (path === null) return { kind: "failed", reason: "missing" };
     return runOpenCodeOwn(request, path, request.conversation, request.own);
   }
 
@@ -1190,7 +1192,9 @@ export function createOwnAi({
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> {
     const path = await qwen();
-    if (path === null) return { kind: "failed", reason: "unsupported" };
+    if (path === null) {
+      return { kind: "failed", reason: request.conversation ? "missing" : "unsupported" };
+    }
     if (request.conversation && request.own) {
       let version = preflight.versionOf("qwen-code") ?? "";
       if (version === "") {
@@ -1220,7 +1224,7 @@ export function createOwnAi({
   ): ReturnType<OwnAiRunner["run"]> {
     if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
     const path = await kimi();
-    if (path === null) return { kind: "failed", reason: "unsupported" };
+    if (path === null) return { kind: "failed", reason: "missing" };
     let version = preflight.versionOf("kimi-code") ?? "";
     if (version === "") {
       const checked = await kimiVersion(path, request.signal);
@@ -1265,10 +1269,46 @@ export function createOwnAi({
     }
   });
   const preflight = createOwnAiPreflightCache<OwnAiClient>();
+  const everFoundOnDisk = new Set<OwnAiClient>();
   let opencodeVersionId: string | null = null;
   const binaryStatId = async (filePath: string): Promise<string | null> => {
-    const info = await stat(filePath).catch(() => null);
-    return info ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}` : null;
+    try {
+      const real = await realpath(filePath);
+      const info = await stat(real);
+      if (!info.isFile()) return null;
+      return `${real}:${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+    } catch {
+      return null;
+    }
+  };
+  const CLIENT_ENV_KEYS: Record<OwnAiClient, readonly string[]> = {
+    "claude-code": ["CLAUDE_CONFIG_DIR"],
+    codex: ["CODEX_HOME"],
+    opencode: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"],
+    "qwen-code": ["QWEN_HOME", "QWEN_CONFIG_DIR"],
+    "kimi-code": ["KIMI_CODE_HOME"],
+  };
+  const launchEnvKey = async (client: OwnAiClient): Promise<string> => {
+    const env = await processes.environment();
+    const extra = extraSearchFolders ? await extraSearchFolders() : [];
+    const keys = [
+      "PATH",
+      "PATHEXT",
+      "HOME",
+      "USERPROFILE",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      ...CLIENT_ENV_KEYS[client],
+    ];
+    const entries = Object.entries(env);
+    const envPart = keys
+      .map((key) => {
+        const upper = key.toUpperCase();
+        const found = entries.find(([k]) => k.toUpperCase() === upper);
+        return `${key}=${found?.[1] ?? ""}`;
+      })
+      .join("\u0000");
+    return `${envPart}\u0000extra=${extra.join("\u0001")}`;
   };
   const inAppBundle = (filePath: string) =>
     filePath
@@ -1284,45 +1324,30 @@ export function createOwnAi({
     }
     return found;
   };
-  const claude = () =>
-    command === null
-      ? Promise.resolve(null)
-      : preflight.resolvePath(
-          "claude-code",
-          async () => (await resolveCommand(command)) ?? (await fallbackResolve(command)),
-        );
-  const codex = () =>
-    codexCommand === null
-      ? Promise.resolve(null)
-      : preflight.resolvePath(
-          "codex",
-          async () =>
-            (await findCodex(codexCommand)) ?? (await fallbackResolve(codexCommand, true)),
-        );
-  const opencode = () =>
-    opencodeCommand === null
-      ? Promise.resolve(null)
-      : preflight.resolvePath(
-          "opencode",
-          async () =>
-            (await findOpenCode(opencodeCommand)) ?? (await fallbackResolve(opencodeCommand)),
-        );
-  const qwen = () =>
-    qwenCommand === null
-      ? Promise.resolve(null)
-      : preflight.resolvePath(
-          "qwen-code",
-          async () => (await findQwen(qwenCommand)) ?? (await fallbackResolve(qwenCommand)),
-        );
-  const kimi = () =>
-    kimiCommand === null
-      ? Promise.resolve(null)
-      : preflight.resolvePath(
-          "kimi-code",
-          async () => (await findKimi(kimiCommand)) ?? (await fallbackResolve(kimiCommand)),
-        );
-  if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
-  if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
+  const findRawPath = async (client: OwnAiClient): Promise<string | null> => {
+    switch (client) {
+      case "claude-code":
+        return command === null
+          ? null
+          : ((await resolveCommand(command)) ?? (await fallbackResolve(command)));
+      case "codex":
+        return codexCommand === null
+          ? null
+          : ((await findCodex(codexCommand)) ?? (await fallbackResolve(codexCommand, true)));
+      case "opencode":
+        return opencodeCommand === null
+          ? null
+          : ((await findOpenCode(opencodeCommand)) ?? (await fallbackResolve(opencodeCommand)));
+      case "qwen-code":
+        return qwenCommand === null
+          ? null
+          : ((await findQwen(qwenCommand)) ?? (await fallbackResolve(qwenCommand)));
+      case "kimi-code":
+        return kimiCommand === null
+          ? null
+          : ((await findKimi(kimiCommand)) ?? (await fallbackResolve(kimiCommand)));
+    }
+  };
   const opencodeModeCache = new Map<string, typeof OPENCODE_UNASKED_MODE | null>();
   const invalidateClient = (client?: OwnAiClient) => {
     preflight.invalidate(client);
@@ -1331,6 +1356,43 @@ export function createOwnAi({
       opencodeVersionId = null;
     }
   };
+  type ClientSnapshot =
+    | { kind: "found"; path: string; fingerprint: string; fresh: boolean }
+    | { kind: "missing"; wasKnown: boolean };
+  const syncClientSnapshot = async (client: OwnAiClient): Promise<ClientSnapshot> => {
+    const wasKnown = preflight.fingerprintOf(client) !== null || everFoundOnDisk.has(client);
+    const [envKey, path] = await Promise.all([launchEnvKey(client), findRawPath(client)]);
+    if (path === null) {
+      if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
+      else preflight.syncFingerprint(client, null);
+      return { kind: "missing", wasKnown };
+    }
+    const statId = await binaryStatId(path);
+    if (statId === null) {
+      if (wasKnown || preflight.versionOf(client) !== null) invalidateClient(client);
+      else preflight.syncFingerprint(client, null);
+      return { kind: "missing", wasKnown };
+    }
+    everFoundOnDisk.add(client);
+    const fingerprint = `${envKey}\u0000${path}\u0000${statId}`;
+    const prev = preflight.fingerprintOf(client);
+    if (prev !== null && prev !== fingerprint) invalidateClient(client);
+    const fresh = preflight.syncFingerprint(client, fingerprint);
+    return { kind: "found", path, fingerprint, fresh };
+  };
+  const resolveClientPath = async (client: OwnAiClient): Promise<string | null> => {
+    const snap = await syncClientSnapshot(client);
+    if (snap.kind === "missing") return null;
+    preflight.rememberFingerprint(client, snap.fingerprint);
+    return preflight.resolvePath(client, async () => snap.path);
+  };
+  const claude = () => resolveClientPath("claude-code");
+  const codex = () => resolveClientPath("codex");
+  const opencode = () => resolveClientPath("opencode");
+  const qwen = () => resolveClientPath("qwen-code");
+  const kimi = () => resolveClientPath("kimi-code");
+  if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
+  if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
 
   const runner: OwnAiRunner = {
     // Codex's and ACP clients' permissions are the User's own: the input chooses Claude Code's modes alone.
@@ -1338,19 +1400,13 @@ export function createOwnAi({
 
     invalidatePreflight: invalidateClient,
 
+    async preflightFresh(client) {
+      const snap = await syncClientSnapshot(client);
+      return snap.kind === "found" && snap.fresh;
+    },
+
     async installed(client) {
-      switch (client) {
-        case "codex":
-          return (await codex()) !== null;
-        case "opencode":
-          return (await opencode()) !== null;
-        case "qwen-code":
-          return (await qwen()) !== null;
-        case "kimi-code":
-          return (await kimi()) !== null;
-        case "claude-code":
-          return (await claude()) !== null;
-      }
+      return (await resolveClientPath(client)) !== null;
     },
 
     async folder(key) {
@@ -1459,13 +1515,20 @@ export function createOwnAi({
     },
 
     async status(client): Promise<OwnAiStatus> {
-      return preflight.checkStatus(client, async () => {
+      const snap = await syncClientSnapshot(client);
+      if (snap.kind === "missing") {
+        if (client !== "claude-code" || command === null || snap.wasKnown) {
+          return { kind: "missing" };
+        }
+      }
+      const resolvedPath = snap.kind === "found" ? snap.path : null;
+      const result = await preflight.checkStatus(client, async () => {
         if (client === "codex") {
-          const path = await codex();
+          const path = resolvedPath ?? (await codex());
           return { status: path === null ? { kind: "missing" } : await codexStatus(path) };
         }
         if (client === "opencode") {
-          const path = await opencode();
+          const path = resolvedPath ?? (await opencode());
           if (path === null) return { status: { kind: "missing" } };
           const checked = await opencodeStatus(path, undefined, noted);
           if (checked.status.kind === "ready" && checked.version) {
@@ -1474,12 +1537,12 @@ export function createOwnAi({
           return checked;
         }
         if (client === "qwen-code") {
-          const path = await qwen();
+          const path = resolvedPath ?? (await qwen());
           if (path === null) return { status: { kind: "missing" } };
           return qwenStatus(path, undefined, noted, acpScratchRoot);
         }
         if (client === "kimi-code") {
-          const path = await kimi();
+          const path = resolvedPath ?? (await kimi());
           if (path === null) return { status: { kind: "missing" } };
           return kimiStatus(path, undefined, noted, acpScratchRoot);
         }
@@ -1488,7 +1551,7 @@ export function createOwnAi({
           return { status: unhandled };
         }
         if (command === null) return { status: { kind: "missing" } };
-        const executable = (await claude()) ?? command;
+        const executable = resolvedPath ?? command;
         const version = await short(executable, ["--version"]);
         if (version.kind === "no-answer") return { status: { kind: "unknown" } };
         if (version.kind === "absent" || version.code !== 0) return { status: { kind: "missing" } };
@@ -1508,6 +1571,11 @@ export function createOwnAi({
         }
         return { status: { kind: "unknown" } };
       });
+      if (snap.kind === "found" && result.kind === "ready") {
+        preflight.rememberFingerprint(client, snap.fingerprint);
+        await preflight.resolvePath(client, async () => snap.path);
+      }
+      return result;
     },
 
     async run(request) {
@@ -1923,7 +1991,11 @@ export function createOwnAi({
           }),
           { mode: 0o600 },
         );
-        const executable = (await claude()) ?? command;
+        const claudeSnap = await syncClientSnapshot("claude-code");
+        if (claudeSnap.kind === "missing" && claudeSnap.wasKnown) {
+          return { kind: "failed", reason: "missing" };
+        }
+        const executable = claudeSnap.kind === "found" ? claudeSnap.path : command;
         // At most one working-time reset per user-sent message id (#3815).
         const timeReset = new Set<string>();
         const resetTimeFor = (id: string | undefined) => {
@@ -2178,6 +2250,7 @@ export function createOwnAi({
         if (error instanceof ClaudeCodeHookError) return { kind: "failed", reason: "update" };
         const limited = limitOf(error);
         if (limited !== null) return { kind: "failed", reason: limited };
+        if (errorCode(error) === "ENOENT") return { kind: "failed", reason: "missing" };
         console.warn(
           "A run of the User's own AI failed:",
           error instanceof Error ? error.message : "unknown",

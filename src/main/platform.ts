@@ -33,7 +33,6 @@ import type {
   ClaudeCodeSignInResult,
   SystemCalendar,
 } from "../core/adapters";
-import { cliSearchFolders } from "../core/agents/cliPresence";
 import { runAnalysis } from "../core/analysis";
 import type { SandboxProblem } from "../core/api";
 import { calendarStandIns, GOOGLE_CALENDAR, MICROSOFT_CALENDAR } from "../core/calendars/endpoints";
@@ -63,6 +62,7 @@ import { buildIdentity } from "./buildIdentity";
 import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
+import { cliSearchFolders } from "./cliPresence";
 import { appDataFolder, type OwnAiPlaces, ownAiFolders, realFolder } from "./conversationsFolder";
 import { createSentryCrashReporter } from "./crashReports";
 import { createHostDeckFiles } from "./deckFiles";

@@ -7992,7 +7992,8 @@ export function createCore(adapters: CoreAdapters): Core {
   const hostedHeldBack = (pairing: AgentPairing, mindId: string) => {
     // Local mode pauses every pairing, so it comes before the reach it takes away.
     if (embedding.localOnly()) return "local-mode" as const;
-    if (!agents.askable(mindId).some((each) => each.id === pairing.id)) return "access" as const;
+    if (!agents.askable(mindId, undefined, { hosted: true }).some((each) => each.id === pairing.id))
+      return "access" as const;
     // An acceptance from before the flow grew still counts for what was allowed then.
     return consent.allows("hosted-agents", serviceOf(pairing)) ? null : ("taken-back" as const);
   };
@@ -8047,7 +8048,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const noteCheckShares = createNoteCheckShares();
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
-    askable: (mindId) => agents.askable(mindId),
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     checkGrant: (
       pairingId,
       mindId,
@@ -8128,7 +8129,11 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     db,
-    askable: (mindId) => agents.askable(mindId),
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+    isHostedEnabled: (pairing) =>
+      consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
+    isHostedTakenBack: (pairing) => consent.takenBack("hosted-agents", serviceOf(pairing)),
+    isTickedOnly: (pairing) => agents.settings().tickedOnly?.includes(pairing.id) === true,
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
     ensureReachable: () => agents.ensureReachable(),
@@ -8220,9 +8225,11 @@ export function createCore(adapters: CoreAdapters): Core {
       );
   agents.watch({
     connected: () => undefined,
-    disconnected: (pairingId) => {
+    disconnected: (pairingId, disconnectOptions) => {
       ownAiConversations.invalidatePreflight();
-      return forgetConversations(pairingId);
+      return disconnectOptions?.keepConversations
+        ? ownAiConversations.stopPairing(pairingId)
+        : forgetConversations(pairingId);
     },
   });
   events.on("dataFlows.changed", () => {
@@ -8235,7 +8242,7 @@ export function createCore(adapters: CoreAdapters): Core {
     for (const pairingId of ownAiConversations.pairingsWithConversations()) {
       const pairing = pairings.find((each) => each.id === pairingId);
       if (pairing && consent.allows("hosted-agents", serviceOf(pairing))) continue;
-      void forgetConversations(pairingId);
+      void ownAiConversations.stopPairing(pairingId);
     }
     events.emit("agents.changed", agents.settings());
   });

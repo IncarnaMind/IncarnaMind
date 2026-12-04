@@ -9043,6 +9043,7 @@ export const zhCN = {
     "笔记请求在笔记的对话里运行 Kimi Code；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
   "agents.programs.external.title": "也在 {agent} 中直接使用 IncarnaMind",
   "agents.programs.external.configured": "已配置",
+  "agents.programs.checksOnly": "仅用于核对",
   "agents.programs.external.detail": "将 IncarnaMind 添加到 {agent} 设置并安装技能。",
   "agents.programs.external.setupButton": "在 {agent} 中配置…",
   "agents.programs.otherAppsTitle": "其他 AI 应用",
@@ -9845,6 +9846,7 @@ export const zhCN = {
   "noteAsk.action.edit": "修改这段文字",
   "noteAsk.action.explain": "解释这段文字",
   "noteAsk.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
+  "noteAsk.problem.missing": "{agent} 尚未安装在这台电脑上。",
   "noteAsk.signIn": "登录",
   "noteAsk.tryAgain": "重试",
   "noteAsk.problem.too-old":

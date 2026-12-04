@@ -9675,6 +9675,7 @@ export const en = {
     "Note requests run Kimi Code in the note’s conversation; ask for a check there. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
   "agents.programs.external.title": "Also use IncarnaMind from {agent} itself",
   "agents.programs.external.configured": "Set up",
+  "agents.programs.checksOnly": "Used for checks",
   "agents.programs.external.detail": "Adds IncarnaMind to {agent} settings and installs its Skill.",
   "agents.programs.external.setupButton": "Set up in {agent}…",
   "agents.programs.otherAppsTitle": "Other AI apps",
@@ -10537,6 +10538,7 @@ export const en = {
   "noteAsk.action.edit": "Change it",
   "noteAsk.action.explain": "Explain this",
   "noteAsk.problem.signed-out": "{agent} isn’t signed in on this computer.",
+  "noteAsk.problem.missing": "{agent} isn’t installed on this computer.",
   "noteAsk.signIn": "Sign in",
   "noteAsk.tryAgain": "Try again",
   "noteAsk.problem.too-old":

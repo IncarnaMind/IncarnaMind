@@ -18,6 +18,7 @@ const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "check-unsupported",
   "bad-config",
   "unreadable",
+  "missing",
   "other",
 ]);
 
@@ -37,6 +38,16 @@ export interface OwnAiPreflightCache<TClient extends string = OwnAiClient> {
   resolvePath(client: TClient, find: () => Promise<string | null>): Promise<string | null>;
   /** Probes readiness once per program, deduplicating concurrent checks and caching only "ready". */
   checkStatus(client: TClient, probe: () => Promise<OwnAiStatusProbeResult>): Promise<OwnAiStatus>;
+  /**
+   * Compares `fingerprint` (launch environment plus resolved executable identity) against the
+   * cached entry for `client`. Invalidates `client` when null or mismatched, and returns true only
+   * when `client` is cached as ready for the same `fingerprint`.
+   */
+  syncFingerprint(client: TClient, fingerprint: string | null): boolean;
+  /** Remembered fingerprint for `client`, or null when none is bound yet. */
+  fingerprintOf(client: TClient): string | null;
+  /** Binds `fingerprint` to `client`'s current cache entry. */
+  rememberFingerprint(client: TClient, fingerprint: string): void;
   /** Remembered verified version for `client`, or null when none has been verified yet. */
   versionOf(client: TClient): string | null;
   /** Records a verified version learned during a direct run before `status()` ran. */
@@ -58,6 +69,7 @@ export function createOwnAiPreflightCache<
   const finding = new Map<TClient, { gen: number; promise: Promise<string | null> }>();
   const ready = new Set<TClient>();
   const versions = new Map<TClient, string>();
+  const fingerprints = new Map<TClient, string>();
   const probing = new Map<TClient, { gen: number; promise: Promise<OwnAiStatus> }>();
 
   const generationOf = (client: TClient): number => generations.get(client) ?? 0;
@@ -68,6 +80,7 @@ export function createOwnAiPreflightCache<
     finding.delete(client);
     ready.delete(client);
     versions.delete(client);
+    fingerprints.delete(client);
     probing.delete(client);
   };
 
@@ -112,6 +125,34 @@ export function createOwnAiPreflightCache<
       return promise;
     },
 
+    syncFingerprint(client, fingerprint) {
+      if (fingerprint === null) {
+        if (
+          paths.has(client) ||
+          ready.has(client) ||
+          versions.has(client) ||
+          fingerprints.has(client)
+        ) {
+          invalidateOne(client);
+        }
+        return false;
+      }
+      const prev = fingerprints.get(client);
+      if (prev !== undefined && prev !== fingerprint) {
+        invalidateOne(client);
+        return false;
+      }
+      return prev === fingerprint && ready.has(client);
+    },
+
+    fingerprintOf(client) {
+      return fingerprints.get(client) ?? null;
+    },
+
+    rememberFingerprint(client, fingerprint) {
+      if (fingerprint !== "") fingerprints.set(client, fingerprint);
+    },
+
     versionOf(client) {
       return versions.get(client) ?? null;
     },
@@ -131,6 +172,7 @@ export function createOwnAiPreflightCache<
         ...finding.keys(),
         ...ready.values(),
         ...versions.keys(),
+        ...fingerprints.keys(),
         ...probing.keys(),
       ]);
       for (const each of all) invalidateOne(each);

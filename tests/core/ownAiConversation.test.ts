@@ -1875,7 +1875,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(statusByClient).toEqual(["claude-code", "claude-code"]);
     expect(run.runs[2]?.listModels).toBe(true);
 
-    // Switching to another program rechecks the new program, and switching back rechecks the first.
+    // Switching to another program checks the new program once; switching back reuses the cached first program.
     const opencode = await core.connectAgent({
       name: "OpenCode",
       client: "opencode",
@@ -1902,8 +1902,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       pairingId: claude.pairing.id,
     });
     await ended(5);
-    expect(statusByClient).toEqual(["claude-code", "claude-code", "opencode", "claude-code"]);
-    expect(run.runs[4]?.listModels).toBe(true);
+    expect(statusByClient).toEqual(["claude-code", "claude-code", "opencode"]);
+    expect(run.runs[4]?.listModels).toBeUndefined();
   });
 
   // protects=the line above the input shows no internal wording: a line of the AI's that names a Tool, an id, one of the Tools' id names or a path isn't what it shows, nor a tool of the AI's own known only by its name, and every request asks for plain words in the User's language (#3762); fails_when=the User reads "read_mind", a mindId or "ToolSearch" while the AI works
@@ -4472,8 +4472,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     );
   });
 
-  // protects=a lost connection or a consent taken back ends the run with its reason, and deletes the connection's conversations, the agent's copy too; fails_when=a run goes on without its connection or consent, or its conversation stays on disk
-  it("ends with the connection or the consent, and deletes the conversation", async () => {
+  // protects=a lost connection ends the run and deletes the connection's conversations (and purges the agent's copy), while taking back hosted-agents consent stops the run without purging or deleting saved conversations; fails_when=a run goes on without its connection or consent, a disconnected conversation stays on disk, or revoking consent deletes/purges saved history
+  it("ends with the connection or the consent, deletes on disconnect, and keeps history on consent revocation", async () => {
     const away = runner(untilStopped);
     const gone = await written(away.adapter);
     const goneConv = convOf(await gone.core.askInNote({ mindId: gone.mindId, words: "shorter" }));
@@ -4485,10 +4485,13 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
     const back = runner(untilStopped);
     const taken = await written(back.adapter);
-    await taken.core.askInNote({ mindId: taken.mindId, words: "shorter" });
+    const takenConv = convOf(
+      await taken.core.askInNote({ mindId: taken.mindId, words: "shorter" }),
+    );
     await taken.core.revokeConsent("hosted-agents", `agent:${taken.claude.pairing.id}`);
     expect(await taken.ended()).toMatchObject({ state: "failed", problem: "taken-back" });
-    await expect.poll(() => back.purged).toEqual([back.runs[0]?.conversation?.key]);
+    expect(back.purged).toEqual([]);
+    expect((await taken.core.noteConversation(takenConv)).length).toBeGreaterThan(0);
   });
 
   // protects=consent taken back, Local mode or a Stop while the conversation's folder is looked up ends the request before anything starts; fails_when=Claude Code starts with the access the User just took back

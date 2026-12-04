@@ -4,7 +4,7 @@
  * and are remembered until invalidated by a sign-in/binary failure, program change, or restart.
  */
 import { spawn as spawnNode } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -431,5 +431,98 @@ describe("createOwnAi preflight once across all five programs", () => {
     spawns.length = 0;
     await expect(own.status("opencode")).resolves.toEqual({ kind: "ready" });
     expect(spawns.map((s) => s.args.join(" "))).toEqual(["--version", "acp"]);
+  });
+
+  // protects=cached preflight keys to the launch environment and resolved executable stat identity so PATH precedence changes, in-place upgrades/downgrades, and removed binaries re-check immediately without spawning on unchanged calls; fails_when=stale cache hides a new PATH binary, an in-place replacement, or a removed binary
+  it("rechecks automatically on PATH change, in-place replacement, or binary removal (#4088 #3)", async () => {
+    const ext = process.platform === "win32" ? ".cmd" : "";
+    const origClaude = join(bin, `claude${ext}`);
+    const earlierBin = join(root, "earlier-bin");
+    await mkdir(earlierBin, { recursive: true });
+    const earlierClaude = join(earlierBin, `claude${ext}`);
+    const versionByCommand = new Map<string, string>([
+      [origClaude, "2.1.332 (Claude Code)"],
+      [earlierClaude, "2.0.1 (Claude Code)"],
+    ]);
+    const launchedCommands: { command: string; args: string[] }[] = [];
+    launch.mockImplementation(
+      async (
+        command: string,
+        args: string[],
+        options: { cwd?: string; env?: NodeJS.ProcessEnv },
+      ) => {
+        launchedCommands.push({ command, args: [...args] });
+        const version = versionByCommand.get(command) ?? "2.1.332 (Claude Code)";
+        const code = `
+          if (process.argv.includes("--version")) { console.log(${JSON.stringify(version)}); process.exit(0); }
+          if (process.argv[2] === "auth" && process.argv[3] === "status") { process.exit(0); }
+          process.exit(0);
+        `;
+        return spawnNode(process.execPath, ["-e", code, "--", ...args], {
+          cwd: options.cwd,
+          env: { ...process.env, HOME: shell.HOME, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+      },
+    );
+
+    const own = createOwnAi({ conversations });
+    await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+    expect(await own.preflightFresh?.("claude-code")).toBe(true);
+    launchedCommands.length = 0;
+
+    // 1. Unchanged env + unchanged binary: zero subprocesses!
+    await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+    expect(await own.preflightFresh?.("claude-code")).toBe(true);
+    expect(launchedCommands).toEqual([]);
+
+    // 2. Place a different executable earlier on PATH while leaving original present.
+    await writeFile(earlierClaude, "#!/bin/sh\n# earlier\n");
+    await chmod(earlierClaude, 0o755);
+    const savedPath = shell.PATH;
+    shell.PATH = `${earlierBin}${process.platform === "win32" ? ";" : ":"}${savedPath}`;
+    try {
+      expect(await own.preflightFresh?.("claude-code")).toBe(false);
+      await expect(own.status("claude-code")).resolves.toEqual({
+        kind: "too-old",
+        found: "2.0.1",
+        lowest: expect.any(String),
+      });
+      expect(
+        launchedCommands.some((s) => s.command === earlierClaude && s.args[0] === "--version"),
+      ).toBe(true);
+    } finally {
+      shell.PATH = savedPath;
+    }
+
+    // Re-warm on original PATH.
+    await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+    expect(await own.preflightFresh?.("claude-code")).toBe(true);
+    launchedCommands.length = 0;
+
+    // 3. Replace the cached binary in place with an older version (different size/mtime).
+    const origBody = await readFile(origClaude, "utf8");
+    versionByCommand.set(origClaude, "2.0.0 (Claude Code)");
+    await writeFile(origClaude, `${origBody}# replaced in place with a different byte size\n`);
+    await chmod(origClaude, 0o755);
+    expect(await own.preflightFresh?.("claude-code")).toBe(false);
+    await expect(own.status("claude-code")).resolves.toEqual({
+      kind: "too-old",
+      found: "2.0.0",
+      lowest: expect.any(String),
+    });
+
+    // 4. Restore original binary, re-warm, then remove it: preflightFresh/installed/status/run report missing immediately!
+    versionByCommand.set(origClaude, "2.1.332 (Claude Code)");
+    await writeFile(origClaude, origBody);
+    await chmod(origClaude, 0o755);
+    await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+    launchedCommands.length = 0;
+    await rm(origClaude, { force: true });
+    expect(await own.preflightFresh?.("claude-code")).toBe(false);
+    await expect(own.installed("claude-code")).resolves.toBe(false);
+    await expect(own.status("claude-code")).resolves.toEqual({ kind: "missing" });
+    expect(launchedCommands).toEqual([]);
   });
 });

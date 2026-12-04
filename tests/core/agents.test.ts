@@ -121,6 +121,7 @@ describe("outside agents", () => {
       awaitingInstall: [],
       shimsOutOfDate: [],
       hostedEnabled: [],
+      checksOnly: [],
       tickedOnly: [],
     });
     const { launch, pairing } = await core.connectAgent({ name: "Codex", client: "codex" });

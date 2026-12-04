@@ -228,4 +228,67 @@ describe("OwnAiProgramsSection in Settings › AI", () => {
     expect(zh.container.textContent).toContain("也在 Claude Code 中直接使用 IncarnaMind");
     expect(zh.container.textContent).toContain("未在这台电脑上找到。");
   });
+
+  // protects=a legacy check-only Codex setup renders switch Off with "Used for checks" (EN) / "仅用于核对" (ZH); fails_when=legacy check-only Codex appears ticked on or omits its checks-only label
+  test("renders legacy check-only Codex with switch Off and checks-only wording in EN and ZH (#4088 #5)", async () => {
+    const codexPairing: AgentPairing = {
+      id: "p-codex",
+      name: "Codex",
+      folderIds: ["all"],
+      client: "codex",
+      propose: true,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+    const settings: AgentSettings = {
+      enabled: true,
+      paused: null,
+      pairings: [codexPairing],
+      skills: [],
+      skillsOutOfDate: [],
+      awaitingInstall: [],
+      shimsOutOfDate: [],
+      hostedEnabled: [],
+      checksOnly: ["codex"],
+      tickedOnly: [],
+    };
+    const clientsWithCodex = CLIENTS.map((c) =>
+      c.id === "codex" ? { ...c, installed: true, noteConversationReady: true } : c,
+    );
+    const renderWith = async (language: "en" | "zh-CN") => {
+      useAppStore.setState({
+        chatReadiness: { ready: false, reason: "no-provider" },
+        connectorsOn: false,
+        settings: { language, user: {}, device: {} },
+      } as never);
+      const container = page.createElement("div", {});
+      page.body.append(container);
+      const root = createRoot(container);
+      roots.push(root);
+      await act(async () => {
+        root.render(
+          createElement(YourAiSection, {
+            settings,
+            failed: false,
+            clients: clientsWithCodex,
+            clientsFailed: false,
+            switchShown: false,
+            setSettings: () => undefined,
+            retry: () => undefined,
+          }),
+        );
+      });
+      return container as unknown as HTMLElement;
+    };
+
+    const enDom = await renderWith("en");
+    const codexRowEn = enDom.querySelector('[data-testid="agent-program"][data-client="codex"]');
+    expect(codexRowEn?.getAttribute("data-ticked")).toBe("false");
+    expect(codexRowEn?.textContent).toContain("Used for checks");
+
+    const zhDom = await renderWith("zh-CN");
+    const codexRowZh = zhDom.querySelector('[data-testid="agent-program"][data-client="codex"]');
+    expect(codexRowZh?.getAttribute("data-ticked")).toBe("false");
+    expect(codexRowZh?.textContent).toContain("仅用于核对");
+  });
 });

@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { splitSearchPath, windowsPathExts } from "../core/agents/cliPresence";
+import { splitSearchPath, windowsPathExts } from "./cliPresence";
 
 export async function isRunnableFile(path: string, platform: NodeJS.Platform): Promise<boolean> {
   const info = await stat(path).catch(() => null);

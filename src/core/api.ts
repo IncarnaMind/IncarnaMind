@@ -13365,6 +13365,11 @@ export interface AgentSettings {
    */
   hostedEnabled?: AgentClientId[];
   /**
+   * Command-line AI programs with a legacy check-only consent (switch stays Off until Note use is
+   * explicitly allowed).
+   */
+  checksOnly?: AgentClientId[];
+  /**
    * Pairings created only by ticking a found program in Settings › AI, with no external settings
    * file or Skill written yet.
    */
@@ -13929,7 +13934,9 @@ export type NoteTurnProblem =
   /** A path IncarnaMind hands the agent holds characters it can't take (#3966). */
   | "unusable-path"
   /** What it read was more than its model holds at once (#3970). */
-  | "too-long";
+  | "too-long"
+  /** The program is no longer installed on this computer. */
+  | "missing";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",

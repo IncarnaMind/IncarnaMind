@@ -84,6 +84,7 @@ function FoundProgramRow({
   client,
   pairing,
   ticked,
+  checksOnly,
   externallyConfigured,
   settings,
   folders,
@@ -99,6 +100,7 @@ function FoundProgramRow({
   client: AgentClient;
   pairing: AgentPairing | null;
   ticked: boolean;
+  checksOnly: boolean;
   externallyConfigured: boolean;
   settings: AgentSettings;
   folders: readonly LibraryGroup[];
@@ -150,6 +152,7 @@ function FoundProgramRow({
       label={
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <span>{label}</span>
+          {!ticked && checksOnly && <AgentChip>{t("agents.programs.checksOnly")}</AgentChip>}
           {externallyConfigured && (
             <AgentChip>{t("agents.programs.external.configured")}</AgentChip>
           )}
@@ -253,6 +256,7 @@ export function OwnAiProgramsSection({
 }: OwnAiProgramsSectionProps) {
   const t = useT();
   const hostedEnabled = new Set(settings.hostedEnabled ?? []);
+  const checksOnlySet = new Set(settings.checksOnly ?? []);
   const tickedOnly = new Set(settings.tickedOnly ?? []);
 
   const toggleProgram = async (clientId: AgentClientId, next: boolean) => {
@@ -296,6 +300,7 @@ export function OwnAiProgramsSection({
           {found.map((client) => {
             const pairing = settings.pairings.find((each) => each.client === client.id) ?? null;
             const ticked = hostedEnabled.has(client.id);
+            const checksOnly = checksOnlySet.has(client.id);
             const externallyConfigured = pairing !== null && !tickedOnly.has(pairing.id);
             return (
               <FoundProgramRow
@@ -303,6 +308,7 @@ export function OwnAiProgramsSection({
                 client={client}
                 pairing={pairing}
                 ticked={ticked}
+                checksOnly={checksOnly}
                 externallyConfigured={externallyConfigured}
                 settings={settings}
                 folders={folders}

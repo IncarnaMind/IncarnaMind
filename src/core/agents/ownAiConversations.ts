@@ -154,6 +154,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   unmoved: "unmoved",
   "tools-unavailable": "tools-unavailable",
   "unusable-path": "unusable-path",
+  missing: "missing",
   other: "failed",
   "too-much": "too-much",
   "too-long": "too-long",
@@ -220,6 +221,12 @@ export interface OwnAiConversationsOptions {
   db: Database;
   /** The agents the User can ask about this Note now, the one connected or used last first. */
   askable(mindId: string): AgentPairing[];
+  /** Whether a pairing's hosted Note switch is currently on (full hosted-agents consent accepted). */
+  isHostedEnabled?(pairing: AgentPairing): boolean;
+  /** Whether a pairing's hosted-agents consent was explicitly revoked/declined. */
+  isHostedTakenBack?(pairing: AgentPairing): boolean;
+  /** Whether a pairing exists only from the Settings › AI tick (no external link setup). */
+  isTickedOnly?(pairing: AgentPairing): boolean;
   /** Of `tokens`, the Citations IncarnaMind gave this connection or stored on the reply, checked now. */
   citationsOf(
     pairingId: string,
@@ -656,16 +663,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   /** Programs whose installed/status preflight and model listing already succeeded once. */
   const preflightReady = new Set<OwnAiClient>();
   const modelsChecked = new Set<OwnAiClient>();
-  let lastProgram: OwnAiClient | null = null;
   const invalidatePreflight = (client?: OwnAiClient) => {
     if (client !== undefined) {
       preflightReady.delete(client);
       modelsChecked.delete(client);
-      if (lastProgram === client) lastProgram = null;
     } else {
       preflightReady.clear();
       modelsChecked.clear();
-      lastProgram = null;
     }
     options.runner?.invalidatePreflight?.(client);
   };
@@ -1365,6 +1369,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const existing =
       typeof requestedConversation === "string" ? conversationById(requestedConversation) : null;
     const askable = options.askable(mindId);
+    const selectUntargeted = (): AgentPairing | undefined => {
+      const eligible = askable.filter((each) => canRun(each));
+      if (options.isHostedEnabled) {
+        const enabledMatch = eligible.find((each) => options.isHostedEnabled?.(each) === true);
+        if (enabledMatch) return enabledMatch;
+      }
+      if (options.isHostedTakenBack) {
+        return eligible.find((each) => options.isHostedTakenBack?.(each) !== true);
+      }
+      return eligible[0];
+    };
     const pairing = existing
       ? askable.find(
           (each) =>
@@ -1372,7 +1387,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             (pairingId === undefined || each.id === pairingId) &&
             canRun(each),
         )
-      : askable.find((each) => (pairingId === undefined || each.id === pairingId) && canRun(each));
+      : pairingId !== undefined
+        ? askable.find((each) => each.id === pairingId && canRun(each))
+        : selectUntargeted();
     const client = pairing && clientOf(pairing);
     if (!runner || !pairing || !client) return { kind: "link" };
     if (model !== undefined && !offers(client, model)) {
@@ -1388,23 +1405,37 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
     let status: OwnAiStatus;
     let reachable = true;
+    let wasWarm = false;
     try {
-      if (lastProgram !== null && lastProgram !== client) {
-        invalidatePreflight(client);
-      }
+      // Nothing of the User's agent is started, its `--version` included, before the consent.
       if (!preflightReady.has(client)) {
-        if (!(await runner.installed(client))) return { kind: "link" };
-        // Nothing of the User's agent is started, its `--version` included, before the consent.
+        if (!(await runner.installed(client))) {
+          return options.isTickedOnly?.(pairing)
+            ? { kind: "problem", pairing, problem: "missing" }
+            : { kind: "link" };
+        }
         if (!(await options.consented(pairing))) return { kind: "link" };
         status = await runner.status(client);
         if (status.kind === "ready") preflightReady.add(client);
       } else {
-        // Nothing of the User's agent is started, its `--version` included, before the consent.
+        wasWarm = true;
         if (!(await options.consented(pairing))) return { kind: "link" };
-        status = { kind: "ready" };
-      }
-      if (status.kind === "ready") {
-        lastProgram = client;
+        if (runner.preflightFresh) {
+          const fresh = await runner.preflightFresh(client);
+          if (!fresh) {
+            preflightReady.delete(client);
+            modelsChecked.delete(client);
+            if (!(await runner.installed(client))) {
+              return { kind: "problem", pairing, problem: "missing" };
+            }
+            status = await runner.status(client);
+            if (status.kind === "ready") preflightReady.add(client);
+          } else {
+            status = { kind: "ready" };
+          }
+        } else {
+          status = { kind: "ready" };
+        }
       }
       if (status.kind === "ready" && options.ensureReachable) {
         try {
@@ -1428,7 +1459,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (set?.size === 0) checking.delete(key);
       }
     }
-    if (status.kind === "missing" || status.kind === "unsupported") return { kind: "link" };
+    if (status.kind === "missing") {
+      return wasWarm || options.isTickedOnly?.(pairing)
+        ? { kind: "problem", pairing, problem: "missing" }
+        : { kind: "link" };
+    }
+    if (status.kind === "unsupported") return { kind: "link" };
     if (status.kind === "signed-out") return { kind: "problem", pairing, problem: "signed-out" };
     if (status.kind === "unknown") return { kind: "problem", pairing, problem: "no-answer" };
     if (status.kind === "too-old") {
@@ -3609,6 +3645,31 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           .map((row) => row.id);
       });
       if (deleted.length > 0) options.changed?.();
+    },
+
+    /**
+     * Stops active and queued turns for a pairing whose Note switch was turned off or consent
+     * revoked, keeping every saved conversation, reply, and Citation with zero purge calls.
+     */
+    async stopPairing(pairingId: string): Promise<void> {
+      const convIds = new Set(
+        db
+          .all<{ id: string }>(
+            "SELECT id FROM own_ai_conversations WHERE pairing_id = ? AND deleted_at IS NULL",
+            [pairingId],
+          )
+          .map((row) => row.id),
+      );
+      for (const [conversationId, queued] of held) {
+        if (convIds.has(conversationId) || queued.some((each) => each.pairing.id === pairingId)) {
+          const remaining = queued.filter((each) => each.pairing.id !== pairingId);
+          if (remaining.length === 0) held.delete(conversationId);
+          else held.set(conversationId, remaining);
+        }
+      }
+      const active = [...running.values()].filter((each) => each.pairing.id === pairingId);
+      for (const each of active) each.stop.abort();
+      await Promise.all(active.map((each) => each.ended));
     },
 
     /** Deletes a connection's conversations: it was removed, or its consent taken back. */
