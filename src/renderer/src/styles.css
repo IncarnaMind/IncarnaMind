@@ -6740,6 +6740,10 @@
   .mind-rewriting {
     color: var(--color-ink-meta);
   }
+  /* A straight-in replacement hides the old block without touching the document (#4046). */
+  .mind-editor .mind-rewriting-hidden.mind-rewriting-hidden {
+    display: none;
+  }
   /*
    * Render-only streamed draft filling a Note while `propose_changes` is being written (#4046):
    * unsettled text in ink-meta (≥4.5:1 light & dark), zero decorative motion, mirroring `.mind-editor`'s
@@ -6778,6 +6782,13 @@
   }
   .mind-editor > * + .mind-streamed-draft--heading-first {
     --block-gap: 32px;
+  }
+  /* Taking the first visible block's place, or a Word-look paragraph's, adds no extra top gap. */
+  .mind-editor > .mind-rewriting-hidden:first-child + .mind-streamed-draft,
+  .mind-editor > .mind-rewriting-hidden.note-tab-start + .mind-streamed-draft,
+  .mind-editor > .mind-streamed-draft--first.mind-streamed-draft--first,
+  .mind-editor > .mind-streamed-draft--word-look.mind-streamed-draft--word-look {
+    --block-gap: 0px;
   }
   .mind-editor > .mind-streamed-draft.proposal-node--insert.mind-streamed-draft--waiting {
     color: var(--color-ink-meta);

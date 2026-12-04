@@ -42,7 +42,16 @@ await vi.hoisted(async () => {
     removeAllRanges() {},
     addRange() {},
   });
-  Object.assign(dom, { getSelection: emptySelection });
+  Object.assign(dom, {
+    getSelection: emptySelection,
+    implementation: {
+      createHTMLDocument: () =>
+        new DOMParser().parseFromString(
+          "<!doctype html><html><head></head><body></body></html>",
+          "text/html",
+        ),
+    },
+  });
   Object.assign(win, {
     getSelection: emptySelection,
     incarnamind: {
@@ -236,18 +245,63 @@ describe("Streamed Note draft renderer (#4046)", () => {
     expect(totalMs).toBeLessThan(200);
   });
 
-  // protects=user typing at the insertion point or inside a paragraph being rewritten never moves the caret, preserves the user edit in Yjs, and maps decorations cleanly (#4046); fails_when=streaming resets selection or drops user typing
-  it("keeps caret intact and preserves User typing while streaming into and rewriting a paragraph (Cases 3, 11)", () => {
+  // protects=straight-in replacement hides the old paragraph without mutating Yjs, excludes it from selection and copy, preserves its height as min-height, and restores it cleanly on clear; user typing in another paragraph never moves the caret (#4046); fails_when=old paragraph stays visible or copyable, min-height is missing, clear fails to restore it, or typing elsewhere moves caret
+  it("hides replaced paragraph in place, excludes it from select/copy, keeps min-height, restores on clear, and preserves caret elsewhere (Cases 3, 11)", () => {
     const doc = makeDoc([
       {
         type: "paragraph",
+        attrs: { id: "p0" },
+        content: [{ type: "text", text: "Intro paragraph." }],
+      },
+      {
+        type: "paragraph",
         attrs: { id: "p1" },
-        content: [{ type: "text", text: "Original paragraph." }],
+        content: [{ type: "text", text: "Old paragraph text that is replaced." }],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "p2" },
+        content: [{ type: "text", text: "Following paragraph." }],
       },
     ]);
+    const beforeBytes = Y.encodeStateAsUpdate(doc);
     const { editor, host } = mountEditor("mind-edit", doc);
-    editor.commands.setTextSelection(9); // Right after "Original"
 
+    // Mock the old paragraph's rendered height before replacement hides it.
+    const oldP = host.querySelectorAll("p")[1] as HTMLElement | undefined;
+    expect(oldP).toBeDefined();
+    if (oldP) {
+      oldP.getBoundingClientRect = () =>
+        ({
+          top: 40,
+          bottom: 118,
+          left: 0,
+          right: 680,
+          width: 680,
+          height: 78,
+          x: 0,
+          y: 40,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    }
+
+    // Place caret inside the following paragraph (p2).
+    const p2CaretPos = editor.state.doc.content.size - 2;
+    editor.commands.setTextSelection(p2CaretPos);
+
+    // Phase 1: announcement before first words arrives -> old paragraph stays visible (no blank flash).
+    emit({
+      kind: "delta",
+      draftId: "c1:rw",
+      conversationId: "c1",
+      mindId: "mind-edit",
+      mode: "apply",
+      parts: [{ index: 0, anchor: { kind: "replace", blockId: "p1" }, remove: false }],
+    });
+    expect(host.querySelector(".mind-rewriting-hidden")).toBeNull();
+    expect(host.querySelector('[data-testid="streamed-draft"]')).toBeNull();
+
+    // Phase 2: first replacement words arrive -> old paragraph hides, draft takes its place with min-height: 78px.
     emit({
       kind: "delta",
       draftId: "c1:rw",
@@ -264,17 +318,32 @@ describe("Streamed Note draft renderer (#4046)", () => {
       ],
     });
 
-    // Caret did NOT move on initial delta.
-    expect(editor.state.selection.from).toBe(9);
-    expect(host.querySelector(".mind-rewriting")).not.toBeNull();
-    expect(host.querySelector('[data-testid="streamed-draft"]')?.textContent).toBe("Replacement ");
+    // Caret in p2 did NOT move on initial delta.
+    expect(editor.state.selection.from).toBe(p2CaretPos);
+    const hiddenEl = host.querySelector(".mind-rewriting-hidden");
+    expect(hiddenEl).not.toBeNull();
+    expect(hiddenEl?.getAttribute("aria-hidden")).toBe("true");
+    expect(host.querySelector(".mind-rewriting")).toBeNull();
+    const widget = host.querySelector<HTMLElement>('[data-testid="streamed-draft"]');
+    expect(widget?.textContent).toBe("Replacement ");
+    expect(widget?.style.minHeight).toBe("78px");
+    // Document and Yjs bytes remain untouched.
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(beforeBytes);
 
-    // User types directly inside the paragraph being rewritten.
+    // Select All + copy excludes the hidden old paragraph completely.
+    editor.commands.selectAll();
+    const copied = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copied.text).toContain("Intro paragraph.");
+    expect(copied.text).toContain("Following paragraph.");
+    expect(copied.text).not.toContain("Old paragraph text");
+    expect(copied.text).not.toContain("Replacement");
+
+    // User types in p2 while more draft words arrive -> caret stays, edit is preserved.
+    editor.commands.setTextSelection(p2CaretPos);
     editor.commands.insertContent(" edited");
-    expect(editor.state.selection.from).toBe(16);
-    expect(editor.getText()).toBe("Original edited paragraph.");
+    const afterTyping = editor.state.selection.from;
+    expect(editor.getText()).toContain("Following paragraph edited.");
 
-    // More streamed replacement arrives -> caret stays at 16 and draft continues cleanly.
     emit({
       kind: "delta",
       draftId: "c1:rw",
@@ -290,14 +359,72 @@ describe("Streamed Note draft renderer (#4046)", () => {
         },
       ],
     });
-    expect(editor.state.selection.from).toBe(16);
-    expect(editor.getText()).toBe("Original edited paragraph.");
-    expect(host.querySelector('[data-testid="streamed-draft"]')?.textContent).toBe(
-      "Replacement version.",
-    );
+    expect(editor.state.selection.from).toBe(afterTyping);
+    expect(widget?.textContent).toBe("Replacement version.");
+
+    // Stop / clear restores the old paragraph intact and selectable again.
+    emit({ kind: "clear", draftId: "c1:rw", mindId: "mind-edit" });
+    expect(host.querySelector(".mind-rewriting-hidden")).toBeNull();
+    expect(host.querySelector('[data-testid="streamed-draft"]')).toBeNull();
+    editor.commands.selectAll();
+    const afterClearCopy = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(afterClearCopy.text).toContain("Old paragraph text that is replaced.");
   });
 
-  // protects=straight-in mode uses .mind-rewriting, waiting mode uses .proposal-node--delete and .proposal-node--insert.mind-streamed-draft--waiting, remove:true omits widget, and multi-change calls render all parts simultaneously (#4046); fails_when=wrong CSS classes apply, remove renders an empty draft, or multi-change parts collide
+  // protects=straight-in single-paragraph replacement copies empty text on Select All and remove:true keeps the dimmed .mind-rewriting look (#4046); fails_when=copy leaks hidden text in a one-paragraph Note or remove hides the paragraph instead of dimming
+  it("copies nothing when the only paragraph is hidden by a straight-in rewrite, and dims remove:true in straight-in mode", () => {
+    const doc = makeDoc([
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [{ type: "text", text: "Sole paragraph." }],
+      },
+    ]);
+    const { editor, host } = mountEditor("mind-sole", doc);
+
+    emit({
+      kind: "delta",
+      draftId: "c1:sole",
+      conversationId: "c1",
+      mindId: "mind-sole",
+      mode: "apply",
+      parts: [
+        {
+          index: 0,
+          anchor: { kind: "replace", blockId: "p1" },
+          remove: false,
+          textDelta: "Fresh sole text.",
+        },
+      ],
+    });
+    expect(host.querySelector(".mind-rewriting-hidden")).not.toBeNull();
+    expect(
+      host
+        .querySelector('[data-testid="streamed-draft"]')
+        ?.classList.contains("mind-streamed-draft--first"),
+    ).toBe(true);
+    editor.commands.selectAll();
+    const copied = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copied.text).toBe("");
+
+    emit({ kind: "clear", draftId: "c1:sole", mindId: "mind-sole" });
+    expect(host.querySelector(".mind-rewriting-hidden")).toBeNull();
+
+    // Removal in straight-in mode keeps the dimmed .mind-rewriting look with no replacement widget.
+    emit({
+      kind: "delta",
+      draftId: "c1:rm",
+      conversationId: "c1",
+      mindId: "mind-sole",
+      mode: "apply",
+      parts: [{ index: 0, anchor: { kind: "replace", blockId: "p1" }, remove: true }],
+    });
+    expect(host.querySelector(".mind-rewriting")).not.toBeNull();
+    expect(host.querySelector(".mind-rewriting-hidden")).toBeNull();
+    expect(host.querySelector('[data-testid="streamed-draft"]')).toBeNull();
+  });
+
+  // protects=straight-in replacement hides the old paragraph while remove:true dims it, waiting mode uses .proposal-node--delete and .proposal-node--insert.mind-streamed-draft--waiting, and multi-change calls render all parts simultaneously (#4046); fails_when=wrong CSS classes apply, remove renders an empty draft, or multi-change parts collide
   it("applies straight-in vs waiting classes, remove:true, and multi-change calls cleanly (Cases 6, 7)", () => {
     const doc = makeDoc([
       { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "First." }] },
@@ -449,6 +576,83 @@ describe("Streamed Note draft renderer (#4046)", () => {
     expect(host.querySelector('[data-testid="streamed-draft"]')?.textContent).toBe(
       "Second Word-look paragraph. Continued after reconfigure.",
     );
+
+    // Straight-in Word-look replacement keeps min-height on the single child <p> (preserving Word
+    // margin collapsing), moves it to root when multi-block, and preserves height across reconfigure.
+    emit({ kind: "clear", draftId: "c1:wl", mindId: "mind-wl" });
+    const oldWordP = host.querySelector("p") as HTMLElement | null;
+    expect(oldWordP).not.toBeNull();
+    if (oldWordP) {
+      oldWordP.getBoundingClientRect = () =>
+        ({
+          top: 0,
+          bottom: 64,
+          left: 0,
+          right: 600,
+          width: 600,
+          height: 64,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    }
+    emit({
+      kind: "delta",
+      draftId: "c1:wl-rw",
+      conversationId: "c1",
+      mindId: "mind-wl",
+      mode: "apply",
+      parts: [
+        {
+          index: 0,
+          anchor: { kind: "replace", blockId: "p1" },
+          remove: false,
+          textDelta: "Updated clause.",
+        },
+      ],
+    });
+    const wlRoot = host.querySelector<HTMLElement>('[data-testid="streamed-draft"]');
+    expect(wlRoot?.classList.contains("mind-streamed-draft--word-look")).toBe(true);
+    expect(wlRoot?.style.minHeight).toBe("");
+    expect(wlRoot?.querySelector<HTMLElement>("p")?.style.minHeight).toBe("64px");
+
+    // Simulate reconfigure while old paragraph is hidden (rect.height === 0): cached height survives.
+    if (oldWordP) {
+      oldWordP.getBoundingClientRect = () =>
+        ({
+          top: 0,
+          bottom: 0,
+          left: 0,
+          right: 0,
+          width: 0,
+          height: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    }
+    editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+    const wlRootAfter = host.querySelector<HTMLElement>('[data-testid="streamed-draft"]');
+    expect(wlRootAfter?.querySelector<HTMLElement>("p")?.style.minHeight).toBe("64px");
+
+    // Multi-block growth moves min-height onto root and clears child min-height.
+    emit({
+      kind: "delta",
+      draftId: "c1:wl-rw",
+      conversationId: "c1",
+      mindId: "mind-wl",
+      mode: "apply",
+      parts: [
+        {
+          index: 0,
+          anchor: { kind: "replace", blockId: "p1" },
+          remove: false,
+          textDelta: "\n\nSecond replacement paragraph.",
+        },
+      ],
+    });
+    expect(wlRootAfter?.style.minHeight).toBe("64px");
+    expect(wlRootAfter?.querySelector<HTMLElement>("p")?.style.minHeight).toBe("");
   });
 
   // protects=two tabs/windows viewing the same Note own independent scroll-follow state so scrolling up in Window A pauses follow and shows Go to writing only in Window A while Window B keeps following (#4046); fails_when=two views fight over scrollTop or share Go to writing state

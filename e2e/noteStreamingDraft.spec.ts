@@ -351,21 +351,34 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await expect(frontMind(window).locator("tbody tr")).toHaveCount(5);
     await expect(frontMind(window)).toContainText("East Point");
 
-    // --- State 3 & State 4: Paragraph rewrite (straight-in) + User typing mid-stream + Landing ---
+    // --- State 3, State 3b & State 4: Paragraph rewrite (straight-in, replacing in place) + Landing ---
+    const oldFirstParagraph =
+      "The 07:40 crossing left late three mornings in January while freight vans queued along the outer quay waiting for ramp clearance.";
+    const secondParagraph = "Evening departures remained unaffected throughout the month.";
     const rewriteId = await writeNote(
       window,
       "Harbour schedule review",
-      [
-        { text: "The 07:40 crossing left late three mornings in January." },
-        { text: "Evening departures remained unaffected throughout the month." },
-      ],
+      [{ text: oldFirstParagraph }, { text: secondParagraph }],
       { folderId },
     );
     await openNote(window, "Harbour study", rewriteId);
 
-    const replacementPart1 =
-      "The 07:40 crossing ran eight minutes behind schedule on three January mornings";
-    const replacementPart2 = " while freight vans finished boarding on the single ramp.";
+    const p1Before = frontMind(window).locator(".mind-editor > p").nth(0);
+    const p2Locator = frontMind(window).locator(".mind-editor > p", { hasText: secondParagraph });
+    await expect(p1Before).toBeVisible();
+    await expect(p2Locator).toBeVisible();
+    const p1RectBefore = await p1Before.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top, height: r.height };
+    });
+    const p2TopBefore = await p2Locator.evaluate((el) => el.getBoundingClientRect().top);
+    // Old paragraph spans at least two lines so we can verify height reservation while short words arrive.
+    expect(p1RectBefore.height).toBeGreaterThanOrEqual(40);
+
+    const replacementPart1 = "The 07:40 crossing ran eight minutes behind schedule";
+    const replacementPart2 =
+      " on three January mornings while freight vans finished boarding on the single ramp, holding the 08:15 turnaround at the outer berth and keeping foot passengers under the north shelter until deck crews cleared the loading lane.";
+    const replacementPart3 = " Normal service resumed by midday.";
     await setScenario({
       chunks: [
         {
@@ -374,76 +387,119 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
         { emitJsonText: replacementPart1 },
         { gate: 1 },
         { emitJsonText: replacementPart2 },
+        { gate: 2 },
+        { emitJsonText: replacementPart3 },
         { emit: '"}]}' },
       ],
-      changes: [{ paragraph: "¶1", text: replacementPart1 + replacementPart2 }],
+      changes: [{ paragraph: "¶1", text: replacementPart1 + replacementPart2 + replacementPart3 }],
       reply: "Tightened the first paragraph.",
     });
 
     await sendAsk(window, "Tighten the first paragraph");
     const rewriteDraft = frontMind(window).getByTestId("streamed-draft");
     await expect(rewriteDraft).toContainText(replacementPart1, { timeout: 20_000 });
-    await expect(frontMind(window).locator(".mind-rewriting")).toHaveCount(1);
+    // Straight-in replacement takes the old paragraph's place: old paragraph is hidden, never dimmed beside it.
+    const replacedOld = frontMind(window).getByTestId("streamed-draft-replaced");
+    await expect(replacedOld).toHaveCount(1);
+    await expect(replacedOld).toBeHidden();
+    await expect(replacedOld).toHaveAttribute("aria-hidden", "true");
+    await expect(frontMind(window).locator(".mind-rewriting")).toHaveCount(0);
+
+    // Drawn block keeps at least the old paragraph's height so the following paragraph does not move.
+    const draftRectShort = await rewriteDraft.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top, height: r.height };
+    });
+    const p2TopDuringShort = await p2Locator.evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.abs(draftRectShort.top - p1RectBefore.top)).toBeLessThanOrEqual(2);
+    expect(draftRectShort.height).toBeGreaterThanOrEqual(p1RectBefore.height - 1);
+    expect(Math.abs(p2TopDuringShort - p2TopBefore)).toBeLessThanOrEqual(2);
+
+    // Old paragraph is not selectable into a copy during the draft.
+    await pointAndClick(window, p2Locator);
+    await focusSettled(window, frontMind(window).getByTestId("mind-editor"));
+    await window.keyboard.press("ControlOrMeta+a");
+    const copiedDuringDraft = await frontMind(window)
+      .getByTestId("mind-editor")
+      .evaluate((editorEl) => {
+        const domSelection = document.getSelection()?.toString() ?? "";
+        const data = new DataTransfer();
+        const event = new ClipboardEvent("copy", {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        });
+        editorEl.dispatchEvent(event);
+        return {
+          text: data.getData("text/plain"),
+          html: data.getData("text/html"),
+          domSelection,
+        };
+      });
+    expect(copiedDuringDraft.text).toContain(secondParagraph);
+    expect(copiedDuringDraft.text).not.toContain("queued along the outer quay");
+    expect(copiedDuringDraft.text).not.toContain("eight minutes behind schedule");
+    expect(copiedDuringDraft.html).not.toContain("queued along the outer quay");
+    expect(copiedDuringDraft.domSelection).not.toContain("queued along the outer quay");
+    // Collapse the selection and return focus to the ask box so no selection highlight lingers in stills.
+    await window.keyboard.press("ArrowRight");
+    await pointAndClick(
+      window,
+      window.locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]'),
+    );
 
     await shotAllVariants(app, window, "03-paragraph-rewrite");
 
+    // Gate 2: replacement outgrows the old paragraph's height -> following paragraph moves down smoothly.
     await stepTo(1);
+    await expect(rewriteDraft).toContainText("deck crews cleared the loading lane", {
+      timeout: 20_000,
+    });
+    await expect(replacedOld).toBeHidden();
+    const draftRectLonger = await rewriteDraft.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top, height: r.height };
+    });
+    const p2TopDuringLonger = await p2Locator.evaluate((el) => el.getBoundingClientRect().top);
+    expect(draftRectLonger.height).toBeGreaterThan(p1RectBefore.height + 15);
+    expect(p2TopDuringLonger).toBeGreaterThan(p2TopBefore + 15);
+
+    await shotAllVariants(app, window, "03b-paragraph-rewrite-longer");
+
+    await stepTo(2);
     await expect(pill).toHaveAttribute("data-state", "landed", { timeout: 20_000 });
     await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0);
-    await expect(frontMind(window)).toContainText(replacementPart1 + replacementPart2);
-    await expect(frontMind(window)).toContainText("Evening departures remained unaffected");
+    await expect(frontMind(window).getByTestId("streamed-draft-replaced")).toHaveCount(0);
+    await expect(frontMind(window)).toContainText(
+      replacementPart1 + replacementPart2 + replacementPart3,
+    );
+    await expect(frontMind(window)).toContainText(secondParagraph);
 
     await shotAllVariants(app, window, "04-landing");
 
-    // Cases 3 & 11: User edits the rewritten paragraph mid-stream -> caret stays, User's edit is
-    // preserved, and the stale rewrite refuses cleanly and clears the draft without clobbering.
-    await setScenario({
-      chunks: [
-        {
-          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶1","text":"',
-        },
-        { emitJsonText: "Stale rewrite attempt " },
-        { gate: 1 },
-        { emitJsonText: "continued while user typed." },
-        { emit: '"}]}' },
-      ],
-      changes: [{ paragraph: "¶1", text: "Stale rewrite attempt continued while user typed." }],
-      reply: "Skipped stale change.",
-    });
-    await sendAsk(window, "Reword the first paragraph again");
-    const conflictDraft = frontMind(window).getByTestId("streamed-draft");
-    await expect(conflictDraft).toContainText("Stale rewrite attempt", { timeout: 20_000 });
-    const rewrittenP = frontMind(window).locator(".mind-rewriting").first();
-    await pointAndClick(window, rewrittenP);
-    await focusSettled(window, frontMind(window).getByTestId("mind-editor"));
-    await window.keyboard.press("End");
-    await window.keyboard.type(" Checked.");
-    await expect(rewrittenP).toContainText("Checked.");
-    await stepTo(1);
-    await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0, {
-      timeout: 20_000,
-    });
-    await expect(frontMind(window)).toContainText("Checked.");
-    await expect(frontMind(window)).not.toContainText("Stale rewrite attempt");
-
-    // --- State 5: Stop mid-write leaves zero trace ---
+    // --- State 5: Stop mid-write restores the old paragraph and conversation reports the stop ---
+    const p2TopBeforeStop = await p2Locator.evaluate((el) => el.getBoundingClientRect().top);
     await setScenario({
       skipLand: true,
       chunks: [
         {
-          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶2+","text":"',
+          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶1","text":"',
         },
-        { emitJsonText: "Draft appendix that the user decides to stop before landing." },
+        { emitJsonText: "Draft rewrite that the user decides to stop before landing." },
         { gate: 1 },
       ],
       changes: [],
     });
 
-    await sendAsk(window, "Add an appendix");
+    await sendAsk(window, "Shorten the first paragraph");
     await expect(frontMind(window).getByTestId("streamed-draft")).toContainText(
-      "Draft appendix that the user decides to stop",
+      "Draft rewrite that the user decides to stop",
       { timeout: 20_000 },
     );
+    await expect(frontMind(window).getByTestId("streamed-draft-replaced")).toBeHidden();
+    const p2TopDuringStop = await p2Locator.evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.abs(p2TopDuringStop - p2TopBeforeStop)).toBeLessThanOrEqual(2);
+
     const stopBtn = window.locator(
       '[data-testid="tab-group"][data-focused] [data-testid="note-ask-stop"]',
     );
@@ -451,9 +507,31 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0, {
       timeout: 5_000,
     });
-    await expect(frontMind(window)).not.toContainText("Draft appendix");
+    await expect(frontMind(window).getByTestId("streamed-draft-replaced")).toHaveCount(0);
+    await expect(frontMind(window)).not.toContainText("Draft rewrite that the user decides");
+    await expect(frontMind(window)).toContainText("Normal service resumed by midday.");
+    const p2TopAfterStop = await p2Locator.evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.abs(p2TopAfterStop - p2TopBeforeStop)).toBeLessThanOrEqual(2);
 
-    await shotAllVariants(app, window, "05-stop-mid-write");
+    // Open the conversation so the stopped line is verified and shown in still 05.
+    const focusedGroup = window.locator('[data-testid="tab-group"][data-focused]');
+    await pointAndClick(window, focusedGroup.getByTestId("note-ask-handle-toggle"));
+    const panel = focusedGroup.getByTestId("note-ask-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId("note-column-interrupted")).toHaveText(
+      "Stopped. It had read “Harbour schedule review”.",
+      { timeout: 10_000 },
+    );
+
+    await shotAllVariants(app, window, "05-stop-mid-write", async () => {
+      await expect(panel.getByTestId("note-column-interrupted")).toHaveText(
+        "已停止。停止前读了“Harbour schedule review”。",
+      );
+    });
+
+    // Fold the conversation before continuing.
+    await pointAndClick(window, focusedGroup.getByTestId("note-ask-conversation-toggle"));
+    await expect(panel).toHaveCount(0);
 
     // --- State 6: Waiting mode (streaming into another User-authored Note) ---
     const otherId = await writeNote(
@@ -518,6 +596,63 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await expect(otherPane).toContainText(
       "$165,000 after adding weekend overtime for the winter berth inspection crew",
     );
+
+    // Refusal restores the hidden straight-in replaced paragraph intact (stale version).
+    await openNote(window, "Harbour study", rewriteId);
+    const leftMind = frontMind(window);
+    await setScenario({
+      readFirst: false,
+      chunks: [
+        {
+          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶1","text":"',
+        },
+        { emitJsonText: "Refused replacement that must disappear on conflict." },
+        { gate: 1 },
+        { emit: '"}]}' },
+      ],
+      changes: [{ paragraph: "¶1", text: "Refused replacement that must disappear on conflict." }],
+      reply: "Skipped stale replacement.",
+    });
+    await sendAsk(window, "Reword the first paragraph with a stale version");
+    await expect(leftMind.getByTestId("streamed-draft")).toContainText(
+      "Refused replacement that must disappear on conflict.",
+      { timeout: 20_000 },
+    );
+    await expect(leftMind.getByTestId("streamed-draft-replaced")).toBeHidden();
+    await stepTo(1);
+    await expect(leftMind.getByTestId("streamed-draft")).toHaveCount(0, { timeout: 20_000 });
+    await expect(leftMind.getByTestId("streamed-draft-replaced")).toHaveCount(0);
+    await expect(leftMind).toContainText("Normal service resumed by midday.");
+    await expect(leftMind).not.toContainText("Refused replacement");
+
+    // Cases 3 & 11: removal in straight-in mode keeps the dimmed .mind-rewriting look; editing it
+    // mid-stream keeps caret/edit intact and refuses the stale removal cleanly.
+    await setScenario({
+      chunks: [
+        {
+          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶2","remove":true}',
+        },
+        { gate: 1 },
+        { emit: "]}" },
+      ],
+      changes: [{ paragraph: "¶2", remove: true }],
+      reply: "Skipped stale removal.",
+    });
+    await sendAsk(window, "Remove the second paragraph");
+    const dimmedRemove = leftMind.locator(".mind-rewriting").first();
+    await expect(dimmedRemove).toBeVisible({ timeout: 20_000 });
+    await expect(leftMind.getByTestId("streamed-draft")).toHaveCount(0);
+    await expect(leftMind.getByTestId("streamed-draft-replaced")).toHaveCount(0);
+    await pointAndClick(window, dimmedRemove);
+    await focusSettled(window, leftMind.getByTestId("mind-editor"));
+    await window.keyboard.press("End");
+    await window.keyboard.type(" Checked.");
+    await expect(dimmedRemove).toContainText("Checked.");
+    await stepTo(1);
+    await expect(leftMind.locator(".mind-rewriting")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    await expect(leftMind).toContainText("Checked.");
   } finally {
     await app.close();
   }

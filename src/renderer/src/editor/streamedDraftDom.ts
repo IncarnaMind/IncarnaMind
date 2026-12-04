@@ -237,6 +237,8 @@ export class IncrementalDraftDom {
   private activeTable: ActiveTableState | null = null;
   private activeFence: ActiveFenceState | null = null;
   private fastTailText: Text | null = null;
+  private minHeightPx = 0;
+  private minHeightChild: HTMLElement | null = null;
 
   constructor(options: DraftDomOptions) {
     this.doc = options.doc;
@@ -248,11 +250,31 @@ export class IncrementalDraftDom {
     root.dataset.draftId = options.draftId;
     root.dataset.draftPart = String(options.partIndex);
     root.dataset.draftMode = options.mode;
-    root.className =
+    const classes =
       options.mode === "waiting"
-        ? "mind-streamed-draft proposal-node--insert mind-streamed-draft--waiting"
-        : "mind-streamed-draft";
+        ? ["mind-streamed-draft", "proposal-node--insert", "mind-streamed-draft--waiting"]
+        : ["mind-streamed-draft"];
+    if (options.wordLookKey !== null) classes.push("mind-streamed-draft--word-look");
+    root.className = classes.join(" ");
     this.root = root;
+  }
+
+  /** True once at least one block has been rendered into the draft container. */
+  get hasContent(): boolean {
+    return this.root.childNodes.length > 0;
+  }
+
+  /** Keeps the replacement at least as tall as the block it hides so content below stays still. */
+  setMinHeight(px: number): void {
+    const next = Number.isFinite(px) && px > 0 ? px : 0;
+    if (next === this.minHeightPx) return;
+    this.minHeightPx = next;
+    this.syncMinHeight();
+  }
+
+  /** Marks a replacement taking the first visible block's place so no top block gap is added. */
+  setFirstBlock(first: boolean): void {
+    this.root.classList.toggle("mind-streamed-draft--first", first);
   }
 
   /** Appends newly decoded text and incrementally patches only the active tail or newly completed rows/blocks. */
@@ -286,7 +308,7 @@ export class IncrementalDraftDom {
 
     this.advanceSettled();
     this.renderTail();
-    this.syncHeadingFirstClass();
+    this.syncLayoutClasses();
     return true;
   }
 
@@ -577,9 +599,44 @@ export class IncrementalDraftDom {
     }
   }
 
-  private syncHeadingFirstClass(): void {
+  private syncLayoutClasses(): void {
     const first = this.root.firstElementChild;
     const isHeading = this.wordLookKey === null && first !== null && /^H[1-6]$/.test(first.tagName);
     this.root.classList.toggle("mind-streamed-draft--heading-first", isHeading);
+    this.syncMinHeight();
+  }
+
+  private syncMinHeight(): void {
+    const first = this.root.firstElementChild;
+    if (this.minHeightChild && this.minHeightChild !== first) {
+      this.minHeightChild.style.minHeight = "";
+      this.minHeightChild = null;
+    }
+    if (this.minHeightPx <= 0) {
+      this.root.style.minHeight = "";
+      if (this.minHeightChild) {
+        this.minHeightChild.style.minHeight = "";
+        this.minHeightChild = null;
+      }
+      return;
+    }
+    const px = `${this.minHeightPx}px`;
+    // A single Word-look block carries its own top/bottom margins; putting min-height on it keeps
+    // margin collapsing with neighbours identical to the hidden block.
+    if (
+      this.wordLookKey !== null &&
+      this.root.childElementCount === 1 &&
+      first instanceof HTMLElement
+    ) {
+      this.root.style.minHeight = "";
+      first.style.minHeight = px;
+      this.minHeightChild = first;
+      return;
+    }
+    if (this.minHeightChild) {
+      this.minHeightChild.style.minHeight = "";
+      this.minHeightChild = null;
+    }
+    this.root.style.minHeight = px;
   }
 }
