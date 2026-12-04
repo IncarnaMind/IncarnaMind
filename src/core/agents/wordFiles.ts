@@ -54,6 +54,8 @@ export interface DraftBlocks {
   refused: VisualLeftOut[];
   /** The Documents its Citations cite. */
   documentIds: string[];
+  /** Extra Document ids disclosed in Citation advice (#4050, #4033). */
+  disclosedDocumentIds?: string[];
 }
 
 export interface WordFileToolContext {
@@ -234,6 +236,10 @@ export function createWordFileTool(context: WordFileToolContext) {
               return {
                 file: { place: path, title, kind: "docx", bytes },
                 documentIds: blocks.documentIds,
+                ...(blocks.disclosedDocumentIds &&
+                  blocks.disclosedDocumentIds.length > 0 && {
+                    disclosedDocumentIds: blocks.disclosedDocumentIds,
+                  }),
               };
             },
             kept,

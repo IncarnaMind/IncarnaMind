@@ -7234,8 +7234,8 @@ export function createAgentAccess(
     rawInner: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
     exactHandle?: { handle: string; index: number; inspected: PassageHandleInfo },
-  ): NearCitationCandidate | null => {
-    const byCite = new Map<string, NearCitationCandidate>();
+  ): (NearCitationCandidate & { documentId: string }) | null => {
+    const byCite = new Map<string, NearCitationCandidate & { documentId: string }>();
     for (const kept of deps.citations.near(pairing.id, rawInner)) {
       if (!inScope.has(kept.documentId) || deps.notCited(kept.passageId)) continue;
       const now = recheck(kept);
@@ -7246,6 +7246,7 @@ export function createAgentAccess(
         cite,
         quote: kept.quote,
         document: withShownName(kept, live).documentName,
+        documentId: kept.documentId,
         location: label(
           now.location ?? kept.location,
           now.pageFrom,
@@ -7265,6 +7266,7 @@ export function createAgentAccess(
         cite,
         quote: resolved.citation.quote,
         document: resolved.citation.documentName,
+        documentId: resolved.passage.documentId,
         location: label(
           resolved.citation.location,
           resolved.citation.pageFrom,
@@ -7289,15 +7291,19 @@ export function createAgentAccess(
     return byCite.values().next().value ?? null;
   };
 
+  type CitationAdvice = { text: string; documentId?: string };
+
   const unknownTokenAdvice = (
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
     live: readonly LiveDocument[],
     token: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
-  ): string => {
+  ): CitationAdvice => {
     const near = uniqueNearCitation(pairing, inScope, live, token, recheck);
-    return near ? formatNearCitationAdvice(near, t) : t("agents.propose.citationUnknownToken");
+    return near
+      ? { text: formatNearCitationAdvice(near, t), documentId: near.documentId }
+      : { text: t("agents.propose.citationUnknownToken") };
   };
 
   const unknownHandleAdvice = (
@@ -7307,13 +7313,13 @@ export function createAgentAccess(
     handle: string,
     index: number,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
-  ): string => {
+  ): CitationAdvice => {
     const inspected = passageCites.inspectHandle(pairing.id, handle, (id, place) =>
       passageSnapshot(pairing, inScope, id, place),
     );
     const passage = inspected ? findPassageInScope(pairing, inScope, inspected.passageId) : null;
     if (inspected && (!passage || deps.notCited(passage.passageId))) {
-      return t("agents.propose.citationUnknownHandle");
+      return { text: t("agents.propose.citationUnknownHandle") };
     }
     const inScopeInspected = inspected && passage && inspected.sentenceCount > 0 ? inspected : null;
     const near = uniqueNearCitation(
@@ -7324,18 +7330,21 @@ export function createAgentAccess(
       recheck,
       inScopeInspected ? { handle, index, inspected: inScopeInspected } : undefined,
     );
-    if (near) return formatNearCitationAdvice(near, t);
+    if (near) return { text: formatNearCitationAdvice(near, t), documentId: near.documentId };
     if (inScopeInspected && passage) {
       const where = passageReading(passage).location;
-      return formatOutOfRangeSentenceAdvice(
-        index,
-        inScopeInspected.sentenceCount,
-        passage.documentName,
-        where,
-        t,
-      );
+      return {
+        text: formatOutOfRangeSentenceAdvice(
+          index,
+          inScopeInspected.sentenceCount,
+          passage.documentName,
+          where,
+          t,
+        ),
+        documentId: passage.documentId,
+      };
     }
-    return t("agents.propose.citationUnknownHandle");
+    return { text: t("agents.propose.citationUnknownHandle") };
   };
 
   const malformedTagAdvice = (
@@ -7344,13 +7353,13 @@ export function createAgentAccess(
     live: readonly LiveDocument[],
     raw: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
-  ): string => {
+  ): CitationAdvice => {
     const inner = extractNearMalformedInner(raw);
     if (inner !== null) {
       const near = uniqueNearCitation(pairing, inScope, live, inner, recheck);
-      if (near) return formatNearCitationAdvice(near, t);
+      if (near) return { text: formatNearCitationAdvice(near, t), documentId: near.documentId };
     }
-    return t("agents.propose.citationMalformed");
+    return { text: t("agents.propose.citationMalformed") };
   };
 
   /**
@@ -7364,12 +7373,21 @@ export function createAgentAccess(
     live: readonly LiveDocument[],
     token: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
-  ): { cited: CitedToken | null; report: AgentCheckedCitation; found: Citation | null } => {
+  ): {
+    cited: CitedToken | null;
+    report: AgentCheckedCitation;
+    found: Citation | null;
+    disclosedDocumentId?: string;
+  } => {
     const kept = deps.citations.find(pairing.id, token);
     if (!kept || !usable(inScope, kept.documentId)) {
+      const advice = kept
+        ? { text: t("agents.propose.citationUnknownToken") }
+        : unknownTokenAdvice(pairing, inScope, live, token, recheck);
       return {
         cited: null,
         found: null,
+        ...(advice.documentId !== undefined && { disclosedDocumentId: advice.documentId }),
         report: {
           cite: citeTag(token),
           check: "unknown",
@@ -7377,9 +7395,7 @@ export function createAgentAccess(
           location: null,
           quote: null,
           changed: false,
-          text: kept
-            ? t("agents.propose.citationUnknownToken")
-            : unknownTokenAdvice(pairing, inScope, live, token, recheck),
+          text: advice.text,
         },
       };
     }
@@ -7435,7 +7451,10 @@ export function createAgentAccess(
     texts: readonly string[],
   ) => {
     const live = deps.liveDocuments();
-    const tokens = new Map<string, { cited: CitedToken | null; report: AgentCheckedCitation }>();
+    const tokens = new Map<
+      string,
+      { cited: CitedToken | null; report: AgentCheckedCitation; disclosedDocumentId?: string }
+    >();
     for (const each of texts) {
       for (const match of each.matchAll(CITATION_TOKEN)) {
         const token = match[1] ?? "";
@@ -7572,11 +7591,13 @@ export function createAgentAccess(
     texts: string[];
     extraReports: AgentCheckedCitation[];
     read: string[];
+    disclosed: string[];
   } => {
     const { foundTags, byKey, failedReports, mintedFiles, read } = files;
     if (foundTags.length === 0) {
-      return { texts: [...texts], extraReports: [], read: [] };
+      return { texts: [...texts], extraReports: [], read: [], disclosed: [] };
     }
+    const disclosed: string[] = [];
     let cachedNotShared: string | null | undefined;
     const extraNotShared = () => {
       if (cachedNotShared === undefined) cachedNotShared = notShared();
@@ -7661,6 +7682,15 @@ export function createAgentAccess(
       );
       if (looked.status === "unknown") {
         byKey.set(singleKey, null);
+        const advice = unknownHandleAdvice(
+          pairing,
+          inScope,
+          liveDocs(),
+          handle,
+          index,
+          recheckKept,
+        );
+        if (advice.documentId !== undefined) disclosed.push(advice.documentId);
         failedReports.push({
           cite: clip(raw, 120),
           check: "unknown",
@@ -7668,7 +7698,7 @@ export function createAgentAccess(
           location: null,
           quote: null,
           changed: false,
-          text: unknownHandleAdvice(pairing, inScope, liveDocs(), handle, index, recheckKept),
+          text: advice.text,
         });
         return null;
       }
@@ -7763,6 +7793,8 @@ export function createAgentAccess(
       if (byKey.has(key)) continue;
       if (tag.kind === "malformed") {
         byKey.set(key, null);
+        const advice = malformedTagAdvice(pairing, inScope, liveDocs(), tag.raw, recheckKept);
+        if (advice.documentId !== undefined) disclosed.push(advice.documentId);
         failedReports.push({
           cite: clip(tag.raw, 120),
           check: "unknown",
@@ -7770,7 +7802,7 @@ export function createAgentAccess(
           location: null,
           quote: null,
           changed: false,
-          text: malformedTagAdvice(pairing, inScope, liveDocs(), tag.raw, recheckKept),
+          text: advice.text,
         });
         continue;
       }
@@ -7836,6 +7868,7 @@ export function createAgentAccess(
       texts: rewriteInlineQuoteTags(texts, (tag) => byKey.get(inlineTagKey(tag)) ?? null),
       extraReports: failedReports,
       read,
+      disclosed,
     };
   };
 
@@ -8765,6 +8798,10 @@ export function createAgentAccess(
       const tokens = tokensIn(pairing, inScope, [resolved]);
       const made = draftBlocks(resolved, tokens, visuals);
       const cited = [...tokens.values()];
+      const disclosedDocumentIds = [
+        ...cited.flatMap((each) => (each.disclosedDocumentId ? [each.disclosedDocumentId] : [])),
+        ...inline.disclosed,
+      ];
       return {
         nodes: underItsTitle(title, made.nodes).nodes,
         citations: [...cited.map((each) => each.report), ...inline.extraReports],
@@ -8773,6 +8810,7 @@ export function createAgentAccess(
           ...cited.flatMap((each) => (each.cited ? [each.cited.minted.documentId] : [])),
           ...inline.read,
         ],
+        ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
       };
     },
     wordFile: (source, at, reaches) => deps.wordFile(source, at, reaches),
@@ -10523,6 +10561,10 @@ export function createAgentAccess(
           seen.add(token);
           const kept = deps.citations.find(pairing.id, token);
           if (!kept || !usable(inScope, kept.documentId)) {
+            const advice = kept
+              ? { text: t("agents.propose.citationUnknownToken") }
+              : unknownTokenAdvice(pairing, inScope, live, token, recheckKept);
+            if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
             citations.push({
               cite: citeTag(token),
               check: "unknown",
@@ -10530,9 +10572,7 @@ export function createAgentAccess(
               location: null,
               quote: null,
               changed: false,
-              text: kept
-                ? t("agents.propose.citationUnknownToken")
-                : unknownTokenAdvice(pairing, inScope, live, token, recheckKept),
+              text: advice.text,
             });
             continue;
           }
@@ -10567,6 +10607,8 @@ export function createAgentAccess(
           seen.add(raw);
           const resolved = resolveLiveSentenceHandle(pairing, inScope, handle, index);
           if (resolved.status === "unknown") {
+            const advice = unknownHandleAdvice(pairing, inScope, live, handle, index, recheckKept);
+            if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
             citations.push({
               cite: raw,
               check: "unknown",
@@ -10574,7 +10616,7 @@ export function createAgentAccess(
               location: null,
               quote: null,
               changed: false,
-              text: unknownHandleAdvice(pairing, inScope, live, handle, index, recheckKept),
+              text: advice.text,
             });
             return false;
           }
@@ -12722,6 +12764,12 @@ export function createAgentAccess(
                 { count: uncitedMore, mindId: mind.id },
               )
             : undefined;
+        const disclosedDocumentIds = [
+          ...[...tokens.values()].flatMap((each) =>
+            each.disclosedDocumentId ? [each.disclosedDocumentId] : [],
+          ),
+          ...inline.disclosed,
+        ];
         return {
           result: tellCitations(
             { kind: "note", id: mind.id },
@@ -12772,6 +12820,7 @@ export function createAgentAccess(
             ),
             ...inline.read,
           ],
+          ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
         };
       });
     },
@@ -12870,6 +12919,12 @@ export function createAgentAccess(
                 { count: uncitedMore, mindId: mind.id },
               )
             : undefined;
+        const disclosedDocumentIds = [
+          ...[...tokens.values()].flatMap((each) =>
+            each.disclosedDocumentId ? [each.disclosedDocumentId] : [],
+          ),
+          ...inline.disclosed,
+        ];
         return {
           result: tellCitations(
             { kind: "note", id: mind.id },
@@ -12893,6 +12948,7 @@ export function createAgentAccess(
             ),
             ...inline.read,
           ],
+          ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
           effects: [READ_DOCUMENTS, { action: "write", scope: { kind: "mind", mindId: mind.id } }],
         };
       });

@@ -148,7 +148,11 @@ export interface PlannedHandOver<T> {
   give(
     folder: { id: string | null; name: string },
     createdAt: string,
-  ): Promise<{ file: GivenFile; documentIds: readonly string[] }>;
+  ): Promise<{
+    file: GivenFile;
+    documentIds: readonly string[];
+    disclosedDocumentIds?: readonly string[];
+  }>;
   kept(): Promise<{ also: T; saved?: AgentSavedFile }>;
   /**
    * Refuses unless the pairing may still have what the call does: read with the Folder each time
@@ -315,7 +319,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
       reserved = pairing.id;
       const createdAt = known?.createdAt ?? (tool === "save_as_word" ? newItemDate() : deps.now());
       context.notStopped(hears);
-      const { file, documentIds } = await planned.give(folder, createdAt);
+      const { file, documentIds, disclosedDocumentIds } = await planned.give(folder, createdAt);
       context.notStopped(hears);
       // Whatever path it was named by and whichever agent named it, one file is one Document.
       return deps.handOverTurns(`place\n${file.same ?? file.place}`, () =>
@@ -325,6 +329,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
           folder,
           file,
           documentIds,
+          disclosedDocumentIds ?? [],
           known ? null : createdAt,
           hears,
         ),
@@ -336,6 +341,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
       folder: { id: string | null; name: string },
       file: GivenFile,
       documentIds: readonly string[],
+      disclosedFromGive: readonly string[],
       newItemAt: string | null,
       hears: CallHears | null,
     ) => {
@@ -497,6 +503,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
           why:
             check.cardWhy !== undefined ? check.cardWhy : done.mindId === null ? check.why : null,
         };
+        const disclosedAll = [...disclosedFromGive, ...disclosedFromClaims];
         return {
           ...(saved && { saved }),
           ...(tool === "hand_over_file" && { handed: handedInfo, summary: done.file.title }),
@@ -509,7 +516,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
             ...(done.file.documentId === null ? [] : [done.file.documentId]),
             ...documentIds,
           ],
-          ...(disclosedFromClaims.length > 0 && { disclosedDocumentIds: disclosedFromClaims }),
+          ...(disclosedAll.length > 0 && { disclosedDocumentIds: disclosedAll }),
           ...(readsUnknown && { readsUnknown: true }),
         };
       } catch (error) {
