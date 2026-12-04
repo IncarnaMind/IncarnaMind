@@ -190,17 +190,13 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
             : exact.filter(
                 (draft) => draft.version === undefined || draft.version === match.version,
               );
-        const pool = versioned.length > 0 ? versioned : exact;
-        const completed = pool.filter((draft) => draft.completed);
-        return completed.length > 0 ? completed : pool;
+        return versioned.length > 0 ? versioned : exact;
       }
-      return candidates.filter(
-        (draft) => draft.completed && sameParagraphs(draft, match.changes ?? []),
-      );
+      const samePara = candidates.filter((draft) => sameParagraphs(draft, match.changes ?? []));
+      return samePara.some((draft) => draft.completed) ? samePara : [];
     }
 
-    const completed = candidates.filter((draft) => draft.completed);
-    return completed.length > 0 ? completed : candidates;
+    return candidates;
   };
 
   return {

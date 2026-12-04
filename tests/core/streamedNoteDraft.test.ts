@@ -928,12 +928,18 @@ rl.on("line", (line) => {
     await ended(1);
   });
 
-  // protects=when two parallel calls carry identical content and no call ID, neither landing nor failure guesses between them: all matching drafts are cleared with no landing swap so none is left over, in both landing orders, while distinct sibling drafts stay intact (#4046); fails_when=one matching draft is guessed for landing and its identical sibling is left active
-  it("clears all ambiguous identical parallel drafts with no landing swap in both landing orders", async () => {
-    for (const order of [
-      ["call-a", "call-b"],
-      ["call-b", "call-a"],
-    ] as const) {
+  // protects=when two parallel calls carry identical content and no call ID, completion is not a tie-breaker and neither landing nor failure guesses between them: all matching drafts are cleared with no landing swap so none is left over across both completion orders and both landing orders, while distinct sibling drafts stay intact (#4046); fails_when=a completed matching draft is picked alone for landing or clearing while its identical active sibling stays behind
+  it("clears all ambiguous identical parallel drafts with no landing swap across completion and landing orders", async () => {
+    const scenarios = [
+      { order: ["call-a", "call-b"] as const, complete: ["call-a", "call-b"] as const },
+      { order: ["call-b", "call-a"] as const, complete: ["call-a", "call-b"] as const },
+      { order: ["call-a", "call-b"] as const, complete: ["call-a"] as const },
+      { order: ["call-a", "call-b"] as const, complete: ["call-b"] as const },
+      { order: ["call-b", "call-a"] as const, complete: ["call-a"] as const },
+      { order: ["call-b", "call-a"] as const, complete: ["call-b"] as const },
+    ];
+    for (const { order, complete } of scenarios) {
+      const completedSet = new Set<string>(complete);
       const allActive = gate();
       const proceedLand = gate();
       const afterLand = gate();
@@ -947,7 +953,7 @@ rl.on("line", (line) => {
           await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
         );
 
-        // Two parallel calls with identical version and content, both completed, plus a distinct sibling.
+        // Two parallel calls with identical version and content, plus a distinct sibling.
         for (const callId of order) {
           request.progress?.({
             kind: "draft",
@@ -956,12 +962,14 @@ rl.on("line", (line) => {
             version: read.version,
             changes: [{ index: 0, paragraph: "¶1", textDelta: "Identical replacement." }],
           });
-          request.progress?.({
-            kind: "tool",
-            name: "propose_changes",
-            input: { mindId: targetId },
-            callId,
-          });
+          if (completedSet.has(callId)) {
+            request.progress?.({
+              kind: "tool",
+              name: "propose_changes",
+              input: { mindId: targetId },
+              callId,
+            });
+          }
         }
         request.progress?.({
           kind: "draft",
@@ -995,12 +1003,14 @@ rl.on("line", (line) => {
             version: "stale-v",
             changes: [{ index: 0, paragraph: "¶3", textDelta: "Identical failing text." }],
           });
-          request.progress?.({
-            kind: "tool",
-            name: "propose_changes",
-            input: { mindId: targetId },
-            callId: failId,
-          });
+          if (completedSet.has(callId)) {
+            request.progress?.({
+              kind: "tool",
+              name: "propose_changes",
+              input: { mindId: targetId },
+              callId: failId,
+            });
+          }
         }
         const refused = (await agent.callTool({
           name: "propose_changes",
