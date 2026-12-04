@@ -14361,6 +14361,70 @@ export type NoteDoing =
    */
   | { kind: "background"; reply: string; command: boolean };
 
+/** Incremental change delta parsed from a streamed `propose_changes` call (#4046). */
+export interface OwnAiDraftChangeDelta {
+  index: number;
+  paragraph?: string;
+  remove?: boolean;
+  textDelta?: string;
+}
+
+/** Where a streamed `propose_changes` entry renders inside a Note (#4046). */
+export type NoteDraftAnchor =
+  | { kind: "top" }
+  | { kind: "after"; blockId: string }
+  | { kind: "end" }
+  | { kind: "replace"; blockId: string };
+
+/** Whether a streamed draft will apply straight into the Note or wait for the User (#4046). */
+export type NoteDraftMode = "apply" | "waiting";
+
+/** One change in a live streamed Note draft (#4046). */
+export interface NoteDraftPart {
+  index: number;
+  anchor: NoteDraftAnchor;
+  remove: boolean;
+  /** Full text so far when returned by `noteDrafts()`; omitted in incremental delta events. */
+  text?: string;
+  /** Newly arrived decoded characters in an incremental `delta` event. */
+  textDelta?: string;
+}
+
+/** Full in-memory snapshot of one active streamed draft, for a window or Note opened mid-write (#4046). */
+export interface NoteDraftSnapshot {
+  draftId: string;
+  conversationId: string;
+  mindId: string;
+  mode: NoteDraftMode;
+  revision: number;
+  parts: NoteDraftPart[];
+}
+
+/** Live stream update pushed over `"agents.noteDraft"` (#4046). */
+export type NoteDraftEvent =
+  | {
+      kind: "delta";
+      draftId: string;
+      conversationId: string;
+      mindId: string;
+      mode: NoteDraftMode;
+      revision: number;
+      parts: NoteDraftPart[];
+    }
+  | {
+      kind: "landing";
+      draftId: string;
+      mindId: string;
+      requestId: string;
+      revision: number;
+    }
+  | {
+      kind: "clear";
+      draftId: string;
+      mindId: string;
+      revision: number;
+    };
+
 /**
  * A request the User made of their own AI about a Note (#3419), as IncarnaMind keeps it for that
  * agent: the line typed in the agent's app says what they want, and the agent reads the rest with
@@ -17098,6 +17162,8 @@ export interface CoreApi {
   noteTurnNow(conversationId: string): Promise<NoteTurnEvent | null>;
   /** Every request running in any own-AI conversation now, for a window opening mid-run (#3731). */
   noteRunningTurns(): Promise<NoteTurnEvent[]>;
+  /** Every live streamed Note draft active right now, for a window or Note opened mid-write (#4046). */
+  noteDrafts(): Promise<NoteDraftSnapshot[]>;
   /** The conversation's turns with the User's own AI, as IncarnaMind keeps them, oldest first. */
   noteConversation(conversationId: string): Promise<NoteTurn[]>;
   /** All turns asked from `mindId` across live conversations, oldest first (#3731). */
@@ -17512,6 +17578,8 @@ export interface CoreEvents {
   "agents.replyCheck": ReplyCheckEnd;
   /** A request at a Note's foot is working, or ended (see `askInNote`). */
   "agents.noteTurn": NoteTurnEvent;
+  /** Live streamed text of a `propose_changes` call filling a Note as it is written (#4046). */
+  "agents.noteDraft": NoteDraftEvent;
   /** The mode the input shows for a conversation may have changed (see `noteModels`). */
   "agents.noteMode": { conversationId: string | null; mindId: string };
   /** The list or names of own-AI Note conversations changed (#3731). */
@@ -18063,6 +18131,7 @@ const methods: Record<CoreApiMethod, true> = {
   answerInNote: true,
   noteTurnNow: true,
   noteRunningTurns: true,
+  noteDrafts: true,
   noteConversation: true,
   noteTurnsForMind: true,
   noteConversations: true,
