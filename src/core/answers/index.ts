@@ -3391,8 +3391,11 @@ export function createAnswers(options: AnswersOptions) {
                 ),
               figure: (marker) => (calculating ? figures.figure(marker) : null),
               blocksOf: (text) => {
-                let found = 0;
-                let notFound = 0;
+                const citationCounts = new Map<string, number>();
+                const bumpCitation = (check: unknown, delta: number) => {
+                  const state = typeof check === "string" ? check : "other";
+                  citationCounts.set(state, Math.max(0, (citationCounts.get(state) ?? 0) + delta));
+                };
                 let unrecorded = 0;
                 let firstUnrecorded = -1;
                 const written = session.citeWrittenIds(
@@ -3447,8 +3450,9 @@ export function createAnswers(options: AnswersOptions) {
                     if (!node) {
                       unrecorded++;
                       if (firstUnrecorded < 0) firstUnrecorded = index;
-                    } else if (node.attrs?.check === "not-found") notFound++;
-                    else found++;
+                    } else {
+                      bumpCitation(node.attrs?.check, 1);
+                    }
                     return node;
                   }),
                 );
@@ -3469,13 +3473,15 @@ export function createAnswers(options: AnswersOptions) {
                 const bound = withAnalysisTables(uncited, markerRuns);
                 const placed = placeCitationsInBlocks(bound);
                 for (const dropped of placed.dropped) {
-                  if (dropped.attrs?.check === "not-found") notFound = Math.max(0, notFound - 1);
-                  else found = Math.max(0, found - 1);
+                  bumpCitation(dropped.attrs?.check, -1);
                 }
+                let remaining = 0;
+                for (const count of citationCounts.values()) remaining += count;
+                const notFound = citationCounts.get("not-found") ?? 0;
                 const blocks = asGenerated(placed.blocks);
                 return {
                   blocks,
-                  cited: found + notFound + countBoundTables(bound),
+                  cited: remaining + countBoundTables(bound),
                   notFound,
                   unrecorded,
                   firstUnrecorded,

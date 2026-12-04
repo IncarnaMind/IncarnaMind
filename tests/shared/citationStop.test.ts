@@ -215,7 +215,7 @@ describe("Citations after a sentence's stop", () => {
     expect(citationBackstep(`He said “Revenue rose. ${INLINE_NODE}”`)).toBe(4);
   });
 
-  // protects=two distinct quotes from the same Document and page are never merged/dropped, while a Citation strictly covered by another in the sentence (same Document, same/wider place, same/wider quote, no weaker check state) drops before or after the stop keeping the earlier or wider/stronger one; fails_when=same-page distinct quotes are deleted, partial overlap drops a quote, a weaker check drops a stronger one, or a narrower quote drops a wider one.
+  // protects=two distinct quotes from the same Document and page are never merged/dropped, while a Citation strictly covered by another in the sentence (same Document, same/wider place, same/wider quote, matching check state or pending covered by settled, never dropping warning states or extra unsure/verdict/verdictDocuments) drops before or after the stop; fails_when=same-page distinct quotes are deleted, partial overlap drops a quote, a warning-state or unsure/verdict-carrying Citation is dropped, or a narrower quote drops a wider one.
   test("strict coverage deduplication respects distinct quotes, wider quotes, and check state", () => {
     const attr = (
       overrides: Partial<{
@@ -226,6 +226,9 @@ describe("Citations after a sentence's stop", () => {
         location: CitationLocation | null;
         quote: string;
         check: CitationCheck;
+        unsure: string[];
+        verdict: string | null;
+        verdictDocuments: string[];
       }> = {},
     ): NodeJSON => ({
       type: CITATION_NODE,
@@ -293,7 +296,8 @@ describe("Citations after a sentence's stop", () => {
         .map((n) => n.attrs?.quote),
     ).toEqual(["Revenue rose in May."]);
 
-    // Check state: weaker (not-found/checking) never drops stronger (found), even with wider quote.
+    // Check state: pending (checking / not-checked) never drops settled (found); warning states
+    // (not-found, unsupported, contradicted, cant-check) are NEVER dropped by any cover.
     const foundNarrow = attr({ quote: "Revenue rose", check: "found" });
     const notFoundWide = attr({ quote: "Revenue rose in May", check: "not-found" });
     const checkingWide = attr({ quote: "Revenue rose in May", check: "checking" });
@@ -307,18 +311,143 @@ describe("Citations after a sentence's stop", () => {
     ]);
     expect(keepBoth.dropped).toHaveLength(0);
 
-    // Stronger (found) drops weaker (not-found) on the same quote, even when stronger comes later.
-    const weakFirst = attr({ quote: "Revenue rose", check: "not-found" });
-    const strongLater = attr({ quote: "Revenue rose", check: "found" });
-    const keepStronger = placeCitationsInBlocks([
-      { type: "paragraph", content: [text("Growth "), weakFirst, text(". "), strongLater] },
+    // [a found "x"][b contradicted "x"] keeps b (and a), in both orders.
+    const foundX = attr({ quote: "x", check: "found" });
+    const contradictedX = attr({ quote: "x", check: "contradicted" });
+    expect(citedAttributesCover(foundX.attrs, contradictedX.attrs)).toBe(false);
+    expect(citedAttributesCover(contradictedX.attrs, foundX.attrs)).toBe(false);
+    for (const pair of [
+      [foundX, contradictedX],
+      [contradictedX, foundX],
+    ] as const) {
+      const placed = placeCitationsInBlocks([
+        { type: "paragraph", content: [text("Claim "), pair[0], text(" "), pair[1], text(".")] },
+      ]);
+      expect(placed.dropped).toHaveLength(0);
+      expect(
+        placed.blocks[0]?.content
+          ?.filter((n) => n.type === CITATION_NODE)
+          .map((n) => n.attrs?.check),
+      ).toEqual(pair.map((n) => n.attrs?.check));
+    }
+
+    // [a found "x y z"][b not-found "y"] keeps b (and a), in both orders, and same for
+    // unsupported and cant-check.
+    const foundWide = attr({ quote: "x y z", check: "found" });
+    for (const warningState of [
+      "not-found",
+      "unsupported",
+      "contradicted",
+      "cant-check",
+    ] as const) {
+      const warnNarrow = attr({ quote: "y", check: warningState });
+      expect(citedAttributesCover(foundWide.attrs, warnNarrow.attrs)).toBe(false);
+      const placed = placeCitationsInBlocks([
+        {
+          type: "paragraph",
+          content: [text("Claim "), foundWide, text(". "), warnNarrow],
+        },
+      ]);
+      expect(placed.dropped).toHaveLength(0);
+      expect(
+        placed.blocks[0]?.content
+          ?.filter((n) => n.type === CITATION_NODE)
+          .map((n) => n.attrs?.check),
+      ).toEqual(["found", warningState]);
+    }
+
+    // Both found, but b carries unsure words, verdict, or verdictDocuments the cover does not:
+    // b is never dropped.
+    const foundPlain = attr({ quote: "x", check: "found" });
+    const foundUnsure = attr({ quote: "x", check: "found", unsure: ["ten"] });
+    expect(citedAttributesCover(foundPlain.attrs, foundUnsure.attrs)).toBe(false);
+    const keepUnsure = placeCitationsInBlocks([
+      {
+        type: "paragraph",
+        content: [text("Claim "), foundPlain, text(" "), foundUnsure, text(".")],
+      },
     ]);
-    expect(keepStronger.dropped).toHaveLength(1);
     expect(
-      keepStronger.blocks[0]?.content
+      keepUnsure.blocks[0]?.content
         ?.filter((n) => n.type === CITATION_NODE)
-        .map((n) => n.attrs?.check),
-    ).toEqual(["found"]);
+        .map((n) => n.attrs?.unsure),
+    ).toEqual([["ten"]]);
+
+    const foundVerdict = attr({ quote: "x", check: "found", verdict: "The plan says 8%." });
+    expect(citedAttributesCover(foundPlain.attrs, foundVerdict.attrs)).toBe(false);
+    const foundVerdictDocs1 = attr({
+      quote: "x",
+      check: "found",
+      verdict: "Supported.",
+      verdictDocuments: ["doc-1"],
+    });
+    const foundVerdictDocs2 = attr({
+      quote: "x",
+      check: "found",
+      verdict: "Supported.",
+      verdictDocuments: ["doc-1", "doc-2"],
+    });
+    expect(citedAttributesCover(foundVerdictDocs1.attrs, foundVerdictDocs2.attrs)).toBe(false);
+    expect(citedAttributesCover(foundVerdictDocs2.attrs, foundVerdictDocs1.attrs)).toBe(true);
+
+    // Pending repeat (checking or not-checked) covered by a settled Citation drops in both orders.
+    for (const pendingState of ["checking", "not-checked"] as const) {
+      const pending = attr({ quote: "Revenue rose", check: pendingState });
+      const settled = attr({ quote: "Revenue rose", check: "found" });
+      expect(citedAttributesCover(settled.attrs, pending.attrs)).toBe(true);
+      expect(citedAttributesCover(pending.attrs, settled.attrs)).toBe(false);
+      for (const pair of [
+        [pending, settled],
+        [settled, pending],
+      ] as const) {
+        const dropPending = placeCitationsInBlocks([
+          { type: "paragraph", content: [text("Growth "), pair[0], text(". "), pair[1]] },
+        ]);
+        expect(dropPending.dropped).toHaveLength(1);
+        expect(
+          dropPending.blocks[0]?.content
+            ?.filter((n) => n.type === CITATION_NODE)
+            .map((n) => n.attrs?.check),
+        ).toEqual(["found"]);
+      }
+    }
+
+    // Pass 1 (Note's own Citation covering a non-own Citation) uses the exact same rule:
+    // own found keeps non-own warning/unsure, own checking keeps non-own found, own found drops
+    // non-own found or pending.
+    const ownFound = attr({ quote: "Revenue rose", check: "found" });
+    const ownChecking = attr({ quote: "Revenue rose", check: "checking" });
+    const nonOwnContradicted = attr({ quote: "Revenue rose", check: "contradicted" });
+    const nonOwnUnsure = attr({ quote: "Revenue rose", check: "found", unsure: ["ten"] });
+    const nonOwnPending = attr({ quote: "Revenue rose", check: "not-checked" });
+    const nonOwnFound = attr({ quote: "Revenue rose", check: "found" });
+    const pass1Warn = placeCitationsInBlocks(
+      [
+        {
+          type: "paragraph",
+          content: [
+            text("Growth "),
+            ownFound,
+            text(". "),
+            nonOwnContradicted,
+            text(" "),
+            nonOwnUnsure,
+          ],
+        },
+      ],
+      { own: (node) => node === ownFound },
+    );
+    expect(pass1Warn.dropped).toHaveLength(0);
+    const pass1PendingOwn = placeCitationsInBlocks(
+      [{ type: "paragraph", content: [text("Growth "), ownChecking, text(". "), nonOwnFound] }],
+      { own: (node) => node === ownChecking },
+    );
+    expect(pass1PendingOwn.dropped).toHaveLength(0);
+    const pass1DropsPending = placeCitationsInBlocks(
+      [{ type: "paragraph", content: [text("Growth "), ownFound, text(". "), nonOwnPending] }],
+      { own: (node) => node === ownFound },
+    );
+    expect(pass1DropsPending.dropped).toHaveLength(1);
 
     // Word boundary protection (Latin) and CJK substring coverage.
     expect(

@@ -32,6 +32,7 @@ import { wholeParagraph } from "../helpers/editing";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { note, readMind, resolveChanges, writeMind } from "../helpers/minds";
 import { judgesNothing, type ModelCall, scriptedModel } from "../helpers/models";
+import { buildPdf } from "../helpers/pdf";
 
 const DOC_A = [
   "# Harbour Report",
@@ -621,6 +622,203 @@ describe("Citations before the stop, strict coverage, and no gaps across every N
     // Carried ClaimCheck marks survive deduplication of [^1] on Add to note.
     const carriedMarks = JSON.stringify(addedToNote).includes(CLAIM_CHECK_MARK);
     expect(carriedMarks).toBe(true);
+
+    // Warning states and unsure words are never dropped by a covering found Citation, and
+    // carriedChecks follows dedupeCoveredCitations so ClaimCheck marks still match.
+    const warnBase: MarkedCitation = {
+      marker: 1,
+      passageId: "p-1",
+      documentId: "doc-a",
+      documentName: "Harbour Report",
+      contentHash: "hash-a",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "x y z",
+      check: "found",
+      checkReason: null,
+      judgedAt: "2026-12-04T10:00:00.000Z",
+    };
+    const contradictedAns = {
+      id: "ans-contradicted",
+      status: "done" as const,
+      text: "Loading delays the crossing [^1] [^2].",
+      citations: [
+        { ...warnBase, marker: 1, quote: "x", check: "found" as const },
+        {
+          ...warnBase,
+          marker: 2,
+          passageId: "p-2",
+          quote: "x",
+          check: "contradicted" as const,
+          verdict: "The report says otherwise.",
+        },
+      ],
+      figures: [],
+    };
+    const contradictedBlocks = withAnswerChecks(pageBlocks(contradictedAns), contradictedAns, null);
+    const contradictedChecks = (contradictedBlocks[0]?.content ?? [])
+      .filter((n) => n.type === CITATION_NODE)
+      .map((n) => n.attrs?.check);
+    expect(contradictedChecks).toEqual(["found", "contradicted"]);
+    expect(JSON.stringify(contradictedBlocks)).toContain('"state":"contradicted"');
+
+    const notFoundAns = {
+      id: "ans-not-found",
+      status: "done" as const,
+      text: "Loading delays the crossing [^1] [^2].",
+      citations: [
+        { ...warnBase, marker: 1, quote: "x y z", check: "found" as const },
+        {
+          ...warnBase,
+          marker: 2,
+          passageId: "p-2",
+          quote: "y",
+          check: "not-found" as const,
+        },
+      ],
+      figures: [],
+    };
+    const notFoundChecks = (answerBlocks(notFoundAns)[0]?.content ?? [])
+      .filter((n) => n.type === CITATION_NODE)
+      .map((n) => n.attrs?.check);
+    expect(notFoundChecks).toEqual(["found", "not-found"]);
+
+    const unsureAns = {
+      id: "ans-unsure",
+      status: "done" as const,
+      text: "Loading delays the crossing [^1] [^2].",
+      citations: [
+        { ...warnBase, marker: 1, quote: "x", check: "found" as const },
+        {
+          ...warnBase,
+          marker: 2,
+          passageId: "p-2",
+          quote: "x",
+          check: "found" as const,
+          unsure: ["ten"],
+        },
+      ],
+      figures: [],
+    };
+    const unsureBlocks = withAnswerChecks(pageBlocks(unsureAns), unsureAns, null);
+    const unsureCites = (unsureBlocks[0]?.content ?? []).filter((n) => n.type === CITATION_NODE);
+    expect(unsureCites.some((n) => Array.isArray(n.attrs?.unsure))).toBe(true);
+    expect(JSON.stringify(unsureBlocks)).toContain(CLAIM_CHECK_MARK);
+  }, 60_000);
+
+  // protects=when an assistant create_mind sentence has a covering found Citation and a narrower not-found Citation on the same Document and covered page span, both stay in the Note and the Answer's notFound count is unchanged; fails_when=the covering found Citation drops the not-found Citation or decrements notFound.
+  it("assistant create_mind keeps a covered not-found Citation and its notFound count", async () => {
+    const page1Lines = [
+      ...Array.from(
+        { length: 42 },
+        (_, i) =>
+          `Harbour operations log entry ${i + 1} covering routine morning berth checks and tidal notes.`,
+      ),
+      "Loading freight vans",
+    ];
+    const page2Lines = [
+      "delays the 07:40 crossing by fourteen minutes.",
+      ...Array.from(
+        { length: 42 },
+        (_, i) =>
+          `Harbour maintenance log entry ${i + 1} covering south dock gates and inspection records.`,
+      ),
+    ];
+    const pdf = buildPdf([{ lines: page1Lines }, { lines: page2Lines }]);
+
+    const called = (call: ModelCall, tool: string) =>
+      call.results.some((each) => each.tool === tool);
+    let createMindResultText = "";
+    const model = scriptedModel(
+      (call) => {
+        const createResult = call.results.find((each) => each.tool === "create_mind");
+        if (createResult) {
+          createMindResultText = createResult.text;
+          return { text: "Created the Note." };
+        }
+        if (!called(call, "search_documents")) {
+          return {
+            calls: [
+              {
+                tool: "search_documents",
+                input: { query: "routine morning berth checks entry 1" },
+              },
+              {
+                tool: "search_documents",
+                input: { query: "freight vans delays crossing fourteen" },
+              },
+            ],
+          };
+        }
+        if (!called(call, "cite")) {
+          const shown = call.results
+            .filter((each) => each.tool === "search_documents")
+            .flatMap((each) => shownPassages(each.text));
+          const spansBoth = shown.find(
+            (p) =>
+              p.text.includes("Loading freight vans") &&
+              p.text.includes("delays the 07:40 crossing"),
+          );
+          const pageOneOnly = shown.find(
+            (p) =>
+              p.text.includes("routine morning berth checks") &&
+              !p.text.includes("delays the 07:40 crossing"),
+          );
+          return {
+            calls: [
+              {
+                tool: "cite",
+                input: {
+                  citations: [
+                    {
+                      marker: 1,
+                      passage: spansBoth?.id ?? "",
+                      pageFrom: 1,
+                      pageTo: 2,
+                      quote: Q_A1,
+                    },
+                    {
+                      marker: 2,
+                      passage: pageOneOnly?.id ?? "",
+                      pageFrom: 1,
+                      pageTo: 1,
+                      quote: "delays the 07:40 crossing",
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        return {
+          calls: [
+            {
+              tool: "create_mind",
+              input: {
+                title: "Delay check",
+                content: "Loading delays the crossing [^1] [^2].",
+              },
+            },
+          ],
+        };
+      },
+      { generate: judgesNothing },
+    );
+
+    const { core } = await setUpWithDocuments(model, [{ name: "Harbour.pdf", contents: pdf }]);
+    const answer = await askAssistant(core, { text: "Write a Note about the crossing delay" });
+    const created = changesIn(answer).find((change) => change.created);
+    expect(created).toBeDefined();
+    expect(createMindResultText).toContain("1 of their Citations wasn't found in its source");
+
+    const client = await connectToMind(core, created?.mindId ?? "");
+    await client.settled();
+    const checks: string[] = [];
+    readMind(client).descendants((node) => {
+      if (node.type.name === CITATION_NODE) checks.push(String(node.attrs.check));
+    });
+    expect(checks).toEqual(["found", "not-found"]);
   }, 60_000);
 
   // protects=conversation replies (replyBlocks) and Put it in the Note (replyBlocksToInsert) place Citations before stops, drop strictly covered repeats while keeping same-page distinct quotes, and preserve Check per-sentence Citation coverage; fails_when=replies or Put it in the Note leave Citations after stops or duplicate a Passage.

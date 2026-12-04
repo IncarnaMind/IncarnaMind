@@ -29,15 +29,13 @@ const HORIZONTAL_SPACE = /[^\S\r\n]/u;
 const PUNCTUATION_AFTER_CITATION = /^[.,;:!?)\]。，、；：！？）”’】」』]/u;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
-const CHECK_STRENGTH: Readonly<Record<CitationCheck, number>> = {
-  found: 5,
-  checking: 4,
-  "not-checked": 3,
-  "cant-check": 2,
-  "not-found": 1,
-  unsupported: 1,
-  contradicted: 0,
-};
+const PENDING_CHECKS: ReadonlySet<CitationCheck> = new Set(["checking", "not-checked"]);
+const WARNING_CHECKS: ReadonlySet<CitationCheck> = new Set([
+  "not-found",
+  "unsupported",
+  "contradicted",
+  "cant-check",
+]);
 
 interface CitedTarget {
   documentId: string | null;
@@ -181,20 +179,40 @@ function coversLocation(cover: CitationLocation | null, target: CitationLocation
   }
 }
 
-function checkNoWeaker(
+function checkCovers(
   cover: Record<string, unknown> | undefined,
   target: Record<string, unknown> | undefined,
 ): boolean {
-  const coverCheck: CitationCheck = citationAttributesOf(cover ?? {}).check ?? "not-checked";
-  const targetCheck: CitationCheck = citationAttributesOf(target ?? {}).check ?? "not-checked";
-  return coverCheck === targetCheck || CHECK_STRENGTH[coverCheck] > CHECK_STRENGTH[targetCheck];
+  const coverAttrs = citationAttributesOf(cover ?? {});
+  const targetAttrs = citationAttributesOf(target ?? {});
+  const coverCheck: CitationCheck = coverAttrs.check ?? "not-checked";
+  const targetCheck: CitationCheck = targetAttrs.check ?? "not-checked";
+  if (WARNING_CHECKS.has(targetCheck)) return false;
+  const targetPending = PENDING_CHECKS.has(targetCheck);
+  const coverSettled = !PENDING_CHECKS.has(coverCheck);
+  if (coverCheck !== targetCheck && !(targetPending && coverSettled)) return false;
+  const targetUnsure = targetAttrs.unsure ?? [];
+  if (targetUnsure.length > 0) {
+    const coverUnsure = new Set(coverAttrs.unsure ?? []);
+    if (targetUnsure.some((word) => !coverUnsure.has(word))) return false;
+  }
+  const targetVerdict = (targetAttrs.verdict ?? "").trim();
+  if (targetVerdict !== "" && (coverAttrs.verdict ?? "").trim() !== targetVerdict) return false;
+  const targetVerdictDocs = targetAttrs.verdictDocuments ?? [];
+  if (targetVerdictDocs.length > 0) {
+    const coverVerdictDocs = new Set(coverAttrs.verdictDocuments ?? []);
+    if (targetVerdictDocs.some((id) => !coverVerdictDocs.has(id))) return false;
+  }
+  return true;
 }
 
 /**
  * Whether `cover` strictly covers `target`: same Document content and version (including a
  * byte-for-byte copy with matching `contentHash`), same or wider place and Location, same or
- * wider quote, and no weaker check state. Two different quotes from the same page, or distinct
- * Locations (e.g. timestamps), never cover each other.
+ * wider quote, and matching check state (or `target` is still pending and `cover` has settled),
+ * without dropping any warning state, `unsure` words, `verdict`, or `verdictDocuments` that
+ * `cover` does not carry. Two different quotes from the same page, or distinct Locations (e.g.
+ * timestamps), never cover each other.
  */
 export function citedAttributesCover(
   cover: Record<string, unknown> | undefined,
@@ -213,12 +231,12 @@ export function citedAttributesCover(
   } else if (!containsWholeQuote(quoteA, quoteB)) {
     return false;
   }
-  return checkNoWeaker(cover, target);
+  return checkCovers(cover, target);
 }
 
 /**
  * Drops every item in `items` that another item in `items` strictly covers (keeping the earlier
- * or wider/stronger one), using the same strict-coverage dominance rule as `citationsBeforeTheStop`.
+ * or wider/settled one), using the same strict-coverage dominance rule as `citationsBeforeTheStop`.
  */
 export function dedupeCoveredCitations<T>(
   items: readonly T[],
@@ -373,7 +391,7 @@ export function citationsBeforeTheStop(
         if (hitsOwn) droppedPositions.add(at);
       }
       // Pass 2: among remaining non-own Citations (before or after the stop), drop any strictly
-      // covered by a wider/stronger or earlier surviving Citation.
+      // covered by a wider/settled or earlier surviving Citation.
       for (const at of positions) {
         if (droppedPositions.has(at)) continue;
         const unit = units[at];

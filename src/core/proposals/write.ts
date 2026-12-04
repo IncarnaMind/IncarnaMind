@@ -1359,27 +1359,29 @@ function placeTokensBeforeTheStop(
     const token = tokens[tokenIndex];
     if (!token) continue;
     if (token.text !== undefined) {
-      const lookMark =
-        token.look !== undefined
-          ? [{ type: "look", attrs: token.look as Record<string, unknown> }]
+      const { key: _key, text: _text, ...rest } = token;
+      const metaMark =
+        Object.keys(rest).length > 0
+          ? [{ type: "tokenMeta", attrs: rest as Record<string, unknown> }]
           : [];
-      const tokenInCode = carriedCode.has(tokenIndex);
+      const tokenInCode =
+        carriedCode.has(tokenIndex) || Boolean(token.marks && INLINE_CODE_MARK in token.marks);
       if (!codeMask && !tokenInCode) {
         nodes.push({
           type: "text",
           text: token.text,
-          ...(lookMark.length > 0 ? { marks: lookMark } : {}),
+          ...(metaMark.length > 0 ? { marks: metaMark } : {}),
         });
       } else if (tokenInCode) {
         nodes.push({
           type: "text",
           text: token.text,
-          marks: [...lookMark, { type: "code" }],
+          marks: [...metaMark, { type: "code" }],
         });
       } else {
         for (let i = 0; i < token.text.length; i++) {
           const inCode = codeMask?.[offset + i] === true;
-          const marks = inCode ? [...lookMark, { type: "code" }] : lookMark;
+          const marks = inCode ? [...metaMark, { type: "code" }] : metaMark;
           nodes.push({
             type: "text",
             text: token.text.charAt(i),
@@ -1434,12 +1436,14 @@ function placeTokensBeforeTheStop(
       continue;
     }
     if (node.type === "text" && node.text) {
-      const look = node.marks?.find((mark) => mark.type === "look")?.attrs as Look | undefined;
+      const meta = node.marks?.find((mark) => mark.type === "tokenMeta")?.attrs as
+        | Omit<NewToken, "key" | "text">
+        | undefined;
       for (const word of splitWords(node.text)) {
         out.push({
+          ...meta,
           key: keyOf.text(word),
           text: word,
-          ...(look !== undefined && { look }),
         });
       }
     }
