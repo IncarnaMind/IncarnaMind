@@ -740,6 +740,78 @@ async function act(mode, prompt) {
       content: [],
     });
     reply("Summarised the harbour reports.");
+  } else if (mode === "conv-rejected-heading") {
+    const waitTell = () => new Promise((resolve) => setTimeout(resolve, 250));
+    const reasoningId = "rs-reject";
+    item(true, { type: "reasoning", id: reasoningId, summary: [], content: [] });
+    notify("item/reasoning/summaryTextDelta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+      delta: "**Comparing harbour reports**\n\nLooking across the reports.",
+    });
+    await waitTell();
+    notify("item/reasoning/summaryPartAdded", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+    });
+    notify("item/reasoning/summaryTextDelta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+      delta: "**Calling search on /workspace/private.pdf**\n\nOpening file.",
+    });
+    await waitTell();
+    notify("item/reasoning/summaryPartAdded", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+    });
+    notify("item/reasoning/summaryTextDelta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+      delta: "**Handle S=423**\n\nChecking handle.",
+    });
+    await waitTell();
+    notify("item/reasoning/summaryPartAdded", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+    });
+    notify("item/reasoning/summaryTextDelta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+      delta: "**Using incarnamind**\n\nChecking server.",
+    });
+    await waitTell();
+    notify("item/reasoning/summaryPartAdded", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+    });
+    notify("item/reasoning/summaryTextDelta", {
+      threadId: thread,
+      turnId: turn,
+      itemId: reasoningId,
+      delta: "**Writing the summary**\n\nDrafting.",
+    });
+    await waitTell();
+    item(false, {
+      type: "reasoning",
+      id: reasoningId,
+      summary: [
+        "**Comparing harbour reports**\n\nLooking across the reports.",
+        "**Calling search on /workspace/private.pdf**\n\nOpening file.",
+        "**Handle S=423**\n\nChecking handle.",
+        "**Using incarnamind**\n\nChecking server.",
+        "**Writing the summary**\n\nDrafting.",
+      ],
+      content: [],
+    });
+    reply("Summarised safely.");
   } else if (mode === "conv-summarize-folder") {
     const mindId = prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
     let version = prompt.match(/This note is empty \(version: ([^)]+)\)/)?.[1] ?? "";

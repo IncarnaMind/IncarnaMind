@@ -24,6 +24,7 @@ import {
   type AgentLaunch,
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
+  BLOCK_ID_ATTRIBUTE,
   type ConsentRequest,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
@@ -38,6 +39,7 @@ import {
   type NoteTurn,
   type NoteTurnEvent,
   PROPOSAL_ATTRIBUTE,
+  QUESTION_BLOCK,
 } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
@@ -5291,6 +5293,79 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     // Direct write landed with 0 list_minds and 0 read_mind calls.
     expect(calledTools).toEqual(["read_passages", "propose_changes"]);
     expect(readMind(emptyClient).textContent).toContain("Summary written directly.");
+  });
+
+  // protects=a Note holding only a Question is not treated as empty (no emptyVersion issued), and inserting a Question after an emptyVersion is issued changes the version so propose_changes with that stale version is refused while preserving the Question; fails_when=emptyVersion is offered for a Question-only Note or a stale write succeeds after a Question is inserted
+  it("never treats a Question-only Note as empty and refuses stale emptyVersion after a Question is inserted", async () => {
+    const staleWriteResults: { isError?: boolean }[] = [];
+    let insertQuestion: (() => Promise<void>) | null = null;
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const version = request.prompt.match(/This note is empty \(version: ([^)]+)\)/)?.[1];
+      if (version && insertQuestion) {
+        await insertQuestion();
+        staleWriteResults.push(
+          (await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId,
+              version,
+              changes: [{ paragraph: "¶0+", text: "Stale summary that must be refused." }],
+            },
+          })) as { isError?: boolean },
+        );
+      }
+      return { kind: "finished", reply: "Checked." };
+    });
+
+    const { core, harbourId, ended } = await written(run.adapter, { client: "codex" });
+
+    // 1. A Note holding only a Question must NOT be offered an emptyVersion.
+    const questionOnlyNote = await core.createMind({ title: "", folderId: harbourId });
+    const questionOnlyClient = await connectToMind(core, questionOnlyNote.id);
+    questionOnlyClient.doc.transact(() => {
+      const q = new Y.XmlElement(QUESTION_BLOCK);
+      q.setAttribute(BLOCK_ID_ATTRIBUTE, "q-existing");
+      q.insert(0, [new Y.XmlText("What did fares cost in 2025?")]);
+      questionOnlyClient.blocks.insert(0, [q]);
+    });
+    await questionOnlyClient.settled();
+    expect(
+      await core.askInNote({ mindId: questionOnlyNote.id, words: "Summarize Harbour" }),
+    ).toMatchObject({ kind: "started" });
+    expect(await ended(1)).toMatchObject({ state: "landed" });
+    expect(run.runs[0]?.prompt ?? "").not.toContain("This note is empty");
+
+    // 2. Empty Note -> emptyVersion issued -> User inserts a Question -> write with stale version refused and Question preserved.
+    const emptyNote = await core.createMind({ title: "Harbour brief", folderId: harbourId });
+    const emptyClient = await connectToMind(core, emptyNote.id);
+    insertQuestion = async () => {
+      emptyClient.doc.transact(() => {
+        const q = new Y.XmlElement(QUESTION_BLOCK);
+        q.setAttribute(BLOCK_ID_ATTRIBUTE, "q-inserted");
+        q.insert(0, [new Y.XmlText("How many crossings ran late?")]);
+        emptyClient.blocks.push([q]);
+      });
+      await emptyClient.settled();
+    };
+    expect(
+      await core.askInNote({ mindId: emptyNote.id, words: "Summarize Harbour" }),
+    ).toMatchObject({ kind: "started" });
+    expect(await ended(2)).toMatchObject({ state: "landed" });
+    expect(run.runs[1]?.prompt ?? "").toMatch(/This note is empty \(version: [^)]+\)/);
+    expect(staleWriteResults).toEqual([expect.objectContaining({ isError: true })]);
+
+    const reopened = await core.openMind(emptyNote.id);
+    const verifyDoc = new Y.Doc();
+    if (reopened.state?.length) Y.applyUpdate(verifyDoc, reopened.state);
+    const blocks = verifyDoc.getXmlFragment(MIND_CONTENT_FIELD).toArray();
+    const questionBlock = blocks.find(
+      (block): block is Y.XmlElement =>
+        block instanceof Y.XmlElement && block.nodeName === QUESTION_BLOCK,
+    );
+    expect(questionBlock).toBeDefined();
+    expect(questionBlock?.toString()).toContain("How many crossings ran late?");
+    expect(readMind(emptyClient).textContent).not.toContain("Stale summary that must be refused.");
   });
 
   // protects=the AI's own mode is heard and kept with the request, so the conversation can say once that it asks nothing; fails_when=a mode that asks nothing goes unsaid

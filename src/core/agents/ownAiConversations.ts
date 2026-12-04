@@ -87,7 +87,7 @@ import type {
   AgentReadNamedRef,
 } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
-import { isNoteConversationClient, SERVER_KEY } from "./clients";
+import { isNoteConversationClient, NOTE_CONVERSATION_SERVERS } from "./clients";
 import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
@@ -101,21 +101,12 @@ import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts
  */
 const CONTROL = /\p{Cc}/u;
 
-/** The MCP server name each own-AI client registers for a Note's conversation. */
-const CONVERSATION_SERVER: Record<OwnAiClient, string> = {
-  "claude-code": SERVER_KEY,
-  codex: "incarnamind_note",
-  opencode: "incarnamind_note",
-  "qwen-code": "incarnamind-note",
-  "kimi-code": SERVER_KEY,
-};
-
 /**
  * IncarnaMind's instructions, added to the agent's own, the same for every request of a
  * conversation: Claude Code keeps the first.
  */
 function instructionsFor(client: OwnAiClient): string {
-  const server = CONVERSATION_SERVER[client];
+  const server = NOTE_CONVERSATION_SERVERS[client];
   return [
     "In this session you work for the User inside IncarnaMind, their app for their Documents and notes. Each message is already the User's full request from a Note's conversation, whose first line gives the Note's mindId (never a waiting handoff, so never call read_request), and the words they selected in it, if any.",
     `Read and change their notes and Documents through IncarnaMind's Tools (its server, ${server}), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.`,

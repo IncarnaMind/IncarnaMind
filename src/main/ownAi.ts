@@ -23,6 +23,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../core/adapters";
+import { NOTE_CONVERSATION_SERVERS } from "../core/agents/clients";
 import type { OwnAiDraftChangeDelta } from "../core/api";
 import {
   endLeftRuns,
@@ -274,7 +275,7 @@ const errorCode = (error: unknown) =>
 const NOTHING_TO_PURGE = /No Claude Code project data found/;
 /** How long deleting a conversation's threads may take Codex. */
 const PURGE_MS = 30_000;
-const SERVER = "incarnamind";
+const SERVER = NOTE_CONVERSATION_SERVERS["claude-code"];
 
 /**
  * The CLI's own categories of a failed request, for words IncarnaMind says; others say nothing.

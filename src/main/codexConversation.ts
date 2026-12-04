@@ -9,7 +9,7 @@ import { realpath } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Writable } from "node:stream";
 import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
-import { SERVER_KEY } from "../core/agents/clients";
+import { NOTE_CONVERSATION_SERVERS, SERVER_KEY } from "../core/agents/clients";
 import { SKILL_NAME } from "../core/agents/skill";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { extractReasoningHeading } from "../shared/reasoningHeading";
@@ -40,7 +40,7 @@ import {
  * gives with the User's own table of that name, whose token, if IncarnaMind's connection wrote one,
  * would stand in for the run's grant. The connection's own is turned off for the run.
  */
-const SERVER = "incarnamind_note";
+const SERVER = NOTE_CONVERSATION_SERVERS.codex;
 /**
  * Disables only IncarnaMind's own skill (already covered by developerInstructions) while keeping
  * every other skill and skill override the User set up.
@@ -227,7 +227,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   let thought = "";
   let thoughtTold = "";
   const tellThought = (saying: string | null) => {
-    if (saying === null || saying === "" || saying === thoughtTold) return;
+    if (saying === null || saying === thoughtTold) return;
     thoughtTold = saying;
     progress?.({ kind: "thinking", text: saying });
   };

@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { REGISTERED_SERVER_NAMES } from "../../src/core/agents/clientDefinitions";
+import { AGENT_TOOLS } from "../../src/core/api";
+import { RESERVED_TOOL_NAMES } from "../../src/core/tools/index";
 import {
   extractReasoningHeading,
   sanitizeReasoningHeading,
 } from "../../src/shared/reasoningHeading";
 
 describe("reasoningHeading", () => {
-  // protects=only short plain reasoning headings pass sanitization, and internal ids, paragraph names, tool names, citation tokens and paths never reach the working line (#3918); fails_when=a clean heading is dropped or an internal token passes through
-  it("keeps plain English and Chinese headings and rejects internal tokens", () => {
+  // protects=only short plain reasoning headings pass sanitization, and paths, registered Tool/server names, Citation handles, and internal ids never reach the working line (#3918); fails_when=a clean heading is dropped or any path, tool, server, handle, or id passes through
+  it("keeps plain English and Chinese headings and rejects paths, tools, servers, handles, and ids", () => {
     expect(sanitizeReasoningHeading("  Comparing   harbour reports  ")).toBe(
       "Comparing harbour reports",
     );
@@ -14,28 +17,64 @@ describe("reasoningHeading", () => {
     expect(sanitizeReasoningHeading("Comparing\u202E harbour\x07 reports")).toBe(
       "Comparing harbour reports",
     );
+    expect(sanitizeReasoningHeading("Searching harbour reports for Q1 and Q2 figures")).toBe(
+      "Searching harbour reports for Q1 and Q2 figures",
+    );
+    expect(sanitizeReasoningHeading("Citing key figures from audit findings (v1.2)")).toBe(
+      "Citing key figures from audit findings (v1.2)",
+    );
+    expect(sanitizeReasoningHeading("Option A: comparing harbour figures")).toBe(
+      "Option A: comparing harbour figures",
+    );
     expect(sanitizeReasoningHeading("A".repeat(150)).length).toBe(120);
 
     for (const leaked of [
+      "Calling search on /workspace/private.pdf",
+      "Using incarnamind",
+      "Handle S=423",
+      "Checking /workspace/private.pdf",
+      "Opening ~/Documents/secret.md",
+      "Opening /Users/dana/report.md",
+      "Inspecting workspace/notes",
+      "Reading 目录/报告",
+      "Reading ./draft",
+      "Reading ../summary",
+      "Reading folder\\draft",
+      "Opening C:\\Users\\dana\\report",
+      "Opening D:/reports/audit",
+      "Checking C:notes",
+      "Checking private.pdf",
+      "Opening v1.summary.docx",
+      "Reading SKILL.md",
+      "Checking report.docx",
       "Listing minds and checking ¶35 against version 1zjm9i7qh1k",
-      "Calling read_mind to inspect the note",
-      "Calling propose_changes now",
       "Using ToolSearch for incarnamind_note",
-      "Checking incarnamind_note for reports",
-      "Checking incarnamind-note for reports",
       "Reading mindId 12345678-1234-1234-1234-1234567890ab",
       "Using folderId abc123",
-      "Checking ~/Documents/secret.md",
-      "Opening /Users/dana/report.md",
       "Adding [cite:abc] to the note",
+      "Checking cite:k7m2p9.3",
+      "Checking k7m2p9.3",
+      "Checking bcdfgh.12",
+      "Checking S:423",
+      "Checking P=12",
+      "Reading doc_8f3a2b1c",
+      "Checking 1zjm9i7qh1k",
+      "Checking a1b2c3d4",
       "mcp__incarnamind_note__read_passages",
     ]) {
       expect(sanitizeReasoningHeading(leaked), leaked).toBe("");
     }
+
+    for (const tool of [...new Set([...AGENT_TOOLS, ...RESERVED_TOOL_NAMES])]) {
+      expect(sanitizeReasoningHeading(`Calling ${tool} now`), tool).toBe("");
+    }
+    for (const server of REGISTERED_SERVER_NAMES) {
+      expect(sanitizeReasoningHeading(`Using ${server}`), server).toBe("");
+    }
   });
 
-  // protects=Codex reasoning summaries show only the latest completed bold heading and never flash partial headings or body prose; fails_when=unclosed bold text, raw reasoning body, or an older heading is returned
-  it("extracts only the latest completed clean bold heading", () => {
+  // protects=Codex reasoning summaries show only the latest completed bold heading, never flash partial headings or body prose, and reset to empty (neutral Thinking) when a newer completed heading is rejected instead of keeping an older heading; fails_when=unclosed bold text leaks or a rejected newer heading keeps showing the earlier heading
+  it("extracts only the latest completed heading and resets to empty when a newer heading is rejected", () => {
     expect(extractReasoningHeading("**Comparing harb")).toBeNull();
     expect(extractReasoningHeading("Plain reasoning without a bold heading.")).toBeNull();
     expect(
@@ -53,6 +92,16 @@ describe("reasoningHeading", () => {
         "**Comparing harbour reports**\n\nChecking figures.\n\n**Writing the sum",
       ),
     ).toBe("Comparing harbour reports");
-    expect(extractReasoningHeading("**Calling read_mind on ¶35**\n\nDetails.")).toBeNull();
+    expect(extractReasoningHeading("**Calling read_mind on ¶35**\n\nDetails.")).toBe("");
+    expect(
+      extractReasoningHeading(
+        "**Comparing harbour reports**\n\nChecking figures.\n\n**Calling search on /workspace/private.pdf**\n\nDetails.",
+      ),
+    ).toBe("");
+    expect(
+      extractReasoningHeading(
+        "**Comparing harbour reports**\n\nChecking figures.\n\n**Handle S=423**\n\nDetails.",
+      ),
+    ).toBe("");
   });
 });

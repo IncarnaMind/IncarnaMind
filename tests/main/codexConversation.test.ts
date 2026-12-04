@@ -1366,4 +1366,57 @@ rl.on("line", (line) => {
     ]);
     expect(afterFirstWrite).toEqual(["read_passages"]);
   });
+
+  // protects=when Codex sends a rejected newer reasoning heading (path, registered tool, server name, or Citation handle) after a clean heading, the live working line through core.askInNote immediately resets to neutral Thinking rather than keeping the older heading; fails_when=the older heading stays pinned or any leaked heading reaches doing.summary
+  it("resets the live working line to neutral Thinking when a newer Codex heading is rejected", async () => {
+    await mode("conv-rejected-heading");
+    const ownAi = createOwnAi({ command: null, codexCommand: "codex", conversations });
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Codex",
+      client: "codex",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    core.on("consent.requested", (request) => {
+      void core.respondToConsent(request.requestId, true);
+    });
+
+    const mind = await core.createMind({ title: "Harbour review" });
+    const turns: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (turn) => turns.push(turn));
+
+    const started = await core.askInNote({ mindId: mind.id, words: "Review the reports" });
+    expect(started.kind).toBe("started");
+    await expect
+      .poll(() => turns.some((turn) => turn.state !== "working"), { timeout: 10_000 })
+      .toBe(true);
+    expect(turns.find((turn) => turn.state !== "working")).toMatchObject({
+      state: "landed",
+      reply: "Summarised safely.",
+    });
+
+    const doings = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
+    const firstClean = doings.findIndex(
+      (doing) => doing?.kind === "thinking" && doing.summary === "Comparing harbour reports",
+    );
+    const resetToNeutral = doings.findIndex(
+      (doing, idx) => idx > firstClean && doing?.kind === "thinking" && doing.summary === undefined,
+    );
+    const secondClean = doings.findIndex(
+      (doing, idx) =>
+        idx > resetToNeutral &&
+        doing?.kind === "thinking" &&
+        doing.summary === "Writing the summary",
+    );
+    expect(firstClean).toBeGreaterThanOrEqual(0);
+    expect(resetToNeutral).toBeGreaterThan(firstClean);
+    expect(secondClean).toBeGreaterThan(resetToNeutral);
+    for (const doing of doings) {
+      if (doing?.kind === "thinking" && doing.summary !== undefined) {
+        expect(doing.summary).not.toMatch(/private\.pdf|workspace|S=423|incarnamind|\bsearch\b/i);
+      }
+    }
+  });
 });

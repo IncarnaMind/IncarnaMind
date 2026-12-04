@@ -68,6 +68,7 @@ import {
   countChanged,
   decideProposals,
   decisionsOn,
+  isEmptyLine,
   NODE_CHARACTER,
   outOfDateProposals,
   pendingProposals,
@@ -10499,15 +10500,21 @@ export function createAgentAccess(
         const own = wrote(pairing, mind.id);
         const note = deps.mindBlocks(mind.id, (blocks) => {
           if (waitingChanges(blocks, () => true) > 0) return null;
-          const tabCount = blocks
-            .toArray()
-            .filter(
-              (block) => block instanceof Y.XmlElement && block.nodeName === NOTE_TAB_NODE,
-            ).length;
-          if (tabCount > 1) return null;
-          return namedNote(blocks, namedWords(pairing, reach, []), namingOf(own));
+          const named = namedNote(blocks, namedWords(pairing, reach, []), namingOf(own));
+          if (!named.paragraphs.every((p) => p.name === "¶0")) return null;
+          const titleBlockId = named.paragraphs[0]?.blockId;
+          const allEmptyOrTitle = blocks.toArray().every((block) => {
+            if (!(block instanceof Y.XmlElement)) return false;
+            if (isEmptyLine(block)) return true;
+            return (
+              titleBlockId !== undefined &&
+              block.nodeName === "heading" &&
+              block.getAttribute(BLOCK_ID_ATTRIBUTE) === titleBlockId
+            );
+          });
+          return allEmptyOrTitle ? named : null;
         });
-        if (note && note.paragraphs.every((p) => p.name === "¶0")) {
+        if (note) {
           emptyVersion = note.version;
         }
       }

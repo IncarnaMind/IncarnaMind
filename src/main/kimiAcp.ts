@@ -14,7 +14,7 @@
  *   per-run switch to disable built-in tools and arbitrary standing MCP servers in `~/.kimi-code/mcp.json`.
  */
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
-import { SERVER_KEY } from "../core/agents/clients";
+import { NOTE_CONVERSATION_SERVERS, SERVER_KEY } from "../core/agents/clients";
 import {
   type AcpConversationRun,
   type AcpPreparedRun,
@@ -28,7 +28,7 @@ import { formatAcpFirstPrompt, replaceWorkspaceSettingsFile } from "./acpManaged
 import { object } from "./agentCommand";
 
 /** Per-session server name in Kimi Code Note conversations. */
-export const KIMI_NOTE_SERVER = SERVER_KEY;
+export const KIMI_NOTE_SERVER = NOTE_CONVERSATION_SERVERS["kimi-code"];
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 

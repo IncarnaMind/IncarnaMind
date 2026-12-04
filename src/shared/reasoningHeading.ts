@@ -1,52 +1,92 @@
 /**
  * Extracts and guards a single-line heading from a model's reasoning summary for the live
  * working line, so Codex's section headings replace bare "Thinking" without leaking raw internal
- * details (Tool names, ids, paragraph markers, version hashes or file paths; #3918).
+ * details (Tool or server names, ids, Citation handles, paragraph markers, version hashes, or file
+ * paths; #3918).
  */
+
+import { REGISTERED_SERVER_NAMES } from "../core/agents/clientDefinitions";
+import { AGENT_TOOLS } from "../core/api";
+import { RESERVED_TOOL_NAMES } from "../core/tools/index";
 
 const MAX_HEADING_CHARS = 120;
 
 const CONTROL_OR_BIDI = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu;
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const TOOL_AND_SERVER_NAMES = [
+  ...new Set([
+    ...AGENT_TOOLS,
+    ...RESERVED_TOOL_NAMES,
+    ...REGISTERED_SERVER_NAMES,
+    "ToolSearch",
+    "exec_command",
+    "shell_command",
+    "apply_patch",
+    "write_stdin",
+    "view_image",
+    "multi_tool_use",
+  ]),
+];
+
 const INTERNAL_LEAK = new RegExp(
   [
+    // Paragraph markers and internal parameter/field names.
     "¶\\d+",
-    "\\b(?:mindId|folderId|passageId|documentId|toolCallId|pairingId|conversationId|threadId)\\b",
-    "\\b(?:read_mind|list_minds|propose_changes|create_mind|read_passages|check_mind|check_mind_yourself|report_check|check_citations|read_request|save_as_word|hand_over_file|list_sorting|propose_sorting|publish_canvas|update_canvas|read_canvas|read_deck|propose_deck_changes|run_analysis|show_citation|ToolSearch)\\b",
+    "\\b(?:mindId|folderId|passageId|documentId|toolCallId|pairingId|conversationId|threadId|turnId|itemId|requestId|blockId|callId|sessionId|canvasId)\\b",
+    // Every registered IncarnaMind Tool, server name of any program, and built-in agent tool name.
+    `\\b(?:${TOOL_AND_SERVER_NAMES.map(escapeRegExp).join("|")})\\b`,
     "\\bmcp__",
-    "\\bincarnamind[_-]note\\b",
+    // Citation tags, key=value handles (e.g. S=423, P=12, id=abc), and letter:number handles.
+    "\\[cite:",
+    "\\bcite:",
+    "\\b[A-Za-z][A-Za-z0-9_-]{0,12}=[A-Za-z0-9_.:-]+",
+    "\\b[SPC][:#]\\d+\\b",
+    // UUIDs, version hashes, prefixed internal ids, and opaque mixed-alphanumeric ids/hashes.
     "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
     "\\bversion\\s+[a-z0-9]{6,}\\b",
-    "\\[cite:",
-    "(?:^|\\s)(?:~/|/(?:Users|home|tmp|var|private|etc|opt|Applications)/|[A-Za-z]:\\\\)",
+    "\\b(?:doc|mind|folder|group|psg|passage|conv|turn|msg|call|req|pair|plan|cite|blk|block|tab|chk|run|rs|item)[_-][a-z0-9_-]{2,}\\b",
+    "\\b(?=[a-z0-9]*\\d)(?=[a-z0-9]*[a-z])[a-z0-9]{8,}\\b",
+    // Paths: leading slash/tilde, slash segment, backslash segment, Windows drive letter, or file name with extension.
+    "(?:^|[\\s\"'(\\[{`])~?/[^\\s]",
+    "[\\p{L}\\p{N}_.-]+/[\\p{L}\\p{N}_.-]+",
+    "\\\\[^\\s]|[^\\s]\\\\",
+    "\\b[A-Za-z]:(?:[\\\\/\\S]|$)",
+    "(?:^|[\\s\"'(\\[{`/@\\\\])[\\w-]+(?:\\.[\\w-]+)*\\.[A-Za-z][A-Za-z0-9]{1,5}\\b",
   ].join("|"),
-  "i",
+  "iu",
 );
+
+// Case-sensitive sentence Citation handle (`k7m2p9.3`, `bcdfgh.12`) without matching prose.
+const SENTENCE_HANDLE = /\b[a-z2-9]{5,6}\.[1-9]\d{0,4}\b/;
 
 /**
  * Returns a clean single-line heading suitable for the live working line, or `""` when empty or
- * containing internal tool/id/path references.
+ * containing internal tool/server/id/handle/path references.
  */
 export function sanitizeReasoningHeading(summary: string | null | undefined): string {
   if (!summary) return "";
   const cleaned = summary.replace(CONTROL_OR_BIDI, " ").replace(/\s+/gu, " ").trim();
-  if (cleaned === "" || INTERNAL_LEAK.test(cleaned)) return "";
+  if (cleaned === "" || INTERNAL_LEAK.test(cleaned) || SENTENCE_HANDLE.test(cleaned)) return "";
   if (cleaned.length <= MAX_HEADING_CHARS) return cleaned;
   return `${cleaned.slice(0, MAX_HEADING_CHARS - 1).trimEnd()}…`;
 }
 
 /**
  * Extracts the latest completed Markdown bold heading (`**Heading**`) from a Codex reasoning
- * summary stream, or `null` until a clean heading is present.
+ * summary stream: returns `null` when no completed heading has appeared yet, the sanitized heading
+ * when clean, or `""` when the newest completed heading was rejected (so the live line resets to
+ * neutral "Thinking" rather than keeping an older heading).
  */
 export function extractReasoningHeading(summary: string): string | null {
-  let latest: string | null = null;
+  let latestRaw: string | null = null;
   for (const line of summary.split(/\r?\n/)) {
     const trimmed = line.trim();
     const match = /^\*\*([^*\n]+)\*\*(?:\s|$)/.exec(trimmed);
     if (!match?.[1]) continue;
-    const clean = sanitizeReasoningHeading(match[1]);
-    if (clean !== "") latest = clean;
+    latestRaw = match[1];
   }
-  return latest;
+  if (latestRaw === null) return null;
+  return sanitizeReasoningHeading(latestRaw);
 }
