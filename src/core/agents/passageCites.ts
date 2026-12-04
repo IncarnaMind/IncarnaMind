@@ -12,6 +12,7 @@ import { targetHash } from "../../shared/proposals";
 import type { Database } from "../storage";
 import { CITE_ALPHABET, randomCiteCode } from "./citations";
 import {
+  MAX_SHORT_HANDLE_SENTENCES,
   passageCheckSeed,
   SHORT_CITE_BIGRAM_SET,
   SHORT_NUMBER_STAND_IN,
@@ -71,8 +72,11 @@ export interface PassagePlace {
 
 export interface PassageCiteEntry {
   handle: string;
-  /** Monotonic per-pairing Passage number (`P` in `[:P.Sxx]`, #4065). */
-  number: number;
+  /**
+   * Monotonic per-pairing Passage number (`P` in `[:P.Sxx]`), or `null` when the Passage has more
+   * than `MAX_SHORT_HANDLE_SENTENCES` (421) sentences and keeps `[cite:xxxxxx.S]` (#4065).
+   */
+  number: number | null;
   pairingId: string;
   passageId: string;
   contentHash: string;
@@ -81,7 +85,7 @@ export interface PassageCiteEntry {
   place?: PassagePlace;
   /** 2-letter check bigram for sentence `sentenceNumber` of this Passage (#4065). */
   checkOf: (sentenceNumber: number) => string;
-  /** Self-contained short Citation handle (`[:P.Sxx]`) for sentence `sentenceNumber` (#4065). */
+  /** Citation handle for sentence `sentenceNumber`: `[:P.Sxx]` up to 421 sentences, else `[cite:xxxxxx.S]` (#4065). */
   shortTag: (sentenceNumber: number) => string;
 }
 
@@ -182,15 +186,24 @@ export function sentenceTag(handle: string, index: number): string {
 /** As long as every handle, for weighing a result before its Passages get theirs. */
 export const HANDLE_STAND_IN = "0".repeat(RUN_PREFIX_LENGTH + PASSAGE_CODE_LENGTH);
 
+const citeTagOf = (
+  entry: Pick<PassageCiteEntry, "handle" | "number" | "spans" | "checkOf">,
+  sentenceNumber: number,
+): string =>
+  entry.number !== null && entry.spans.length <= MAX_SHORT_HANDLE_SENTENCES
+    ? shortSentenceTag(entry.number, sentenceNumber, entry.checkOf(sentenceNumber))
+    : sentenceTag(entry.handle, sentenceNumber);
+
 /**
- * Renders `fullText.slice(windowStart, windowEnd)` with `[:P.Sxx] ` prefixed before every
- * sentence span lying completely inside `[windowStart, windowEnd]` (#4065).
+ * Renders `fullText.slice(windowStart, windowEnd)` with `[:P.Sxx] ` (or `[cite:xxxxxx.S] ` for
+ * Passages over 421 sentences) prefixed before every sentence span lying completely inside
+ * `[windowStart, windowEnd]` (#4065).
  */
 export function formatCitedWindow(
   fullText: string,
   windowStart: number,
   windowEnd: number,
-  entry: Pick<PassageCiteEntry, "number" | "spans" | "checkOf">,
+  entry: Pick<PassageCiteEntry, "handle" | "number" | "spans" | "checkOf">,
   ellipsis = false,
 ): string {
   const start = Math.max(0, windowStart);
@@ -202,7 +215,7 @@ export function formatCitedWindow(
     if (span.start >= end) break;
     if (span.start < start || span.end > end) continue;
     out += fullText.slice(cursor, span.start);
-    out += `${shortSentenceTag(entry.number, span.index, entry.checkOf(span.index))} `;
+    out += `${citeTagOf(entry, span.index)} `;
     cursor = span.start;
   }
   out += fullText.slice(cursor, end);
@@ -211,13 +224,14 @@ export function formatCitedWindow(
 }
 
 /**
- * Prefixes each matched sentence inside a Transcript's `timedText` with its `[:P.Sxx] ` handle,
- * placing the first handle before the line's `[time speaker] ` mark and any later sentence
- * handles at their sentence boundary within the turn (#4065).
+ * Prefixes each matched sentence inside a Transcript's `timedText` with its `[:P.Sxx] ` (or
+ * `[cite:xxxxxx.S] ` for Passages over 421 sentences) handle, placing the first handle before the
+ * line's `[time speaker] ` mark and any later sentence handles at their sentence boundary within
+ * the turn (#4065).
  */
 export function formatCitedTimedText(
   timedText: string,
-  entry: Pick<PassageCiteEntry, "number" | "spans" | "checkOf">,
+  entry: Pick<PassageCiteEntry, "handle" | "number" | "spans" | "checkOf">,
 ): string {
   const lines = timedText.split("\n");
   let nextSpan = 0;
@@ -237,7 +251,7 @@ export function formatCitedTimedText(
           if (taggedFirst) break;
           continue;
         }
-        const tag = shortSentenceTag(entry.number, span.index, entry.checkOf(span.index));
+        const tag = citeTagOf(entry, span.index);
         if (!taggedFirst && body.slice(0, at).trim() === "") {
           out = `${tag} ${prefix}${body.slice(0, at + span.text.length)}`;
           taggedFirst = true;
@@ -673,6 +687,13 @@ export function createPassageCiteRegistry(options?: {
     return resolveEntry(store, entry, index, passageOf);
   };
 
+  /**
+   * Resolves a short handle `[:P.Sxx]` inside `pairingId`'s own store only. Rejects `S > 421` and
+   * Passages whose sentence count exceeds `MAX_SHORT_HANDLE_SENTENCES` (421), which keep legacy
+   * `[cite:xxxxxx.S]` handles. Known limit: a handle from another pairing's session can match this
+   * pairing's own Passage at the same `P` with probability 1 in 422; it can only ever resolve to
+   * this pairing's own Passage within its own scope (#4065).
+   */
   const resolveShort = (
     pairingId: string,
     passageNumber: number,
@@ -685,6 +706,7 @@ export function createPassageCiteRegistry(options?: {
       passageNumber < 1 ||
       !Number.isInteger(index) ||
       index < 1 ||
+      index > MAX_SHORT_HANDLE_SENTENCES ||
       !SHORT_CITE_BIGRAM_SET.has(check)
     ) {
       return { status: "unknown" };
@@ -693,20 +715,32 @@ export function createPassageCiteRegistry(options?: {
     if (!store) return { status: "unknown" };
     const entry = store.byNumber.get(passageNumber);
     if (!entry) return { status: "unknown" };
+    if (entry.spans !== null && entry.spans.length > MAX_SHORT_HANDLE_SENTENCES) {
+      return { status: "unknown" };
+    }
     const expected = shortCiteCheck(entry.pairingId, entry.passageId, entry.contentHash, index);
     if (check !== expected) return { status: "unknown" };
-    return resolveEntry(store, entry, index, passageOf);
+    const resolved = resolveEntry(store, entry, index, passageOf);
+    if (
+      resolved.status === "ok" &&
+      entry.spans !== null &&
+      entry.spans.length > MAX_SHORT_HANDLE_SENTENCES
+    ) {
+      return { status: "unknown" };
+    }
+    return resolved;
   };
 
   const publicEntry = (
-    entry: StoredEntry & { number: number },
+    entry: StoredEntry,
     spans: readonly PassageSentenceSpan[],
   ): PassageCiteEntry => {
+    const number = spans.length <= MAX_SHORT_HANDLE_SENTENCES ? entry.number : null;
     const seed = passageCheckSeed(entry.pairingId, entry.passageId, entry.contentHash);
     const checkOf = (sentenceNumber: number) => shortCiteCheckFromSeed(seed, sentenceNumber);
-    return {
+    const out: PassageCiteEntry = {
       handle: entry.handle,
-      number: entry.number,
+      number,
       pairingId: entry.pairingId,
       passageId: entry.passageId,
       contentHash: entry.contentHash,
@@ -714,9 +748,9 @@ export function createPassageCiteRegistry(options?: {
       spans,
       ...(entry.place && { place: entry.place }),
       checkOf,
-      shortTag: (sentenceNumber: number) =>
-        shortSentenceTag(entry.number, sentenceNumber, checkOf(sentenceNumber)),
+      shortTag: (sentenceNumber: number) => citeTagOf(out, sentenceNumber),
     };
+    return out;
   };
 
   return {
@@ -733,6 +767,7 @@ export function createPassageCiteRegistry(options?: {
     ): PassageCiteEntry {
       const store = storeOf(pairingId);
       const spans = citeSpansOf(fullText);
+      const usesShort = spans.length <= MAX_SHORT_HANDLE_SENTENCES;
       const textHash = passageTextHash(fullText, spans);
       const k = keyOf(passageId, contentHash, textHash);
       const existing = store.byKey.get(k);
@@ -740,7 +775,7 @@ export function createPassageCiteRegistry(options?: {
         existing.spans = spans;
         if (!existing.place && place) existing.place = place;
         let upgraded = false;
-        if (existing.number === null) {
+        if (usesShort && existing.number === null) {
           existing.number = nextNumberFor(pairingId, store);
           store.byNumber.set(existing.number, existing);
           upgraded = true;
@@ -749,13 +784,13 @@ export function createPassageCiteRegistry(options?: {
         if (upgraded && storage) {
           pendingInserts.set(pendingKey(pairingId, existing.handle), existing);
         }
-        return publicEntry(existing as StoredEntry & { number: number }, spans);
+        return publicEntry(existing, spans);
       }
       const handle = nextHandleFor(pairingId, store);
-      const number = nextNumberFor(pairingId, store);
+      const number = usesShort ? nextNumberFor(pairingId, store) : null;
       const at = now();
       const lastUsed = store.nextUse++;
-      const entry: StoredEntry & { number: number } = {
+      const entry: StoredEntry = {
         handle,
         number,
         pairingId,
@@ -769,7 +804,7 @@ export function createPassageCiteRegistry(options?: {
       };
       store.byKey.set(k, entry);
       store.byHandle.set(handle, entry);
-      store.byNumber.set(number, entry);
+      if (number !== null) store.byNumber.set(number, entry);
       if (storage) {
         pendingInserts.set(pendingKey(pairingId, handle), entry);
       }

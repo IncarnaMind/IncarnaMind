@@ -12,6 +12,7 @@ import {
   createPassageCiteRegistry,
   MAX_ENTRIES_PER_PAIRING,
 } from "../../src/core/agents/passageCites";
+import { passageCheckSeed, SHORT_CITE_BIGRAMS } from "../../src/core/agents/shortCiteHandles";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { everySentence } from "../../src/core/answers/checks/sentences";
 import { migrate, openDatabase } from "../../src/core/storage";
@@ -515,12 +516,24 @@ describe("persistent sentence Citation handles (#4040)", () => {
     const agentA = await connectLegacyAgent(connA.launch);
     const agentB = await connectLegacyAgent(connB.launch);
 
+    const foundA = structured<SearchOut>(
+      await agentA.callTool({ name: "search", arguments: { query: "spring tides", cited: true } }),
+    );
+    const handleA = handlesIn(foundA.passages[0]?.text ?? "")[0] ?? "";
+    expect(handleA).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
+
     const foundB = structured<SearchOut>(
       await agentB.callTool({ name: "search", arguments: { query: "spring tides", cited: true } }),
     );
     const passageB = foundB.passages[0];
     if (!passageB) throw new Error("Expected passage for Agent B.");
     const handleB = handlesIn(passageB.text)[0] ?? "";
+    // Known 1-in-422 cross-pairing collision at the same Passage number is tested deterministically
+    // below; when random UUIDs happen to match here, flip the check bigram for the unknown-cite slot.
+    const unknownHandle =
+      handleA !== handleB
+        ? handleA
+        : `[:1.1${SHORT_CITE_BIGRAMS.find((b) => b !== handleA.slice(-3, -1)) ?? "aa"}]`;
     const mintedB = structured<{ citations: { cite: string | null }[] }>(
       await agentB.callTool({
         name: "cite",
@@ -539,30 +552,13 @@ describe("persistent sentence Citation handles (#4040)", () => {
       "Harbour.md",
       "# Harbour\n\nNorth pier holds 14 boats every summer.\n",
     );
-    const beaconPath = await writeSourceFile(
-      sources,
-      "Beacon.md",
-      "# Beacon\n\nOuter beacon blinks every six seconds.\n",
-    );
-    const [harbor, beacon] = await addAndProcess(core, [harborPath, beaconPath]);
-    if (!harbor || !beacon) throw new Error("Harbour or Beacon wasn't added.");
+    const [harbor] = await addAndProcess(core, [harborPath]);
+    if (!harbor) throw new Error("Harbour wasn't added.");
     await core.assignDocumentGroup(harbor.id, coast.id);
-    await core.assignDocumentGroup(beacon.id, coast.id);
     const foundHarbor = structured<SearchOut>(
       await agentB.callTool({ name: "search", arguments: { query: "North pier", cited: true } }),
     );
     const validHandleB = handlesIn(foundHarbor.passages[0]?.text ?? "")[0] ?? "";
-
-    // Index three Passages under Agent A so `handleA` sits at Passage number 3 (never issued to
-    // Agent B, which only indexed Passages 1 and 2), avoiding a 1-in-422 random bigram match with
-    // Agent B's own `[:1.1xx]` handle (#4065).
-    await agentA.callTool({ name: "search", arguments: { query: "spring tides", cited: true } });
-    await agentA.callTool({ name: "search", arguments: { query: "North pier", cited: true } });
-    const foundA = structured<SearchOut>(
-      await agentA.callTool({ name: "search", arguments: { query: "Outer beacon", cited: true } }),
-    );
-    const handleA = handlesIn(foundA.passages[0]?.text ?? "")[0] ?? "";
-    expect(handleA).toMatch(/^\[:3\.1[a-z]{2}\]$/);
 
     await writeFile(filePath, TIDES_UPDATED, "utf8");
     await core.reconcileDocuments();
@@ -606,7 +602,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
           results: [
             { n: 1, verdict: "supported", cites: [validHandleB] },
             { n: 2, verdict: "supported", cites: [validHandleB, "[cite:zz9999.1]"] },
-            { n: 3, verdict: "supported", cites: [handleA] },
+            { n: 3, verdict: "supported", cites: [unknownHandle] },
             { n: 4, verdict: "supported", cites: [] },
             { n: 5, verdict: "supported", cites: [tokenB] },
           ],
@@ -670,7 +666,7 @@ describe("persistent sentence Citation handles (#4040)", () => {
           mindId: noteMade.mindId,
           task: nextTask.task,
           results: [
-            { n: 1, verdict: "supported", cites: [handleA] },
+            { n: 1, verdict: "supported", cites: [unknownHandle] },
             { n: 2, verdict: "supported", cites: [handleB] },
           ],
         },
@@ -688,6 +684,172 @@ describe("persistent sentence Citation handles (#4040)", () => {
     await agentA.close();
     await agentB.close();
     await core.close();
+  });
+
+  // protects=when a short handle from pairing A matches pairing B's own Passage at the same number (known 1-in-422 cross-pairing collision), it resolves strictly to B's own in-scope Passage and never to anything B may not read (#4065); fails_when=B resolves A's handle to A's out-of-scope or walled Passage
+  it("resolves a colliding cross-pairing short handle strictly to B's own Passage and never to anything B may not read (#4065)", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const openCore = async () =>
+      startCore(dataDir, {
+        keychain,
+        agents: await agentsAdapter(dataDir),
+      });
+
+    const core1 = await openCore();
+    const vault = await core1.createLibraryGroup({ name: "Private Vault", description: "" });
+    await core1.updateLibraryGroup(vault.id, {
+      name: vault.name,
+      description: vault.description,
+      keepInside: true,
+    });
+    const coast = await core1.createLibraryGroup({ name: "Public Coast", description: "" });
+    const vaultPath = await writeSourceFile(
+      sources,
+      "Vault.md",
+      "Vault reserve is 914200 dollars.",
+    );
+    const coastPath = await writeSourceFile(sources, "Coast.md", "Coast reserve is 1800 dollars.");
+    const [vaultDoc, coastDoc] = await addAndProcess(core1, [vaultPath, coastPath]);
+    if (!vaultDoc || !coastDoc) throw new Error("Expected both Vault and Coast Documents.");
+    await core1.assignDocumentGroup(vaultDoc.id, vault.id);
+    await core1.assignDocumentGroup(coastDoc.id, coast.id);
+    await core1.setAgentsEnabled(true);
+    await core1.close();
+
+    // Find a pairing id `pair-N` whose check seed on Coast's Passage #1 matches `pair-a`'s seed
+    // on Vault's Passage #1 (the exact 1-in-422 cross-pairing collision).
+    const pairAId = "pair-a";
+    let pairBId = "";
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      const vaultRow = db.get<{ id: string }>(
+        "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position ASC LIMIT 1",
+        [vaultDoc.id],
+      );
+      const coastRow = db.get<{ id: string }>(
+        "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position ASC LIMIT 1",
+        [coastDoc.id],
+      );
+      if (!vaultRow || !coastRow) throw new Error("Expected indexed passages for Vault and Coast.");
+      const seedA = passageCheckSeed(pairAId, vaultRow.id, vaultDoc.contentHash);
+      for (let k = 1; k < 5000; k++) {
+        const candidate = `pair-${k}`;
+        if (passageCheckSeed(candidate, coastRow.id, coastDoc.contentHash) === seedA) {
+          pairBId = candidate;
+          break;
+        }
+      }
+      expect(pairBId).not.toBe("");
+      const ts = "2026-04-15T10:00:00.000Z";
+      db.run(
+        `INSERT INTO agent_pairings (id, name, folder_ids, client, propose, share_tag_names, created_at, updated_at)
+         VALUES (?, ?, ?, NULL, 1, 1, ?, ?), (?, ?, ?, NULL, 1, 1, ?, ?)`,
+        [
+          pairAId,
+          "Agent A",
+          JSON.stringify([vault.id]),
+          ts,
+          ts,
+          pairBId,
+          "Agent B",
+          JSON.stringify([coast.id]),
+          ts,
+          ts,
+        ],
+      );
+    } finally {
+      db.close();
+    }
+    await keychain.set(`agent-pairing:${pairAId}`, "im_test_token_pair_a_0000000000000001");
+    await keychain.set(`agent-pairing:${pairBId}`, "im_test_token_pair_b_0000000000000002");
+
+    const core2 = await openCore();
+    await core2.allowDataFlow("agents", `agent:${pairAId}`);
+    await core2.allowDataFlow("agents", `agent:${pairBId}`);
+    const agentA = await connectLegacyAgent(await core2.getAgentLaunch(pairAId));
+    const agentB = await connectLegacyAgent(await core2.getAgentLaunch(pairBId));
+    try {
+      // Agent A indexes Vault (walled, outside Agent B's scope) as its Passage 1.
+      const foundA = structured<SearchOut>(
+        await agentA.callTool({ name: "search", arguments: { query: "914200", cited: true } }),
+      );
+      const handleA = handlesIn(foundA.passages[0]?.text ?? "")[0] ?? "";
+      expect(handleA).toMatch(/^\[:1\.1[a-z]{2}\]$/);
+
+      // Before Agent B indexes its own Passage 1, Agent A's handle is unknown to Agent B.
+      const beforeB = structured<{ citations: { cite: string; check: string }[] }>(
+        await agentB.callTool({
+          name: "check_citations",
+          arguments: { text: `Claim ${handleA}.` },
+        }),
+      );
+      expect(beforeB.citations[0]?.check).not.toBe("found");
+
+      // Agent B indexes Coast (its own in-scope Document) as its Passage 1: exact same handle string.
+      const foundB = structured<SearchOut>(
+        await agentB.callTool({ name: "search", arguments: { query: "1800", cited: true } }),
+      );
+      const handleB = handlesIn(foundB.passages[0]?.text ?? "")[0] ?? "";
+      expect(handleB).toBe(handleA);
+
+      // Using Agent A's colliding handle under Agent B resolves strictly to B's own Coast Passage,
+      // and never discloses or cites Vault.
+      const checkedB = structured<{
+        citations: { cite: string; check: string; document?: string }[];
+      }>(
+        await agentB.callTool({
+          name: "check_citations",
+          arguments: { text: `Reserve check ${handleA}.` },
+        }),
+      );
+      expect(checkedB.citations[0]).toMatchObject({ cite: handleA, check: "found" });
+      expect(JSON.stringify(checkedB)).not.toContain("Vault");
+      expect(JSON.stringify(checkedB)).not.toContain("914200");
+
+      const shownB = structured<{ shown: boolean; document?: string }>(
+        await agentB.callTool({ name: "show_citation", arguments: { cite: handleA } }),
+      );
+      expect(shownB).toMatchObject({ shown: true, document: "Coast" });
+      expect(JSON.stringify(shownB)).not.toContain("Vault");
+
+      const createdB = structured<CreatedOut>(
+        await agentB.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Colliding Handle Check",
+            folderId: coast.id,
+            markdown: `Reserve figure ${handleA}.`,
+          },
+        }),
+      );
+      const clientB = await connectToMind(core2, createdB.mindId);
+      const citationsB: { documentId?: string; quote?: string }[] = [];
+      try {
+        await clientB.settled();
+        readMind(clientB).descendants((node) => {
+          if (node.type.name === CITATION_NODE) {
+            citationsB.push({
+              documentId:
+                typeof node.attrs.documentId === "string" ? node.attrs.documentId : undefined,
+              quote: typeof node.attrs.quote === "string" ? node.attrs.quote : undefined,
+            });
+          }
+        });
+      } finally {
+        clientB.doc.destroy();
+      }
+      expect(citationsB).toHaveLength(1);
+      expect(citationsB[0]?.documentId).toBe(coastDoc.id);
+      expect(citationsB[0]?.quote).toBe("Coast reserve is 1800 dollars.");
+      expect(JSON.stringify(citationsB)).not.toContain("Vault");
+      expect(JSON.stringify(citationsB)).not.toContain("914200");
+    } finally {
+      await agentA.close();
+      await agentB.close();
+      await core2.close();
+    }
   });
 
   // protects=when sentence splitting changes across restarts on identical Passage text, an old handle.2 returns changed instead of silently pointing at a shifted sentence (#4040); fails_when=report_check marks the sentence supported on the wrong shifted sentence

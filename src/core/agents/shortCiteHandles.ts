@@ -5,6 +5,15 @@
  * `(H + 5 * S) mod 422` where `H` is portable synchronous SHA-256 over Passage-level values
  * `(pairingId, passageId, contentHash)`. Because `gcd(5, 422) = 1`, every change to `S` within a
  * Passage (for `S` in `1..421`) and every change to `xx` is caught by construction.
+ *
+ * Known limits:
+ * - A Passage with more than `MAX_SHORT_HANDLE_SENTENCES` (421) sentences does not use the short
+ *   form at all: all its sentences keep the legacy `[cite:xxxxxx.S]` handles so `S = 1` and
+ *   `S = 423` never share a check bigram.
+ * - A handle from another pairing's session can match this pairing's own Passage at the same
+ *   number `P` with probability 1 in 422. It can only ever resolve to this pairing's own Passage
+ *   within its own scope, never to another pairing's Passage, and handles are not carried between
+ *   pairings by the app.
  */
 
 const BIGRAM_LIST =
@@ -41,6 +50,12 @@ const BIGRAM_LIST =
  */
 export const SHORT_CITE_BIGRAMS: readonly string[] = BIGRAM_LIST.split(" ");
 export const SHORT_CITE_BIGRAM_SET: ReadonlySet<string> = new Set(SHORT_CITE_BIGRAMS);
+
+/**
+ * Maximum sentences a Passage may hold to use `[:P.Sxx]` handles (421): above this count, `S` and
+ * `S + 422` would share a check bigram, so the whole Passage keeps legacy `[cite:xxxxxx.S]` handles (#4065).
+ */
+export const MAX_SHORT_HANDLE_SENTENCES = SHORT_CITE_BIGRAMS.length - 1;
 
 /**
  * Minimum stand-in Passage number and check bigram for weighing a result before indexing Passages.

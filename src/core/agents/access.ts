@@ -218,11 +218,13 @@ import {
   createPassageCiteRegistry,
   formatCitedTimedText,
   formatCitedWindow,
+  HANDLE_STAND_IN,
   type PassageCiteLookup,
   type PassageCiteRegistry,
   type PassagePlace,
   type PassageSentenceSpan,
   sentenceSpansOf,
+  sentenceTag,
 } from "./passageCites";
 import {
   type DocumentHits,
@@ -307,7 +309,11 @@ import {
   sheetEntryKeys,
   sheetNameOfCellRef,
 } from "./sheetParts";
-import { SHORT_CHECK_STAND_IN, shortSentenceTag } from "./shortCiteHandles";
+import {
+  MAX_SHORT_HANDLE_SENTENCES,
+  SHORT_CHECK_STAND_IN,
+  shortSentenceTag,
+} from "./shortCiteHandles";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
@@ -3758,11 +3764,15 @@ export function createAgentAccess(
       // Measured with a handle as long as a real one, so a Passage the result leaves out takes none.
       const indexed =
         measuringStandIn !== undefined
-          ? {
-              number: measuringStandIn,
-              spans: citeSpansOf(passage.text),
-              checkOf: () => SHORT_CHECK_STAND_IN,
-            }
+          ? (() => {
+              const spans = citeSpansOf(passage.text);
+              return {
+                handle: HANDLE_STAND_IN,
+                number: spans.length <= MAX_SHORT_HANDLE_SENTENCES ? measuringStandIn : null,
+                spans,
+                checkOf: () => SHORT_CHECK_STAND_IN,
+              };
+            })()
           : passageCites.indexPassage(
               pairing.id,
               passage.passageId,
@@ -5208,7 +5218,9 @@ export function createAgentAccess(
     const standIn = (passage: WindowedPassage, index: number) =>
       deps.notCited(passage.passageId)
         ? null
-        : shortSentenceTag(standInNumber, index, SHORT_CHECK_STAND_IN);
+        : citeSpansOf(passage.text).length <= MAX_SHORT_HANDLE_SENTENCES
+          ? shortSentenceTag(standInNumber, index, SHORT_CHECK_STAND_IN)
+          : sentenceTag(HANDLE_STAND_IN, index);
     const none =
       read === 0 ? [] : phrases.filter((_, index) => !held.has(index)).map((phrase) => phrase.text);
     const build = (

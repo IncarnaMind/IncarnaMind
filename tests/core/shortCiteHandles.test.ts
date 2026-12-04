@@ -16,10 +16,12 @@ import {
 import {
   citeSpansOf,
   createPassageCiteRegistry,
+  formatCitedWindow,
   passageTextHash,
 } from "../../src/core/agents/passageCites";
 import { DEFAULT_RESULT_BOUND, resultFits } from "../../src/core/agents/resultBound";
 import {
+  MAX_SHORT_HANDLE_SENTENCES,
   SHORT_CITE_BIGRAM_SET,
   SHORT_CITE_BIGRAMS,
   sha256,
@@ -251,28 +253,34 @@ describe("short Citation handles (#4065)", () => {
     // 1. In-memory registry: eviction + forgetPairing never recycle a Passage number.
     const mem = createPassageCiteRegistry({ maxPerPairing: 3, runPrefix: "aa" });
     const memSeen = new Set<number>();
-    const expectFreshNumber = (n: number) => {
+    const expectFreshNumber = (n: number | null): number => {
+      expect(n).not.toBeNull();
+      if (n === null) throw new Error("Expected Passage number.");
       expect(memSeen.has(n)).toBe(false);
       memSeen.add(n);
+      return n;
     };
     const m1 = mem.indexPassage("pair-mem", "p-1", "h-1", "First sentence.");
     const m2 = mem.indexPassage("pair-mem", "p-2", "h-2", "Second sentence.");
     const m3 = mem.indexPassage("pair-mem", "p-3", "h-3", "Third sentence.");
     const m4 = mem.indexPassage("pair-mem", "p-4", "h-4", "Fourth sentence.");
     expect([m1.number, m2.number, m3.number, m4.number]).toEqual([1, 2, 3, 4]);
-    for (const n of [m1.number, m2.number, m3.number, m4.number]) expectFreshNumber(n);
+    const n1 = expectFreshNumber(m1.number);
+    expectFreshNumber(m2.number);
+    expectFreshNumber(m3.number);
+    expectFreshNumber(m4.number);
 
     // Re-indexing evicted p-1 gets a brand-new higher number; old number 1 stays dead.
-    expect(mem.resolveShort("pair-mem", m1.number, 1, m1.checkOf(1))).toEqual({
+    expect(mem.resolveShort("pair-mem", n1, 1, m1.checkOf(1))).toEqual({
       status: "unknown",
     });
     const m1Again = mem.indexPassage("pair-mem", "p-1", "h-1", "First sentence.");
     expect(m1Again.number).toBe(5);
-    expectFreshNumber(m1Again.number);
+    const n1Again = expectFreshNumber(m1Again.number);
 
     // forgetPairing in memory keeps the high-water mark so numbers 1..5 never return.
     mem.forgetPairing("pair-mem");
-    expect(mem.resolveShort("pair-mem", m1Again.number, 1, m1Again.checkOf(1))).toEqual({
+    expect(mem.resolveShort("pair-mem", n1Again, 1, m1Again.checkOf(1))).toEqual({
       status: "unknown",
     });
     const afterForgetMem = mem.indexPassage("pair-mem", "p-10", "h-10", "After forget.");
@@ -290,7 +298,9 @@ describe("short Citation handles (#4065)", () => {
       const newId = () => `00000000-0000-4000-8000-${String(idSeq++).padStart(12, "0")}`;
       const allocated = new Set<number>();
       let highest = 0;
-      const record = (n: number) => {
+      const record = (n: number | null) => {
+        expect(n).not.toBeNull();
+        if (n === null) throw new Error("Expected Passage number.");
         expect(allocated.has(n)).toBe(false);
         expect(n).toBeGreaterThan(highest);
         allocated.add(n);
@@ -1260,6 +1270,152 @@ describe("short Citation handles (#4065)", () => {
     } finally {
       await agent.close();
       await core2.close();
+    }
+  });
+
+  // protects=Passages up to 421 sentences use `[:P.Sxx]` handles while Passages with 422 or 423+ sentences do not use the short form at all and keep legacy `[cite:xxxxxx.S]` handles on every sentence (#4065); fails_when=a >421-sentence Passage emits `[:P.Sxx]` handles (allowing S=1 and S=423 to share a check bigram) or fails to resolve its legacy handles
+  it("uses [:P.Sxx] at 421 sentences and keeps legacy [cite:xxxxxx.S] for all sentences at 422 and 423 sentences", async () => {
+    expect(MAX_SHORT_HANDLE_SENTENCES).toBe(421);
+    const makePassage = (count: number) =>
+      Array.from({ length: count }, (_, i) => `Row ${i + 1} holds.`).join(" ");
+    const text421 = makePassage(421);
+    const text422 = makePassage(422);
+    const text423 = makePassage(423);
+    expect(citeSpansOf(text421)).toHaveLength(421);
+    expect(citeSpansOf(text422)).toHaveLength(422);
+    expect(citeSpansOf(text423)).toHaveLength(423);
+
+    const reg = createPassageCiteRegistry({ runPrefix: "lg" });
+
+    // 421 sentences: uses short handles [:1.Sxx] with 421 distinct check bigrams.
+    const e421 = reg.indexPassage("pair-long", "p-421", "h-421", text421);
+    expect(e421.number).toBe(1);
+    const checks421 = new Set<string>();
+    for (let s = 1; s <= 421; s++) {
+      const tag = e421.shortTag(s);
+      expect(tag).toMatch(new RegExp(`^\\[:1\\.${s}[a-z]{2}\\]$`));
+      checks421.add(e421.checkOf(s));
+    }
+    expect(checks421.size).toBe(421);
+    const rendered421 = formatCitedWindow(text421, 0, text421.length, e421);
+    expect(rendered421).toContain(e421.shortTag(1));
+    expect(rendered421).toContain(e421.shortTag(421));
+    expect(rendered421).not.toContain("[cite:");
+    expect(reg.resolveShort("pair-long", 1, 1, e421.checkOf(1))).toMatchObject({
+      status: "ok",
+      quote: "Row 1 holds.",
+    });
+    expect(reg.resolveShort("pair-long", 1, 421, e421.checkOf(421))).toMatchObject({
+      status: "ok",
+      quote: "Row 421 holds.",
+    });
+    expect(reg.resolveShort("pair-long", 1, 422, e421.checkOf(422))).toEqual({
+      status: "unknown",
+    });
+
+    // 422 sentences: no short number allocated; every sentence keeps [cite:xxxxxx.S].
+    const e422 = reg.indexPassage("pair-long", "p-422", "h-422", text422);
+    expect(e422.number).toBeNull();
+    const rendered422 = formatCitedWindow(text422, 0, text422.length, e422);
+    expect(rendered422).not.toMatch(/\[:\d+\.\d+[a-z]{2}\]/);
+    expect(e422.shortTag(1)).toBe(`[cite:${e422.handle}.1]`);
+    expect(e422.shortTag(422)).toBe(`[cite:${e422.handle}.422]`);
+    expect(rendered422).toContain(`[cite:${e422.handle}.1] Row 1 holds.`);
+    expect(rendered422).toContain(`[cite:${e422.handle}.422] Row 422 holds.`);
+    expect(reg.resolve("pair-long", e422.handle, 1)).toMatchObject({
+      status: "ok",
+      quote: "Row 1 holds.",
+    });
+    expect(reg.resolve("pair-long", e422.handle, 422)).toMatchObject({
+      status: "ok",
+      quote: "Row 422 holds.",
+    });
+    expect(reg.resolveShort("pair-long", 2, 1, e422.checkOf(1))).toEqual({ status: "unknown" });
+
+    // 423 sentences: no short number allocated; sentence 1 and sentence 423 both keep legacy handles
+    // and never collide or resolve via [:P.Sxx].
+    const e423 = reg.indexPassage("pair-long", "p-423", "h-423", text423);
+    expect(e423.number).toBeNull();
+    const rendered423 = formatCitedWindow(text423, 0, text423.length, e423);
+    expect(rendered423).not.toMatch(/\[:\d+\.\d+[a-z]{2}\]/);
+    expect(e423.shortTag(1)).toBe(`[cite:${e423.handle}.1]`);
+    expect(e423.shortTag(423)).toBe(`[cite:${e423.handle}.423]`);
+    expect(rendered423).toContain(`[cite:${e423.handle}.1] Row 1 holds.`);
+    expect(rendered423).toContain(`[cite:${e423.handle}.423] Row 423 holds.`);
+    expect(reg.resolve("pair-long", e423.handle, 1)).toMatchObject({
+      status: "ok",
+      quote: "Row 1 holds.",
+    });
+    expect(reg.resolve("pair-long", e423.handle, 423)).toMatchObject({
+      status: "ok",
+      quote: "Row 423 holds.",
+    });
+    expect(reg.resolveShort("pair-long", 2, 423, e423.checkOf(423))).toEqual({
+      status: "unknown",
+    });
+
+    // Next normal Passage takes monotonic number 2 (the 422- and 423-sentence Passages took none).
+    const afterLong = reg.indexPassage("pair-long", "p-next", "h-next", "Short passage.");
+    expect(afterLong.number).toBe(2);
+
+    // End-to-end through core + MCP: a single-Passage Document with 423 sentences emits legacy
+    // `[cite:xxxxxx.S]` handles on read_passages and resolves them cleanly in create_mind.
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const keychain = createMemoryKeychain();
+    const core = await startCore(dataDir, {
+      keychain,
+      agents: await agentsAdapter(dataDir),
+    });
+    try {
+      const coast = await core.createLibraryGroup({ name: "Coast", description: "" });
+      // Short sentences fit inside a single Passage while exceeding 421 sentences.
+      const dense423 = ["First!", ...Array.from({ length: 421 }, () => "A!"), "Last!"].join(" ");
+      expect(citeSpansOf(dense423)).toHaveLength(423);
+      const docPath = await writeSourceFile(sources, "LongPassage.md", dense423);
+      const [doc] = await addAndProcess(core, [docPath]);
+      if (!doc) throw new Error("LongPassage wasn't added.");
+      await core.assignDocumentGroup(doc.id, coast.id);
+      await core.setAgentsEnabled(true);
+      const conn = await core.connectAgent({
+        name: "Long Reader",
+        folderIds: [coast.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(conn.launch);
+      try {
+        const read = structured<{ passages: { text: string }[] }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { documentId: doc.id, cited: true },
+          }),
+        );
+        expect(read.passages).toHaveLength(1);
+        const textOut = read.passages[0]?.text ?? "";
+        expect(textOut).not.toMatch(/\[:\d+\.\d+[a-z]{2}\]/);
+        const h1 = textOut.match(/(\[cite:[a-z2-9]{6}\.1\]) First!/)?.[1] ?? "";
+        const h423 = textOut.match(/(\[cite:[a-z2-9]{6}\.423\]) Last!/)?.[1] ?? "";
+        expect(h1).toMatch(/^\[cite:[a-z2-9]{6}\.1\]$/);
+        expect(h423).toMatch(/^\[cite:[a-z2-9]{6}\.423\]$/);
+
+        const created = structured<{ mindId: string; found: number; citations: unknown[] }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Long Passage Citations",
+              folderId: coast.id,
+              markdown: `First fact ${h1}. Last fact ${h423}.`,
+            },
+          }),
+        );
+        expect(created).toMatchObject({ found: 2, citations: [] });
+        const quotes = (await inspectCitations(core, created.mindId)).citations.map((c) => c.quote);
+        expect(quotes).toEqual(["First!", "Last!"]);
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
     }
   });
 });
