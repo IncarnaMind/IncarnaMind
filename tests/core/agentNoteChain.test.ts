@@ -35,7 +35,7 @@ interface Proposed {
   outline?: string[];
   outlineLeft?: string;
   found: number;
-  citations: { cite: string; check: string }[];
+  citations: { cite: string; check: string; text?: string }[];
 }
 
 interface ReadResult {
@@ -2263,8 +2263,8 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     120_000,
   );
 
-  // protects=when an in-app run replaces a paragraph with an unnamed block (e.g. horizontal rule) and the window applies it, a bare ¶+ hits the second bareAddUnknown refusal truthfully instead of misplacing; fails_when=the second refusal path is dead or misplaces before the rule
-  it("F5: reaches the second bareAddUnknown refusal when the last change's paragraph becomes unnamed after window apply", async () => {
+  // protects=replacing a paragraph with a horizontal rule keeps it named so ¶+ lands after it (#4033), while a lost endedAt block id still hits the bareAddUnknown refusal truthfully instead of misplacing; fails_when=a rule stays unnamed or the bareAddUnknown refusal path is dead
+  it("F5: continues with ¶+ after an applied rule and reaches bareAddUnknown when endedAt is missing", async () => {
     const doc = new Y.Doc();
     const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
     for (const [id, text] of [
@@ -2286,6 +2286,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       createdAt: "2026-11-01T00:00:00.000Z",
       updatedAt: "2026-11-01T00:00:00.000Z",
     };
+    const versions = new Map<string, ToldVersionsState>();
     let seq = 0;
     const access = accessAnswering(
       { asked: false, reason: "not-ready" },
@@ -2307,6 +2308,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
         minds: () => [mind],
         mindBlocks: (_id, look) => look(fragment),
         editMind: (_id, change) => change(fragment),
+        versions,
         newId: () => `f5-${++seq}`,
       },
       {
@@ -2333,18 +2335,33 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       decideProposals(fragment, () => true, "accept");
     });
 
+    // The horizontal rule keeps ¶2 after window apply, so ¶+ lands right after it as ¶3 (#4033).
+    const afterRule = await access.proposeChanges({
+      mindId: "m-f5",
+      version: step1.version,
+      changes: [{ paragraph: "¶+", text: "After rule." }],
+    });
+    expect(afterRule.status).toBe("applied");
+    expect(afterRule.wrote).toBe("¶3");
+
+    // When the recorded endedAt block id is absent from the Note, ¶+ still refuses with bareAddUnknown.
+    for (const state of versions.values()) {
+      for (const entry of state.told) {
+        if (entry.version === afterRule.version) entry.endedAt = "missing-block-id";
+      }
+    }
     await expect(
       access.proposeChanges({
         mindId: "m-f5",
-        version: step1.version,
-        changes: [{ paragraph: "¶+", text: "After rule." }],
+        version: afterRule.version,
+        changes: [{ paragraph: "¶+", text: "Lost anchor." }],
       }),
     ).rejects.toThrow(translate("en", "agents.propose.bareAddUnknown"));
 
     const step2 = await access.proposeChanges({
       mindId: "m-f5",
-      version: step1.version,
-      changes: [{ paragraph: "¶end+", text: "After rule." }],
+      version: afterRule.version,
+      changes: [{ paragraph: "¶end+", text: "At end." }],
     });
     expect(step2.status).toBe("applied");
     doc.destroy();
@@ -4065,4 +4082,838 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       doc.destroy();
     }
   });
+});
+
+describe("Note chain tables, unknown Citations, and named non-prose Blocks (#4033)", () => {
+  // protects=heading, paragraph, list, colon lead-in, full-width pipes, multiple tables, and money+Citation cells sent together in one propose_changes call become real headings, paragraphs, lists, and tables on both untitled and titled empty Notes while mismatched delimiter widths stay refused; fails_when=a valid table following other text is refused as unmade rows, swallowed into a list item, or downgraded to plain pipe paragraphs
+  it("writes mixed heading, paragraph, list, colon, full-width pipe, and multi-table changes into empty and titled Notes", async () => {
+    const { core, agent, folder, documents } = await setup(
+      [],
+      [
+        {
+          name: "Audit-A.md",
+          text: "Cedarbrook operating budget reached $5,840,200 with 93.8% fleet availability.",
+        },
+        {
+          name: "Audit-B.md",
+          text: "Redstone operating budget reached $7,120,400 with 89.2% crane availability.",
+        },
+      ],
+    );
+    const readA = structured<{ passages: { text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: documents[0]?.id, cited: true },
+      }),
+    );
+    const readB = structured<{ passages: { text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: documents[1]?.id, cited: true },
+      }),
+    );
+    const citeA = /\[cite:[a-z0-9.]+\]/.exec(readA.passages[0]?.text ?? "")?.[0] ?? "";
+    const citeB = /\[cite:[a-z0-9.]+\]/.exec(readB.passages[0]?.text ?? "")?.[0] ?? "";
+    expect(citeA).not.toBe("");
+    expect(citeB).not.toBe("");
+
+    async function freshNote(initial: JSONContent[]) {
+      const m = await core.createMind({ folderId: folder.id });
+      const c = await connectToMind(core, m.id);
+      writeMind(c, initial);
+      await c.settled();
+      const v = (await readNamed(agent, m.id)).version ?? "";
+      return { mind: m, client: c, version: v };
+    }
+
+    const shapes: {
+      name: string;
+      text: string;
+      expectedTypes: string[];
+      expectedCitations?: number;
+    }[] = [
+      {
+        name: "heading + paragraph + table with blank line above header",
+        text: "## Comparison\n\nTwo ports side by side.\n\n| Port | Budget |\n| --- | --- |\n| Cedarbrook | $5,840,200 |\n| Redstone | $7,120,400 |",
+        expectedTypes: ["heading", "paragraph", "table"],
+      },
+      {
+        name: "heading + paragraph + table without blank line above header",
+        text: "## Comparison\nTwo ports side by side.\n| Port | Budget |\n| --- | --- |\n| Cedarbrook | $5,840,200 |\n| Redstone | $7,120,400 |",
+        expectedTypes: ["heading", "paragraph", "table"],
+      },
+      {
+        name: "English colon sentence directly above header row (no blank line)",
+        text: "## Summary\nKey audited figures:\n| Port | Availability |\n| --- | --- |\n| Cedarbrook | 93.8% |\n| Redstone | 89.2% |",
+        expectedTypes: ["heading", "paragraph", "table"],
+      },
+      {
+        name: "Chinese full-width colon directly above header row (no blank line)",
+        text: "## 对比结论\n两份报告的核心数据如下：\n| 港口 | 预算 |\n| --- | --- |\n| Cedarbrook | $5,840,200 |\n| Redstone | $7,120,400 |",
+        expectedTypes: ["heading", "paragraph", "table"],
+      },
+      {
+        name: "list item directly above header row (no blank line)",
+        text: "## Notes\n- Cedarbrook has higher availability\n- Redstone has the larger budget\n| Port | Budget |\n| --- | --- |\n| Cedarbrook | $5,840,200 |\n| Redstone | $7,120,400 |",
+        expectedTypes: ["heading", "bulletList", "table"],
+      },
+      {
+        name: "two tables in one change",
+        text: "## Budgets\n\n| Port | Budget |\n| --- | --- |\n| Cedarbrook | $5,840,200 |\n\n## Availability\n\n| Port | Rate |\n| --- | --- |\n| Redstone | 89.2% |",
+        expectedTypes: ["heading", "table", "heading", "table"],
+      },
+      {
+        name: "full-width pipes (｜) in Chinese comparison table",
+        text: "## 港口对比\n\n以下是两份审计报告的对比：\n｜指标｜Cedarbrook｜Redstone｜\n｜---｜---｜---｜\n｜预算｜$5,840,200｜$7,120,400｜\n｜可用率｜93.8%｜89.2%｜",
+        expectedTypes: ["heading", "paragraph", "table"],
+      },
+      {
+        name: "table cells holding both money amounts and Citation tokens",
+        text: `## Cited comparison\n\nVerified figures from both audits.\n\n| Port | Budget | Availability |\n| --- | --- | --- |\n| Cedarbrook | $5,840,200 ${citeA} | 93.8% ${citeA} |\n| Redstone | $7,120,400 ${citeB} | 89.2% ${citeB} |`,
+        expectedTypes: ["heading", "paragraph", "table"],
+        expectedCitations: 2,
+      },
+    ];
+
+    for (const kind of ["untitled", "titled"] as const) {
+      for (const shape of shapes) {
+        const initial =
+          kind === "untitled" ? [note("")] : [heading(1, "FY2025 Audit Comparison"), note("")];
+        const { mind: m, client: c, version } = await freshNote(initial);
+        const res = structured<Proposed>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: m.id,
+              version,
+              changes: [{ paragraph: "¶0+", text: shape.text }],
+            },
+          }),
+        );
+        expect(res.status, `${kind} / ${shape.name}`).toBe("applied");
+        if (shape.expectedCitations !== undefined) {
+          expect(res.found, `${kind} / ${shape.name} citations`).toBe(shape.expectedCitations);
+        }
+        await c.settled();
+        const docJson = readMind(c).toJSON() as JSONContent;
+        const blockTypes = (docJson.content ?? [])
+          .filter(
+            (node) =>
+              !(
+                node.type === "paragraph" &&
+                (node.content ?? []).every((child) => (child.text ?? "").trim() === "")
+              ),
+          )
+          .map((node) => node.type);
+        const expected =
+          kind === "titled" ? ["heading", ...shape.expectedTypes] : shape.expectedTypes;
+        expect(blockTypes, `${kind} / ${shape.name}`).toEqual(expected);
+      }
+    }
+
+    // A delimiter row with the wrong number of columns stays refused (both ASCII and full-width pipes).
+    for (const bad of [
+      "## Bad width\n\n| A | B | C |\n| --- | --- |\n| 1 | 2 | 3 |",
+      "## 宽竖线列数不匹配\n\n｜甲｜乙｜丙｜\n｜---｜---｜\n｜1｜2｜3｜",
+    ]) {
+      const { mind: m, version } = await freshNote([note("")]);
+      const msg = refusal(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: m.id,
+            version,
+            changes: [{ paragraph: "¶0+", text: bad }],
+          },
+        }),
+      );
+      expect(msg).toContain("make no table");
+    }
+  }, 120_000);
+
+  // protects=unknown Citation tokens and handles answer with exact paragraph name and either out-of-range sentence bounds or a unique distance-1 in-scope candidate (never auto-substituted, never leaking walled/unshared/other-pairing/workings Citations, and never suggesting at distance >= 2); fails_when=an agent has to re-read the whole Note to find or fix an unknown Citation, a near match is auto-substituted, or a walled/other-pairing Citation leaks
+  it("answers unknown Citation handles and tokens with exact fixes, paragraph names, and strict distance-1 / scope limits", async () => {
+    const { core, agent, folder, documents } = await setup(
+      [],
+      [
+        {
+          name: "Harbour.md",
+          text: [
+            "North pier handles twelve cargo ferries each morning.",
+            "South pier closes whenever gale warnings exceed forty knots.",
+            "East slipway opens at dawn for pilot launches.",
+          ].join(" "),
+        },
+        {
+          name: "Solo.md",
+          text: "Beacon light flashes green every four seconds.",
+        },
+        {
+          name: "Workings.md",
+          text: "Internal scratch estimate says twelve ferries run daily.",
+        },
+      ],
+    );
+    const harbourDoc = documents[0];
+    const soloDoc = documents[1];
+    const workingsDoc = documents[2];
+    if (!harbourDoc || !soloDoc || !workingsDoc) throw new Error("Expected three test documents.");
+    await core.setNotCited(workingsDoc.id, true);
+
+    // A second Folder outside this agent's reach, and a second pairing that CAN reach it.
+    const secretFolder = await core.createLibraryGroup({ name: "Walled", description: "Private." });
+    const secretSource = await createSourceFolder();
+    const secretPath = await writeSourceFile(
+      secretSource,
+      "Secret.md",
+      "Private merger price is ninety million dollars.",
+    );
+    const [secretDoc] = await addAndProcess(core, [secretPath]);
+    if (!secretDoc) throw new Error("Expected secret document.");
+    await core.assignDocumentGroup(secretDoc.id, secretFolder.id);
+    const otherPairing = await core.connectAgent({
+      name: "OtherAgent",
+      folderIds: [secretFolder.id],
+      propose: true,
+    });
+    const otherAgent = await connectLegacyAgent(otherPairing.launch);
+
+    const readHarbour = structured<{ passages: { passageId: string; text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: harbourDoc.id, cited: true },
+      }),
+    );
+    const readSolo = structured<{ passages: { passageId: string; text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: soloDoc.id, cited: true },
+      }),
+    );
+    const readWorkings = structured<{ passages: { passageId: string; text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: workingsDoc.id, cited: true },
+      }),
+    );
+    const readSecretOther = structured<{ passages: { passageId: string; text: string }[] }>(
+      await otherAgent.callTool({
+        name: "read_passages",
+        arguments: { documentId: secretDoc.id, cited: true },
+      }),
+    );
+    const harbourHandle =
+      /\[cite:([a-z2-9]{6})\.1\]/.exec(readHarbour.passages[0]?.text ?? "")?.[1] ?? "";
+    const soloHandle =
+      /\[cite:([a-z2-9]{6})\.1\]/.exec(readSolo.passages[0]?.text ?? "")?.[1] ?? "";
+    const workingsHandle =
+      /\[cite:([a-z2-9]{6})\.1\]/.exec(readWorkings.passages[0]?.text ?? "")?.[1] ?? "";
+    const secretHandle =
+      /\[cite:([a-z2-9]{6})\.1\]/.exec(readSecretOther.passages[0]?.text ?? "")?.[1] ?? "";
+    expect(harbourHandle).toHaveLength(6);
+    expect(soloHandle).toHaveLength(6);
+    expect(secretHandle).toHaveLength(6);
+
+    const mintedOut = structured<{ citations: { cite: string | null }[] }>(
+      await agent.callTool({
+        name: "cite",
+        arguments: {
+          citations: [
+            {
+              passageId: readHarbour.passages[0]?.passageId ?? "",
+              quote: "North pier handles twelve cargo ferries each morning.",
+            },
+          ],
+        },
+      }),
+    );
+    const mintedTag = mintedOut.citations[0]?.cite ?? "";
+    const mintedToken = /^\[cite:([a-z2-9]{8})\]$/.exec(mintedTag)?.[1] ?? "";
+    expect(mintedToken).toHaveLength(8);
+
+    const secretMintedOut = structured<{ citations: { cite: string | null }[] }>(
+      await otherAgent.callTool({
+        name: "cite",
+        arguments: {
+          citations: [
+            {
+              passageId: readSecretOther.passages[0]?.passageId ?? "",
+              quote: "Private merger price is ninety million dollars.",
+            },
+          ],
+        },
+      }),
+    );
+    const secretToken =
+      /^\[cite:([a-z2-9]{8})\]$/.exec(secretMintedOut.citations[0]?.cite ?? "")?.[1] ?? "";
+    expect(secretToken).toHaveLength(8);
+
+    const flipChar = (ch: string) => (ch === "a" ? "b" : "a");
+    const subOne = (s: string) => flipChar(s[0] ?? "a") + s.slice(1);
+    const transposeEnd = (s: string) => {
+      const n = s.length;
+      if (s[n - 2] !== s[n - 1]) return `${s.slice(0, n - 2)}${s[n - 1]}${s[n - 2]}`;
+      return `${s[1]}${s[0]}${s.slice(2)}`;
+    };
+
+    const typoHandleSub = `[cite:${subOne(harbourHandle)}.2]`;
+    const typoHandleDel = `[cite:${harbourHandle.slice(0, -1)}.2]`;
+    const typoHandleIns = `[cite:${harbourHandle}z.2]`;
+    const typoHandleDropDot = `[cite:${harbourHandle}2]`;
+    const typoHandleSep = `[cite:${harbourHandle}-2]`;
+    const typoHandleDist2 = `[cite:${flipChar(harbourHandle[0] ?? "a")}${flipChar(harbourHandle[1] ?? "a")}${harbourHandle.slice(2)}.2]`;
+    const typoTokenSub = `[cite:${subOne(mintedToken)}]`;
+    const typoTokenTranspose = `[cite:${transposeEnd(mintedToken)}]`;
+    const typoTokenDel = `[cite:${mintedToken.slice(0, -1)}]`;
+    const typoTokenIns = `[cite:${mintedToken}z]`;
+    const typoTokenDist2 = `[cite:${flipChar(mintedToken[0] ?? "a")}${flipChar(mintedToken[1] ?? "a")}${mintedToken.slice(2)}]`;
+    const otherPairingNearHandle = `[cite:${subOne(secretHandle)}.1]`;
+    const otherPairingNearToken = `[cite:${subOne(secretToken)}]`;
+    const outOfRangeMulti = `[cite:${harbourHandle}.7]`;
+    const outOfRangeOne = `[cite:${soloHandle}.2]`;
+
+    // 1. Multi-paragraph + table propose_changes: paragraph names pinpoint each broken Citation,
+    //    allowing a one-shot targeted fix on ¶3 without re-reading the Note.
+    const m = await core.createMind({ folderId: folder.id });
+    const c = await connectToMind(core, m.id);
+    writeMind(c, [note("")]);
+    await c.settled();
+    const initialRead = await readNamed(agent, m.id);
+
+    const firstWrite = structured<
+      Proposed & { citations: { cite: string; check: string; text?: string }[] }
+    >(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: initialRead.version,
+          changes: [
+            {
+              paragraph: "¶0+",
+              text: [
+                "## Harbour Briefing",
+                "",
+                `North pier handles twelve ferries [cite:${harbourHandle}.1].`,
+                "",
+                `South pier closes during severe gales ${typoHandleSub}.`,
+                "",
+                `East slipway opens early ${outOfRangeMulti}.`,
+                "",
+                "| Pier | Note |",
+                "| --- | --- |",
+                `| Beacon | Green flash ${outOfRangeOne} |`,
+                `| Cargo | Morning schedule ${typoTokenSub} |`,
+              ].join("\n"),
+            },
+          ],
+        },
+      }),
+    );
+    expect(firstWrite.status).toBe("applied");
+    expect(firstWrite.found).toBe(1);
+
+    const byCite = new Map(firstWrite.citations.map((item) => [item.cite, item]));
+    const subReport = byCite.get(typoHandleSub);
+    expect(subReport?.check).toBe("unknown");
+    expect(subReport?.text).toContain("In ¶2:");
+    expect(subReport?.text).toContain(`[cite:${harbourHandle}.2]`);
+    expect(subReport?.text).toContain(
+      "South pier closes whenever gale warnings exceed forty knots.",
+    );
+    expect(subReport?.text).toContain("If this is not the sentence you meant, read that paragraph");
+
+    const rangeMultiReport = byCite.get(outOfRangeMulti);
+    expect(rangeMultiReport?.check).toBe("unknown");
+    expect(rangeMultiReport?.text).toContain("In ¶3:");
+    expect(rangeMultiReport?.text).toContain("1–3");
+    expect(rangeMultiReport?.text).toContain(`[cite:${harbourHandle}.1]`);
+    expect(rangeMultiReport?.text).toContain(`[cite:${harbourHandle}.3]`);
+    expect(rangeMultiReport?.text).toContain("Harbour");
+
+    const rangeOneReport = byCite.get(outOfRangeOne);
+    expect(rangeOneReport?.check).toBe("unknown");
+    expect(rangeOneReport?.text).toContain("only 1 sentence");
+    expect(rangeOneReport?.text).toContain(`[cite:${soloHandle}.1]`);
+    expect(rangeOneReport?.text).toMatch(/^In ¶\d+:/);
+
+    const tokenSubReport = byCite.get(typoTokenSub);
+    expect(tokenSubReport?.check).toBe("unknown");
+    expect(tokenSubReport?.text).toContain(mintedTag);
+    expect(tokenSubReport?.text).toContain("North pier handles twelve cargo ferries each morning.");
+    expect(tokenSubReport?.text).toContain(
+      "If this is not the sentence you meant, read that paragraph",
+    );
+    expect(tokenSubReport?.text).toMatch(/^In ¶\d+:/);
+
+    // Never auto-substituted: only the 1 valid Citation landed on the Note.
+    await c.settled();
+    const afterFirst = readMind(c).toJSON() as JSONContent;
+    const countCitations = (node: JSONContent): number =>
+      (node.type === "citation" ? 1 : 0) +
+      (node.content ?? []).reduce((sum, child) => sum + countCitations(child), 0);
+    expect(countCitations(afterFirst)).toBe(1);
+
+    // Targeted fix on ¶2 ONLY using the version returned by firstWrite (NO read_mind call!).
+    const fixedP2 = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: firstWrite.version,
+          changes: [
+            {
+              paragraph: "¶2",
+              text: `South pier closes during severe gales [cite:${harbourHandle}.2].`,
+            },
+          ],
+        },
+      }),
+    );
+    expect(fixedP2.status).toBe("applied");
+    expect(fixedP2.found).toBe(1);
+    await c.settled();
+    expect(countCitations(readMind(c).toJSON() as JSONContent)).toBe(2);
+
+    // 2. All other distance-1 forms (del, ins, drop-dot, wrong-sep, transpose) + distance >= 2 + other pairing isolation.
+    const m2 = await core.createMind({ folderId: folder.id });
+    const c2 = await connectToMind(core, m2.id);
+    writeMind(c2, [note("")]);
+    await c2.settled();
+    const r2 = await readNamed(agent, m2.id);
+    const secondWrite = structured<
+      Proposed & { citations: { cite: string; check: string; text?: string }[] }
+    >(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m2.id,
+          version: r2.version,
+          changes: [
+            {
+              paragraph: "¶0+",
+              text: [
+                `Del handle ${typoHandleDel}.`,
+                `Ins handle ${typoHandleIns}.`,
+                `Drop dot ${typoHandleDropDot}.`,
+                `Wrong sep ${typoHandleSep}.`,
+                `Dist2 handle ${typoHandleDist2}.`,
+                `Transpose token ${typoTokenTranspose}.`,
+                `Del token ${typoTokenDel}.`,
+                `Ins token ${typoTokenIns}.`,
+                `Dist2 token ${typoTokenDist2}.`,
+                `Other handle ${otherPairingNearHandle}.`,
+                `Other token ${otherPairingNearToken}.`,
+              ].join("\n\n"),
+            },
+          ],
+        },
+      }),
+    );
+    const byCite2 = new Map(secondWrite.citations.map((item) => [item.cite, item]));
+    for (const tag of [typoHandleDel, typoHandleIns, typoHandleDropDot, typoHandleSep]) {
+      expect(byCite2.get(tag)?.text, tag).toContain(`[cite:${harbourHandle}.2]`);
+      expect(byCite2.get(tag)?.text, tag).toContain(
+        "South pier closes whenever gale warnings exceed forty knots.",
+      );
+    }
+    for (const tag of [typoTokenTranspose, typoTokenDel, typoTokenIns]) {
+      expect(byCite2.get(tag)?.text, tag).toContain(mintedTag);
+    }
+    expect(byCite2.get(typoHandleDist2)?.text).not.toContain(harbourHandle);
+    expect(byCite2.get(typoTokenDist2)?.text).not.toContain(mintedToken);
+    expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain(secretHandle);
+    expect(byCite2.get(otherPairingNearHandle)?.text).not.toContain("Private merger");
+    expect(byCite2.get(otherPairingNearToken)?.text).not.toContain(secretToken);
+    expect(byCite2.get(otherPairingNearToken)?.text).not.toContain("Private merger");
+
+    // 3. check_citations also gives near advice on unknown tokens/handles.
+    const checked = structured<{ citations: { cite: string; check: string; text?: string }[] }>(
+      await agent.callTool({
+        name: "check_citations",
+        arguments: { text: `Draft claim ${typoTokenSub} and ${typoHandleSub}.` },
+      }),
+    );
+    expect(checked.citations.find((each) => each.cite === typoTokenSub)?.text).toContain(mintedTag);
+    expect(checked.citations.find((each) => each.cite === typoHandleSub)?.text).toContain(
+      `[cite:${harbourHandle}.2]`,
+    );
+
+    // 4. Move Solo.md into the walled Folder: neither exact handle/token nor distance-1 typo may leak it.
+    await core.assignDocumentGroup(soloDoc.id, secretFolder.id);
+    const walledTypo = `[cite:${subOne(soloHandle)}.1]`;
+    const workingsTypo = workingsHandle ? `[cite:${subOne(workingsHandle)}.1]` : "";
+    const walledChecked = structured<{
+      citations: { cite: string; check: string; text?: string }[];
+    }>(
+      await agent.callTool({
+        name: "check_citations",
+        arguments: {
+          text: `Walled near ${walledTypo} and range ${outOfRangeOne}${workingsTypo ? ` and ${workingsTypo}` : ""}.`,
+        },
+      }),
+    );
+    for (const item of walledChecked.citations) {
+      expect(item.text ?? "").not.toContain(soloHandle);
+      expect(item.text ?? "").not.toContain("Beacon light");
+      expect(item.text ?? "").not.toContain("Solo");
+      expect(item.text ?? "").not.toContain("Internal scratch estimate");
+    }
+
+    // 5. Chinese wording (zh-CN): near suggestion, out-of-range, and paragraph prefix.
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const mZh = await core.createMind({ folderId: folder.id });
+    const cZh = await connectToMind(core, mZh.id);
+    writeMind(cZh, [note("")]);
+    await cZh.settled();
+    const rZh = await readNamed(agent, mZh.id);
+    const zhWrite = structured<
+      Proposed & { citations: { cite: string; check: string; text?: string }[] }
+    >(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mZh.id,
+          version: rZh.version,
+          changes: [
+            {
+              paragraph: "¶0+",
+              text: `第一段内容。\n\n第二段有错别标识 ${typoHandleSub}。\n\n第三段越界 ${outOfRangeMulti}。`,
+            },
+          ],
+        },
+      }),
+    );
+    const zhSub = zhWrite.citations.find((item) => item.cite === typoHandleSub);
+    expect(zhSub?.text).toContain("在 ¶2 中：");
+    expect(zhSub?.text).toContain(`[cite:${harbourHandle}.2]`);
+    expect(zhSub?.text).toContain("如果这不是你要引用的句子");
+    const zhRange = zhWrite.citations.find((item) => item.cite === outOfRangeMulti);
+    expect(zhRange?.text).toContain("在 ¶3 中：");
+    expect(zhRange?.text).toContain("1–3 句");
+
+    await otherAgent.close();
+  }, 120_000);
+
+  // protects=near Citation advice is strictly suppressed when 2+ in-scope candidates are at distance 1, or when the exact token belongs to a walled/unshared Document; fails_when=an ambiguous typo suggests one of two candidates or a walled token leaks a neighbor
+  it("suggests no near Citation when two in-scope candidates sit at distance 1, or when the exact token is walled", async () => {
+    const inScopeQuote1 = "Cedarbrook berth depth is twelve metres.";
+    const inScopeQuote2 = "Redstone berth depth is fourteen metres.";
+    const walledQuote = "Confidential reserve is eighty million.";
+    const keptByToken = new Map([
+      [
+        "ab23cd4e",
+        {
+          token: "ab23cd4e",
+          pairingId: "pairing",
+          passageId: "p-1",
+          documentId: "doc-in",
+          documentName: "Port A",
+          contentHash: "h1",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+          quote: inScopeQuote1,
+        },
+      ],
+      [
+        "ab23cd4f",
+        {
+          token: "ab23cd4f",
+          pairingId: "pairing",
+          passageId: "p-2",
+          documentId: "doc-in",
+          documentName: "Port A",
+          contentHash: "h1",
+          pageFrom: 2,
+          pageTo: 2,
+          location: null,
+          quote: inScopeQuote2,
+        },
+      ],
+      [
+        "ab23cd4g",
+        {
+          token: "ab23cd4g",
+          pairingId: "pairing",
+          passageId: "p-wall",
+          documentId: "doc-walled",
+          documentName: "Secret",
+          contentHash: "h2",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+          quote: walledQuote,
+        },
+      ],
+    ]);
+
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["doc-in"],
+        liveDocuments: () => [
+          { id: "doc-in", name: "Port A", contentHash: "h1", folderId: "coast", kind: "markdown" },
+          {
+            id: "doc-walled",
+            name: "Secret",
+            contentHash: "h2",
+            folderId: "walled",
+            kind: "markdown",
+          },
+        ],
+        recheck: (input) => ({
+          check: "found",
+          checkReason: null,
+          contentHash: input.documentId === "doc-in" ? "h1" : "h2",
+          passageId: input.quote === inScopeQuote1 ? "p-1" : "p-2",
+          pageFrom: input.pageFrom,
+          pageTo: input.pageTo,
+          location: input.location ?? null,
+        }),
+        citations: {
+          documentsOf: () => new Set(["doc-in"]),
+          find: (_pairingId, token) => keptByToken.get(token) ?? null,
+          near: (_pairingId, token) =>
+            [...keptByToken.values()].filter(
+              (each) => each.token !== token && each.token.slice(0, 7) === token.slice(0, 7),
+            ),
+          mint: () => {
+            throw new Error("unused");
+          },
+        },
+      },
+    );
+
+    // 2 in-scope candidates (`ab23cd4e` and `ab23cd4f`) at distance 1 from `ab23cd4h`: suggest NEITHER.
+    const ambiguous = await access.checkCitations({ text: "Ambiguous [cite:ab23cd4h]." });
+    const ambReport = ambiguous.citations[0];
+    expect(ambReport?.check).toBe("unknown");
+    expect(ambReport?.text).not.toContain("ab23cd4e");
+    expect(ambReport?.text).not.toContain("ab23cd4f");
+    expect(ambReport?.text).not.toContain("Cedarbrook");
+
+    // Exact walled token `ab23cd4g` even if only 1 in-scope token were near: never suggest anything or leak Secret.
+    keptByToken.delete("ab23cd4f");
+    const walledExact = await access.checkCitations({ text: "Walled exact [cite:ab23cd4g]." });
+    expect(walledExact.citations[0]?.text).not.toContain("ab23cd4e");
+    expect(walledExact.citations[0]?.text).not.toContain("Confidential");
+    expect(walledExact.citations[0]?.text).not.toContain("Secret");
+
+    // Now with ONLY 1 in-scope candidate (`ab23cd4e`) and `ab23cd4g` walled (excluded): `ab23cd4h` uniquely suggests `ab23cd4e`!
+    const unique = await access.checkCitations({ text: "Unique [cite:ab23cd4h]." });
+    expect(unique.citations[0]?.text).toContain("[cite:ab23cd4e]");
+    expect(unique.citations[0]?.text).toContain(inScopeQuote1);
+  });
+
+  // protects=code blocks (with language, blank lines, and literal ¶), display formulas, and horizontal rules take ¶N names in named reads (both top-level and inside quotes/lists), stay whole across ranged reads and paging, can be rewritten, added after, or removed cleanly, and invalidate stale versions when edited by the User; fails_when=a code block, formula, or rule takes no name, splits at blank lines in from/to paging, cannot be edited/removed, or leaves an empty blockquote behind
+  it("names code blocks, display formulas, and horizontal rules so the AI can read, page, rewrite, add after, and remove them", async () => {
+    const { core, agent, folder } = await setup();
+    const m = await core.createMind({ folderId: folder.id });
+    const c = await connectToMind(core, m.id);
+    writeMind(c, [heading(1, "Technical Spec"), note("")]);
+    await c.settled();
+    const initial = await readNamed(agent, m.id);
+
+    const wrote = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: initial.version,
+          changes: [
+            {
+              paragraph: "¶0+",
+              text: [
+                "Lead paragraph.",
+                "",
+                "```ts",
+                'const marker = "¶2";',
+                "",
+                "export const rate = 1.25;",
+                "```",
+                "",
+                "$$",
+                "a^2 + b^2 = c^2 \\\\",
+                "E = mc^2",
+                "$$",
+                "",
+                "---",
+                "",
+                "> ```py",
+                "> print('in quote')",
+                "> ```",
+                "",
+                "- List lead.",
+                "",
+                "  ```sh",
+                "  echo ok",
+                "  ```",
+                "",
+                "Closing paragraph.",
+              ].join("\n"),
+            },
+          ],
+        },
+      }),
+    );
+    expect(wrote.status).toBe("applied");
+
+    // 1. Named read gives every codeBlock, blockMath, and horizontalRule its own ¶N name.
+    const named = await readNamed(agent, m.id);
+    expect(named.markdown).toContain("¶0 # Technical Spec");
+    expect(named.markdown).toContain("¶1 Lead paragraph.");
+    expect(named.markdown).toContain(
+      '¶2 ```typescript\nconst marker = "\\¶2";\n\nexport const rate = 1.25;\n```',
+    );
+    expect(named.markdown).toContain("¶3 $$\na^2 + b^2 = c^2 \\\\\nE = mc^2\n$$");
+    expect(named.markdown).toContain("¶4 ---");
+    expect(named.markdown).toContain("¶5 ```python\nprint('in quote')\n```");
+    expect(named.markdown).toContain("¶6 - List lead.");
+    expect(named.markdown).toContain("¶7 ```bash\necho ok\n```");
+    expect(named.markdown).toContain("¶8 Closing paragraph.");
+
+    // 2. Ranged reads across multi-blank-line codeBlock and multi-line blockMath keep each as ONE unit.
+    const onlyCode = await readNamed(agent, m.id, { from: "¶2", to: "¶2" });
+    expect(onlyCode.markdown).toBe(
+      '¶2 ```typescript\nconst marker = "\\¶2";\n\nexport const rate = 1.25;\n```',
+    );
+    expect(onlyCode.nextFrom).toBeUndefined();
+
+    const onlyMath = await readNamed(agent, m.id, { from: "¶3", to: "¶3" });
+    expect(onlyMath.markdown).toBe("¶3 $$\na^2 + b^2 = c^2 \\\\\nE = mc^2\n$$");
+
+    const codeThroughRule = await readNamed(agent, m.id, { from: "¶2", to: "¶4" });
+    expect(codeThroughRule.markdown).toContain("export const rate = 1.25;");
+    expect(codeThroughRule.markdown).toContain("E = mc^2");
+    expect(codeThroughRule.markdown).toContain("¶4 ---");
+    expect(codeThroughRule.markdown).not.toContain("¶5");
+
+    // 3. Rewrite codeBlock (changing language + keeping unescaped ¶2!), blockMath, nested codeBlock,
+    //    and add after horizontalRule (¶4+).
+    const updated = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: named.version,
+          changes: [
+            {
+              paragraph: "¶2",
+              text: '```js\nconst marker = "\\¶2";\nexport const rate = 2.5;\n```',
+            },
+            { paragraph: "¶3", text: "$$\nF = ma\n$$" },
+            { paragraph: "¶4+", text: "Added right after the rule." },
+            { paragraph: "¶7", text: "```bash\necho updated\n```" },
+          ],
+        },
+      }),
+    );
+    expect(updated.status).toBe("applied");
+
+    await c.settled();
+    const afterUpdate = readMind(c).toJSON() as JSONContent;
+    const codeNode = afterUpdate.content?.find((n) => n.type === "codeBlock");
+    expect(codeNode?.attrs?.language).toBe("javascript");
+    expect(codeNode?.content?.[0]?.text).toBe('const marker = "¶2";\nexport const rate = 2.5;');
+    const mathNode = afterUpdate.content?.find((n) => n.type === "blockMath");
+    expect(mathNode?.attrs?.latex).toBe("F = ma");
+
+    const reread = await readNamed(agent, m.id);
+    expect(reread.markdown).toContain(
+      '¶2 ```javascript\nconst marker = "\\¶2";\nexport const rate = 2.5;\n```',
+    );
+    expect(reread.markdown).toContain("¶3 $$\nF = ma\n$$");
+    expect(reread.markdown).toContain("¶4 ---");
+    expect(reread.markdown).toContain("¶5 Added right after the rule.");
+    expect(reread.markdown).toContain("¶6 ```python\nprint('in quote')\n```");
+    expect(reread.markdown).toContain("¶7 - List lead.");
+    expect(reread.markdown).toContain("¶8 ```bash\necho updated\n```");
+    expect(reread.markdown).toContain("¶9 Closing paragraph.");
+
+    // 4. Stale version is refused if the User edits the code block directly.
+    const staleVersion = reread.version ?? "";
+    const editedDoc: JSONContent = {
+      ...afterUpdate,
+      content: (afterUpdate.content ?? []).map((n) =>
+        n.type === "codeBlock" ? { ...n, content: [{ type: "text", text: "userEdit();" }] } : n,
+      ),
+    };
+    writeMind(c, editedDoc.content ?? []);
+    await c.settled();
+    const conflict = refusal(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: staleVersion,
+          changes: [{ paragraph: "¶2", text: "```js\noverwritten();\n```" }],
+        },
+      }),
+    );
+    expect(conflict).toBeTruthy();
+
+    // 5. Remove codeBlock (¶2), blockMath (¶3), horizontalRule (¶4), sole codeBlock inside blockquote (¶6),
+    //    and nested codeBlock inside listItem (¶8) while keeping the listItem's paragraph (¶7)!
+    const freshRead = await readNamed(agent, m.id);
+    const removedAll = structured<Proposed>(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: m.id,
+          version: freshRead.version,
+          changes: [
+            { paragraph: "¶2", remove: true },
+            { paragraph: "¶3", remove: true },
+            { paragraph: "¶4", remove: true },
+            { paragraph: "¶6", remove: true },
+            { paragraph: "¶8", remove: true },
+          ],
+        },
+      }),
+    );
+    expect(removedAll.status).toBe("applied");
+
+    await c.settled();
+    const finalDoc = readMind(c).toJSON() as JSONContent;
+    const finalTypes = (finalDoc.content ?? [])
+      .filter(
+        (n) =>
+          !(
+            n.type === "paragraph" &&
+            (n.content ?? []).every((child) => (child.text ?? "").trim() === "")
+          ),
+      )
+      .map((n) => n.type);
+    expect(finalTypes).toEqual(["heading", "paragraph", "paragraph", "bulletList", "paragraph"]);
+    const finalRead = await readNamed(agent, m.id);
+    expect(finalRead.markdown).toContain("¶1 Lead paragraph.");
+    expect(finalRead.markdown).toContain("¶2 Added right after the rule.");
+    expect(finalRead.markdown).toContain("¶3 - List lead.");
+    expect(finalRead.markdown).toContain("¶4 Closing paragraph.");
+    expect(finalRead.markdown).not.toContain("```");
+    expect(finalRead.markdown).not.toContain("$$");
+    expect(finalRead.markdown).not.toContain("---");
+
+    // 6. Ranged reads keep a 4-backtick codeBlock (holding inner ``` + blank line) and a blockMath
+    //    holding an internal blank line whole as single ¶N units.
+    const mEdge = await core.createMind({ folderId: folder.id });
+    const cEdge = await connectToMind(core, mEdge.id);
+    writeMind(cEdge, [
+      {
+        type: "codeBlock",
+        attrs: { id: "edge-code-1", language: "markdown" },
+        content: [{ type: "text", text: "```js\nhi()\n```\n\nmore()" }],
+      },
+      { type: "blockMath", attrs: { id: "edge-math-1", latex: "x = 1\n\ny = 2" } },
+      note("Tail."),
+    ]);
+    await cEdge.settled();
+    const edgeCode = await readNamed(agent, mEdge.id, { from: "¶1", to: "¶1" });
+    expect(edgeCode.markdown).toBe("¶1 ````markdown\n```js\nhi()\n```\n\nmore()\n````");
+    const edgeMath = await readNamed(agent, mEdge.id, { from: "¶2", to: "¶2" });
+    expect(edgeMath.markdown).toBe("¶2 $$\nx = 1\n\ny = 2\n$$");
+    const edgeTail = await readNamed(agent, mEdge.id, { from: "¶3", to: "¶3" });
+    expect(edgeTail.markdown).toBe("¶3 Tail.");
+  }, 120_000);
 });

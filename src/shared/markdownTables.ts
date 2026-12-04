@@ -18,7 +18,13 @@ export interface CellRange {
 
 const DELIMITER_CELL = /^:?-+:?$/;
 
-/** The cells of a table row, as ranges of `text`, split at "|" outside code and escapes. */
+/** Whether `char` is a table pipe: ASCII "|" or full-width "｜" used in Chinese text (#4033). */
+export const isTablePipe = (char: string | undefined): boolean => char === "|" || char === "｜";
+
+/** Whether `line` holds a table pipe ("|" or full-width "｜"). */
+export const hasTablePipe = (line: string): boolean => line.includes("|") || line.includes("｜");
+
+/** The cells of a table row, as ranges of `text`, split at "|" (or "｜") outside code and escapes. */
 export function tableCellRanges(text: string): CellRange[] {
   const cells: CellRange[] = [];
   let at = 0;
@@ -26,7 +32,7 @@ export function tableCellRanges(text: string): CellRange[] {
   let inCode = false;
   // A leading pipe opens the first cell.
   const lead = text.search(/\S/);
-  if (lead >= 0 && text[lead] === "|") {
+  if (lead >= 0 && isTablePipe(text[lead])) {
     at = lead + 1;
     cellStart = at;
   }
@@ -34,7 +40,7 @@ export function tableCellRanges(text: string): CellRange[] {
     const char = text[at];
     if (char === "\\") at++;
     else if (char === "`") inCode = !inCode;
-    else if (char === "|" && !inCode) {
+    else if (isTablePipe(char) && !inCode) {
       cells.push({ start: cellStart, end: at });
       cellStart = at + 1;
     }
@@ -56,15 +62,15 @@ export function tableCellRanges(text: string): CellRange[] {
 export function tableStart(lines: readonly string[], i: number): TableAlign[] | null {
   const head = lines[i];
   const below = lines[i + 1];
-  if (head === undefined || below === undefined || !head.includes("|")) return null;
+  if (head === undefined || below === undefined || !hasTablePipe(head)) return null;
   const align = delimiterRow(below);
   return align && tableCellRanges(head).length === align.length ? align : null;
 }
 
 /** A line that reads as a table's row, its delimiter row or HTML table markup: what is left of a table that couldn't be made. */
 export const looksLikeTable = (line: string): boolean =>
-  /^\s*\|.*\|\s*$/.test(line) ||
-  /\|\s*:?-{3,}:?\s*\|/.test(line) ||
+  /^\s*[|｜].*[|｜]\s*$/.test(line) ||
+  /[|｜]\s*:?-{3,}:?\s*[|｜]/.test(line) ||
   /<\/?(?:table|thead|tbody|tr|td|th)\b[^>]*>/i.test(line);
 
 /**
@@ -98,7 +104,7 @@ export function linkTableSources(
     for (; row < lines.length; row++) {
       const line = lines[row] ?? "";
       if (row === at + 1) continue;
-      if (row > at + 1 && (line.trim() === "" || !line.includes("|"))) break;
+      if (row > at + 1 && (line.trim() === "" || !hasTablePipe(line))) break;
       extraCells += rowCells(line, align.length).extra;
       const linked = linkSources(line, link);
       lines[row] = linked.text;

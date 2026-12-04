@@ -31,7 +31,13 @@
  */
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../shared/aiText";
-import { looksLikeTable, rowCells, type TableAlign, tableStart } from "../../shared/markdownTables";
+import {
+  hasTablePipe,
+  looksLikeTable,
+  rowCells,
+  type TableAlign,
+  tableStart,
+} from "../../shared/markdownTables";
 import {
   hasMarkIn,
   keyedFormats,
@@ -1156,7 +1162,7 @@ function tablesApart(text: string): (string | TableText)[] {
     at += 2;
     for (; at < lines.length; at++) {
       const line = lines[at] ?? "";
-      if (line.trim() === "" || !line.includes("|")) {
+      if (line.trim() === "" || !hasTablePipe(line)) {
         // A row written without a leading "|" has none until its first cell is.
         table.open = line.trim() !== "" && at === lines.length - 1;
         break;

@@ -8935,6 +8935,21 @@ export const zhCN = {
     "未添加：共享给此智能体的文件夹中没有段落“{passageId}”。请原样填写 search 或 read_passages 返回的 passageId。",
   "agents.propose.citationUnknownHandle":
     "未添加：该句引用标识无效或已过期，请带 cited: true 重新读取该段落。",
+  "agents.propose.citationUnknownToken":
+    "未添加：找不到这条引用标识，它可能不是本次生成的，或不在共享的文件夹中。请带 cited: true 读取该段落并使用句子引用标识，或调用 cite。",
+  "agents.propose.citationNear":
+    "未添加：找不到这条引用标识。你要找的是不是 {near}（“{quote}”，“{document}”）？如果这不是你要引用的句子，请带 cited: true 重新读取该段落。",
+  "agents.propose.citationNearLocated":
+    "未添加：找不到这条引用标识。你要找的是不是 {near}（“{quote}”，“{document}”，{location}）？如果这不是你要引用的句子，请带 cited: true 重新读取该段落。",
+  "agents.propose.citationSentenceOutOfRange":
+    "未添加：第 {index} 句超出范围，“{document}”的该段落共有 1–{count} 句（{first} 至 {last}）。请改用其中一句，或带 cited: true 重新读取该段落。",
+  "agents.propose.citationSentenceOutOfRangeLocated":
+    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落共有 1–{count} 句（{first} 至 {last}）。请改用其中一句，或带 cited: true 重新读取该段落。",
+  "agents.propose.citationSentenceOutOfRangeOne":
+    "未添加：第 {index} 句超出范围，“{document}”的该段落只有 1 句（{first}）。请改用 {first}，或带 cited: true 重新读取该段落。",
+  "agents.propose.citationSentenceOutOfRangeOneLocated":
+    "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落只有 1 句（{first}）。请改用 {first}，或带 cited: true 重新读取该段落。",
+  "agents.propose.citationInParagraph": "在 {where} 中：{text}",
   "agents.propose.citationHandleOutOfReach":
     "未添加：该段落已不再共享或已变更，请带 cited: true 重新读取文档。",
   "agents.propose.citationHandleChanged":
