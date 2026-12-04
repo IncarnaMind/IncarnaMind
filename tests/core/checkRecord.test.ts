@@ -7494,7 +7494,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       const shares = new Map<string, CheckShare>();
       const grant: ConversationRun = {
         kind: "conversation",
-        tools: CONVERSATION_TOOLS,
+        tools: [...CONVERSATION_TOOLS, "read_request"],
         front: { mindId: "mind-1", selection: null, words: "check", folder: "/conv" },
         calling: () => ({
           own: new Set<string>(),
@@ -9547,7 +9547,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       sessions.begin("conv-t3", false);
       const grant: ConversationRun = {
         kind: "conversation",
-        tools: CONVERSATION_TOOLS,
+        tools: [...CONVERSATION_TOOLS, "read_request"],
         front: { mindId: "mind-1", selection: null, words: "check", folder: "/conv" },
         noteDocumentsRead: (ids) => sessions.noteRead("conv-t3", ids),
         markReadsUnknown: () => sessions.markUnknown("conv-t3"),
