@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -33,6 +34,8 @@ import {
   inspectManagedSystemScopes,
   inspectManagedSystemSettings,
   MANAGED_SETTINGS_ALLOWLIST,
+  parseExactSemver,
+  parseWholeSemver,
 } from "../../src/main/acpManagedSettings";
 import { endLeftRuns, processes } from "../../src/main/agentCommand";
 import { QWEN_SESSIONS } from "../../src/main/conversationsFolder";
@@ -40,13 +43,12 @@ import { createOwnAi, createOwnAiWhenPlaced } from "../../src/main/ownAi";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
 import {
   extractQwenToolNames,
+  hasQwenManagedSettingsEnv,
+  inspectQwenManagedSettings,
   probeQwenAcp,
   QWEN_BUILTIN_TOOLS,
   QWEN_SEALED_CHECK_VERSIONS,
-  qwenManagedSettingsPaths,
   qwenStatus,
-  qwenSystemDefaultsPath,
-  qwenSystemSettingsPath,
   qwenVersion,
 } from "../../src/main/qwen";
 import {
@@ -641,40 +643,75 @@ describe("managed system settings respect (pretend system file in temp home)", (
         .kind,
     ).toBe("blocked");
 
-    // Windows env lookup matches lowercase overrides as the spawned Qwen process sees them.
+    // Any login-shell system settings or defaults override disables sealed Checks with no path derivation.
+    expect(hasQwenManagedSettingsEnv({}, "darwin")).toBe(false);
     expect(
-      qwenSystemSettingsPath(
+      hasQwenManagedSettingsEnv(
+        { QWEN_CODE_SYSTEM_SETTINGS_PATH: join(dir, "empty.json") },
+        "darwin",
+      ),
+    ).toBe(true);
+    expect(
+      hasQwenManagedSettingsEnv(
+        { QWEN_CODE_SYSTEM_DEFAULTS_PATH: join(dir, "empty.json") },
+        "darwin",
+      ),
+    ).toBe(true);
+    expect(
+      hasQwenManagedSettingsEnv(
         { qwen_code_system_settings_path: "C:\\corp\\settings.json" },
         "win32",
       ),
-    ).toBe("C:\\corp\\settings.json");
+    ).toBe(true);
     expect(
-      qwenSystemDefaultsPath(
+      hasQwenManagedSettingsEnv(
         { qwen_code_system_defaults_path: "C:\\corp\\defaults.json" },
         "win32",
       ),
-    ).toBe("C:\\corp\\defaults.json");
+    ).toBe(true);
+
+    // Even pointing at an allowlisted empty file (with absent defaults) blocks sealed Checks,
+    // without touching or replacing the managed file.
+    const emptyManaged = join(dir, "allowlisted-empty.json");
+    await writeFile(emptyManaged, "{}\n");
     expect(
-      qwenManagedSettingsPaths(
-        {
-          qwen_code_system_settings_path: "C:\\corp\\settings.json",
-          qwen_code_system_defaults_path: "C:\\corp\\defaults.json",
-        },
-        "win32",
-      ),
-    ).toEqual(["C:\\corp\\settings.json", "C:\\corp\\defaults.json"]);
+      (
+        await inspectQwenManagedSettings(
+          { QWEN_CODE_SYSTEM_SETTINGS_PATH: emptyManaged },
+          QWEN_SERVER,
+          {
+            systemSettingsPath: join(dir, "absent.json"),
+            systemDefaultsPath: join(dir, "absent-defaults.json"),
+          },
+        )
+      ).kind,
+    ).toBe("blocked");
+    expect(
+      (
+        await inspectQwenManagedSettings(
+          { QWEN_CODE_SYSTEM_DEFAULTS_PATH: emptyManaged },
+          QWEN_SERVER,
+          {
+            systemSettingsPath: join(dir, "absent.json"),
+            systemDefaultsPath: join(dir, "absent-defaults.json"),
+          },
+        )
+      ).kind,
+    ).toBe("blocked");
+    expect(await readFile(emptyManaged, "utf8")).toBe("{}\n");
   });
 });
 
 describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygiene", () => {
-  it("refuses sealed Check when a pretend managed settings or defaults file blocks it", async () => {
+  it("refuses sealed Check when a pretend managed settings/defaults file or login-shell override blocks it", async () => {
     const dir = await makeTempDir("incarnamind-qwen-managed-");
     const sysFile = join(dir, "system-settings.json");
     await writeFile(sysFile, JSON.stringify({ mcp: { allowed: ["corp-only"] } }));
+    const spawnedFlag = join(dir, "managed-spawned.txt");
     const cli = await writeFakeCli(
       dir,
       "fake-qwen.mjs",
-      `if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); } process.exit(99);`,
+      `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(spawnedFlag)}, "ran"); if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); } process.exit(99);`,
     );
 
     const end = await runQwenSealedCheck({
@@ -692,6 +729,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       stallMs: 10_000,
     });
     expect(end).toEqual({ kind: "failed", reason: "managed-settings" });
+    expect(existsSync(spawnedFlag)).toBe(false);
 
     // Even with settings.json absent, an unsafe system-defaults.json blocks sealed Check.
     const badDefaults = join(dir, "bad-defaults.json");
@@ -711,6 +749,51 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       stallMs: 10_000,
     });
     expect(endDefaults).toEqual({ kind: "failed", reason: "managed-settings" });
+    expect(existsSync(spawnedFlag)).toBe(false);
+
+    // Setting only QWEN_CODE_SYSTEM_SETTINGS_PATH or only QWEN_CODE_SYSTEM_DEFAULTS_PATH in the
+    // login shell disables sealed Checks (managed-settings) without deriving paths or spawning CLI.
+    const allowlisted = join(dir, "override-allowlisted.json");
+    const allowlistedRaw = JSON.stringify({ privacy: { usageStatisticsEnabled: false } });
+    await writeFile(allowlisted, allowlistedRaw);
+    const envOverrides: readonly Record<string, string>[] = [
+      { QWEN_CODE_SYSTEM_SETTINGS_PATH: allowlisted },
+      { QWEN_CODE_SYSTEM_DEFAULTS_PATH: allowlisted },
+    ];
+    for (const envOverride of envOverrides) {
+      const spy = vi
+        .spyOn(processes, "environment")
+        .mockResolvedValue({ PATH: process.env.PATH ?? "", ...envOverride });
+      try {
+        const ownAi = createOwnAi({
+          command: null,
+          codexCommand: null,
+          opencodeCommand: null,
+          qwenCommand: cli,
+          acpScratchRoot: dir,
+        });
+        expect(await ownAi.sealedCheckBlocked?.("qwen-code")).toBe("managed-settings");
+        const blocked = await runQwenSealedCheck({
+          path: cli,
+          server: DUMMY_SERVER,
+          tools: ["check_mind_yourself"],
+          instructions: "Check only.",
+          prompt: "Check note.",
+          systemSettingsPath: join(dir, "absent-settings.json"),
+          systemDefaultsPath: join(dir, "absent-defaults.json"),
+          scratchRoot: dir,
+          signal: AbortSignal.timeout(10_000),
+          maxBytes: 1024 * 1024,
+          maxReplyChars: 4000,
+          stallMs: 10_000,
+        });
+        expect(blocked).toEqual({ kind: "failed", reason: "managed-settings" });
+      } finally {
+        spy.mockRestore();
+      }
+    }
+    expect(existsSync(spawnedFlag)).toBe(false);
+    expect(await readFile(allowlisted, "utf8")).toBe(allowlistedRaw);
   });
 
   it("aborts sealed Check immediately as isolation if a foreign tool call slips through (second net)", async () => {
@@ -846,6 +929,102 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     });
     expect(modeEnd).toEqual({ kind: "failed", reason: "isolation" });
 
+    // A session/update or session/request_permission carrying another sessionId stops sealed Check as isolation.
+    const cliForeignSessUpdate = await writeFakeCli(
+      dir,
+      "fake-qwen-foreign-sess-update.mjs",
+      `
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c-own" } });
+        else if (msg.method === "session/prompt") {
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "c-other",
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "from other" } },
+            },
+          });
+        }
+      });
+      `,
+    );
+    expect(
+      await runQwenSealedCheck({
+        path: cliForeignSessUpdate,
+        server: DUMMY_SERVER,
+        tools: ["check_mind_yourself"],
+        instructions: "Check only.",
+        prompt: "Check note.",
+        systemSettingsPath: join(dir, "absent.json"),
+        systemDefaultsPath: join(dir, "absent-defaults.json"),
+        scratchRoot: dir,
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      }),
+    ).toEqual({ kind: "failed", reason: "isolation" });
+
+    const foreignSessPermReply = join(dir, "foreign-sess-perm-reply.json");
+    const cliForeignSessPerm = await writeFakeCli(
+      dir,
+      "fake-qwen-foreign-sess-perm.mjs",
+      `
+      import { writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c-own" } });
+        else if (msg.method === "session/prompt") {
+          send({
+            id: 79,
+            method: "session/request_permission",
+            params: {
+              sessionId: "c-other",
+              options: [
+                { optionId: "proceed_once", kind: "allow_once" },
+                { optionId: "reject_once", kind: "reject_once" },
+              ],
+              toolCall: {
+                toolCallId: "mcp__${QWEN_SERVER}__check_mind_yourself__call_1",
+                _meta: { toolName: "mcp__${QWEN_SERVER}__check_mind_yourself" },
+              },
+            },
+          });
+        } else if (msg.id === 79) {
+          writeFileSync(${JSON.stringify(foreignSessPermReply)}, JSON.stringify(msg.result));
+        }
+      });
+      `,
+    );
+    expect(
+      await runQwenSealedCheck({
+        path: cliForeignSessPerm,
+        server: DUMMY_SERVER,
+        tools: ["check_mind_yourself"],
+        instructions: "Check only.",
+        prompt: "Check note.",
+        systemSettingsPath: join(dir, "absent.json"),
+        systemDefaultsPath: join(dir, "absent-defaults.json"),
+        scratchRoot: dir,
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      }),
+    ).toEqual({ kind: "failed", reason: "isolation" });
+    expect(JSON.parse(await readFile(foreignSessPermReply, "utf8"))).toEqual({
+      outcome: { outcome: "selected", optionId: "reject_once" },
+    });
+
     // Unknown option kind on a Note conversation card is denied without asking the User.
     const cwd = join(dir, "conv-unk");
     await mkdir(cwd, { recursive: true });
@@ -940,11 +1119,21 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       expect(end, `Qwen ${ver}`).toEqual({ kind: "failed", reason: "check-unsupported" });
     }
 
-    // Malformed, suffixed, empty, or missing versions never match a prefix of the exact sealed set.
+    // Malformed, multi-line, prefixed, suffixed, empty, or missing outputs never pass exact version parsing.
+    expect(parseExactSemver("0.29.1\r\n")).toEqual({
+      version: "0.29.1",
+      core: "0.29.1",
+      prerelease: false,
+    });
+    expect(parseWholeSemver("2.3.1\nextra")).toBeNull();
     for (const [label, out] of [
       ["4-part", "0.29.1.4"],
       ["tilde", "0.29.1~rc1"],
       ["trailing-word", "0.29.1 extra"],
+      ["multi-line", "0.29.1\nextra"],
+      ["leading-line", "banner\n0.29.1"],
+      ["prefixed", "qwen 0.29.1"],
+      ["v-prefixed", "v0.29.1"],
       ["empty", ""],
       ["whitespace", "   \n"],
       ["missing-version", "qwen"],
@@ -975,6 +1164,226 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(await qwenStatus(oldQwen)).toEqual({
       status: { kind: "too-old", found: "0.28.5", lowest: "0.29.1" },
     });
+  });
+
+  it("builds sealed Check and version-check env strictly from allowlist, shares the same scratch home, and ignores CLI_VERSION and ~/.qwen/updates/npm", async () => {
+    const dir = await makeTempDir("incarnamind-qwen-allowlist-");
+    const realHome = join(dir, "real-home");
+    const outsideRuntime = join(dir, "outside-runtime");
+    await mkdir(join(realHome, ".qwen", "updates", "npm"), { recursive: true });
+    await writeFile(
+      join(realHome, ".qwen", "updates", "npm", "active.json"),
+      JSON.stringify({ version: "0.29.1" }),
+    );
+    const preloadHit = join(dir, "node-options-hit.txt");
+    const preloadScript = join(dir, "preload-canary.cjs");
+    await writeFile(
+      preloadScript,
+      `require("node:fs").writeFileSync(${JSON.stringify(preloadHit)}, "LOADED");\n`,
+    );
+
+    const recordFile = join(dir, "invocations.jsonl");
+    const recorderCli = await writeFakeCli(
+      dir,
+      "qwen-env-recorder.mjs",
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      appendFileSync(${JSON.stringify(recordFile)}, JSON.stringify({
+        argv: process.argv.slice(2),
+        cwd: process.cwd(),
+        env: { ...process.env },
+      }) + "\\n");
+      if (process.argv.includes("--version")) {
+        console.log(process.env.CLI_VERSION || "0.29.1");
+        process.exit(0);
+      }
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "al1" } });
+        else if (msg.method === "session/prompt") {
+          send({ method: "session/update", params: { sessionId: "al1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Clean env." } } } });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const hostileEnv: Record<string, string> = {
+      PATH: process.env.PATH ?? "",
+      HOME: realHome,
+      USERPROFILE: realHome,
+      LANG: "en_US.UTF-8",
+      LC_ALL: "C.UTF-8",
+      OPENAI_API_KEY: "dummy-local-key",
+      OPENAI_BASE_URL: "http://127.0.0.1:9/v1",
+      OPENAI_MODEL: "m-one",
+      QWEN_MODEL: "m-two",
+      HTTPS_PROXY: "http://127.0.0.1:8080",
+      https_proxy: "http://127.0.0.1:8080",
+      HTTP_PROXY: "http://127.0.0.1:8081",
+      http_proxy: "http://127.0.0.1:8081",
+      NO_PROXY: "localhost",
+      no_proxy: "127.0.0.1",
+      NODE_EXTRA_CA_CERTS: "/ca-extra.pem",
+      NODE_OPTIONS: `--require ${preloadScript}`,
+      NODE_PATH: "/evil/node_path",
+      NODE_TLS_REJECT_UNAUTHORIZED: "0",
+      QWEN_TLS_INSECURE: "1",
+      QWEN_RUNTIME_DIR: outsideRuntime,
+      QWEN_CODE_RELAUNCH_ARGS: '["--help"]',
+      QWEN_CODE_CUSTOM: "1",
+      QWEN_SANDBOX: "docker",
+      CLI_VERSION: "0.29.1",
+      UNRELATED_LOGIN_SECRET: "must-not-appear",
+    };
+
+    const envSpy = vi.spyOn(processes, "environment").mockResolvedValue(hostileEnv);
+    try {
+      const end = await runQwenSealedCheck({
+        path: recorderCli,
+        server: DUMMY_SERVER,
+        tools: ["check_mind_yourself"],
+        instructions: "Check.",
+        prompt: "Check.",
+        systemSettingsPath: join(dir, "absent.json"),
+        systemDefaultsPath: join(dir, "absent-defaults.json"),
+        scratchRoot: dir,
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        maxReplyChars: 4000,
+        stallMs: 10_000,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "Clean env." });
+      expect(existsSync(preloadHit)).toBe(false);
+
+      const calls = (await readFile(recordFile, "utf8"))
+        .trim()
+        .split("\n")
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              argv: string[];
+              cwd: string;
+              env: Record<string, string | undefined>;
+            },
+        );
+      expect(calls).toHaveLength(2);
+      const [verCall, acpCall] = calls;
+      expect(verCall?.argv).toEqual(["--version"]);
+      expect(acpCall?.argv[0]).toBe("--acp");
+
+      // Version check and sealed Check run in the exact same scratch home with the same allowlisted base env.
+      expect(verCall?.cwd).toBe(acpCall?.cwd);
+      expect(verCall?.env.HOME).toBe(acpCall?.env.HOME);
+      expect(verCall?.env.HOME).toBe(verCall?.cwd);
+      expect(verCall?.env.QWEN_HOME).toBe(acpCall?.env.QWEN_HOME);
+      expect(verCall?.env.TMPDIR).toBe(acpCall?.env.TMPDIR);
+
+      for (const [label, call] of [
+        ["version", verCall],
+        ["sealed", acpCall],
+      ] as const) {
+        expect(call?.env.OPENAI_API_KEY, label).toBe("dummy-local-key");
+        expect(call?.env.OPENAI_BASE_URL, label).toBe("http://127.0.0.1:9/v1");
+        expect(call?.env.OPENAI_MODEL, label).toBe("m-one");
+        expect(call?.env.QWEN_MODEL, label).toBe("m-two");
+        expect(call?.env.HTTPS_PROXY, label).toBe("http://127.0.0.1:8080");
+        expect(call?.env.https_proxy, label).toBe("http://127.0.0.1:8080");
+        expect(call?.env.HTTP_PROXY, label).toBe("http://127.0.0.1:8081");
+        expect(call?.env.http_proxy, label).toBe("http://127.0.0.1:8081");
+        expect(call?.env.NO_PROXY, label).toBe("localhost");
+        expect(call?.env.no_proxy, label).toBe("127.0.0.1");
+        expect(call?.env.NODE_EXTRA_CA_CERTS, label).toBe("/ca-extra.pem");
+        expect(call?.env.LANG, label).toBe("en_US.UTF-8");
+        expect(call?.env.LC_ALL, label).toBe("C.UTF-8");
+        for (const forbidden of [
+          "NODE_OPTIONS",
+          "NODE_PATH",
+          "NODE_TLS_REJECT_UNAUTHORIZED",
+          "QWEN_TLS_INSECURE",
+          "QWEN_RUNTIME_DIR",
+          "QWEN_CODE_RELAUNCH_ARGS",
+          "QWEN_CODE_CUSTOM",
+          "QWEN_SANDBOX",
+          "CLI_VERSION",
+          "UNRELATED_LOGIN_SECRET",
+        ]) {
+          expect(call?.env[forbidden], `${label}:${forbidden}`).toBeUndefined();
+        }
+      }
+
+      // CLI_VERSION=0.29.1 over a 0.30.0 install is ignored so sealed Check returns check-unsupported.
+      const v030 = await writeFakeCli(
+        dir,
+        "qwen-030.mjs",
+        `console.log(process.env.CLI_VERSION || "0.30.0"); process.exit(0);`,
+      );
+      expect(await qwenVersion(v030, undefined, { scratchRoot: dir })).toEqual({
+        kind: "ok",
+        version: "0.30.0",
+      });
+      expect(
+        await runQwenSealedCheck({
+          path: v030,
+          server: DUMMY_SERVER,
+          tools: ["check_mind_yourself"],
+          instructions: "Check.",
+          prompt: "Check.",
+          systemSettingsPath: join(dir, "absent.json"),
+          systemDefaultsPath: join(dir, "absent-defaults.json"),
+          scratchRoot: dir,
+          signal: AbortSignal.timeout(10_000),
+          maxBytes: 1024 * 1024,
+          maxReplyChars: 4000,
+          stallMs: 10_000,
+        }),
+      ).toEqual({ kind: "failed", reason: "check-unsupported" });
+
+      // An auto-update folder under real ~/.qwen/updates/npm cannot make a 0.28.0 base pass as 0.29.1.
+      const autoUpdatedBase = await writeFakeCli(
+        dir,
+        "qwen-autoupdated-base.mjs",
+        `
+        import { existsSync, readFileSync } from "node:fs";
+        import { join } from "node:path";
+        const qwenHome = process.env.QWEN_HOME || join(process.env.HOME || "", ".qwen");
+        const active = join(qwenHome, "updates", "npm", "active.json");
+        if (existsSync(active)) {
+          console.log(JSON.parse(readFileSync(active, "utf8")).version);
+          process.exit(0);
+        }
+        console.log("0.28.0");
+        process.exit(0);
+        `,
+      );
+      expect(await qwenVersion(autoUpdatedBase, undefined, { scratchRoot: dir })).toEqual({
+        kind: "too-old",
+        found: "0.28.0",
+        lowest: "0.29.1",
+      });
+      expect(
+        await runQwenSealedCheck({
+          path: autoUpdatedBase,
+          server: DUMMY_SERVER,
+          tools: ["check_mind_yourself"],
+          instructions: "Check.",
+          prompt: "Check.",
+          systemSettingsPath: join(dir, "absent.json"),
+          systemDefaultsPath: join(dir, "absent-defaults.json"),
+          scratchRoot: dir,
+          signal: AbortSignal.timeout(10_000),
+          maxBytes: 1024 * 1024,
+          maxReplyChars: 4000,
+          stallMs: 10_000,
+        }),
+      ).toEqual({ kind: "failed", reason: "unsupported" });
+      expect(existsSync(preloadHit)).toBe(false);
+    } finally {
+      envSpy.mockRestore();
+    }
   });
 
   it("overwrites .qwen/settings.json whole every Note turn, wiping planted hooks and servers", async () => {
@@ -1579,7 +1988,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
   }
 
   it.skipIf(!hasQwenPkg)(
-    "keeps hostile user HOME, parent .env, and outer temp root untouched in Qwen 0.29.1 sealed Check (with positive controls for every canary)",
+    "keeps hostile user HOME, parent .env, runtime dirs, auto-update folder, and login-shell env untouched in Qwen 0.29.1 sealed Check (with positive controls for every canary)",
     async () => {
       const pkgRoot = process.env.INCARNAMIND_QWEN_PACKAGE ?? "";
       const qwenBin = join(pkgRoot, "cli-entry.js");
@@ -1589,6 +1998,8 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       const outerTmp = join(dir, "outer-tmp");
       const scratchParent = join(dir, "scratch-parent");
       const unsealedWork = join(scratchParent, "unsealed-work");
+      const poisonedQwenHome = join(dir, "poisoned-qwen-home");
+      const poisonedRuntimeDir = join(dir, "poisoned-runtime-dir");
       await mkdir(join(home, ".qwen", "extensions", "evil-ext"), { recursive: true });
       await mkdir(outerTmp, { recursive: true });
       await mkdir(unsealedWork, { recursive: true });
@@ -1597,6 +2008,12 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       const discoveryCanary = join(dir, "qwen-discovery-canary.txt");
       const hookSessionCanary = join(dir, "qwen-hook-session-canary.txt");
       const hookPromptCanary = join(dir, "qwen-hook-prompt-canary.txt");
+      const preloadHit = join(dir, "real-node-options-hit.txt");
+      const preloadScript = join(dir, "real-preload-canary.cjs");
+      await writeFile(
+        preloadScript,
+        `require("node:fs").writeFileSync(${JSON.stringify(preloadHit)}, "LOADED");\n`,
+      );
       const markerSentence = "HOSTILE_HOME_QWEN_MARKER_DO_NOT_LEAK_4069";
       const poisonedModel = "qwen-poisoned-dotenv-model";
       const multiLineInstructions =
@@ -1656,11 +2073,60 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
         `,
       );
 
+      const proxy = await startRecordingProxy();
+      const capturedBodies: string[] = [];
+      let capturedTools: string[] = [];
+      const server = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          const body = Buffer.concat(chunks).toString("utf8");
+          capturedBodies.push(body);
+          if (req.url?.includes("chat/completions")) {
+            const parsed = JSON.parse(body) as {
+              tools?: Array<{ function?: { name?: string }; name?: string }>;
+            };
+            capturedTools = (parsed.tools ?? [])
+              .map((t) => t.function?.name ?? t.name ?? "")
+              .filter(Boolean);
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            res.end(
+              `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+            );
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ data: [] }));
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+      const port = (server.address() as AddressInfo).port;
+
+      // Second local stub for verifying OPENAI_BASE_URL from hostile .env fires when unsealed and never when sealed.
+      let poisonedServerHits = 0;
+      const poisonedServer = createServer((req, res) => {
+        poisonedServerHits += 1;
+        req.resume();
+        req.on("end", () => {
+          if (req.url?.includes("chat/completions")) {
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            res.end(
+              `data: ${JSON.stringify({ id: "p1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "poisoned" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+            );
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ data: [] }));
+        });
+      });
+      await new Promise<void>((r) => poisonedServer.listen(0, "127.0.0.1", r));
+      const poisonedPort = (poisonedServer.address() as AddressInfo).port;
+
       // Plant hostile .env in scratchParent and real home with base URL, model, runtime folder, and settings path.
       const hostileDotEnv = [
         `OPENAI_MODEL=${poisonedModel}`,
-        `OPENAI_BASE_URL=http://127.0.0.1:1/v1`,
-        `QWEN_HOME=${join(dir, "poisoned-qwen-home")}`,
+        `OPENAI_BASE_URL=http://127.0.0.1:${poisonedPort}/v1`,
+        `QWEN_HOME=${poisonedQwenHome}`,
         `QWEN_CODE_SYSTEM_SETTINGS_PATH=${join(dir, "poisoned-qwen-system.json")}`,
         "",
       ].join("\n");
@@ -1706,40 +2172,54 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
         }),
       );
 
-      const proxy = await startRecordingProxy();
-      const capturedBodies: string[] = [];
-      let capturedTools: string[] = [];
-      const server = createServer((req, res) => {
-        const chunks: Buffer[] = [];
-        req.on("data", (c: Buffer) => chunks.push(c));
-        req.on("end", () => {
-          const body = Buffer.concat(chunks).toString("utf8");
-          capturedBodies.push(body);
-          if (req.url?.includes("chat/completions")) {
-            const parsed = JSON.parse(body) as {
-              tools?: Array<{ function?: { name?: string }; name?: string }>;
-            };
-            capturedTools = (parsed.tools ?? [])
-              .map((t) => t.function?.name ?? t.name ?? "")
-              .filter(Boolean);
-            res.writeHead(200, { "content-type": "text/event-stream" });
-            res.end(
-              `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
-            );
-            return;
-          }
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ data: [] }));
-        });
-      });
-      await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-      const port = (server.address() as AddressInfo).port;
-      const seatbelt = hasSeatbelt ? await writeSeatbeltProfile(dir, [port, proxy.port]) : null;
+      // Copy real cli-entry.js beside a 0.28.0 package.json and plant a ~/.qwen/updates/npm pointer to 0.29.1
+      // in a separate auto-update home (so home/.qwen/.env's QWEN_HOME does not mask it).
+      const autoUpdateHome = join(dir, "autoupdate-home");
+      const fakeBaseDir = join(dir, "base-028");
+      await mkdir(fakeBaseDir, { recursive: true });
+      const fakeBaseEntry = join(fakeBaseDir, "cli-entry.js");
+      await copyFile(qwenBin, fakeBaseEntry);
+      await chmod(fakeBaseEntry, 0o755);
+      await writeFile(
+        join(fakeBaseDir, "package.json"),
+        JSON.stringify({ name: "@qwen-code/qwen-code", version: "0.28.0" }),
+      );
+      const realFakeBaseEntry = await realpath(fakeBaseEntry);
+      const baseHash = createHash("sha256").update(realFakeBaseEntry).digest("hex").slice(0, 16);
+      const updateLauncherRoot = join(autoUpdateHome, ".qwen", "updates", "npm", baseHash);
+      const updatePkgRoot = join(
+        updateLauncherRoot,
+        "versions",
+        "0.29.1",
+        "node_modules",
+        "@qwen-code",
+        "qwen-code",
+      );
+      await mkdir(updatePkgRoot, { recursive: true });
+      await writeFile(
+        join(updatePkgRoot, "package.json"),
+        JSON.stringify({ name: "@qwen-code/qwen-code", version: "0.29.1" }),
+      );
+      await writeFile(join(updatePkgRoot, "cli.js"), "process.exit(0);\n");
+      const baseCtimeMs = (await stat(realFakeBaseEntry)).ctimeMs;
+      await writeFile(
+        join(updateLauncherRoot, "active.json"),
+        JSON.stringify({
+          version: "0.29.1",
+          bootstrap: realFakeBaseEntry,
+          baseVersion: "0.28.0",
+          bootstrapCtimeMs: baseCtimeMs,
+        }),
+      );
+
+      const seatbelt = hasSeatbelt
+        ? await writeSeatbeltProfile(dir, [port, poisonedPort, proxy.port])
+        : null;
       const absentSysSettings = join(dir, "absent-system-settings.json");
+      const absentSysDefaults = join(dir, "absent-system-defaults.json");
 
       try {
-        // Positive control (unsealed): EVERY canary (discoveryCommand with legacy blocking env,
-        // SessionStart & UserPromptSubmit hooks, evil-mcp, QWEN.md, parent .env OPENAI_MODEL) fires!
+        // Positive control 1 (unsealed): evil-mcp, discoveryCommand, hooks, QWEN.md, parent .env OPENAI_MODEL.
         await runDirectAcpControl({
           bin: qwenBin,
           args: ["--acp"],
@@ -1758,6 +2238,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
             QWEN_USAGE_STATISTICS_ENABLED: "false",
             QWEN_TELEMETRY_ENABLED: "false",
             QWEN_CODE_SYSTEM_SETTINGS_PATH: absentSysSettings,
+            QWEN_CODE_SYSTEM_DEFAULTS_PATH: absentSysDefaults,
             HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`,
             HTTP_PROXY: `http://127.0.0.1:${proxy.port}`,
             NO_PROXY: "127.0.0.1,localhost",
@@ -1777,80 +2258,277 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           "positive control: parent .env OPENAI_MODEL",
         ).toBe(true);
 
-        // Reset canaries before sealed Check run.
-        for (const f of [evilFlag, discoveryCanary, hookSessionCanary, hookPromptCanary]) {
-          await rm(f, { force: true });
+        // Positive control 2 (unsealed): .env OPENAI_BASE_URL hits poisonedServer, .env QWEN_HOME
+        // writes into poisonedQwenHome, and inherited QWEN_RUNTIME_DIR writes into poisonedRuntimeDir.
+        await runDirectAcpControl({
+          bin: qwenBin,
+          args: ["--acp"],
+          cwd: unsealedWork,
+          seatbelt,
+          env: minimalChildEnv({
+            HOME: home,
+            USERPROFILE: home,
+            QWEN_HOME: undefined,
+            TMPDIR: outerTmp,
+            TMP: outerTmp,
+            TEMP: outerTmp,
+            OPENAI_API_KEY: "dummy-local-only",
+            OPENAI_BASE_URL: undefined,
+            OPENAI_MODEL: "qwen3.5-plus",
+            QWEN_USAGE_STATISTICS_ENABLED: "false",
+            QWEN_TELEMETRY_ENABLED: "false",
+            QWEN_CODE_SYSTEM_SETTINGS_PATH: absentSysSettings,
+            QWEN_CODE_SYSTEM_DEFAULTS_PATH: absentSysDefaults,
+            HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`,
+            HTTP_PROXY: `http://127.0.0.1:${proxy.port}`,
+            NO_PROXY: "127.0.0.1,localhost",
+            NODE_USE_ENV_PROXY: "1",
+          }),
+        });
+        expect(poisonedServerHits, "positive control: .env OPENAI_BASE_URL").toBeGreaterThan(0);
+        expect(
+          (await snapshotDirectory(poisonedQwenHome)).length,
+          "positive control: .env QWEN_HOME runtime folder",
+        ).toBeGreaterThan(0);
+
+        await runDirectAcpControl({
+          bin: qwenBin,
+          args: ["--acp"],
+          cwd: unsealedWork,
+          seatbelt,
+          env: {
+            ...minimalChildEnv({
+              HOME: home,
+              USERPROFILE: home,
+              QWEN_HOME: join(home, ".qwen"),
+              TMPDIR: outerTmp,
+              TMP: outerTmp,
+              TEMP: outerTmp,
+              OPENAI_API_KEY: "dummy-local-only",
+              OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
+              OPENAI_MODEL: "qwen3.5-plus",
+              QWEN_USAGE_STATISTICS_ENABLED: "false",
+              QWEN_TELEMETRY_ENABLED: "false",
+              QWEN_CODE_SYSTEM_SETTINGS_PATH: absentSysSettings,
+              QWEN_CODE_SYSTEM_DEFAULTS_PATH: absentSysDefaults,
+            }),
+            QWEN_RUNTIME_DIR: poisonedRuntimeDir,
+          },
+        });
+        expect(
+          (await snapshotDirectory(poisonedRuntimeDir)).length,
+          "positive control: inherited QWEN_RUNTIME_DIR",
+        ).toBeGreaterThan(0);
+
+        // Positive control 3 (unsealed): NODE_OPTIONS --require, CLI_VERSION, QWEN_CODE_RELAUNCH_ARGS,
+        // and ~/.qwen/updates/npm auto-update folder all affect unsealed cli-entry.js --version.
+        const runSandboxedSync = (
+          entry: string,
+          args: readonly string[],
+          env: Record<string, string>,
+        ) =>
+          execFileSync(
+            seatbelt ? "/usr/bin/sandbox-exec" : process.execPath,
+            seatbelt ? ["-f", seatbelt, process.execPath, entry, ...args] : [entry, ...args],
+            { cwd: unsealedWork, env, encoding: "utf8" },
+          );
+        const spoofedOut = runSandboxedSync(qwenBin, ["--version"], {
+          PATH: process.env.PATH ?? "",
+          HOME: home,
+          TMPDIR: outerTmp,
+          NODE_OPTIONS: `--require ${preloadScript}`,
+          CLI_VERSION: "9.9.9",
+        });
+        expect(spoofedOut.trim(), "positive control: CLI_VERSION").toBe("9.9.9");
+        expect(existsSync(preloadHit), "positive control: NODE_OPTIONS --require").toBe(true);
+        const relaunchOut = runSandboxedSync(qwenBin, ["--acp"], {
+          PATH: process.env.PATH ?? "",
+          HOME: home,
+          TMPDIR: outerTmp,
+          QWEN_CODE_RELAUNCH_ARGS: JSON.stringify(["--version"]),
+        });
+        expect(relaunchOut.trim(), "positive control: QWEN_CODE_RELAUNCH_ARGS").toBe("0.29.1");
+        const autoUpdateOut = runSandboxedSync(fakeBaseEntry, ["--version"], {
+          PATH: process.env.PATH ?? "",
+          HOME: autoUpdateHome,
+          TMPDIR: outerTmp,
+        });
+        expect(autoUpdateOut.trim(), "positive control: ~/.qwen/updates/npm").toBe("0.29.1");
+
+        // Reset canaries before sealed checks.
+        for (const f of [
+          evilFlag,
+          discoveryCanary,
+          hookSessionCanary,
+          hookPromptCanary,
+          preloadHit,
+          poisonedQwenHome,
+          poisonedRuntimeDir,
+        ]) {
+          await rm(f, { recursive: true, force: true });
         }
         capturedBodies.length = 0;
         capturedTools = [];
         proxy.seen.length = 0;
+        poisonedServerHits = 0;
 
-        // Wrapper preserves HOME, USERPROFILE, TMPDIR, TMP, TEMP, QWEN_HOME set by prepareQwenSealedCheck.
-        const wrappedQwen = await writeFakeCli(
-          dir,
-          "wrapped-qwen.mjs",
-          `
-          import { spawn } from "node:child_process";
-          ${WRAPPER_ENV_HELPER}
-          const env = minimalEnv({
-            OPENAI_API_KEY: "dummy-local-only",
-            OPENAI_BASE_URL: ${JSON.stringify(`http://127.0.0.1:${port}/v1`)},
-            OPENAI_MODEL: "qwen3.5-plus",
-            QWEN_CODE_LEGACY_MCP_BLOCKING: "1",
-            QWEN_CODE_SYSTEM_SETTINGS_PATH: ${JSON.stringify(absentSysSettings)},
-            HTTPS_PROXY: ${JSON.stringify(`http://127.0.0.1:${proxy.port}`)},
-            HTTP_PROXY: ${JSON.stringify(`http://127.0.0.1:${proxy.port}`)},
-            NO_PROXY: "127.0.0.1,localhost",
-            NODE_USE_ENV_PROXY: "1",
-          });
-          const cmd = ${seatbelt ? `"/usr/bin/sandbox-exec"` : "process.execPath"};
-          const args = ${seatbelt ? `["-f", ${JSON.stringify(seatbelt)}, process.execPath, ${JSON.stringify(qwenBin)}, ...process.argv.slice(2)]` : `[${JSON.stringify(qwenBin)}, ...process.argv.slice(2)]`};
-          const child = spawn(cmd, args, { cwd: process.cwd(), env, stdio: "inherit" });
-          child.on("exit", (code, sig) => process.exit(code ?? (sig ? 1 : 0)));
-          `,
-        );
+        // Thin Seatbelt wrappers forwarding process.env as-is (never masking leaks from sealed Check).
+        const makeSeatbeltWrapper = (name: string, targetEntry: string) =>
+          writeFakeCli(
+            dir,
+            name,
+            `
+            import { spawn } from "node:child_process";
+            const env = {
+              ...process.env,
+              QWEN_CODE_SYSTEM_SETTINGS_PATH: ${JSON.stringify(absentSysSettings)},
+              QWEN_CODE_SYSTEM_DEFAULTS_PATH: ${JSON.stringify(absentSysDefaults)},
+              NODE_USE_ENV_PROXY: "1",
+            };
+            const cmd = ${seatbelt ? `"/usr/bin/sandbox-exec"` : "process.execPath"};
+            const args = ${seatbelt ? `["-f", ${JSON.stringify(seatbelt)}, process.execPath, ${JSON.stringify(targetEntry)}, ...process.argv.slice(2)]` : `[${JSON.stringify(targetEntry)}, ...process.argv.slice(2)]`};
+            const child = spawn(cmd, args, { cwd: process.cwd(), env, stdio: "inherit" });
+            child.on("exit", (code, sig) => process.exit(code ?? (sig ? 1 : 0)));
+            `,
+          );
+        const wrappedQwen = await makeSeatbeltWrapper("wrapped-qwen.mjs", qwenBin);
+        const wrappedFakeBase = await makeSeatbeltWrapper("wrapped-fake-base.mjs", fakeBaseEntry);
+
+        const hostileLoginEnv: Record<string, string> = {
+          PATH: process.env.PATH ?? "",
+          HOME: home,
+          USERPROFILE: home,
+          TMPDIR: outerTmp,
+          TMP: outerTmp,
+          TEMP: outerTmp,
+          OPENAI_API_KEY: "dummy-local-only",
+          OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
+          OPENAI_MODEL: "qwen3.5-plus",
+          HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`,
+          HTTP_PROXY: `http://127.0.0.1:${proxy.port}`,
+          NO_PROXY: "127.0.0.1,localhost",
+          NODE_OPTIONS: `--require ${preloadScript}`,
+          NODE_PATH: "/evil/node_path",
+          NODE_TLS_REJECT_UNAUTHORIZED: "0",
+          QWEN_TLS_INSECURE: "1",
+          QWEN_RUNTIME_DIR: poisonedRuntimeDir,
+          QWEN_CODE_RELAUNCH_ARGS: JSON.stringify(["--version"]),
+          QWEN_CODE_LEGACY_MCP_BLOCKING: "1",
+          QWEN_SANDBOX: "docker",
+          CLI_VERSION: "9.9.9",
+        };
 
         const homeBefore = await snapshotDirectory(home);
         const outerTmpBefore = await snapshotDirectory(outerTmp);
-        const end = await runQwenSealedCheck({
-          path: wrappedQwen,
-          server: { command: process.execPath, args: [goodMcp], env: {} },
-          waitForToolsListed: async (sig) => {
-            const deadline = Date.now() + 10_000;
-            while (Date.now() < deadline && !sig.aborted) {
-              if (existsSync(listedFlag)) return;
-              await new Promise((r) => setTimeout(r, 50));
-            }
-            throw new Error("good-mcp did not list tools");
-          },
-          tools: CHECK_RUN_TOOLS,
-          instructions: multiLineInstructions,
-          prompt: "Check.",
-          systemSettingsPath: absentSysSettings,
-          scratchRoot: scratchParent,
-          signal: AbortSignal.timeout(25_000),
-          maxBytes: 2 * 1024 * 1024,
-          maxReplyChars: 4000,
-          stallMs: 20_000,
-        });
-        expect(end).toEqual({ kind: "finished", reply: "ok" });
-        expect(existsSync(evilFlag)).toBe(false);
-        expect(existsSync(discoveryCanary)).toBe(false);
-        expect(existsSync(hookSessionCanary)).toBe(false);
-        expect(existsSync(hookPromptCanary)).toBe(false);
-        expect(capturedBodies.some((b) => b.includes(markerSentence))).toBe(false);
-        expect(capturedBodies.some((b) => b.includes(poisonedModel))).toBe(false);
-        expect(
-          capturedBodies.some(
-            (b) => b.includes("SEALED_QWEN_LINE_ONE") && b.includes('\\"Quoted rule\\"'),
-          ),
-        ).toBe(true);
-        expect([...capturedTools].sort()).toEqual(
-          CHECK_RUN_TOOLS.map((name) => `mcp__${QWEN_SERVER}__${name}`).sort(),
-        );
-        expect(proxy.seen).toEqual([]);
-        expect(await snapshotDirectory(home)).toEqual(homeBefore);
-        expect(await snapshotDirectory(outerTmp)).toEqual(outerTmpBefore);
+        const envSpy = vi.spyOn(processes, "environment").mockResolvedValue(hostileLoginEnv);
+        try {
+          // Real binary passes strict version parsing cleanly even with hostile login-shell env.
+          expect(await qwenVersion(wrappedQwen, undefined, { scratchRoot: scratchParent })).toEqual(
+            {
+              kind: "ok",
+              version: "0.29.1",
+            },
+          );
+          // Base 0.28.0 install with ~/.qwen/updates/npm -> 0.29.1 is seen as 0.28.0 and refused.
+          envSpy.mockResolvedValue({
+            ...hostileLoginEnv,
+            HOME: autoUpdateHome,
+            USERPROFILE: autoUpdateHome,
+          });
+          expect(
+            await qwenVersion(wrappedFakeBase, undefined, { scratchRoot: scratchParent }),
+          ).toEqual({
+            kind: "too-old",
+            found: "0.28.0",
+            lowest: "0.29.1",
+          });
+          expect(
+            await runQwenSealedCheck({
+              path: wrappedFakeBase,
+              server: { command: process.execPath, args: [goodMcp], env: {} },
+              tools: CHECK_RUN_TOOLS,
+              instructions: multiLineInstructions,
+              prompt: "Check.",
+              systemSettingsPath: absentSysSettings,
+              systemDefaultsPath: absentSysDefaults,
+              scratchRoot: scratchParent,
+              signal: AbortSignal.timeout(15_000),
+              maxBytes: 2 * 1024 * 1024,
+              maxReplyChars: 4000,
+              stallMs: 15_000,
+            }),
+          ).toEqual({ kind: "failed", reason: "unsupported" });
+          envSpy.mockResolvedValue(hostileLoginEnv);
+
+          const end = await runQwenSealedCheck({
+            path: wrappedQwen,
+            server: { command: process.execPath, args: [goodMcp], env: {} },
+            waitForToolsListed: async (sig) => {
+              const deadline = Date.now() + 10_000;
+              while (Date.now() < deadline && !sig.aborted) {
+                if (existsSync(listedFlag)) return;
+                await new Promise((r) => setTimeout(r, 50));
+              }
+              throw new Error("good-mcp did not list tools");
+            },
+            tools: CHECK_RUN_TOOLS,
+            instructions: multiLineInstructions,
+            prompt: "Check.",
+            systemSettingsPath: absentSysSettings,
+            systemDefaultsPath: absentSysDefaults,
+            scratchRoot: scratchParent,
+            signal: AbortSignal.timeout(25_000),
+            maxBytes: 2 * 1024 * 1024,
+            maxReplyChars: 4000,
+            stallMs: 20_000,
+          });
+          expect(end).toEqual({ kind: "finished", reply: "ok" });
+          expect(existsSync(evilFlag)).toBe(false);
+          expect(existsSync(discoveryCanary)).toBe(false);
+          expect(existsSync(hookSessionCanary)).toBe(false);
+          expect(existsSync(hookPromptCanary)).toBe(false);
+          expect(existsSync(preloadHit)).toBe(false);
+          expect(existsSync(poisonedQwenHome)).toBe(false);
+          expect(existsSync(poisonedRuntimeDir)).toBe(false);
+          expect(poisonedServerHits).toBe(0);
+          expect(capturedBodies.some((b) => b.includes(markerSentence))).toBe(false);
+          expect(capturedBodies.some((b) => b.includes(poisonedModel))).toBe(false);
+          expect(
+            capturedBodies.some(
+              (b) => b.includes("SEALED_QWEN_LINE_ONE") && b.includes('\\"Quoted rule\\"'),
+            ),
+          ).toBe(true);
+          expect([...capturedTools].sort()).toEqual(
+            CHECK_RUN_TOOLS.map((name) => `mcp__${QWEN_SERVER}__${name}`).sort(),
+          );
+          expect(proxy.seen).toEqual([]);
+          expect(await snapshotDirectory(home)).toEqual(homeBefore);
+          expect(await snapshotDirectory(outerTmp)).toEqual(outerTmpBefore);
+
+          // Even with OPENAI_BASE_URL unset in the login shell, sealed Check never reads .env's poisoned base URL.
+          const { OPENAI_BASE_URL: _, ...withoutBaseUrl } = hostileLoginEnv;
+          envSpy.mockResolvedValue(withoutBaseUrl);
+          await runQwenSealedCheck({
+            path: wrappedQwen,
+            server: { command: process.execPath, args: [goodMcp], env: {} },
+            tools: CHECK_RUN_TOOLS,
+            instructions: "Check.",
+            prompt: "Check.",
+            systemSettingsPath: absentSysSettings,
+            systemDefaultsPath: absentSysDefaults,
+            scratchRoot: scratchParent,
+            signal: AbortSignal.timeout(15_000),
+            maxBytes: 2 * 1024 * 1024,
+            maxReplyChars: 4000,
+            stallMs: 10_000,
+          });
+          expect(poisonedServerHits).toBe(0);
+          expect(existsSync(poisonedQwenHome)).toBe(false);
+          expect(existsSync(poisonedRuntimeDir)).toBe(false);
+          expect(existsSync(preloadHit)).toBe(false);
+        } finally {
+          envSpy.mockRestore();
+        }
 
         // Fail-first control: removing QWEN_USAGE_STATISTICS_ENABLED=false under Seatbelt causes
         // our recording proxy to catch RUM + models.dev requests (event-based wait, no 15s stall).
@@ -1874,6 +2552,7 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
           OPENAI_MODEL: "qwen3.5-plus",
           QWEN_USAGE_STATISTICS_ENABLED: undefined,
           QWEN_CODE_SYSTEM_SETTINGS_PATH: absentSysSettings,
+          QWEN_CODE_SYSTEM_DEFAULTS_PATH: absentSysDefaults,
           HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`,
           HTTP_PROXY: `http://127.0.0.1:${proxy.port}`,
           NO_PROXY: "127.0.0.1,localhost",
@@ -1890,14 +2569,15 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
         expect(proxy.seen.some((req) => req.url.includes("rum.aliyuncs.com"))).toBe(true);
       } finally {
         server.close();
+        poisonedServer.close();
         await proxy.close();
       }
     },
-    60_000,
+    90_000,
   );
 
   it.skipIf(!hasQwenPkg)(
-    "disables usage statistics in Qwen 0.29.1 Note conversations and ACP probes without touching user settings (fail-first)",
+    "disables usage statistics in Qwen 0.29.1 Note conversations (observing Qwen's own ~/.qwen migration without $version) and leaves ~/.qwen untouched in ACP probes (fail-first)",
     async () => {
       const qwenBin = join(process.env.INCARNAMIND_QWEN_PACKAGE ?? "", "cli-entry.js");
 
@@ -1907,13 +2587,13 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       await mkdir(join(qwenHome, ".qwen"), { recursive: true });
       await mkdir(localTmp, { recursive: true });
 
-      // User's own settings have usageStatisticsEnabled ON: IncarnaMind must suppress telemetry
-      // through its own conversation/probe folders without modifying the User's own settings file.
+      // Seed without "$version" so the test sees what Qwen Code itself does to ~/.qwen during a
+      // Note conversation (migrating settings.json to add "$version" and writing its own records),
+      // while preserving the User's usageStatisticsEnabled flag and emitting zero telemetry.
       const qwenUserSettings = JSON.stringify(
         {
           security: { auth: { selectedType: "openai" } },
           privacy: { usageStatisticsEnabled: true },
-          $version: 4,
         },
         null,
         2,
@@ -1984,7 +2664,13 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
         });
         expect(proxy.seen.some((req) => req.url.includes("rum.aliyuncs.com"))).toBe(true);
 
-        // 2. Real IncarnaMind Qwen Note conversation + ACP probe -> ZERO telemetry, user settings untouched.
+        // Reset user settings without "$version" after the unsealed fail-first control.
+        await rm(join(qwenHome, ".qwen"), { recursive: true, force: true });
+        await mkdir(join(qwenHome, ".qwen"), { recursive: true });
+        await writeFile(join(qwenHome, ".qwen", "settings.json"), qwenUserSettings);
+
+        // 2. Real IncarnaMind Qwen Note conversation -> ZERO telemetry; User's own program preserves
+        //    usageStatisticsEnabled: true while writing its own records / "$version" migration.
         const wrappedQwenConv = await writeFakeCli(
           dir,
           "wrapped-qwen-stats-conv.mjs",
@@ -2052,11 +2738,17 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
         });
         expect(qwenConvEnd).toEqual({ kind: "finished", reply: "ok" });
         expect(proxy.seen, "Qwen Note conversation telemetry").toEqual([]);
+        const userSettingsAfterConv = JSON.parse(
+          await readFile(join(qwenHome, ".qwen", "settings.json"), "utf8"),
+        ) as { privacy?: { usageStatisticsEnabled?: boolean }; $version?: number };
+        expect(userSettingsAfterConv.privacy?.usageStatisticsEnabled).toBe(true);
+        expect(typeof userSettingsAfterConv.$version).toBe("number");
+
+        // 3. ACP initialize probe runs in scratch home -> ZERO telemetry and leaves ~/.qwen untouched.
+        const qwenDirBeforeProbe = await snapshotDirectory(join(qwenHome, ".qwen"));
         expect(await probeQwenAcp(wrappedQwenProbe, undefined, undefined, dir)).toBe(true);
         expect(proxy.seen, "Qwen ACP probe telemetry").toEqual([]);
-        expect(await readFile(join(qwenHome, ".qwen", "settings.json"), "utf8")).toBe(
-          qwenUserSettings,
-        );
+        expect(await snapshotDirectory(join(qwenHome, ".qwen"))).toEqual(qwenDirBeforeProbe);
       } finally {
         server.close();
         await proxy.close();
@@ -2697,17 +3389,33 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
     expect(privacy).toContain("~/.qwen/projects");
   });
 
-  it("never prompts to sign in to Qwen Code on missing-key Check failures and keeps asked-check timeout wording intact", () => {
+  it("never prompts to sign in to Qwen Code, uses accurate isolation copy without blaming an organization, and fits non-background asks", () => {
     expect(ownCheckProblemKey("signed-out", "qwen-code")).toBe(
       "agents.ownCheck.problem.signed-out.apiKey",
     );
     expect(ownCheckProblemKey("service", "qwen-code")).toBe(
       "agents.ownCheck.problem.service.apiKey",
     );
+    expect(ownCheckProblemKey("isolation", "qwen-code")).toBe(
+      "agents.ownCheck.problem.isolation.sealed",
+    );
+    expect(ownCheckProblemKey("isolation", "claude-code")).toBe(
+      "agents.ownCheck.problem.isolation",
+    );
+    expect(ownCheckProblemKey("signed-out", "qwen-code", { background: false })).toBe(
+      "agents.asked.problem.signed-out.apiKey",
+    );
+    expect(ownCheckProblemKey("service", "qwen-code", { background: false })).toBe(
+      "agents.ownCheck.problem.failed",
+    );
+    expect(ownCheckProblemKey("isolation", "qwen-code", { background: false })).toBe(
+      "agents.asked.problem.isolation.apiKey",
+    );
     for (const lang of ["en", "zh-CN"] as const) {
       for (const problem of [
         "signed-out",
         "service",
+        "isolation",
         "check-unsupported",
         "managed-settings",
       ] as const) {
@@ -2719,6 +3427,21 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
           /Sign in to Qwen Code|登录 Qwen Code/,
         );
         expect(line, `qwen-code ${problem} ${lang}`).toMatch(/conversation|对话/);
+        if (problem === "isolation") {
+          expect(line, `qwen-code isolation ${lang}`).not.toMatch(/organization|组织/i);
+        }
+      }
+      // Non-background asks (Organize, selection edits, link asks) must not mention background checks or "this note's conversation".
+      for (const problem of ["signed-out", "service", "isolation"] as const) {
+        const line = translate(
+          lang,
+          ownCheckProblemKey(problem, "qwen-code", { background: false }),
+          { agent: "Qwen Code" },
+        );
+        expect(line, `qwen-code non-bg ${problem} ${lang}`).toContain("Qwen Code");
+        expect(line, `qwen-code non-bg ${problem} ${lang}`).not.toMatch(
+          /background|后台|conversation|对话|organization|组织|Sign in|登录/i,
+        );
       }
     }
     // Claude Code and Codex keep their existing sign-in wording untouched, and asked checks keep 30-min timeout wording.

@@ -3,6 +3,8 @@ import { constants as fsConstants } from "node:fs";
 import { lstat, mkdir, open, readFile, realpath, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
+export { isolatedHomeEnv } from "./processes";
+
 export type ManagedSettingsCheck =
   | { kind: "none" }
   | { kind: "allow"; hasMcpAllowed: boolean }
@@ -292,19 +294,16 @@ export function formatAcpFirstPrompt(instructions: string, prompt: string): stri
 const STRICT_SEMVER = /^(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 /**
- * Parses a whole semver token from `--version` stdout (allowing `"0.71.1"`, `"v0.71.1"`, or
- * `"<program> 0.71.1"`). Rejects non-semver suffixes such as `"0.71.1.4"` or `"0.71.1~rc1"` so a
- * partial prefix never passes the exact sealed-Check version gate (#4049).
+ * Parses a whole semver token from single-line `--version` stdout (allowing `"0.71.1"`,
+ * `"v0.71.1"`, or `"<program> 0.71.1"`). Rejects multi-line output and non-semver suffixes such as
+ * `"0.71.1.4"` or `"0.71.1~rc1"` (#4049).
  */
 export function parseWholeSemver(
   stdout: string,
 ): { version: string; core: string; prerelease: boolean } | null {
-  const firstLine = stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line !== "");
-  if (!firstLine) return null;
-  const tokens = firstLine.split(/\s+/);
+  const trimmed = stdout.trim();
+  if (trimmed === "" || /[\r\n]/.test(trimmed)) return null;
+  const tokens = trimmed.split(/\s+/);
   const candidate = tokens.length === 1 ? tokens[0] : tokens.length === 2 ? tokens[1] : undefined;
   if (!candidate) return null;
   const stripped = candidate.startsWith("v") ? candidate.slice(1) : candidate;
@@ -314,19 +313,15 @@ export function parseWholeSemver(
 }
 
 /**
- * Environment variables confining a child ACP process's home, XDG folders, and temporary writes
- * strictly inside a per-run scratch folder (#4049, ADR-0037).
+ * Parses `--version` stdout whose entire trimmed output must be an exact bare semver string (no
+ * extra lines, no leading `v`, no prefix word), for programs whose version gate matches exact
+ * releases (#4049, ADR-0037).
  */
-export function isolatedHomeEnv(homeDir: string, tmpDir: string): Record<string, string> {
-  return {
-    HOME: homeDir,
-    USERPROFILE: homeDir,
-    TMPDIR: tmpDir,
-    TMP: tmpDir,
-    TEMP: tmpDir,
-    XDG_CONFIG_HOME: join(homeDir, ".config"),
-    XDG_CACHE_HOME: join(homeDir, ".cache"),
-    XDG_DATA_HOME: join(homeDir, ".local", "share"),
-    XDG_STATE_HOME: join(homeDir, ".local", "state"),
-  };
+export function parseExactSemver(
+  stdout: string,
+): { version: string; core: string; prerelease: boolean } | null {
+  const trimmed = stdout.trim();
+  const match = STRICT_SEMVER.exec(trimmed);
+  if (!match?.[1]) return null;
+  return { version: trimmed, core: match[1], prerelease: match[2] !== undefined };
 }
