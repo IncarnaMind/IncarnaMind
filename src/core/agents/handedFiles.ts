@@ -149,7 +149,7 @@ export interface PlannedHandOver<T> {
     folder: { id: string | null; name: string },
     createdAt: string,
   ): Promise<{ file: GivenFile; documentIds: readonly string[] }>;
-  kept(inScopeNow: () => ReadonlySet<string>): Promise<{
+  kept(): Promise<{
     also: T;
     saved?: AgentSavedFile;
     disclosedDocumentIds?: readonly string[];
@@ -474,11 +474,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
             ).result;
           }
         }
-        const {
-          also,
-          saved,
-          disclosedDocumentIds: disclosedFromKept = [],
-        } = await planned.kept(() => context.documentsIn(context.again()));
+        const { also, saved, disclosedDocumentIds: disclosedFromKept = [] } = await planned.kept();
         // Once a file is written where the User asked, Stop cannot undo the hand-over (#3653).
         if (!saved) context.notStopped(hears);
         done.settle();

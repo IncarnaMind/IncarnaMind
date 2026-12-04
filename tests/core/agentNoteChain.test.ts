@@ -10,6 +10,7 @@ import {
 } from "../../src/core/agents/passageCites";
 import { namedNote } from "../../src/core/agents/proposals";
 import { AgentRefusedError } from "../../src/core/agents/refusals";
+import { createConversationSessions } from "../../src/core/agents/sessionState";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -4990,6 +4991,367 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
 
     doc.destroy();
     createdDoc.destroy();
+  });
+
+  // protects=save_as_word computes Citation advice once after saveWordFile completes against live scope and records only what it actually discloses; fails_when=scope growing during saveWordFile still emits a stale single suggestion, computes advice twice, or misreports disclosed Document ids
+  it("computes save_as_word Citation advice once after saveWordFile against live scope when scope grows during the save", async () => {
+    const quoteA = "Cedarbrook berth depth is twelve metres.";
+    const quoteB = "Redstone berth depth is fourteen metres.";
+    const keptA = {
+      token: "ab23cd4e",
+      pairingId: "pairing",
+      passageId: "p-a",
+      documentId: "doc-a",
+      documentName: "Port A",
+      contentHash: "h-a",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: quoteA,
+    };
+    const keptB = {
+      token: "ab23cd4f",
+      pairingId: "pairing",
+      passageId: "p-b",
+      documentId: "doc-b",
+      documentName: "Port B",
+      contentHash: "h-b",
+      pageFrom: 2,
+      pageTo: 2,
+      location: null,
+      quote: quoteB,
+    };
+
+    const runGrowCase = async (initialScope: string[], afterSaveScope: string[]) => {
+      let scopeNow = [...initialScope];
+      let savedReached = false;
+      const nearCalls: boolean[] = [];
+      const sessions = createConversationSessions();
+      sessions.begin("conv-save", false);
+      const access = accessAnswering(
+        { asked: false, reason: "not-ready" },
+        {
+          admit: (pairingId) => ({
+            id: pairingId,
+            name: "Codex",
+            folderIds: ["coast"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            propose: true,
+          }),
+          reachOf: (pairingId) => ({
+            id: pairingId,
+            name: "Codex",
+            folderIds: ["coast"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            propose: true,
+          }),
+          documentsIn: () => scopeNow,
+          liveDocuments: () => [
+            {
+              id: "doc-a",
+              name: "Port A",
+              contentHash: "h-a",
+              folderId: "coast",
+              kind: "markdown",
+            },
+            {
+              id: "doc-b",
+              name: "Port B",
+              contentHash: "h-b",
+              folderId: "coast",
+              kind: "markdown",
+            },
+          ],
+          recheck: (input) => ({
+            check: "found",
+            checkReason: null,
+            contentHash: input.documentId === "doc-a" ? "h-a" : "h-b",
+            passageId: input.documentId === "doc-a" ? "p-a" : "p-b",
+            pageFrom: input.pageFrom,
+            pageTo: input.pageTo,
+            location: null,
+          }),
+          citations: {
+            documentsOf: () => new Set(["doc-a", "doc-b"]),
+            find: (_pairingId, token) =>
+              token === keptA.token ? keptA : token === keptB.token ? keptB : null,
+            near: (_pairingId, token) => {
+              nearCalls.push(savedReached);
+              return token === "ab23cd4h" ? [keptA, keptB] : [];
+            },
+            mint: () => {
+              throw new Error("unused");
+            },
+          },
+          wordFile: async () => ({
+            kind: "made",
+            data: new Uint8Array([1, 2, 3]),
+            fileName: "Grow.docx",
+            unreached: () => null,
+          }),
+          saveWordFile: async () => {
+            scopeNow = [...afterSaveScope];
+            savedReached = true;
+            return {
+              kind: "saved",
+              file: { path: "/output/Grow.docx", name: "Grow.docx" },
+            };
+          },
+          handOver: async () => ({
+            file: {
+              id: "word-grow",
+              pairingId: "pairing",
+              agent: "Codex",
+              title: "Grow",
+              kind: "docx",
+              folderId: "coast",
+              documentId: null,
+              version: 1,
+              createdAt: "2026-11-01T09:00:00.000Z",
+              updatedAt: "2026-11-01T09:00:00.000Z",
+            },
+            version: 1,
+            mindId: null,
+            unread: null,
+            undo: async () => undefined,
+            settle: () => undefined,
+          }),
+        },
+        {
+          kind: "conversation",
+          tools: ["save_as_word"],
+          front: { mindId: "mind-1", selection: null, words: "save", folder: "/conv" },
+          noteDocumentsRead: (ids) => sessions.noteRead("conv-save", ids),
+          markReadsUnknown: () => sessions.markUnknown("conv-save"),
+          sessionReads: () => sessions.reads("conv-save"),
+        },
+      );
+      const saved = await access.saveAsWord({
+        title: "Grow",
+        markdown: "Claim [cite:ab23cd4h].",
+        folderId: "coast",
+      });
+      return {
+        report: saved.citations.find((each) => each.cite === "[cite:ab23cd4h]"),
+        nearCalls,
+        reads: sessions.reads("conv-save"),
+      };
+    };
+
+    // 1. Scope grows from 1 candidate (`doc-a`) to 2 candidates (`doc-a`, `doc-b`) during saveWordFile:
+    //    advice is computed once after save, sees 2 candidates, suggests NEITHER, and discloses NEITHER.
+    const grewToTwo = await runGrowCase(["doc-a"], ["doc-a", "doc-b"]);
+    expect(grewToTwo.nearCalls).toEqual([true]);
+    expect(grewToTwo.report?.check).toBe("unknown");
+    expect(grewToTwo.report?.text ?? "").not.toContain("ab23cd4e");
+    expect(grewToTwo.report?.text ?? "").not.toContain("ab23cd4f");
+    expect(grewToTwo.report?.text ?? "").not.toContain("Port A");
+    expect(grewToTwo.report?.text ?? "").not.toContain("Port B");
+    expect(grewToTwo.reads).toEqual([]);
+
+    // 2. Scope grows from 0 candidates to 1 candidate (`doc-a`) during saveWordFile:
+    //    advice is computed once after save, uniquely suggests `doc-a`, and discloses `doc-a`.
+    const grewToOne = await runGrowCase([], ["doc-a"]);
+    expect(grewToOne.nearCalls).toEqual([true]);
+    expect(grewToOne.report?.text).toContain("[cite:ab23cd4e]");
+    expect(grewToOne.report?.text).toContain(quoteA);
+    expect(grewToOne.reads).toEqual(["doc-a"]);
+
+    // 3. Out-of-range handle (`k3x9a2.2` on 1-sentence Solo.md): near handle `k3x9a3.2` (Harbour.md)
+    //    becomes shared during saveWordFile -> collapses from single suggestion to out-of-range without
+    //    naming either candidate, disclosing only `doc-solo`.
+    const soloQuote = "Beacon light flashes green every four seconds.";
+    const multiText =
+      "North pier handles twelve cargo ferries each morning. South pier closes whenever gale warnings exceed forty knots.";
+    const passages = new Map([
+      [
+        "p-solo",
+        {
+          passageId: "p-solo",
+          documentId: "doc-solo",
+          documentName: "Solo.md",
+          documentKind: "markdown" as const,
+          contentHash: "h-solo",
+          position: 0,
+          seq: 1,
+          pageFrom: 1,
+          pageTo: 1,
+          windowFrom: 0,
+          windowTo: 0,
+          location: null,
+          text: soloQuote,
+        },
+      ],
+      [
+        "p-multi",
+        {
+          passageId: "p-multi",
+          documentId: "doc-multi",
+          documentName: "Harbour.md",
+          documentKind: "markdown" as const,
+          contentHash: "h-multi",
+          position: 0,
+          seq: 2,
+          pageFrom: 2,
+          pageTo: 2,
+          windowFrom: 0,
+          windowTo: 0,
+          location: null,
+          text: multiText,
+        },
+      ],
+    ]);
+    const db = openDatabase(":memory:");
+    migrate(db);
+    let seq = 0;
+    const seed = (handle: string, passageId: string) => {
+      const p = passages.get(passageId);
+      if (!p) throw new Error("Expected passage.");
+      const spans = citeSpansOf(p.text);
+      db.run(
+        `INSERT INTO agent_passage_handles (
+           id, pairing_id, handle, passage_id, content_hash, text_hash,
+           document_id, position, transcript_before, last_used, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `wg-${++seq}`,
+          "pairing",
+          handle,
+          p.passageId,
+          p.contentHash,
+          passageTextHash(p.text, spans),
+          p.documentId,
+          0n,
+          null,
+          BigInt(seq),
+          "2026-11-01T09:00:00.000Z",
+          "2026-11-01T09:00:00.000Z",
+        ],
+      );
+    };
+    seed("k3x9a2", "p-solo");
+    seed("k3x9a3", "p-multi");
+    const passageCites = createPassageCiteRegistry({
+      storage: { db, now: () => "2026-11-01T09:00:00.000Z", newId: () => `wgi-${++seq}` },
+    });
+    const handleSessions = createConversationSessions();
+    handleSessions.begin("conv-handle", false);
+    let handleScope = ["doc-solo"];
+    try {
+      const handleAccess = accessAnswering(
+        { asked: false, reason: "not-ready" },
+        {
+          admit: (pairingId) => ({
+            id: pairingId,
+            name: "Codex",
+            folderIds: ["coast"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            propose: true,
+          }),
+          reachOf: (pairingId) => ({
+            id: pairingId,
+            name: "Codex",
+            folderIds: ["coast"],
+            createdAt: "2026-11-01T00:00:00.000Z",
+            propose: true,
+          }),
+          documentsIn: () => handleScope,
+          liveDocuments: () => [
+            {
+              id: "doc-solo",
+              name: "Solo.md",
+              contentHash: "h-solo",
+              folderId: "coast",
+              kind: "markdown",
+            },
+            {
+              id: "doc-multi",
+              name: "Harbour.md",
+              contentHash: "h-multi",
+              folderId: "coast",
+              kind: "markdown",
+            },
+          ],
+          passage: (id) => passages.get(id) ?? null,
+          passagesBetween: (docId) =>
+            [...passages.values()].filter((each) => each.documentId === docId),
+          passageCites,
+          citing: {
+            citeQuote: (passageId, quote) => {
+              const p = passages.get(passageId);
+              if (!p?.text.includes(quote)) return null;
+              return {
+                passageId: p.passageId,
+                documentId: p.documentId,
+                documentName: p.documentName,
+                contentHash: p.contentHash,
+                pageFrom: p.pageFrom,
+                pageTo: p.pageTo,
+                location: p.location,
+                quote,
+                check: "found",
+                checkReason: null,
+              };
+            },
+            locate: () => null,
+          },
+          wordFile: async () => ({
+            kind: "made",
+            data: new Uint8Array([1, 2, 3]),
+            fileName: "HandleGrow.docx",
+            unreached: () => null,
+          }),
+          saveWordFile: async () => {
+            handleScope = ["doc-solo", "doc-multi"];
+            return {
+              kind: "saved",
+              file: { path: "/output/HandleGrow.docx", name: "HandleGrow.docx" },
+            };
+          },
+          handOver: async () => ({
+            file: {
+              id: "word-handle",
+              pairingId: "pairing",
+              agent: "Codex",
+              title: "HandleGrow",
+              kind: "docx",
+              folderId: "coast",
+              documentId: null,
+              version: 1,
+              createdAt: "2026-11-01T09:00:00.000Z",
+              updatedAt: "2026-11-01T09:00:00.000Z",
+            },
+            version: 1,
+            mindId: null,
+            unread: null,
+            undo: async () => undefined,
+            settle: () => undefined,
+          }),
+        },
+        {
+          kind: "conversation",
+          tools: ["save_as_word"],
+          front: { mindId: "mind-1", selection: null, words: "save", folder: "/conv" },
+          noteDocumentsRead: (ids) => handleSessions.noteRead("conv-handle", ids),
+          markReadsUnknown: () => handleSessions.markUnknown("conv-handle"),
+          sessionReads: () => handleSessions.reads("conv-handle"),
+        },
+      );
+      const savedHandle = await handleAccess.saveAsWord({
+        title: "HandleGrow",
+        markdown: "Beacon [cite:k3x9a2.2].",
+        folderId: "coast",
+      });
+      const report = savedHandle.citations.find((each) => each.cite === "[cite:k3x9a2.2]");
+      expect(report?.check).toBe("unknown");
+      expect(report?.text).toContain("only 1 sentence");
+      expect(report?.text ?? "").not.toContain("[cite:k3x9a2.1]");
+      expect(report?.text ?? "").not.toContain("[cite:k3x9a3.2]");
+      expect(report?.text ?? "").not.toContain(soloQuote);
+      expect(handleSessions.reads("conv-handle")).toEqual(["doc-solo"]);
+    } finally {
+      db.close();
+    }
   });
 
   // protects=out-of-range sentence handles apply the same unique distance-1 candidate rule across both own sentences and near handles: suggest only when exactly 1 in-scope candidate matches (with its quote and read-again fallback), otherwise state the range without naming a candidate; fails_when=a one-sentence handle suggests [cite:h.1] without its quote, ignores a colliding near handle h'.2, or suggests on distance >= 2
