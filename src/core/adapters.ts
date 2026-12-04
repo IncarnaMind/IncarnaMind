@@ -1993,6 +1993,11 @@ export interface OwnAiRunner {
   choosesModes(client: OwnAiClient): boolean;
   status(client: OwnAiClient): Promise<OwnAiStatus>;
   /**
+   * Clears remembered installed/version/sign-in preflight checks for `client` (or every program
+   * when omitted) so the next request rechecks.
+   */
+  invalidatePreflight?(client?: OwnAiClient): void;
+  /**
    * One run, resolved when it ends. `server`: IncarnaMind's server as the agent starts it, with a
    * grant; `tools`: the only ones of it the agent may call, or all of them; `instructions`:
    * IncarnaMind's own, the same for every run of a conversation; `prompt`: what the run is asked;

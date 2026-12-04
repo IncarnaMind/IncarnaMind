@@ -13359,6 +13359,16 @@ export interface AgentSettings {
    * asking the User to reinstall or reconnect. Cleared once that pairing connects with v2.
    */
   shimsOutOfDate: string[];
+  /**
+   * Command-line AI programs currently ticked on for Note conversations and background runs
+   * (live pairing with "hosted-agents" consent).
+   */
+  hostedEnabled?: AgentClientId[];
+  /**
+   * Pairings created only by ticking a found program in Settings › AI, with no external settings
+   * file or Skill written yet.
+   */
+  tickedOnly?: string[];
 }
 
 /** What Disconnect left behind (#3430). */
@@ -17005,6 +17015,12 @@ export interface CoreApi {
   /** Turns connecting agents on or off on this device. Off, nothing listens and every call is refused. */
   setAgentsEnabled(enabled: boolean): Promise<AgentSettings>;
   /**
+   * Ticks or unticks a found command-line AI program for Note conversations without writing its
+   * settings file or installing a Skill. Ticking records its consent and creates its pairing inside
+   * IncarnaMind; unticking takes that consent away without touching any optional external setup.
+   */
+  setOwnAiProgram(client: AgentClientId, enabled: boolean): Promise<AgentSettings>;
+  /**
    * Pairs a new agent, and records the User's consent to its data flow: call
    * it only once the User has confirmed what the agent will be able to read
    * and where that goes. Returns how the agent starts IncarnaMind's server.
@@ -18092,6 +18108,7 @@ const methods: Record<CoreApiMethod, true> = {
   openLoginItemSettings: true,
   getAgents: true,
   setAgentsEnabled: true,
+  setOwnAiProgram: true,
   connectAgent: true,
   updateAgent: true,
   disconnectAgent: true,

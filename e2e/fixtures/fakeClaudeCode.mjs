@@ -384,6 +384,20 @@ async function run(message) {
     setInterval(() => say({ type: "keep_alive" }), 500);
     await new Promise(() => {});
   }
+  if (mode === "signed-out") {
+    say({
+      type: "assistant",
+      error: "authentication_failed",
+      message: { content: [{ type: "text", text: "Not logged in · Please run /login" }] },
+    });
+    say({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: "Not logged in · Please run /login",
+    });
+    return;
+  }
   if (mode === "limit" || mode === "limit-gated") {
     if (mode === "limit-gated") await gate(1);
     say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1 });

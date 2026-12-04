@@ -424,8 +424,8 @@ describe("whether Claude Code can run a check", () => {
     ]);
   });
 
-  // protects=the sign-in is asked before each request, and the version only until it has passed, again once Claude Code is replaced, as an update replaces it, too old said as before (#3677); fails_when=each request starts Claude Code for its version too, the sign-in is taken as given, or an update to a version too old goes unseen
-  it("asks the version only again once Claude Code is replaced, and the sign-in each time", async () => {
+  // protects=version and sign-in checks run once per program and are remembered until invalidated (a sign-in or binary failure, a program change, or app restart), so ordinary turns spawn no preflight subprocesses; fails_when=repeated status calls keep spawning `--version` or `auth status`, or invalidation fails to catch a sign-out or too-old binary
+  it("remembers a ready status once, and rechecks sign-in and version after invalidation", async () => {
     const folder = await mkdtemp(join(tmpdir(), "own-ai-version-"));
     onTestFinished(() => rm(folder, { recursive: true, force: true }));
     const binary = join(folder, "claude");
@@ -434,6 +434,12 @@ describe("whether Claude Code can run a check", () => {
     useClaude();
     const own = createOwnAi({ command: binary });
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+    await expect(own.status("claude-code")).resolves.toEqual({ kind: "ready" });
+    expect(launch.mock.calls.map(([, args]) => args.join(" "))).toEqual([
+      "--version",
+      "auth status",
+    ]);
+    own.invalidatePreflight?.("claude-code");
     useClaude({ signedIn: false });
     await expect(own.status("claude-code")).resolves.toEqual({ kind: "signed-out" });
     await writeFile(binary, "#!/bin/sh\n# another version\n");
@@ -446,6 +452,7 @@ describe("whether Claude Code can run a check", () => {
     expect(launch.mock.calls.map(([, args]) => args.join(" "))).toEqual([
       "--version",
       "auth status",
+      "--version",
       "auth status",
       "--version",
     ]);

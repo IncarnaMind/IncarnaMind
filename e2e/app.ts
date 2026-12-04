@@ -1652,6 +1652,39 @@ export async function agentsToConnect(settings: Locator): Promise<Locator> {
 }
 
 /**
+ * Opens the Connect dialog for `client` from Settings › AI: for a found CLI program, ticks it and
+ * opens the optional "Also use IncarnaMind from <program> itself" setup; otherwise clicks Connect
+ * in the list.
+ */
+export async function openAgentConnectDialog(settings: Locator, client: string): Promise<void> {
+  const program = settings.locator(`[data-testid="agent-program"][data-client="${client}"]`);
+  const list = settings.getByTestId("agents-list");
+  const unfold = settings.getByTestId("agents-connect-another");
+  await expect(program.or(list).or(unfold).first()).toBeVisible();
+  if (!(await program.isVisible()) && (await unfold.isVisible())) {
+    await unfold.click();
+    await expect(program.or(list).first()).toBeVisible();
+  }
+  if (await program.isVisible()) {
+    if ((await program.getAttribute("data-ticked")) !== "true") {
+      await program.getByTestId("agent-program-toggle").click();
+      await expect(program).toHaveAttribute("data-ticked", "true");
+    }
+    const panel = program.getByTestId("agent-external-panel");
+    if (!(await panel.isVisible())) {
+      await program.getByTestId("agent-external-toggle").click();
+      await expect(panel).toBeVisible();
+    }
+    await program.getByTestId("agent-external-setup").click();
+    return;
+  }
+  await (await agentsToConnect(settings))
+    .locator(`[data-client="${client}"]`)
+    .getByTestId("agent-connect")
+    .click();
+}
+
+/**
  * From Settings › AI's list, opens "Add a key…" under Accounts and keys and returns its sheet: the
  * keys for jobs other than a chat model, which is not added in IncarnaMind (#3767).
  */

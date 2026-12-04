@@ -35,6 +35,7 @@ import {
   type ProgressFloor,
   standaloneNoteCheckShare,
 } from "./noteCheckShares";
+import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
 const INSTRUCTIONS = [
@@ -164,6 +165,8 @@ export interface OwnAiChecksOptions {
   usageEnabled?(): boolean;
   /** Called when a button-started check settles, for `check_run` usage data (#4048). */
   onCheckRun?(fields: UsageEventFields<"check_run">): void;
+  /** Called when a run fails in a way that says the program's sign-in or binary changed. */
+  onPreflightInvalidated?(client: OwnAiClient): void;
   lifetime: AbortSignal;
   log: Logger;
 }
@@ -697,6 +700,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         .then(async (end) => {
           // End this run's grant as soon as it settles so its token never outlives its run (#3961).
           await endRunGrant();
+          if (!runSignal.aborted && shouldRecheckOwnAiPreflight(end)) {
+            runner.invalidatePreflight?.(client);
+            options.onPreflightInvalidated?.(client);
+          }
           live -= 1;
           if (first) firstEnd = end;
           if (

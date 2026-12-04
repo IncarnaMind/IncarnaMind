@@ -33,6 +33,7 @@ import type {
   ClaudeCodeSignInResult,
   SystemCalendar,
 } from "../core/adapters";
+import { cliSearchFolders } from "../core/agents/cliPresence";
 import { runAnalysis } from "../core/analysis";
 import type { SandboxProblem } from "../core/api";
 import { calendarStandIns, GOOGLE_CALENDAR, MICROSOFT_CALENDAR } from "../core/calendars/endpoints";
@@ -55,7 +56,7 @@ import { SHOW_AGENT_CONNECTION } from "../shared/agentConnection";
 import type { AnalysisJob } from "../shared/analysis";
 import { PLOT_FONT } from "../shared/analysisWindow";
 import { agentLauncher } from "./agentLauncher";
-import { appFolders, pathFolders } from "./agentPlaces";
+import { appFolders } from "./agentPlaces";
 import { createAgentSkillFiles } from "./agentSkillFiles";
 import { createElectronAnalysisRuntime } from "./analysis";
 import { buildIdentity } from "./buildIdentity";
@@ -1245,7 +1246,13 @@ export async function createElectronAdapters(
       applications:
         testAgentApplications ?? appFolders(process.platform, app.getPath("home"), process.env),
       commandFolders: async () =>
-        testAgentApplications ?? pathFolders(await loginShellProcesses.environment()),
+        testAgentApplications ??
+        cliSearchFolders({
+          processEnv: process.env,
+          shellEnv: await loginShellProcesses.environment(),
+          platform: process.platform,
+          home: app.getPath("home"),
+        }),
     },
     embedder: createUtilityProcessEmbedder({ fake: fakeEmbedder }),
     summarizeWithMeetingAgent,

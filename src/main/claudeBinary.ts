@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
-import { delimiter, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { splitSearchPath, windowsPathExts } from "../core/agents/cliPresence";
 
 export async function isRunnableFile(path: string, platform: NodeJS.Platform): Promise<boolean> {
   const info = await stat(path).catch(() => null);
@@ -42,12 +43,9 @@ export async function resolveCommandOnPath(
   const env = await options.environment();
   const names =
     platform === "win32"
-      ? (envValue(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD")
-          .split(";")
-          .filter(Boolean)
-          .map((ext) => `${command}${ext}`)
+      ? windowsPathExts(envValue(env, "PATHEXT")).map((ext) => `${command}${ext}`)
       : [command];
-  for (const folder of envValue(env, "PATH").split(delimiter).filter(Boolean)) {
+  for (const folder of splitSearchPath(envValue(env, "PATH"), platform)) {
     if (!isAbsolute(folder)) continue;
     for (const name of names) {
       const candidate = join(folder, name);

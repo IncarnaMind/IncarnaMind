@@ -85,6 +85,7 @@ import { isNoteConversationClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
+import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import { ONE_READ_TOKENS } from "./readParts";
 import { createConversationSessions } from "./sessionState";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
@@ -652,6 +653,22 @@ function promptOf(
 export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   /** The models each agent offers, as its last run here answered; held in memory only. */
   const listed = new Map<OwnAiClient, readonly OwnAiModel[]>();
+  /** Programs whose installed/status preflight and model listing already succeeded once. */
+  const preflightReady = new Set<OwnAiClient>();
+  const modelsChecked = new Set<OwnAiClient>();
+  let lastProgram: OwnAiClient | null = null;
+  const invalidatePreflight = (client?: OwnAiClient) => {
+    if (client !== undefined) {
+      preflightReady.delete(client);
+      modelsChecked.delete(client);
+      if (lastProgram === client) lastProgram = null;
+    } else {
+      preflightReady.clear();
+      modelsChecked.clear();
+      lastProgram = null;
+    }
+    options.runner?.invalidatePreflight?.(client);
+  };
   const offers = (client: OwnAiClient | null, model: string) =>
     (client === null ? [...listed.values()].flat() : (listed.get(client) ?? [])).some(
       (each) => each.value === model,
@@ -1372,10 +1389,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let status: OwnAiStatus;
     let reachable = true;
     try {
-      if (!(await runner.installed(client))) return { kind: "link" };
-      // Nothing of the User's agent is started, its `--version` included, before the consent.
-      if (!(await options.consented(pairing))) return { kind: "link" };
-      status = await runner.status(client);
+      if (lastProgram !== null && lastProgram !== client) {
+        invalidatePreflight(client);
+      }
+      if (!preflightReady.has(client)) {
+        if (!(await runner.installed(client))) return { kind: "link" };
+        // Nothing of the User's agent is started, its `--version` included, before the consent.
+        if (!(await options.consented(pairing))) return { kind: "link" };
+        status = await runner.status(client);
+        if (status.kind === "ready") preflightReady.add(client);
+      } else {
+        // Nothing of the User's agent is started, its `--version` included, before the consent.
+        if (!(await options.consented(pairing))) return { kind: "link" };
+        status = { kind: "ready" };
+      }
+      if (status.kind === "ready") {
+        lastProgram = client;
+      }
       if (status.kind === "ready" && options.ensureReachable) {
         try {
           await options.ensureReachable();
@@ -2118,6 +2148,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "answered") {
+        if (shouldRecheckOwnAiPreflight(step.end)) invalidatePreflight(client);
         if (current)
           close(
             current,
@@ -2139,6 +2170,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "models") {
+        modelsChecked.add(client);
         const offered = step.models.filter((each) => !CONTROL.test(each.value));
         if (offered.length > 0) listed.set(client, offered);
         return;
@@ -2766,6 +2798,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const meeting = options.liveMeeting?.(mindId) ?? null;
       const folderParts = options.noteFolderParts?.(pairing.id, mindId) ?? null;
       notePromptDisclosures(conversation.id, meeting, folderParts);
+      const wantModels = !modelsChecked.has(client);
       return options.runner
         ? options.runner
             .run({
@@ -2791,12 +2824,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               ...(options.runner?.choosesModes(client) && {
                 modes: modesFor(chosenModes.get(conversation.id)),
               }),
-              listModels: true,
+              ...(wantModels && { listModels: true }),
               progress,
               signal,
             })
+            .then((result) => {
+              if (result.kind === "finished" && wantModels) {
+                modelsChecked.add(client);
+              }
+              if (!signal.aborted && shouldRecheckOwnAiPreflight(result)) {
+                invalidatePreflight(client);
+              }
+              return result;
+            })
             .catch((error: unknown) => {
               if (!signal.aborted) {
+                invalidatePreflight(client);
                 options.log.warn("agents.ownAiConversation.runFailed", {
                   error: error instanceof Error ? error.name : "unknown",
                 });
@@ -3596,6 +3639,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     clearUsage(): void {
       for (const run of running.values()) run.live.clearUsage();
     },
+
+    invalidatePreflight,
   };
 }
 

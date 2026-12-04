@@ -32,6 +32,7 @@ import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
   type AgentActivity,
+  type AgentClientId,
   type AgentLaunch,
   type AgentPairing,
   type AgentProblem,
@@ -84,7 +85,7 @@ import {
   replyTargetId,
 } from "./askedChecks";
 import { createAgentCitations } from "./citations";
-import { clientDefinition, NOTE_CONVERSATION_CLIENTS } from "./clients";
+import { clientDefinition, isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./clients";
 import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
@@ -142,6 +143,8 @@ const HOSTED_UNNAMED: Readonly<Record<string, readonly DataKind[]>> = {
 const ENABLED_KEY = "agentsEnabled";
 /** The device setting remembering pairings that last connected with a legacy v1 shim (ADR-0036). */
 const LEGACY_SHIMS_KEY = "agentLegacyShims";
+/** The device setting remembering pairings created only by ticking a program (no external setup). */
+const TICKED_ONLY_KEY = "agentTickedOnly";
 /** Each pairing's token, in ../secrets. */
 const secretName = (pairingId: string) => `agent-pairing:${pairingId}`;
 /** How a pairing is named as a service of the "agents" and "hosted-agents" data flows. */
@@ -376,6 +379,26 @@ export function createAgents(options: AgentsOptions) {
   const saveLegacyShims = () => {
     options.writeValue(LEGACY_SHIMS_KEY, [...legacyShims]);
   };
+  const readTickedOnly = (): Set<string> => {
+    const raw = options.readValue(TICKED_ONLY_KEY);
+    return new Set(
+      Array.isArray(raw) ? raw.filter((each): each is string => typeof each === "string") : [],
+    );
+  };
+  const tickedOnly = readTickedOnly();
+  const saveTickedOnly = () => {
+    options.writeValue(TICKED_ONLY_KEY, [...tickedOnly]);
+  };
+  const markTickedOnly = (pairingId: string, value: boolean) => {
+    const had = tickedOnly.has(pairingId);
+    if (value && !had) {
+      tickedOnly.add(pairingId);
+      saveTickedOnly();
+    } else if (!value && had) {
+      tickedOnly.delete(pairingId);
+      saveTickedOnly();
+    }
+  };
   const markHandshakeVersion = (pairingId: string, version: 1 | 2) => {
     const had = legacyShims.has(pairingId);
     if (version === 1 && !had) {
@@ -446,6 +469,17 @@ export function createAgents(options: AgentsOptions) {
   const settings = (): AgentSettings => {
     const pairings = livePairings();
     const skills = pairings.map((each) => ({ id: each.id, ...options.skillState(each.client) }));
+    const hostedEnabled: AgentClientId[] = [];
+    for (const pairing of pairings) {
+      if (
+        pairing.client &&
+        isNoteConversationClient(pairing.client) &&
+        options.consent.status("hosted-agents", serviceOf(pairing)) === "accepted" &&
+        !hostedEnabled.includes(pairing.client)
+      ) {
+        hostedEnabled.push(pairing.client);
+      }
+    }
     return {
       enabled: enabled(),
       paused: options.localOnly() ? "local-mode" : null,
@@ -454,6 +488,8 @@ export function createAgents(options: AgentsOptions) {
       skillsOutOfDate: skills.filter((each) => each.outOfDate).map((each) => each.id),
       awaitingInstall: awaitingInstall(pairings),
       shimsOutOfDate: pairings.filter((each) => legacyShims.has(each.id)).map((each) => each.id),
+      hostedEnabled,
+      tickedOnly: pairings.filter((each) => tickedOnly.has(each.id)).map((each) => each.id),
     };
   };
 
@@ -564,12 +600,17 @@ export function createAgents(options: AgentsOptions) {
    * The User confirmed what the agent may read and where that goes before this is called, and, for
    * an agent IncarnaMind can start for a check, that it may (the connect sheet says so).
    */
-  const chooseFlows = (pairing: { id: string; name: string }, client: string | null) =>
-    options.consent.choose(
-      HOSTED_ON_CONNECT.includes(client ?? "") ? ["agents", "hosted-agents"] : ["agents"],
-      serviceOf(pairing),
-      HOSTED_UNNAMED[client ?? ""],
+  const chooseFlows = (pairing: { id: string; name: string }, client: string | null) => {
+    const service = serviceOf(pairing);
+    const alreadyHosted = options.consent.status("hosted-agents", service) === "accepted";
+    return options.consent.choose(
+      HOSTED_ON_CONNECT.includes(client ?? "") || alreadyHosted
+        ? ["agents", "hosted-agents"]
+        : ["agents"],
+      service,
+      alreadyHosted ? [] : HOSTED_UNNAMED[client ?? ""],
     );
+  };
 
   const writeReach = (pairingId: string, folderIds: readonly string[], propose: boolean) =>
     db.run("UPDATE agent_pairings SET folder_ids = ?, propose = ?, updated_at = ? WHERE id = ?", [
@@ -1104,6 +1145,38 @@ export function createAgents(options: AgentsOptions) {
     await stopping?.close();
   };
 
+  const connectPairing = async (
+    input: unknown,
+    extra?: { tickedOnly?: boolean; fullConsent?: boolean },
+  ): Promise<ConnectedAgent> => {
+    if (!isRecord(input)) throw new InvalidInputError("connectAgent expects an object.");
+    const name = parseName(input.name, null);
+    const folderIds = parseFolders(input.folderIds);
+    const client = parseClient(input.client);
+    const propose = parsePropose(input.propose, false);
+    await ensureReachable();
+    const id = randomUUID();
+    const token = `im_${randomBytes(32).toString("base64url")}`;
+    // The token is stored first: a pairing without one could never be used.
+    await options.secrets.set(secretName(id), token);
+    const at = options.now();
+    db.run(
+      `INSERT INTO agent_pairings (id, name, folder_ids, client, propose, share_tag_names, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+      [id, name, JSON.stringify(folderIds), client, propose ? 1 : 0, at, at],
+    );
+    tokens.set(id, token);
+    const pairing = requirePairing(id);
+    if (extra?.tickedOnly) markTickedOnly(id, true);
+    if (extra?.fullConsent) {
+      options.consent.choose(["agents", "hosted-agents"], agentServiceOf(pairing));
+    } else {
+      chooseFlows({ id, name }, client);
+    }
+    changed();
+    return { pairing, launch: launchFor(token) } satisfies ConnectedAgent;
+  };
+
   return {
     settings,
 
@@ -1194,26 +1267,7 @@ export function createAgents(options: AgentsOptions) {
     },
 
     async connect(input: unknown) {
-      if (!isRecord(input)) throw new InvalidInputError("connectAgent expects an object.");
-      const name = parseName(input.name, null);
-      const folderIds = parseFolders(input.folderIds);
-      const client = parseClient(input.client);
-      const propose = parsePropose(input.propose, false);
-      await ensureReachable();
-      const id = randomUUID();
-      const token = `im_${randomBytes(32).toString("base64url")}`;
-      // The token is stored first: a pairing without one could never be used.
-      await options.secrets.set(secretName(id), token);
-      const at = options.now();
-      db.run(
-        `INSERT INTO agent_pairings (id, name, folder_ids, client, propose, share_tag_names, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
-        [id, name, JSON.stringify(folderIds), client, propose ? 1 : 0, at, at],
-      );
-      tokens.set(id, token);
-      chooseFlows({ id, name }, client);
-      changed();
-      return { pairing: requirePairing(id), launch: launchFor(token) } satisfies ConnectedAgent;
+      return connectPairing(input);
     },
 
     /**
@@ -1297,6 +1351,7 @@ export function createAgents(options: AgentsOptions) {
       tokens.delete(pairing.id);
       forgetTold(accessDeps.versions, (pairingId) => pairingId === pairing.id);
       const removedLegacy = legacyShims.delete(pairing.id);
+      const removedTicked = tickedOnly.delete(pairing.id);
       options.consent.revoke("agents", serviceOf(pairing).id);
       options.consent.revoke("hosted-agents", serviceOf(pairing).id);
       changed();
@@ -1312,6 +1367,72 @@ export function createAgents(options: AgentsOptions) {
           options.reportError(error);
         }
       }
+      if (removedTicked) {
+        try {
+          saveTickedOnly();
+        } catch (error) {
+          options.reportError(error);
+        }
+      }
+    },
+
+    isTickedOnly: (pairingId: string): boolean => tickedOnly.has(pairingId),
+
+    markTickedOnly,
+
+    /**
+     * Ticks or unticks a found command-line AI program without writing any settings file or Skill.
+     * Ticking creates its pairing inside IncarnaMind (when none exists) and records full consent;
+     * unticking revokes hosted-agents consent and disconnects only if the pairing has no external setup.
+     */
+    async setOwnAiProgram(
+      clientInput: unknown,
+      onInput: unknown,
+    ): Promise<{ settings: AgentSettings; newlyConnected: boolean }> {
+      if (typeof clientInput !== "string" || !isNoteConversationClient(clientInput)) {
+        throw new InvalidInputError("Unknown command-line AI program.");
+      }
+      if (typeof onInput !== "boolean") {
+        throw new InvalidInputError("enabled must be true or false.");
+      }
+      const def = clientDefinition(clientInput);
+      if (!def) throw new InvalidInputError("Unknown command-line AI program.");
+      const existing = livePairings().filter((each) => each.client === clientInput);
+      if (onInput) {
+        if (!turnedOn()) {
+          await this.setEnabled(true);
+        }
+        let newlyConnected = false;
+        if (existing.length === 0) {
+          const taken = new Set(livePairings().map((each) => each.name.toLocaleLowerCase()));
+          let name = def.name;
+          for (let n = 2; taken.has(name.toLocaleLowerCase()); n += 1) name = `${def.name} ${n}`;
+          await connectPairing(
+            {
+              name,
+              client: clientInput,
+              folderIds: [ALL_SHARED_ID],
+              propose: true,
+            },
+            { tickedOnly: true, fullConsent: true },
+          );
+          newlyConnected = true;
+        } else {
+          for (const pairing of existing) {
+            options.consent.choose(["agents", "hosted-agents"], agentServiceOf(pairing));
+          }
+          changed();
+        }
+        return { settings: settings(), newlyConnected };
+      }
+      for (const pairing of existing) {
+        options.consent.revoke("hosted-agents", serviceOf(pairing).id);
+        if (tickedOnly.has(pairing.id)) {
+          await this.disconnect(pairing.id);
+        }
+      }
+      changed();
+      return { settings: settings(), newlyConnected: false };
     },
 
     /** Hears each connection of a pairing's agent, and each pairing disconnected. */

@@ -1744,6 +1744,168 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(asked).toBe(2);
   });
 
+  // protects=installed, status, and listModels run once per program across a follow-up in the same Note and a question in a second Note, while consent stays enforced before every run; fails_when=ordinary turns re-run preflight or listModels, or a revoked consent still starts the program
+  it("runs installed, status, and listModels once per program across Notes while still enforcing consent", async () => {
+    let installedCalls = 0;
+    let statusCalls = 0;
+    const run = runner(async (_agent, request) => {
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: "claude-sonnet-5-5",
+              resolvedModel: "claude-sonnet-5-5",
+              displayName: "Sonnet",
+              description: "Fast",
+            },
+          ],
+        });
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    run.adapter.installed = async () => {
+      installedCalls += 1;
+      return true;
+    };
+    run.adapter.status = async () => {
+      statusCalls += 1;
+      return { kind: "ready" };
+    };
+    const { core, claude, mindId, harbourId, ended } = await written(run.adapter);
+
+    // 1. First question in Note 1: preflight + listModels run once.
+    const first = await core.askInNote({ mindId, words: "First question" });
+    expect(first.kind).toBe("started");
+    await ended(1);
+    expect(installedCalls).toBe(1);
+    expect(statusCalls).toBe(1);
+    expect(run.runs[0]?.listModels).toBe(true);
+    await expect(core.noteModels(mindId)).resolves.toMatchObject({
+      models: [
+        {
+          value: "claude-sonnet-5-5",
+          displayName: "Sonnet",
+        },
+      ],
+    });
+
+    // 2. Follow-up in the same Note: zero installed/status calls, listModels omitted.
+    const followUp = await core.askInNote({ mindId, words: "Follow-up" });
+    expect(followUp.kind).toBe("started");
+    await ended(2);
+    expect(installedCalls).toBe(1);
+    expect(statusCalls).toBe(1);
+    expect(run.runs[1]?.listModels).toBeUndefined();
+
+    // 3. Question in a second Note: still zero installed/status calls, listModels omitted.
+    const secondNote = await core.createMind({ title: "Second note", folderId: harbourId });
+    const inSecond = await core.askInNote({ mindId: secondNote.id, words: "Another note" });
+    expect(inSecond.kind).toBe("started");
+    await ended(3);
+    expect(installedCalls).toBe(1);
+    expect(statusCalls).toBe(1);
+    expect(run.runs[2]?.listModels).toBeUndefined();
+    await expect(core.noteModels(secondNote.id)).resolves.toMatchObject({
+      models: [
+        {
+          value: "claude-sonnet-5-5",
+          displayName: "Sonnet",
+        },
+      ],
+    });
+
+    // 4. Consent is still checked before anything runs even when preflight is cached.
+    await core.revokeConsent("hosted-agents", `agent:${claude.pairing.id}`);
+    await expect(
+      core.askInNote({ mindId: secondNote.id, words: "After consent revoked" }),
+    ).resolves.toEqual({ kind: "link" });
+    expect(run.runs).toHaveLength(3);
+  });
+
+  // protects=preflight and listModels recheck after a sign-in failure or when the User changes the program; fails_when=a signed-out run or program switch skips rechecking status or models
+  it("rechecks preflight and listModels after a signed-out failure or a program switch", async () => {
+    const installedByClient: string[] = [];
+    const statusByClient: string[] = [];
+    let failNext = false;
+    const run = runner(async (_agent, request) => {
+      if (failNext) {
+        failNext = false;
+        return { kind: "failed", reason: "signed-out" };
+      }
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: `${request.client}-model`,
+              resolvedModel: `${request.client}-model`,
+              displayName: request.client,
+              description: "",
+            },
+          ],
+        });
+      }
+      return { kind: "finished", reply: "Answered." };
+    });
+    run.adapter.installed = async (client) => {
+      installedByClient.push(client);
+      return true;
+    };
+    run.adapter.status = async (client) => {
+      statusByClient.push(client);
+      return { kind: "ready" };
+    };
+    const { core, claude, mindId, harbourId, ended } = await written(run.adapter);
+
+    await core.askInNote({ mindId, words: "Turn 1" });
+    await ended(1);
+    expect(statusByClient).toEqual(["claude-code"]);
+    expect(run.runs[0]?.listModels).toBe(true);
+
+    // A signed-out run failure invalidates preflight & models for the next ask.
+    failNext = true;
+    await core.askInNote({ mindId, words: "Turn 2 fails signed-out" });
+    await ended(2);
+    expect(statusByClient).toEqual(["claude-code"]);
+    expect(run.runs[1]?.listModels).toBeUndefined();
+
+    await core.askInNote({ mindId, words: "Turn 3 after signed-out" });
+    await ended(3);
+    expect(statusByClient).toEqual(["claude-code", "claude-code"]);
+    expect(run.runs[2]?.listModels).toBe(true);
+
+    // Switching to another program rechecks the new program, and switching back rechecks the first.
+    const opencode = await core.connectAgent({
+      name: "OpenCode",
+      client: "opencode",
+      folderIds: [harbourId],
+      propose: true,
+    });
+    core.on("consent.requested", (request) => {
+      void core.respondToConsent(request.requestId, true);
+    });
+    const noteB = await core.createMind({ title: "OpenCode note", folderId: harbourId });
+    await core.askInNote({
+      mindId: noteB.id,
+      words: "On OpenCode",
+      pairingId: opencode.pairing.id,
+    });
+    await ended(4);
+    expect(statusByClient).toEqual(["claude-code", "claude-code", "opencode"]);
+    expect(installedByClient).toEqual(["claude-code", "claude-code", "opencode"]);
+    expect(run.runs[3]?.listModels).toBe(true);
+
+    await core.askInNote({
+      mindId,
+      words: "Back to Claude Code",
+      pairingId: claude.pairing.id,
+    });
+    await ended(5);
+    expect(statusByClient).toEqual(["claude-code", "claude-code", "opencode", "claude-code"]);
+    expect(run.runs[4]?.listModels).toBe(true);
+  });
+
   // protects=the line above the input shows no internal wording: a line of the AI's that names a Tool, an id, one of the Tools' id names or a path isn't what it shows, nor a tool of the AI's own known only by its name, and every request asks for plain words in the User's language (#3762); fails_when=the User reads "read_mind", a mindId or "ToolSearch" while the AI works
   it("keeps Tool names and ids off the line while it works", async () => {
     const run = runner(async (_agent, request) => {

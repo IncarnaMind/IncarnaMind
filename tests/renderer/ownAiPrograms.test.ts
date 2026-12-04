@@ -1,0 +1,231 @@
+/**
+ * Settings › AI found/not-found command-line AI programs UI: tick to use (with one-line consent
+ * text), optional expandable external setup, not-found install links, and Refresh, in EN and zh-CN.
+ */
+import { DOMParser } from "linkedom";
+import type { ComponentType } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { AgentClient, AgentPairing, AgentSettings } from "../../src/core/api";
+
+const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+Object.defineProperty(page, "styleSheets", { value: [] });
+const view = page.defaultView;
+
+const setOwnAiProgram = vi.fn();
+const bridge = {
+  on: () => () => undefined,
+  getAgents: async () => ({ pairings: [] as AgentPairing[] }),
+  setOwnAiProgram,
+  listApprovalRequests: async () => [],
+  listUserQuestions: async () => [],
+  agentNeedsRepair: async () => false,
+  previewAgentSetup: async () => null,
+};
+const methods = new Proxy(bridge, {
+  get: (each, name) =>
+    name in each ? each[name as keyof typeof each] : () => Promise.resolve(undefined),
+});
+Object.assign(view, { incarnamind: methods, incarnamindFiles: methods });
+const globals: Record<string, unknown> = {
+  document: page,
+  window: view,
+  HTMLElement: view.HTMLElement,
+  Element: view.Element,
+  Event: view.Event,
+  Node: view.Node,
+  MutationObserver: view.MutationObserver,
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: () => undefined,
+  ResizeObserver: class {
+    observe() {}
+    disconnect() {}
+  },
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
+vi.stubGlobal("navigator", { userAgent: "node" });
+Object.assign(view.HTMLElement.prototype, { scrollIntoView: () => undefined });
+
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { useAppStore } = await import("../../src/renderer/src/store");
+const yourAiPath = "../../src/renderer/src/components/agents/YourAiSection.tsx";
+const {
+  YourAiSection,
+}: {
+  YourAiSection: ComponentType<{
+    settings: AgentSettings | null;
+    failed: boolean;
+    clients: readonly AgentClient[] | null;
+    clientsFailed: boolean;
+    switchShown: boolean;
+    setSettings(settings: AgentSettings): void;
+    retry(): void;
+    refreshing?: boolean;
+    refreshClients?(): void;
+  }>;
+} = await import(yourAiPath);
+
+const CLIENTS: AgentClient[] = [
+  {
+    id: "claude-code",
+    name: "Claude Code",
+    otherNames: [],
+    chat: false,
+    installed: true,
+    setup: "file",
+    skillPath: "~/.agents/skills/incarnamind/SKILL.md",
+    noteConversation: true,
+    noteConversationReady: true,
+    installUrl: "https://code.claude.com/docs/en/setup",
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    otherNames: [],
+    chat: false,
+    installed: true,
+    setup: "command",
+    skillPath: "~/.agents/skills/incarnamind/SKILL.md",
+    noteConversation: true,
+    noteConversationReady: true,
+    installUrl: "https://opencode.ai/docs/",
+  },
+  {
+    id: "codex",
+    name: "ChatGPT",
+    otherNames: ["Codex"],
+    chat: true,
+    installed: false,
+    setup: "file",
+    skillPath: "~/.agents/skills/incarnamind/SKILL.md",
+    noteConversation: true,
+    noteConversationReady: false,
+    installUrl: "https://learn.chatgpt.com/docs/",
+  },
+];
+
+let roots: ReturnType<typeof createRoot>[] = [];
+
+beforeEach(() => {
+  setOwnAiProgram.mockReset();
+  roots = [];
+});
+
+afterEach(async () => {
+  for (const root of roots) {
+    await act(async () => root.unmount());
+  }
+  page.body.innerHTML = "";
+});
+
+async function renderSection(
+  settings: AgentSettings,
+  language: "en" | "zh-CN" = "en",
+  refreshClients = vi.fn(),
+) {
+  useAppStore.setState({
+    chatReadiness: { ready: false, reason: "no-provider" },
+    connectorsOn: false,
+    settings: { language, user: {}, device: {} },
+  } as never);
+  const container = page.createElement("div", {});
+  page.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+  await act(async () => {
+    root.render(
+      createElement(YourAiSection, {
+        settings,
+        failed: false,
+        clients: CLIENTS,
+        clientsFailed: false,
+        switchShown: false,
+        setSettings: () => undefined,
+        retry: () => undefined,
+        refreshClients,
+      }),
+    );
+  });
+  return { container: container as unknown as HTMLElement, refreshClients };
+}
+
+describe("OwnAiProgramsSection in Settings › AI", () => {
+  // protects=found programs render with one tick and their one-line consent text, ticked programs reveal the optional external step, missing programs show install links, and Refresh re-probes without restart; fails_when=consent text is missing, ticking doesn't call setOwnAiProgram, or not-found programs lack install links
+  test("renders found programs with one tick, optional external disclosure, not-found install links, and Chinese copy", async () => {
+    const claudePairing: AgentPairing = {
+      id: "p-claude",
+      name: "Claude Code",
+      folderIds: ["all"],
+      client: "claude-code",
+      propose: true,
+      lastUsedAt: null,
+      createdAt: "2026-12-04T00:00:00.000Z",
+    };
+    const settings: AgentSettings = {
+      enabled: true,
+      paused: null,
+      pairings: [claudePairing],
+      skills: [],
+      skillsOutOfDate: [],
+      awaitingInstall: [],
+      shimsOutOfDate: [],
+      hostedEnabled: ["claude-code"],
+      tickedOnly: ["p-claude"],
+    };
+    setOwnAiProgram.mockResolvedValue({
+      ...settings,
+      hostedEnabled: ["claude-code", "opencode"],
+    });
+
+    const { container, refreshClients } = await renderSection(settings, "en");
+    const foundRows = container.querySelectorAll('[data-testid="agent-program"]');
+    expect(foundRows).toHaveLength(2);
+    expect(foundRows[0]?.getAttribute("data-client")).toBe("claude-code");
+    expect(foundRows[0]?.getAttribute("data-ticked")).toBe("true");
+    expect(foundRows[0]?.textContent).toContain(
+      "Checks and note requests run Claude Code in the background",
+    );
+    expect(foundRows[1]?.getAttribute("data-client")).toBe("opencode");
+    expect(foundRows[1]?.getAttribute("data-ticked")).toBe("false");
+
+    // Optional step starts collapsed for ticked-only program and opens on click.
+    expect(container.querySelector('[data-testid="agent-external-panel"]')).toBeNull();
+    const externalToggle = foundRows[0]?.querySelector('[data-testid="agent-external-toggle"]') as
+      | (Element & { click(): void })
+      | null;
+    expect(externalToggle?.textContent).toContain("Also use IncarnaMind from Claude Code itself");
+    await act(async () => externalToggle?.click());
+    expect(container.querySelector('[data-testid="agent-external-setup"]')?.textContent).toContain(
+      "Set up in Claude Code…",
+    );
+
+    // Ticking unticked OpenCode calls core.setOwnAiProgram("opencode", true).
+    const opencodeSwitch = foundRows[1]?.querySelector('[data-testid="agent-program-toggle"]') as
+      | (Element & { click(): void })
+      | null;
+    await act(async () => opencodeSwitch?.click());
+    expect(setOwnAiProgram).toHaveBeenCalledWith("opencode", true);
+
+    // Not-found section shows Codex with install link.
+    const missingRows = container.querySelectorAll('[data-testid="agent-program-missing"]');
+    expect(missingRows).toHaveLength(1);
+    expect(missingRows[0]?.textContent).toContain("Not found on this computer.");
+    expect(
+      missingRows[0]?.querySelector('[data-testid="agent-program-install"]')?.getAttribute("href"),
+    ).toBe("https://learn.chatgpt.com/docs/");
+
+    // Refresh button triggers re-scan.
+    const refreshBtn = container.querySelector('[data-testid="agents-programs-refresh"]') as
+      | (Element & { click(): void })
+      | null;
+    await act(async () => refreshBtn?.click());
+    expect(refreshClients).toHaveBeenCalledTimes(1);
+
+    // Chinese copy renders cleanly.
+    const zh = await renderSection(settings, "zh-CN");
+    expect(zh.container.textContent).toContain("本机已安装");
+    expect(zh.container.textContent).toContain("也在 Claude Code 中直接使用 IncarnaMind");
+    expect(zh.container.textContent).toContain("未在这台电脑上找到。");
+  });
+});
