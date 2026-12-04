@@ -94,6 +94,7 @@ interface Done<T> {
   result: T;
   count: number | null;
   documentIds: string[];
+  disclosedDocumentIds?: string[];
 }
 
 export interface CanvasToolContext {
@@ -296,6 +297,7 @@ export function createCanvasTools(context: CanvasToolContext) {
           },
           count: 1,
           documentIds: [],
+          disclosedDocumentIds: [...new Set(citations.kept.map((c) => c.documentId))],
         };
       });
     },
@@ -342,6 +344,7 @@ export function createCanvasTools(context: CanvasToolContext) {
           result: fitWhile(CANVAS_PAGE_CHARS, part, bound).result,
           count: 1,
           documentIds: [],
+          disclosedDocumentIds: [...new Set(version.citations.map((c) => c.documentId))],
         };
       });
     },
@@ -404,6 +407,7 @@ export function createCanvasTools(context: CanvasToolContext) {
           },
           count: 1,
           documentIds: [],
+          disclosedDocumentIds: [...new Set((citations?.kept ?? []).map((c) => c.documentId))],
         };
       });
     },

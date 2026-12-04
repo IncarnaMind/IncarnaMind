@@ -1886,7 +1886,14 @@ export type OwnAiProgress =
    * A step of a run with its own abilities (#3653), by the id its stream gives the call: begun,
    * ended, ended with an error, or asked about in a way IncarnaMind can't show, and so denied.
    */
-  | { kind: "own"; id: string; action: NoteAction; state: "going" | "done" | "failed" | "refused" }
+  | {
+      kind: "own";
+      id: string;
+      action: NoteAction;
+      state: "going" | "done" | "failed" | "refused";
+      /** True when IncarnaMind's per-program exempt list treats this tool as reading nothing outside the conversation (#4050). */
+      conversationOnly?: true;
+    }
   /** The agent's own permission mode, as it names it at its start and as it changes. */
   | { kind: "mode"; mode: string }
   /** The agent refused to switch to `mode`, by its own code for why (#3765). */
@@ -1905,7 +1912,12 @@ export type OwnAiProgress =
    * The AI answered, and the run reads on while work it put in the background still runs (#3903):
    * `reply`, the request's words so far.
    */
-  | { kind: "background"; reply: string };
+  | { kind: "background"; reply: string }
+  /**
+   * A tool call, subagent, or item outside IncarnaMind's own Tools that didn't map to a shown
+   * `own` step (#4050): marks the conversation's read set unknown without altering its step list.
+   */
+  | { kind: "outside" };
 
 /** How a run of the User's own AI ended, or one of its requests before the last (#3765). */
 export type OwnAiEnd =

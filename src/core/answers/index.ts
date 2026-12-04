@@ -1302,6 +1302,7 @@ export function createAnswers(options: AnswersOptions) {
         quotedWords: _words,
         judgedAt: _judged,
         verdict: _verdict,
+        verdictDocuments: _verdictDocuments,
         ...rest
       } = citation;
       return { ...rest, check: "not-checked", checkReason: "other-call" };
@@ -1436,6 +1437,7 @@ export function createAnswers(options: AnswersOptions) {
           passedAt: _earlier,
           searchedScope: _searched,
           unstated: _unstated,
+          verdictDocuments: _verdictDocuments,
           ...judging
         } = citation;
         const places = passedAt.get(citation.marker);
@@ -1447,6 +1449,9 @@ export function createAnswers(options: AnswersOptions) {
           checkReason: null,
           judgedAt: new Date().toISOString(),
           ...(result.verdict && { verdict: result.verdict }),
+          ...(result.verdict &&
+            result.readDocuments &&
+            result.readDocuments.length > 0 && { verdictDocuments: [...result.readDocuments] }),
           ...(result.looked && { searchedScope: true as const }),
           ...(result.unsupported && { unstated: result.unsupported }),
           ...where,

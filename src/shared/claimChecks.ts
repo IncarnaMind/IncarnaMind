@@ -50,7 +50,12 @@ import {
 } from "./claimParts";
 import { aggregateFigureStates, figureProblem, readFigureFinding } from "./figureChecks";
 import type { MessageKey } from "./i18n";
-import { GRANT_LIBRARY_FACTS, LIBRARY_FACTS, readLibraryVersion } from "./libraryFacts";
+import {
+  GRANT_LIBRARY_FACTS,
+  isLibraryDocumentId,
+  LIBRARY_FACTS,
+  readLibraryVersion,
+} from "./libraryFacts";
 import { parseLocation } from "./locations";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
 import { comparableCheckSentence, comparableSentence, isClaim } from "./sentences";
@@ -258,6 +263,12 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     : [];
   const judgedWith = readJudgedWith(value.judgedWith);
   const judgedRows = text(value.judgedRows);
+  const readBeyondEvidence =
+    Array.isArray(value.readBeyondEvidence) &&
+    value.readBeyondEvidence.every((id): id is string => typeof id === "string" && id !== "")
+      ? [...new Set(value.readBeyondEvidence.filter((id) => !isLibraryDocumentId(id)))]
+      : undefined;
+  const detailDocumentId = text(value.detailDocumentId);
   const check: ClaimCheckAttributes = {
     id,
     request: text(value.request) ?? "",
@@ -265,6 +276,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     state,
     reason: CLAIM_CHECK_FAILURES.find((each) => each === value.reason) ?? null,
     detail: text(value.detail),
+    ...(detailDocumentId !== null && { detailDocumentId }),
     providerId: text(value.providerId),
     modelId: text(value.modelId),
     text: text(value.text) ?? "",
@@ -288,6 +300,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ...(value.kept === true && { kept: true }),
     ...(read && { read }),
     ...(text(value.fromAnswer) !== null && { fromAnswer: text(value.fromAnswer) as string }),
+    ...(readBeyondEvidence !== undefined && { readBeyondEvidence }),
     ...(value.citedOnly === true && { citedOnly: true }),
     ...(value.outside === true && { outside: true }),
     ...(judgedWith && {
@@ -304,6 +317,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       check.state = "not-checked";
       check.reason = "malformed";
       check.detail = null;
+      delete check.detailDocumentId;
     } else if (check.state !== "checking") {
       const result = resultFromParts(parts);
       delete check.correction;
@@ -317,9 +331,12 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       if (result.verdict === "not-checked") {
         check.reason = result.reason;
         check.detail = result.detail;
+        if (result.detailDocumentId) check.detailDocumentId = result.detailDocumentId;
+        else delete check.detailDocumentId;
       } else {
         check.reason = null;
         check.detail = null;
+        delete check.detailDocumentId;
         check.evidence = result.evidence;
         if (result.correction) check.correction = result.correction;
         check.says = result.says;
