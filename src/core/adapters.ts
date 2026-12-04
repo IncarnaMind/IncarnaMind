@@ -1799,6 +1799,21 @@ export type OwnAiFailure =
    * its Tools as it is (Codex's tool list wasn't the expected one): the job goes by its link.
    */
   | "unsupported"
+  /**
+   * This version of the agent runs Note conversations here, but does not run a sealed background
+   * Check (e.g. an unverified Qwen Code version outside the verified built-in tool list; #4049).
+   */
+  | "check-unsupported"
+  /**
+   * Managed system settings on this computer cannot be verified as safe for a sealed background
+   * Check, so this program runs Note conversations only here (#4049, ADR-0037).
+   */
+  | "managed-settings"
+  /**
+   * A workspace settings folder or file inside the conversation folder is a symlink or could not
+   * be replaced safely, so the turn did not start (#4049).
+   */
+  | "unsafe-settings"
   /** The agent's stream showed something other than its words, its reasoning and the allowed Tools. */
   | "outside"
   /** A line of the agent's stream couldn't be read. */
@@ -2021,10 +2036,18 @@ export interface OwnAiRunner {
     signal: AbortSignal;
   }): Promise<OwnAiEnd>;
   /**
-   * Deletes a kept conversation: the agent's transcript of it and its working folder. False when
-   * the agent couldn't be asked, so its own sweep deletes the transcript later.
+   * Removes IncarnaMind's local record and working folder for a kept conversation, and deletes the
+   * agent's own transcript where the agent supports it (Claude Code `claude purge`, Codex
+   * `thread/delete`, OpenCode `session/delete`). Qwen Code offers no session-delete command and
+   * keeps its own local session files untouched (ADR-0032, ADR-0037). False when an agent that
+   * supports deletion couldn't be reached, so the sweep retries later.
    */
   purge(key: string): Promise<boolean>;
+  /**
+   * Whether managed system settings on this computer prevent running a sealed background Check for
+   * `client` (leaving it to Note conversations only), without starting the program (#4049).
+   */
+  sealedCheckBlocked?(client: OwnAiClient): Promise<"managed-settings" | null>;
   /**
    * The real path a kept conversation's working folder has, by its key; null, or absent, where
    * the runner keeps none.

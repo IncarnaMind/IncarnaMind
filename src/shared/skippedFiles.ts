@@ -5,14 +5,16 @@
  * own format's kind. Pure: the renderer shows it, and the tests check both
  * languages.
  */
-import type { MessageKey } from "./i18n";
+import type { SkipReason } from "../core/api";
+import type { MessageKey, MessageParams } from "./i18n";
 
 /** Which old Office or WPS file becomes which kind, and how to say what to do with it. */
-interface Step {
+export interface Step {
   /** The format LibreOffice converts it to, where it can. */
   convert: "docx" | "xlsx" | "pptx" | null;
   /** What to do next: save it with another app, or export it as a PDF. */
   message: MessageKey;
+  params?: MessageParams;
 }
 
 const STEPS: Readonly<Record<string, Step>> = {
@@ -46,11 +48,30 @@ export function extensionOf(name: string): string {
   return at <= 0 ? "" : name.slice(at).toLowerCase();
 }
 
+/** What a skip that isn't about the file's kind says (#4032), by why it was skipped. */
+const REASON_STEPS: Readonly<Partial<Record<SkipReason, MessageKey>>> = {
+  "broken-link": "skipped.next.brokenLink",
+  "no-extension": "skipped.next.noExtension",
+  "extension-spaces": "skipped.next.extensionSpaces",
+  unreadable: "skipped.next.unreadable",
+};
+
 /**
  * What the User can do with a file an add skipped: its plain next step, and
- * the kind LibreOffice turns it into where it can. A file of a kind
- * IncarnaMind doesn't name says which files it reads.
+ * the kind LibreOffice turns it into where it can. The step follows why it was
+ * skipped (#4032): a broken link, a name with no extension or spaces after it,
+ * and a file that couldn't be opened each say so. A file of a kind IncarnaMind
+ * doesn't name says which files it reads; one skipped for no known reason (a
+ * drag that gave no path) goes by its extension.
  */
-export function skippedStep(name: string): Step {
+export function skippedStep(name: string, reason?: SkipReason): Step {
+  const message = reason && REASON_STEPS[reason];
+  if (message) {
+    return { convert: null, message, params: { ext: extensionOf(name.trimEnd()) } };
+  }
   return STEPS[extensionOf(name)] ?? { convert: null, message: "skipped.next.other" };
 }
+
+/** The step for a Word, Excel or PowerPoint 97–2003 file, whatever its name (#4032). */
+export const olderOfficeStep = (kind: "doc" | "xls" | "ppt"): Step =>
+  STEPS[`.${kind}`] ?? { convert: null, message: "skipped.next.other" };

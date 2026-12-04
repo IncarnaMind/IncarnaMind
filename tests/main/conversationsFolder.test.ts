@@ -28,6 +28,7 @@ import {
   createMover,
   FORMER_CONVERSATIONS,
   ownAiFolders,
+  QWEN_SESSIONS,
 } from "../../src/main/conversationsFolder";
 import { LOG_FILE } from "../../src/main/log";
 import { createOwnAi } from "../../src/main/ownAi";
@@ -459,6 +460,30 @@ describe("moving the conversations kept in the data folder", () => {
     expect(await readFile(join(root, KEY, kept), "utf8")).toBe("inside");
     expect(await readFile(join(root, KEY, long), "utf8")).toBe("beside");
   });
+
+  // protects=a record store whose destination is blocked by a non-directory stays in place rather than moving aside under a name resume and purge never read, and merges individual records once the destination is clear; fails_when=the store is renamed to `(moved)` or its records are lost
+  it("keeps a record store in place when its destination is not a folder, then merges once clear", async () => {
+    await mkdir(join(former, QWEN_SESSIONS), { recursive: true, mode: 0o700 });
+    await writeFile(join(former, QWEN_SESSIONS, `${KEY}.json`), JSON.stringify(["sess-1"]));
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    await writeFile(join(root, QWEN_SESSIONS), "not-a-directory");
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(moveOne(QWEN_SESSIONS)).resolves.toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
+    expect(existsSync(join(former, QWEN_SESSIONS, `${KEY}.json`))).toBe(true);
+    expect(await readdir(root)).toEqual([QWEN_SESSIONS]);
+
+    await rm(join(root, QWEN_SESSIONS));
+    await expect(moveOne(QWEN_SESSIONS)).resolves.toBe(true);
+    expect(existsSync(join(former, QWEN_SESSIONS))).toBe(false);
+    expect(await readFile(join(root, QWEN_SESSIONS, `${KEY}.json`), "utf8")).toBe(
+      JSON.stringify(["sess-1"]),
+    );
+  });
 });
 
 describe("deleting a conversation while it moves (#3985)", () => {
@@ -492,7 +517,7 @@ describe("deleting a conversation while it moves (#3985)", () => {
       conversations: root,
       formerConversations: former,
       moveMs: 50,
-      opencodeScratchRoot: join(top, "scratch"),
+      acpScratchRoot: join(top, "scratch"),
     });
 
   // protects=a conversation deleted while its copy to the conversations' folder on another disk is still being made never gets that copy put in place: once the copy ends nothing of it is left in the data folder, the conversations' folder or the folder copies are made in (#3985); fails_when=the copy lands in the conversations' folder after the delete, or stays in `.moving`

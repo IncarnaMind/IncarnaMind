@@ -7,7 +7,6 @@ import { connect } from "node:net";
 import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { app, net, safeStorage, session, shell } from "electron";
-import { Agent, fetch as undiciFetch } from "undici";
 import {
   type AnalysisRuntime,
   type AudioCapture,
@@ -205,6 +204,12 @@ const testOwnCodex =
 /** Test-only launch flag: the same for the User's OpenCode (#3653), so no test starts the computer's own `opencode`. */
 const testOwnOpenCode =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_OPENCODE : undefined;
+/** Test-only launch flag: the same for the User's Qwen Code (#4049). */
+const testOwnQwen =
+  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_QWEN : undefined;
+/** Test-only launch flag: the same for the User's Kimi Code (#4049). */
+const testOwnKimi =
+  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_KIMI : undefined;
 /** Test-only launch flag: the run's time bound, in ms, so a spec sees a run end at it without waiting 15 minutes. */
 const testOwnAiRunMs =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_RUN_MS ?? 0) : 0;
@@ -764,14 +769,27 @@ function webStandIn(): CoreAdapters["web"] {
 
 /** Test builds: a page saved by its address is fetched from the stand-in too, whatever its host. */
 function standInPageFetch(port: number): PageFetch {
-  const agent = new Agent({
-    connect: (_options, callback) => {
-      const socket = connect(port, "127.0.0.1");
-      socket.once("connect", () => callback(null, socket));
-      socket.once("error", (failure) => callback(failure, null));
-    },
-  });
-  return (address, init) => undiciFetch(address, { ...init, dispatcher: agent });
+  let pending: Promise<{
+    agent: import("undici").Agent;
+    undiciFetch: typeof import("undici").fetch;
+  }> | null = null;
+  const load = () => {
+    pending ??= import("undici").then(({ Agent, fetch: undiciFetch }) => ({
+      agent: new Agent({
+        connect: (_options, callback) => {
+          const socket = connect(port, "127.0.0.1");
+          socket.once("connect", () => callback(null, socket));
+          socket.once("error", (failure) => callback(failure, null));
+        },
+      }),
+      undiciFetch,
+    }));
+    return pending;
+  };
+  return async (address, init) => {
+    const { agent, undiciFetch } = await load();
+    return undiciFetch(address, { ...init, dispatcher: agent });
+  };
 }
 
 /**
@@ -1244,12 +1262,19 @@ export async function createElectronAdapters(
           }),
         }
       : {
-          ...((testOwnAi || testOwnCodex || testOwnOpenCode || testOwnAiInstalledMs > 0) && {
+          ...((testOwnAi ||
+            testOwnCodex ||
+            testOwnOpenCode ||
+            testOwnQwen ||
+            testOwnKimi ||
+            testOwnAiInstalledMs > 0) && {
             ownAi: (() => {
               const runner = createOwnAiWhenPlaced(ownAiPlaces, {
                 command: testOwnAi ?? null,
                 codexCommand: testOwnCodex ?? null,
                 opencodeCommand: testOwnOpenCode ?? null,
+                qwenCommand: testOwnQwen ?? null,
+                kimiCommand: testOwnKimi ?? null,
                 ...(testOwnAiStallMs > 0 && {
                   stallMs: testOwnAiStallMs,
                   codexStallMs: testOwnAiStallMs,

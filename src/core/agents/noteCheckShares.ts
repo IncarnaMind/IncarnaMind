@@ -173,6 +173,7 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       return options.numberingFor?.(mindId);
     },
     share(mindId: string, create: boolean): CheckShare | undefined {
+      if (finished) return undefined;
       let lease = leases.get(mindId);
       if (!lease && create) {
         const numbering = options.numberingFor?.(mindId);

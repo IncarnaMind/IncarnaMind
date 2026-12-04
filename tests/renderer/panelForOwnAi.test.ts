@@ -150,6 +150,11 @@ const {
 }: { useMenuEditLine: (editor: Editor, mindId: string, readOnly: boolean) => void } = await import(
   menuLinePath
 );
+const noteFootAskPath = "../../src/renderer/src/components/assistant/NoteFootAsk.tsx";
+const {
+  NoteFootAsk,
+}: { NoteFootAsk: (props: { mindId: string; example?: boolean }) => React.JSX.Element | null } =
+  await import(noteFootAskPath);
 const { AppliedEditLine, appliedLineIn } = await import(
   "../../src/renderer/src/editor/appliedEditLine"
 );
@@ -950,6 +955,84 @@ describe("the line about words handed over (#3612)", () => {
       expect(lineNow(editor)).toBeNull();
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("NoteFootAsk tells where to ask for a CLI program that doesn't run in a Note (#4049)", () => {
+  test("shows one line for Cursor (EN and ZH) and keeps desktop chat apps on the pill alone", async () => {
+    const cursor: AgentPairing = {
+      ...CLAUDE,
+      id: "pairing-cursor",
+      name: "Cursor",
+      client: "cursor",
+    };
+    const desktop: AgentPairing = {
+      ...CLAUDE,
+      id: "pairing-desktop",
+      name: "Claude",
+      client: "claude-desktop",
+    };
+    const previousSettings = useAppStore.getState().settings;
+    const mountFoot = async (agent: AgentPairing, lang: "en" | "zh-CN") => {
+      bridge.runsHere = [];
+      user("own AI");
+      bridge.readers.set(`${MIND}/`, [agent]);
+      bridge.readers.set("all/", [agent]);
+      useAppStore.setState({
+        settings: {
+          ...(previousSettings ?? ({} as NonNullable<typeof previousSettings>)),
+          language: lang,
+        },
+      });
+      const host = page.createElement("div", {});
+      page.body.append(host);
+      const r = createRoot(host);
+      await act(async () => {
+        r.render(createElement(NoteFootAsk, { mindId: MIND }));
+      });
+      await act(async () => undefined);
+      const line = host.querySelector('[data-testid="note-foot-elsewhere"]')?.textContent ?? null;
+      const pill = host.querySelector('[data-testid="own-ai-pill"]');
+      await act(async () => r.unmount());
+      host.remove();
+      return { line, hasPill: pill !== null };
+    };
+
+    try {
+      const enCursor = await mountFoot(cursor, "en");
+      expect(enCursor.hasPill).toBe(true);
+      expect(enCursor.line).toBe("Cursor doesn’t run in a note — ask it in its own window.");
+
+      const zhCursor = await mountFoot(cursor, "zh-CN");
+      expect(zhCursor.hasPill).toBe(true);
+      expect(zhCursor.line).toBe("Cursor 不能在笔记里运行，请在它自己的窗口中提问。");
+
+      const enDesktop = await mountFoot(desktop, "en");
+      expect(enDesktop.hasPill).toBe(true);
+      expect(enDesktop.line).toBeNull();
+
+      // A program that runs in a Note (Claude Code, Codex, OpenCode, Qwen Code, Kimi Code) never
+      // reads "doesn't run in a note" even when its command is missing (`runsHere = []`).
+      for (const [client, name] of [
+        ["claude-code", "Claude Code"],
+        ["codex", "Codex"],
+        ["opencode", "OpenCode"],
+        ["qwen-code", "Qwen Code"],
+        ["kimi-code", "Kimi Code"],
+      ] as const) {
+        const missingNoteRunner: AgentPairing = {
+          ...CLAUDE,
+          id: `pairing-missing-${client}`,
+          name,
+          client,
+        };
+        const mounted = await mountFoot(missingNoteRunner, "en");
+        expect(mounted.hasPill, client).toBe(true);
+        expect(mounted.line, client).toBeNull();
+      }
+    } finally {
+      useAppStore.setState({ settings: previousSettings });
     }
   });
 });

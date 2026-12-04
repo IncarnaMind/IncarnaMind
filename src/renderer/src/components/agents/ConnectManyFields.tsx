@@ -200,6 +200,8 @@ export function ConnectManyFields({
   const claudeCode = selectedClients.find((client) => client.id === "claude-code");
   const codex = selectedClients.find((client) => client.id === "codex");
   const opencode = selectedClients.find((client) => client.id === "opencode");
+  const qwenCode = selectedClients.find((client) => client.id === "qwen-code");
+  const kimiCode = selectedClients.find((client) => client.id === "kimi-code");
 
   return (
     <>
@@ -266,6 +268,20 @@ export function ConnectManyFields({
       {opencode && (
         <p data-testid="connect-many-opencode-servers" className={dialogTextClass}>
           {t("agents.connect.opencodeServers")}
+        </p>
+      )}
+      {qwenCode && (
+        <p data-testid="connect-many-background-qwen" className={dialogTextClass}>
+          {qwenCode.sealedCheckBlocked === "managed-settings"
+            ? t("agents.connect.background.managedSettings", {
+                agent: clientInSentence(qwenCode, t),
+              })
+            : t("agents.connect.background.qwen")}
+        </p>
+      )}
+      {kimiCode && (
+        <p data-testid="connect-many-background-kimi" className={dialogTextClass}>
+          {t("agents.connect.background.kimi")}
         </p>
       )}
       <p className={dialogTextClass}>{t("agents.connectAll.eachOwn")}</p>

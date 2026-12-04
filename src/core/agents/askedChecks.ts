@@ -199,6 +199,7 @@ export type RunCall = Pick<
   checkReport?: CheckReportUsage;
   handed?: AgentHandedFileInfo;
   readBatch?: NoteReadBatch;
+  nothingLeft?: true;
 };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */

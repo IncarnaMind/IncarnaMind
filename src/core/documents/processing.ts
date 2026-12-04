@@ -20,7 +20,13 @@ import {
   type WholeTableRead,
   workbookToWholeTable,
 } from "../analysis/wholeFile";
-import type { DocumentFailureReason, DocumentKind, FileProperties, UnreadParts } from "../api";
+import type {
+  ContentKind,
+  DocumentFailureReason,
+  DocumentKind,
+  FileProperties,
+  UnreadParts,
+} from "../api";
 import {
   type FileMetadata,
   type FileReference,
@@ -30,6 +36,7 @@ import {
 } from "../referenceRecords/read";
 import { BOILERPLATE_PARAMETERS, stripBoilerplate } from "./boilerplate";
 import { creationDate, ownDate, pdfDate, sheetYearText, w3cDate } from "./creationDate";
+import { isBinary } from "./decode";
 import { addDepositionAnchors, hasPrintedLines } from "./deposition";
 import { ExtractionError, extractText, type PageReading, pdfMetadata } from "./extract";
 import { readableText } from "./fileProperties";
@@ -100,9 +107,12 @@ import type { PictureProblem } from "./web/pictures";
  * CJK text that stops well short of where its block's lines end, such as a
  * title or a heading with no full stop, keeps its break; one that reaches it
  * is joined, whatever the line under it). 33: #3962 (a CSV past the row or
- * cell limit records its cut rows in `unread_parts`, as workbooks do).
+ * cell limit records its cut rows in `unread_parts`, as workbooks do). 34:
+ * #4032 (a text file's encoding is told from its bytes' evidence, and one whose
+ * characters may be wrong records that in `unread_parts`; a file that is plainly
+ * another kind than its name says is refused as misnamed).
  */
-export const PROCESSING_VERSION = 33;
+export const PROCESSING_VERSION = 34;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -164,22 +174,34 @@ export const PROCESSING_VERSION = 33;
  * were, and a Citation made before keeps the whole file as its Location (#3657).
  * Version 32 only PDFs', whose breaks beside CJK text are judged by where each
  * line ends against its block's lines: a title or a heading keeps its break,
- * and a wrapped line cut before is joined (#3288).
+ * and a wrapped line cut before is joined (#3288). Version 34 text, Markdown, CSV
+ * and HTML files': one in Big5, Shift-JIS, EUC-JP, EUC-KR, Windows-1252 or UTF-16
+ * without its mark reads as written, a PDF or Office file under such a name is
+ * refused, and one whose characters may be wrong says so; a UTF-8, GBK or marked
+ * UTF-16 file's text and Passages come out as they were, so it keeps its
+ * embeddings (#4032).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   pdf: 32,
-  text: 5,
-  markdown: 31,
+  text: 34,
+  markdown: 34,
   docx: 27,
   pptx: 27,
   xlsx: 28,
-  csv: 33,
+  csv: 34,
   image: 22,
   rtf: 31,
-  html: 31,
+  html: 34,
   web: 28,
   transcript: 7,
 };
+
+/**
+ * The oldest version that tells a file plainly of another kind than its name says, and reads a
+ * text in any of the encodings it tells (#4032): a file that failed as unreadable before it is
+ * read once more, to say which it is.
+ */
+export const MISNAMED_CURRENT_SINCE = 34;
 
 /**
  * For a PDF, the oldest version whose Passages are still what this version
@@ -349,6 +371,9 @@ export interface TableJob {
   kind: "xlsx" | "csv";
   contentHash: string;
   readHiddenSheets: boolean;
+  /** Recorded `documents.text_encoding` for CSV files so whole-table reads match Passages (#4032). */
+  textEncoding?: string | null;
+  documentId?: string;
 }
 
 export type WorkerJob = ProcessingJob | MetadataJob | KeywordsJob | TextJob | TableJob;
@@ -378,11 +403,21 @@ type Processed =
       unread: { pages: number[]; message: string; forms?: true; picture?: true } | null;
       /** What of it wasn't read when the rest was (#740); null when all was. */
       parts: UnreadParts | null;
+      /** Text, Markdown, CSV, HTML and Transcript files: the encoding label used (#4032). */
+      textEncoding?: string | null;
       /** PDFs: the highlights and notes the file itself holds (#327). */
       fileAnnotations?: FileAnnotation[];
     }
   | { outcome: "no-text"; pageCount: number | null; parts: UnreadParts | null }
-  | { outcome: "failed"; reason: DocumentFailureReason; message: string };
+  | {
+      outcome: "failed";
+      reason: DocumentFailureReason;
+      message: string;
+      /** "misnamed": what the file really is (#4032). */
+      contentKind?: ContentKind;
+      /** "misnamed": its bytes are binary data, which an older version may have read as text. */
+      binary?: true;
+    };
 
 /** The file couldn't be read: it is gone (`gone`), or can't be read now. */
 interface FileUnreadable {
@@ -558,7 +593,7 @@ async function readTable(job: TableJob): Promise<TableResult> {
     }
     const workbook =
       job.kind === "csv"
-        ? extractCsv(bytes, WHOLE_TABLE_LIMITS).workbook
+        ? extractCsv(bytes, WHOLE_TABLE_LIMITS, job.textEncoding, job.documentId).workbook
         : await readWorkbook(bytes, WHOLE_TABLE_LIMITS, undefined, job.readHiddenSheets);
     return {
       outcome: "table",
@@ -884,6 +919,7 @@ async function processBytes(
         pages,
         unread,
         parts,
+        ...(extracted.textEncoding !== undefined && { textEncoding: extracted.textEncoding }),
         ...(extracted.fileAnnotations && { fileAnnotations: extracted.fileAnnotations }),
       },
       firstPages,
@@ -892,7 +928,13 @@ async function processBytes(
   } catch (error) {
     const processed: Processed =
       error instanceof ExtractionError
-        ? { outcome: "failed", reason: error.reason, message: error.message }
+        ? {
+            outcome: "failed",
+            reason: error.reason,
+            message: error.message,
+            ...(error.contentKind && { contentKind: error.contentKind }),
+            ...(error.reason === "misnamed" && isBinary(bytes) && { binary: true as const }),
+          }
         : { outcome: "failed", reason: "processing-error", message: messageOf(error) };
     return { processed, firstPages: [], unreadable: [] };
   }

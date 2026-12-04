@@ -48,8 +48,7 @@ import { createSendGate } from "../../sendGate";
 import type { SettingsStore } from "../../settings";
 import { ASSEMBLYAI_AUTH } from "./assemblyai";
 import { ELEVENLABS_AUTH } from "./elevenlabs";
-import { DEEPGRAM_URL } from "./protocol";
-import { authHeaders, BEARER, type CloudAuth } from "./socket";
+import { authHeaders, BEARER, type CloudAuth, DEEPGRAM_URL } from "./protocol";
 import { SONIOX_REVIEW_MODEL } from "./sonioxReview";
 import { cloudWords, tokensOf } from "./words";
 

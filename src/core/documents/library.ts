@@ -36,8 +36,8 @@
  * (`locate`) takes its Documents with it.
  */
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
-import { open, realpath, rm } from "node:fs/promises";
+import { realpathSync, type Stats } from "node:fs";
+import { lstat, open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 import type {
   DocumentKind,
@@ -71,6 +71,7 @@ import {
   relativePath,
   type StatIdentity,
   statFile,
+  unknownKindReason,
   walk,
 } from "./files";
 import type { FolderWatcher, WatchFolder } from "./watcher";
@@ -276,6 +277,18 @@ const emptyRequest = (): PassRequest => ({ all: false, folders: new Set(), paths
 /** A file found on disk, with the Linked folder it is in. */
 interface Found extends FoundFile {
   owner: LinkedFolderRow | null;
+}
+
+/**
+ * What is at `path` itself, a link not followed, for why it was skipped (#4032): null when
+ * nothing is there, which the reason already says.
+ */
+async function entryAt(path: string): Promise<Stats | null> {
+  try {
+    return await lstat(path);
+  } catch {
+    return null;
+  }
 }
 
 /** Whether a file can be opened for reading, without reading any of it. */
@@ -1933,7 +1946,7 @@ export function createLibrary(options: LibraryOptions) {
     addFiles(
       paths: readonly string[],
       added?: (documentId: string) => void,
-    ): Promise<(string | SkippedFile["reason"])[]> {
+    ): Promise<(string | { skipped: SkippedFile["reason"] })[]> {
       begin();
       return (async () => {
         const changes: Changes = {
@@ -1942,13 +1955,14 @@ export function createLibrary(options: LibraryOptions) {
           folders: new Set(),
           added,
         };
-        const results: (string | SkippedFile["reason"])[] = [];
+        const results: (string | { skipped: SkippedFile["reason"] })[] = [];
         const linked = liveFolders();
         const twins = repeatedNames(paths);
         for (const path of paths) {
           const kind = kindOf(path);
           if (!kind) {
-            results.push("unsupported-type");
+            const folder = (await entryAt(path))?.isDirectory() ?? false;
+            results.push({ skipped: folder ? "unsupported-type" : unknownKindReason(path) });
             continue;
           }
           let real: string;
@@ -1961,7 +1975,8 @@ export function createLibrary(options: LibraryOptions) {
             real = path;
           }
           if (!info) {
-            results.push("unreadable");
+            const link = (await entryAt(path))?.isSymbolicLink() ?? false;
+            results.push({ skipped: link ? "broken-link" : "unreadable" });
             continue;
           }
           const inFolder = ownerOf(real, linked);
@@ -1979,7 +1994,7 @@ export function createLibrary(options: LibraryOptions) {
           if (existing) {
             if (!(await checkKnown(existing, file, changes))) {
               await gone(existing, owner, changes);
-              results.push("unreadable");
+              results.push({ skipped: "unreadable" });
             } else {
               results.push(existing.id);
             }
@@ -1990,7 +2005,7 @@ export function createLibrary(options: LibraryOptions) {
             (await addFound(file, [], changes, true, twins, {
               at,
               seq: arrivalPlace(db, at, options.localOnly()),
-            })) ?? "unreadable",
+            })) ?? { skipped: "unreadable" },
           );
         }
         finish(changes, new Set());
