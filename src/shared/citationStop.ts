@@ -12,6 +12,7 @@ import {
   type CitedArea,
 } from "../core/api";
 import type { NodeJSON } from "./blockJson";
+import { sameContent } from "./citationOverlap";
 import { citationAttributesOf } from "./citations";
 import { INLINE_NODE, sentenceSpans } from "./sentences";
 import { isCjk, normaliseText } from "./text";
@@ -114,8 +115,10 @@ function coversSpan(
 }
 
 function coversLocation(cover: CitationLocation | null, target: CitationLocation | null): boolean {
-  if (cover === null && target === null) return true;
-  if (cover === null || target === null) return false;
+  // No stored Location means the whole Document (e.g. a plain file or pre-Location Citation),
+  // which covers any specific Location in it; a specific Location never drops a whole-Document one.
+  if (cover === null) return true;
+  if (target === null) return false;
   if (cover.kind !== target.kind) return false;
   if (!sameArea(areaOf(cover), areaOf(target))) return false;
   switch (cover.kind) {
@@ -188,10 +191,10 @@ function checkNoWeaker(
 }
 
 /**
- * Whether `cover` strictly covers `target`: same Document and version, same or wider place and
- * Location, same or wider quote, and no weaker check state. Two different quotes from the same
- * page, or Citations to different Documents or distinct Locations (e.g. timestamps), never cover
- * each other.
+ * Whether `cover` strictly covers `target`: same Document content and version (including a
+ * byte-for-byte copy with matching `contentHash`), same or wider place and Location, same or
+ * wider quote, and no weaker check state. Two different quotes from the same page, or distinct
+ * Locations (e.g. timestamps), never cover each other.
  */
 export function citedAttributesCover(
   cover: Record<string, unknown> | undefined,
@@ -199,7 +202,7 @@ export function citedAttributesCover(
 ): boolean {
   const a = placeOf(cover);
   const b = placeOf(target);
-  if (!a.documentId || a.documentId !== b.documentId) return false;
+  if (!sameContent(a, b)) return false;
   if (b.contentHash !== null && a.contentHash !== b.contentHash) return false;
   if (!coversPages(a, b)) return false;
   if (!coversLocation(a.location, b.location)) return false;

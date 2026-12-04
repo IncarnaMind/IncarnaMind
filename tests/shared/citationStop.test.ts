@@ -331,8 +331,9 @@ describe("Citations after a sentence's stop", () => {
       ),
     ).toBe(true);
 
-    // Wider page range covers narrower on same version; different contentHash or different
-    // Document (even with matching hash) does not cover.
+    // Wider page range covers narrower on same version; a byte-for-byte copy (matching
+    // contentHash) covers the same quote, while a different contentHash or unversioned over
+    // versioned does not cover.
     expect(
       citedAttributesCover(
         attr({ pageFrom: 3, pageTo: 4 }).attrs,
@@ -356,11 +357,39 @@ describe("Citations after a sentence's stop", () => {
         attr({ documentId: "doc-2", contentHash: "hash-1" }).attrs,
         attr({ documentId: "doc-1", contentHash: "hash-1" }).attrs,
       ),
+    ).toBe(true);
+    expect(
+      citedAttributesCover(
+        attr({ documentId: "doc-2", contentHash: "hash-2" }).attrs,
+        attr({ documentId: "doc-1", contentHash: "hash-1" }).attrs,
+      ),
     ).toBe(false);
     expect(
       citedAttributesCover(
         attr({ contentHash: null }).attrs,
         attr({ contentHash: "hash-1" }).attrs,
+      ),
+    ).toBe(false);
+    // A legacy pre-Location (whole-Document) Citation covers a specific paragraph Location in the
+    // same file, while the narrower paragraph Location does not drop the whole-Document one.
+    expect(
+      citedAttributesCover(
+        attr({ pageFrom: null, pageTo: null, location: null }).attrs,
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "section", heading: null, paragraphs: { from: 1, to: 1 } },
+        }).attrs,
+      ),
+    ).toBe(true);
+    expect(
+      citedAttributesCover(
+        attr({
+          pageFrom: null,
+          pageTo: null,
+          location: { kind: "section", heading: null, paragraphs: { from: 1, to: 1 } },
+        }).attrs,
+        attr({ pageFrom: null, pageTo: null, location: null }).attrs,
       ),
     ).toBe(false);
 
