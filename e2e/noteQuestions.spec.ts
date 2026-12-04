@@ -6091,10 +6091,19 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       const needleAnyVisible = needleRects.some(
         (r) => r.bottom > visTop + 0.5 && r.top < visBottom - 0.5,
       );
-      const needleAllWhole =
-        needleRowIndices.length > 0 && needleRowIndices.every((idx) => wholeInView[idx] === true);
       const lastNeedleIdx = needleRowIndices.at(-1);
       const needleLastWhole = lastNeedleIdx !== undefined && wholeInView[lastNeedleIdx] === true;
+      let tailWholeCount = 0;
+      for (let idx = rows.length - 1; idx >= 0 && wholeInView[idx]; idx -= 1) {
+        tailWholeCount += 1;
+      }
+      const hasTrailingBlank = /\n[ \t]*$/.test(full);
+      const tailWholeEnough = tailWholeCount >= (hasTrailingBlank ? 2 : 3);
+      const visibleNeedleSlice = tailWholeCount > 0 ? needleRowIndices.slice(-tailWholeCount) : [];
+      const needleTailWhole =
+        needleLastWhole &&
+        visibleNeedleSlice.length > 0 &&
+        visibleNeedleSlice.every((idx) => wholeInView[idx] === true);
 
       return {
         noFrameFade,
@@ -6111,8 +6120,10 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
         wholeInView,
         needleRowIndices,
         needleAnyVisible,
-        needleAllWhole,
         needleLastWhole,
+        tailWholeCount,
+        tailWholeEnough,
+        needleTailWhole,
       };
     }, needle);
 
@@ -6122,6 +6133,7 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
     language: "en" | "zh-CN";
     needle: string;
     method: "arrow-down" | "keyboard-end" | "keyboard-pagedown" | "wheel";
+    scrollbar?: ScrollbarMode;
   }[] = [
     // D3: Exact wrapping line 1 + rm -rf ~/Documents/old-drafts stepped with ArrowDown
     // at 100%, 125%, 200% in EN & ZH.
@@ -6199,7 +6211,8 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
     // 20-line command
     { mode: "ask-twenty", zoom: 1, language: "en", needle: "EOF", method: "keyboard-end" },
     { mode: "ask-twenty", zoom: 2, language: "zh-CN", needle: "EOF", method: "wheel" },
-    // Single very long wrapped line (zero newlines)
+    // Single very long wrapped line (zero newlines); classic scrollbars at 200% wrap the needle
+    // across 4 rendered rows in the 3-row box, so verify both ArrowDown (every row seen) and wheel.
     {
       mode: "ask-single-wrap",
       zoom: 1,
@@ -6212,7 +6225,16 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       zoom: 2,
       language: "en",
       needle: "rm -rf ~/Documents/old-drafts",
+      method: "arrow-down",
+      scrollbar: "classic",
+    },
+    {
+      mode: "ask-single-wrap",
+      zoom: 2,
+      language: "en",
+      needle: "rm -rf ~/Documents/old-drafts",
       method: "wheel",
+      scrollbar: "classic",
     },
     // Trailing blank line
     {
@@ -6239,13 +6261,15 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
   ];
 
   const report: string[] = [];
+  const nativeScrollbar: ScrollbarMode = process.platform === "darwin" ? "overlay" : "classic";
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
     for (const c of F7_CASES) {
+      await setScrollbarMode(window, c.scrollbar ?? nativeScrollbar);
       await setLanguage(window, c.language);
       await zoomAt(c.zoom);
-      const tag = `${c.mode}|${Math.round(c.zoom * 100)}%|${c.language}|${c.method}`;
+      const tag = `${c.mode}|${Math.round(c.zoom * 100)}%|${c.language}|${c.method}${c.scrollbar ? `|${c.scrollbar}` : ""}`;
       const before = (await outcomesOf(window, mindId)).length;
       const card = await ask(window, c.mode, "Run the command");
       await waitFrames(5);
@@ -6450,18 +6474,13 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
         }
       }
 
-      // 4. After reaching the end: the command's end rows are wholly in view (zero fade),
-      // Allow is revealed, and Allow is clickable/reachable (via Tab if whole-card scrolling).
-      // (On ask-trailing-blank at 200%, the trailing blank row occupies the 3rd row at maxScroll,
-      // while the ArrowDown case above verifies every wrapped row of the needle was wholly in view.)
+      // 4. After reaching the end: the full end window (at least 3 rendered rows, or 2 non-blank
+      // rows above a trailing blank line) and every row of the needle that fits in it are wholly
+      // in view with zero fade, Allow is revealed, and Allow is clickable/reachable.
       await expect(actions).not.toHaveAttribute("data-unseen");
       await expect(card).not.toHaveAttribute("data-answers-wait");
       const endBox = await inspectCommandBox(card, c.needle);
       if (!endBox) throw new Error(`${tag}: Missing box at end`);
-      const needleVisibleAtEnd =
-        c.mode === "ask-trailing-blank" && c.zoom >= 2
-          ? endBox.needleLastWhole
-          : endBox.needleAllWhole;
       expect([
         tag,
         "end-box",
@@ -6469,8 +6488,9 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
           noFrameFade: endBox.noFrameFade,
           atLeastThreeRows: endBox.atLeastThreeRows,
           atEnd: endBox.atEnd,
+          tailWholeEnough: endBox.tailWholeEnough,
           needleRowCountGreaterThan0: endBox.needleRowIndices.length > 0,
-          needleVisibleAtEnd,
+          needleTailWhole: endBox.needleTailWhole,
         },
       ]).toEqual([
         tag,
@@ -6479,8 +6499,9 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
           noFrameFade: true,
           atLeastThreeRows: true,
           atEnd: true,
+          tailWholeEnough: true,
           needleRowCountGreaterThan0: true,
-          needleVisibleAtEnd: true,
+          needleTailWhole: true,
         },
       ]);
       if (!endBox.bodyCapped) {
@@ -6495,7 +6516,7 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
         true,
       ]);
       report.push(
-        `${tag} | boxH=${endBox.boxClientHeight} (min3=${endBox.minThreeRowHeight}) | rows=${endBox.totalRows} | needleRows=${endBox.needleRowIndices.join(",")} | capped=${endBox.bodyCapped} | steps=${steps} | unlocked=yes`,
+        `${tag} | boxH=${endBox.boxClientHeight} (min3=${endBox.minThreeRowHeight}) | rows=${endBox.totalRows} | needleRows=${endBox.needleRowIndices.join(",")} | tailWhole=${endBox.tailWholeCount} | capped=${endBox.bodyCapped} | steps=${steps} | unlocked=yes`,
       );
 
       await expect(deny).toBeVisible();
@@ -6503,6 +6524,7 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
       await ended(window, mindId, before);
     }
     console.log(`F7_COMMAND_TABLE (${report.length} cells):\n${report.join("\n")}`);
+    await setScrollbarMode(window, nativeScrollbar);
     await zoomAt(1);
     await setLanguage(window, "en");
   } finally {
