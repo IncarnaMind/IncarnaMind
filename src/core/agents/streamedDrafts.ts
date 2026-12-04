@@ -57,7 +57,6 @@ interface ActiveDraft {
   version?: string;
   mode: NoteDraftMode;
   revision: number;
-  completed: boolean;
   emitted: boolean;
   skippedSelectionRewrite: boolean;
   skipped: Map<number, HeldPart>;
@@ -152,6 +151,14 @@ function sameParagraphs(draft: ActiveDraft, incoming: readonly DraftCallChange[]
   return true;
 }
 
+function narrowByVersion(list: ActiveDraft[], version?: string): ActiveDraft[] {
+  if (version === undefined) return list;
+  const versioned = list.filter(
+    (draft) => draft.version === undefined || draft.version === version,
+  );
+  return versioned.length > 0 ? versioned : list;
+}
+
 /**
  * Coordinates live Note drafts across all running own-AI conversations:
  * emits incremental `delta` events for active streams, `landing` right before a Yjs edit commits
@@ -183,17 +190,9 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
 
     if (match?.changes && match.changes.length > 0) {
       const exact = candidates.filter((draft) => matchesChanges(draft, match.changes ?? []));
-      if (exact.length > 0) {
-        const versioned =
-          match.version === undefined
-            ? exact
-            : exact.filter(
-                (draft) => draft.version === undefined || draft.version === match.version,
-              );
-        return versioned.length > 0 ? versioned : exact;
-      }
+      if (exact.length > 0) return narrowByVersion(exact, match.version);
       const samePara = candidates.filter((draft) => sameParagraphs(draft, match.changes ?? []));
-      return samePara.some((draft) => draft.completed) ? samePara : [];
+      return narrowByVersion(samePara, match.version);
     }
 
     return candidates;
@@ -218,7 +217,6 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           ...(cleanVersion !== undefined ? { version: cleanVersion } : {}),
           mode: target.modeFor([]),
           revision: 0,
-          completed: false,
           emitted: false,
           skippedSelectionRewrite: false,
           skipped: new Map(),
@@ -402,11 +400,6 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
       return true;
     },
 
-    markCompleted(conversationId: string, callId: string): void {
-      const draft = active.get(draftIdOf(conversationId, callId));
-      if (draft) draft.completed = true;
-    },
-
     landing(
       conversationId: string,
       mindId: string,
@@ -416,8 +409,8 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
       const matched = findMatchingDrafts(conversationId, mindId, match);
       if (matched.length === 0) return false;
       if (matched.length > 1) {
-        // Ambiguous match across identical parallel drafts with no call ID: clear all matching
-        // drafts with no landing swap rather than guessing and leaving a sibling stranded.
+        // Ambiguous match across parallel drafts with no call ID: clear all matching drafts with no
+        // landing swap rather than guessing and leaving a sibling stranded.
         for (const draft of matched) {
           active.delete(draft.draftId);
           if (!draft.emitted) continue;

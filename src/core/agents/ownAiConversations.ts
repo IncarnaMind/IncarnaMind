@@ -2242,9 +2242,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (!isAgentTool(step.name)) return;
         if (!step.input) doingCall(now, step.name, "");
         else {
-          if (step.name === "propose_changes" && step.callId) {
-            drafts.markCompleted(conversation.id, step.callId);
-          }
           // While the front Note already draws a live streamed draft for this call, keep the live
           // line on "Writing the change" rather than switching mid-stream (#4046).
           if (
@@ -2820,6 +2817,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (end.kind === "finished" && !signal.aborted) begun();
       if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
         // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
+        drafts.clearConversation(conversation.id);
         fresh = true;
         sessions.restart(conversation.id);
         renewId();

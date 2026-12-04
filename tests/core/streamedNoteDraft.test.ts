@@ -1060,6 +1060,172 @@ rl.on("line", (line) => {
     }
   });
 
+  // protects=two unfinished parallel streams on the same paragraph holding partial text are both cleared with no landing swap when a landing or failure arrives without a call ID and longer final text, while distinct-paragraph siblings stay active (#4046); fails_when=completion gates the same-paragraph fallback and leaves both partial drafts stranded on screen
+  it("clears both unfinished same-paragraph partial drafts on landing and failure without a call ID", async () => {
+    const allActive = gate();
+    const proceedLand = gate();
+    const afterLand = gate();
+    const proceedFail = gate();
+    const afterFail = gate();
+    const finishRun = gate();
+
+    const run = scriptedRunner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+      );
+
+      // Two UNFINISHED streams for ¶1 holding partial text (neither marked completed), plus distinct ¶2.
+      request.progress?.({
+        kind: "draft",
+        callId: "partial-a",
+        mindId: targetId,
+        version: read.version,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Partial A" }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "partial-b",
+        mindId: targetId,
+        version: read.version,
+        changes: [{ index: 0, paragraph: "¶1", textDelta: "Partial B" }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "other-para",
+        mindId: targetId,
+        version: read.version,
+        changes: [{ index: 0, paragraph: "¶2", textDelta: "Other paragraph still streaming" }],
+      });
+      allActive.reached();
+      await proceedLand.shut;
+
+      // Landing arrives without a call ID and final text longer than either partial draft.
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: read.version,
+          changes: [{ paragraph: "¶1", text: "Partial A finished with much longer final text." }],
+        },
+      });
+      afterLand.reached();
+      await proceedFail.shut;
+
+      // Two UNFINISHED streams for ¶3 holding partial text, then failure without call ID and longer text.
+      request.progress?.({
+        kind: "draft",
+        callId: "fail-partial-a",
+        mindId: targetId,
+        version: "stale-v",
+        changes: [{ index: 0, paragraph: "¶3", textDelta: "Partial fail A" }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "fail-partial-b",
+        mindId: targetId,
+        version: "stale-v",
+        changes: [{ index: 0, paragraph: "¶3", textDelta: "Partial fail B" }],
+      });
+      const refused = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: "stale-v",
+          changes: [{ paragraph: "¶3", text: "Partial fail A finished with much longer text." }],
+        },
+      })) as { isError?: boolean };
+      expect(refused.isError).toBe(true);
+      afterFail.reached();
+
+      await finishRun.shut;
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, mindId, drafts, ended } = await setupEnv(run);
+    await core.askInNote({ mindId, words: "run unfinished parallel streams" });
+
+    await allActive.at;
+    expect(await core.noteDrafts()).toHaveLength(3);
+    proceedLand.open();
+
+    await afterLand.at;
+    expect(drafts.filter((e) => e.kind === "landing")).toEqual([]);
+    const clearedOnLand = drafts.filter((e) => e.kind === "clear").map((e) => e.draftId);
+    expect(clearedOnLand).toHaveLength(2);
+    expect(clearedOnLand.some((id) => id.endsWith(":partial-a"))).toBe(true);
+    expect(clearedOnLand.some((id) => id.endsWith(":partial-b"))).toBe(true);
+    const leftAfterLand = await core.noteDrafts();
+    expect(leftAfterLand).toHaveLength(1);
+    expect(leftAfterLand[0]?.draftId.endsWith(":other-para")).toBe(true);
+    proceedFail.open();
+
+    await afterFail.at;
+    const clearedOnFail = drafts.filter((e) => e.kind === "clear").map((e) => e.draftId);
+    expect(clearedOnFail).toHaveLength(4);
+    expect(clearedOnFail.some((id) => id.endsWith(":fail-partial-a"))).toBe(true);
+    expect(clearedOnFail.some((id) => id.endsWith(":fail-partial-b"))).toBe(true);
+    const leftAfterFail = await core.noteDrafts();
+    expect(leftAfterFail).toHaveLength(1);
+    expect(leftAfterFail[0]?.draftId.endsWith(":other-para")).toBe(true);
+
+    finishRun.open();
+    await ended(1);
+  });
+
+  // protects=ending a run by finishing, Stop, failure result, or thrown error clears every remaining draft of that conversation whatever matched (#4046); fails_when=an unmatched or abandoned draft survives the end of a run
+  it("clears every remaining draft of a conversation when the run finishes, stops, or errors", async () => {
+    for (const outcome of ["finished", "stop", "failed", "thrown"] as const) {
+      const streamed = gate();
+      const release = gate();
+      const run = scriptedRunner(async (_agent, request) => {
+        const targetId = mindIdOf(request);
+        request.progress?.({
+          kind: "draft",
+          callId: `unmatched-1-${outcome}`,
+          mindId: targetId,
+          changes: [{ index: 0, paragraph: "¶end+", textDelta: "Unlanded draft one." }],
+        });
+        request.progress?.({
+          kind: "draft",
+          callId: `unmatched-2-${outcome}`,
+          mindId: targetId,
+          changes: [{ index: 0, paragraph: "¶end+", textDelta: "Unlanded draft two." }],
+        });
+        streamed.reached();
+        if (outcome === "stop") {
+          await new Promise<void>((resolve) => {
+            if (request.signal.aborted) resolve();
+            request.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          return { kind: "finished", reply: "" };
+        }
+        await release.shut;
+        if (outcome === "failed") return { kind: "failed", reason: "other" };
+        if (outcome === "thrown") throw new Error("runner crashed");
+        return { kind: "finished", reply: "Finished without calling propose_changes." };
+      });
+
+      const { core, mindId, drafts, ended } = await setupEnv(run);
+      const start = await core.askInNote({ mindId, words: `end by ${outcome}` });
+      await streamed.at;
+      expect(await core.noteDrafts()).toHaveLength(2);
+
+      if (outcome === "stop") {
+        await core.stopInNote(convOf(start));
+      } else {
+        release.open();
+      }
+      await ended(1);
+
+      expect(await core.noteDrafts()).toEqual([]);
+      const cleared = drafts.filter((e) => e.kind === "clear").map((e) => e.draftId);
+      expect(cleared).toHaveLength(2);
+      expect(cleared.some((id) => id.endsWith(`:unmatched-1-${outcome}`))).toBe(true);
+      expect(cleared.some((id) => id.endsWith(`:unmatched-2-${outcome}`))).toBe(true);
+    }
+  });
+
   // protects=a real propose_changes write keeps both complete [cite:…] tags and newline-terminated [cite:abc literal inside fenced code blocks (pinning equivalence with the streamed draft, #4046); fails_when=the write strips, alters, or converts citation-like text inside a fenced code block
   it("keeps complete and newline-broken [cite: text literal inside fenced code blocks when written by propose_changes", async () => {
     const run = scriptedRunner(async (agent, request) => {
