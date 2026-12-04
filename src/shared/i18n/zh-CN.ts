@@ -3889,7 +3889,7 @@ export const zhCN = {
   "privacy.tabs.privacy": "隐私",
   "privacy.intro": "IncarnaMind 不收集任何使用数据。",
   "privacy.flows.intro": "你的文件在这台电脑上读取。只有这些服务会收到内容。",
-  "privacy.flows.none": "没有。所有内容都留在这台电脑上。",
+  "privacy.flows.none": "尚未允许任何服务",
   "privacy.flows.intro.details":
     "没有允许的服务不会收到任何内容，开启“所有内容都留在这台电脑上”时一律不会发送。服务提供该选项时，IncarnaMind 会要求它不要保存你的请求。",
   "privacy.flows.sends": "发送：",
@@ -7321,8 +7321,6 @@ export const zhCN = {
   "meetings.settings.screen": "会议开始时询问是否读取共享屏幕",
   "meetings.settings.screenBody": "每次开会时，选择要读取的窗口。",
   "meetings.settings.keepAudio": "保留会议音频",
-  "meetings.settings.keepAudioOff": "会议结束一天后删除音频。",
-  "meetings.settings.keepAudioOn": "会议音频一直保留，直到你删除。",
   "meetings.words.title": "要识别的词",
   "meetings.words.body":
     "转写会按你的写法写出这些人名、公司名、产品名等。每场会议的转写会用到你的名字、要识别的词、会议所在文件夹的名称，以及会议笔记、日历事件和该文件夹文档里的名字和首字母大写的词。用云服务转写时，这些词会随音频一起发送给该服务。",
@@ -9879,6 +9877,8 @@ export const zhCN = {
   "meetings.help.agent.disclosure":
     "选择 Claude Code 或 Codex 后，提问时会把问题、本场转写最近十分钟内的相关原话，以及仍在转写、尚未定稿的话发给它。请先向它共享会议所在的文件夹。",
   "meetings.help.agent.builtin": "使用应用的回答模型",
+  "meetings.help.agent.none": "未选择",
+  "meetings.help.agent.noAi": "尚未设置 AI。",
   "meetings.help.agent.missing": "所选 AI 暂不可用",
   "error.meeting.callHelpAgentDenied":
     "请将会议所在的文件夹共享给所选 AI，或在会议设置中选择其他 AI。",

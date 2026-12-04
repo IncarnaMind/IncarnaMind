@@ -11,6 +11,7 @@ import { useMeetings } from "../meetings";
 import { clockTime } from "../meetingTime";
 import { showMeetingNoteView } from "../meetingViews";
 import { useModelNames, useServiceName } from "../modelNames";
+import { useNoAiForNote } from "../ownAiPanel";
 import { answerProblem } from "../problems";
 import { speechModelDownload } from "../speechModelDownload";
 import { useAppStore } from "../store";
@@ -121,6 +122,7 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
   const step = useFillStep(meeting.id, editor);
   const problem = useMeetings((state) => state.problems[meeting.id]);
   const provider = useProviderProblem(meeting.fill?.problem);
+  const noAi = useNoAiForNote(meeting.mindId);
   if (!meeting.fill) return null;
   // The editor holding the fill on its own Undo is ahead of the core, which follows it.
   const fill =
@@ -159,6 +161,15 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
               .then(() => useMeetings.getState().fillNotes(meeting.id))
               .catch((error: unknown) => useAppStore.getState().reportError(error));
           },
+        }
+      : undefined;
+  // Offer Connect your AI while no AI is set up; Retry appears only once one is available.
+  const connectAi: ProblemAction | undefined =
+    fill.problem?.kind === "no-model" && noAi
+      ? {
+          label: t("agents.install.connectYourAi"),
+          testId: "meeting-fill-connect",
+          onClick: () => useAppStore.getState().openSettings("ai"),
         }
       : undefined;
   // Said in the interface's words now; a model's own words show on hover.
@@ -298,9 +309,9 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
             : []),
         ]}
         action={
-          // A refused key, missing permission, or exhausted credit is mended there, not in the Transcript.
-          !filled && (allow ?? provider?.fix)
-            ? (allow ?? provider?.fix)
+          // A refused key, missing permission, missing AI, or exhausted credit is mended there, not in the Transcript.
+          !filled && (allow ?? connectAi ?? provider?.fix)
+            ? (allow ?? connectAi ?? provider?.fix)
             : documentId && place
               ? {
                   label: t("meetings.fill.viewTranscript"),
@@ -312,7 +323,7 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
                 }
               : undefined
         }
-        also={filled ? undo : allow ? undefined : again(t("meetings.fill.tryAgain"))}
+        also={filled ? undo : allow || connectAi ? undefined : again(t("meetings.fill.tryAgain"))}
       >
         {filled ? t("meetings.fill.partial") : notFilled(fill.problem)}
       </ProblemLine>
@@ -354,8 +365,8 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
       testId="meeting-fill-line"
       role={stoppedByUser ? "status" : "alert"}
       title={fill.problem?.kind === "model" ? fill.problem.message : undefined}
-      action={allow ?? provider?.fix ?? again(t("meetings.fill.tryAgain"))}
-      also={allow ? undefined : provider?.fix && again(t("meetings.fill.tryAgain"))}
+      action={allow ?? connectAi ?? provider?.fix ?? again(t("meetings.fill.tryAgain"))}
+      also={allow || connectAi ? undefined : provider?.fix && again(t("meetings.fill.tryAgain"))}
     >
       {stoppedByUser ? reasonOf(fill.problem) : notFilled(fill.problem)}
     </ProblemLine>

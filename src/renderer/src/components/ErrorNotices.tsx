@@ -2,15 +2,34 @@ import { createPortal } from "react-dom";
 import { errorDetails, errorLine } from "../errorDetails";
 import { useDismissOnEscape } from "../escapeDismiss";
 import { useLanguage, useT } from "../i18n";
+import { useMeetings } from "../meetings";
 import { type ErrorNotice as ErrorNoticeState, useNotices } from "../notices";
+import { useAppStore } from "../store";
 import { ProblemMark } from "./ProblemLine";
 import { UnsavedNotices, useUnsavedShown } from "./UnsavedNotice";
 import { buttonStyle } from "./ui";
 import { useTopModal } from "./useModal";
 
+/** Whether any visible tab currently shows a meeting footer with recording controls. */
+function useMeetingFootVisible(): boolean {
+  const layout = useAppStore((state) => state.layout);
+  const meetings = useMeetings((state) => state.meetings);
+  if (!layout) return false;
+  const openMindIds = new Set<string>();
+  for (const group of layout.groups) {
+    const active = group.tabs.find((tab) => tab.id === group.activeTabId);
+    if (active?.item.kind === "mind") openMindIds.add(active.item.mindId);
+  }
+  return meetings.some(
+    (each) => each.kind === "meeting" && each.status !== "ready" && openMindIds.has(each.mindId),
+  );
+}
+
 /**
  * What failed where the action had no line of its own, in plain words, bottom right (DESIGN.md,
- * Problems). Each stays until the User dismisses it, with its button or Esc: it never goes by
+ * Problems). When a meeting footer is visible (outside a modal), notices move below the pane
+ * header at the top right so they never cover the recording controls at any window width.
+ * Each stays until the User dismisses it, with its button or Esc: it never goes by
  * itself, as an error the User didn't read would be lost. What was said, what was being done and
  * what to do are one click away under Details, in plain words. Nothing here shows Electron's
  * wrapping, a stack, or the name of a method or class.
@@ -22,9 +41,13 @@ export function ErrorNotices() {
   const errors = useNotices((state) => state.errors);
   const unsaved = useUnsavedShown();
   const modal = useTopModal();
+  const meetingFoot = useMeetingFootVisible();
   if (errors.length === 0 && !unsaved) return null;
+  const position = !modal && meetingFoot ? "top-14 right-4" : "right-4 bottom-4";
   const list = (
-    <div className="fixed right-4 bottom-4 z-20 flex max-w-sm flex-col gap-2">
+    <div
+      className={`fixed ${position} z-30 flex max-w-[min(24rem,calc(100vw-2rem))] flex-col gap-2`}
+    >
       <UnsavedNotices />
       {errors.map((notice) => (
         <Notice key={notice.id} notice={notice} />

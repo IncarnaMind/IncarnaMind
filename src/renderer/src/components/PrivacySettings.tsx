@@ -33,6 +33,7 @@ const reportError = (failure: unknown) => useAppStore.getState().reportError(fai
 export function PrivacySettings() {
   const t = useT();
   const sandboxOff = useRunsWithoutSandbox();
+  const localOnly = useAppStore((state) => state.embedding?.localOnly);
   const [flows, setFlows] = useState<RegisteredDataFlow[] | null>(null);
   const [traffic, setTraffic] = useState<NetworkTraffic[] | null>(null);
   // As loaded with the app, until the core's answer below.
@@ -133,6 +134,11 @@ export function PrivacySettings() {
         testId="local-mode-moved"
         title="embeddingProviders.localOnly.label"
         at="local-mode"
+        value={
+          localOnly === undefined
+            ? undefined
+            : t(localOnly ? "privacy.traffic.on" : "privacy.traffic.off")
+        }
       />
 
       <SettingsSection title={t("privacy.traffic.title")} testId="network-traffic">

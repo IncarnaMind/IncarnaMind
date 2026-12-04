@@ -4113,7 +4113,7 @@ export const en = {
   "privacy.intro": "IncarnaMind collects no usage data.",
   "privacy.flows.intro":
     "Your files are read on this computer. Only these services receive anything.",
-  "privacy.flows.none": "None. Everything stays on this computer.",
+  "privacy.flows.none": "No services allowed yet",
   "privacy.flows.intro.details":
     "Nothing goes to a service you haven’t allowed, or at all while “Keep everything on this computer” is on. Where a provider offers it, IncarnaMind asks it not to store your requests.",
   "privacy.flows.sends": "Sends:",
@@ -7820,8 +7820,6 @@ export const en = {
   "meetings.settings.screen": "Ask to read the shared screen when a meeting starts",
   "meetings.settings.screenBody": "Choose a window to read during each meeting.",
   "meetings.settings.keepAudio": "Keep a meeting’s audio",
-  "meetings.settings.keepAudioOff": "A meeting’s audio is deleted a day after it ends.",
-  "meetings.settings.keepAudioOn": "A meeting’s audio stays until you delete it.",
   "meetings.words.title": "Words to know",
   "meetings.words.body":
     "Names and terms that transcription writes as you do: people, companies, products. Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
@@ -10590,6 +10588,8 @@ export const en = {
   "meetings.help.agent.disclosure":
     "Choosing Claude Code or Codex lets it receive your question, relevant confirmed speech from the last ten minutes of this transcript and the words still being transcribed when you ask. Share the meeting folder with it first.",
   "meetings.help.agent.builtin": "Use the app’s answer model",
+  "meetings.help.agent.none": "None",
+  "meetings.help.agent.noAi": "No AI set up yet.",
   "meetings.help.agent.missing": "Selected AI unavailable",
   "error.meeting.callHelpAgentDenied":
     "Share the meeting folder with your selected AI or choose another in Meetings settings.",
