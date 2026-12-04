@@ -6,7 +6,7 @@
 import { useMemo } from "react";
 import { create } from "zustand";
 import type { AgentPairing, NoteCitation, OwnAiCheckProblem, ReplyCheckEnd } from "../../core/api";
-import { runnerName } from "./askedAgent";
+import { ownCheckProblemKey, runnerName } from "./askedAgent";
 import { core } from "./core";
 import { type CheckButtonView, checkButtonOf } from "./editor/checkButtonState";
 import { type CheckRow, checkRows } from "./editor/healthCounts";
@@ -73,6 +73,7 @@ function listen(): void {
 export async function startReplyCheck(turnId: string, pairingId?: string): Promise<boolean> {
   listen();
   const started = await core.checkReplyWithOwnAi(turnId, pairingId);
+  if (started.kind === "stopped") return false;
   if (started.kind === "link") {
     useReplyChecks.setState((state) => ({
       byTurn: {
@@ -178,7 +179,7 @@ export function useReplyCheckView({
   const failed = run?.state === "failed";
   const why =
     failed && run
-      ? t(`agents.ownCheck.problem.${run.problem ?? "failed"}`, {
+      ? t(ownCheckProblemKey(run.problem ?? "failed", run.pairing?.client ?? null), {
           agent,
           found: run.versions?.found ?? "",
           lowest: run.versions?.lowest ?? "",

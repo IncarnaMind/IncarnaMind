@@ -148,6 +148,8 @@ export interface PdfOptions {
   xmp?: string;
   /** Glyphs the text stands for, each drawn under a code of its own (see `PdfSymbol`). */
   symbols?: readonly PdfSymbol[];
+  /** Files attached to the document, as its list of attachments (the catalog's EmbeddedFiles) keeps them. */
+  attachments?: readonly { name: string; data: string }[];
 }
 
 const LINE_HEIGHT = 14;
@@ -641,7 +643,18 @@ export function buildPdf(pages: readonly PdfPage[], options: PdfOptions = {}): U
     fields.length > 0 || xfa
       ? ` /AcroForm << /Fields [${fields.map((id) => `${id} 0 R`).join(" ")}]${xfa}${hasSignatures ? " /SigFlags 1" : ""} /DA (/F1 11 Tf 0 g) /DR << /Font << /F1 3 0 R >> >> >>`
       : "";
-  objects[1] = `<< /Type /Catalog /Pages 2 0 R${outline}${metadata}${labels}${form} >>`;
+  const attached = (options.attachments ?? []).map(({ name, data }) => {
+    const stream = nextId++;
+    const spec = nextId++;
+    objects[stream] =
+      `<< /Type /EmbeddedFile /Length ${data.length} >>\nstream\n${data}\nendstream`;
+    objects[spec] =
+      `<< /Type /Filespec /F (${escapeLatin(name)}) /UF (${escapeLatin(name)}) /EF << /F ${stream} 0 R >> >>`;
+    return `(${escapeLatin(name)}) ${spec} 0 R`;
+  });
+  const names =
+    attached.length > 0 ? ` /Names << /EmbeddedFiles << /Names [${attached.join(" ")}] >> >>` : "";
+  objects[1] = `<< /Type /Catalog /Pages 2 0 R${outline}${metadata}${labels}${form}${names} >>`;
 
   // Latin-1 throughout, so string length equals byte length for the xref offsets.
   let pdf = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";

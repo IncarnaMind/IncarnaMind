@@ -750,3 +750,57 @@ describe("a press where Details was pressed", () => {
     }
   });
 });
+
+describe("ACP cards: whole long/multi-line commands, foreign MCP text args, and no-detail steps (#4049)", () => {
+  test("a long (>120 chars) and a multi-line command appear on the card whole, word for word", async () => {
+    const longCommand =
+      "python3 -c 'import pathlib; print(pathlib.Path(\"reports/q4-2025-financial-summary-final-audited.csv\").read_text().splitlines()[:10])' --verbose --check-checksums";
+    expect(longCommand.length).toBeGreaterThan(120);
+    const shownLong = await card(
+      { kind: "command", value: longCommand },
+      "Qwen Code",
+      { answers: ["deny", "once"] },
+      "conv-1",
+    );
+    expect(shownLong.querySelector('[data-testid="own-ask-value"]')?.textContent).toBe(longCommand);
+
+    const multiLine =
+      "set -euo pipefail\necho 'line one with flags --dry-run'\nawk -F, '{ sum += $3 } END { print sum }' data/ledger.csv";
+    const shownMulti = await card(
+      { kind: "command", value: multiLine },
+      "Qwen Code",
+      { answers: ["deny", "once"] },
+      "conv-1",
+    );
+    expect(shownMulti.querySelector('[data-testid="own-ask-value"]')?.textContent).toBe(multiLine);
+  });
+
+  test("a foreign MCP tool whose arguments arrived in title/content shows them whole immediately", async () => {
+    const sent = 'create_issue(repo: "acme/app", title: "Audit check failed on Q4 ledger")';
+    const shown = await card(
+      {
+        kind: "tool",
+        value: "create_issue",
+        server: "github",
+        input: [],
+        content: sent,
+      },
+      "Qwen Code",
+      { answers: ["deny", "once"] },
+      "conv-1",
+    );
+    expect(shown.querySelector('[data-testid="own-ask-content"]')?.textContent).toBe(sent);
+  });
+
+  test("a step with noDetail states in plain words that the program gave no details", async () => {
+    const shown = await card(
+      { kind: "other", value: "exec", noDetail: true },
+      "Qwen Code",
+      { answers: ["deny", "once"] },
+      "conv-1",
+    );
+    expect(shown.querySelector('[data-testid="own-ask-no-detail"]')?.textContent).toBe(
+      "Qwen Code gave no details for this step.",
+    );
+  });
+});

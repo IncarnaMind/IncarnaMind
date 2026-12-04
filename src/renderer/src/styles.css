@@ -3195,11 +3195,21 @@
   /* Where the input can't show, the pill or the line that stands in its place, centred. */
   .note-foot-ask {
     display: flex;
-    justify-content: center;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
     padding-block: 4px 16px;
     /* A line as wide as its words clips the focus ring of the action at its end. */
     > [role="status"] {
-      flex: 1 1 auto;
+      align-self: stretch;
+    }
+    .note-foot-elsewhere {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: var(--text-small);
+      line-height: var(--text-small--line-height);
+      color: var(--color-ink-meta);
+      text-align: center;
     }
     .meta-line {
       justify-content: center;

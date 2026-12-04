@@ -156,6 +156,8 @@ const ANSWER_ERRORS = [
 ] as const;
 const DOCUMENT_ERRORS = [
   "unreadable",
+  "binary",
+  "misnamed",
   "password-protected",
   "too-large",
   "picture-unreadable",
@@ -249,6 +251,14 @@ export type AiRequestOutcome = (typeof AI_REQUEST_OUTCOMES)[number];
 export const CHECK_STARTED_BY = ["button", "conversation", "outside_agent"] as const;
 export type CheckStartedBy = (typeof CHECK_STARTED_BY)[number];
 
+/**
+ * How a `check_run` ended (#4057):
+ * - `"done"`: finished its sentences, including a Check-button run that finished its share while a
+ *   conversation held the rest.
+ * - `"stopped"`: you stopped the check, or a check in a Note's conversation ended with sentences
+ *   still unchecked, for example when your AI checked only the part a question needed; not a failure.
+ * - `"failed"`: failed, timed out, or ended partly checked.
+ */
 export const CHECK_OUTCOMES = ["done", "stopped", "failed"] as const;
 export type CheckOutcome = (typeof CHECK_OUTCOMES)[number];
 
@@ -424,6 +434,12 @@ export const USAGE_EVENTS = {
     started_by: oneOf(CHECK_STARTED_BY),
     program: oneOf(CHECK_PROGRAMS),
     sentences: oneOf(SENTENCE_BANDS),
+    /**
+     * `"done"`: finished its sentences, including a Check-button run that finished its share while
+     * a conversation held the rest; `"stopped"`: you stopped the check, or a check in a Note's
+     * conversation ended with sentences still unchecked, for example when your AI checked only the
+     * part a question needed; not a failure; `"failed"`: failed, timed out, or ended partly checked.
+     */
     outcome: oneOf(CHECK_OUTCOMES),
     duration: oneOf(DURATION_BANDS),
     supported: oneOf(SENTENCE_BANDS),

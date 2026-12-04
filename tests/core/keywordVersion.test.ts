@@ -13,7 +13,7 @@ import { describe, expect, test, vi } from "vitest";
 import { DATABASE_FILE, type Document } from "../../src/core";
 import type { TextRecognizer } from "../../src/core/adapters";
 import { keywordText } from "../../src/core/documents/keywords";
-import { PROCESSING_VERSION } from "../../src/core/documents/processing";
+import { CURRENT_SINCE, PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, NO_MODEL_FILES, queryDatabase, startCore } from "../helpers/core";
@@ -356,14 +356,14 @@ describe("A Document's keyword version", { timeout: 60_000 }, () => {
     const embedder = createControlledEmbedder();
     const first = startCore(dataDir, { embedder });
     await turnOnEmbeddings(first);
-    // Plain text has been read the same way since version 5, so version 7 is current for it (#2365
-    // made Word files current only from version 21, #3657 Markdown from version 31).
+    // Plain text read by a version that reads it as this one does (#4032 reads every text file
+    // again), with keyword rows from before the name index.
     const [word] = (await addAndProcess(first, [
       await writeSourceFile(sources, "Library.txt", "Costs\n\nA contingency is held.\n"),
     ])) as [Document];
     first.close();
     // A Document whose Passages are what this pipeline builds, with rows the older one wrote.
-    asOlderPipeline(dataDir, word, 7);
+    asOlderPipeline(dataDir, word, CURRENT_SINCE.text);
     const passages = () =>
       queryDatabase(
         dataDir,
@@ -379,7 +379,7 @@ describe("A Document's keyword version", { timeout: 60_000 }, () => {
     second.upgradeKeywordIndex();
     await vi.waitFor(() => expect(rowsWith(dataDir, "library")).toBe(0), { timeout: 30_000 });
     expect(versions(dataDir, word.id)).toEqual({
-      processing_version: 7,
+      processing_version: CURRENT_SINCE.text,
       keywords_version: PROCESSING_VERSION,
     });
     // Nothing was read, no Passage changed, and no vector was made again.

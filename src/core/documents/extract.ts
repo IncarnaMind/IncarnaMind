@@ -13,10 +13,12 @@ import type { Anchor, TextUnit, UnitTable } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
 import type { DocumentKind, UnreadParts } from "../api";
 import { isRecord } from "../errors";
-import { ExtractionError, extractUnits } from "./formats";
+import { strictTextEncoding } from "./decode";
+import { ExtractionError, readUnits } from "./formats";
 import { extractCsv } from "./formats/csv";
 import { extractDocx } from "./formats/docx";
 import { extractPptx } from "./formats/pptx";
+import { refuseMisnamed } from "./formats/sniff";
 import { type FigureReading, readWebPage, webUnits } from "./formats/web";
 import { extractXlsx, unreadPartsOf } from "./formats/xlsx";
 import {
@@ -102,7 +104,11 @@ export interface ExtractedText {
   units: TextUnit[];
   /** PDF pages with unread content, and why; null when all could be read. `picture`: a picture Document's one page. */
   unread: { pages: number[]; message: string; forms?: true; picture?: true } | null;
-  /** What of the file wasn't read when the rest was (#740): a workbook's hidden sheets and rows; null when all was. */
+  /**
+   * What of the file wasn't read when the rest was: a workbook's hidden sheets and rows (#740), a
+   * text's characters that may be wrong, a PDF's attached files, a Word file's embedded ones
+   * (#4032); null when all was.
+   */
   parts: UnreadParts | null;
   /**
    * PDFs: by page number, the offsets in the page's text of the newlines the
@@ -113,6 +119,65 @@ export interface ExtractedText {
   fileAnnotations?: FileAnnotation[];
   /** Word files, decks and workbooks: relationships parts that couldn't be read; the rest was. */
   unreadable?: readonly string[];
+  /** Text, Markdown, CSV, HTML and Transcript files: the encoding label used to decode them (#4032). */
+  textEncoding?: string | null;
+}
+
+/**
+ * Whether `bytes` has no non-ASCII bytes outside the ISO 32000 4-byte binary header comment
+ * (`%PDF-d.d\n%<4+ high bytes>`), which can coincide with two valid GB18030 byte pairs.
+ */
+function hasOnlyPdfBinaryHeader(bytes: Uint8Array): boolean {
+  let at = 0;
+  while (at < bytes.length) {
+    const b = bytes[at] as number;
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) at++;
+    else break;
+  }
+  // %PDF-d.d
+  if (
+    at + 8 >= bytes.length ||
+    bytes[at] !== 0x25 ||
+    bytes[at + 1] !== 0x50 ||
+    bytes[at + 2] !== 0x44 ||
+    bytes[at + 3] !== 0x46 ||
+    bytes[at + 4] !== 0x2d
+  ) {
+    return false;
+  }
+  at += 5;
+  const isDigit = (b: number | undefined) => b !== undefined && b >= 0x30 && b <= 0x39;
+  if (!isDigit(bytes[at]) || bytes[at + 1] !== 0x2e || !isDigit(bytes[at + 2])) return false;
+  at += 3;
+  if (bytes[at] === 0x0d) at++;
+  if (bytes[at] !== 0x0a) return false;
+  at++;
+  if (bytes[at] !== 0x25) return false;
+  at++;
+  let highInHeader = 0;
+  while (at < bytes.length && bytes[at] !== 0x0a && bytes[at] !== 0x0d) {
+    if ((bytes[at] as number) >= 0x80) highInHeader++;
+    at++;
+  }
+  if (highInHeader < 4) return false;
+  for (let i = at; i < bytes.length; i++) {
+    if ((bytes[i] as number) >= 0x80) return false;
+  }
+  return true;
+}
+
+function isTextKind(kind: DocumentKind): boolean {
+  return kind === "text" || kind === "markdown" || kind === "csv" || kind === "html";
+}
+
+function textReadingIssue(
+  unsure: boolean,
+  damaged: boolean,
+  encoding: string | null,
+): Pick<UnreadParts, "characters" | "encoding"> {
+  if (!unsure) return {};
+  if (damaged) return { characters: true };
+  return encoding ? { encoding } : { characters: true };
 }
 
 /**
@@ -130,6 +195,13 @@ export async function extractText(
   readPicture: ((src: string) => Promise<Uint8Array>) | null = null,
   readHiddenSheets = false,
 ): Promise<ExtractedText> {
+  const strict = isTextKind(kind) ? strictTextEncoding(bytes) : null;
+  const skipSniff =
+    strict === "utf-16le" ||
+    strict === "utf-16be" ||
+    strict === "utf-8" ||
+    (strict === "gb18030" && !hasOnlyPdfBinaryHeader(bytes));
+  if (!skipSniff) refuseMisnamed(kind, bytes);
   if (kind === "pdf") return extractPdf(bytes, reading, password);
   if (kind === "image") return extractImage(bytes, reading);
   if (kind === "web" && reading && readPicture) {
@@ -146,14 +218,51 @@ export async function extractText(
     return { pageCount: null, units, unread: null, parts: unreadPartsOf(workbook), unreadable };
   }
   if (kind === "csv") {
-    const { units, workbook } = extractCsv(bytes);
-    return { pageCount: null, units, unread: null, parts: unreadPartsOf(workbook) };
+    const { units, workbook, unsure, damaged, encoding } = extractCsv(bytes);
+    const parts = partsWith(unreadPartsOf(workbook), textReadingIssue(unsure, damaged, encoding));
+    return { pageCount: null, units, unread: null, parts, textEncoding: encoding };
   }
-  if (kind === "docx" || kind === "pptx") {
-    const { units, unreadable } = await (kind === "docx" ? extractDocx(bytes) : extractPptx(bytes));
+  if (kind === "docx") {
+    const { units, unreadable, embedded } = await extractDocx(bytes);
+    return {
+      pageCount: null,
+      units,
+      unread: null,
+      parts: partsWith(null, { embedded }),
+      unreadable,
+    };
+  }
+  if (kind === "pptx") {
+    const { units, unreadable } = await extractPptx(bytes);
     return { pageCount: null, units, unread: null, parts: null, unreadable };
   }
-  return { pageCount: null, units: await extractUnits(kind, bytes), unread: null, parts: null };
+  const { units, unsure, damaged, encoding } = await readUnits(kind, bytes);
+  return {
+    pageCount: null,
+    units,
+    unread: null,
+    parts: partsWith(null, textReadingIssue(unsure, damaged, encoding)),
+    textEncoding: encoding,
+  };
+}
+
+/**
+ * `parts` and what else of the file wasn't read (#4032), or null when all of it was. A file's
+ * text has no sheets, so its parts name none.
+ */
+function partsWith(
+  parts: UnreadParts | null,
+  more: Pick<UnreadParts, "characters" | "encoding" | "attachments" | "embedded">,
+): UnreadParts | null {
+  const { characters, encoding, attachments = [], embedded = [] } = more;
+  if (!characters && !encoding && attachments.length === 0 && embedded.length === 0) return parts;
+  return {
+    ...(parts ?? { hiddenSheets: [], rowsCut: [], sheetsNotRead: [] }),
+    ...(characters && { characters }),
+    ...(encoding && { encoding }),
+    ...(attachments.length > 0 && { attachments }),
+    ...(embedded.length > 0 && { embedded }),
+  };
 }
 
 /**
@@ -621,6 +730,21 @@ export async function pdfOpensWith(bytes: Uint8Array, password?: string): Promis
   }
 }
 
+/**
+ * The names of the files a page's annotations attach (#4032): IncarnaMind reads none of them, as
+ * it reads none of the files a PDF keeps in its own list of attachments.
+ */
+function attachedFiles(annotations: readonly unknown[]): string[] {
+  return annotations.flatMap((annotation) =>
+    isRecord(annotation) &&
+    annotation.subtype === "FileAttachment" &&
+    isRecord(annotation.file) &&
+    typeof annotation.file.filename === "string"
+      ? [annotation.file.filename]
+      : [],
+  );
+}
+
 /** Whether a PDF needs a password to open (#763). */
 export const pdfIsLocked = async (bytes: Uint8Array): Promise<boolean> =>
   !(await pdfOpensWith(bytes));
@@ -654,6 +778,14 @@ async function extractPdf(
     const metadata = await document.getMetadata();
     const xfa = isRecord(metadata.info) && metadata.info.IsXFAPresent === true;
     const signatures = await document.getSignatures();
+    const attachments = new Set<string>();
+    try {
+      const listed = (await document.getAttachments()) ?? new Map();
+      for (const each of listed.values()) attachments.add(each.filename);
+    } catch (error) {
+      // A broken list of attachments leaves them unnamed, not the text unread.
+      console.error("PDF: its attached files couldn't be listed", error);
+    }
     for (let number = 1; number <= document.numPages; number++) {
       const page = await document.getPage(number);
       const {
@@ -670,6 +802,7 @@ async function extractPdf(
         // The file's own highlights and notes (#327): a damaged one is left out, not the page.
         const annotations = await page.getAnnotations();
         fileAnnotations.push(...readFileAnnotations(number, annotations, content.items));
+        for (const name of attachedFiles(annotations)) attachments.add(name);
       } catch (error) {
         console.error(`PDF page ${number}: its annotations couldn't be read`, error);
       }
@@ -719,7 +852,14 @@ async function extractPdf(
     const units = pages.map((unit, index) =>
       withTables(withPrintedName(unit, names[index] ?? null), tables.get(unit.page)),
     );
-    return { pageCount: pages.length, units, unread, parts: null, keptBreaks, fileAnnotations };
+    return {
+      pageCount: pages.length,
+      units,
+      unread,
+      parts: partsWith(null, { attachments: [...attachments].filter(Boolean) }),
+      keptBreaks,
+      fileAnnotations,
+    };
   } catch (error) {
     if (reading?.signal.aborted) throw reading.signal.reason;
     const name = error instanceof Error ? error.name : "";

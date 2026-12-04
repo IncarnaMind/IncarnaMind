@@ -7,7 +7,15 @@ import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { NOTE_TAB_NODE, NOTE_TAB_TITLE_ATTRIBUTE, PICTURE_NODE } from "../../src/core/api";
+import { namedNote, settledOf } from "../../src/core/agents/proposals";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  MIND_CONTENT_FIELD,
+  NOTE_TAB_NODE,
+  NOTE_TAB_TITLE_ATTRIBUTE,
+  PICTURE_NODE,
+  PROPOSAL_ATTRIBUTE,
+} from "../../src/core/api";
 import { waitingChanges } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { paragraphsOf, part, unzip } from "../helpers/docx";
@@ -609,5 +617,87 @@ describe("an agent and a Note with tabs", () => {
       }),
     );
     expect(await shapeOf(core, made.mindId)).toEqual(["tab ```js", "heading", "paragraph"]);
+  });
+
+  // protects=an in-Note run reading its own held changes sees the Note tabs it added (while hiding other agents' held tabs and its own deleted tabs), and tab changes update both namedNote.version and settledOf.version; fails_when=tabLines filters out ownPending NOTE_TAB_NODEs so agents think tab creation failed
+  it("shows a run's own held tab additions in namedNote while hiding others' and updates version", () => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const makeParagraph = (id: string, text: string, proposal?: Record<string, unknown>) => {
+      const p = new Y.XmlElement("paragraph");
+      p.setAttribute(BLOCK_ID_ATTRIBUTE, id);
+      if (proposal) p.setAttribute(PROPOSAL_ATTRIBUTE, proposal as never);
+      const t = new Y.XmlText();
+      t.insert(0, text);
+      p.insert(0, [t]);
+      return p;
+    };
+    const makeTab = (id: string, title: string, proposal?: Record<string, unknown>) => {
+      const el = new Y.XmlElement(NOTE_TAB_NODE);
+      el.setAttribute("id", id);
+      el.setAttribute(NOTE_TAB_TITLE_ATTRIBUTE, title);
+      if (proposal) el.setAttribute(PROPOSAL_ATTRIBUTE, proposal as never);
+      return el;
+    };
+
+    const words = {
+      waiting: "[waiting]",
+      busy: "[busy]",
+      yours: "*",
+      untitledTab: (n: number) => `Tab ${n}`,
+      citation: () => null,
+    };
+
+    doc.transact(() => {
+      blocks.insert(0, [
+        makeParagraph("p1", "Existing overview paragraph."),
+        makeTab("tab-own", "Risk Register", { id: "prop-1", kind: "insert", request: "req-own" }),
+        makeParagraph("p2", "FX volatility risk.", {
+          id: "prop-1",
+          kind: "insert",
+          request: "req-own",
+        }),
+        makeTab("tab-other", "Other Draft", {
+          id: "prop-2",
+          kind: "insert",
+          request: "req-other",
+        }),
+        makeParagraph("p3", "Other agent paragraph.", {
+          id: "prop-2",
+          kind: "insert",
+          request: "req-other",
+        }),
+        makeTab("tab-deleted", "Old Tab", {
+          id: "prop-3",
+          kind: "delete",
+          request: "req-own",
+        }),
+      ]);
+    });
+
+    const ownRead = namedNote(blocks, words, { ownPending: new Set(["req-own"]) });
+    expect(ownRead.text).toContain(fence("Risk Register"));
+    expect(ownRead.text).toContain("¶2* FX volatility risk.");
+    expect(ownRead.text).not.toContain(fence("Other Draft"));
+    expect(ownRead.text).not.toContain(fence("Old Tab"));
+    expect(ownRead.text.indexOf(fence("Risk Register"))).toBeLessThan(
+      ownRead.text.indexOf("¶2* FX volatility risk."),
+    );
+
+    const otherRead = namedNote(blocks, words);
+    expect(otherRead.text).not.toContain(fence("Risk Register"));
+    expect(otherRead.text).not.toContain(fence("Other Draft"));
+    expect(otherRead.text).toContain(fence("Old Tab"));
+
+    const settledBefore = settledOf(blocks, "pairing-1", () => false).version;
+    const versionBefore = ownRead.version;
+    doc.transact(() => {
+      const ownTab = blocks.get(1) as Y.XmlElement;
+      ownTab.setAttribute(NOTE_TAB_TITLE_ATTRIBUTE, "Risk Log");
+    });
+    const ownAfterRename = namedNote(blocks, words, { ownPending: new Set(["req-own"]) });
+    const settledAfter = settledOf(blocks, "pairing-1", () => false).version;
+    expect(ownAfterRename.version).not.toBe(versionBefore);
+    expect(settledAfter).not.toBe(settledBefore);
   });
 });

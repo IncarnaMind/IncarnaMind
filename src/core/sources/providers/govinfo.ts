@@ -21,7 +21,6 @@ import { readCfr } from "../cfr";
 import { parseCfr, parseUsc } from "../citations";
 import { SourceError } from "../http";
 import type { FullText, ProviderContext, ProviderWork, SourceProvider } from "../types";
-import { readUsCode } from "../uscode";
 import { aboutText, jsonObject, plainTitle, remembered, text } from "./common";
 
 export const GOVINFO_URLS = { api: "https://api.govinfo.gov", site: "https://www.govinfo.gov" };
@@ -184,6 +183,7 @@ export function createGovinfo(
         );
         const page = detailsPage(pkg, granule);
         if (match[3] === "htm") {
+          const { readUsCode } = await import("../uscode");
           const code = readUsCode(body);
           const through = code.currentThrough ? `, current through ${code.currentThrough}` : "";
           return {
