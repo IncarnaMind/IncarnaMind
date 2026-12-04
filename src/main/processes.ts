@@ -15,10 +15,126 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
+import { join } from "node:path";
 import crossSpawn from "cross-spawn";
 import type { ProcessLauncher } from "../core";
 
 export type Environment = Record<string, string>;
+
+/** Locale variables a sealed Check inherits from the login shell. */
+export const SEALED_CHECK_LOCALE_ENV = [
+  "LANG",
+  "LANGUAGE",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LC_COLLATE",
+  "LC_MESSAGES",
+  "LC_MONETARY",
+  "LC_NUMERIC",
+  "LC_TIME",
+] as const;
+
+/** Network-path variables a sealed Check inherits so the User's own proxy and CA trust work. */
+export const SEALED_CHECK_NETWORK_ENV = [
+  "HTTPS_PROXY",
+  "HTTP_PROXY",
+  "NO_PROXY",
+  "https_proxy",
+  "http_proxy",
+  "no_proxy",
+  "NODE_EXTRA_CA_CERTS",
+  "NODE_USE_SYSTEM_CA",
+] as const;
+
+/** Windows variables needed to start a child process and resolve `.cmd` shims. */
+export const SEALED_CHECK_WINDOWS_PLATFORM_ENV = [
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "PATHEXT",
+  "SYSTEMDRIVE",
+] as const;
+
+/**
+ * Environment variables confining a child process's home, XDG folders, and temporary
+ * writes strictly inside a per-run scratch folder (#4049, ADR-0037).
+ */
+export function isolatedHomeEnv(homeDir: string, tmpDir: string): Environment {
+  return {
+    HOME: homeDir,
+    USERPROFILE: homeDir,
+    TMPDIR: tmpDir,
+    TMP: tmpDir,
+    TEMP: tmpDir,
+    XDG_CONFIG_HOME: join(homeDir, ".config"),
+    XDG_CACHE_HOME: join(homeDir, ".cache"),
+    XDG_DATA_HOME: join(homeDir, ".local", "share"),
+    XDG_STATE_HOME: join(homeDir, ".local", "state"),
+  };
+}
+
+export interface SealedCheckEnvOptions {
+  /** Login-shell environment to pick allowlisted entries from (never spread whole). */
+  source: Readonly<Record<string, string | undefined>>;
+  /** Scratch home directory for the run. */
+  homeDir: string;
+  /** Scratch temporary directory for the run. */
+  tmpDir: string;
+  /** Credential variable names this program's sealed Check reads from `source`. */
+  credentials?: readonly string[];
+  /** Explicit per-run variables added by IncarnaMind (never overrides scratch home/temp). */
+  extra?: Readonly<Record<string, string>>;
+  platform?: NodeJS.Platform;
+}
+
+function readSourceEnv(
+  source: Readonly<Record<string, string | undefined>>,
+  name: string,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (platform !== "win32") return source[name];
+  if (typeof source[name] === "string") return source[name];
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(source)) {
+    if (key.toUpperCase() === upper && typeof value === "string") return value;
+  }
+  return undefined;
+}
+
+/**
+ * Builds a sealed Check child environment from an explicit allowlist rather than spreading the
+ * login shell's environment (#4049, ADR-0037).
+ */
+export function buildSealedCheckEnv(options: SealedCheckEnvOptions): Environment {
+  const { source, homeDir, tmpDir, credentials = [], extra, platform = process.platform } = options;
+  const allowlist: readonly string[] = [
+    "PATH",
+    ...SEALED_CHECK_LOCALE_ENV,
+    ...SEALED_CHECK_NETWORK_ENV,
+    ...(platform === "win32" ? SEALED_CHECK_WINDOWS_PLATFORM_ENV : []),
+    ...credentials,
+  ];
+  const env: Environment = {};
+  const seenWin = platform === "win32" ? new Set<string>() : null;
+  for (const name of allowlist) {
+    if (seenWin !== null) {
+      const upper = name.toUpperCase();
+      if (seenWin.has(upper)) continue;
+      seenWin.add(upper);
+    }
+    const value = readSourceEnv(source, name, platform);
+    if (value !== undefined) env[name] = value;
+  }
+  if (extra) {
+    for (const [name, value] of Object.entries(extra)) env[name] = value;
+  }
+  // Scratch home, AppData, XDG, and temp always win over anything in `source` or `extra`.
+  Object.assign(env, isolatedHomeEnv(homeDir, tmpDir), {
+    APPDATA: join(homeDir, "AppData", "Roaming"),
+    LOCALAPPDATA: join(homeDir, "AppData", "Local"),
+  });
+  return env;
+}
 
 export interface LoginShellOptions {
   /** Defaults to `process.platform`. */
@@ -208,9 +324,14 @@ export function readLoginShellEnvironment(options: LoginShellOptions = {}): Prom
 export function createProcessLauncher(environment: () => Promise<Environment>): ProcessLauncher {
   return {
     async spawn(command, args, options = {}) {
-      const { omitEnv } = options;
-      const inherited = Object.entries(await environment()).filter(([name]) => !omitEnv?.(name));
-      const env = { ...Object.fromEntries(inherited), ...options.env };
+      const { omitEnv, replaceEnv } = options;
+      let env: Environment;
+      if (replaceEnv) {
+        env = { ...options.env };
+      } else {
+        const inherited = Object.entries(await environment()).filter(([name]) => !omitEnv?.(name));
+        env = { ...Object.fromEntries(inherited), ...options.env };
+      }
       return new Promise<ChildProcess>((resolve, reject) => {
         let child: ChildProcess;
         try {

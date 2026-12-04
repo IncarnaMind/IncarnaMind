@@ -370,8 +370,13 @@ export interface DeckFiles {
 
 export interface SpawnOptions {
   cwd?: string;
-  /** Added to (and overriding) the login-shell environment. */
+  /** Added to (and overriding) the login-shell environment, or the whole environment when `replaceEnv` is true. */
   env?: Readonly<Record<string, string>>;
+  /**
+   * When true, `env` is the child's entire environment rather than layered over the login-shell
+   * environment (for sealed runs built from an explicit allowlist).
+   */
+  replaceEnv?: boolean;
   /**
    * Leaves out the login-shell environment's variables whose names this
    * matches: the Executor's, those that look like secrets. `env` is added

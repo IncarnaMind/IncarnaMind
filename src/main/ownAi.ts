@@ -23,7 +23,6 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../core/adapters";
-import { inspectManagedSystemScopes } from "./acpManagedSettings";
 import {
   endLeftRuns,
   OutputTooLargeError,
@@ -86,7 +85,7 @@ import {
   opencodeDataOf,
   opencodeDbOf,
 } from "./ownPlaces";
-import { findQwen, qwenManagedSettingsPaths, qwenStatus, qwenVersion } from "./qwen";
+import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
 import { quotingNow, sayingNow, writingNow } from "./streamedInput";
 
@@ -1380,10 +1379,7 @@ export function createOwnAi({
     async sealedCheckBlocked(client) {
       if (client === "qwen-code") {
         const environment = await processes.environment();
-        const checked = await inspectManagedSystemScopes(
-          qwenManagedSettingsPaths(environment),
-          QWEN_SERVER,
-        );
+        const checked = await inspectQwenManagedSettings(environment, QWEN_SERVER);
         return checked.kind === "blocked" ? "managed-settings" : null;
       }
       return null;
