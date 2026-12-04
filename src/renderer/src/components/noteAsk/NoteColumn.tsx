@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import type { NoteQuestion, NoteStep, NoteTurn } from "../../../../core/api";
 import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
+import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
 import { countUniqueReads } from "../../../../shared/noteRead";
 import { useLanguage, useT } from "../../i18n";
@@ -48,12 +49,7 @@ import { FailedStepsList, GroupedStepsList, ReadLabel, StepLine } from "./StepRo
 type Translate = ReturnType<typeof useT>;
 
 /** "claude-sonnet-5-5" as people say it: "Sonnet 5.5". */
-export const shortModel = (id: string): string => {
-  const found = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?/);
-  if (!found) return id;
-  const [, family = "", major = "", minor] = found;
-  return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
-};
+export { shortModel };
 
 /** Seconds since the request, less `waitedMs`. */
 const secondsOf = (trail: NoteTrail, waitedMs = 0) =>

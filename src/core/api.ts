@@ -4444,6 +4444,7 @@ export type TabItem =
   | { kind: "figures"; mindId: string }
   | { kind: "library" }
   | { kind: "home" }
+  | { kind: "artifacts" }
   | { kind: "document"; documentId: string }
   | { kind: "canvas"; canvasId: string };
 
@@ -13984,6 +13985,8 @@ export interface NoteChangeApplied {
    * for the window to apply; the line still counts it.
    */
   own?: true;
+  /** First Block id touched by this change, so Open can scroll to it. */
+  firstBlockId?: string | null;
 }
 
 /** One request in a conversation with the User's own AI and how it went (ADR-0034, #3731). */
@@ -14544,6 +14547,51 @@ export interface AgentNoteChange {
  * gone; "unavailable", it isn't the Note's last step, or the Note has left memory since.
  */
 export type AgentChangeStep = "done" | "nothing-left" | "unavailable";
+
+/** Kind of local AI-made item shown in the Made by AI list. */
+export type AiOutputKind = "note" | "canvas" | "word" | "file";
+
+/** The Note's conversation an AI-made item came from. */
+export interface AiOutputConversation {
+  id: string;
+  title: string;
+  mindId: string;
+}
+
+/** One item made or changed by the User's AI: a Note turn, Canvas, Word file, or handed file. */
+export interface AiOutput {
+  id: string;
+  kind: AiOutputKind;
+  name: string;
+  pairingId: string;
+  client: AgentClientId | null;
+  program: string;
+  model: string | null;
+  createdAt: string;
+  conversation: AiOutputConversation | null;
+  deleted: boolean;
+  note?: {
+    mindId: string;
+    turnId: string;
+    created: boolean;
+    changedCount: number;
+    waitingCount: number;
+    firstBlockId: string | null;
+    requests: readonly string[];
+  };
+  canvas?: {
+    canvasId: string;
+    version: number;
+  };
+  file?: {
+    fileId: string;
+    documentId: string | null;
+    fileKind: HandedFile["kind"];
+    size: number;
+    version: number;
+    savedPath: string | null;
+  };
+}
 
 // ---------------------------------------------------------------------------
 
@@ -17294,6 +17342,8 @@ export interface CoreApi {
   deleteCanvas(canvasId: string): Promise<void>;
   /** The requests made of the User's own AI about this Note, the newest first (#3419). */
   listAgentRequests(mindId: string): Promise<AgentRequest[]>;
+  /** Everything the User's AI made or changed locally: Notes, Canvases, Word files and handed files. */
+  listAiOutputs(): Promise<AiOutput[]>;
 }
 
 /**
@@ -17594,6 +17644,8 @@ export interface CoreEvents {
   "agents.canvasChanged": AgentCanvasChange;
   /** An outside agent made a Note, a file's Note or a Canvas: open it (#3534). */
   "agents.opened": AgentOpened;
+  /** The local list of AI-made items changed (a Note turn, Canvas, Word file or handed file). */
+  "aiOutputs.changed": null;
 }
 
 export type CoreEventName = keyof CoreEvents;
@@ -18164,6 +18216,7 @@ const methods: Record<CoreApiMethod, true> = {
   canvasCitation: true,
   deleteCanvas: true,
   listAgentRequests: true,
+  listAiOutputs: true,
 };
 
 /** Every method of CoreApi, used to wire the IPC bridge. */

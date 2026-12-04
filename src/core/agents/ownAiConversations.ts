@@ -29,6 +29,7 @@ import type {
   OwnAiRunner,
   OwnAiStatus,
 } from "../adapters";
+import type { AiOutputs } from "../aiOutputs";
 import {
   type CheckNumbering,
   type CheckShare,
@@ -304,6 +305,11 @@ export interface OwnAiConversationsOptions {
   onTurnEnded?(fields: UsageEventFields<"ai_request_ended">): void;
   /** Called when a check run inside a Note conversation finishes, for `check_run` usage data (#4048). */
   onCheckRun?(fields: UsageEventFields<"check_run">): void;
+  /** Local index of AI-made Notes, Canvases, Word files and handed files. */
+  outputs?: Pick<
+    AiOutputs,
+    "recordNoteOutput" | "recordTargetOutput" | "setTurnModel" | "deleteByConversation" | "notify"
+  >;
   lifetime: AbortSignal;
   log: Logger;
   /** How long a run may send nothing before the line says so; QUIET_MS by default. */
@@ -952,6 +958,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       madeNote: boolean;
       carriedCitations: boolean;
     },
+    waitingMeta?: ReadonlyMap<string, { requests: string[]; firstBlockId: string | null }>,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
@@ -988,6 +995,100 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         changedCount,
         rest.endedAtAsk === true,
       );
+      if (options.outputs) {
+        const turnModel = rest.model ?? ranOn.get(turn.conversationId) ?? null;
+        options.outputs.setTurnModel(turn.turnId, turnModel);
+        const byMind = new Map<
+          string,
+          {
+            title: string;
+            created: boolean;
+            appliedAny: boolean;
+            changedCount: number;
+            tablesCount: number;
+            waitingCount: number;
+            firstBlockId: string | null;
+            requests: string[];
+          }
+        >();
+        const entryOf = (mindId: string, title = "") => {
+          let existing = byMind.get(mindId);
+          if (!existing) {
+            existing = {
+              title,
+              created: false,
+              appliedAny: false,
+              changedCount: 0,
+              tablesCount: 0,
+              waitingCount: 0,
+              firstBlockId: null,
+              requests: [],
+            };
+            byMind.set(mindId, existing);
+          } else if (title !== "" && existing.title === "") {
+            existing.title = title;
+          }
+          return existing;
+        };
+        for (const made of rest.made ?? []) {
+          if (!made.mindId) continue;
+          const entry = entryOf(made.mindId, made.title);
+          entry.created = true;
+        }
+        for (const applied of rest.applied ?? []) {
+          if (!applied.mindId) continue;
+          const entry = entryOf(applied.mindId);
+          entry.appliedAny = true;
+          entry.changedCount += applied.changed + applied.added;
+          entry.tablesCount += applied.tables;
+          if (!entry.firstBlockId && applied.firstBlockId) {
+            entry.firstBlockId = applied.firstBlockId;
+          }
+          if (applied.request && !entry.requests.includes(applied.request)) {
+            entry.requests.push(applied.request);
+          }
+        }
+        for (const waiting of rest.waiting ?? []) {
+          if (!waiting.mindId || waiting.count <= 0) continue;
+          const entry = entryOf(waiting.mindId, waiting.title);
+          entry.waitingCount += waiting.count;
+          const meta = waitingMeta?.get(waiting.mindId);
+          if (!entry.firstBlockId && meta?.firstBlockId) {
+            entry.firstBlockId = meta.firstBlockId;
+          }
+          if (meta) {
+            for (const req of meta.requests) {
+              if (!entry.requests.includes(req)) entry.requests.push(req);
+            }
+          }
+        }
+        const agent = options.agentName(turn.pairingId);
+        for (const [targetMindId, entry] of byMind) {
+          if (
+            !entry.created &&
+            !entry.appliedAny &&
+            entry.changedCount <= 0 &&
+            entry.tablesCount <= 0 &&
+            entry.waitingCount <= 0
+          ) {
+            continue;
+          }
+          options.outputs.recordNoteOutput({
+            turnId: turn.turnId,
+            conversationId: turn.conversationId,
+            mindId: targetMindId,
+            title: entry.title || options.titleOf(targetMindId),
+            pairingId: turn.pairingId,
+            agent,
+            model: turnModel,
+            created: entry.created,
+            changedCount: Math.max(0, entry.changedCount),
+            waitingCount: Math.max(0, entry.waitingCount),
+            firstBlockId: entry.firstBlockId,
+            requests: entry.requests,
+          });
+        }
+      }
       const told: NoteTurnEvent = {
         ...turn,
         doing: null,
@@ -1141,11 +1242,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
              WHERE conversation_id = ? AND deleted_at IS NULL`,
             [at, at, id],
           );
+          options.outputs?.deleteByConversation(id, at);
         }
         if (deletedTurnIds.length > 0) options.releaseReplyRetention?.(deletedTurnIds);
         return targetIds;
       });
       if (deletedTurnIds.length > 0) options.stopReplyChecks?.(deletedTurnIds);
+      if (deletedIds.length > 0) options.outputs?.notify();
       for (const id of deletedIds) {
         for (const kept of [
           chosenModes,
@@ -1974,6 +2077,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               carriedCitations: of.wroteCitations,
             }
           : undefined,
+        of.waitingMeta,
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
         const endedAt = Date.parse(options.now());
@@ -2580,6 +2684,39 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
       }
+      if (
+        call.outcome === "done" &&
+        (call.tool === "publish_canvas" || call.tool === "update_canvas") &&
+        call.canvasId
+      ) {
+        options.outputs?.recordTargetOutput({
+          kind: "canvas",
+          targetId: call.canvasId,
+          title: call.summary,
+          pairingId: pairing.id,
+          agent: pairing.name,
+          model: answeredOn ?? turn.model ?? ranOn.get(conversation.id) ?? null,
+          conversationId: conversation.id,
+          turnId: of.turnId,
+        });
+      }
+      if (
+        call.outcome === "done" &&
+        (call.tool === "save_as_word" || call.tool === "hand_over_file") &&
+        call.fileId
+      ) {
+        options.outputs?.recordTargetOutput({
+          kind: call.tool === "save_as_word" ? "word" : "file",
+          targetId: call.fileId,
+          title: call.handed?.title ?? call.summary,
+          pairingId: pairing.id,
+          agent: pairing.name,
+          model: answeredOn ?? turn.model ?? ranOn.get(conversation.id) ?? null,
+          conversationId: conversation.id,
+          turnId: of.turnId,
+          savedPath: call.saved?.path ?? null,
+        });
+      }
       if (call.outcome === "done" && call.tool === "propose_changes" && call.count) {
         for (const { scope } of call.effects) {
           if (scope.kind !== "mind") continue;
@@ -2589,6 +2726,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             title: call.summary,
             count: (was?.count ?? 0) + call.count,
           });
+          const meta = of.waitingMeta.get(scope.mindId) ?? {
+            requests: [],
+            firstBlockId: null,
+          };
+          if (call.changeRequest && !meta.requests.includes(call.changeRequest)) {
+            meta.requests.push(call.changeRequest);
+          }
+          if (!meta.firstBlockId && call.firstBlockId) {
+            meta.firstBlockId = call.firstBlockId;
+          }
+          of.waitingMeta.set(scope.mindId, meta);
           if (scope.mindId !== mindId) {
             touchNote(conversation.id, scope.mindId, call.summary, options.now());
             options.changed?.(conversation.id);
@@ -3668,6 +3816,7 @@ interface Taken {
   readDocIds: Set<string>;
   applied: NoteChangeApplied[];
   waiting: Map<string, { mindId: string; title: string; count: number }>;
+  waitingMeta: Map<string, { requests: string[]; firstBlockId: string | null }>;
   made: { mindId: string; title: string }[];
   readOnly: boolean;
   /** A call of IncarnaMind's that wrote something finished: marks, a page, a file. */
@@ -3707,6 +3856,7 @@ const taking = (
   readDocIds: new Set(),
   applied: [],
   waiting: new Map(),
+  waitingMeta: new Map(),
   made: [],
   readOnly: false,
   wrote: false,

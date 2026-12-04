@@ -116,6 +116,7 @@ import { createAgentSorting } from "./agents/sorting";
 import { withTabFences } from "./agents/tabs";
 import { textTitleOf, wordItemOf } from "./agents/wordFiles";
 import type { AgentReach } from "./agents/workings";
+import { createAiOutputs } from "./aiOutputs";
 import { createAiUse } from "./aiUse";
 import { createAiUseStatement } from "./aiUseStatement";
 import { createAnnotations } from "./annotations";
@@ -939,6 +940,12 @@ export function createCore(adapters: CoreAdapters): Core {
       if (!result.ok) activity.testFailed(what, result.error.kind);
       return result;
     };
+  const aiOutputs = createAiOutputs({
+    db,
+    now,
+    newId: () => crypto.randomUUID(),
+    changed: () => events.emit("aiOutputs.changed", null),
+  });
   const minds = createMinds(db, now);
   // Pages outside agents publish (#3406), kept with their versions; the host draws them.
   const canvases = createCanvases({
@@ -946,7 +953,10 @@ export function createCore(adapters: CoreAdapters): Core {
     ...(adapters.canvasFiles && { files: adapters.canvasFiles }),
     now,
     newId: () => crypto.randomUUID(),
-    changed: (list) => events.emit("canvases.changed", list),
+    changed: (list) => {
+      events.emit("canvases.changed", list);
+      aiOutputs.notify();
+    },
     markerWords: (cited) => {
       const t: Translate = (key, params) => translate(settings.get().language, key, params);
       const live = new Map(documents.names().map((document) => [document.id, document]));
@@ -6906,7 +6916,11 @@ export function createCore(adapters: CoreAdapters): Core {
     dataDir,
     now,
     newId: () => crypto.randomUUID(),
-    addHanded: (id, name, file, kind) => documents.addHanded(id, name, file, kind),
+    addHanded: (id, name, file, kind) => {
+      const added = documents.addHanded(id, name, file, kind);
+      aiOutputs.notify();
+      return added;
+    },
     readAgain: (path) => documents.checkNow(path),
     placeOf: (path) => documents.placeOf(path),
     filedIn: (documentId) => library.folderOfDocument(documentId),
@@ -8178,6 +8192,7 @@ export function createCore(adapters: CoreAdapters): Core {
     usageEnabled: () => usageData.isSending(),
     onTurnEnded: (fields) => usageData.record({ event: "ai_request_ended", fields }),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
+    outputs: aiOutputs,
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
@@ -11029,6 +11044,7 @@ export function createCore(adapters: CoreAdapters): Core {
     serveCanvas: (host, path) => canvases.served(host, path),
     listAgentRequests: async (mindId) =>
       typeof mindId === "string" ? agents.requestsFor(mindId) : [],
+    listAiOutputs: async () => aiOutputs.list(),
     getAgentLaunch: (pairingId) => agents.launch(pairingId),
     listAgentActivity: async (pairingId) => agents.activity(pairingId),
     reconcileDocuments: () => documents.linkedFolders.sync(),

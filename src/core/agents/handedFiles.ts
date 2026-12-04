@@ -218,6 +218,7 @@ export interface HandedFileToolContext {
       summary?: string;
       saved?: AgentSavedFile;
       handed?: AgentHandedFileInfo;
+      fileId?: string;
     }>,
   ): Promise<T>;
   notStopped(hears: CallHears | null): void;
@@ -505,6 +506,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         return {
           ...(saved && { saved }),
           ...(tool === "hand_over_file" && { handed: handedInfo, summary: done.file.title }),
+          fileId: done.file.id,
           result: {
             ...also,
             ...handed,

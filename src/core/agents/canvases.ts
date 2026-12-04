@@ -95,6 +95,7 @@ interface Done<T> {
   count: number | null;
   documentIds: string[];
   disclosedDocumentIds?: string[];
+  canvasId?: string;
 }
 
 export interface CanvasToolContext {
@@ -298,6 +299,7 @@ export function createCanvasTools(context: CanvasToolContext) {
           count: 1,
           documentIds: [],
           disclosedDocumentIds: [...new Set(citations.kept.map((c) => c.documentId))],
+          canvasId: canvas.id,
         };
       });
     },
@@ -408,6 +410,7 @@ export function createCanvasTools(context: CanvasToolContext) {
           count: 1,
           documentIds: [],
           disclosedDocumentIds: [...new Set((citations?.kept ?? []).map((c) => c.documentId))],
+          canvasId: canvas.id,
         };
       });
     },

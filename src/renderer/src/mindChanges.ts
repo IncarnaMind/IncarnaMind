@@ -32,6 +32,7 @@ import { readMindHandle } from "./commands/handles";
 import { core } from "./core";
 import { originOf } from "./editor/blockOrigins";
 import { appliedIn, type PendingProposal, pendingIn } from "./editor/proposalReview";
+import { blockAt } from "./editor/writingPlace";
 import { openMindCopy } from "./mindCopies";
 import { useAppStore } from "./store";
 import { answerUndoPlace, type Undoable, useUndo } from "./undo";
@@ -225,6 +226,7 @@ function revealChange(
   ) => PendingProposal | undefined,
   frames = REVEAL_FRAMES,
   otherwise?: (state: EditorState) => number | null,
+  focusIfMissing = false,
 ): void {
   const read = readMindHandle.current;
   if (read && read.mindId === mindId && !read.editor.isDestroyed) {
@@ -235,6 +237,7 @@ function revealChange(
         : first.from
       : (otherwise?.(read.editor.state) ?? null);
     if (at !== null) {
+      read.revealEditor?.();
       read.editor
         .chain()
         .focus()
@@ -243,8 +246,15 @@ function revealChange(
         .run();
       return;
     }
+    if (focusIfMissing && frames === 0) {
+      read.revealEditor?.();
+      read.editor.commands.focus();
+      return;
+    }
   }
-  if (frames > 0) requestAnimationFrame(() => revealChange(mindId, pick, frames - 1, otherwise));
+  if (frames > 0) {
+    requestAnimationFrame(() => revealChange(mindId, pick, frames - 1, otherwise, focusIfMissing));
+  }
 }
 
 /** Where the first top-level Block the Answer `answerId` wrote starts; null when it wrote none here. */
@@ -284,6 +294,56 @@ export function showNoteWaiting(row: ChangedMind): void {
 export function showWaitingChanges(mindId: string): void {
   useAppStore.getState().openMind(mindId);
   revealChange(mindId, (pending) => pending[0]);
+}
+
+/**
+ * Opens a Note and scrolls to the first place a turn changed: a matching waiting/applying Proposal
+ * first, else `blockId`, else focusing the Note once open (matching #4084's Open).
+ */
+export function showNoteChange(
+  mindId: string,
+  {
+    requests = [],
+    blockId = null,
+    preferWaiting = false,
+    defer = false,
+  }: {
+    requests?: readonly string[];
+    blockId?: string | null;
+    preferWaiting?: boolean;
+    defer?: boolean;
+  } = {},
+): void {
+  const alreadyOpen = readMindHandle.current?.mindId === mindId;
+  useAppStore.getState().openMind(mindId);
+  const pick =
+    requests.length > 0
+      ? (pending: readonly PendingProposal[], applying: readonly PendingProposal[]) => {
+          const own = belongsTo(requests);
+          return pending.find(own) ?? applying.find(own);
+        }
+      : preferWaiting
+        ? (pending: readonly PendingProposal[]) => pending[0]
+        : () => undefined;
+  const otherwise = blockId
+    ? (state: EditorState) => {
+        const found = blockAt(state.doc, blockId);
+        return found ? found.pos + 1 : null;
+      }
+    : undefined;
+  const run = () => {
+    if (requests.length === 0 && !blockId && !preferWaiting) {
+      const read = readMindHandle.current;
+      if (read && read.mindId === mindId && !read.editor.isDestroyed) {
+        read.revealEditor?.();
+        read.editor.commands.focus();
+      }
+      return;
+    }
+    revealChange(mindId, pick, alreadyOpen ? 0 : REVEAL_FRAMES, otherwise, true);
+  };
+  if (defer) requestAnimationFrame(run);
+  else run();
 }
 
 /** One Mind's part of Accept all or Reject all: how many changes it took, and how to take it back and do it again. */

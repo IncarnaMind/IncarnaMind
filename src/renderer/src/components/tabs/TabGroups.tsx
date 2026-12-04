@@ -17,6 +17,7 @@ import { useShareDialog } from "../../shareDialog";
 import { useAppStore } from "../../store";
 import { forgetTabCloseFocus, resumeTabCloseFocus } from "../../tabFocus";
 import { useGroupsMerged } from "../../useWindowWidth";
+import { ArtifactsPage } from "../artifacts/ArtifactsPage";
 import { CanvasTab } from "../canvases/CanvasTab";
 import { ExportDialog } from "../ExportDialog";
 import { FigureScheduleTab } from "../figures/FigureScheduleTab";
@@ -380,6 +381,8 @@ function TabGroup({
               <LibraryPane />
             ) : tab.item.kind === "home" ? (
               <HomePane />
+            ) : tab.item.kind === "artifacts" ? (
+              <ArtifactsPage />
             ) : tab.item.kind === "canvas" ? (
               <CanvasTab key={`${tab.id}:${tab.item.canvasId}`} canvasId={tab.item.canvasId} />
             ) : (

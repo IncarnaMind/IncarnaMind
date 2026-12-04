@@ -3805,6 +3805,42 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE documents ADD COLUMN text_encoding TEXT;
     `,
   },
+  {
+    version: 177,
+    description:
+      "Record AI-made Notes, Canvases, Word files and handed files with model and conversation provenance",
+    sql: `
+      -- Local provenance for what the User's AI made or changed: Notes written/changed in a
+      -- Note's conversation turn, plus model and conversation links for Canvases, Word files
+      -- (save_as_word) and handed files (hand_over_file). Sync-ready: UUID ids, ISO 8601 UTC
+      -- timestamps, soft deletes via deleted_at, and no foreign keys.
+      CREATE TABLE ai_outputs (
+        id TEXT PRIMARY KEY NOT NULL,
+        kind TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        pairing_id TEXT NOT NULL,
+        agent TEXT NOT NULL DEFAULT '',
+        model TEXT,
+        conversation_id TEXT,
+        turn_id TEXT,
+        created_note INTEGER NOT NULL DEFAULT 0,
+        changed_count INTEGER NOT NULL DEFAULT 0,
+        waiting_count INTEGER NOT NULL DEFAULT 0,
+        first_block_id TEXT,
+        request_ids TEXT NOT NULL DEFAULT '[]',
+        saved_path TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      ) STRICT;
+      CREATE INDEX ai_outputs_by_updated ON ai_outputs (updated_at DESC) WHERE deleted_at IS NULL;
+      CREATE INDEX ai_outputs_by_turn ON ai_outputs (turn_id) WHERE deleted_at IS NULL;
+      CREATE INDEX ai_outputs_by_target ON ai_outputs (kind, target_id) WHERE deleted_at IS NULL;
+      CREATE INDEX ai_outputs_by_conversation ON ai_outputs (conversation_id)
+        WHERE deleted_at IS NULL;
+    `,
+  },
 ];
 
 /**

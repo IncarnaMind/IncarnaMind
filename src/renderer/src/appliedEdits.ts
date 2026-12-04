@@ -95,7 +95,7 @@ import { blockAt } from "./editor/writingPlace";
 import { speak } from "./editWithAi";
 import { translateNow as t } from "./i18n";
 import { EDIT_FROM_CORE, FROM_CORE, takeEditUpdates } from "./mindCopies";
-import { rememberNamed } from "./namedChanges";
+import { rememberFirstBlock, rememberNamed } from "./namedChanges";
 import { useAppStore } from "./store";
 import { pageUndoPlace, type Undoable, UndoRefused, useUndo } from "./undo";
 
@@ -499,9 +499,11 @@ function namedIn(
   facts: ChangeCounts,
   turn: string | undefined,
 ): ChangeCounts {
+  const blockId = firstBlockOf(state, changes);
+  const { named } = changedBlocksOf(state, changes);
+  if (turn && blockId) rememberFirstBlock(turn, blockId);
   if (facts.changed + facts.wrote !== 1 || facts.tables > 0 || (facts.charts ?? 0) > 0)
     return facts;
-  const { named } = changedBlocksOf(state, changes);
   if (!named) return facts;
   if (turn) rememberNamed(turn, named);
   return { ...facts, named };

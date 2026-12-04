@@ -1125,6 +1125,7 @@ function MindEditorView({
       doc,
       cursorInMind: () => cursorInMind.current,
       cursorPlaced: () => cursorPlaced.current,
+      revealEditor,
       returnToNote() {
         if (editor.isDestroyed) return;
         const returningFromTranscript =
