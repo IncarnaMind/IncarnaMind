@@ -10,6 +10,7 @@ import type { SystemNotifications } from "../core";
 export function createSystemNotifications(
   windows: () => BrowserWindow[],
   windowIdOf: (window: BrowserWindow) => string = () => "main",
+  options?: { noFocus?: boolean },
 ): SystemNotifications {
   let shown = false;
   let waiting: (() => void)[] = [];
@@ -62,8 +63,12 @@ export function createSystemNotifications(
           const [window] = windows();
           if (window && !window.isDestroyed()) {
             if (window.isMinimized()) window.restore();
-            window.show();
-            window.focus();
+            if (options?.noFocus) {
+              window.showInactive();
+            } else {
+              window.show();
+              window.focus();
+            }
           }
           onClick();
         });
