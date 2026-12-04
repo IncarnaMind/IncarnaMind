@@ -660,6 +660,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const childCalls = new Map<string, Set<string>>();
     const toldDirectStart = new Set<string>();
     const toldDirectInput = new Set<string>();
+    const announcedDirect = new Map<string, string>();
     const helpers = program.background
       ? program.background.create({
           ...(run.settleMs !== undefined && { settleMs: run.settleMs }),
@@ -757,6 +758,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       childCalls.clear();
       toldDirectStart.clear();
       toldDirectInput.clear();
+      announcedDirect.clear();
       tellThought(null);
       thought = "";
       thoughtTold = "";
@@ -1131,12 +1133,15 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         kept.add(callId);
         going.delete(callId);
         const inputTold = toldDirectInput.has(callId);
+        const startedDirect = announcedDirect.get(callId) ?? null;
         toldDirectStart.delete(callId);
         toldDirectInput.delete(callId);
+        announcedDirect.delete(callId);
         const bg = !isChild && status === "completed" ? helpers.onToolCompleted(merged) : null;
         const withBg = (action: NoteAction): NoteAction =>
           bg === "shell" && action.kind === "command" ? { ...action, background: true } : action;
         const existing = ownSteps.get(callId);
+        const directTool = asks.directOurTool(merged, serverName) ?? startedDirect;
         if (existing) {
           ownSteps.delete(callId);
           progress?.({
@@ -1145,12 +1150,16 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             action: withBg(existing),
             state: status === "completed" ? "done" : "failed",
           });
-        } else if (asks.isOnlyOurServer(merged, serverName)) {
+          if (!isChild && startedDirect !== null) {
+            progress?.({ kind: "tool", name: startedDirect, done: true });
+          }
+        } else if (directTool !== null || asks.isOnlyOurServer(merged, serverName)) {
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
           // counts here, as a told one did (#3955).
           if (!inputTold) kept.called(object(merged.rawInput));
-          const directTool = !isChild ? asks.directOurTool(merged, serverName) : null;
-          if (directTool !== null) progress?.({ kind: "tool", name: directTool, done: true });
+          if (!isChild && directTool !== null) {
+            progress?.({ kind: "tool", name: directTool, done: true });
+          }
         } else {
           const action = asks.actionOfTool(merged, places, steering, serverName);
           if (action) {
@@ -1183,10 +1192,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           !toldDirectStart.has(callId)
         ) {
           toldDirectStart.add(callId);
+          announcedDirect.set(callId, directTool);
           progress?.({ kind: "tool", name: directTool });
         }
         if (status === "in_progress" && hasInput && !toldDirectInput.has(callId)) {
           toldDirectInput.add(callId);
+          announcedDirect.set(callId, directTool);
           progress?.({ kind: "tool", name: directTool, input: rawInput });
         }
         return;

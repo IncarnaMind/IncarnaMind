@@ -2457,6 +2457,94 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
     expect(noteSteps.some((step) => step.kind === "tool")).toBe(false);
     expect(noteSteps.some((step) => step.kind === "own")).toBe(true);
 
+    // Path 3b: Real structured Qwen IncarnaMind tool calls emit start + done:true on completed/failed/cancelled (#4046).
+    const qwenDirectCli = await writeFakeCli(
+      dir,
+      "qwen-direct-progress.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "qd1" } });
+        else if (msg.method === "session/prompt") {
+          for (const update of [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "q-call-1",
+              status: "in_progress",
+              _meta: { toolName: "mcp__${QWEN_SERVER}__read_passages" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "q-call-1",
+              status: "completed",
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "mcp__${QWEN_SERVER}__search__call_2",
+              status: "in_progress",
+              rawInput: { query: "harbour" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "mcp__${QWEN_SERVER}__search__call_2",
+              status: "cancelled",
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "mcp__${QWEN_SERVER}__list_minds-1700000000-3",
+              status: "in_progress",
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "mcp__${QWEN_SERVER}__list_minds-1700000000-3",
+              status: "failed",
+            },
+          ]) {
+            send({ method: "session/update", params: { sessionId: "qd1", update } });
+          }
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "qd1",
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } },
+            },
+          });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+    const qwenDirectSteps: OwnAiProgress[] = [];
+    const qwenDirectEnd = await runQwenConversation({
+      path: qwenDirectCli,
+      cwd: noteCwd,
+      server: DUMMY_SERVER,
+      instructions: "Help.",
+      prompt: "Run.",
+      session: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => qwenDirectSteps.push(step),
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      maxReplyChars: 4000,
+      stallMs: 10_000,
+    });
+    expect(qwenDirectEnd).toEqual({ kind: "finished", reply: "Done." });
+    expect(qwenDirectSteps.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_passages" },
+      { kind: "tool", name: "read_passages", done: true },
+      { kind: "tool", name: "search", input: { query: "harbour" } },
+      { kind: "tool", name: "search", done: true },
+      { kind: "tool", name: "list_minds" },
+      { kind: "tool", name: "list_minds", done: true },
+    ]);
+    expect(qwenDirectSteps.filter((step) => step.kind === "own")).toEqual([]);
+
     // Path 4: Sealed Check progress monitor with only a title shaped like ours must abort as outside/isolation.
     const sealedMonitorCli = await writeFakeCli(
       dir,
