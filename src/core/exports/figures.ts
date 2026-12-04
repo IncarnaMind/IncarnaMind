@@ -4,9 +4,10 @@
  * its inputs' cluster in that style, "calculated from (Acme Corp., 2025, p. 4)", whose Documents
  * the Bibliography lists (./citations).
  */
+import { isWorkbookTextFigure } from "../../shared/calculatedFigures";
 import { formulaText } from "../../shared/formula";
 import type { StyledRun } from "../api";
-import { gateCitation, type WallGate } from "../checkRecord/wallGate";
+import { gateCitation, isWallBlocked, type WallGate } from "../checkRecord/wallGate";
 import {
   type FigureSource,
   type Footnote,
@@ -42,6 +43,13 @@ export function figureWithheldText(
     if (gated.ownBlocked) {
       blocked = true;
       folders.add(gated.own.walledFolder ?? "");
+    }
+    for (const id of citation.verdictDocuments ?? []) {
+      const ref = gate.checkId(id);
+      if (isWallBlocked(ref)) {
+        blocked = true;
+        folders.add(ref.walledFolder ?? "");
+      }
     }
   };
   for (const { citation } of figureSourcesOf(figure)) check(citation);
@@ -79,6 +87,9 @@ export function figureWithNote(figure: FigureInline, writing: FigureWriting): In
   const change = changeOf(figure);
   const withheld = figureWithheldText(figure, writing);
   if (withheld !== null) {
+    if (isWorkbookTextFigure(figure.figure)) {
+      return [{ kind: "text", text: withheld, marks: NO_MARKS, ...change }];
+    }
     return [
       { kind: "text", text: figure.figure.shown, marks: NO_MARKS, ...change },
       {
@@ -158,6 +169,9 @@ export function figureCited(
   const change = changeOf(figure);
   const withheld = figureWithheldText(figure, writing);
   if (withheld !== null) {
+    if (isWorkbookTextFigure(figure.figure)) {
+      return [{ kind: "text", text: withheld, marks: NO_MARKS, ...change }];
+    }
     return [
       { kind: "text", text: note ? shown : `${shown} `, marks: NO_MARKS, ...change },
       {

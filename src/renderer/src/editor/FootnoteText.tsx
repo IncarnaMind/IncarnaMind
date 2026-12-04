@@ -1,14 +1,35 @@
-import { type Editor, Extension, Node, type NodeViewRenderer } from "@tiptap/core";
+import {
+  type Editor,
+  Extension,
+  getTextBetween,
+  getTextSerializersFromSchema,
+  Node,
+  type NodeViewRenderer,
+} from "@tiptap/core";
 import Highlight from "@tiptap/extension-highlight";
-import { Fragment, type Node as ProseMirrorNode, type Schema, Slice } from "@tiptap/pm/model";
+import {
+  DOMSerializer,
+  Fragment,
+  type Node as ProseMirrorNode,
+  type Schema,
+  Slice,
+} from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { type Ref, useEffect, useImperativeHandle, useMemo, useRef } from "react";
+import { type Ref, useContext, useEffect, useImperativeHandle, useMemo, useRef } from "react";
+import { withheldDocumentLabel } from "../../../core/checkRecord/wallGate";
+import { translate } from "../../../shared/i18n";
+import type { Translate } from "../../../shared/locations";
+import { languageNow } from "../i18n";
+import { useAppStore } from "../store";
+import { rendererWallGate } from "../walls";
 import { numberedFootnotes } from "./citationNumbers";
 import { Citation } from "./citationSchema";
+import { gateCopiedCitations } from "./copyNotes";
+import { inspectFootnoteWall, sanitizeCopiedFragment, sanitizeCopiedSlice } from "./copySanitizer";
 import { FOOTNOTE_CONTENT } from "./footnoteSchema";
-import { InFootnoteContext } from "./mindContext";
+import { InFootnoteContext, MindIdContext } from "./mindContext";
 import { wordAtomView } from "./WordAtomView";
 import { WordAtom } from "./wordSchema";
 
@@ -80,13 +101,166 @@ const FootnoteTextKeys = Extension.create<KeyOptions>({
   },
 });
 
+interface WallCopyOptions {
+  mind: Editor | null;
+  footnoteId: string;
+  mindId: string;
+}
+
+const FootnoteTextWallCopy = Extension.create<WallCopyOptions>({
+  name: "footnoteTextWallCopy",
+
+  addOptions() {
+    return { mind: null, footnoteId: "", mindId: "" };
+  },
+
+  addProseMirrorPlugins() {
+    const { mind, footnoteId, mindId } = this.options;
+    const wallState = (schema: Schema) => {
+      const store = useAppStore.getState();
+      const library = store.library ?? null;
+      const libraryLoaded = library !== null;
+      const folderId = store.minds.find((each) => each.id === mindId)?.folderId ?? null;
+      const gate = rendererWallGate(library, store.documents, folderId);
+      const language = languageNow();
+      const t: Translate = (key, params) => translate(language, key, params);
+      const walledFolderNames = new Set(
+        (library?.groups ?? []).filter((group) => group.keepInside).map((group) => group.name),
+      );
+      const validWithheldLabels = new Set<string>(
+        libraryLoaded
+          ? [...walledFolderNames].map((folder) => withheldDocumentLabel(folder, t))
+          : [],
+      );
+      return {
+        schema,
+        gate,
+        libraryLoaded,
+        documents: store.documents,
+        walledFolderNames,
+        validWithheldLabels,
+        language,
+        t,
+        restricted: !libraryLoaded || !gate.seesAllDocuments,
+      };
+    };
+
+    const withheldFootnoteFragment = (schema: Schema): Fragment | null => {
+      const state = wallState(schema);
+      if (!state.restricted) return null;
+      const fullFootnote = mind && !mind.isDestroyed ? footnoteIn(mind, footnoteId)?.node : null;
+      if (!fullFootnote) {
+        return Fragment.from(schema.text(`[${withheldDocumentLabel("", state.t)}]`));
+      }
+      const wall = inspectFootnoteWall(
+        fullFootnote,
+        state.gate,
+        state.libraryLoaded,
+        state.validWithheldLabels,
+        state.t,
+      );
+      if (!wall.walled) return null;
+      const labelText =
+        wall.labels.size > 0
+          ? [...wall.labels].join(state.t("export.parts.separator"))
+          : withheldDocumentLabel("", state.t);
+      return Fragment.from(schema.text(`[${labelText}]`));
+    };
+
+    const base = DOMSerializer.fromSchema(this.editor.schema);
+    const serializer = new DOMSerializer(base.nodes, base.marks);
+    serializer.serializeFragment = (fragment, options, target) => {
+      const state = wallState(this.editor.schema);
+      const blocked = withheldFootnoteFragment(this.editor.schema);
+      const safe =
+        blocked ??
+        (state.restricted
+          ? sanitizeCopiedFragment(fragment, {
+              schema: this.editor.schema,
+              gate: state.gate,
+              libraryLoaded: state.libraryLoaded,
+              documents: state.documents,
+              walledFolderNames: state.walledFolderNames,
+              language: state.language,
+              figureRuns: () => [],
+            })
+          : fragment);
+      const out = base.serializeFragment(safe, options, target);
+      gateCopiedCitations(
+        out,
+        safe,
+        state.gate,
+        state.language,
+        state.libraryLoaded ? state.walledFolderNames : undefined,
+      );
+      return out;
+    };
+
+    return [
+      new Plugin({
+        key: new PluginKey("footnoteTextWallCopy"),
+        props: {
+          transformCopied: (slice, view) => {
+            const state = wallState(view.state.schema);
+            if (!state.restricted) return slice;
+            const blocked = withheldFootnoteFragment(view.state.schema);
+            if (blocked) return new Slice(blocked, 0, 0);
+            return sanitizeCopiedSlice(slice, {
+              schema: view.state.schema,
+              gate: state.gate,
+              libraryLoaded: state.libraryLoaded,
+              documents: state.documents,
+              walledFolderNames: state.walledFolderNames,
+              language: state.language,
+              figureRuns: () => [],
+            });
+          },
+          clipboardSerializer: serializer,
+          clipboardTextSerializer: (slice, view) => {
+            const { schema } = view.state;
+            const state = wallState(schema);
+            const blocked = withheldFootnoteFragment(schema);
+            const content =
+              blocked ??
+              (state.restricted
+                ? sanitizeCopiedFragment(slice.content, {
+                    schema,
+                    gate: state.gate,
+                    libraryLoaded: state.libraryLoaded,
+                    documents: state.documents,
+                    walledFolderNames: state.walledFolderNames,
+                    language: state.language,
+                    figureRuns: () => [],
+                  })
+                : slice.content);
+            const copied = schema.topNodeType.create(null, content);
+            const from = blocked ? 0 : Math.min(slice.openStart, copied.content.size);
+            const to = blocked
+              ? copied.content.size
+              : Math.max(from, copied.content.size - slice.openEnd);
+            return getTextBetween(
+              copied,
+              { from, to },
+              { textSerializers: getTextSerializersFromSchema(schema) },
+            );
+          },
+        },
+      }),
+    ];
+  },
+});
+
 /**
  * What a footnote's text can hold, for its own editor: the marks of a Note,
  * line breaks, Citations, and what a Word file's note keeps as is (#746), the
  * same node and mark types as in the Mind, so its content moves between the
  * two as it is.
  */
-function footnoteTextExtensions(citationView: NodeViewRenderer | null, keys: KeyOptions) {
+function footnoteTextExtensions(
+  citationView: NodeViewRenderer | null,
+  keys: KeyOptions,
+  wallCopy: WallCopyOptions,
+) {
   return [
     StarterKit.configure({
       document: false,
@@ -109,6 +283,7 @@ function footnoteTextExtensions(citationView: NodeViewRenderer | null, keys: Key
     Citation.configure({ view: citationView }),
     WordAtom.configure({ view: wordAtomView }),
     FootnoteTextKeys.configure(keys),
+    FootnoteTextWallCopy.configure(wallCopy),
   ];
 }
 
@@ -194,6 +369,7 @@ export function FootnoteText({
   onLeave,
   onGone,
 }: FootnoteTextProps) {
+  const mindId = useContext(MindIdContext) ?? "";
   const leave = useRef(onLeave);
   leave.current = onLeave;
   const gone = useRef(onGone);
@@ -204,10 +380,15 @@ export function FootnoteText({
 
   const editor = useEditor(
     {
-      extensions: footnoteTextExtensions(citationView, {
-        onLeave: (how) => leave.current(how),
-        mind,
-      }),
+      enableCoreExtensions: { clipboardTextSerializer: false },
+      extensions: footnoteTextExtensions(
+        citationView,
+        {
+          onLeave: (how) => leave.current(how),
+          mind,
+        },
+        { mind, footnoteId: id, mindId },
+      ),
       editable: mind.isEditable,
       shouldRerenderOnTransaction: false,
       content: { type: "doc", content: initial?.content.toJSON() ?? [] },
@@ -232,7 +413,7 @@ export function FootnoteText({
         seen.current = footnoteIn(mind, id)?.node ?? null;
       },
     },
-    [mind, id],
+    [mind, id, mindId],
   );
 
   // At once, with the cursor at the end: the keys pressed next are the footnote's.

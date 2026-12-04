@@ -292,8 +292,9 @@ function cellsAsTheirTable(state: EditorState, slice: Slice): Slice | null {
 }
 
 function sanitizeContext(
-  schema: Schema,
+  editorState: EditorState,
   options: CopyCitationsOptions,
+  includeSelection = false,
 ): {
   schema: Schema;
   gate: ReturnType<typeof rendererWallGate>;
@@ -302,6 +303,8 @@ function sanitizeContext(
   walledFolderNames: ReadonlySet<string>;
   language: ReturnType<typeof languageNow>;
   figureRuns: CopyCitationsOptions["figureRuns"];
+  sourceDoc: ProseMirrorNode;
+  selection: { from: number; to: number } | null;
 } {
   const state = useAppStore.getState();
   const library = state.library ?? null;
@@ -311,14 +314,18 @@ function sanitizeContext(
   const walledFolderNames = new Set(
     (library?.groups ?? []).filter((group) => group.keepInside).map((group) => group.name),
   );
+  const { selection } = editorState;
   return {
-    schema,
+    schema: editorState.schema,
     gate,
     libraryLoaded,
     documents: state.documents,
     walledFolderNames,
     language: languageNow(),
     figureRuns: options.figureRuns,
+    sourceDoc: editorState.doc,
+    selection:
+      includeSelection && !selection.empty ? { from: selection.from, to: selection.to } : null,
   };
 }
 
@@ -349,7 +356,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
         return false;
       }
       const raw = view.state.selection.content();
-      const ctx = sanitizeContext(view.state.schema, this.options);
+      const ctx = sanitizeContext(view.state, this.options);
       pendingCopy = {
         slice: cellsAsTheirTable(view.state, raw) ?? raw,
         noteKey: noteKeyOf(view, this.options),
@@ -501,7 +508,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
               }
             }
             if (!view.dragging?.move) {
-              const ctx = sanitizeContext(view.state.schema, this.options);
+              const ctx = sanitizeContext(view.state, this.options);
               const citeType = view.state.schema.nodes[CITATION_NODE];
               if (citeType && (!ctx.libraryLoaded || !ctx.gate.seesAllDocuments)) {
                 result = withoutCitationIds(result, citeType);
@@ -546,15 +553,15 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             return true;
           },
           transformCopied: (slice, view) => {
-            const ctx = sanitizeContext(view.state.schema, this.options);
+            const { selection } = view.state;
+            const matchesSelection =
+              !selection.empty &&
+              (slice.eq(selection.content()) ||
+                slice.eq(view.state.doc.slice(selection.from, selection.to)));
+            const ctx = sanitizeContext(view.state, this.options, matchesSelection);
             const prepared = cellsAsTheirTable(view.state, slice) ?? slice;
             if (!ctx.libraryLoaded || !ctx.gate.seesAllDocuments) {
-              const { selection } = view.state;
-              if (
-                !selection.empty &&
-                (slice.eq(selection.content()) ||
-                  slice.eq(view.state.doc.slice(selection.from, selection.to)))
-              ) {
+              if (matchesSelection) {
                 const blockedLabel = blockedSelectionLabel(view.state, ctx);
                 if (blockedLabel !== null) {
                   if (blockedLabel === "") return Slice.empty;
@@ -575,7 +582,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             const base = DOMSerializer.fromSchema(this.editor.schema);
             const serializer = new DOMSerializer(base.nodes, base.marks);
             serializer.serializeFragment = (fragment, options, target) => {
-              const ctx = sanitizeContext(this.editor.schema, this.options);
+              const ctx = sanitizeContext(this.editor.state, this.options);
               const { gate, libraryLoaded } = ctx;
               const restricted = !libraryLoaded || !gate.seesAllDocuments;
               const walledFolderNames = libraryLoaded ? ctx.walledFolderNames : undefined;
@@ -652,7 +659,7 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
             return serializer;
           })(),
           clipboardTextSerializer: (slice, view) => {
-            const ctx = sanitizeContext(view.state.schema, this.options);
+            const ctx = sanitizeContext(view.state, this.options);
             const restricted = !ctx.libraryLoaded || !ctx.gate.seesAllDocuments;
             const content = restricted ? sanitizeCopiedFragment(slice.content, ctx) : slice.content;
             const text = copiedText(
@@ -662,23 +669,24 @@ export const CopyCitations = Extension.create<CopyCitationsOptions>({
               ctx.gate,
               ctx.libraryLoaded ? ctx.walledFolderNames : undefined,
             );
-            if (restricted) {
-              lastRestrictedPlain = text;
+            if (text !== "") {
+              lastRestrictedPlain = restricted ? text : null;
               return text;
             }
-            lastRestrictedPlain = null;
-            if (text !== "") return text;
             const { schema } = view.state;
             const copied = schema.topNodeType.create(null, content);
             // Respect the slice's open depth so partial list/code/table/CJK selections match
-            // `main`'s exact leading/trailing newlines without reading raw `editor.state.doc`.
+            // `main`'s exact leading/trailing newlines (both with no wall and under an unrelated
+            // wall) without ever reading raw `editor.state.doc`.
             const from = Math.min(slice.openStart, copied.content.size);
             const to = Math.max(from, copied.content.size - slice.openEnd);
-            return getTextBetween(
+            const plain = getTextBetween(
               copied,
               { from, to },
               { textSerializers: getTextSerializersFromSchema(schema) },
             );
+            lastRestrictedPlain = restricted ? plain : null;
+            return plain;
           },
         },
       }),

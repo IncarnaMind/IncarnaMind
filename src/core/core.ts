@@ -247,6 +247,7 @@ import {
   evaluateSentenceMarkWall,
   markReadSet,
   NO_READING_REASONS,
+  withheldDocumentLabel,
 } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
@@ -333,6 +334,7 @@ import { createExamples } from "./examples";
 import { createLocalExecutor } from "./execution";
 import { createExports, ExportChangedError, type ExportsDependencies } from "./exports";
 import { createAgentWordFiles, type NoteReader } from "./exports/agentWordFiles";
+import { withholdWalledTextFigures } from "./exports/citations";
 import { createComparisonExport } from "./exports/comparisonExport";
 import { figureScheduleBook } from "./exports/figureScheduleBook";
 import { exportLabels } from "./exports/labels";
@@ -4067,9 +4069,25 @@ export function createCore(adapters: CoreAdapters): Core {
     });
     // A heading that opens the Note is its title already: it is read once (#3371).
     const title = titled ? "" : mind.title || mind.autoTitle;
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate(language, key, params);
+    const safeBlocks = hasWallOutside(mind.id)
+      ? withholdWalledTextFigures(blocks, {
+          gate: createWallGate({
+            documents: documents.names(),
+            keptInside: (documentId) =>
+              mayRecheckIn(mind.id, documentId) ? null : (walledFolderName(documentId) ?? ""),
+            hasWall: true,
+          }),
+          withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+          partsSeparator: t("export.parts.separator"),
+        })
+      : blocks;
     // Each tab starts as the agent writes one (#3414), and the title is in the first tab.
-    const parts = withTabFences(blocks, (n) => translate(language, "noteTabs.defaultTitle", { n }));
-    const inTab = title !== "" && blocks[0]?.kind === "tab";
+    const parts = withTabFences(safeBlocks, (n) =>
+      translate(language, "noteTabs.defaultTitle", { n }),
+    );
+    const inTab = title !== "" && safeBlocks[0]?.kind === "tab";
     if (inTab) {
       const text = { kind: "text", text: title, marks: NO_MARKS } as const;
       parts.splice(1, 0, { kind: "heading", level: 1, content: [text] });

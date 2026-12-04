@@ -14,11 +14,14 @@
  * - Every mark passes through a strict allowlist (keeping only attr-less formatting/provenance
  *   marks, 6-hex-digit `textColor`, and bounded numeric `textSize`).
  * - Blocked or walled containers (blocked Analysis `table`s, walled `comparisonRow`s and
- *   `comparisonCell`s, walled/imported `footnote`s, and dropped containers) are withheld whole,
- *   children included — for both whole and partial selections.
- * - `calculatedFigure` nodes keep only their visible `shown` value as plain text under a wall
- *   (matching Word and shared-page exports) with all embedded figure metadata and run carriers
- *   stripped; same-Note copy/paste restores originals strictly from in-memory state (`copyCitations`).
+ *   `comparisonCell`s, walled/imported `footnote`s judged against their full node in `sourceDoc`,
+ *   and dropped containers) are withheld whole, children included — for both whole and partial
+ *   selections. Open `comparisonTable` rows and cells keep verified `questionId` mappings so
+ *   edited open cells survive paste and export.
+ * - `calculatedFigure` nodes withhold walled workbook text figures with the Folder label (and drop
+ *   malformed figures); other figures keep only their visible `shown` value as plain text under a
+ *   wall with all embedded figure metadata and run carriers stripped; same-Note copy/paste restores
+ *   originals strictly from in-memory state (`copyCitations`).
  */
 import {
   Fragment,
@@ -44,6 +47,7 @@ import {
   COMPARISON_CELL_NODE,
   COMPARISON_ROW_NODE,
   COMPARISON_TABLE_NODE,
+  type ComparisonQuestion,
   DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
@@ -75,8 +79,8 @@ import {
 import type { Language } from "../../../core/language";
 import type { NodeJSON } from "../../../shared/blockJson";
 import {
+  isWorkbookTextFigure,
   readCalculatedFigureAttributes,
-  readCalculatedFigureEvidence,
 } from "../../../shared/calculatedFigures";
 import {
   type ChartAttributes,
@@ -239,17 +243,22 @@ function safeNumericLocation(raw: unknown): CitationLocation | null {
   return null;
 }
 
-function sanitizeComparisonQuestions(raw: unknown): unknown[] | null {
+function sanitizeComparisonQuestions(raw: unknown): ComparisonQuestion[] | null {
   if (!Array.isArray(raw)) return null;
-  const out: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  const out: ComparisonQuestion[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
-    if (typeof rec.id !== "string" || typeof rec.text !== "string") continue;
+    if (typeof rec.id !== "string" || rec.id === "" || seen.has(rec.id)) continue;
+    if (typeof rec.text !== "string") continue;
+    seen.add(rec.id);
+    const width = typeof rec.width === "number" ? rec.width : Number.NaN;
     out.push({
       id: rec.id,
       text: rec.text,
       ...(typeof rec.label === "string" && { label: rec.label }),
+      ...(Number.isFinite(width) && width > 0 && { width }),
       ...(typeof rec.hidden === "boolean" && { hidden: rec.hidden }),
     });
   }
@@ -357,6 +366,8 @@ export interface SanitizeContext {
   walledFolderNames?: ReadonlySet<string>;
   language: Language;
   figureRuns: (blocks: readonly NodeJSON[]) => readonly RetainedFigureAnalysis[];
+  sourceDoc?: ProseMirrorNode;
+  selection?: { from: number; to: number } | null;
 }
 
 function citationHasWalledVerdictRef(
@@ -738,7 +749,7 @@ function comparisonRowWall(
   return { walled: false, label: openDoc.name, openDoc };
 }
 
-function inspectFootnoteWall(
+export function inspectFootnoteWall(
   footnote: ProseMirrorNode,
   gate: WallGate,
   libraryLoaded: boolean,
@@ -751,7 +762,11 @@ function inspectFootnoteWall(
     (typeof footnote.attrs.source === "string" && footnote.attrs.source !== "") ||
     footnote.attrs.endnote === true;
   footnote.descendants((child) => {
-    if (child.type.name === CITATION_NODE) {
+    const childName = child.type.name;
+    if (childName === "text" || childName === "hardBreak") {
+      return true;
+    }
+    if (childName === CITATION_NODE) {
       const rawDocId = typeof child.attrs.documentId === "string" ? child.attrs.documentId : "";
       const rawDocName =
         typeof child.attrs.documentName === "string" ? child.attrs.documentName : "";
@@ -773,12 +788,56 @@ function inspectFootnoteWall(
           }
         }
       }
-    } else if (DROPPED_UNDER_WALL_NODES.has(child.type.name)) {
-      walled = true;
+      return true;
     }
+    walled = true;
     return true;
   });
   return { walled, labels };
+}
+
+interface SourceFootnotes {
+  all: readonly ProseMirrorNode[];
+  byId: ReadonlyMap<string, ProseMirrorNode[]>;
+  startEdge: ProseMirrorNode | null;
+  endEdge: ProseMirrorNode | null;
+}
+
+function enclosingFootnote(doc: ProseMirrorNode, pos: number): ProseMirrorNode | null {
+  if (pos < 0 || pos > doc.content.size) return null;
+  const $pos = doc.resolve(pos);
+  for (let depth = $pos.depth; depth >= 1; depth--) {
+    const node = $pos.node(depth);
+    if (node.type.name === FOOTNOTE_NODE) return node;
+  }
+  return null;
+}
+
+function resolveSourceFootnotes(ctx: SanitizeContext): SourceFootnotes {
+  const all: ProseMirrorNode[] = [];
+  const byId = new Map<string, ProseMirrorNode[]>();
+  const doc = ctx.sourceDoc;
+  if (!doc) return { all, byId, startEdge: null, endEdge: null };
+  doc.descendants((node) => {
+    if (node.type.name === FOOTNOTE_NODE) {
+      all.push(node);
+      const id = node.attrs[BLOCK_ID_ATTRIBUTE];
+      if (typeof id === "string" && id !== "") {
+        const list = byId.get(id);
+        if (list) list.push(node);
+        else byId.set(id, [node]);
+      }
+      return false;
+    }
+    return !node.isLeaf;
+  });
+  const sel = ctx.selection;
+  return {
+    all,
+    byId,
+    startEdge: sel ? enclosingFootnote(doc, sel.from) : null,
+    endEdge: sel ? enclosingFootnote(doc, sel.to) : null,
+  };
 }
 
 /**
@@ -889,16 +948,29 @@ export function blockedSelectionLabel(state: EditorState, ctx: SanitizeContext):
   return null;
 }
 
+interface SanitizedFragmentResult {
+  fragment: Fragment;
+  replacedStartDepth: number | null;
+  replacedEndDepth: number | null;
+}
+
 function sanitizeFragmentWithRuns(
   fragment: Fragment,
   ctx: SanitizeContext,
   resolved: ResolvedRuns,
-): Fragment {
+  sliceOpen: { start: number; end: number } = { start: 0, end: 0 },
+): SanitizedFragmentResult {
   const { schema, gate, libraryLoaded, language, walledFolderNames, documents } = ctx;
   const { runsById, blockedRunIds } = resolved;
   const unrestricted = gate.seesAllDocuments && libraryLoaded;
   // No-wall copy must equal `main` byte-for-byte (#4059).
-  if (unrestricted) return fragment;
+  if (unrestricted) {
+    return { fragment, replacedStartDepth: null, replacedEndDepth: null };
+  }
+
+  const sourceFootnotes = resolveSourceFootnotes(ctx);
+  let replacedStartDepth: number | null = null;
+  let replacedEndDepth: number | null = null;
 
   const t: Translate = (key, params) => translate(language, key, params);
   const validWithheldLabels = new Set<string>(
@@ -977,11 +1049,30 @@ function sanitizeFragmentWithRuns(
   const sanitizeMarks = (marks: readonly Mark[]): readonly Mark[] => sanitizeMarksUnderWall(marks);
 
   type ComparisonRowState = "open" | "walled" | null;
+  type EdgePos = { atStart: boolean; atEnd: boolean; depth: number };
 
-  const sanitizeChildren = (content: Fragment, rowState: ComparisonRowState): Fragment =>
-    Fragment.fromArray(content.content.flatMap((child) => sanitizeNode(child, rowState)));
+  const sanitizeChildren = (
+    content: Fragment,
+    rowState: ComparisonRowState,
+    validQuestionIds: ReadonlySet<string> | null,
+    edge: EdgePos,
+  ): Fragment =>
+    Fragment.fromArray(
+      content.content.flatMap((child, index) =>
+        sanitizeNode(child, rowState, validQuestionIds, {
+          atStart: edge.atStart && index === 0,
+          atEnd: edge.atEnd && index === content.content.length - 1,
+          depth: edge.depth + 1,
+        }),
+      ),
+    );
 
-  const sanitizeNode = (node: ProseMirrorNode, rowState: ComparisonRowState): ProseMirrorNode[] => {
+  const sanitizeNode = (
+    node: ProseMirrorNode,
+    rowState: ComparisonRowState,
+    validQuestionIds: ReadonlySet<string> | null,
+    edge: EdgePos,
+  ): ProseMirrorNode[] => {
     const name = node.type.name;
     const marks = sanitizeMarks(node.marks);
 
@@ -1000,22 +1091,72 @@ function sanitizeFragmentWithRuns(
       if (node.isLeaf) {
         return [node.type.create(cleanAttrs, null, marks)];
       }
-      const children = sanitizeChildren(node.content, rowState);
+      const children = sanitizeChildren(node.content, rowState, validQuestionIds, edge);
       return [node.type.create(cleanAttrs, children, marks)];
     }
 
     if (name === FOOTNOTE_NODE) {
-      // Strip `source` and `endnote` too so `noteCopies.transformCopied` never re-tags copied
-      // footnotes with a Word file hash under a wall (#4059, R1).
-      const wall = inspectFootnoteWall(node, gate, libraryLoaded, validWithheldLabels, t);
-      if (wall.walled) {
+      // Judge a footnote by its full node in `sourceDoc` AND the sliced node itself, so a
+      // selection crossing from open prose into a footnote whose walled Citation lies past the
+      // selection's end (or a duplicate-id / un-ided sliced footnote) is still withheld. Strip
+      // `source` and `endnote` too so `noteCopies.transformCopied` never re-tags copied footnotes
+      // (#4059).
+      const rawId = node.attrs[BLOCK_ID_ATTRIBUTE];
+      const candidates: ProseMirrorNode[] = [node];
+      if (typeof rawId === "string" && rawId !== "") {
+        const matched = sourceFootnotes.byId.get(rawId);
+        if (matched) candidates.push(...matched);
+      }
+      if (edge.atStart && sourceFootnotes.startEdge) candidates.push(sourceFootnotes.startEdge);
+      if (edge.atEnd && sourceFootnotes.endEdge) candidates.push(sourceFootnotes.endEdge);
+      const slicedStart = edge.atStart && sliceOpen.start >= edge.depth;
+      const slicedEnd = edge.atEnd && sliceOpen.end >= edge.depth;
+      let walled = false;
+      if ((slicedStart || slicedEnd) && candidates.length === 1) {
+        if (!ctx.sourceDoc) {
+          walled = true;
+        } else {
+          const text = node.textContent;
+          const matching = sourceFootnotes.all.filter((full) => {
+            if (text === "") return true;
+            if (slicedStart && slicedEnd) return full.textContent.includes(text);
+            if (slicedEnd) return full.textContent.startsWith(text);
+            return full.textContent.endsWith(text);
+          });
+          if (matching.length === 0) walled = true;
+          else candidates.push(...matching);
+        }
+      }
+      const labels = new Set<string>();
+      for (const candidate of candidates) {
+        const inspected = inspectFootnoteWall(
+          candidate,
+          gate,
+          libraryLoaded,
+          validWithheldLabels,
+          t,
+        );
+        if (inspected.walled) {
+          walled = true;
+          for (const label of inspected.labels) labels.add(label);
+        }
+      }
+      if (walled) {
+        if (edge.atStart) {
+          replacedStartDepth =
+            replacedStartDepth === null ? edge.depth : Math.min(replacedStartDepth, edge.depth);
+        }
+        if (edge.atEnd) {
+          replacedEndDepth =
+            replacedEndDepth === null ? edge.depth : Math.min(replacedEndDepth, edge.depth);
+        }
         const labelText =
-          wall.labels.size > 0
-            ? [...wall.labels].join(t("export.parts.separator"))
+          labels.size > 0
+            ? [...labels].join(t("export.parts.separator"))
             : withheldDocumentLabel("", t);
         return [node.type.create({}, [schema.text(`[${labelText}]`)], marks)];
       }
-      const children = sanitizeChildren(node.content, rowState);
+      const children = sanitizeChildren(node.content, rowState, validQuestionIds, edge);
       return [node.type.create({}, children, marks)];
     }
 
@@ -1070,12 +1211,12 @@ function sanitizeFragmentWithRuns(
     }
 
     if (name === QUESTION_BLOCK) {
-      const children = sanitizeChildren(node.content, rowState);
+      const children = sanitizeChildren(node.content, rowState, validQuestionIds, edge);
       return [node.type.create({}, children, marks)];
     }
 
     if (name === ANSWER_BLOCK) {
-      const children = sanitizeChildren(node.content, rowState);
+      const children = sanitizeChildren(node.content, rowState, validQuestionIds, edge);
       const safeStatus =
         typeof node.attrs.status === "string" && KNOWN_ANSWER_STATUSES.has(node.attrs.status)
           ? node.attrs.status
@@ -1093,13 +1234,21 @@ function sanitizeFragmentWithRuns(
     }
 
     if (name === CALCULATED_FIGURE_NODE) {
-      // Under a wall, `data-figure` embeds non-User-authored free-text (`label`, `formula`,
-      // `written`, input `quote`s, workbook sheet/cell labels). Flatten every figure to its
-      // visible `shown` value as plain text; same-Note paste restores originals from memory.
+      // A text figure showing a walled workbook's cell text (or an unverified/malformed figure)
+      // must never leak cell words as plain prose on copy or drag (#4059).
       const attrs = readCalculatedFigureAttributes(node.attrs);
-      const shown =
-        attrs?.figure.shown ?? readCalculatedFigureEvidence(node.attrs)?.figure.shown ?? "";
-      return shown !== "" ? [schema.text(shown, marks)] : [];
+      if (!attrs) return [];
+      if (
+        isWorkbookTextFigure(attrs.figure) &&
+        isFigureWallBlocked(attrs, runsById, gate, libraryLoaded)
+      ) {
+        const folders = new Set<string>();
+        if (libraryLoaded) {
+          collectFigureBlockedFolders(attrs.figure, attrs.analysisId, runsById, gate, folders);
+        }
+        return [schema.text(formatWithheldLabels(folders, t), marks)];
+      }
+      return attrs.figure.shown !== "" ? [schema.text(attrs.figure.shown, marks)] : [];
     }
 
     if (name === CHART_NODE) {
@@ -1137,7 +1286,7 @@ function sanitizeFragmentWithRuns(
         if (libraryLoaded) collectRunBlockedFolders(runsById.get(binding.id), gate, folders);
         return [paragraph.create(null, schema.text(formatWithheldLabels(folders, t)))];
       }
-      const children = sanitizeChildren(node.content, rowState);
+      const children = sanitizeChildren(node.content, rowState, validQuestionIds, edge);
       return [
         node.type.create(
           {
@@ -1158,16 +1307,20 @@ function sanitizeFragmentWithRuns(
 
     if (name === COMPARISON_TABLE_NODE) {
       const anyWalled = comparisonTableHasWalledContent(node);
-      const children = sanitizeChildren(node.content, anyWalled ? null : "open");
       if (anyWalled) {
+        const children = sanitizeChildren(node.content, null, null, edge);
         return [node.type.create({}, children, marks)];
       }
-      // Open comparison table while Library is loaded: keep only explicit User-authored fields.
+      // Open comparison table while Library is loaded: keep explicit User-authored fields and
+      // preserve question-to-cell mapping (`questionId`) on its open rows and cells (#4059).
+      const questions = sanitizeComparisonQuestions(node.attrs.questions);
+      const tableQuestionIds = questions ? new Set(questions.map((each) => each.id)) : null;
+      const children = sanitizeChildren(node.content, "open", tableQuestionIds, edge);
       return [
         node.type.create(
           {
             title: typeof node.attrs.title === "string" ? node.attrs.title : null,
-            questions: sanitizeComparisonQuestions(node.attrs.questions),
+            questions,
             instruction: typeof node.attrs.instruction === "string" ? node.attrs.instruction : null,
           },
           children,
@@ -1186,7 +1339,7 @@ function sanitizeFragmentWithRuns(
         t,
       );
       if (rowWall.walled || rowWall.openDoc === null) {
-        const children = sanitizeChildren(node.content, "walled");
+        const children = sanitizeChildren(node.content, "walled", null, edge);
         return [
           node.type.create({ documentId: null, documentName: rowWall.label }, children, marks),
         ];
@@ -1194,15 +1347,16 @@ function sanitizeFragmentWithRuns(
       return [
         node.type.create(
           { documentId: rowWall.openDoc.id, documentName: rowWall.openDoc.name },
-          sanitizeChildren(node.content, "open"),
+          sanitizeChildren(node.content, "open", validQuestionIds, edge),
           marks,
         ),
       ];
     }
 
     if (name === COMPARISON_CELL_NODE) {
-      // Drop all free-text/system attributes (`message`, `resetsAt`, `fillId`, `questionId`) on
-      // every comparison cell under a wall — open or walled (#4059).
+      // Keep structural cell state and verified `questionId` on open cells so pasted open tables
+      // keep their question-to-cell mapping (`mindText.ts`), while dropping free-text/system fields
+      // (`message`, `resetsAt`, `fillId`) and any unmapped `questionId` (#4059).
       const safeStatus =
         typeof node.attrs.status === "string" && KNOWN_CELL_STATUSES.has(node.attrs.status)
           ? node.attrs.status
@@ -1211,14 +1365,32 @@ function sanitizeFragmentWithRuns(
         typeof node.attrs.problem === "string" && KNOWN_CELL_PROBLEMS.has(node.attrs.problem)
           ? node.attrs.problem
           : null;
-      const safeEdited = typeof node.attrs.edited === "boolean" ? node.attrs.edited : null;
+      const safeEdited =
+        node.attrs.edited === true || node.attrs.edited === "true"
+          ? true
+          : node.attrs.edited === false || node.attrs.edited === "false"
+            ? false
+            : null;
+      const rawQuestionId =
+        typeof node.attrs.questionId === "string" ? node.attrs.questionId : null;
+      const safeQuestionId =
+        rowState === "open" && rawQuestionId !== null && validQuestionIds?.has(rawQuestionId)
+          ? rawQuestionId
+          : null;
       const cleanCellAttrs = {
+        ...(safeQuestionId !== null && { questionId: safeQuestionId }),
         ...(safeStatus !== null && { status: safeStatus }),
         ...(safeEdited !== null && { edited: safeEdited }),
         ...(safeProblem !== null && { problem: safeProblem }),
       };
       if (rowState === "open") {
-        return [node.type.create(cleanCellAttrs, sanitizeChildren(node.content, "open"), marks)];
+        return [
+          node.type.create(
+            cleanCellAttrs,
+            sanitizeChildren(node.content, "open", validQuestionIds, edge),
+            marks,
+          ),
+        ];
       }
       const emptyParagraph = schema.nodes.paragraph?.create();
       return [node.type.create(cleanCellAttrs, emptyParagraph ? [emptyParagraph] : [], marks)];
@@ -1244,7 +1416,11 @@ function sanitizeFragmentWithRuns(
     return [];
   };
 
-  return sanitizeChildren(fragment, null);
+  return {
+    fragment: sanitizeChildren(fragment, null, null, { atStart: true, atEnd: true, depth: 0 }),
+    replacedStartDepth,
+    replacedEndDepth,
+  };
 }
 
 function maxEdgeDepth(fragment: Fragment, side: "start" | "end"): number {
@@ -1262,13 +1438,23 @@ function maxEdgeDepth(fragment: Fragment, side: "start" | "end"): number {
 export function sanitizeCopiedFragment(fragment: Fragment, ctx: SanitizeContext): Fragment {
   if (ctx.gate.seesAllDocuments && ctx.libraryLoaded) return fragment;
   const resolved = resolveRuns(fragment, ctx);
-  return sanitizeFragmentWithRuns(fragment, ctx, resolved);
+  return sanitizeFragmentWithRuns(fragment, ctx, resolved).fragment;
 }
 
 export function sanitizeCopiedSlice(slice: Slice, ctx: SanitizeContext): Slice {
   if (ctx.gate.seesAllDocuments && ctx.libraryLoaded) return slice;
-  const content = sanitizeCopiedFragment(slice.content, ctx);
-  const openStart = Math.min(slice.openStart, maxEdgeDepth(content, "start"));
-  const openEnd = Math.min(slice.openEnd, maxEdgeDepth(content, "end"));
+  const resolved = resolveRuns(slice.content, ctx);
+  const {
+    fragment: content,
+    replacedStartDepth,
+    replacedEndDepth,
+  } = sanitizeFragmentWithRuns(slice.content, ctx, resolved, {
+    start: slice.openStart,
+    end: slice.openEnd,
+  });
+  let openStart = Math.min(slice.openStart, maxEdgeDepth(content, "start"));
+  let openEnd = Math.min(slice.openEnd, maxEdgeDepth(content, "end"));
+  if (replacedStartDepth !== null) openStart = Math.min(openStart, replacedStartDepth - 1);
+  if (replacedEndDepth !== null) openEnd = Math.min(openEnd, replacedEndDepth - 1);
   return new Slice(content, openStart, openEnd);
 }

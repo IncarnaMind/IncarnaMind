@@ -1491,6 +1491,171 @@ describe.each(["en", "zh-CN"] as const)(
       const trackedShare = await inspectSharePage(fx.core, trackedMind.id, { citationCards: true });
       expect(trackedShare.html).toContain(fx.visibleVerdict);
     });
+
+    // protects=a text figure showing a walled workbook's cell text is withheld across HTML, Markdown, Word (numbered and APA), PDF, shared page, and Comparison XLSX/CSV exports while staying intact with no wall or inside the same kept-inside Folder (#4059); fails_when=export emits the walled workbook cell's shown text.
+    test("withholds walled workbook text figure cell text across HTML, Markdown, Word, PDF, shared page, and Comparison exports", async () => {
+      const fx = await setupFixture(language);
+      const secretCellText =
+        language === "zh-CN" ? "机密补充条款九一四" : "Confidential Side-Letter Clause 914";
+      const openCellText = language === "zh-CN" ? "公开标准条款一八" : "Public Standard Clause 18";
+      const makeTextFigure = (doc: Document, cellText: string, id: string): JSONContent => ({
+        type: CALCULATED_FIGURE_NODE,
+        attrs: {
+          id,
+          analysisId: null,
+          figure: {
+            label: "Clause text",
+            formula: "",
+            inputs: [],
+            value: cellText,
+            unit: { kind: "plain" },
+            approximate: false,
+            shown: cellText,
+            show: { language, as: null, decimals: null, scale: null },
+            literals: [],
+            engine: FORMULA_VERSION,
+            written: null,
+            workbook: {
+              cell: {
+                sheet: "SecretSheet",
+                ref: "C4",
+                label: "Clause",
+                formula: "IF(B4>0, C2, C3)",
+                value: cellText,
+                input: null,
+              },
+              steps: [],
+              formulaCells: 1,
+              moreInputs: 0,
+              saved: cellText,
+              savedShown: cellText,
+              text: {
+                value: cellText,
+                citation: {
+                  passageId: `p-${doc.id}`,
+                  documentId: doc.id,
+                  documentName: doc.name,
+                  contentHash: doc.contentHash,
+                  pageFrom: 1,
+                  pageTo: 1,
+                  location: { kind: "rows", sheet: "SecretSheet", from: 4, to: 4 },
+                  quote: cellText,
+                  check: "found",
+                  checkReason: null,
+                },
+              },
+              changes: [],
+              kept: [],
+              engine: 1,
+            },
+          },
+        },
+      });
+
+      const tableId = randomUUID();
+      const qId = randomUUID();
+      const client = await connectToMind(fx.core, fx.mind.id);
+      writeMind(client, [
+        paragraph(
+          text("Walled clause: "),
+          makeTextFigure(fx.secretDoc, secretCellText, "fig-wb-text-secret"),
+          text(". Open clause: "),
+          makeTextFigure(fx.openDoc, openCellText, "fig-wb-text-open"),
+          text("."),
+        ),
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: {
+            id: tableId,
+            title: "Clause Comparison",
+            questions: [{ id: qId, text: "Clause", name: "Clause" }],
+          },
+          content: [
+            {
+              type: "comparisonRow",
+              attrs: { documentId: fx.secretDoc.id, documentName: fx.secretDoc.name },
+              content: [
+                {
+                  type: "comparisonCell",
+                  attrs: { questionId: qId, status: "done" },
+                  content: [
+                    paragraph(makeTextFigure(fx.secretDoc, secretCellText, "fig-wb-text-cell")),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      await client.settled();
+
+      // 1. With no wall: both cell texts export as today.
+      const mdOpen = decode((await fx.core.exportMind(fx.mind.id, { format: "markdown" })).data);
+      expect(mdOpen).toContain(secretCellText);
+      expect(mdOpen).toContain(openCellText);
+
+      // 2. With Secret Ledger kept inside: secretCellText is withheld everywhere; openCellText stays.
+      const folder = await fx.wallSecret();
+      const keptInside =
+        language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder";
+
+      const mdWalled = decode((await fx.core.exportMind(fx.mind.id, { format: "markdown" })).data);
+      expect(mdWalled).not.toContain(secretCellText);
+      expect(mdWalled).toContain(keptInside);
+      expect(mdWalled).toContain(openCellText);
+
+      const htmlWalled = decode((await fx.core.exportMind(fx.mind.id, { format: "html" })).data);
+      expect(htmlWalled).not.toContain(secretCellText);
+      expect(htmlWalled).toContain(keptInside);
+      expect(htmlWalled).toContain(openCellText);
+
+      const docxNumbered = await inspectDocx(fx.core, fx.mind.id, { commentFailedChecks: true });
+      expect(docxNumbered.allText).not.toContain(secretCellText);
+      expect(docxNumbered.allText).toContain(keptInside);
+      expect(docxNumbered.allText).toContain(openCellText);
+
+      await fx.core.setMindCitationStyle(fx.mind.id, "apa");
+      const docxApa = await inspectDocx(fx.core, fx.mind.id, { commentFailedChecks: true });
+      expect(docxApa.allText).not.toContain(secretCellText);
+      expect(docxApa.allText).toContain(keptInside);
+      expect(docxApa.allText).toContain(openCellText);
+      await fx.core.setMindCitationStyle(fx.mind.id, "numbered");
+
+      await fx.core.exportMind(fx.mind.id, { format: "pdf" });
+      const printedPdf = fx.printed.at(-1);
+      const pdfAll = `${printedPdf?.body ?? ""}\n${(printedPdf?.notes ?? []).join("\n")}`;
+      expect(pdfAll).not.toContain(secretCellText);
+      expect(pdfAll).toContain(keptInside);
+      expect(pdfAll).toContain(openCellText);
+
+      const shared = await inspectSharePage(fx.core, fx.mind.id, { citationCards: true });
+      expect(shared.html).not.toContain(secretCellText);
+      expect(shared.html).toContain(keptInside);
+      expect(shared.html).toContain(openCellText);
+
+      const savedXlsx = await fx.core.saveComparisonExport({ mindId: fx.mind.id, tableId });
+      expect(savedXlsx.status).toBe("saved");
+      if (savedXlsx.status === "saved") {
+        const xml = [...unzip(await readFile(savedXlsx.file.path)).entries()]
+          .filter(([name]) => name.endsWith(".xml"))
+          .map(([, bytes]) => bytes.toString("utf8"))
+          .join("\n");
+        expect(xml).not.toContain(secretCellText);
+        expect(xml).toContain(keptInside);
+      }
+      const savedCsv = await fx.core.saveComparisonCsvExport({ mindId: fx.mind.id, tableId });
+      expect(savedCsv.status).toBe("saved");
+      if (savedCsv.status === "saved") {
+        const csv = await readFile(savedCsv.file.path, "utf8");
+        expect(csv).not.toContain(secretCellText);
+        expect(csv).toContain(keptInside);
+      }
+
+      // 3. Inside the same kept-inside Folder: secretCellText stays intact.
+      await fx.core.moveToFolder({ mindIds: [fx.mind.id], folderId: folder.id });
+      const mdInside = decode((await fx.core.exportMind(fx.mind.id, { format: "markdown" })).data);
+      expect(mdInside).toContain(secretCellText);
+    });
   },
 );
 

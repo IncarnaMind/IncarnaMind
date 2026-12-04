@@ -20,6 +20,7 @@ import {
 import { NotFoundError } from "../errors";
 import { safeFileName } from "../fileNames";
 import { type Footnote, type ReadOptions, readComparisonTable, reviewReading } from "../mindText";
+import { withholdWalledTextFigures } from "./citations";
 import { comparisonBook, comparisonCsv } from "./comparisonSheet";
 import { type ExportsDependencies, footnoteOf } from "./index";
 import type { SheetBook } from "./sheets";
@@ -124,7 +125,22 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
     });
     if (!reading) throw new NotFoundError({ key: "error.comparison.notFound" });
     const keep = keepDocumentIds ? new Set(keepDocumentIds) : null;
-    const rows = keep ? reading.rows.filter((row) => keep.has(row.documentId)) : reading.rows;
+    const figureWriting = {
+      gate,
+      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+      partsSeparator: t("export.parts.separator"),
+    };
+    const filtered = keep ? reading.rows.filter((row) => keep.has(row.documentId)) : reading.rows;
+    const rows = gate.seesAllDocuments
+      ? filtered
+      : filtered.map((row) => ({
+          ...row,
+          cells: row.cells.map((cell) =>
+            cell.kind === "answer"
+              ? { ...cell, content: withholdWalledTextFigures(cell.content, figureWriting) }
+              : cell,
+          ),
+        }));
     const { book, unverified } = comparisonBook({
       reading: { ...reading, rows },
       title: title || t("comparison.title"),

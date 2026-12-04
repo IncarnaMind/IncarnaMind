@@ -8,6 +8,7 @@ import {
 } from "@tiptap/core";
 import { NodeSelection, Plugin } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
+import { updateYFragment } from "@tiptap/y-tiptap";
 import { DOMParser } from "linkedom";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
@@ -29,6 +30,10 @@ import {
   QUESTION_BLOCK,
   type RetainedFigureAnalysis,
 } from "../../src/core/api";
+import { renderHtml } from "../../src/core/exports/html";
+import { exportLabels } from "../../src/core/exports/labels";
+import { renderMarkdown } from "../../src/core/exports/markdown";
+import { readBlocks } from "../../src/core/mindText";
 import {
   copyCalculatedFormula,
   copyEditorNode,
@@ -273,6 +278,71 @@ function workbookFigure(
       engine: 1,
     },
   };
+}
+
+function workbookTextFigure(citation: Citation, cellText: string): CalculatedFigure {
+  return {
+    label: "Workbook clause text",
+    formula: "",
+    inputs: [],
+    value: cellText,
+    unit: { kind: "plain" },
+    approximate: false,
+    shown: cellText,
+    show: { language: "en", as: null, decimals: null, scale: null },
+    literals: [],
+    engine: FORMULA_VERSION,
+    written: null,
+    workbook: {
+      cell: {
+        sheet: "SecretSheet",
+        ref: "C4",
+        label: "Counterparty Clause",
+        formula: "IF(B4>0, C2, C3)",
+        value: cellText,
+        input: null,
+      },
+      steps: [],
+      formulaCells: 1,
+      moreInputs: 0,
+      saved: cellText,
+      savedShown: cellText,
+      text: { value: cellText, citation },
+      changes: [],
+      kept: [],
+      engine: 1,
+    },
+  };
+}
+
+function exportEditorDoc(doc: Editor["state"]["doc"]): { markdown: string; html: string } {
+  const ydoc = new Y.Doc();
+  try {
+    const fragment = ydoc.getXmlFragment("content");
+    ydoc.transact(() =>
+      updateYFragment(ydoc, fragment, doc, { mapping: new Map(), isOMark: new Map() }),
+    );
+    const blocks = readBlocks(fragment, {
+      includeQuestions: true,
+      trimBeforeCitation: true,
+      footnote: (attrs) => ({
+        source: typeof attrs.documentName === "string" ? attrs.documentName : "",
+        unverified: false,
+      }),
+    });
+    const labels = exportLabels("en");
+    return {
+      markdown: renderMarkdown("", blocks, labels).text,
+      html: renderHtml(blocks, labels, {
+        language: "en",
+        name: "Pasted Note",
+        font: null,
+        lineSpacing: null,
+      }),
+    };
+  } finally {
+    ydoc.destroy();
+  }
 }
 
 function analysisFixture(citation: Citation, runId: string, shown: string) {
@@ -1891,6 +1961,33 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
                 analysisId: null,
               },
             },
+            // Walled workbook text figure: its `shown` IS cell text read from a walled workbook (#4059).
+            {
+              type: CALCULATED_FIGURE_NODE,
+              attrs: {
+                id: `fig-wb-text-secret-${CANARY}`,
+                figure: workbookTextFigure(secretCanaryCite, `WalledWorkbookText-${CANARY}`),
+                analysisId: null,
+              },
+            },
+            // Malformed calculatedFigure carrying CANARY in `shown` -> dropped by default deny.
+            {
+              type: CALCULATED_FIGURE_NODE,
+              attrs: {
+                id: `fig-malformed-${CANARY}`,
+                figure: { shown: `MalformedFig-${CANARY}` },
+                analysisId: null,
+              },
+            },
+            // Open workbook text figure positive control: its shown text survives under an unrelated wall.
+            {
+              type: CALCULATED_FIGURE_NODE,
+              attrs: {
+                id: `fig-wb-text-open-${CANARY}`,
+                figure: workbookTextFigure(openCitation, "OpenWorkbookText"),
+                analysisId: null,
+              },
+            },
             {
               type: record("wordAtom"),
               attrs: fillCanaryAttrs("wordAtom", schema.nodes.wordAtom?.spec.attrs),
@@ -1944,10 +2041,37 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
               type: FOOTNOTE_NODE,
               attrs: {
                 ...fillCanaryAttrs(FOOTNOTE_NODE, schema.nodes[FOOTNOTE_NODE]?.spec.attrs),
+                id: `plain-footnote-${CANARY}`,
                 source: null,
                 endnote: null,
               },
               content: [{ type: "text", text: "Plain user footnote" }],
+            },
+          ],
+        },
+        // Paragraph for partial selections from open prose INTO a footnote whose walled Citation
+        // lies past the selection's end (or before the selection's start), plus open footnote control.
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "Open lead " },
+            {
+              type: FOOTNOTE_NODE,
+              attrs: { source: null, endnote: null },
+              content: [
+                { type: "text", text: `FootLead-${CANARY} ` },
+                { type: CITATION_NODE, attrs: secretCanaryCite },
+                { type: "text", text: ` FootTail-${CANARY}` },
+              ],
+            },
+            { type: "text", text: " open trail " },
+            {
+              type: FOOTNOTE_NODE,
+              attrs: { source: null, endnote: null },
+              content: [
+                { type: "text", text: "OpenFootLead " },
+                { type: CITATION_NODE, attrs: openCitation },
+              ],
             },
           ],
         },
@@ -2247,13 +2371,15 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
             },
           ],
         },
-        // Open ComparisonTable positive control: open row with spoofed row name & cell message carrying CANARY -> CANARY stripped, live "Open Report", User title, and cell prose survive.
+        // Open ComparisonTable positive control: open row with spoofed row name, cell message, and
+        // dangling spoofed questionId carrying CANARY -> CANARY stripped, while User title /
+        // instruction / questions, live "Open Report", valid questionId, edited flag, and cell prose survive.
         {
           type: COMPARISON_TABLE_NODE,
           attrs: {
             title: "Open Comparison Title",
             instruction: "Open instruction",
-            questions: [{ id: "oq-1", text: "Open Q" }],
+            questions: [{ id: "oq-1", text: "Open Q", label: "Open Col", width: 220 }],
             providerId: `prov-${CANARY}`,
             modelId: `model-${CANARY}`,
           },
@@ -2265,8 +2391,9 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
                 {
                   type: COMPARISON_CELL_NODE,
                   attrs: {
-                    questionId: `oq-${CANARY}`,
+                    questionId: "oq-1",
                     status: "done",
+                    edited: true,
                     message: `OpenCellMsg-${CANARY}`,
                     fillId: `open-fill-${CANARY}`,
                     resetsAt: `open-reset-${CANARY}`,
@@ -2274,6 +2401,14 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
                   content: [
                     { type: "paragraph", content: [{ type: "text", text: "Open cell answer" }] },
                   ],
+                },
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: {
+                    questionId: `oq-spoof-${CANARY}`,
+                    status: "done",
+                  },
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Extra cell" }] }],
                 },
               ],
             },
@@ -2385,14 +2520,32 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(copied.dom.innerHTML).toContain("Open Report, row 2");
     expect(copied.text).toContain("Open Report, row 2");
 
-    // Positive controls: plain User prose, plain User footnote, open ComparisonTable, and figure shown values survive.
+    // Positive controls: plain User prose, plain User footnote, open ComparisonTable, open text figure, and numeric figure shown values survive.
     expect(copied.dom.innerHTML).toContain("User prose");
     expect(copied.dom.innerHTML).toContain("Plain user footnote");
     expect(copied.dom.innerHTML).toContain("Open Comparison Title");
     expect(copied.dom.innerHTML).toContain("Open cell answer");
+    expect(copied.dom.innerHTML).toContain("OpenWorkbookText");
     expect(copied.dom.innerHTML).toContain("$1,828,400");
     expect(copied.dom.innerHTML).toContain("$200,000");
     expect(copied.dom.innerHTML).toContain("Kept inside Vault");
+    expect(copied.dom.innerHTML).not.toContain("WalledWorkbookText");
+    expect(copied.dom.innerHTML).not.toContain("MalformedFig");
+    expect(copied.text).not.toContain("WalledWorkbookText");
+    expect(copied.text).not.toContain("MalformedFig");
+
+    // Open ComparisonTable keeps valid `questionId` and `edited` on its open cell, while dropping
+    // spoofed `questionId` that does not match any question in `questions`.
+    const openCompTable = [
+      ...copied.dom.querySelectorAll(`table[data-type="${COMPARISON_TABLE_NODE}"]`),
+    ].find((table) => table.getAttribute("data-title") === "Open Comparison Title");
+    expect(openCompTable).toBeTruthy();
+    const openCompCells = [
+      ...(openCompTable?.querySelectorAll(`td[data-type="${COMPARISON_CELL_NODE}"]`) ?? []),
+    ];
+    expect(openCompCells[0]?.getAttribute("data-question-id")).toBe("oq-1");
+    expect(openCompCells[0]?.getAttribute("data-edited")).toBe("true");
+    expect(openCompCells[1]?.getAttribute("data-question-id")).toBeNull();
 
     editor.commands.selectAll();
     const wholeCopyBag = dispatchCopy();
@@ -2404,7 +2557,121 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(wholeDragged["text/html"] ?? "").not.toContain(CANARY);
     expect(wholeDragged["text/plain"] ?? "").not.toContain(CANARY);
 
-    // 2. Partial selections inside blocked/walled containers (copy, drag, and slice).
+    // 1b. Walled workbook text figure copied & pasted into another Note never becomes plain prose
+    // and never reaches HTML or Markdown export (#4059).
+    let wbTextFigPos = -1;
+    let wbTextFigSize = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (
+        node.type.name === CALCULATED_FIGURE_NODE &&
+        node.attrs.id === `fig-wb-text-secret-${CANARY}` &&
+        wbTextFigPos < 0
+      ) {
+        wbTextFigPos = pos;
+        wbTextFigSize = node.nodeSize;
+        return false;
+      }
+      return true;
+    });
+    expect(wbTextFigPos).toBeGreaterThan(0);
+    editor.commands.setTextSelection({
+      from: wbTextFigPos,
+      to: wbTextFigPos + wbTextFigSize,
+    });
+    const wbTextCopyBag = dispatchCopy();
+    expect(wbTextCopyBag["text/html"] ?? "").not.toContain(CANARY);
+    expect(wbTextCopyBag["text/plain"] ?? "").not.toContain(CANARY);
+    expect(wbTextCopyBag["text/plain"] ?? "").toContain("Kept inside Vault");
+    const wbTextDragBag = dispatchDrag();
+    expect(wbTextDragBag["text/html"] ?? "").not.toContain(CANARY);
+    expect(wbTextDragBag["text/plain"] ?? "").not.toContain(CANARY);
+    expect(wbTextDragBag["text/plain"] ?? "").toContain("Kept inside Vault");
+
+    const dispatchPaste = (target: Editor, bag: Record<string, string>) => {
+      const event = new ViewEvent("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(event, "clipboardData", {
+        value: {
+          getData: (type: string) => bag[type] ?? "",
+          files: [],
+          items: [],
+          types: Object.keys(bag),
+        },
+      });
+      target.view.dom.dispatchEvent(event);
+    };
+
+    const otherNote = new Editor({
+      element: hostDoc.createElement("div") as unknown as HTMLElement,
+      enableCoreExtensions: { clipboardTextSerializer: false },
+      editorProps: { handleScrollToSelection: () => true },
+      extensions: [
+        ...noteExtensions({ underWall: () => true }),
+        CopyCitations.configure({
+          figureRuns: () => [],
+          folderId: () => null,
+          mindId: () => "mind-other-note",
+        }),
+      ],
+      content: { type: "doc", content: [{ type: "paragraph" }] },
+    });
+    onTestFinished(() => otherNote.destroy());
+    otherNote.commands.setTextSelection(1);
+    dispatchPaste(otherNote, wbTextCopyBag);
+    const pastedWbExport = exportEditorDoc(otherNote.state.doc);
+    expect(pastedWbExport.markdown).not.toContain(CANARY);
+    expect(pastedWbExport.html).not.toContain(CANARY);
+    expect(pastedWbExport.markdown).toContain("Kept inside Vault");
+    expect(pastedWbExport.html).toContain("Kept inside Vault");
+
+    // 1c. Open ComparisonTable copied under a wall and pasted into another Note preserves
+    // `title`/`instruction`/`questions`/`questionId` so edited open cells reach Markdown (#4059).
+    let openTablePos = -1;
+    let openTableSize = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (
+        node.type.name === COMPARISON_TABLE_NODE &&
+        node.attrs.title === "Open Comparison Title" &&
+        openTablePos < 0
+      ) {
+        openTablePos = pos;
+        openTableSize = node.nodeSize;
+        return false;
+      }
+      return true;
+    });
+    expect(openTablePos).toBeGreaterThan(0);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, openTablePos)),
+    );
+    const openCompBag = dispatchCopy();
+    expect(openCompBag["text/html"] ?? "").not.toContain(CANARY);
+    expect(openCompBag["text/plain"] ?? "").not.toContain(CANARY);
+    const openCompDest = new Editor({
+      element: hostDoc.createElement("div") as unknown as HTMLElement,
+      enableCoreExtensions: { clipboardTextSerializer: false },
+      editorProps: { handleScrollToSelection: () => true },
+      extensions: [
+        ...noteExtensions({ underWall: () => true }),
+        CopyCitations.configure({
+          figureRuns: () => [],
+          folderId: () => null,
+          mindId: () => "mind-open-comp-dest",
+        }),
+      ],
+      content: { type: "doc", content: [{ type: "paragraph" }] },
+    });
+    onTestFinished(() => openCompDest.destroy());
+    openCompDest.commands.setTextSelection(1);
+    dispatchPaste(openCompDest, openCompBag);
+    const openCompExport = exportEditorDoc(openCompDest.state.doc);
+    expect(openCompExport.markdown).toContain("Open Col");
+    expect(openCompExport.markdown).toContain("Open Report");
+    expect(openCompExport.markdown).toContain("Open cell answer");
+    expect(openCompExport.markdown).not.toContain(CANARY);
+    expect(openTableSize).toBeGreaterThan(0);
+
+    // 2. Partial selections inside blocked/walled containers AND from open prose into a footnote
+    // whose walled Citation lies just past the selection's end (or before its start) (#4059).
     const findTextRange = (needle: string): { from: number; to: number } | null => {
       let range: { from: number; to: number } | null = null;
       editor.state.doc.descendants((node, pos) => {
@@ -2417,6 +2684,67 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       });
       return range;
     };
+
+    const openLeadRange = findTextRange("Open lead ");
+    const footLeadRange = findTextRange(`FootLead-${CANARY}`);
+    const footTailRange = findTextRange(`FootTail-${CANARY}`);
+    const openTrailRange = findTextRange(" open trail ");
+    const openFootLeadRange = findTextRange("OpenFootLead");
+    expect(openLeadRange).not.toBeNull();
+    expect(footLeadRange).not.toBeNull();
+    expect(footTailRange).not.toBeNull();
+    expect(openTrailRange).not.toBeNull();
+    expect(openFootLeadRange).not.toBeNull();
+    if (openLeadRange && footLeadRange && footTailRange && openTrailRange && openFootLeadRange) {
+      // Forward cross-boundary selection: open prose -> inside footnote BEFORE its walled Citation.
+      const crossIntoFoot = { from: openLeadRange.from + 5, to: footLeadRange.to };
+      // Also check `doc.slice` BEFORE updating selection (verifies ID-based lookup in `sourceDoc`).
+      const docSliceOnly = editor.view.serializeForClipboard(
+        editor.state.doc.slice(crossIntoFoot.from, crossIntoFoot.to),
+      );
+      expect(docSliceOnly.dom.innerHTML).not.toContain(CANARY);
+      expect(docSliceOnly.text).not.toContain(CANARY);
+      expect(docSliceOnly.dom.innerHTML).toContain("lead");
+      expect(docSliceOnly.dom.innerHTML).toContain("Kept inside Vault");
+
+      editor.commands.setTextSelection(crossIntoFoot);
+      const selCrossInto = editor.view.serializeForClipboard(editor.state.selection.content());
+      expect(selCrossInto.dom.innerHTML).not.toContain(CANARY);
+      expect(selCrossInto.text).not.toContain(CANARY);
+      expect(JSON.stringify(selCrossInto.slice.toJSON())).not.toContain(CANARY);
+      expect(selCrossInto.text).toContain("lead");
+      expect(selCrossInto.text).toContain("Kept inside Vault");
+      const crossCopyBag = dispatchCopy();
+      expect(crossCopyBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(crossCopyBag["text/plain"] ?? "").not.toContain(CANARY);
+      const crossDragBag = dispatchDrag();
+      expect(crossDragBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(crossDragBag["text/plain"] ?? "").not.toContain(CANARY);
+
+      // Reverse cross-boundary selection: inside footnote AFTER its walled Citation -> open prose.
+      const crossOutOfFoot = { from: footTailRange.from, to: openTrailRange.to - 1 };
+      editor.commands.setTextSelection(crossOutOfFoot);
+      const selCrossOut = editor.view.serializeForClipboard(editor.state.selection.content());
+      expect(selCrossOut.dom.innerHTML).not.toContain(CANARY);
+      expect(selCrossOut.text).not.toContain(CANARY);
+      expect(JSON.stringify(selCrossOut.slice.toJSON())).not.toContain(CANARY);
+      expect(selCrossOut.text).toContain("open trail");
+      const crossOutCopyBag = dispatchCopy();
+      expect(crossOutCopyBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(crossOutCopyBag["text/plain"] ?? "").not.toContain(CANARY);
+      const crossOutDragBag = dispatchDrag();
+      expect(crossOutDragBag["text/html"] ?? "").not.toContain(CANARY);
+      expect(crossOutDragBag["text/plain"] ?? "").not.toContain(CANARY);
+
+      // Positive control: open prose -> inside OPEN footnote keeps open footnote words.
+      editor.commands.setTextSelection({
+        from: openTrailRange.from + 1,
+        to: openFootLeadRange.to,
+      });
+      const openFootCross = editor.view.serializeForClipboard(editor.state.selection.content());
+      expect(openFootCross.dom.innerHTML).toContain("open trail");
+      expect(openFootCross.dom.innerHTML).toContain("OpenFootLead");
+    }
 
     for (const needle of [
       `AnalysisCell-${CANARY}`,
@@ -2677,11 +3005,10 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     expect(typeof directIds[0]).toBe("string");
   });
 
-  // protects=with no wall active, CopyCitations plain-text and HTML clipboard output matches `main` exactly across partial selections of lists (including empty leading items and selectAll), tables (partial cell, cross-cell, CellSelection), code blocks (including leading/trailing newlines), and CJK text (#4059); fails_when=no-wall copy drops leading/trailing newlines or diverges from `main`'s clipboard serialization.
-  test("no-wall copy matches main exactly for partial selections of lists, tables, code, and CJK", () => {
-    storeState.documents = [openDoc];
+  // protects=with no wall active OR under an unrelated wall, CopyCitations plain-text and open Comparison table copy output matches `main` exactly across partial selections of lists (including empty leading items and selectAll), tables (partial cell, cross-cell, CellSelection), code blocks (including leading/trailing newlines), CJK text, and edited open Comparison cells pasted into another Note (#4059); fails_when=no-wall or unrelated-wall copy drops leading/trailing newlines, drops questionId on open Comparison cells, or diverges from `main`'s clipboard serialization.
+  test("no-wall and unrelated-wall open copy match main exactly for partial selections of lists, tables, code, CJK, and open Comparison tables", () => {
+    storeState.documents = [openDoc, secretDoc];
     storeState.settings = { language: "en" };
-    storeState.library = { groups: [], documentWalls: {} };
 
     const content: JSONContent = {
       type: "doc",
@@ -2752,10 +3079,38 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
         },
         { type: "paragraph", content: [{ type: "text", text: "第一段中文内容" }] },
         { type: "paragraph", content: [{ type: "text", text: "第二段中文内容" }] },
+        {
+          type: COMPARISON_TABLE_NODE,
+          attrs: {
+            title: "Open Filings",
+            instruction: "Summarize key margin",
+            questions: [
+              { id: "q-margin", text: "What was gross margin?", label: "Margin", width: 220 },
+            ],
+          },
+          content: [
+            {
+              type: COMPARISON_ROW_NODE,
+              attrs: { documentId: openDoc.id, documentName: openDoc.name },
+              content: [
+                {
+                  type: COMPARISON_CELL_NODE,
+                  attrs: { questionId: "q-margin", status: "done", edited: true },
+                  content: [
+                    {
+                      type: "paragraph",
+                      content: [{ type: "text", text: "Edited open margin 18%" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
       ],
     };
 
-    const ours = mountEditor({ content });
+    const ours = mountEditor({ content, mindId: "mind-parity-source" });
     const hostDoc = ours.view.dom.ownerDocument;
     // Reference editor matching `origin/main` before #4059: Tiptap's default ClipboardTextSerializer
     // enabled + `main`'s original `copiedText(slice.content, schema, sourceContext())` plugin.
@@ -2794,14 +3149,22 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
     };
 
     let emptyListParaPos = -1;
+    let cell1Pos = -1;
+    let cell2Pos = -1;
+    let compTablePos = -1;
     ours.state.doc.descendants((node, pos) => {
-      if (node.type.name === "orderedList") {
-        emptyListParaPos = pos + 3;
-        return false;
+      if (node.type.name === "orderedList" && emptyListParaPos < 0) emptyListParaPos = pos + 3;
+      if (node.type.name === "tableCell") {
+        if (cell1Pos < 0) cell1Pos = pos;
+        else if (cell2Pos < 0) cell2Pos = pos;
       }
+      if (node.type.name === COMPARISON_TABLE_NODE && compTablePos < 0) compTablePos = pos;
       return true;
     });
     expect(emptyListParaPos).toBeGreaterThan(0);
+    expect(cell1Pos).toBeGreaterThan(0);
+    expect(cell2Pos).toBeGreaterThan(cell1Pos);
+    expect(compTablePos).toBeGreaterThan(0);
 
     const ranges: [string, number, number][] = [
       ["list mid1..mid2", textPos(ours, "item"), textPos(ours, "Second") + 6],
@@ -2818,57 +3181,138 @@ describe("CopyCitations wall-gating on copy and drag (#4059)", () => {
       ["cjk across paragraphs", textPos(ours, "中文"), textPos(ours, "第二段") + 4],
     ];
 
-    for (const [label, from, to] of ranges) {
-      ours.commands.setTextSelection({ from, to });
-      baseline.commands.setTextSelection({ from, to });
-      const oursCopied = ours.view.serializeForClipboard(ours.state.selection.content());
-      const mainCopied = baseline.view.serializeForClipboard(baseline.state.selection.content());
-      expect(oursCopied.text, label).toBe(mainCopied.text);
+    const ViewEvent = hostDoc.defaultView?.Event ?? Event;
+    const copyPasteMarkdown = (mode: string) => {
+      ours.view.dispatch(
+        ours.state.tr.setSelection(NodeSelection.create(ours.state.doc, compTablePos)),
+      );
+      const bag: Record<string, string> = {};
+      const copyEvent = new ViewEvent("copy", {
+        bubbles: true,
+        cancelable: true,
+      }) as ClipboardEvent;
+      Object.defineProperty(copyEvent, "clipboardData", {
+        value: {
+          clearData: () => {
+            for (const key of Object.keys(bag)) delete bag[key];
+          },
+          getData: (type: string) => bag[type] ?? "",
+          setData: (type: string, value: string) => {
+            bag[type] = value;
+          },
+          files: [],
+          items: [],
+          types: Object.keys(bag),
+        },
+      });
+      ours.view.dom.dispatchEvent(copyEvent);
+
+      const dest = new Editor({
+        element: hostDoc.createElement("div") as unknown as HTMLElement,
+        enableCoreExtensions: { clipboardTextSerializer: false },
+        editorProps: { handleScrollToSelection: () => true },
+        extensions: [
+          ...noteExtensions(),
+          CopyCitations.configure({
+            figureRuns: () => [],
+            folderId: () => null,
+            mindId: () => `mind-parity-dest-${mode}`,
+          }),
+        ],
+        content: { type: "doc", content: [{ type: "paragraph" }] },
+      });
+      onTestFinished(() => dest.destroy());
+      dest.commands.setTextSelection(1);
+      const pasteEvent = new ViewEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+      }) as ClipboardEvent;
+      Object.defineProperty(pasteEvent, "clipboardData", {
+        value: {
+          getData: (type: string) => bag[type] ?? "",
+          files: [],
+          items: [],
+          types: Object.keys(bag),
+        },
+      });
+      dest.view.dom.dispatchEvent(pasteEvent);
+      return exportEditorDoc(dest.state.doc).markdown;
+    };
+
+    const modes: [
+      string,
+      {
+        groups: { id: string; name: string; parentId: string | null; keepInside: boolean }[];
+        documentWalls: Record<string, { wallId: string; byUser: boolean }>;
+      },
+    ][] = [
+      ["no-wall", { groups: [], documentWalls: {} }],
+      [
+        "unrelated-wall",
+        {
+          groups: [{ id: "wall-unrelated", name: "Vault", parentId: null, keepInside: true }],
+          documentWalls: { [secretDoc.id]: { wallId: "wall-unrelated", byUser: true } },
+        },
+      ],
+    ];
+
+    const compMarkdownByMode: Record<string, string> = {};
+    for (const [mode, library] of modes) {
+      storeState.library = library;
+      for (const [label, from, to] of ranges) {
+        ours.commands.setTextSelection({ from, to });
+        baseline.commands.setTextSelection({ from, to });
+        const oursCopied = ours.view.serializeForClipboard(ours.state.selection.content());
+        const mainCopied = baseline.view.serializeForClipboard(baseline.state.selection.content());
+        expect(oursCopied.text, `${mode}: ${label}`).toBe(mainCopied.text);
+      }
+
+      // Explicit guardrails on the leading-newline cases (`\n\n\n\nAfter` and `\nconst b =`).
+      ours.commands.setTextSelection({
+        from: emptyListParaPos,
+        to: textPos(ours, "After empty") + 5,
+      });
+      expect(ours.view.serializeForClipboard(ours.state.selection.content()).text, mode).toBe(
+        "\n\n\n\nAfter",
+      );
+      ours.commands.setTextSelection({
+        from: textPos(ours, "\nconst b"),
+        to: textPos(ours, "const b") + 9,
+      });
+      expect(ours.view.serializeForClipboard(ours.state.selection.content()).text, mode).toBe(
+        "\nconst b =",
+      );
+
+      // Table CellSelection parity.
+      ours.view.dispatch(
+        ours.state.tr.setSelection(CellSelection.create(ours.state.doc, cell1Pos, cell2Pos)),
+      );
+      baseline.view.dispatch(
+        baseline.state.tr.setSelection(
+          CellSelection.create(baseline.state.doc, cell1Pos, cell2Pos),
+        ),
+      );
+      expect(ours.view.serializeForClipboard(ours.state.selection.content()).text, mode).toBe(
+        baseline.view.serializeForClipboard(baseline.state.selection.content()).text,
+      );
+
+      // Whole-document selectAll parity (plain text AND normalized HTML structure/attributes).
+      ours.commands.selectAll();
+      baseline.commands.selectAll();
+      const allOurs = ours.view.serializeForClipboard(ours.state.selection.content());
+      const allBaseline = baseline.view.serializeForClipboard(baseline.state.selection.content());
+      expect(allOurs.text, mode).toBe(allBaseline.text);
+      const stripIds = (html: string) => html.replace(/\sdata-id="[^"]*"/g, "");
+      expect(stripIds(allOurs.dom.innerHTML), `${mode}: html`).toBe(
+        stripIds(allBaseline.dom.innerHTML),
+      );
+
+      compMarkdownByMode[mode] = copyPasteMarkdown(mode);
+      expect(compMarkdownByMode[mode], mode).toContain("Margin");
+      expect(compMarkdownByMode[mode], mode).toContain("Open Report");
+      expect(compMarkdownByMode[mode], mode).toContain("Edited open margin 18%");
     }
 
-    // Explicit guardrails on the leading-newline cases (`\n\n\n\nAfter` and `\nconst b =`).
-    ours.commands.setTextSelection({
-      from: emptyListParaPos,
-      to: textPos(ours, "After empty") + 5,
-    });
-    expect(ours.view.serializeForClipboard(ours.state.selection.content()).text).toBe(
-      "\n\n\n\nAfter",
-    );
-    ours.commands.setTextSelection({
-      from: textPos(ours, "\nconst b"),
-      to: textPos(ours, "const b") + 9,
-    });
-    expect(ours.view.serializeForClipboard(ours.state.selection.content()).text).toBe(
-      "\nconst b =",
-    );
-
-    // Table CellSelection parity.
-    let cell1Pos = -1;
-    let cell2Pos = -1;
-    ours.state.doc.descendants((node, pos) => {
-      if (node.type.name === "tableCell") {
-        if (cell1Pos < 0) cell1Pos = pos;
-        else if (cell2Pos < 0) cell2Pos = pos;
-      }
-      return cell2Pos < 0;
-    });
-    expect(cell1Pos).toBeGreaterThan(0);
-    expect(cell2Pos).toBeGreaterThan(cell1Pos);
-    ours.view.dispatch(
-      ours.state.tr.setSelection(CellSelection.create(ours.state.doc, cell1Pos, cell2Pos)),
-    );
-    baseline.view.dispatch(
-      baseline.state.tr.setSelection(CellSelection.create(baseline.state.doc, cell1Pos, cell2Pos)),
-    );
-    expect(ours.view.serializeForClipboard(ours.state.selection.content()).text).toBe(
-      baseline.view.serializeForClipboard(baseline.state.selection.content()).text,
-    );
-
-    // Whole-document selectAll parity.
-    ours.commands.selectAll();
-    baseline.commands.selectAll();
-    expect(ours.view.serializeForClipboard(ours.state.selection.content()).text).toBe(
-      baseline.view.serializeForClipboard(baseline.state.selection.content()).text,
-    );
+    expect(compMarkdownByMode["unrelated-wall"]).toBe(compMarkdownByMode["no-wall"]);
   });
 });

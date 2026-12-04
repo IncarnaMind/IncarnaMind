@@ -522,6 +522,13 @@ export function inputInWorking(input: FigureInput): string {
   return moved ? plainNumber(number.value) : number.chars;
 }
 
+/** Whether a calculated figure displays cell text read from a workbook (#2389, #4059). */
+export function isWorkbookTextFigure(
+  figure: Pick<CalculatedFigure, "value" | "workbook">,
+): boolean {
+  return figure.workbook?.text != null || typeof figure.value === "string";
+}
+
 /** A calculated figure node's words as the note shows them. */
 export const figureShownText = (attrs: unknown): string =>
   readCalculatedFigureAttributes(attrs)?.figure.shown ?? "";

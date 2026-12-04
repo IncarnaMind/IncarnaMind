@@ -432,7 +432,30 @@ function withRowsAsTable(fragment: Fragment, schema: Schema): Fragment {
     : fragment;
 }
 
-/** "" when the copy holds no table and no Citation (and no wall is active), so the editor's own text stands. */
+function hasBlockedFootnoteCitation(fragment: Fragment, gate: WallGate): boolean {
+  let blocked = false;
+  fragment.descendants((node) => {
+    if (blocked) return false;
+    if (node.type.name === FOOTNOTE_NODE) {
+      node.descendants((child) => {
+        if (blocked) return false;
+        if (
+          child.type.name === CITATION_NODE &&
+          gateCitation(child.attrs as Cited, gate).ownBlocked
+        ) {
+          blocked = true;
+          return false;
+        }
+        return true;
+      });
+      return false;
+    }
+    return true;
+  });
+  return blocked;
+}
+
+/** "" when the copy holds no table, no Citation, and no unsanitized walled footnote Citation. */
 export function copiedText(
   copy: Fragment,
   schema: Schema,
@@ -443,8 +466,9 @@ export function copiedText(
   const fragment = withRowsAsTable(copy, schema);
   const citations = citationsIn(fragment);
   const tables = tablesIn(fragment);
-  const underWall = Boolean(gate && !gate.seesAllDocuments);
-  if (!underWall && citations.length === 0 && tables.size === 0) return "";
+  const needsFootnoteGate =
+    gate !== undefined && !gate.seesAllDocuments && hasBlockedFootnoteCitation(fragment, gate);
+  if (citations.length === 0 && tables.size === 0 && !needsFootnoteGate) return "";
   const numbers = noteNumbers(citations, context, gate, walledFolderNames);
   const repeats = besideRepeats(fragment, numbers);
   const t: Translate = (key, params) => translate(context.language, key, params);
