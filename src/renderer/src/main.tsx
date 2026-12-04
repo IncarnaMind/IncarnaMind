@@ -11,6 +11,7 @@ import "./fonts.css";
 import "./styles.css";
 import { installErrorLog } from "./errorLog";
 import { installMotion } from "./motion";
+import { installNoteDrafts } from "./noteDrafts";
 import { installRateLimitWaits } from "./rateLimitWaits";
 import { retryTaggingWhenOnline } from "./taggingRetry";
 
@@ -18,6 +19,7 @@ installErrorLog();
 retryTaggingWhenOnline();
 installRateLimitWaits();
 installAgentOpened();
+installNoteDrafts();
 installOpenNoteAgentAccept();
 // Before the first paint: the system's Reduce motion holds until the settings say the User's choice.
 installMotion();
