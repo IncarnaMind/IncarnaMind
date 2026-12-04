@@ -3805,6 +3805,16 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE documents ADD COLUMN text_encoding TEXT;
     `,
   },
+  {
+    version: 177,
+    description:
+      "Record waiting count, change kind, and first changed Block on own-AI turns so each reply's Note card opens at its change",
+    sql: `
+      ALTER TABLE own_ai_turns ADD COLUMN waiting_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE own_ai_turns ADD COLUMN change_kind TEXT;
+      ALTER TABLE own_ai_turns ADD COLUMN first_block_id TEXT;
+    `,
+  },
 ];
 
 /**

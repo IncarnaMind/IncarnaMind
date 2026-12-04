@@ -2610,7 +2610,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
     const end = await ended();
     expect(end?.applied).toEqual([]);
-    expect(end?.waiting).toEqual([{ mindId, title: "Ferry notes", count: expect.any(Number) }]);
+    expect(end?.waiting).toEqual([
+      expect.objectContaining({ mindId, title: "Ferry notes", count: expect.any(Number) }),
+    ]);
     expect(why).toBe(translate("en", "agents.propose.outsideSelection"));
     await client.settled();
     expect(shownWithChanges(client).join("\n")).toContain("{+");
@@ -2625,7 +2627,11 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const otherEnd = await other.ended();
     expect(otherEnd?.applied).toEqual([]);
     expect(otherEnd?.waiting).toEqual([
-      { mindId: other.otherId, title: "Fares", count: expect.any(Number) },
+      expect.objectContaining({
+        mindId: other.otherId,
+        title: "Fares",
+        count: expect.any(Number),
+      }),
     ]);
   });
 
@@ -8738,6 +8744,65 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     // latestNoteConversation scopes to the requested pairingId.
     expect(await core.latestNoteConversation(mindId, claude.pairing.id)).toBe(conv1);
     expect(await core.latestNoteConversation(mindId, secondPairing.pairing.id)).toBe(conv2);
+  });
+
+  // protects=own-AI turns persist changeKind ("wrote" on an empty Note vs "changed" on a populated Note), waitingCount when changes wait in turn.mindId, and firstBlockId pointing at the first Block this turn touched; fails_when=firstBlockId is missing, empty-Note writes report "changed", or waiting changes in turn.mindId drop waitingCount
+  it("persists changeKind, waitingCount, and firstBlockId for turns that change their own Note", async () => {
+    let emptyMindId = "";
+    const run = runner(async (agent, request) => {
+      if (request.prompt.includes("write empty")) {
+        const read = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: emptyMindId, named: true },
+          }),
+        );
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: emptyMindId,
+            version: read.version,
+            changes: [{ paragraph: "¶0+", text: "First drafted line.\n\nSecond drafted line." }],
+          },
+        });
+        return { kind: "finished", reply: "Drafted the note." };
+      }
+      if (request.prompt.includes("edit existing")) {
+        await rewrite(agent, mindId, [[FARES, "Updated ferry fare note."]]);
+        return { kind: "finished", reply: "Updated the fare line." };
+      }
+      return { kind: "finished", reply: "Nothing changed." };
+    });
+    const paired = await written(run.adapter);
+    const { core, mindId, claude, ended } = paired;
+    const folderId = (await core.listMinds()).find((m) => m.id === mindId)?.folderId ?? null;
+    const emptyMind = await core.createMind({ title: "Blank draft", folderId });
+    emptyMindId = emptyMind.id;
+
+    const convEmpty = convOf(
+      await core.askInNote({
+        mindId: emptyMindId,
+        words: "write empty",
+        pairingId: claude.pairing.id,
+      }),
+    );
+    await ended(1);
+    const emptyTurn = (await core.noteConversation(convEmpty))[0];
+    expect(emptyTurn?.changedCount).toBe(2);
+    expect(emptyTurn?.changeKind).toBe("wrote");
+    expect(emptyTurn?.waitingCount ?? 0).toBe(0);
+    expect(typeof emptyTurn?.firstBlockId).toBe("string");
+    expect((emptyTurn?.firstBlockId ?? "").length).toBeGreaterThan(0);
+
+    const convEdit = convOf(
+      await core.askInNote({ mindId, words: "edit existing", pairingId: claude.pairing.id }),
+    );
+    await ended(2);
+    const editTurn = (await core.noteConversation(convEdit))[0];
+    expect(editTurn?.changedCount).toBe(1);
+    expect(editTurn?.changeKind).toBe("changed");
+    expect(typeof editTurn?.firstBlockId).toBe("string");
+    expect((editTurn?.firstBlockId ?? "").length).toBeGreaterThan(0);
   });
 
   // protects=a database written by main's pre-#3731 schema (migration 167, one conversation per Note) upgrades cleanly with zero data loss: deleted turns stay scrubbed, untitled Notes use auto_title, #3765 new_after/anew boundaries split into separate conversations, every pre-upgrade conversation appears in History with its Note, latestNoteConversation finds it, and continuing across another Note resumes the session (#3731); fails_when=deleted turns regain Note titles, new_after turns stay merged, untitled Notes get empty titles, or continuing across another Note fails

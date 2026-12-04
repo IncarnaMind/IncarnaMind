@@ -95,7 +95,7 @@ import { blockAt } from "./editor/writingPlace";
 import { speak } from "./editWithAi";
 import { translateNow as t } from "./i18n";
 import { EDIT_FROM_CORE, FROM_CORE, takeEditUpdates } from "./mindCopies";
-import { rememberNamed } from "./namedChanges";
+import { rememberFirstBlock, rememberNamed } from "./namedChanges";
 import { useAppStore } from "./store";
 import { pageUndoPlace, type Undoable, UndoRefused, useUndo } from "./undo";
 
@@ -215,9 +215,11 @@ function followHistory(history: object, editor: Editor | null): void {
         pending.edit.editor = next;
         if (pending.edit.followed?.onTop()) {
           const changes = appliedChanges(next.state, anchorChanges(next.state, pending.planned));
+          const blockId = firstBlockOf(next.state, changes);
+          if (pending.turn && blockId) rememberFirstBlock(pending.turn, blockId);
           setAppliedLine(next, {
             kind: "applied",
-            blockId: firstBlockOf(next.state, changes),
+            blockId,
             blocks: {
               paragraphs: pending.facts.changed + pending.facts.wrote,
               tables: pending.facts.tables,
@@ -1203,9 +1205,11 @@ export function applyArrived(
     let shownLine: Extract<AppliedLine, { kind: "applied" }> | null = null;
     if (!editor.isDestroyed) {
       const said = namedIn(editor.state, changes, facts, turn);
+      const blockId = firstBlockOf(editor.state, changes);
+      if (turn && blockId) rememberFirstBlock(turn, blockId);
       shownLine = {
         kind: "applied",
-        blockId: firstBlockOf(editor.state, changes),
+        blockId,
         blocks: { paragraphs: facts.changed + facts.wrote, tables: facts.tables },
         facts: said,
         reason: null,

@@ -2829,7 +2829,7 @@ test("the conversation follows across Notes at rest and during a run, marks Note
     await stepTo(99);
     await ended(window, harbour, beforeEdit);
 
-    const changedCard = column.getByTestId("note-column-changed-elsewhere").last();
+    const changedCard = column.getByTestId("note-column-made").last();
     await expect(changedCard).toBeVisible();
     await expect(changedCard).toContainText("Harbour notes");
     await expect(changedCard).toContainText("Changed 1 paragraph");
@@ -3166,6 +3166,145 @@ test("upgrading a pre-#3731 per-Note database shows the first opened Note's prio
     ]);
     await expect(history.getByTestId("note-history-row")).toHaveCount(2);
     await expect(history.getByTestId("note-history-row").first()).toContainText("Inspect berth 2");
+  } finally {
+    await app.close();
+  }
+});
+
+test("a finished reply that changes the conversation's own Note shows the shared Note card, scrolls to that reply's first change (folding an upward panel in narrow windows), stays after Undo, shows waiting changes, disables when deleted, and is keyboard reachable in English and Chinese", async () => {
+  const { app, window } = await launched();
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    const folderId = await connected(window);
+    const filler = Array.from({ length: 20 }, (_, i) => ({
+      text: `Harbour operations log entry ${i + 1}: vessels berthed on schedule with standard turnarounds and routine tide checks.`,
+    }));
+    const harbour = await writeNote(window, "Harbour notes", filler, { folderId });
+    const pier = await writeNote(
+      window,
+      "Pier inspection",
+      [
+        { text: "Timber piles along berth two show minor surface wear at low tide." },
+        { text: "Concrete fenders on the north apron remain sound and properly anchored." },
+      ],
+      { folderId },
+    );
+    await open(window, harbour);
+
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const beforeSummary = (await outcomesOf(window, harbour)).length;
+    await nextRun("summary");
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type("Write a summary of the ferry interviews into this note");
+    await window.keyboard.press("Enter");
+    await ended(window, harbour, beforeSummary);
+
+    // Open conversation and move to left column: shared card appears under the reply's words, above Undo.
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    await fromConversationMenu(
+      window,
+      group.getByTestId("note-ask-panel"),
+      "conversation-move-left",
+    );
+    const column = window.getByTestId("note-column");
+    const summaryTurn = column.getByTestId("note-column-turn").last();
+    const summaryCard = summaryTurn.getByTestId("note-column-made");
+    await expect(summaryCard).toHaveCount(1);
+    await expect(summaryCard.locator(".note-column-made-title")).toHaveText("Harbour notes");
+    await expect(summaryCard.locator(".note-column-made-kind")).toHaveText("Changed 2 paragraphs");
+    await expect(summaryCard.locator(".note-column-made-open")).toHaveText("Open");
+    const undoBtn = summaryTurn.getByTestId("note-ask-undo");
+    await expect(undoBtn).toBeVisible();
+    const [replyWordsBox, cardBox, undoBox] = [
+      await summaryTurn.getByTestId("note-ask-reply").boundingBox(),
+      await summaryCard.boundingBox(),
+      await undoBtn.boundingBox(),
+    ];
+    expect(
+      (cardBox?.y ?? 0) - ((replyWordsBox?.y ?? 0) + (replyWordsBox?.height ?? 0)),
+    ).toBeGreaterThanOrEqual(-1);
+    expect((undoBox?.y ?? 0) - ((cardBox?.y ?? 0) + (cardBox?.height ?? 0))).toBeGreaterThanOrEqual(
+      -1,
+    );
+    await capture(window, "own-note-card-wide-en");
+
+    // Scroll the Note to the top so the added section at the bottom is off-screen, then press Enter on the focused card.
+    const scroller = group.getByTestId("mind-scroller");
+    await scroller.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+    await summaryCard.focus();
+    await expect(summaryCard).toBeFocused();
+    await window.keyboard.press("Enter");
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    const addedHeading = frontMind(window).getByText("Ferry interviews");
+    await expect(addedHeading).toBeInViewport();
+
+    // Narrow layout where the upward conversation panel covers the Note: Open folds the panel and reveals the change.
+    await setWindowSize(app, window, 900, 760);
+    const panel = group.getByTestId("note-ask-panel");
+    await expect(panel).toBeVisible();
+    await scroller.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+    const narrowCard = panel.getByTestId("note-column-made").last();
+    await expect(narrowCard).toBeVisible();
+    await capture(window, "own-note-card-narrow-en");
+    await pointAndClick(window, narrowCard);
+    await expect(panel).toHaveCount(0);
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(addedHeading).toBeInViewport();
+
+    // After Undo, the card stays and still opens the Note.
+    await setWindowSize(app, window, 1440, 900);
+    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+    await expect(column).toBeVisible();
+    await pointAndClick(window, column.getByTestId("note-ask-undo"));
+    await expect(column.getByTestId("note-ask-undo")).toHaveCount(0);
+    await expect(frontMind(window)).not.toContainText("Ferry interviews");
+    await expect(column.getByTestId("note-column-made").first()).toBeVisible();
+    await pointAndClick(window, column.getByTestId("note-column-made").first());
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", harbour);
+
+    // Waiting changes in the conversation's own Note: card says "2 changes wait" (EN) / "2 处修改等你确认" (ZH).
+    await open(window, pier);
+    const beforeRewrite = (await outcomesOf(window, pier)).length;
+    await nextRun("rewrite-all");
+    await pointAndClick(window, column.getByTestId("note-ask-input"));
+    await window.keyboard.type("Rewrite both paragraphs with the interview findings");
+    await window.keyboard.press("Enter");
+    await ended(window, pier, beforeRewrite);
+
+    const waitingCard = column.getByTestId("note-column-made").last();
+    await expect(waitingCard.locator(".note-column-made-title")).toHaveText("Pier inspection");
+    await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("2 changes wait");
+    await expect(waitingCard.locator(".note-column-made-open")).toHaveText("Open");
+    await capture(window, "own-note-card-waiting-en");
+
+    await setLanguage(window, "zh-CN");
+    await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("2 处修改等你确认");
+    await expect(waitingCard.locator(".note-column-made-open")).toHaveText("打开");
+    await expect(
+      column.getByTestId("note-column-made").first().locator(".note-column-made-kind"),
+    ).toHaveText("修改了 2 段");
+    await capture(window, "own-note-card-zh");
+
+    await setLanguage(window, "en");
+    await pointAndClick(window, waitingCard);
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", pier);
+
+    // Deleted Note: card becomes disabled and hides Open.
+    await open(window, harbour);
+    await window.evaluate(async (id) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.deleteMind(id);
+    }, pier);
+    await expect(waitingCard).toBeDisabled();
+    await expect(waitingCard.locator(".note-column-made-open")).toHaveCount(0);
   } finally {
     await app.close();
   }

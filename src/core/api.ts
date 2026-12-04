@@ -13984,6 +13984,10 @@ export interface NoteChangeApplied {
    * for the window to apply; the line still counts it.
    */
   own?: true;
+  /** The Note held no body paragraphs before this change, so it was written rather than changed. */
+  filled?: true;
+  /** First Block id touched by this change, so Open can scroll to it. */
+  firstBlockId?: string | null;
 }
 
 /** One request in a conversation with the User's own AI and how it went (ADR-0034, #3731). */
@@ -14031,6 +14035,12 @@ export interface NoteTurn {
   mode: string | null;
   /** Paragraphs changed at once in `mindId` by this turn (#3731). */
   changedCount: number;
+  /** Changes left waiting in `mindId` by this turn (0 when none). */
+  waitingCount?: number;
+  /** Whether this turn wrote into an empty Note, changed an existing one, or added tables only. */
+  changeKind?: "wrote" | "changed" | "tables" | null;
+  /** First Block id in `mindId` touched by this turn, so Open can scroll to it. */
+  firstBlockId?: string | null;
   /** Its AI ended it at a question it was told no to: what it asked didn't run (#3653). */
   endedAtAsk?: true;
 }
@@ -14185,7 +14195,13 @@ export interface NoteTurnEvent {
   /** When the request was sent, ISO 8601 UTC: the line counts the seconds from it. */
   startedAt: string;
   applied: NoteChangeApplied[];
-  waiting: { mindId: string; title: string; count: number }[];
+  waiting: {
+    mindId: string;
+    title: string;
+    count: number;
+    requests?: string[];
+    firstBlockId?: string | null;
+  }[];
   /** The Notes it wrote, to open from the line. */
   made: { mindId: string; title: string }[];
   fresh: boolean;
@@ -14270,6 +14286,10 @@ export type NoteStep =
       mindId?: string;
       /** How many changes it left waiting there. */
       waiting?: number;
+      /** Proposal request id(s) written by this call, so Open can scroll to its change. */
+      requests?: string[];
+      /** First Block id touched by this call, so Open can scroll to it. */
+      firstBlockId?: string | null;
       /** False when the call was refused or failed. */
       done?: boolean;
       /** The file it saved in the Output location, which the User can open or show (#3751). */

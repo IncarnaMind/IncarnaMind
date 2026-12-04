@@ -14,14 +14,18 @@ export function madeKind(step: NoteStep): MadeKind | null {
   return null;
 }
 
-/** What a turn made or changed, keeping one updated card per handed file across polls and versions (#3653). */
+/**
+ * What a turn made or changed, keeping one card per Note (a Note made and then written to, or
+ * proposed to twice) and one updated card per handed file across polls and versions (#3653).
+ */
 export function madeStepsOf(steps: readonly NoteStep[]): NoteStep[] {
   const result: NoteStep[] = [];
   const handedIndex = new Map<string, number>();
+  const noteIndex = new Map<string, number>();
   for (const step of steps) {
     const kind = madeKind(step);
-    if (kind === null) continue;
-    if (kind === "handed" && step.kind === "call" && step.handed) {
+    if (kind === null || step.kind !== "call") continue;
+    if (kind === "handed" && step.handed) {
       const existing = handedIndex.get(step.handed.fileId);
       if (existing !== undefined) {
         result[existing] = step;
@@ -30,6 +34,24 @@ export function madeStepsOf(steps: readonly NoteStep[]): NoteStep[] {
         result.push(step);
       }
       continue;
+    }
+    if (kind === "note" || kind === "changed") {
+      const key = step.mindId ? `id:${step.mindId}` : `title:${step.summary}`;
+      const existing = noteIndex.get(key);
+      if (existing !== undefined) {
+        const previous = result[existing];
+        if (kind === "changed" && previous?.kind === "call" && madeKind(previous) === "changed") {
+          const requests = [...(previous.requests ?? []), ...(step.requests ?? [])];
+          result[existing] = {
+            ...previous,
+            waiting: (previous.waiting ?? 0) + (step.waiting ?? 0),
+            ...(requests.length > 0 && { requests }),
+            firstBlockId: previous.firstBlockId ?? step.firstBlockId ?? null,
+          };
+        }
+        continue;
+      }
+      noteIndex.set(key, result.length);
     }
     result.push(step);
   }

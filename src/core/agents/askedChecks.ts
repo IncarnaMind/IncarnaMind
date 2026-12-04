@@ -209,6 +209,9 @@ export type RunCall = Pick<
   handed?: AgentHandedFileInfo;
   readBatch?: NoteReadBatch;
   nothingLeft?: true;
+  /** Proposal request id and first changed Block id of a `propose_changes` call, for Open. */
+  changeRequest?: string;
+  firstBlockId?: string | null;
 };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */

@@ -1551,4 +1551,303 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       expect(fixed).toContain(language === "en" ? "and 38 more" : "等 40 个文档");
     },
   );
+
+  // protects=a finished reply that changed the conversation's own Note shows the shared Note card under the reply's words (for changed, written, waiting, stopped, failed, and after Undo), deduplicates to one card per Note per reply, disables when deleted, and Open brings the Note to front (closing an upward panel) and places the cursor at the first Block that reply changed; fails_when=no card appears for the conversation's own Note, duplicate cards appear for one Note, Open doesn't close the panel or scroll to that turn's block, or a deleted Note card stays enabled
+  test("shows the shared Note card for changes in the conversation's own Note across all states, deduplicates per Note, and opens at the turn's first changed Block", async () => {
+    const { readMindHandle } = await import("../../src/renderer/src/commands/handles");
+    const { ProposalReview } = await import("../../src/renderer/src/editor/proposalReview");
+    const { setColumnOpen } = await import("../../src/renderer/src/ownAiInNote");
+    const openMind = vi.fn();
+    useAppStore.setState({ openMind });
+
+    editor.destroy();
+    editor = new Editor({
+      extensions: [...noteExtensions(), ProposalReview],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            attrs: { id: "b-1" },
+            content: [
+              { type: "text", text: "First " },
+              {
+                type: "text",
+                text: "waiting one",
+                marks: [{ type: "proposalInsert", attrs: { id: "p-1", request: "req-wait" } }],
+              },
+              { type: "text", text: " and " },
+              {
+                type: "text",
+                text: "waiting two",
+                marks: [{ type: "proposalInsert", attrs: { id: "p-2", request: "req-wait" } }],
+              },
+              { type: "text", text: "." },
+            ],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: "b-2" },
+            content: [{ type: "text", text: "Second paragraph." }],
+          },
+          {
+            type: "paragraph",
+            attrs: { id: "b-3" },
+            content: [{ type: "text", text: "Third paragraph." }],
+          },
+        ],
+      },
+    });
+    const handle = {
+      editor,
+      mindId: MIND_ID,
+      doc: {} as never,
+      cursorInMind: () => false,
+      cursorPlaced: () => false,
+      returnToNote: () => undefined,
+    };
+    readMindHandle.current = handle;
+
+    try {
+      // 1. Landed reply that changed two paragraphs, plus a second turn that wrote into an empty Note,
+      //    and a third turn with waiting changes — all in the conversation's own Note.
+      const changedTurn = makeTurn("turn-changed", {
+        outcome: "landed",
+        reply: "Updated the harbour summary.",
+        changedCount: 2,
+        firstBlockId: "b-2",
+      });
+      const wroteTurn = makeTurn("turn-wrote", {
+        outcome: "landed",
+        reply: "Drafted the note.",
+        changedCount: 2,
+        changeKind: "wrote",
+        firstBlockId: "b-3",
+      });
+      const waitingTurn = makeTurn("turn-waiting", {
+        outcome: "landed",
+        reply: "Left two changes for you to review.",
+        changedCount: 0,
+        waitingCount: 2,
+        firstBlockId: "b-1",
+      });
+
+      await renderTurns([changedTurn, wroteTurn, waitingTurn]);
+      const turns = [...container.querySelectorAll('[data-testid="note-column-turn"]')];
+      expect(turns).toHaveLength(3);
+
+      const card0 = turns[0]?.querySelector(
+        '[data-testid="note-column-made"]',
+      ) as HTMLButtonElement | null;
+      expect(card0).not.toBeNull();
+      expect(card0?.disabled).toBe(false);
+      expect(card0?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
+      expect(card0?.querySelector(".note-column-made-kind")?.textContent).toBe(
+        "Changed 2 paragraphs",
+      );
+      expect(card0?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
+      // Sits inside the reply under the reply's words.
+      expect(turns[0]?.querySelector('[data-testid="note-column-reply"]')?.contains(card0)).toBe(
+        true,
+      );
+
+      const card1 = turns[1]?.querySelector(
+        '[data-testid="note-column-made"]',
+      ) as HTMLButtonElement | null;
+      expect(card1?.querySelector(".note-column-made-kind")?.textContent).toBe(
+        "Wrote 2 paragraphs",
+      );
+
+      const card2 = turns[2]?.querySelector(
+        '[data-testid="note-column-made"]',
+      ) as HTMLButtonElement | null;
+      expect(card2?.querySelector(".note-column-made-kind")?.textContent).toBe("2 changes wait");
+
+      // Chinese strings.
+      await act(async () => setLanguage("zh-CN"));
+      await renderTurns([changedTurn, wroteTurn, waitingTurn]);
+      const zhTurns = [...container.querySelectorAll('[data-testid="note-column-turn"]')];
+      expect(
+        zhTurns[0]?.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
+          ?.textContent,
+      ).toBe("修改了 2 段");
+      expect(
+        zhTurns[0]?.querySelector('[data-testid="note-column-made"] .note-column-made-open')
+          ?.textContent,
+      ).toBe("打开");
+      expect(
+        zhTurns[1]?.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
+          ?.textContent,
+      ).toBe("写入了 2 个段落");
+      expect(
+        zhTurns[2]?.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
+          ?.textContent,
+      ).toBe("2 处修改等你确认");
+      await act(async () => setLanguage("en"));
+
+      // Open closes the upward panel, calls openMind, and moves selection to THIS turn's firstBlockId.
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+        frames.push(cb);
+        return frames.length;
+      });
+      const flushFrames = () => {
+        while (frames.length > 0) frames.shift()?.(0);
+      };
+
+      await act(async () => setColumnOpen(true));
+      await renderTurns([changedTurn, wroteTurn]);
+      const activeTurns = [...container.querySelectorAll('[data-testid="note-column-turn"]')];
+      await act(async () => {
+        (
+          activeTurns[0]?.querySelector(
+            '[data-testid="note-column-made"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+        flushFrames();
+      });
+      expect(useNoteColumns.getState().open).toBe(false);
+      expect(openMind).toHaveBeenCalledWith(MIND_ID);
+      expect(editor.state.selection.$from.parent.attrs.id).toBe("b-2");
+
+      // Pressing Open on turn 2 moves selection to b-3, not b-2.
+      await act(async () => setColumnOpen(true));
+      await act(async () => {
+        (
+          activeTurns[1]?.querySelector(
+            '[data-testid="note-column-made"]',
+          ) as HTMLButtonElement | null
+        )?.click();
+        flushFrames();
+      });
+      expect(editor.state.selection.$from.parent.attrs.id).toBe("b-3");
+
+      // 2. Deduplication: one card per Note per reply (made then written to, or two waiting proposals).
+      await act(async () => {
+        useAppStore.setState({
+          minds: [
+            { id: MIND_ID, title: "Harbour notes", autoTitle: "", folderId: "folder-1" },
+            { id: "mind-new", title: "Ferry brief", autoTitle: "", folderId: "folder-1" },
+            { id: "mind-other", title: "Timetable", autoTitle: "", folderId: "folder-1" },
+          ] as never,
+        });
+      });
+      const dedupeTurn = makeTurn("turn-dedupe", {
+        outcome: "landed",
+        reply: "Made and updated the brief, and proposed two edits to Timetable.",
+      });
+      await act(async () => {
+        useNoteTrails.setState({
+          byTurn: {
+            "turn-dedupe": {
+              conversationId: CONV_ID,
+              mindId: MIND_ID,
+              state: "landed",
+              doing: null,
+              steps: [
+                {
+                  kind: "call",
+                  tool: "create_mind",
+                  summary: "Ferry brief",
+                  mindId: "mind-new",
+                  done: true,
+                },
+                {
+                  kind: "call",
+                  tool: "propose_changes",
+                  summary: "Ferry brief",
+                  mindId: "mind-new",
+                  waiting: 1,
+                  done: true,
+                },
+                {
+                  kind: "call",
+                  tool: "propose_changes",
+                  summary: "Timetable",
+                  mindId: "mind-other",
+                  waiting: 1,
+                  done: true,
+                },
+                {
+                  kind: "call",
+                  tool: "propose_changes",
+                  summary: "Timetable",
+                  mindId: "mind-other",
+                  waiting: 2,
+                  done: true,
+                },
+              ],
+              model: null,
+              startedAt: "2026-11-29T10:00:00.000Z",
+              endedAt: "2026-11-29T10:00:05.000Z",
+              fresh: false,
+              renewed: false,
+              documentsFound: 0,
+              mode: null,
+              askingSince: null,
+              waitedMs: 0,
+              changed: 0,
+            },
+          },
+        });
+      });
+      await renderTurns([dedupeTurn]);
+      const dedupeCards = [...container.querySelectorAll('[data-testid="note-column-made"]')];
+      expect(dedupeCards).toHaveLength(2);
+      expect(dedupeCards[0]?.querySelector(".note-column-made-title")?.textContent).toBe(
+        "Ferry brief",
+      );
+      expect(dedupeCards[0]?.querySelector(".note-column-made-kind")?.textContent).toBe("Note");
+      expect(dedupeCards[1]?.querySelector(".note-column-made-title")?.textContent).toBe(
+        "Timetable",
+      );
+      expect(dedupeCards[1]?.querySelector(".note-column-made-kind")?.textContent).toBe(
+        "3 changes wait",
+      );
+
+      // 3. Stopped and failed turns whose changes landed still show the card.
+      const stoppedTurn = makeTurn("turn-stopped", {
+        outcome: "stopped",
+        changedCount: 1,
+        firstBlockId: "b-1",
+      });
+      const failedTurn = makeTurn("turn-failed", {
+        outcome: "failed",
+        problem: "failed",
+        reply: "Partial reply.",
+        changedCount: 1,
+        firstBlockId: "b-2",
+      });
+      await renderTurns([stoppedTurn, failedTurn]);
+      const endTurns = [...container.querySelectorAll('[data-testid="note-column-turn"]')];
+      expect(
+        endTurns[0]?.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
+          ?.textContent,
+      ).toBe("Changed 1 paragraph");
+      expect(
+        endTurns[1]?.querySelector('[data-testid="note-column-made"] .note-column-made-kind')
+          ?.textContent,
+      ).toBe("Changed 1 paragraph");
+
+      // 4. Deleted Note: card is disabled and hides Open.
+      const deletedTurn = makeTurn("turn-deleted", {
+        mindId: "mind-gone",
+        mindTitle: "Old brief",
+        mindDeleted: true,
+        outcome: "landed",
+        reply: "Updated Old brief.",
+        changedCount: 1,
+      });
+      await renderTurns([deletedTurn]);
+      const deletedCard = container.querySelector(
+        '[data-testid="note-column-made"]',
+      ) as HTMLButtonElement | null;
+      expect(deletedCard).not.toBeNull();
+      expect(deletedCard?.disabled).toBe(true);
+      expect(deletedCard?.querySelector(".note-column-made-open")).toBeNull();
+    } finally {
+      if (readMindHandle.current === handle) readMindHandle.current = null;
+      vi.stubGlobal("requestAnimationFrame", () => 0);
+    }
+  });
 });
