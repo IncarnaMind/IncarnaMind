@@ -1936,7 +1936,16 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         name: "read_passages",
         input: { documentId: northDocId, before: -1 },
       });
-      await pause(20);
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toMatchObject({
+          kind: "call",
+          tool: "read_passages",
+          summary: "North Pier",
+          count: 1,
+          documentIds: [northDocId],
+        });
+      const beforeServerReads = turns.length;
       // Real read 1: Report. Must show "Report" with count 1 while running, never "North Pier".
       const readingReport = agent.callTool({
         name: "read_passages",
@@ -1978,6 +1987,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       await expect
         .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
         .toEqual({ kind: "thinking" });
+      for (const turn of turns.slice(beforeServerReads).filter((t) => t.state === "working")) {
+        expect(JSON.stringify(turn.doing)).not.toContain("North Pier");
+      }
       return { kind: "finished", reply: "Read Report and South Pier." };
     });
     const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
@@ -2005,9 +2017,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
     await core.askInNote({ mindId, words: "read report and south pier" });
     await ended(1);
-    for (const turn of turns.filter((t) => t.state === "working")) {
-      expect(JSON.stringify(turn.doing)).not.toContain("North Pier");
-    }
   });
 
   // protects=when two read_passages calls run in flight simultaneously, finishing either one first immediately restores the still-running sibling by its own Document name and switches to thinking only after both return (#4046); fails_when=finishing either read swaps names, leaves the finished read on the line, or drops prematurely to thinking
@@ -2130,7 +2139,13 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         });
         await expect
           .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-          .toEqual({ kind: "call", tool: "read_passages", summary: "", count: 0 });
+          .toMatchObject({
+            kind: "call",
+            tool: "read_passages",
+            summary: "North Pier",
+            count: 1,
+            documentIds: [northDocId],
+          });
         request.progress?.({ kind: "tool", name: "read_passages", done: true });
         await expect
           .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
@@ -2526,6 +2541,99 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
     await core.askInNote({ mindId, words: "read report" });
     await ended(1);
+  });
+
+  // protects=a streamed read_passages input previews an in-scope Document's name before calling() runs, never leaks an out-of-scope Document, never mutates readDocIds, and never clobbers an already-running server call (#3677, #4046); fails_when=the live line loses the Document name before calling(), leaks a walled Document's name, or overwrites an active server call with a queued stream preview
+  it("previews an in-scope Document from stream input without leaking out-of-scope names or clobbering active calls (#4046)", async () => {
+    const holds = holdCalls();
+    const reportHeld = holds.hold("read_passages", "Report");
+    let reportDocId = "";
+    let northDocId = "";
+    let secretDocId = "";
+    const run = runner(async (agent, request) => {
+      // Out-of-scope Document id in stream input must never appear on the live line.
+      request.progress?.({ kind: "tool", name: "read_passages" });
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: secretDocId },
+      });
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "call", tool: "read_passages", summary: "", count: 0 });
+
+      // In-scope Document id previews its name immediately before calling() runs.
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: northDocId },
+      });
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toMatchObject({
+          kind: "call",
+          tool: "read_passages",
+          summary: "North Pier",
+          count: 1,
+          documentIds: [northDocId],
+        });
+
+      // Once a server call is active, a streamed tool start or input must not clobber it.
+      const readingReport = agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: reportDocId },
+      });
+      await reportHeld.at;
+      request.progress?.({ kind: "tool", name: "read_passages" });
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentId: northDocId },
+      });
+      await pause(20);
+      expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
+        kind: "call",
+        tool: "read_passages",
+        summary: "Report",
+        count: 1,
+        documentIds: [reportDocId],
+      });
+      reportHeld.open();
+      await readingReport;
+      await expect
+        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+        .toEqual({ kind: "thinking" });
+      return { kind: "finished", reply: "Read Report." };
+    });
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
+      run.adapter,
+      { tellMs: 0, beforeCall: holds.beforeCall },
+    );
+    const otherGroup = await core.createLibraryGroup({ name: "Private", description: "" });
+    const [north, secret] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "North Pier.md",
+        "# North Pier\n\nNorth pier ran 900 trips.\n",
+      ),
+      await writeSourceFile(
+        sources,
+        "Private Ledger.md",
+        "# Private Ledger\n\nConfidential harbour figures.\n",
+      ),
+    ]);
+    if (!north || !secret) throw new Error("Expected North Pier and Private Ledger");
+    await core.assignDocumentGroup(north.id, harbourId);
+    await core.assignDocumentGroup(secret.id, otherGroup.id);
+    reportDocId = reportId;
+    northDocId = north.id;
+    secretDocId = secret.id;
+
+    await core.askInNote({ mindId, words: "read report" });
+    await ended(1);
+    for (const turn of turns.filter((t) => t.state === "working")) {
+      expect(JSON.stringify(turn.doing)).not.toContain("Private Ledger");
+    }
   });
 
   // protects=a request asks Claude Code's sign-in before each run: signed out, nothing starts and the line says so at once, which a run ending as signed out takes twice as long to say (#3677); fails_when=a signed-out request starts a run first, or the sign-in is asked once and then taken as given

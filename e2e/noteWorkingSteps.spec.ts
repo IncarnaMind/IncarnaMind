@@ -237,19 +237,17 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await setWindowSize(app, window, 1440, 900);
     const boxHeightBefore = Math.round((await panel.boundingBox())?.height ?? 0);
 
-    // Read 9 more Documents: live line updates in place to "Reading 10 Documents", box does NOT grow.
+    // Read 9 more Documents: once all reads finish, the live line switches to "Thinking" while
+    // steps immediately hold "Read 10 Documents", and the closed box does NOT grow (#4046).
     await stepTo(3);
-    await expect(liveToggle).toContainText("Reading 10 Documents", { timeout: 20_000 });
+    await expect(liveToggle).toContainText("Thinking", { timeout: 20_000 });
     await assertSingleNonWrappingLine(liveToggle);
-    const boxHeightAfter = Math.round((await panel.boundingBox())?.height ?? 0);
-    expect(Math.abs(boxHeightAfter - boxHeightBefore)).toBeLessThanOrEqual(4);
-    await capture(window, "working-one-line-upward-en");
 
     // Press opens steps so far: one "Read 10 Documents" row; press it to see 10 distinct names.
     await pointAndClick(window, liveToggle);
     await expect(liveToggle).toHaveAttribute("aria-expanded", "true");
     const readsToggle = panel.getByTestId("note-column-reads-toggle");
-    await expect(readsToggle).toContainText("Read 10 Documents");
+    await expect(readsToggle).toContainText("Read 10 Documents", { timeout: 20_000 });
     await capture(window, "working-steps-open-en");
 
     await pointAndClick(window, readsToggle);
@@ -261,21 +259,24 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await expect(panel).not.toContainText("it is long");
     await capture(window, "working-steps-reads-open-en");
 
-    // Second press closes the steps.
+    // Second press closes the steps; box height stays steady after all 10 reads completed.
     await pointAndClick(window, liveToggle);
     await expect(liveToggle).toHaveAttribute("aria-expanded", "false");
     await expect(panel.getByTestId("note-column-steps-list")).toHaveCount(0);
+    const boxHeightAfter = Math.round((await panel.boundingBox())?.height ?? 0);
+    expect(Math.abs(boxHeightAfter - boxHeightBefore)).toBeLessThanOrEqual(4);
+    await capture(window, "working-one-line-upward-en");
 
     // Move to the left column while working: same one-line behavior in EN and Chinese.
     await fromConversationMenu(window, panel, "conversation-move-left");
     await expect(column).toBeVisible();
     const colToggle = column.getByTestId("note-column-live-toggle");
-    await expect(colToggle).toContainText("Reading 10 Documents");
+    await expect(colToggle).toContainText("Thinking");
     await assertSingleNonWrappingLine(colToggle);
     await capture(window, "working-one-line-column-en");
 
     await setLanguage(window, "zh-CN");
-    await expect(colToggle).toContainText("正在读 10 个文档");
+    await expect(colToggle).toContainText("思考中");
     await capture(window, "working-one-line-column-zh");
     await pointAndClick(window, colToggle);
     await expect(column.getByTestId("note-column-reads-toggle")).toContainText("读了 10 个文档");

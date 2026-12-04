@@ -562,8 +562,33 @@ async function run(message) {
     await gate(2);
     let pageRead = await use("read_passages", { documentId: plan.longDocId });
     if (pageRead?.next) pageRead = await use("read_passages", { from: pageRead.next });
-    if (pageRead?.next) await use("read_passages", { from: pageRead.next });
+    const lastPart = pageRead?.next ? { from: pageRead.next } : { documentId: plan.longDocId };
+    // Hold the third part mid-stream at gate 3 so the live line shows the active read of the long
+    // Document before it finishes and transitions to Thinking at gate 4 (#4046).
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        index: 1,
+        content_block: {
+          type: "tool_use",
+          id: "read_passages-long-last",
+          name: "mcp__incarnamind__read_passages",
+          input: {},
+        },
+      },
+    });
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "input_json_delta", partial_json: JSON.stringify(lastPart) },
+      },
+    });
+    say({ type: "stream_event", event: { type: "content_block_stop", index: 1 } });
     await gate(3);
+    await agent.callTool({ name: "read_passages", arguments: lastPart });
     for (const documentId of plan.docIds) {
       await use("read_passages", { documentId });
     }

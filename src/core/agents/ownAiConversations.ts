@@ -14,8 +14,10 @@
  */
 
 import { clockTime } from "../../shared/clock";
+import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
+import { summarizeNoteRead } from "../../shared/noteRead";
 import type {
   Logger,
   OwnAiAsk,
@@ -66,6 +68,7 @@ import {
   type RestoreDiscardedResult,
 } from "../api";
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
+import { LANGUAGE_NAMES } from "../language";
 import {
   type CheckVerdictTracker,
   checkRunFields,
@@ -77,6 +80,7 @@ import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { isNoteConversationClient } from "./clients";
+import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { ONE_READ_TOKENS } from "./readParts";
@@ -1783,22 +1787,71 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
         Math.min(1_000, quietMs / 4),
       );
+    const uiLanguage = () =>
+      options.language?.() === LANGUAGE_NAMES["zh-CN"] ? ("zh-CN" as const) : ("en" as const);
+    /**
+     * What a streamed Tool input names while the call is on its way to IncarnaMind's server:
+     * read-only live preview only, never mutating `readDocIds` or `named` so a rejected call can
+     * neither inflate counts nor shift later server calls (#3677, #4046).
+     */
+    const namedIn = (
+      tool: AgentToolName,
+      input: Record<string, unknown>,
+    ): {
+      summary: string;
+      readBatch?: NoteReadBatch;
+      documentIds?: readonly string[];
+    } | null => {
+      const one = (summary: string | null) => (summary !== null ? { summary } : null);
+      if (tool === "search") return one(typeof input.query === "string" ? input.query : null);
+      if (tool === "create_mind") return one(typeof input.title === "string" ? input.title : null);
+      if (tool === "hand_over_file" && typeof input.path === "string") {
+        return one(handedTitleOf(input.path) || null);
+      }
+      if (tool === "read_mind" || tool === "propose_changes") {
+        return one(input.mindId === mindId ? options.titleOf(mindId) : null);
+      }
+      if (tool !== "read_passages" || !options.readNamed) return null;
+      const passageId = [input.passageId, input.from].find((each) => typeof each === "string");
+      let ref: AgentReadNamedRef | null = null;
+      if (typeof passageId === "string") ref = { passageId };
+      else if (typeof input.documentId === "string") ref = { documentId: input.documentId };
+      else if (Array.isArray(input.documentIds)) {
+        const documentIds = input.documentIds.filter(
+          (id): id is string => typeof id === "string" && id !== "",
+        );
+        if (documentIds.length > 0) ref = { documentIds };
+      } else if (typeof input.folderId === "string") {
+        ref = { folderId: input.folderId };
+      }
+      if (!ref) return null;
+      const found = options.readNamed(pairing.id, ref);
+      if (!found) return null;
+      const lang = uiLanguage();
+      return summarizeNoteRead(found.items, found.folder, (key, params) =>
+        translate(lang, key, params),
+      );
+    };
     const checkingDoing = (of: Taken): NoteDoing | null => {
       const p = of.turnChecks.current();
       return p ? { kind: "checking", ...p } : null;
     };
-    const readDocCount = (of: Taken): number => {
+    const readDocCount = (of: Taken, previewDocIds?: readonly string[]): number => {
       let extra = 0;
       let seen: Set<string> | null = null;
-      for (const each of of.activeCalls) {
-        if (each.tool !== "read_passages" || !each.documentIds) continue;
-        for (const id of each.documentIds) {
+      const addUnique = (ids: readonly string[] | undefined) => {
+        if (!ids) return;
+        for (const id of ids) {
           if (of.readDocIds.has(id) || seen?.has(id)) continue;
           if (!seen) seen = new Set();
           seen.add(id);
           extra += 1;
         }
+      };
+      for (const each of of.activeCalls) {
+        if (each.tool === "read_passages") addUnique(each.documentIds);
       }
+      addUnique(previewDocIds);
       return of.readDocIds.size + extra;
     };
     const keepsDoing = (of: Taken) =>
@@ -1811,10 +1864,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       summary: string,
       readBatch?: NoteReadBatch,
       documentIds?: readonly string[],
+      preview = false,
     ) => {
       let count: number;
       if (tool === "read_passages") {
-        count = readDocCount(of);
+        count = readDocCount(of, preview ? documentIds : undefined);
+      } else if (preview) {
+        const seen = of.named.get(tool);
+        count = (seen?.size ?? 0) + (summary !== "" && !seen?.has(summary) ? 1 : 0);
       } else {
         const seen = of.named.get(tool) ?? new Set<string>();
         if (summary !== "") seen.add(summary);
@@ -2193,8 +2250,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         now.doing = { kind: "said", text: "" };
         now.calledSince = false;
       } else if (step.kind === "tool") {
-        // Only the Tool's name comes from the stream as a call starts, and `done` when the agent's
-        // stream reports it finished; what the call names comes from the server's own input in `calling()`.
+        // Stream tool starts and inputs preview the call before IncarnaMind's server runs it
+        // (without mutating `readDocIds`, `named` or `activeCalls`); once a server call is active,
+        // `calling()` / `ended()` own the line, and `done` clears any stream-only preview (#4046).
         if (!isAgentTool(step.name)) return;
         if (step.done) {
           if (
@@ -2204,8 +2262,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ) {
             now.doing = remainingDoing(now);
           }
+        } else if (now.activeCalls.length > 0) {
+          return;
         } else if (!step.input) {
-          doingCall(now, step.name, "");
+          doingCall(now, step.name, "", undefined, undefined, true);
+        } else {
+          const named = namedIn(step.name, step.input);
+          if (named === null) return;
+          doingCall(now, step.name, named.summary, named.readBatch, named.documentIds, true);
         }
       } else if (step.kind === "writing") {
         if (!isAgentTool(step.tool)) return;
