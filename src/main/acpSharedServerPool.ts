@@ -136,6 +136,7 @@ const staticSpawnSpec = (
 export function createAcpSharedServerPool(options: { idleMs?: number } = {}): AcpSharedServerPool {
   const idleMs = options.idleMs ?? WARM_ACP_IDLE_MS;
   const servers = new Map<string, PooledAcpServer>();
+  const retiring = new Set<PooledAcpServer>();
   const pendingStarts = new Set<PendingAcpStart>();
 
   const clearIdle = (entry: PooledAcpServer) => {
@@ -149,6 +150,7 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
     if (entry.closing !== null) return entry.closing;
     clearIdle(entry);
     if (servers.get(entry.key) === entry) servers.delete(entry.key);
+    retiring.delete(entry);
     entry.closing = (async () => {
       try {
         await entry.handle.proc.close();
@@ -576,6 +578,7 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
           if (conversationKey !== undefined && !entry.conversations.has(conversationKey)) continue;
           if (entry.busy) {
             servers.delete(key);
+            retiring.add(entry);
           } else {
             toClose.push(entry);
           }
@@ -593,7 +596,7 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
         each.abort.abort();
       }
       const toClose: PooledAcpServer[] = [];
-      for (const entry of [...servers.values()]) {
+      for (const entry of [...servers.values(), ...retiring]) {
         if (client !== undefined && entry.client !== client) continue;
         if (conversationKey !== undefined) {
           if (!entry.conversations.has(conversationKey)) continue;
@@ -616,7 +619,7 @@ export function createAcpSharedServerPool(options: { idleMs?: number } = {}): Ac
         ...matchingPending.map((each) => each.done),
       ]);
       if (conversationKey === undefined) {
-        const residual = [...servers.values()].filter(
+        const residual = [...servers.values(), ...retiring].filter(
           (entry) => client === undefined || entry.client === client,
         );
         await Promise.all(residual.map((entry) => closeEntry(entry)));

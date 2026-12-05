@@ -1470,4 +1470,130 @@ if (args[0] === "acp") {
       await ownAi.closeWarm?.();
     }
   });
+
+  // protects=a warm Codex server started under an account login closes when that account signs out even if a custom provider is ready, and runs the follow-up turn on a fresh process instead of reusing the signed-out account server; fails_when=codexStillSignedIn returns true via the custom provider and reuses the account-launched warm PID
+  it("closes an account-launched warm Codex server on sign-out even when a custom provider is ready", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+    const authFile = join(tempDir, "codex-account-signed-in");
+    const logFile = join(tempDir, "codex-custom-fallback.ndjson");
+    await writeFile(authFile, "1");
+
+    const fakeCodex = join(commands, "fake-codex-custom-fallback.mjs");
+    await writeFile(
+      fakeCodex,
+      `#!${process.execPath}
+import { appendFileSync, existsSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
+if (args[0] === "login" && args[1] === "status") {
+  process.exit(existsSync(${JSON.stringify(authFile)}) ? 0 : 1);
+}
+if (args.includes("app-server")) {
+  const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
+    } else if (msg.method === "config/read") {
+      send({
+        id: msg.id,
+        result: {
+          config: {
+            model_provider: "local",
+            model_providers: {
+              local: {
+                name: "Local",
+                base_url: "http://127.0.0.1:1/v1",
+                wire_api: "responses",
+                requires_openai_auth: false,
+              },
+            },
+          },
+        },
+      });
+    } else if (msg.method === "model/list") {
+      send({ id: msg.id, result: { data: [] } });
+    } else if (msg.method === "thread/start" || msg.method === "thread/resume") {
+      send({ id: msg.id, result: { thread: { id: "thr-custom-1", cwd: msg.params?.cwd ?? "" }, model: "m1" } });
+    } else if (msg.method === "turn/start") {
+      const tid = msg.params?.threadId ?? "thr-custom-1";
+      log({ event: "turn" });
+      send({ id: msg.id, result: { turn: { id: "t-1" } } });
+      send({ method: "turn/started", params: { threadId: tid, turn: { id: "t-1" } } });
+      send({ method: "item/completed", params: { threadId: tid, item: { id: "msg-1", type: "agentMessage", text: "PID=" + process.pid } } });
+      send({ method: "turn/completed", params: { threadId: tid, turn: { id: "t-1", status: "completed" } } });
+    } else if (msg.id !== undefined) {
+      send({ id: msg.id, result: {} });
+    }
+  });
+}
+`,
+    );
+    await chmod(fakeCodex, 0o755);
+
+    const ownAi = createOwnAi({
+      codexCommand: fakeCodex,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("codex", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+
+      // Turn 1 starts a warm server under account login.
+      const t1 = await core.askInNote({ mindId: noteA.id, words: "Account warm" });
+      expect(t1.kind).toBe("started");
+      if (t1.kind !== "started") throw new Error("Expected started");
+      await expect.poll(() => events.length).toBe(1);
+      expect(events[0]?.state).toBe("landed");
+
+      // Account signs out while the custom provider stays configured and ready.
+      await rm(authFile, { force: true });
+
+      // Turn 2 must close the account-launched warm server and run on a fresh PID.
+      const t2 = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: t1.conversationId,
+        words: "After account sign-out",
+      });
+      expect(t2.kind).toBe("started");
+      await expect.poll(() => events.length).toBe(2);
+      expect(events[1]?.state).toBe("landed");
+
+      const turns = (await readFile(logFile, "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { pid: number; event: string });
+      expect(turns).toHaveLength(2);
+      expect(turns[1]?.pid).not.toBe(turns[0]?.pid);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
 });

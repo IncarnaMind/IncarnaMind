@@ -1105,7 +1105,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             if (updated.models.length > 0) tracked.models = updated.models;
           }
           const switchedMode = explicitModeOf(changedResult);
-          if (switchedMode !== "") void queueModeCheck(switchedMode, setupSignal);
+          if (switchedMode !== "") {
+            if (tracked) tracked.activeMode = switchedMode;
+            void queueModeCheck(switchedMode, setupSignal);
+          }
           void waitPendingModeChecks(setupSignal).then(() => {
             finishPrompt(nextModel);
           });
@@ -1533,16 +1536,38 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           progress?.({ kind: "models", models: [...alreadyLoaded.models] });
         }
         const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
+        const waitCachedToolsReady = async (): Promise<boolean> => {
+          if (toolsReady === null) return true;
+          waitingForTools = true;
+          const ok = await waitBounded(toolsReady, run.toolsReadyMs ?? TOOLS_READY_MS, setupSignal);
+          waitingForTools = false;
+          if (setupSignal.aborted) return false;
+          if (!ok) {
+            console.warn(
+              `${agent} didn't load IncarnaMind's tools in time; stopping without sending the request.`,
+            );
+            if (!run.signal.aborted) failAsync({ kind: "failed", reason: "tools-unavailable" });
+            return false;
+          }
+          const settleMs = run.toolsSettleMs ?? TOOLS_SETTLE_MS;
+          if (toolsListedAt !== null && settleMs > 0) {
+            const left = settleMs - (performance.now() - toolsListedAt);
+            if (left > 0) await waitSettle(left, setupSignal);
+          }
+          return !setupSignal.aborted;
+        };
         void queueModeCheck(alreadyLoaded.activeMode, setupSignal);
         const needsSwitch = Boolean(run.model && run.model !== alreadyLoaded.currentModel);
         if (!needsSwitch) {
-          void waitPendingModeChecks(setupSignal).then(() => {
+          void (async () => {
+            if (!(await waitCachedToolsReady())) return;
+            await waitPendingModeChecks(setupSignal);
             if (setupSignal.aborted) return;
             if (alreadyLoaded.currentModel !== "") {
               progress?.({ kind: "model", model: alreadyLoaded.currentModel });
             }
             sendPrompt(run.buildPrompt ? run.buildPrompt() : run.prompt, null);
-          });
+          })();
           return;
         }
         const wanted = run.model;
@@ -1572,11 +1597,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             alreadyLoaded.activeMode = switchedMode;
             void queueModeCheck(switchedMode, setupSignal);
           }
-          void waitPendingModeChecks(setupSignal).then(() => {
+          void (async () => {
+            if (!(await waitCachedToolsReady())) return;
+            await waitPendingModeChecks(setupSignal);
             if (setupSignal.aborted) return;
             if (nextModel !== "") progress?.({ kind: "model", model: nextModel });
             sendPrompt(run.buildPrompt ? run.buildPrompt() : run.prompt, null);
-          });
+          })();
           return undefined;
         });
         return;

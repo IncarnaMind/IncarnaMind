@@ -799,10 +799,10 @@ export function openPersistentJsonProcess(
       failActive(new UnreadableLineError(agent));
       return;
     }
-    if (current.turn.progressed?.(message) ?? true) current.heard = performance.now();
-    if (current.turn.startsRequest?.(message)) current.turn.kept.reset();
     let result: unknown;
     try {
+      if (current.turn.progressed?.(message) ?? true) current.heard = performance.now();
+      if (current.turn.startsRequest?.(message)) current.turn.kept.reset();
       result = current.turn.kept.read(
         (current.turn.counted?.(message) ?? true) ? lineBytes : null,
         () => current.turn.onMessage(message, stdin),

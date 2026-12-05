@@ -1046,6 +1046,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
       }
+    } else if (filter?.idleOnly) {
+      const closedKeys = new Set<string>();
+      for (const entry of toClose) {
+        const key = `${entry.client}\u0000${entry.conversationId}`;
+        if (closedKeys.has(key)) continue;
+        closedKeys.add(key);
+        runnerTasks.push(closeRunner(entry.client, entry.conversationId));
+      }
     } else if (!anyInUse) {
       runnerTasks.push(closeRunner(filter?.client, filter?.conversationId));
     }
@@ -2582,7 +2590,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           !prewarm.entry.inUse
         ) {
           await closeLeaseEntry(prewarm.entry);
-          await activeRunner.closeWarm?.(resolvedClient, conversation.id)?.catch(() => undefined);
+          const hasOtherLiveForConversation =
+            running.has(conversation.id) ||
+            [...warmLeases.values()].some((entry) => entry.conversationId === conversation.id);
+          if (!hasOtherLiveForConversation) {
+            await activeRunner.closeWarm?.(resolvedClient, conversation.id)?.catch(() => undefined);
+          }
         }
         return checked;
       } finally {

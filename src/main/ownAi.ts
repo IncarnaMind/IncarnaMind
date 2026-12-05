@@ -61,7 +61,7 @@ import {
   questionOf,
   REFUSED,
 } from "./claudeCodeAsks";
-import { codexStatus, codexStillSignedIn, findCodex, runCodex, sweepCodexRuns } from "./codex";
+import { codexAuthState, codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { deleteCodexThreads, runCodexConversation } from "./codexConversation";
 import { createCodexSharedServerPool } from "./codexSharedServerPool";
 import {
@@ -802,18 +802,33 @@ export function createOwnAi({
         stallMs,
         ...(noted && { processes: noted }),
       };
-      if (
-        request.leaseKey !== undefined &&
-        codexPool.hasWarm(path, request.leaseKey) &&
-        !(await codexStillSignedIn(path, (key) => {
+      if (request.leaseKey !== undefined && codexPool.hasWarm(path, request.leaseKey)) {
+        const auth = await codexAuthState(path, (key) => {
           codexWatchedEnvKeys.add(key);
-        }))
-      ) {
-        await closeWarmPools("codex");
-        invalidateClient("codex");
-        return { kind: "failed", reason: "signed-out" };
+        });
+        if (auth === "signed-out") {
+          await closeWarmPools("codex");
+          invalidateClient("codex");
+          return { kind: "failed", reason: "signed-out" };
+        }
+        if (auth === "custom-provider") {
+          // Account login ended while a custom provider is configured: never reuse an
+          // account-launched warm server; close pooled servers and run fresh with the current key.
+          await closeWarmPools("codex");
+          invalidateClient("codex");
+          return await runCodexConversation(codexArgs);
+        }
+        if (auth === "inconclusive") {
+          // A probe timeout must not kill another Note's busy Codex server.
+          await closeWarmPools("codex", conversation.key);
+          await closeWarmPools("codex", undefined, { idleOnly: true });
+          invalidateClient("codex");
+          return { kind: "failed", reason: "signed-out" };
+        }
       }
-      return request.leaseKey !== undefined
+      const useWarmCodex =
+        request.leaseKey !== undefined && !codexCustomProvider && codexWatchedEnvKeys.size === 0;
+      return useWarmCodex && request.leaseKey !== undefined
         ? await codexPool.run({
             ...codexArgs,
             leaseKey: request.leaseKey,
@@ -1383,6 +1398,7 @@ export function createOwnAi({
   };
   /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
   const codexWatchedEnvKeys = new Set<string>();
+  let codexCustomProvider = false;
   const launchEnvKey = async (client: OwnAiClient): Promise<string> => {
     const env = await processes.environment();
     const extra = extraSearchFolders ? await extraSearchFolders() : [];
@@ -1511,6 +1527,7 @@ export function createOwnAi({
     preflight.invalidate(client);
     if (client === undefined || client === "codex") {
       codexWatchedEnvKeys.clear();
+      codexCustomProvider = false;
     }
     if (client === undefined || client === "opencode") {
       opencodeModeCache.clear();
@@ -1569,11 +1586,16 @@ export function createOwnAi({
       const snap = await syncClientSnapshot(client);
       if (snap.kind !== "found" || !snap.fresh) return false;
       if (client === "codex" && codexPool.size() > 0) {
-        const signedIn = await codexStillSignedIn(snap.path, (key) => {
+        const auth = await codexAuthState(snap.path, (key) => {
           codexWatchedEnvKeys.add(key);
         });
-        if (!signedIn) {
+        if (auth === "signed-out" || auth === "custom-provider") {
           await closeWarmPools("codex");
+          invalidateClient("codex");
+          return false;
+        }
+        if (auth === "inconclusive") {
+          await closeWarmPools("codex", undefined, { idleOnly: true });
           invalidateClient("codex");
           return false;
         }
@@ -1699,65 +1721,81 @@ export function createOwnAi({
         }
       }
       const resolvedPath = snap.kind === "found" ? snap.path : null;
+      const ensurePrewarmCwd = async (): Promise<string> => {
+        if (!keptIn) return tmpdir();
+        await mkdir(keptIn, { recursive: true });
+        return keptIn;
+      };
+      // Keep per-Note abortable OpenCode prewarm outside the shared `preflight.checkStatus` slot
+      // so stopping one Note cannot return `unsupported` to another Note joining the same probe.
+      if (client === "opencode" && warm !== undefined && !(snap.kind === "found" && snap.fresh)) {
+        const path = resolvedPath ?? (await opencode());
+        if (path === null) return { kind: "missing" };
+        if (warm.signal?.aborted) return { kind: "unsupported" };
+        const ver = await opencodeVersion(path);
+        if (warm.signal?.aborted) return { kind: "unsupported" };
+        if (ver.kind === "absent") return { kind: "missing" };
+        if (ver.kind === "unsupported") return { kind: "unsupported" };
+        const prewarmCwd = await ensurePrewarmCwd();
+        if (warm.signal?.aborted) return { kind: "unsupported" };
+        const prewarmed = await acpPool.prewarm({
+          client: "opencode",
+          path,
+          cwd: prewarmCwd,
+          server: warm.server,
+          leaseKey: warm.leaseKey,
+          ...(warm.conversationKey !== undefined && {
+            conversationKey: warm.conversationKey,
+          }),
+          ...(warm.signal !== undefined && { signal: warm.signal }),
+          instructions: warm.instructions,
+          version: ver.version,
+          ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
+          ...(noted !== undefined && { processes: noted }),
+        });
+        if (warm.signal?.aborted) {
+          if (prewarmed.kind === "ready") {
+            await acpPool.close("opencode", warm.conversationKey);
+          }
+          return { kind: "unsupported" };
+        }
+        if (prewarmed.kind === "ready") {
+          const readyVersion = prewarmed.version || ver.version;
+          opencodeVersionId = await binaryStatId(path);
+          startPrewarmOpenCodePermissions(path, prewarmCwd, readyVersion);
+          await preflight.checkStatus("opencode", async () => ({
+            status: { kind: "ready" },
+            version: readyVersion,
+          }));
+          if (snap.kind === "found") preflight.rememberFingerprint("opencode", snap.fingerprint);
+          return { kind: "ready" };
+        }
+      }
       let watchedKeyAdded = false;
       const result = await preflight.checkStatus(client, async () => {
-        const ensurePrewarmCwd = async (): Promise<string> => {
-          if (!keptIn) return tmpdir();
-          await mkdir(keptIn, { recursive: true });
-          return keptIn;
-        };
         if (client === "codex") {
           const path = resolvedPath ?? (await codex());
           return {
             status:
               path === null
                 ? { kind: "missing" }
-                : await codexStatus(path, (key) => {
-                    if (!codexWatchedEnvKeys.has(key)) {
-                      codexWatchedEnvKeys.add(key);
-                      watchedKeyAdded = true;
-                    }
-                  }),
+                : await codexStatus(
+                    path,
+                    (key) => {
+                      if (!codexWatchedEnvKeys.has(key)) {
+                        codexWatchedEnvKeys.add(key);
+                        watchedKeyAdded = true;
+                      }
+                    },
+                    (mode) => {
+                      codexCustomProvider = mode === "custom-provider";
+                    },
+                  ),
           };
         }
         if (client === "opencode") {
           const path = resolvedPath ?? (await opencode());
           if (path === null) return { status: { kind: "missing" } };
-          if (warm !== undefined) {
-            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
-            const ver = await opencodeVersion(path);
-            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
-            if (ver.kind === "absent") return { status: { kind: "missing" } };
-            if (ver.kind === "unsupported") return { status: { kind: "unsupported" } };
-            const prewarmCwd = await ensurePrewarmCwd();
-            if (warm.signal?.aborted) return { status: { kind: "unsupported" } };
-            const prewarmed = await acpPool.prewarm({
-              client: "opencode",
-              path,
-              cwd: prewarmCwd,
-              server: warm.server,
-              leaseKey: warm.leaseKey,
-              ...(warm.conversationKey !== undefined && {
-                conversationKey: warm.conversationKey,
-              }),
-              ...(warm.signal !== undefined && { signal: warm.signal }),
-              instructions: warm.instructions,
-              version: ver.version,
-              ...(acpScratchRoot !== undefined && { scratchRoot: acpScratchRoot }),
-              ...(noted !== undefined && { processes: noted }),
-            });
-            if (warm.signal?.aborted) {
-              if (prewarmed.kind === "ready") {
-                await acpPool.close("opencode", warm.conversationKey);
-              }
-              return { status: { kind: "unsupported" } };
-            }
-            if (prewarmed.kind === "ready") {
-              opencodeVersionId = await binaryStatId(path);
-              startPrewarmOpenCodePermissions(path, prewarmCwd, prewarmed.version || ver.version);
-              return { status: { kind: "ready" }, version: prewarmed.version || ver.version };
-            }
-          }
           const checked = await opencodeStatus(path, undefined, noted, acpScratchRoot);
           if (checked.status.kind === "ready" && checked.version) {
             opencodeVersionId = await binaryStatId(path);

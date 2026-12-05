@@ -427,25 +427,43 @@ export async function findCodex(command: string): Promise<string | null> {
   return found;
 }
 
+export type CodexAuthState = "account" | "custom-provider" | "signed-out" | "inconclusive";
+
 /**
- * Whether Codex still has active sign-in or custom-provider credentials right now, without
- * re-running `--version`. Used before reusing a warm `codex app-server`, which caches auth in memory.
+ * Classifies Codex's live authentication state without re-running `--version`:
+ * - `"account"`: `codex login status` exited 0
+ * - `"custom-provider"`: account login is inactive, but a custom provider's `env_key` is set
+ * - `"inconclusive"`: `codex login status` timed out or could not be read
+ * - `"signed-out"`: confirmed signed out with no ready custom provider
  */
-export async function codexStillSignedIn(
+export async function codexAuthState(
   path: string,
   onEnvKey?: (key: string) => void,
-): Promise<boolean> {
+): Promise<CodexAuthState> {
   const login = await short(path, ["login", "status"]);
-  if (login.kind === "exited" && login.code === 0) return true;
+  if (login.kind === "exited" && login.code === 0) return "account";
+  if (login.kind === "no-answer") return "inconclusive";
   const [userProvider, environment] = await Promise.all([
     readCodexUserProvider(path),
     processes.environment(),
   ]);
   if (isCustomProviderReady(userProvider, environment)) {
     if (userProvider?.provider?.env_key) onEnvKey?.(userProvider.provider.env_key);
-    return true;
+    return "custom-provider";
   }
-  return false;
+  return "signed-out";
+}
+
+/**
+ * Whether Codex still has active sign-in or custom-provider credentials right now, without
+ * re-running `--version`.
+ */
+export async function codexStillSignedIn(
+  path: string,
+  onEnvKey?: (key: string) => void,
+): Promise<boolean> {
+  const state = await codexAuthState(path, onEnvKey);
+  return state === "account" || state === "custom-provider";
 }
 
 /**
@@ -455,6 +473,7 @@ export async function codexStillSignedIn(
 export async function codexStatus(
   path: string,
   onEnvKey?: (key: string) => void,
+  onAuthMode?: (mode: "account" | "custom-provider") => void,
 ): Promise<OwnAiStatus> {
   const version = await short(path, ["--version"]);
   if (version.kind === "absent") return { kind: "missing" };
@@ -465,7 +484,11 @@ export async function codexStatus(
     );
     return { kind: "unsupported" };
   }
-  if (await codexStillSignedIn(path, onEnvKey)) return { kind: "ready" };
+  const auth = await codexAuthState(path, onEnvKey);
+  if (auth === "account" || auth === "custom-provider") {
+    onAuthMode?.(auth);
+    return { kind: "ready" };
+  }
   console.info("Codex isn't signed in here, or didn't say; the check goes by its link.");
   return { kind: "unsupported" };
 }

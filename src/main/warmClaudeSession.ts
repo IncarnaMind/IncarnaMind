@@ -82,6 +82,7 @@ export interface WarmClaudePool {
 export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmClaudePool {
   const idleMs = options.idleMs ?? WARM_CLAUDE_IDLE_MS;
   const sessions = new Map<string, WarmClaudeEntry>();
+  const retiring = new Set<WarmClaudeEntry>();
   const pendingStarts = new Set<PendingClaudeStart>();
 
   const clearIdle = (entry: WarmClaudeEntry) => {
@@ -97,6 +98,7 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
     if (sessions.get(entry.conversationKey) === entry) {
       sessions.delete(entry.conversationKey);
     }
+    retiring.delete(entry);
     entry.closing = (async () => {
       try {
         await entry.proc.close();
@@ -334,9 +336,9 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
         request.onMessage?.(currentInit);
       }
       prompted = true;
+      attachModeListener(stdin);
       writeLine(stdin, claudeUserMessage(request.prompt));
       for (const each of held.splice(0)) send(each.id, each.prompt);
-      attachModeListener(stdin);
     };
 
     const launchPromptIfReady = (stdin: Writable) => {
@@ -351,9 +353,9 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
         });
       }
       prompted = true;
+      attachModeListener(stdin);
       writeLine(stdin, claudeUserMessage(request.prompt));
       for (const each of held.splice(0)) send(each.id, each.prompt);
-      attachModeListener(stdin);
     };
 
     let reusable = true;
@@ -686,6 +688,7 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
           if (conversationKey !== undefined && key !== conversationKey) continue;
           if (entry.busy) {
             sessions.delete(key);
+            retiring.add(entry);
           } else {
             toClose.push(entry);
           }
@@ -697,13 +700,16 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
         (each) => conversationKey === undefined || each.conversationKey === conversationKey,
       );
       for (const each of matchingPending) each.cancelled = true;
-      const toClose =
-        conversationKey !== undefined
-          ? (() => {
-              const entry = sessions.get(conversationKey);
-              return entry ? [entry] : [];
-            })()
-          : [...sessions.values()];
+      const toClose: WarmClaudeEntry[] = [];
+      if (conversationKey !== undefined) {
+        const entry = sessions.get(conversationKey);
+        if (entry) toClose.push(entry);
+        for (const retired of retiring) {
+          if (retired.conversationKey === conversationKey) toClose.push(retired);
+        }
+      } else {
+        toClose.push(...sessions.values(), ...retiring);
+      }
       await Promise.all([
         ...toClose.map((entry) => closeEntry(entry)),
         ...matchingPending.map((each) => each.done),
@@ -711,8 +717,13 @@ export function createWarmClaudePool(options: { idleMs?: number } = {}): WarmCla
       if (conversationKey !== undefined) {
         const residual = sessions.get(conversationKey);
         if (residual) await closeEntry(residual);
+        await Promise.all(
+          [...retiring]
+            .filter((entry) => entry.conversationKey === conversationKey)
+            .map((entry) => closeEntry(entry)),
+        );
       } else {
-        await Promise.all([...sessions.values()].map((entry) => closeEntry(entry)));
+        await Promise.all([...sessions.values(), ...retiring].map((entry) => closeEntry(entry)));
       }
     },
 

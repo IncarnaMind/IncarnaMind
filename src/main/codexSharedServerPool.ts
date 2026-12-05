@@ -56,6 +56,8 @@ export function createCodexSharedServerPool(
 ): CodexSharedServerPool {
   const idleMs = options.idleMs ?? WARM_CODEX_IDLE_MS;
   const servers = new Map<string, PooledCodexServer>();
+  const retiring = new Set<PooledCodexServer>();
+  const startingKeys = new Set<string>();
   const pendingStarts = new Set<PendingCodexStart>();
 
   const clearIdle = (entry: PooledCodexServer) => {
@@ -69,6 +71,7 @@ export function createCodexSharedServerPool(
     if (entry.closing !== null) return entry.closing;
     clearIdle(entry);
     if (servers.get(entry.key) === entry) servers.delete(entry.key);
+    retiring.delete(entry);
     entry.closing = entry.handle.proc.close();
     return entry.closing;
   };
@@ -160,28 +163,34 @@ export function createCodexSharedServerPool(
   return {
     async run(request) {
       const key = `${request.path}\u0000${request.leaseKey}`;
-      let entry = servers.get(key);
-      if (entry) {
-        if (entry.busy) {
-          // One turn at a time per pooled server; a concurrent turn runs isolated one-shot.
-          return runCodexConversation(request);
-        }
-        if (!entry.handle.proc.alive()) {
-          await closeEntry(entry);
-          entry = undefined;
-        } else {
-          clearIdle(entry);
-          entry.busy = true;
-          entry.activeConversation = request.conversationKey;
-        }
+      if (startingKeys.has(key)) {
+        return runCodexConversation(request);
       }
-      if (!entry) {
-        const spawned = await spawnServer(key, request.conversationKey, request);
-        if (spawned === null) {
-          if (request.signal.aborted) throw request.signal.reason;
-          return { kind: "failed", reason: "other" };
+      let entry = servers.get(key);
+      if (entry?.busy) {
+        // One turn at a time per pooled server; a concurrent turn runs isolated one-shot.
+        return runCodexConversation(request);
+      }
+      if (entry?.handle.proc.alive()) {
+        clearIdle(entry);
+        entry.busy = true;
+        entry.activeConversation = request.conversationKey;
+      } else {
+        startingKeys.add(key);
+        try {
+          if (entry) {
+            await closeEntry(entry);
+            entry = undefined;
+          }
+          const spawned = await spawnServer(key, request.conversationKey, request);
+          if (spawned === null) {
+            if (request.signal.aborted) throw request.signal.reason;
+            return { kind: "failed", reason: "other" };
+          }
+          entry = spawned;
+        } finally {
+          startingKeys.delete(key);
         }
-        entry = spawned;
       }
       entry.conversations.add(request.conversationKey);
       const threadsBefore = new Set(entry.handle.openThreads.keys());
@@ -239,6 +248,7 @@ export function createCodexSharedServerPool(
           if (conversationKey !== undefined && !entry.conversations.has(conversationKey)) continue;
           if (entry.busy) {
             servers.delete(key);
+            retiring.add(entry);
           } else {
             toClose.push(entry);
           }
@@ -252,7 +262,7 @@ export function createCodexSharedServerPool(
       for (const each of matchingPending) each.cancelled = true;
       if (conversationKey !== undefined) {
         const toClose: PooledCodexServer[] = [];
-        for (const entry of [...servers.values()]) {
+        for (const entry of [...servers.values(), ...retiring]) {
           if (!entry.conversations.has(conversationKey)) continue;
           entry.conversations.delete(conversationKey);
           const threads = entry.conversationThreads.get(conversationKey);
@@ -272,11 +282,11 @@ export function createCodexSharedServerPool(
         return;
       }
       await Promise.all([
-        ...[...servers.values()].map((entry) => closeEntry(entry)),
+        ...[...servers.values(), ...retiring].map((entry) => closeEntry(entry)),
         ...matchingPending.map((each) => each.done),
       ]);
       // Close any server that raced into the map before cancellation settled.
-      await Promise.all([...servers.values()].map((entry) => closeEntry(entry)));
+      await Promise.all([...servers.values(), ...retiring].map((entry) => closeEntry(entry)));
     },
 
     size: () => servers.size,
