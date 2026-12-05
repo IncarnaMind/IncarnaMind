@@ -312,7 +312,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
         {
           ...(tabId !== undefined && { tabId }),
           ...(seeded && { conversationId }),
-          ...(pairingId !== "" && { pairingId }),
+          ...(conversationId !== null && pairingId !== "" && { pairingId }),
           ...(going && { intoRunning: true }),
           ...(now && { now: true }),
         },

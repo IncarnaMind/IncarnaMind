@@ -13,9 +13,15 @@ import type { Writable } from "node:stream";
 import { stopProcessTree } from "../core/execution";
 import { pathFolders } from "./agentPlaces";
 import type { KeptBytes } from "./keptBytes";
-import { createLoginShellProcesses } from "./processes";
+import { createLoginShellProcesses, type LoginShellOptions } from "./processes";
 
-export const processes = createLoginShellProcesses();
+export let processes = createLoginShellProcesses();
+
+/** Replaces the login-shell launcher (e.g., in tests pointing at a temporary login profile). */
+export function resetProcesses(options?: LoginShellOptions): typeof processes {
+  processes = createLoginShellProcesses(options);
+  return processes;
+}
 
 /** How long a short command (its version, its sign-in) may take before it counts as no answer. */
 const SHORT_MS = 15_000;

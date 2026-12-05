@@ -6756,6 +6756,8 @@ export const en = {
   "error.firstRun.work": "Those aren’t kinds of work the setup asks about.",
   "error.firstRun.noPicks": "There are no picks to send.",
   "error.agent.proposeChoice": "Whether an agent may propose changes must be true or false.",
+  "error.agent.unknownProgram": "Unknown command-line AI program.",
+  "error.agent.enabledChoice": "Whether a program is enabled must be true or false.",
   "error.agent.nameTooLong": "An agent’s name can be at most {max} characters.",
   "error.agent.nameTaken": "An agent named “{name}” is already connected.",
   "error.agent.noFolders": "Choose at least one Folder for the agent to read.",
@@ -9682,6 +9684,34 @@ export const en = {
     "Disconnect all {count}? What they wrote in IncarnaMind stays.",
   "agents.settings.disconnectAll.confirm": "Disconnect all",
   "agents.settings.disconnectAll.keep": "Keep them",
+  // Settings → AI → command-line AI programs (tick to use, optional external setup).
+  "agents.programs.foundTitle": "On this computer",
+  "agents.programs.foundCount.one": "1 detected",
+  "agents.programs.foundCount.other": "{count} detected",
+  "agents.programs.refresh": "Refresh",
+  "agents.programs.refreshing": "Refreshing…",
+  "agents.programs.notFoundTitle": "Available to install",
+  "agents.programs.notFoundCount.one": "1 program",
+  "agents.programs.notFoundCount.other": "{count} programs",
+  "agents.programs.notFoundDetail": "Not found on this computer.",
+  "agents.programs.installLink": "Install",
+  "agents.programs.toggleAria": "Use {agent} in IncarnaMind",
+  "agents.programs.consent.claude":
+    "Checks and note requests run Claude Code in the background on your Claude plan or API key. It can read your Documents and notes and write or edit notes; what it reads goes to its AI model.",
+  "agents.programs.consent.codex":
+    "Checks and note requests run Codex in the background on your ChatGPT plan or API key. It can read your Documents and notes and write or edit notes; what it reads goes to its AI model.",
+  "agents.programs.consent.opencode":
+    "Note requests run OpenCode in the note’s conversation and can read your Documents and write or edit notes. With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
+  "agents.programs.consent.qwen":
+    "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
+  "agents.programs.consent.kimi":
+    "Note requests run Kimi Code in the note’s conversation; ask for a check there. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
+  "agents.programs.external.title": "Also use IncarnaMind from {agent} itself",
+  "agents.programs.external.configured": "Set up",
+  "agents.programs.checksOnly": "Used for checks",
+  "agents.programs.external.detail": "Adds IncarnaMind to {agent} settings and installs its Skill.",
+  "agents.programs.external.setupButton": "Set up in {agent}…",
+  "agents.programs.otherAppsTitle": "Other AI apps",
   "agents.setup.bundle": "One click: Claude opens to install it",
   "agents.setup.link": "One click: {agent} opens to install it",
   "agents.setup.file": "IncarnaMind adds itself to the settings of {agent}",
@@ -10575,6 +10605,7 @@ export const en = {
   "noteAsk.action.edit": "Change it",
   "noteAsk.action.explain": "Explain this",
   "noteAsk.problem.signed-out": "{agent} isn’t signed in on this computer.",
+  "noteAsk.problem.missing": "{agent} isn’t installed on this computer.",
   "noteAsk.signIn": "Sign in",
   "noteAsk.tryAgain": "Try again",
   "noteAsk.problem.too-old":

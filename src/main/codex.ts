@@ -394,6 +394,14 @@ async function prepareProviderLaunch(
     );
     return null;
   }
+  if (
+    userProvider.provider?.env_key &&
+    !environment[userProvider.provider.env_key] &&
+    !userProvider.provider.experimental_bearer_token
+  ) {
+    console.info("Codex custom provider API key is missing; the check did not start.");
+    return null;
+  }
   const tomlConfig = serializeCodexProviderConfig(userProvider);
   if (tomlConfig === null) {
     console.info("Codex custom provider configuration could not be serialized safely.");
@@ -423,7 +431,10 @@ export async function findCodex(command: string): Promise<string | null> {
  * Whether Codex can run a check here: `--version` at least LOWEST_CODEX and `codex login status`
  * exiting 0, nothing else of what they print read. Anything else is "unsupported", for the link.
  */
-export async function codexStatus(path: string): Promise<OwnAiStatus> {
+export async function codexStatus(
+  path: string,
+  onEnvKey?: (key: string) => void,
+): Promise<OwnAiStatus> {
   const version = await short(path, ["--version"]);
   if (version.kind === "absent") return { kind: "missing" };
   const found = version.kind === "exited" ? version.out.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
@@ -439,7 +450,10 @@ export async function codexStatus(path: string): Promise<OwnAiStatus> {
     readCodexUserProvider(path),
     processes.environment(),
   ]);
-  if (isCustomProviderReady(userProvider, environment)) return { kind: "ready" };
+  if (isCustomProviderReady(userProvider, environment)) {
+    if (userProvider?.provider?.env_key) onEnvKey?.(userProvider.provider.env_key);
+    return { kind: "ready" };
+  }
   console.info("Codex isn't signed in here, or didn't say; the check goes by its link.");
   return { kind: "unsupported" };
 }

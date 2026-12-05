@@ -172,6 +172,7 @@ describe("own-AI note conversation state lives in the core", () => {
         return status;
       },
     );
+    run.adapter.preflightFresh = async () => status.kind === "ready";
     const { core, claude, noteA, events, reopen } = await setup(run.adapter);
 
     const startA = await core.askInNote({
