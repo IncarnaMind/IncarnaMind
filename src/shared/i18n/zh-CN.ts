@@ -9584,8 +9584,7 @@ export const zhCN = {
     "AI 没有发来可用的文字。可以让 AI 写出替换内容，或删除该段落。",
   "noteColumn.writeProblem.markup": "AI 把工具指令写进了草稿。可以让 AI 只发送要写进笔记的内容。",
   "noteColumn.writeProblem.formula": "AI 把引用放进了公式。可以让 AI 把引用移到公式旁边。",
-  "noteColumn.writeProblem.citation":
-    "AI 发来的引用或参考内容无法放入笔记。可以让 AI 把引用放到对应文字后面。",
+  "noteColumn.writeProblem.citation": "AI 发来的引用无法使用。可以让 AI 把引用放到对应文字后面。",
   "noteColumn.writeProblem.preserve-text":
     "这项修改会删掉你写的文字。可以让 AI 修改段落时保留这些文字。",
   "noteColumn.writeProblem.table":

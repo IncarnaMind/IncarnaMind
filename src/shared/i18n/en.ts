@@ -10263,7 +10263,7 @@ export const en = {
   "noteColumn.writeProblem.preserve-text":
     "The change would remove text you wrote. Ask the AI to keep that text in the revised paragraph.",
   "noteColumn.writeProblem.table":
-    "The AI sent a table change the note couldn’t use. Ask it to edit a specific row or column.",
+    "The AI’s table edit couldn’t be applied. Ask it to edit a specific row or column.",
   "noteColumn.writeProblem.visual":
     "The AI couldn’t add or replace an image or chart. Ask it to try that change on its own.",
   "noteColumn.writeProblem.figure":
@@ -10277,7 +10277,7 @@ export const en = {
   "noteColumn.writeProblem.unavailable":
     "The AI couldn’t access the note or a source. Check what’s shared, then try again.",
   "noteColumn.writeProblem.connection":
-    "This AI’s connection doesn’t allow the change right now. Check its access in Settings and try again.",
+    "This AI can’t change notes right now. Check its access in Settings and try again.",
   "noteColumn.writeProblem.invalid":
     "The AI sent a change the note couldn’t use. Ask for a specific edit to the affected text.",
   "noteColumn.writeProblem.failed":
