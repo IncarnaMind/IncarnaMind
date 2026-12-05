@@ -190,7 +190,6 @@ rl.on("line", (line) => {
           },
           signal: new AbortController().signal,
           maxBytes: 1024 * 1024,
-          maxReplyChars: 4000,
           stallMs: 10_000,
         });
 
@@ -225,7 +224,6 @@ rl.on("line", (line) => {
               },
               signal: new AbortController().signal,
               maxBytes: 1024 * 1024,
-              maxReplyChars: 4000,
               stallMs: 10_000,
               scratchRoot: dir,
               inspectPermissions: async () => null,
@@ -248,7 +246,6 @@ rl.on("line", (line) => {
               },
               signal: new AbortController().signal,
               maxBytes: 1024 * 1024,
-              maxReplyChars: 4000,
               stallMs: 10_000,
             }),
         },
@@ -269,7 +266,6 @@ rl.on("line", (line) => {
               },
               signal: new AbortController().signal,
               maxBytes: 1024 * 1024,
-              maxReplyChars: 4000,
               stallMs: 10_000,
             }),
         },

@@ -270,6 +270,8 @@ const CLIENT_DEFINITIONS = [
     name: "OpenCode",
     setup: "command",
     noteConversation: true,
+    sealedCheck: true,
+    waitsForToolsListed: true,
     installUrl: "https://opencode.ai/docs/",
     command: (launch, platform) =>
       [

@@ -17,6 +17,7 @@ import {
   type NoteCitation,
 } from "../../core/api";
 import { citationNode, type MarkJSON, type NodeJSON } from "../../shared/blockJson";
+import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationState, type LiveDocument } from "../../shared/citations";
 import type { NoteFooting } from "../../shared/claimChecks";
 import { readMindCheck } from "../../shared/mindCheck";
@@ -223,7 +224,7 @@ export function replyBlocksToInsert(
 ): { blocks: NodeJSON[]; checkRun: MindCheckRun | null } {
   const parsed = parseReplyContent(reply, citations, checkDoc);
   return {
-    blocks: withFreshClaimIds(parsed.blocks),
+    blocks: withFreshClaimIds(placeCitationsInBlocks(parsed.blocks).blocks),
     checkRun: parsed.checkRun,
   };
 }
