@@ -13,8 +13,16 @@ import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { stopProcessTree } from "../core/execution";
 import { pathFolders } from "./agentPlaces";
+import { OutputTooLargeError, StalledError, UnreadableLineError } from "./agentStreamErrors";
 import type { KeptBytes } from "./keptBytes";
 import { createLoginShellProcesses, type LoginShellOptions } from "./processes";
+
+export {
+  MAX_LINE_BYTES,
+  OutputTooLargeError,
+  StalledError,
+  UnreadableLineError,
+} from "./agentStreamErrors";
 
 export let processes = createLoginShellProcesses();
 
@@ -186,36 +194,6 @@ export async function drained(
     `${agent}'s output stayed open after it was stopped, so IncarnaMind stopped reading it.`,
   );
 }
-
-/** The run got nowhere for as long as `stallMs`, and was stopped. */
-export class StalledError extends Error {
-  constructor(agent: string) {
-    super(`${agent} made no progress for too long, so the request was stopped.`);
-    this.name = "StalledError";
-  }
-}
-
-/** A line of the run's stream wasn't JSON. */
-export class UnreadableLineError extends Error {
-  constructor(agent: string) {
-    super(`${agent} returned an unreadable result.`);
-    this.name = "UnreadableLineError";
-  }
-}
-
-/** The run kept more of one request than `kept` may hold, or printed a line longer than `lineMaxBytes`, and was stopped. */
-export class OutputTooLargeError extends Error {
-  constructor(agent: string) {
-    super(`${agent} printed more than IncarnaMind keeps of one request.`);
-    this.name = "OutputTooLargeError";
-  }
-}
-
-/**
- * The longest one line of a working run may be: what reading it holds at once, whether IncarnaMind
- * keeps any of it or not. Pictures in a Tool's result come whole on one line, a few hundred KiB each.
- */
-export const MAX_LINE_BYTES = 64 * 1024 * 1024;
 
 /** How long a run asked to end may take to end what it started, before all of it is killed. */
 const END_GRACE_MS = 2_000;
@@ -485,6 +463,7 @@ export interface JsonLines<T> {
   kept: KeptBytes;
   /** The longest one line may be, counted or not: what reading it holds at once. */
   lineMaxBytes: number;
+  unreadable?(line: string): void;
   /**
    * Whether IncarnaMind keeps a message whole, or near enough, past reading it (#3955): as a
    * question, a step or the reply. Every message counts unless this says no; of one it says no to,
@@ -585,6 +564,7 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
       try {
         message = object(JSON.parse(line));
       } catch {
+        run.unreadable?.(line);
         throw new UnreadableLineError(agent);
       }
       if (run.progressed?.(message) ?? true) heard = performance.now();
@@ -622,6 +602,7 @@ export interface PersistentJsonTurn<T> {
   signal: AbortSignal;
   kept: KeptBytes;
   lineMaxBytes: number;
+  unreadable?(line: string): void;
   counted?(message: Record<string, unknown>): boolean;
   startsRequest?(message: Record<string, unknown>): boolean;
   stallMs?: number;
@@ -796,6 +777,7 @@ export function openPersistentJsonProcess(
     try {
       message = object(JSON.parse(line));
     } catch {
+      current.turn.unreadable?.(line);
       failActive(new UnreadableLineError(agent));
       return;
     }

@@ -441,6 +441,27 @@ async function run(message) {
   const sayText = (text) =>
     say({ type: "assistant", message: { content: [{ type: "text", text }] } });
   const inNote = /^In their (?:untitled )?note\b/.test(prompt);
+  if (inNote && mode === "request-trace") {
+    process.stderr.write(`Scripted diagnostic ${process.env.INCARNAMIND_TEST_TRACE_VALUE}\n`);
+    say({ type: "stream_event", event: { type: "message_start", message: { id: "model-1" } } });
+    say({
+      type: "assistant",
+      message: {
+        id: "model-1",
+        content: [{ type: "thinking", thinking: "Scripted reasoning" }],
+        usage: { input_tokens: 10 },
+      },
+    });
+    sayText("Reading the harbour report.");
+    await use("read_passages", { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT });
+    await ownCall({
+      tool_name: "Bash",
+      input: { command: "echo scripted", description: "Check the script" },
+    });
+    await agent.close();
+    end("Scripted reply.");
+    return;
+  }
   if (inNote && mode === "queue-step") {
     let asked = askedIn(prompt);
     const takeSent = () => {

@@ -8196,50 +8196,11 @@ export function createCore(adapters: CoreAdapters): Core {
   const noteCheckShares = createNoteCheckShares();
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
+    ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
-    checkGrant: (
-      pairingId,
-      mindId,
-      stopped,
-      share,
-      called,
-      onRepeated,
-      runPrefix,
-      stoppedFor,
-      onShareTask,
-    ) =>
-      agents.checkGrant(
-        pairingId,
-        mindId,
-        stopped,
-        share,
-        called,
-        onRepeated,
-        runPrefix,
-        stoppedFor,
-        onShareTask,
-      ),
+    checkGrant: agents.checkGrant,
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
-    replyCheckGrant: (
-      pairingId,
-      turnId,
-      scopeMindId,
-      stopped,
-      called,
-      onRepeated,
-      runPrefix,
-      stoppedFor,
-    ) =>
-      agents.replyCheckGrant(
-        pairingId,
-        turnId,
-        scopeMindId,
-        stopped,
-        called,
-        onRepeated,
-        runPrefix,
-        stoppedFor,
-      ),
+    replyCheckGrant: agents.replyCheckGrant,
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
@@ -8330,6 +8291,7 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
+    ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     db,
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
@@ -8542,19 +8504,16 @@ export function createCore(adapters: CoreAdapters): Core {
     void claudeCodeInstall.onLocalOnlyChanged();
   };
   // A connection's conversations go with the connection, and with its consent to start it (ADR-0034).
-  const forgetConversations = (pairingId: string) =>
-    ownAiConversations
-      .forgetPairing(pairingId)
-      .catch((error: unknown) =>
-        console.error("A Note's conversation couldn't be deleted:", error),
-      );
   agents.watch({
     connected: () => undefined,
-    disconnected: (pairingId, disconnectOptions) => {
+    disconnected: async (pairingId, disconnectOptions) => {
       ownAiConversations.invalidatePreflight();
-      return disconnectOptions?.keepConversations
-        ? ownAiConversations.stopPairing(pairingId)
-        : forgetConversations(pairingId);
+      await Promise.all([
+        disconnectOptions?.keepConversations
+          ? ownAiConversations.stopPairing(pairingId)
+          : ownAiConversations.forgetPairing(pairingId),
+        adapters.requestTraces?.removePairing(pairingId),
+      ]);
     },
   });
   events.on("dataFlows.changed", () => {
@@ -10164,6 +10123,7 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.dropPurged(),
         canvases.dropPurged(),
         ownAiConversations.dropPurged(),
+        ...purged.map((mindId) => adapters.requestTraces?.remove(mindId)),
       ]);
       await keptDecks.dropGone(documentLive);
       transcripts?.dropPurged();
