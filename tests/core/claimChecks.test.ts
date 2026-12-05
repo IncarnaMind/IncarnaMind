@@ -2699,6 +2699,12 @@ describe("Library field in check prompts and replies (#2525)", () => {
       expect(how.match(/^- nothing to check:/gm)).toHaveLength(1);
       expect(how).not.toContain("- What is the writer's own");
       expect(how.indexOf("- own view:")).toBeLessThan(how.indexOf("Decide one verdict:"));
+      expect(how).toContain(
+        "A sentence that states what currency, unit or scale the Documents use for their figures is a factual claim about the Documents, never nothing to check.",
+      );
+      expect(how).toContain(
+        "a fact about the world stated there, such as what a standard or rule requires, a date, a period or a figure, is still checked against the Documents",
+      );
     }
     expect(judgingRules()).toContain("- What is the writer's own");
     expect(judgingRules().match(/^- own view:/gm)).toHaveLength(1);
