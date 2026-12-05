@@ -499,6 +499,16 @@ describe.each(["en", "zh-CN"] as const)(
       expect(text).toContain(said.waiting);
       expect(text).not.toContain(said.cloud);
     });
+
+    test("while transcription service status is still loading, Privacy shows the shorter text until status is known", async () => {
+      setUp(language, "soniox", false);
+      await act(async () =>
+        root?.render(createElement(PrivacyMeetings, { services: { state: "loading" } })),
+      );
+      const text = container.textContent ?? "";
+      expect(text).toContain(said.told);
+      expect(text).not.toContain(said.cloud);
+    });
   },
 );
 

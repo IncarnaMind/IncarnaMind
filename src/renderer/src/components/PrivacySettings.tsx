@@ -248,12 +248,13 @@ export function MeetingsPrivacyNote({ services }: { services: ServicesView }) {
   const t = useT();
   const localMode = useAppStore((state) => state.embedding?.localOnly === true);
   const waiting = useWordsWaiting(services);
+  const showWords = services.state === "ready" && !waiting && !localMode;
   return (
     <div data-testid="meetings-privacy-note" role="note">
       <SettingsSection title={t("settings.pages.meetings")}>
         <SettingsHelp className="flex flex-col gap-1.5">
           <p>{t("meetings.summary.disclosure")}</p>
-          <p>{t(waiting || localMode ? "privacy.meetings.wordsHere" : "privacy.meetings.words")}</p>
+          <p>{t(showWords ? "privacy.meetings.words" : "privacy.meetings.wordsHere")}</p>
         </SettingsHelp>
       </SettingsSection>
     </div>

@@ -95,7 +95,6 @@ test("meetings: clean meeting start shows no error, error notices clear recordin
     const noticeBox1300 = await notice.boundingBox();
     const footBox1300 = await foot.boundingBox();
 
-    // Open the Transcript sheet while the notice is still showing and verify Hide stays clear at both widths.
     await pointAndClick(window, window.getByTestId("meeting-foot-transcript"));
     const sheet = window.getByTestId("meeting-sheet");
     await expect(sheet).toBeVisible();
@@ -141,7 +140,6 @@ test("meetings: clean meeting start shows no error, error notices clear recordin
       "notice must not cover transcript Hide button at 900px",
     ).toBe(false);
 
-    // Click Hide directly with the notice still showing, then reopen for transcript theme verification.
     await pointAndClick(window, hideBtn);
     await expect(sheet).toHaveCount(0);
     await pointAndClick(window, notice.getByTestId("error-notice-dismiss"));
@@ -336,7 +334,6 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
     await pointAndClick(window, connectBtn);
     await expect(window.getByTestId("settings-page-ai")).toBeVisible();
 
-    // Connect Claude Code, then return to Settings › Meetings: summary picker offers it directly with Allow/Cancel consent before saving.
     const claudeId = await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.setAgentsEnabled(true);
@@ -355,7 +352,6 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
     await expect(consent).toContainText("Claude Code receives newly confirmed transcript lines");
     await shot(window, "meetings-summary-consent-en-light-1300");
 
-    // Nothing is saved before Allow.
     const beforeAllow = await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       return (await bridge.getSettings()).device;
@@ -384,7 +380,6 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
     await setAppearance("light");
     await shot(window, "meetings-summary-consent-zh-light-1300");
 
-    // Cancel leaves Automatic meeting summary Off and saves nothing.
     await pointAndClick(window, meetingsConnected.getByTestId("meeting-summary-cancel"));
     await expect(consent).toHaveCount(0);
     await expect(route).toHaveValue("");
@@ -395,7 +390,6 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
     expect(afterCancel.meetingSummaryRoute).toBeNull();
     expect(afterCancel.meetingNotesAgentId).toBeNull();
 
-    // Allow saves both meetingSummaryRoute and meetingNotesAgentId.
     await setLanguage(window, "en");
     await route.selectOption(claudeId);
     await pointAndClick(window, meetingsConnected.getByTestId("meeting-summary-allow"));
@@ -413,16 +407,16 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
       )
       .toEqual({ summary: claudeId, notes: claudeId });
 
-    // Disconnecting the chosen AI names it in both rows and offers Connect your AI with no disabled picker.
     await window.evaluate(async (id) => {
       await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.disconnectAgent(id);
     }, claudeId);
     await expect(meetingsConnected.getByTestId("meeting-summary-unavailable")).toHaveText(
       "Claude Code isn’t connected.",
     );
-    await expect(meetingsConnected.getByLabel("AI for meeting notes")).toContainText(
-      "Claude Code (not connected)",
-    );
+    const notesAgentSelect = meetingsConnected.getByLabel("AI for meeting notes");
+    await expect(notesAgentSelect).toContainText("Claude Code (not connected)");
+    await expect(notesAgentSelect.locator(`option[value="${claudeId}"]`)).toBeDisabled();
+    await expect(meetingsConnected.getByTestId("meeting-notes-agent-connect-ai")).toBeVisible();
     await expect(meetingsConnected.getByTestId("meeting-summary-connect-ai")).toBeVisible();
     await expect(meetingsConnected.getByTestId("meeting-summary-route")).toHaveCount(0);
     await shot(window, "meetings-summary-unavailable-en-light-1300");

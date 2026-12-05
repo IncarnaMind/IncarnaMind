@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { meetingSummaryModelRoute } from "../../../../shared/meetingSummary";
 import { useDisconnectedAgentNames } from "../../agentNote";
 import { useAgentsToAskRead, useReadAgentsToAsk } from "../../askYourAi";
@@ -25,7 +25,27 @@ export function MeetingSummarySetting() {
   const openSettings = useAppStore((state) => state.openSettings);
   const readiness = useAppStore((state) => state.chatReadiness);
   const nameOf = useModelNames();
-  const [pendingRoute, setPendingRoute] = useState<string | null>(null);
+  const savedNotesAgentId = notesAgentId ?? null;
+  const [pendingState, setPendingState] = useState<{
+    route: string;
+    savedSelected: string;
+    savedNotesAgentId: string | null;
+  } | null>(null);
+  const pendingRoute =
+    pendingState &&
+    pendingState.savedSelected === selected &&
+    pendingState.savedNotesAgentId === savedNotesAgentId
+      ? pendingState.route
+      : null;
+
+  useEffect(() => {
+    setPendingState((current) =>
+      current &&
+      (current.savedSelected !== selected || current.savedNotesAgentId !== savedNotesAgentId)
+        ? null
+        : current,
+    );
+  }, [selected, savedNotesAgentId]);
 
   const builtIn =
     readiness?.ready && readiness.consent !== "needed"
@@ -87,23 +107,23 @@ export function MeetingSummarySetting() {
 
   const choose = (value: string) => {
     if (value === "") {
-      setPendingRoute(null);
+      setPendingState(null);
       void update({ device: { meetingSummaryRoute: null } });
       return;
     }
     if (activeOption?.route === value) {
-      setPendingRoute(null);
+      setPendingState(null);
       return;
     }
     if (options.some((opt) => opt.route === value)) {
-      setPendingRoute(value);
+      setPendingState({ route: value, savedSelected: selected, savedNotesAgentId });
     }
   };
 
   const allow = () => {
     if (!pending) return;
     const chosen = pending;
-    setPendingRoute(null);
+    setPendingState(null);
     void update({
       device: {
         meetingNotesAgentId: chosen.kind === "agent" ? chosen.route : null,
@@ -225,7 +245,7 @@ export function MeetingSummarySetting() {
             <button
               type="button"
               data-testid="meeting-summary-cancel"
-              onClick={() => setPendingRoute(null)}
+              onClick={() => setPendingState(null)}
               className={buttonStyle("secondary", "sm")}
             >
               {t("meetings.summary.cancel")}
