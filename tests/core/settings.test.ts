@@ -77,6 +77,7 @@ describe("Settings", () => {
         monthlyCap: null,
         webSearch: false,
         keepWebPageLook: false,
+        citationNumbers: false,
         taskNotifications: true,
         recentCitationStyles: [],
         newMindStyle: { font: "default", size: "default" },
@@ -224,6 +225,7 @@ describe("Settings", () => {
       monthlyCap: null,
       webSearch: false,
       keepWebPageLook: false,
+      citationNumbers: false,
       taskNotifications: true,
       recentCitationStyles: [],
       newMindStyle: { font: "default", size: "default" },
@@ -290,6 +292,23 @@ describe("Settings", () => {
 
     const after = startCore(dataDir);
     expect((await after.getSettings()).user.taskNotifications).toBe(false);
+    after.close();
+  });
+
+  test("Citation numbers stay hidden until the User shows them, for every Note and after a restart (#4155)", async () => {
+    const dataDir = await createTempDataFolder();
+    const before = startCore(dataDir);
+    expect((await before.getSettings()).user.citationNumbers).toBe(false);
+    expect(
+      (await before.updateSettings({ user: { citationNumbers: true } })).user.citationNumbers,
+    ).toBe(true);
+    await expect(
+      before.updateSettings({ user: { citationNumbers: "yes" as unknown as boolean } }),
+    ).rejects.toThrow(InvalidInputError);
+    before.close();
+
+    const after = startCore(dataDir);
+    expect((await after.getSettings()).user.citationNumbers).toBe(true);
     after.close();
   });
 
@@ -601,6 +620,7 @@ describe("Settings", () => {
         monthlyCap: { amount: 20, currency: "USD" },
         webSearch: true,
         keepWebPageLook: true,
+        citationNumbers: true,
         newMindStyle: { font: { family: "Georgia" }, size: "large" },
         meetingWords: ["Priya Raman", "星河科技"],
         transcriptScript: "traditional",
@@ -627,6 +647,7 @@ describe("Settings", () => {
         monthlyCap: { amount: 20, currency: "USD" },
         webSearch: true,
         keepWebPageLook: true,
+        citationNumbers: true,
         taskNotifications: true,
         recentCitationStyles: [],
         newMindStyle: { font: { family: "Georgia" }, size: "large" },

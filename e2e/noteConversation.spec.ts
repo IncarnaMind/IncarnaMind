@@ -78,6 +78,12 @@ const starts = () =>
     (text) => text.split("\n").filter(Boolean),
     () => [],
   );
+/** How many requests the stand-in began, in a run started for one or kept from the one before. */
+const requestsBegun = () =>
+  readFile(join(bin, "mode.requests"), "utf8").then(
+    (text) => text.split("\n").filter(Boolean).length,
+    () => 0,
+  );
 const stepTo = (n: number) => writeFile(join(bin, "mode.step"), String(n));
 
 const INTERVIEWS: [string, string][] = [
@@ -363,8 +369,9 @@ test("the model in the box comes with the first request's run, and the one chose
     await window.keyboard.type("And when?");
     await window.keyboard.press("Enter");
     await ended(window, mindId, before);
-    // The same Claude Code: its sign-in is asked again, its version not.
-    expect((await starts()).slice(3)).toEqual(["auth status", "run --model haiku"]);
+    // The same Claude Code: neither its sign-in nor its version is asked again (#4088), and the model
+    // chosen starts a run of its own.
+    expect((await starts()).slice(3)).toEqual(["run --model haiku"]);
     // Claude Code named the model it answered on: the one chosen.
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     const reply = group.getByTestId("note-column-reply").last();
@@ -701,8 +708,16 @@ test("a sent quote leaves the input, a request that can't start keeps the words 
     await selectLastWord();
     await expect(quote).toContainText("weekdays.");
 
-    // Signed out: nothing is sent, the words stay, and the line has Sign in, in both languages.
+    // Signed out since the request before: its sign-in isn't asked again (#4088), so the request
+    // runs and finds it. Then the next asks first: nothing is sent, the words stay, and the line
+    // has Sign in, in both languages.
     await nextRun("signed-out");
+    before = (await outcomesOf(window, mindId)).length;
+    await send("Shorter, please");
+    await ended(window, mindId, before);
+    await expect(problem).toContainText("Claude Code isn’t signed in on this computer.");
+    await selectLastWord();
+    await expect(quote).toContainText("weekdays.");
     await send("Make it shorter");
     const signIn = group.getByTestId("note-ask-sign-in");
     await expect(problem).toContainText("Claude Code isn’t signed in on this computer.");
@@ -941,7 +956,7 @@ test("while a run goes the input's round button is Stop with nothing typed and S
     await expect(replies.nth(0)).toContainText(`Answered: ${first}`);
     await expect(replies.nth(1)).toContainText(`Answered: ${later}`);
     await expect(replies.nth(2)).toContainText(`Answered: ${last}`);
-    expect((await starts()).filter((each) => each.startsWith("run"))).toHaveLength(3);
+    expect(await requestsBegun()).toBe(3);
     await expect(stop).toHaveCount(0);
     await expect(send).toBeVisible();
   } finally {
@@ -966,9 +981,7 @@ test("Send now gives a held message to the AI at once, taken at its next step wi
     await window.keyboard.press("Enter");
     await expect(group.getByTestId("note-ask-stop")).toBeVisible();
     // Its first words are too few for the line to show, so its start says the run is under way.
-    await expect
-      .poll(async () => (await starts()).filter((each) => each.startsWith("run")))
-      .toHaveLength(1);
+    await expect.poll(requestsBegun).toBe(1);
 
     // Typed words with ⌘↵ go into the request running at once: Waiting, with Copy only.
     await window.keyboard.type("列出日期");
@@ -1013,7 +1026,7 @@ test("Send now gives a held message to the AI at once, taken at its next step wi
       await expect(turn(index).getByTestId("note-column-reply")).toHaveCount(0);
     }
     await expect(turn(4).getByTestId("note-column-reply")).toContainText("已回答：谁来建？");
-    expect((await starts()).filter((each) => each.startsWith("run"))).toHaveLength(2);
+    expect(await requestsBegun()).toBe(2);
   } finally {
     await app.close();
   }
@@ -1032,7 +1045,6 @@ test("Stop with a message held stops the reply and sends that message at once, w
       await window.keyboard.type(words);
       await window.keyboard.press("Enter");
     };
-    const runs = async () => (await starts()).filter((each) => each.startsWith("run")).length;
     const later = "And add a title";
     await nextRun("wait");
     await send("Make it shorter");
@@ -1069,11 +1081,11 @@ test("Stop with a message held stops the reply and sends that message at once, w
 
     // Discard takes a held message away: it is never sent, and Stop then sends nothing.
     await nextRun("wait");
-    const ran = await runs();
+    const ran = await requestsBegun();
     await send("Once more");
     await expect(group.getByTestId("note-ask-stop")).toBeVisible();
     // Its run under way, so the count of runs below has it.
-    await expect.poll(runs).toBe(ran + 1);
+    await expect.poll(requestsBegun).toBe(ran + 1);
     await window.keyboard.type("Never mind");
     await window.keyboard.press("Enter");
     await pointAndClick(
@@ -1087,13 +1099,13 @@ test("Stop with a message held stops the reply and sends that message at once, w
       "港口计划增加了什么？",
       "Once more",
     ]);
-    const before = await runs();
+    const before = await requestsBegun();
     await pointAndClick(window, group.getByTestId("note-ask-stop"));
     await expect
       .poll(() => outcomesOf(window, mindId))
       .toEqual(["stopped", "landed", "stopped", "landed", "stopped"]);
     await window.waitForTimeout(500);
-    expect(await runs()).toBe(before);
+    expect(await requestsBegun()).toBe(before);
   } finally {
     await app.close();
   }
@@ -1112,7 +1124,6 @@ test("Edit opens a held message in place with Cancel and Save, Save greyed until
       await window.keyboard.type(words);
       await window.keyboard.press("Enter");
     };
-    const runs = async () => (await starts()).filter((each) => each.startsWith("run")).length;
     await stepTo(0);
     await nextRun("queue-turn");
     await send("What does the plan add?");
@@ -1143,7 +1154,7 @@ test("Edit opens a held message in place with Cancel and Save, Save greyed until
       .poll(() => outcomesOf(window, mindId), { timeout: 30_000 })
       .toEqual(["landed", "held"]);
     await window.waitForTimeout(500);
-    expect(await runs()).toBe(1);
+    expect(await requestsBegun()).toBe(1);
     await expect(group.getByTestId("note-ask-stop")).toHaveCount(0);
 
     // Save sends the new words at once.
@@ -1453,13 +1464,13 @@ test("the mode by the input names the User's own setting for the AI, offers Asks
     await choose("note-ask-mode-auto");
     await expect(pill).toHaveText("On its own");
     await send("When does it open?", "plan");
-    expect((await modes()).at(-1)).toBe("start auto");
+    expect((await modes()).at(-1)).toBe("turn auto");
 
     // The User's own setting is a third mode: back to it, the pill names it as itself.
     await writeFile(join(bin, "mode.permission"), "acceptEdits");
     await choose("note-ask-mode-yours");
     await send("And the fares?", "plan");
-    expect((await modes()).at(-1)).toBe("start acceptEdits");
+    expect((await modes()).at(-1)).toBe("turn acceptEdits");
     await expect(pill).toHaveText("Edits on its own");
     await pointAndClick(window, pill);
     await expect(menu.getByTestId("note-ask-mode-yours")).toHaveAttribute("aria-checked", "true");
@@ -1494,7 +1505,7 @@ test("the mode by the input names the User's own setting for the AI, offers Asks
     // What the pill shows is what the next request starts in.
     await expect(pill).toHaveText("Asks first");
     await send("And the timetable?", "plan");
-    expect((await modes()).at(-1)).toBe("start default");
+    expect((await modes()).at(-1)).toBe("turn default");
 
     await setLanguage(window, "zh-CN");
     await expect(pill).toHaveText("先询问");
@@ -1785,8 +1796,19 @@ async function arrange(window: Page, items: TabItem[]) {
     layout = await bridge.getLayout("main");
     const shown = layout.groups[0]?.activeTabId;
     if (shown) await bridge.changeLayout("main", { type: "closeOthers", tabId: shown });
+    // Opened at the side, a Document goes left (#4097): each opens in the last group and is
+    // split to its right instead, so the groups stand in the order wanted.
     for (const item of rest) {
-      await bridge.changeLayout("main", { type: "open", item, where: { in: "side" } });
+      const last = (await bridge.getLayout("main")).groups.at(-1);
+      if (!last) continue;
+      await bridge.changeLayout("main", {
+        type: "open",
+        item,
+        where: { in: "group", groupId: last.id },
+      });
+      const tabId = (await bridge.getLayout("main")).groups.at(-1)?.activeTabId;
+      if (tabId)
+        await bridge.changeLayout("main", { type: "split", tabId, side: "right", copy: false });
     }
     layout = await bridge.getLayout("main");
     const first = layout.groups[0];
@@ -2146,9 +2168,15 @@ test("where the column doesn't fit beside the groups, measured on the tab area, 
     await fromConversationMenu(window, window.locator("body"), "conversation-move-left");
     await expectColumnBeside(window, HARBOUR_ASKED);
 
-    // At 1440 a Note and a Document can't both keep their room beside the column: upward; with
-    // the sidebar hidden they can. A press outside folds it, as it folds one opened upward.
+    // At 1440 a Document beside the Note folds the sidebar away (#4097), and the two keep
+    // their room beside the column. With the sidebar shown again they can't: upward; hidden, they
+    // can. A press outside folds it, as it folds one opened upward.
     await arrange(window, [note(harbour), document]);
+    await expect(window.getByTestId("sidebar-toggle")).toHaveAttribute("aria-expanded", "false");
+    await expectColumnBeside(window, HARBOUR_ASKED);
+    await expectReadable(window, 0);
+    await expectWholeToolbar(window, 1);
+    await setSidebarShown(window, true);
     await expectUpward(window, 0, HARBOUR_ASKED);
     await setSidebarShown(window, false);
     const landed = await widthAsColumnLands(window, 0);
@@ -2237,6 +2265,8 @@ test("scrolled to its end, a Note's last line stands above its conversation open
     ] as const) {
       await setWindowSize(app, window, width, height);
       const note = window.getByTestId("tab-group").first();
+      // Beside a Document the sidebar folds away (#4097); shown, it leaves the column no room.
+      if (width === 1440) await setSidebarShown(window, true);
       await showConversation(window, 0, true);
       await expectUpward(window, 0, HARBOUR_ASKED);
       expect((await boxOf(note.getByTestId("note-ask-panel"))).height).toBeGreaterThan(

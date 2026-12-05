@@ -227,6 +227,39 @@ describe("Quick note in ⌘K (#2925)", () => {
   });
 });
 
+describe("Citation numbers in ⌘K (#4155)", () => {
+  test("says what pressing it does, in English and Chinese, and switches the User's setting", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { settings, updateSettings } = useAppStore.getState();
+    const asked: unknown[] = [];
+    const shown = (citationNumbers: boolean) =>
+      useAppStore.setState({
+        settings: { user: { citationNumbers } } as typeof settings,
+        updateSettings: async (patch) => {
+          asked.push(patch);
+        },
+      });
+    try {
+      const command = all.find((each) => each.id === "mind.citationNumbers");
+      if (!command) throw new Error("No Citation numbers command.");
+      shown(false);
+      expect(labelOf(command, NOWHERE, translator("en"))).toBe("Show citation numbers");
+      expect(labelOf(command, NOWHERE, translator("zh-CN"))).toBe("显示引用编号");
+      await command.run(NOWHERE);
+      shown(true);
+      expect(labelOf(command, NOWHERE, translator("en"))).toBe("Hide citation numbers");
+      expect(labelOf(command, NOWHERE, translator("zh-CN"))).toBe("隐藏引用编号");
+      await command.run(NOWHERE);
+      expect(asked).toEqual([
+        { user: { citationNumbers: true } },
+        { user: { citationNumbers: false } },
+      ]);
+    } finally {
+      useAppStore.setState({ settings, updateSettings });
+    }
+  });
+});
+
 describe("Tasks from the keyboard", () => {
   // The Tasks and the seat one test sets are the store's for every test after it.
   afterEach(async () => {

@@ -68,6 +68,9 @@
 // does between tool calls: it says it looks at the note, takes what was sent at step 1, reads the
 // note, takes what was sent at step 2, then answers the last request taken; "queue-turn" says it
 // writes its answer and answers at step 1, takes the next at step 2 and answers that at step 3.
+// A Note's conversation keeps one process for its requests (#4135): a request sent while it is idle
+// begins anew, on what the mode file says then, and is noted as a line of the mode file's
+// ".requests"; a Note's conversation also notes the mode it begins in, "turn <mode>" in ".modes".
 // Work in the background (#3897), as Claude Code 2.1.332 says it: "summary-background" says it
 // reads the interviews in parallel, starts a helper in the background and ends its turn; once the
 // mode file's ".step" reaches 1 the helper ends, and a turn of its own writes the summary as
@@ -132,7 +135,7 @@ const readOr = (path, fallback) => {
     return fallback;
   }
 };
-const mode = readOr(modeFile, "check");
+let mode = readOr(modeFile, "check");
 // Each start, as the spec counts them: what it was started for, and the model a run was given.
 if (modeFile !== "") {
   const what = args[0] === "-p" ? "run" : args.slice(0, 2).join(" ");
@@ -339,6 +342,12 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     return;
   }
   busy = true;
+  mode = readOr(modeFile, "check");
+  turns = 0;
+  if (modeFile !== "") {
+    appendFileSync(`${modeFile}.requests`, "request\n");
+    if (own) appendFileSync(`${modeFile}.modes`, `turn ${permission}\n`);
+  }
   for (let next = message; next; next = pending.shift()) {
     turns += 1;
     if (mode === "queue-turn" && turns > 1) await gate(2 * turns - 2);

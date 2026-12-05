@@ -410,26 +410,23 @@ test("a conversation at the left stays still across the Word file hand-over and 
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId("note-column-saved")).toContainText(words.title);
 
-    // Unattended (pointer far away, focus on input): finishing the run grows the panel naturally.
+    // Unattended (pointer far away, focus on input): the panel isn't held as the run ends, and
+    // shows the reply whole. The reply streams in as it is written (#4100), so its end adds no
+    // height to grow by.
     await window.mouse.move(10, 10, { steps: 4 });
     await group.getByTestId("note-ask-input").focus();
-    const beforeEnd = await boxOf(
+    await stepTo(4);
+    await expect(panel).toContainText(words.reply, { timeout: 15_000 });
+    await expect(panel).not.toHaveAttribute("data-held", "");
+    const body = await boxOf(
       window,
       '[data-testid="note-ask-panel"] [data-testid="note-conversation-body"]',
     );
-    await stepTo(4);
-    await expect(panel).toContainText(words.reply, { timeout: 15_000 });
-    await expect
-      .poll(
-        async () =>
-          (
-            await boxOf(
-              window,
-              '[data-testid="note-ask-panel"] [data-testid="note-conversation-body"]',
-            )
-          ).height,
-      )
-      .toBeGreaterThan(beforeEnd.height);
+    const reply = await boxOf(
+      window,
+      '[data-testid="note-ask-panel"] [data-testid="note-column-reply"]',
+    );
+    expect(reply.bottom).toBeLessThanOrEqual(body.bottom + 1);
   } finally {
     await app.close();
   }
@@ -454,7 +451,8 @@ test("a pointer parked in the upward body lets go after the rest so the conversa
     await window.mouse.move(bodyBefore.x, bodyBefore.y, { steps: 4 });
     await expect(panel).toHaveAttribute("data-held", "");
 
-    // Leaving the pointer parked in the body past the rest lets go so card + reply grow naturally.
+    // Leaving the pointer parked in the body past the rest lets go so card + reply grow naturally,
+    // the reply's words streamed in as they were written (#4100).
     await stepTo(2);
     await expect(window.locator('[role="tab"]')).toHaveCount(2, { timeout: 15_000 });
     await stepTo(3);
@@ -475,7 +473,7 @@ test("a pointer parked in the upward body lets go after the rest so the conversa
             )
           ).height,
       )
-      .toBeGreaterThan(bodyBefore.height + 80);
+      .toBeGreaterThan(bodyBefore.height + 40);
   } finally {
     await app.close();
   }

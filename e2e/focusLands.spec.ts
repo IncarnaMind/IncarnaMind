@@ -133,11 +133,13 @@ test("after Delete of the only Mind in the tree, the focus is on the row above i
   await pointAndClick(window, row.getByTestId("mind-menu"));
   await pointAndClick(window, row.getByTestId("mind-actions").getByTestId("mind.delete"));
   await expect(row).toHaveCount(0);
-  await expect(window.getByTestId("open-library")).toBeFocused();
+  // Made by AI stands between the Library and the tree (#4089), so it is the row above.
+  const above = window.getByTestId("sidebar-artifacts");
+  await expect(above).toBeFocused();
 
   await window.keyboard.press("ControlOrMeta+z");
   await expect(mindItem(window, "Solo")).toBeVisible();
-  await expect(window.getByTestId("open-library")).toBeFocused();
+  await expect(above).toBeFocused();
   await app.close();
 });
 
