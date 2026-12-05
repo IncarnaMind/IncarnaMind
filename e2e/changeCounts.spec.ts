@@ -67,7 +67,7 @@ test("a summary written anew as three paragraphs is 3 changed on the Mind's line
   await screenshot(window, "counts-written-anew-en");
   await setLanguage(window, "zh-CN");
   await expect(line.getByTestId("applied-count")).toHaveText("修改了 3 个段落");
-  await expect(answer.getByTestId("mind-changes-title")).toHaveText("已修改“Summary”中的 3 段");
+  await expect(answer.getByTestId("mind-changes-title")).toHaveText("已修改“Summary”中的 3 个段落");
   await screenshot(window, "counts-written-anew-zh");
   await setLanguage(window, "en");
 

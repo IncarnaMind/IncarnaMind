@@ -20,7 +20,7 @@ import { organizeDocuments } from "../../organizeDocuments";
 import { fixOrganizeProblem } from "../../organizeFix";
 import { organizeStateOf } from "../../organizeOutcome";
 import { useFoldersWaiting, useOrganizeReview } from "../../organizeReview";
-import { useListedDocuments } from "../../ownDocuments";
+import { useIsExampleDocument, useListedDocuments } from "../../ownDocuments";
 import { useRequests } from "../../requests";
 import type { ReviewReason } from "../../reviewProblems";
 import {
@@ -95,6 +95,7 @@ export function LibrarySection({
 }) {
   const t = useT();
   const language = useLanguage();
+  const isExample = useIsExampleDocument();
   const open = useLibraryFolds((state) => !state.folded.has(section.key));
   const savedShowingAll = useLibraryFolds((state) => state.showingAll.has(section.key));
   const showingAll = narrowing ? narrowShowingAll.has(section.key) : savedShowingAll;
@@ -148,6 +149,7 @@ export function LibrarySection({
           <LibraryRow
             key={doc.id}
             doc={doc}
+            example={isExample(doc.id)}
             notSorted={notSortedOf(doc.id)}
             sortFailed={sortFailedOf(doc.id)}
             match={matches?.get(doc.id) ?? null}
@@ -209,6 +211,7 @@ function SubfolderRow({
 }) {
   const t = useT();
   const language = useLanguage();
+  const isExample = useIsExampleDocument();
   const savedOpen = useLibraryFolds((state) => state.subOpen.has(folder.id));
   const open = narrowing || savedOpen;
   const children = childrenOf(folders, folder.id);
@@ -388,6 +391,7 @@ function SubfolderRow({
           <LibraryRow
             key={doc.id}
             doc={doc}
+            example={isExample(doc.id)}
             depth={depth + 1}
             notSorted={notSortedOf(doc.id)}
             sortFailed={sortFailedOf(doc.id)}
@@ -604,6 +608,11 @@ function FolderHead({
  */
 function LooseHead({ documents, open }: { documents: readonly Document[]; open: boolean }) {
   const t = useT();
+  const isExample = useIsExampleDocument();
+  const ownDocuments = useMemo(
+    () => documents.filter((doc) => !isExample(doc.id)),
+    [documents, isExample],
+  );
   const label = t("library.unsorted");
   const toggle = () => useLibraryFolds.getState().toggle(NOT_IN_A_FOLDER);
   const drop = useDropTarget(
@@ -630,9 +639,9 @@ function LooseHead({ documents, open }: { documents: readonly Document[]; open: 
           {label}
         </button>
       }
-      count={documents.length}
+      count={ownDocuments.length > 0 ? ownDocuments.length : undefined}
       testId="library-section-head"
-      end={<Organize documents={documents} />}
+      end={ownDocuments.length > 0 ? <Organize documents={ownDocuments} /> : null}
       drop={drop}
     />
   );
