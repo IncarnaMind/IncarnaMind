@@ -157,6 +157,14 @@ const appCommands: readonly Command[] = [
     run: () => useAppStore.getState().openHome(),
   },
   {
+    id: "artifacts.open",
+    label: "artifacts.open.command",
+    keywords: ["artifacts.open.keywords"],
+    group: "open",
+    reversible: true,
+    run: () => useAppStore.getState().openArtifacts(),
+  },
+  {
     id: "word.import",
     // It waits for the User's choice in a file picker.
     assistant: false,

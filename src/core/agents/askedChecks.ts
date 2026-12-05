@@ -226,6 +226,12 @@ export type RunCall = Pick<
   };
   changeFilled?: true;
   blockIds?: string[];
+  /** Published or updated Canvas id and version (`publish_canvas`, `update_canvas`). */
+  canvasId?: string;
+  canvasVersion?: number;
+  /** Saved or handed agent file id and version (`save_as_word`, `hand_over_file`). */
+  fileId?: string;
+  fileVersion?: number;
 };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */

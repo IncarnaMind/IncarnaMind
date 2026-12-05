@@ -46,6 +46,7 @@ import { DocumentLineIcon, LibraryLineIcon, MoreLineIcon } from "./icons";
 import { Contents, LibraryFolders } from "./LibraryFolders";
 import { LinkFolderDialog } from "./LinkFolderDialog";
 import { ObjectMenu, useObjectMenu } from "./ObjectMenu";
+import { SidebarArtifacts } from "./SidebarArtifacts";
 import { SidebarHome } from "./SidebarHome";
 import { SidebarMoveTo } from "./SidebarMoveTo";
 import { SidebarSearch } from "./SidebarSearch";
@@ -262,6 +263,7 @@ export function DocumentsSection() {
           </div>
         </div>
       )}
+      <SidebarArtifacts />
       {/* flow-root keeps a section's top margin inside the tree, and the empty line shows only
           while the tree lists nothing, so the first section to arrive moves neither (#2142). */}
       <div ref={tree} data-testid="sidebar-sections" {...treeKeys} className="flow-root">

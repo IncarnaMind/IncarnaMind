@@ -260,6 +260,8 @@ export interface AppState extends LayoutSlice {
    * that group shows.
    */
   openHome(options?: { side?: boolean; first?: boolean }): Promise<void>;
+  /** Shows the list of AI-made items (one tab per window). */
+  openArtifacts(options?: { side?: boolean; behind?: boolean }): void;
   /** Every Skill, in name order, on or off. Set once loaded, then follows the core's event. */
   skills: Skill[];
   /** The first-run example Mind and its Documents (onboarding). Null until loaded. */
@@ -1188,6 +1190,14 @@ export const useAppStore = create<AppState>()((set, get) => {
                   shown && !shown.pinned ? shown.id : group.tabs.find((tab) => !tab.pinned)?.id,
               }
             : { in: "place" },
+      });
+    },
+    openArtifacts: (options) => {
+      void get().changeLayout({
+        type: "open",
+        item: { kind: "artifacts" },
+        where: options?.side ? { in: "side" } : { in: "place" },
+        ...(options?.behind && { behind: true }),
       });
     },
     openLibrary: (filter = "all", options) => {

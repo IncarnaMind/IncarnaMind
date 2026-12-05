@@ -132,6 +132,7 @@ function parseItem(value: unknown): TabItem {
       return { kind: "figures", mindId: value.mindId };
     if (value.kind === "library") return { kind: "library" };
     if (value.kind === "home") return { kind: "home" };
+    if (value.kind === "artifacts") return { kind: "artifacts" };
     if (value.kind === "document" && isId(value.documentId)) {
       return { kind: "document", documentId: value.documentId };
     }
