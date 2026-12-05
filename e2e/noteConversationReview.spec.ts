@@ -62,20 +62,34 @@ async function openNoteInFolder(window: Page, folderName: string, mindId: string
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
-test("preflight sign-in failure preserves both sent messages in the conversation and keeps the typed draft, in EN and ZH", async () => {
-  test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, {
-    home,
-    ownAi: join(bin, "claude"),
-    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
-  });
-  await acceptPlainTextKeys(window);
+async function ensurePanelOpen(window: Page) {
+  const group = window.locator('[data-testid="tab-group"][data-focused]');
+  const panel = group.getByTestId("note-ask-panel");
+  if ((await panel.count()) === 0) {
+    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+  }
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+test("blank conversation sign-in failure keeps both sent turns Not sent and typed draft across reload (before and after sign-in returns) and restart, in EN and ZH", async () => {
+  test.setTimeout(180_000);
+  const launch = async () => {
+    const launched = await launchApp(dataDir, {
+      home,
+      ownAi: join(bin, "claude"),
+      extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    });
+    await acceptPlainTextKeys(launched.window);
+    await dismissChatSetup(launched.window);
+    await setWindowSize(launched.app, launched.window, 1200, 760);
+    return launched;
+  };
+  let running = await launch();
   try {
-    await dismissChatSetup(window);
-    await setWindowSize(app, window, 1200, 760);
     const report = join(sources, "Schedule.md");
     await writeFile(report, "# Schedule\n\nMorning ferry leaves at 07:40.\n");
-    const folderId = await window.evaluate(async (path) => {
+    const folderId = await running.window.evaluate(async (path) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
       await bridge.addDocuments([path], { groupId: folder.id });
@@ -88,88 +102,387 @@ test("preflight sign-in failure preserves both sent messages in the conversation
       });
       return folder.id;
     }, report);
-    await expectReadyDocuments(window, 1);
+    await expectReadyDocuments(running.window, 1);
 
-    for (const language of ["en", "zh-CN"] as const) {
-      await setLanguage(window, language);
-      const noteId = await writeNote(
-        window,
-        language === "en" ? "Ferry brief" : "渡轮简报",
-        [{ text: "North quay has 42 boats." }],
-        { folderId },
-      );
-      await openNoteInFolder(window, "Kestrel Bay", noteId);
-      const group = window.locator('[data-testid="tab-group"][data-focused]');
-      const box = group.getByTestId("note-ask-box");
-      const input = box.getByTestId("note-ask-input");
+    const noteId = await writeNote(
+      running.window,
+      "Ferry brief",
+      [{ text: "North quay has 42 boats." }],
+      { folderId },
+    );
+    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
 
-      await stepTo(0);
-      await nextMode("signed-out-gated");
-      const first = `First request ${language}`;
-      const second = `Second queued ${language}`;
-      const third = `Third typed draft ${language}`;
+    const first = "First request while signed out";
+    const second = "Second queued while sign-in pending";
+    const third = "Third typed draft";
 
-      await pointAndClick(window, input);
-      await window.keyboard.type(first);
-      await window.keyboard.press("Enter");
-      await expect(box.getByTestId("note-ask-stop")).toBeVisible();
+    const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
+    const box = () => group().getByTestId("note-ask-box");
+    const input = () => box().getByTestId("note-ask-input");
 
-      await pointAndClick(window, input);
-      await window.keyboard.type(second);
-      await window.keyboard.press("Enter");
+    await stepTo(0);
+    await nextMode("signed-out-gated");
 
-      await pointAndClick(window, input);
-      await window.keyboard.type(third);
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type(first);
+    await running.window.keyboard.press("Enter");
+    await expect(box().getByTestId("note-ask-stop")).toBeVisible();
 
-      await stepTo(1);
-      await expect(box.getByTestId("note-ask-problem")).toBeVisible({ timeout: 20_000 });
-      await expect(input).toHaveValue(third);
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type(second);
+    await running.window.keyboard.press("Enter");
+    await expect(box().getByTestId("note-ask-panel")).toBeVisible();
+    await expect(box().getByTestId("note-column-held")).toBeVisible();
 
-      const panel = box.getByTestId("note-ask-panel");
-      if ((await panel.count()) === 0) {
-        await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
-      }
-      await expect(panel).toBeVisible();
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type(third);
+    await expect(input()).toHaveValue(third);
+
+    await running.window.reload();
+    await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteId, {
+      timeout: 20_000,
+    });
+    await expect(input()).toHaveValue(third, { timeout: 20_000 });
+    await expect(box().getByTestId("note-ask-pill")).toHaveAttribute("data-state", "working", {
+      timeout: 20_000,
+    });
+    const beforeFailPanel = await ensurePanelOpen(running.window);
+    await expect(beforeFailPanel.getByTestId("note-conversation-body")).toContainText(first);
+    await expect(beforeFailPanel.getByTestId("note-conversation-body")).toContainText(second);
+    await expect(beforeFailPanel.getByTestId("note-column-held")).toBeVisible();
+
+    await stepTo(1);
+    await expect(box().getByTestId("note-ask-problem")).toContainText(
+      "Claude Code isn’t signed in on this computer.",
+      { timeout: 20_000 },
+    );
+    await expect(box().getByTestId("note-ask-sign-in")).toBeVisible();
+    await expect(input()).toHaveValue(third);
+
+    const checkNotSent = async (lang: "en" | "zh-CN") => {
+      await setLanguage(running.window, lang);
+      const panel = await ensurePanelOpen(running.window);
       const body = panel.getByTestId("note-conversation-body");
       await expect(body).toContainText(first);
       await expect(body).toContainText(second);
       const notSentRows = panel.getByTestId("note-column-not-sent");
       await expect(notSentRows).toHaveCount(2);
       await expect(notSentRows.first().locator(".note-column-sent-word")).toHaveText(
-        language === "en" ? "Not sent" : "未发送",
+        lang === "en" ? "Not sent" : "未发送",
       );
+      await expect(notSentRows.nth(1).locator(".note-column-sent-word")).toHaveText(
+        lang === "en" ? "Not sent" : "未发送",
+      );
+      await expect(box().getByTestId("note-ask-problem")).toContainText(
+        lang === "en"
+          ? "Claude Code isn’t signed in on this computer."
+          : "Claude Code 尚未在这台电脑上登录。",
+      );
+      await expect(box().getByTestId("note-ask-sign-in")).toBeVisible();
+    };
 
-      await input.fill("");
-      await pointAndClick(window, notSentRows.first().getByTestId("note-column-edit"));
-      await expect(input).toHaveValue(first);
-      await input.fill("");
-      while ((await notSentRows.count()) > 0) {
-        await pointAndClick(window, notSentRows.first().getByTestId("note-column-discard"));
-      }
-      await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
-    }
+    await checkNotSent("en");
+    await checkNotSent("zh-CN");
+    await setLanguage(running.window, "en");
+
+    await running.window.reload();
+    await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteId, {
+      timeout: 20_000,
+    });
+    await expect(input()).toHaveValue(third, { timeout: 20_000 });
+    await checkNotSent("en");
+    await checkNotSent("zh-CN");
+    await setLanguage(running.window, "en");
+
+    await running.app.close();
+    running = await launch();
+    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await checkNotSent("en");
+    await checkNotSent("zh-CN");
   } finally {
-    await app.close();
+    await running.app.close();
   }
 });
 
-test("two other Notes finishing on Claude Code and Codex both keep their own rows while a third Note is open and typed in, in EN and ZH", async () => {
-  test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, {
-    home,
-    ownAi: join(bin, "claude"),
-    ownCodex: join(bin, "codex"),
-    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
-  });
-  await acceptPlainTextKeys(window);
+test("blank conversation B's sign-in failure never leaks into stored conversation A, and B's Send uses B's id across reload and restart, in EN and ZH", async () => {
+  test.setTimeout(180_000);
+  const launch = async () => {
+    const launched = await launchApp(dataDir, {
+      home,
+      ownAi: join(bin, "claude"),
+      extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    });
+    await acceptPlainTextKeys(launched.window);
+    await dismissChatSetup(launched.window);
+    await setWindowSize(launched.app, launched.window, 1200, 760);
+    return launched;
+  };
+  let running = await launch();
   try {
-    await dismissChatSetup(window);
-    await setWindowSize(app, window, 1280, 780);
+    const report = join(sources, "Schedule.md");
+    await writeFile(report, "# Schedule\n\nMorning ferry leaves at 07:40.\n");
+    const folderId = await running.window.evaluate(async (path) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+      await bridge.addDocuments([path], { groupId: folder.id });
+      await bridge.setAgentsEnabled(true);
+      await bridge.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      return folder.id;
+    }, report);
+    await expectReadyDocuments(running.window, 1);
+
+    const noteId = await writeNote(
+      running.window,
+      "Harbour ledger",
+      [{ text: "North quay has 42 boats." }],
+      { folderId },
+    );
+    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
+    const box = () => group().getByTestId("note-ask-box");
+    const input = () => box().getByTestId("note-ask-input");
+
+    await nextMode("explain");
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type("Question in A");
+    await running.window.keyboard.press("Enter");
+    await expect(group().getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+      timeout: 20_000,
+    });
+
+    const panel = await ensurePanelOpen(running.window);
+    await expect(panel.getByTestId("note-conversation-body")).toContainText("Question in A");
+
+    await pointAndClick(running.window, panel.getByTestId("conversation-new-button"));
+    await expect(panel.getByTestId("note-conversation-body")).not.toContainText("Question in A");
+
+    await stepTo(0);
+    await nextMode("signed-out-gated");
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type("First in B");
+    await running.window.keyboard.press("Enter");
+    await expect(box().getByTestId("note-ask-stop")).toBeVisible();
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type("Follow-up in B");
+    await running.window.keyboard.press("Enter");
+    await expect(panel.getByTestId("note-column-held")).toBeVisible();
+    await stepTo(1);
+    await expect(panel.getByTestId("note-column-not-sent")).toHaveCount(2, { timeout: 20_000 });
+
+    const pickFromHistory = async (label: string) => {
+      const openPanel = await ensurePanelOpen(running.window);
+      await pointAndClick(running.window, openPanel.getByTestId("conversation-history-button"));
+      const popover = running.window.getByTestId("note-history-popover");
+      await expect(popover).toBeVisible();
+      await pointAndClick(
+        running.window,
+        popover
+          .getByTestId("note-history-row")
+          .filter({ hasText: label })
+          .first()
+          .getByTestId("note-history-row-pick"),
+      );
+    };
+
+    const verifyCleanA = async () => {
+      const openPanel = await ensurePanelOpen(running.window);
+      const body = openPanel.getByTestId("note-conversation-body");
+      await expect(body).toContainText("Question in A");
+      await expect(body).not.toContainText("First in B");
+      await expect(body).not.toContainText("Follow-up in B");
+      await expect(openPanel.getByTestId("note-column-not-sent")).toHaveCount(0);
+    };
+
+    await pickFromHistory("Question in A");
+    await verifyCleanA();
+
+    await running.window.reload();
+    await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteId, {
+      timeout: 20_000,
+    });
+    await verifyCleanA();
+
+    await pickFromHistory("First in B");
+    const panelB = await ensurePanelOpen(running.window);
+    await expect(panelB.getByTestId("note-column-not-sent")).toHaveCount(2);
+    await nextMode("explain");
+    await pointAndClick(
+      running.window,
+      panelB.getByTestId("note-column-not-sent").first().getByTestId("note-column-send"),
+    );
+    await expect(panelB.getByTestId("note-column-reply").last()).toContainText(
+      "It counts the ship calls",
+      { timeout: 20_000 },
+    );
+    await expect(panelB.getByTestId("note-column-not-sent")).toHaveCount(1);
+    await setLanguage(running.window, "zh-CN");
+    await expect(
+      panelB.getByTestId("note-column-not-sent").locator(".note-column-sent-word"),
+    ).toHaveText("未发送");
+    await setLanguage(running.window, "en");
+
+    await running.app.close();
+    running = await launch();
+    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await pickFromHistory("Question in A");
+    await verifyCleanA();
+    await pickFromHistory("Follow-up in B");
+    const restartedB = await ensurePanelOpen(running.window);
+    await expect(restartedB.getByTestId("note-conversation-body")).toContainText("First in B");
+    await expect(restartedB.getByTestId("note-conversation-body")).toContainText("Follow-up in B");
+    await expect(restartedB.getByTestId("note-conversation-body")).not.toContainText(
+      "Question in A",
+    );
+    await expect(restartedB.getByTestId("note-column-not-sent")).toHaveCount(1);
+  } finally {
+    await running.app.close();
+  }
+});
+
+test("usage limit with a queued follow-up shows Not sent on the first row and keeps key, reset time, and both actions across draft edit, reload, and restart, in EN and ZH", async () => {
+  test.setTimeout(180_000);
+  const launch = async () => {
+    const launched = await launchApp(dataDir, {
+      home,
+      ownAi: join(bin, "claude"),
+      extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    });
+    await acceptPlainTextKeys(launched.window);
+    await dismissChatSetup(launched.window);
+    await setWindowSize(launched.app, launched.window, 1200, 760);
+    return launched;
+  };
+  let running = await launch();
+  try {
+    const report = join(sources, "Schedule.md");
+    await writeFile(report, "# Schedule\n\nMorning ferry leaves at 07:40.\n");
+    const folderId = await running.window.evaluate(async (path) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+      await bridge.addDocuments([path], { groupId: folder.id });
+      await bridge.setAgentsEnabled(true);
+      await bridge.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      return folder.id;
+    }, report);
+    await expectReadyDocuments(running.window, 1);
+
+    const noteId = await writeNote(
+      running.window,
+      "October ferry brief",
+      [{ text: "The north quay holds 42 boats." }],
+      { folderId },
+    );
+    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
+    const box = () => group().getByTestId("note-ask-box");
+    const input = () => box().getByTestId("note-ask-input");
+
+    const resetsAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    await writeFile(join(bin, "mode.limit"), JSON.stringify({ kind: "key", resetsAt }));
+    await stepTo(0);
+    await nextMode("limit-gated");
+
+    const first = "Make it shorter";
+    const followUp = "And add a title";
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type(first);
+    await running.window.keyboard.press("Enter");
+    await expect(box().getByTestId("note-ask-stop")).toBeVisible();
+
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type(followUp);
+    await running.window.keyboard.press("Enter");
+    const panel = box().getByTestId("note-ask-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId("note-column-held")).toBeVisible();
+
+    await stepTo(1);
+    const checkLimitState = async (lang: "en" | "zh-CN") => {
+      await setLanguage(running.window, lang);
+      const openPanel = await ensurePanelOpen(running.window);
+      const firstRow = openPanel.getByTestId("note-column-turn").first();
+      const secondRow = openPanel.getByTestId("note-column-turn").nth(1);
+      await expect(firstRow.locator(".note-column-sent-word")).toHaveText(
+        lang === "en" ? "Not sent" : "未发送",
+        { timeout: 20_000 },
+      );
+      await expect(
+        secondRow.getByTestId("note-column-not-sent").locator(".note-column-sent-word"),
+      ).toHaveText(lang === "en" ? "Not sent" : "未发送");
+      const problem = firstRow.getByTestId("note-ask-problem");
+      await expect(problem).toContainText(
+        lang === "en"
+          ? "Your Claude Code API key has reached its limit."
+          : "Claude Code API 密钥已达用量上限。",
+      );
+      await expect(problem).toContainText(lang === "en" ? /Resets/ : "将于 ");
+      await expect(problem.getByTestId("note-ask-settings-ai")).toBeVisible();
+      await expect(problem.getByTestId("note-ask-try-again")).toBeVisible();
+    };
+
+    await expect(input()).toHaveValue(first, { timeout: 20_000 });
+    await checkLimitState("en");
+
+    await pointAndClick(
+      running.window,
+      panel.getByTestId("note-column-not-sent").getByTestId("note-column-edit"),
+    );
+    await expect(input()).toHaveValue(followUp);
+    await running.window.keyboard.type(" please");
+    await expect(input()).toHaveValue(`${followUp} please`);
+    await checkLimitState("en");
+    await checkLimitState("zh-CN");
+    await setLanguage(running.window, "en");
+
+    await running.window.reload();
+    await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteId, {
+      timeout: 20_000,
+    });
+    await checkLimitState("en");
+    await checkLimitState("zh-CN");
+    await setLanguage(running.window, "en");
+
+    await running.app.close();
+    running = await launch();
+    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    await checkLimitState("en");
+    await checkLimitState("zh-CN");
+  } finally {
+    await running.app.close();
+  }
+});
+
+test("unseen other-Note notices across Claude Code and Codex survive reload and restart, clear when opening a Note from the sidebar, and open their own Note and conversation, in EN and ZH", async () => {
+  test.setTimeout(180_000);
+  const launch = async () => {
+    const launched = await launchApp(dataDir, {
+      home,
+      ownAi: join(bin, "claude"),
+      ownCodex: join(bin, "codex"),
+      extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    });
+    await acceptPlainTextKeys(launched.window);
+    await dismissChatSetup(launched.window);
+    await setWindowSize(launched.app, launched.window, 1280, 780);
+    return launched;
+  };
+  let running = await launch();
+  try {
     const reportA = join(sources, "Harbour.md");
     const reportB = join(sources, "Pier.md");
     await writeFile(reportA, "# Harbour\n\nMorning ferry leaves at 07:40.\n");
     await writeFile(reportB, "# Pier\n\nSouth pier holds 19 boats.\n");
-    const folders = await window.evaluate(
+    const folders = await running.window.evaluate(
       async ({ a, b }) => {
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         const folderA = await bridge.createLibraryGroup({ name: "Claude Folder", description: "" });
@@ -193,179 +506,101 @@ test("two other Notes finishing on Claude Code and Codex both keep their own row
       },
       { a: reportA, b: reportB },
     );
-    await expectReadyDocuments(window, 2);
+    await expectReadyDocuments(running.window, 2);
 
-    const noteA = await writeNote(window, "Harbour brief", [{ text: "North quay details." }], {
+    const noteA = await writeNote(
+      running.window,
+      "Harbour brief",
+      [{ text: "North quay details." }],
+      { folderId: folders.folderA },
+    );
+    const noteB = await writeNote(
+      running.window,
+      "Pier report",
+      [{ text: "South pier details." }],
+      { folderId: folders.folderB },
+    );
+    const noteC = await writeNote(running.window, "Winter agenda", [{ text: "Meeting notes." }], {
       folderId: folders.folderA,
     });
-    const noteB = await writeNote(window, "Pier report", [{ text: "South pier details." }], {
-      folderId: folders.folderB,
-    });
-    const noteC = await writeNote(window, "Winter agenda", [{ text: "Meeting notes." }], {
-      folderId: folders.folderA,
-    });
 
-    await nextMode("explain");
-    await openNoteInFolder(window, "Claude Folder", noteA);
-    const group = window.locator('[data-testid="tab-group"][data-focused]');
-    const input = group.getByTestId("note-ask-input");
-    await pointAndClick(window, input);
-    await window.keyboard.type("Explain harbour crossing");
-    await window.keyboard.press("Enter");
-    await expect(group.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+    const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
+    const input = () => group().getByTestId("note-ask-input");
+    const otherRows = () => group().getByTestId("note-ask-other-note");
+
+    await stepTo(0);
+    await nextMode("explain-gated");
+    await openNoteInFolder(running.window, "Claude Folder", noteA);
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type("Explain harbour crossing");
+    await running.window.keyboard.press("Enter");
+    await expect(group().getByTestId("note-ask-stop")).toBeVisible();
+
+    await openNoteInFolder(running.window, "Codex Folder", noteB);
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type("slow:1000");
+    await running.window.keyboard.press("Enter");
+    const consent = running.window.getByTestId("consent-dialog");
+    await expect(consent).toBeVisible({ timeout: 20_000 });
+    await pointAndClick(running.window, consent.getByTestId("consent-allow"));
+
+    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await stepTo(1);
+
+    const expectBothNotices = async () => {
+      await expect(otherRows()).toHaveCount(2, { timeout: 20_000 });
+      const texts = await otherRows().allInnerTexts();
+      expect(texts.some((text) => text.startsWith("Harbour brief"))).toBe(true);
+      expect(texts.some((text) => text.startsWith("Pier report"))).toBe(true);
+    };
+
+    await expectBothNotices();
+    await pointAndClick(running.window, input());
+    await running.window.keyboard.type("Draft on Winter agenda");
+    await expectBothNotices();
+    await setLanguage(running.window, "zh-CN");
+    await expectBothNotices();
+    await setLanguage(running.window, "en");
+
+    await running.window.reload();
+    await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteC, {
       timeout: 20_000,
     });
+    await expectBothNotices();
 
-    await openNoteInFolder(window, "Codex Folder", noteB);
-    await pointAndClick(window, input);
-    await window.keyboard.type("slow:400");
-    await window.keyboard.press("Enter");
-    const consent = window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(window, consent.getByTestId("consent-allow"));
-    await openNoteInFolder(window, "Claude Folder", noteC);
+    await running.app.close();
+    running = await launch();
+    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await expectBothNotices();
 
-    const otherRows = group.getByTestId("note-ask-other-note");
-    await expect(otherRows).toHaveCount(2, { timeout: 20_000 });
-    const rowTextsEn = await otherRows.allInnerTexts();
-    expect(rowTextsEn.some((text) => text.startsWith("Harbour brief"))).toBe(true);
-    expect(rowTextsEn.some((text) => text.startsWith("Pier report"))).toBe(true);
+    await openNoteInFolder(running.window, "Claude Folder", noteA);
+    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await expect(otherRows()).toHaveCount(1, { timeout: 20_000 });
+    await expect(otherRows().first()).toContainText("Pier report");
 
-    await pointAndClick(window, input);
-    await window.keyboard.type("Draft on Winter agenda");
-    await expect(otherRows).toHaveCount(2);
+    await running.window.reload();
+    await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteC, {
+      timeout: 20_000,
+    });
+    await expect(otherRows()).toHaveCount(1, { timeout: 20_000 });
+    await expect(otherRows().first()).toContainText("Pier report");
 
-    await setLanguage(window, "zh-CN");
-    await expect(otherRows).toHaveCount(2);
-    const rowTextsZh = await otherRows.allInnerTexts();
-    expect(rowTextsZh.some((text) => text.startsWith("Harbour brief"))).toBe(true);
-    expect(rowTextsZh.some((text) => text.startsWith("Pier report"))).toBe(true);
-
-    await pointAndClick(window, otherRows.first().getByTestId("note-ask-other-note-dismiss"));
-    await expect(otherRows).toHaveCount(1);
-
-    await pointAndClick(window, otherRows.first().getByTestId("note-ask-other-note-name"));
-    await expect(otherRows).toHaveCount(0);
-  } finally {
-    await app.close();
-  }
-});
-
-test("after a usage limit, Edit on a Not sent follow-up loads it into the input and editing the restored draft preserves key/reset details and actions, in EN and ZH", async () => {
-  test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, {
-    home,
-    ownAi: join(bin, "claude"),
-    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
-  });
-  await acceptPlainTextKeys(window);
-  try {
-    await dismissChatSetup(window);
-    await setWindowSize(app, window, 1200, 760);
-    const report = join(sources, "Schedule.md");
-    await writeFile(report, "# Schedule\n\nMorning ferry leaves at 07:40.\n");
-    const folderId = await window.evaluate(async (path) => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
-      await bridge.addDocuments([path], { groupId: folder.id });
-      await bridge.setAgentsEnabled(true);
-      await bridge.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
-        folderIds: [folder.id],
-        propose: true,
-      });
-      return folder.id;
-    }, report);
-    await expectReadyDocuments(window, 1);
-
-    const noteId = await writeNote(
-      window,
-      "October ferry brief",
-      [{ text: "The north quay holds 42 boats." }],
-      { folderId },
+    await pointAndClick(
+      running.window,
+      otherRows().first().getByTestId("note-ask-other-note-reply"),
     );
-    await openNoteInFolder(window, "Kestrel Bay", noteId);
-    const group = window.locator('[data-testid="tab-group"][data-focused]');
-    const box = group.getByTestId("note-ask-box");
-    const input = box.getByTestId("note-ask-input");
+    await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteB, {
+      timeout: 20_000,
+    });
+    const codexPanel = group().getByTestId("note-ask-panel");
+    await expect(codexPanel).toBeVisible({ timeout: 20_000 });
+    await expect(codexPanel.getByTestId("note-conversation-body")).toContainText("slow:1000");
 
-    const resetsAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
-    await writeFile(join(bin, "mode.limit"), JSON.stringify({ kind: "key", resetsAt }));
-    await stepTo(0);
-    await nextMode("limit-gated");
-
-    const first = "Make it shorter";
-    const followUp = "And add a title";
-    await pointAndClick(window, input);
-    await window.keyboard.type(first);
-    await window.keyboard.press("Enter");
-    await expect(box.getByTestId("note-ask-stop")).toBeVisible();
-
-    await pointAndClick(window, input);
-    await window.keyboard.type(followUp);
-    await window.keyboard.press("Enter");
-    const panel = box.getByTestId("note-ask-panel");
-    await expect(panel).toBeVisible();
-    await expect(panel.getByTestId("note-column-held")).toBeVisible();
-
-    await stepTo(1);
-    const problem = panel.getByTestId("note-ask-problem");
-    await expect(problem).toBeVisible({ timeout: 20_000 });
-    await expect(input).toHaveValue(first);
-
-    await pointAndClick(window, input);
-    await window.keyboard.type(" right now");
-    await expect(input).toHaveValue(`${first} right now`);
-    await expect(problem).toContainText("Your Claude Code API key has reached its limit.");
-    await expect(problem).toContainText(/Resets/);
-    await expect(problem.getByTestId("note-ask-settings-ai")).toBeVisible();
-    await expect(problem.getByTestId("note-ask-try-again")).toBeVisible();
-
-    await setLanguage(window, "zh-CN");
-    await expect(problem).toContainText("Claude Code API 密钥已达用量上限。");
-    await expect(problem).toContainText("将于 ");
-    await expect(problem.getByTestId("note-ask-settings-ai")).toBeVisible();
-    await expect(problem.getByTestId("note-ask-try-again")).toBeVisible();
-
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
-    await expect(panel).toHaveCount(0);
-    const foldedProblem = box.getByTestId("note-ask-problem");
-    await expect(foldedProblem).toContainText("Claude Code API 密钥已达用量上限。");
-    await expect(foldedProblem.getByTestId("note-ask-settings-ai")).toBeVisible();
-    await expect(foldedProblem.getByTestId("note-ask-try-again")).toBeVisible();
-
-    await setLanguage(window, "en");
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
-    await expect(panel).toBeVisible();
-    await input.fill("");
-    await stepTo(0);
-    await nextMode("limit-gated");
-    await pointAndClick(window, input);
-    await window.keyboard.type(first);
-    await window.keyboard.press("Enter");
-    await expect(box.getByTestId("note-ask-stop")).toBeVisible();
-    await pointAndClick(window, input);
-    await window.keyboard.type(followUp);
-    await window.keyboard.press("Enter");
-    await expect(panel.getByTestId("note-column-held")).toBeVisible();
-    await stepTo(1);
-    const notSent = panel.getByTestId("note-column-not-sent").last();
-    await expect(notSent).toBeVisible({ timeout: 20_000 });
-    await expect(input).toHaveValue(first);
-
-    await pointAndClick(window, notSent.getByTestId("note-column-edit"));
-    await expect(input).toHaveValue(followUp);
-    await input.fill("");
-    const failedTurn = panel.getByTestId("note-column-turn").filter({ hasText: first }).last();
-    await pointAndClick(window, failedTurn.getByTestId("note-column-edit"));
-    await expect(input).toHaveValue(first);
-
-    await setLanguage(window, "zh-CN");
-    await input.fill("");
-    await pointAndClick(window, notSent.getByTestId("note-column-edit"));
-    await expect(input).toHaveValue(followUp);
+    await running.app.close();
+    running = await launch();
+    await openNoteInFolder(running.window, "Claude Folder", noteC);
+    await expect(otherRows()).toHaveCount(0);
   } finally {
-    await app.close();
+    await running.app.close();
   }
 });

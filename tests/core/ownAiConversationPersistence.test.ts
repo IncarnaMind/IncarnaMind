@@ -1,0 +1,345 @@
+import { afterEach, describe, expect, it } from "vitest";
+import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import type { NoteTurnEvent } from "../../src/core/api";
+import { createTempDataFolder, startCore } from "../helpers/core";
+
+type RunRequest = Parameters<OwnAiRunner["run"]>[0];
+type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
+
+function gate() {
+  let open = () => {};
+  const shut = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  let reached = () => {};
+  const at = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  return { shut, open: () => open(), at, reached: () => reached() };
+}
+
+function makeRunner(
+  act: (request: RunRequest) => Promise<RunEnd>,
+  status: () => Promise<OwnAiStatus> = async () => ({ kind: "ready" }),
+  installed: () => Promise<boolean> = async () => true,
+) {
+  const runs: RunRequest[] = [];
+  const adapter: OwnAiRunner = {
+    installed,
+    status,
+    choosesModes: (client) => client === "claude-code",
+    purge: async () => true,
+    async run(request) {
+      runs.push(request);
+      request.started?.();
+      return act(request);
+    },
+  };
+  return { adapter, runs };
+}
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop();
+    if (fn) await fn();
+  }
+});
+
+async function setup(ownAi: OwnAiRunner) {
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir, { ownAi });
+  const close = () => core.close();
+  cleanups.push(async () => close());
+  await core.setAgentsEnabled(true);
+  const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+  const claude = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [folder.id],
+    propose: true,
+  });
+  const codex = await core.connectAgent({
+    name: "Codex",
+    client: "codex",
+    folderIds: [folder.id],
+    propose: true,
+  });
+  core.on("consent.requested", (req) => {
+    void core.respondToConsent(req.requestId, true);
+  });
+  const noteA = await core.createMind({ title: "Harbour report", folderId: folder.id });
+  const noteB = await core.createMind({ title: "Ferry schedule", folderId: folder.id });
+  const noteC = await core.createMind({ title: "Dock notes", folderId: folder.id });
+  const events: NoteTurnEvent[] = [];
+  core.on("agents.noteTurn", (event) => events.push(event));
+  const reopen = (nextRunner: OwnAiRunner = ownAi) => {
+    core.close();
+    const reopened = startCore(dataDir, { ownAi: nextRunner });
+    cleanups.push(async () => reopened.close());
+    return reopened;
+  };
+  return {
+    dataDir,
+    core,
+    claude: claude.pairing,
+    codex: codex.pairing,
+    noteA,
+    noteB,
+    noteC,
+    events,
+    reopen,
+  };
+}
+
+describe("own-AI note conversation state lives in the core", () => {
+  it("saves blank-conversation request and queued follow-up before preflight, marks both Not sent with problem on sign-in failure, and survives restart", async () => {
+    const checks = gate();
+    const run = makeRunner(
+      async () => ({ kind: "finished", reply: "Never runs." }),
+      async () => {
+        checks.reached();
+        await checks.shut;
+        return { kind: "signed-out" };
+      },
+    );
+    const { core, claude, noteA, reopen } = await setup(run.adapter);
+
+    const firstAsk = core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: null,
+      words: "First request while signed out",
+    });
+    await checks.at;
+
+    const runningBeforeReturn = await core.noteRunningTurns();
+    expect(runningBeforeReturn).toHaveLength(1);
+    const convId = runningBeforeReturn[0]?.conversationId ?? "";
+    expect(convId).not.toBe("");
+
+    const secondStart = await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: convId,
+      intoRunning: true,
+      words: "Queued follow-up while sign-in is pending",
+    });
+    expect(secondStart).toMatchObject({ kind: "sent", conversationId: convId });
+
+    const beforeResolve = await core.noteConversation(convId);
+    expect(beforeResolve.map((t) => [t.request, t.outcome])).toEqual([
+      ["First request while signed out", "working"],
+      ["Queued follow-up while sign-in is pending", "held"],
+    ]);
+
+    checks.open();
+    const firstResult = await firstAsk;
+    expect(firstResult).toMatchObject({
+      kind: "problem",
+      problem: "signed-out",
+      conversationId: convId,
+    });
+
+    const afterFail = await core.noteConversation(convId);
+    expect(afterFail.map((t) => [t.request, t.outcome, t.problem])).toEqual([
+      ["First request while signed out", "unsent", "signed-out"],
+      ["Queued follow-up while sign-in is pending", "unsent", null],
+    ]);
+    expect(afterFail[0]?.client).toBe("claude-code");
+    expect(afterFail[0]?.agent).toBe("Claude Code");
+
+    const restarted = reopen();
+    const afterRestart = await restarted.noteConversation(convId);
+    expect(afterRestart.map((t) => [t.request, t.outcome, t.problem])).toEqual([
+      ["First request while signed out", "unsent", "signed-out"],
+      ["Queued follow-up while sign-in is pending", "unsent", null],
+    ]);
+    expect(afterRestart[0]?.client).toBe("claude-code");
+    expect(afterRestart[0]?.agent).toBe("Claude Code");
+  });
+
+  it("keeps blank conversation B's preflight-failed turns separate from stored conversation A on the same pairing", async () => {
+    let status: OwnAiStatus = { kind: "ready" };
+    const checks = gate();
+    const run = makeRunner(
+      async () => ({ kind: "finished", reply: "Answer in A." }),
+      async () => {
+        if (status.kind === "signed-out") {
+          checks.reached();
+          await checks.shut;
+        }
+        return status;
+      },
+    );
+    const { core, claude, noteA, events, reopen } = await setup(run.adapter);
+
+    const startA = await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: null,
+      words: "Question in A",
+    });
+    expect(startA.kind).toBe("started");
+    const convA = startA.kind === "started" ? startA.conversationId : "";
+    await expect
+      .poll(() => events.some((e) => e.conversationId === convA && e.state === "landed"))
+      .toBe(true);
+
+    status = { kind: "signed-out" };
+    const askB1 = core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: null,
+      words: "First in B",
+    });
+    await checks.at;
+    const convB =
+      (await core.noteRunningTurns()).find((e) => e.conversationId !== convA)?.conversationId ?? "";
+    expect(convB).not.toBe("");
+    expect(convB).not.toBe(convA);
+
+    const askB2 = await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: convB,
+      intoRunning: true,
+      words: "Follow-up in B",
+    });
+    expect(askB2).toMatchObject({ kind: "sent", conversationId: convB });
+    checks.open();
+    await expect(askB1).resolves.toMatchObject({ kind: "problem", conversationId: convB });
+
+    expect((await core.noteConversation(convA)).map((t) => [t.request, t.outcome])).toEqual([
+      ["Question in A", "landed"],
+    ]);
+    expect(
+      (await core.noteConversation(convB)).map((t) => [t.request, t.outcome, t.problem]),
+    ).toEqual([
+      ["First in B", "unsent", "signed-out"],
+      ["Follow-up in B", "unsent", null],
+    ]);
+
+    const restarted = reopen();
+    expect((await restarted.noteConversation(convA)).map((t) => t.request)).toEqual([
+      "Question in A",
+    ]);
+    expect((await restarted.noteConversation(convB)).map((t) => [t.request, t.outcome])).toEqual([
+      ["First in B", "unsent"],
+      ["Follow-up in B", "unsent"],
+    ]);
+  });
+
+  it("persists usage-limit details (program, key/plan, resetsAt) and queued unsent turn across restart", async () => {
+    const step = gate();
+    const resetsAt = "2026-12-06T03:09:00.000Z";
+    const run = makeRunner(async () => {
+      step.reached();
+      await step.shut;
+      return {
+        kind: "failed",
+        reason: "plan-limit",
+        limit: { kind: "key", resetsAt },
+      };
+    });
+    const { core, claude, noteA, events, reopen } = await setup(run.adapter);
+
+    const started = await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: null,
+      words: "Summarise harbour report",
+    });
+    expect(started.kind).toBe("started");
+    const convId = started.kind === "started" ? started.conversationId : "";
+    await step.at;
+    await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: convId,
+      intoRunning: true,
+      words: "Add a short title",
+    });
+    step.open();
+    await expect
+      .poll(() => events.some((e) => e.conversationId === convId && e.state === "failed"))
+      .toBe(true);
+
+    const liveTurns = await core.noteConversation(convId);
+    expect(liveTurns.map((t) => [t.request, t.outcome, t.problem])).toEqual([
+      ["Summarise harbour report", "failed", "plan-limit"],
+      ["Add a short title", "unsent", null],
+    ]);
+    expect(liveTurns[0]?.limit).toEqual({ kind: "key", resetsAt });
+    expect(liveTurns[0]?.agent).toBe("Claude Code");
+    expect(liveTurns[0]?.client).toBe("claude-code");
+
+    const restarted = reopen();
+    const storedTurns = await restarted.noteConversation(convId);
+    expect(storedTurns.map((t) => [t.request, t.outcome, t.problem])).toEqual([
+      ["Summarise harbour report", "failed", "plan-limit"],
+      ["Add a short title", "unsent", null],
+    ]);
+    expect(storedTurns[0]?.limit).toEqual({ kind: "key", resetsAt });
+    expect(storedTurns[0]?.agent).toBe("Claude Code");
+    expect(storedTurns[0]?.client).toBe("claude-code");
+  });
+
+  it("tracks unseen finished turns per Note across pairings, survives restart, and clears when marked seen", async () => {
+    const run = makeRunner(async (request) => ({
+      kind: "finished",
+      reply: `Reply from ${request.client}`,
+    }));
+    const { dataDir, core, claude, codex, noteA, noteB, events, reopen } = await setup(run.adapter);
+
+    const startA = await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: null,
+      words: "Check harbour report",
+    });
+    const convA = startA.kind === "started" ? startA.conversationId : "";
+    const startB = await core.askInNote({
+      mindId: noteB.id,
+      pairingId: codex.id,
+      conversationId: null,
+      words: "Check ferry schedule",
+    });
+    const convB = startB.kind === "started" ? startB.conversationId : "";
+    await expect.poll(() => events.filter((e) => e.state === "landed").length).toBe(2);
+
+    const unseenLive = await core.noteUnseenTurns();
+    expect(unseenLive).toHaveLength(2);
+    expect(
+      unseenLive.map((u) => [u.mindId, u.conversationId, u.pairingId, u.reply]).sort(),
+    ).toEqual(
+      [
+        [noteA.id, convA, claude.id, "Reply from claude-code"],
+        [noteB.id, convB, codex.id, "Reply from codex"],
+      ].sort(),
+    );
+
+    const restarted = reopen();
+    const unseenAfterRestart = await restarted.noteUnseenTurns();
+    expect(unseenAfterRestart).toHaveLength(2);
+    expect(unseenAfterRestart.map((u) => [u.mindId, u.conversationId, u.pairingId]).sort()).toEqual(
+      [
+        [noteA.id, convA, claude.id],
+        [noteB.id, convB, codex.id],
+      ].sort(),
+    );
+
+    await restarted.markNoteTurnsSeen({ mindId: noteA.id });
+    const afterSeeingA = await restarted.noteUnseenTurns();
+    expect(afterSeeingA.map((u) => u.mindId)).toEqual([noteB.id]);
+
+    restarted.close();
+    const third = startCore(dataDir, { ownAi: run.adapter });
+    cleanups.push(async () => third.close());
+    const afterSecondRestart = await third.noteUnseenTurns();
+    expect(afterSecondRestart.map((u) => u.mindId)).toEqual([noteB.id]);
+    const turnB = afterSecondRestart[0]?.turnId ?? "";
+    await third.markNoteTurnsSeen({ turnId: turnB });
+    expect(await third.noteUnseenTurns()).toEqual([]);
+  });
+});

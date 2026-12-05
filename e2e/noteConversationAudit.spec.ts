@@ -53,8 +53,9 @@ test.afterEach(async () => {
   for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
 });
 
-const nextRun = (mode: "wait" | "limit" | "write" | "explain") =>
+const nextRun = (mode: "wait" | "limit" | "write" | "write-gated" | "explain") =>
   writeFile(join(bin, "mode"), mode);
+const stepTo = (n: number) => writeFile(join(bin, "mode.step"), String(n));
 
 async function connected(window: Page): Promise<{ folderId: string }> {
   const report = join(sources, "Harbour schedule.md");
@@ -243,15 +244,16 @@ test("plan or key limit keeps draft and offers Settings > AI next to Try again, 
     await setLanguage(window, "en");
     await runCommand(window, "appearance.switch", "Switch to Light");
 
-    await nextRun("write");
+    await stepTo(0);
+    await nextRun("write-gated");
     await pointAndClick(window, input);
     await window.keyboard.press("ControlOrMeta+a");
     await window.keyboard.type("Write a ferry summary note");
     await window.keyboard.press("Enter");
-    await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
-      timeout: 20_000,
-    });
+    await expect(box.getByTestId("note-ask-stop")).toBeVisible();
     await openNote(window, meetingId);
+    await stepTo(1);
+    await expect(box.getByTestId("note-ask-other-note")).toBeVisible({ timeout: 20_000 });
     const writtenId = await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const minds = await bridge.listMinds();

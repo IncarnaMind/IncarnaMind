@@ -906,7 +906,8 @@ async function run(message) {
       });
       return;
     }
-    if (mode === "explain") {
+    if (mode === "explain" || mode === "explain-gated") {
+      if (mode === "explain-gated") await gate(1);
       await agent.close();
       say({
         type: "result",
@@ -1094,7 +1095,8 @@ async function run(message) {
       });
       return;
     }
-    if (mode === "write") {
+    if (mode === "write" || mode === "write-gated") {
+      if (mode === "write-gated") await gate(1);
       await use("create_mind", {
         title: "Ferry summary",
         markdown: "The harbour handled 1,240 ship calls in 2025.",

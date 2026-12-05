@@ -22,6 +22,7 @@ import { core } from "../../core";
 import { redoInNote, undoInNote } from "../../editor/noteUndoKeys";
 import { useT } from "../../i18n";
 import {
+  askFromStoredTurn,
   askInNote,
   caretOf,
   clearNoteAsk,
@@ -45,7 +46,6 @@ import {
   useActiveConversation,
   useColumnOpen,
   useEditedRequests,
-  useLocalUnsent,
   useNoteAgentName,
   useNoteAskShown,
   useNoteColumns,
@@ -146,21 +146,20 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   // Read again as a conversation changes in ways no request's state shows.
   const changed = useNoteColumns((state) => state.changed);
   const turnsCache = useNoteColumns((state) => state.turnsCache);
-  const turns = useOpenConversation(
+  const { turns, allTurns } = useOpenConversation(
     conversationId,
     open,
-    `${ask?.turnId ?? ""}:${ask?.state ?? ""}:${ask?.checkDoc?.byteLength ?? 0}:${ask?.queued.join(",") ?? ""}:${ask?.held.join(",") ?? ""}:${ask?.pendingHeld?.length ?? 0}:${changed}`,
+    `${ask?.turnId ?? ""}:${ask?.state ?? ""}:${ask?.checkDoc?.byteLength ?? 0}:${ask?.queued.join(",") ?? ""}:${ask?.held.join(",") ?? ""}:${changed}`,
   );
   // Upward, it opens once its turns are read, whole in one step: an empty box growing a moment
   // later would cover what the User had scrolled into view, and a change's bar docked above it.
   const shownOpen = open && (!upward || turns !== null);
   const cachedTurns =
-    turns ??
+    allTurns ??
     (conversationId && turnsCache?.conversationId === conversationId ? turnsCache.turns : null);
   const queuedItems = !shownOpen && going ? queuedPreviewOf(ask, cachedTurns) : [];
   const firstQueuedWords = firstWordsOf(queuedItems[0]?.words ?? "");
   const otherNotices = useOtherNoteNotices(mindId);
-  const localUnsent = useLocalUnsent(conversationId, pairingId, mindId);
   const otherNoteNews =
     !shownOpen &&
     ask !== undefined &&
@@ -185,7 +184,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       : state.list.length,
   );
   // With no conversation yet there is nothing to open: no handle, and the box is its input row.
-  const kept = historyCount > 0 || conversationId !== null || localUnsent.length > 0;
+  const kept = historyCount > 0 || conversationId !== null;
 
   const workingMind = ask?.mindId ? minds.find((each) => each.id === ask.mindId) : undefined;
   const workingNoteTitle =
@@ -402,24 +401,65 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
     return () => document.removeEventListener("pointerdown", fold, true);
   }, [upward, open]);
 
-  const line = ask ? (
+  // With no request running, as after a restart, the agent the Note's input runs on.
+  const agent = ask?.agent || runsOn || "Claude Code";
+  const storedRanAt =
+    cachedTurns
+      ?.map(
+        (each) =>
+          each.outcome !== "held" && each.outcome !== "waiting" && each.outcome !== "unsent",
+      )
+      .lastIndexOf(true) ?? -1;
+  const storedPreflightTurn =
+    !going && cachedTurns
+      ? cachedTurns
+          .slice(storedRanAt + 1)
+          .filter((each) => each.outcome === "unsent" && each.problem !== null)
+          .at(-1)
+      : undefined;
+  const storedPreflightFailure = storedPreflightTurn
+    ? {
+        ...askFromStoredTurn(storedPreflightTurn, conversationId, agent, pairingId),
+        turnId: null,
+      }
+    : undefined;
+  const storedFoldedTurn =
+    !shownOpen &&
+    !going &&
+    !ask &&
+    storedRanAt >= 0 &&
+    cachedTurns?.[storedRanAt]?.outcome === "failed" &&
+    cachedTurns[storedRanAt]?.mindId === mindId
+      ? cachedTurns[storedRanAt]
+      : undefined;
+  const storedFoldedFailure = storedFoldedTurn
+    ? askFromStoredTurn(storedFoldedTurn, conversationId, agent, pairingId)
+    : undefined;
+  const effectiveAsk = ask ?? storedPreflightFailure ?? storedFoldedFailure;
+  const isPreflightFailure =
+    storedPreflightFailure !== undefined && !going && (!ask || ask.state === "failed");
+  const lineAsk = isPreflightFailure ? storedPreflightFailure : effectiveAsk;
+  const line = lineAsk ? (
     <NoteAskPill
-      ask={ask}
+      ask={lineAsk}
       mindId={mindId}
       editor={editor}
       onOpen={() => {
         // The pressed line goes as the conversation opens: the keyboard goes to the input.
         focusNoteAsk(mindId);
         if (upward) toggle();
-        else openColumnAt(ask.turnId);
+        else openColumnAt(lineAsk.turnId);
       }}
     />
   ) : null;
-  // Open, the conversation shows the line's reply and a failure of its request; a request that
-  // failed before it began has no turn there, so its line stays above the input.
-  const shownLine = shownOpen && !(ask?.state === "failed" && ask.turnId === null) ? null : line;
-  // With no request running, as after a restart, the agent the Note's input runs on.
-  const agent = ask?.agent || runsOn || "Claude Code";
+  // Open, the conversation shows the line's reply and a failure of its request; a preflight
+  // failure whose turn ended unsent keeps its line above the input.
+  const shownLine =
+    shownOpen &&
+    !isPreflightFailure &&
+    !(effectiveAsk?.state === "failed" && effectiveAsk.turnId === null)
+      ? null
+      : line;
   const input = (
     <NoteAskInput
       mindId={mindId}
@@ -447,15 +487,10 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
         !shownOpen && otherNotices.length > 0
           ? otherNotices.map((notice) => (
               <OtherNoteActivityLine
-                key={notice.mindId}
-                ask={notice}
+                key={notice.turnId}
+                notice={notice}
                 mindId={mindId}
                 editor={editor}
-                onOpen={() => {
-                  focusNoteAsk(mindId);
-                  if (upward) toggle();
-                  else openColumnAt(notice.turnId);
-                }}
               />
             ))
           : null
@@ -465,7 +500,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       line={
         shownOpen ? (
           shownLine
-        ) : kept || ask ? (
+        ) : kept || effectiveAsk ? (
           <ConversationHandle line={otherNoteNews ? null : line} onOpen={toggle} />
         ) : null
       }
@@ -655,7 +690,7 @@ function useOpenConversation(
   conversationId: string | null,
   open: boolean,
   changed: string,
-): readonly NoteTurn[] | null {
+): { turns: readonly NoteTurn[] | null; allTurns: readonly NoteTurn[] | null } {
   const [read, setRead] = useState<{
     conversationId: string;
     turns: readonly NoteTurn[];
@@ -663,14 +698,9 @@ function useOpenConversation(
     const cached = useNoteColumns.getState().turnsCache;
     return conversationId && cached?.conversationId === conversationId ? cached : null;
   });
-  // Once open, changing conversationId (e.g. a new run receiving its id) keeps the panel mounted.
   const opened = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each request starts and ends.
   useEffect(() => {
-    if (!open) {
-      if (useNoteColumns.getState().turnsCache === null) setRead(null);
-      return;
-    }
     if (conversationId === null) {
       setRead(null);
       return;
@@ -689,24 +719,24 @@ function useOpenConversation(
       current = false;
     };
   }, [conversationId, open, changed]);
+  const cached = useNoteColumns.getState().turnsCache;
+  const allTurns =
+    conversationId === null
+      ? []
+      : read?.conversationId === conversationId
+        ? read.turns
+        : cached?.conversationId === conversationId
+          ? cached.turns
+          : null;
   if (!open) {
     opened.current = false;
-    return null;
+    return { turns: null, allTurns };
   }
-  if (conversationId === null) {
+  if (allTurns !== null) {
     opened.current = true;
-    return [];
+    return { turns: allTurns, allTurns };
   }
-  if (read?.conversationId === conversationId) {
-    opened.current = true;
-    return read.turns;
-  }
-  const cached = useNoteColumns.getState().turnsCache;
-  if (cached?.conversationId === conversationId) {
-    opened.current = true;
-    return cached.turns;
-  }
-  return opened.current ? (read?.turns ?? []) : null;
+  return { turns: opened.current ? (read?.turns ?? []) : null, allTurns };
 }
 
 /**
