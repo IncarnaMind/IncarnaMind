@@ -294,10 +294,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       if ("kind" in picked) {
         if (
           picked.kind === "problem" &&
-          picked.problem === "check-unsupported" &&
+          (picked.problem === "check-unsupported" || picked.problem === "too-old") &&
           pairingId === undefined
         ) {
-          checkUnsupported ??= picked;
+          checkUnsupported ??=
+            picked.problem === "too-old" && picked.pairing.client === "opencode"
+              ? { kind: "problem", pairing: picked.pairing, problem: "check-unsupported" }
+              : picked;
           tried.add(picked.pairing.id);
           continue;
         }

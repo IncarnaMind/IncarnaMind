@@ -47,7 +47,6 @@ const RUN_MARK = ".incarnamind-codex-run";
 const CATALOG = "catalog.json";
 const EXEC_CATALOG = "catalog-exec.json";
 const CONFIG_READ_MS = 5_000;
-const PROVIDER_KEY_PATTERN = /^[A-Za-z0-9_-]+$/;
 /** As long as a Tool of IncarnaMind's may take; Codex's own default is a minute. */
 const TOOL_TIMEOUT_SEC = 120;
 
@@ -118,10 +117,10 @@ const toml = (value: string | readonly string[]) =>
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 
-const tomlTable = (entries: Readonly<Record<string, string>>) =>
-  `{${Object.entries(entries)
-    .map(([key, value]) => `${toml(key)}=${toml(value)}`)
-    .join(",")}}`;
+const tomlInlineStringTable = (entries: Readonly<Record<string, string>>) =>
+  `{ ${Object.entries(entries)
+    .map(([key, value]) => `${JSON.stringify(key)} = ${JSON.stringify(value)}`)
+    .join(", ")} }`;
 
 interface CodexProviderSpec {
   name?: string;
@@ -147,6 +146,7 @@ export interface CodexUserProvider {
   model: string | null;
   modelProvider: string | null;
   provider: CodexProviderSpec | null;
+  providerInvalid?: boolean;
 }
 
 const stringField = (rec: Record<string, unknown>, key: string): string | undefined => {
@@ -262,8 +262,16 @@ export async function readCodexUserProvider(
             const modelProvider = stringField(config, "model_provider") ?? null;
             const providers = object(config.model_providers);
             const key = modelProvider ?? "openai";
-            const provider = parseProviderSpec(providers[key]);
-            return { model, modelProvider, provider };
+            const rawProvider = providers[key];
+            const provider = parseProviderSpec(rawProvider);
+            const providerInvalid =
+              rawProvider !== undefined && rawProvider !== null && provider === null;
+            return {
+              model,
+              modelProvider,
+              provider,
+              ...(providerInvalid && { providerInvalid: true }),
+            };
           });
           return undefined;
         });
@@ -298,72 +306,106 @@ function isCustomProviderReady(
   const provider = userProvider.provider;
   if (!provider || provider.requires_openai_auth === true) return false;
   if (provider.env_key) return Boolean(env[provider.env_key]);
-  if (provider.experimental_bearer_token) return true;
+  if (provider.experimental_bearer_token || provider.query_params || provider.http_headers) {
+    return true;
+  }
   return provider.requires_openai_auth === false;
 }
 
-interface ProviderOverrides {
-  args: string[];
-  env: Record<string, string>;
-}
+const needsProviderConfigFile = (userProvider: CodexUserProvider): boolean =>
+  (userProvider.modelProvider !== null && userProvider.modelProvider !== "openai") ||
+  userProvider.provider !== null ||
+  userProvider.providerInvalid === true;
 
-function providerOverridesOf(userProvider: CodexUserProvider | null): ProviderOverrides {
-  if (!userProvider) return { args: [], env: {} };
-  const args: string[] = [];
-  const env: Record<string, string> = {};
-  const set = (key: string, value: string) => args.push("-c", `${key}=${value}`);
-  if (userProvider.model) set("model", toml(userProvider.model));
-  const providerKey = userProvider.modelProvider ?? "openai";
-  if (!PROVIDER_KEY_PATTERN.test(providerKey)) return { args, env };
-  if (userProvider.modelProvider) set("model_provider", toml(userProvider.modelProvider));
+/**
+ * Serializes the User's active Codex provider into TOML for a private `0o600` `config.toml` inside
+ * the Check's own temporary `CODEX_HOME`, quoting the provider table key so dotted ids stay exact
+ * and keeping every secret-bearing field (`query_params`, `http_headers`,
+ * `experimental_bearer_token`) out of command-line arguments.
+ */
+export function serializeCodexProviderConfig(userProvider: CodexUserProvider): string | null {
+  if (userProvider.providerInvalid) return null;
+  const lines: string[] = [];
+  if (userProvider.model) lines.push(`model = ${JSON.stringify(userProvider.model)}`);
+  if (userProvider.modelProvider) {
+    lines.push(`model_provider = ${JSON.stringify(userProvider.modelProvider)}`);
+  }
   const spec = userProvider.provider;
-  if (!spec) return { args, env };
-  const prefix = `model_providers.${providerKey}`;
-  for (const key of [
-    "name",
-    "base_url",
-    "wire_api",
-    "project_id",
-    "location",
-    "credential_file",
-  ] as const) {
-    const val = spec[key];
-    if (val !== undefined) set(`${prefix}.${key}`, toml(val));
-  }
-  if (spec.env_key !== undefined) {
-    set(`${prefix}.env_key`, toml(spec.env_key));
-  } else if (spec.experimental_bearer_token !== undefined) {
-    const tokenVar = "INCARNAMIND_CODEX_PROVIDER_TOKEN";
-    env[tokenVar] = spec.experimental_bearer_token;
-    set(`${prefix}.env_key`, toml(tokenVar));
-  }
-  for (const key of ["requires_openai_auth", "supports_websockets"] as const) {
-    const val = spec[key];
-    if (val !== undefined) set(`${prefix}.${key}`, val ? "true" : "false");
-  }
-  for (const key of [
-    "request_max_retries",
-    "stream_max_retries",
-    "stream_idle_timeout_ms",
-    "websocket_connect_timeout_ms",
-  ] as const) {
-    const val = spec[key];
-    if (val !== undefined) set(`${prefix}.${key}`, String(val));
-  }
-  if (spec.query_params) set(`${prefix}.query_params`, tomlTable(spec.query_params));
-  const envHeaders: Record<string, string> = { ...(spec.env_http_headers ?? {}) };
-  if (spec.http_headers) {
-    let idx = 0;
-    for (const [header, val] of Object.entries(spec.http_headers)) {
-      const envName = `INCARNAMIND_CODEX_HDR_${idx++}`;
-      env[envName] = val;
-      envHeaders[header] = envName;
+  if (spec) {
+    const providerKey = userProvider.modelProvider ?? "openai";
+    if (lines.length > 0) lines.push("");
+    lines.push(`[model_providers.${JSON.stringify(providerKey)}]`);
+    for (const key of [
+      "name",
+      "base_url",
+      "env_key",
+      "wire_api",
+      "project_id",
+      "location",
+      "credential_file",
+      "experimental_bearer_token",
+    ] as const) {
+      const val = spec[key];
+      if (val !== undefined) lines.push(`${key} = ${JSON.stringify(val)}`);
+    }
+    for (const key of ["requires_openai_auth", "supports_websockets"] as const) {
+      const val = spec[key];
+      if (val !== undefined) lines.push(`${key} = ${val ? "true" : "false"}`);
+    }
+    for (const key of [
+      "request_max_retries",
+      "stream_max_retries",
+      "stream_idle_timeout_ms",
+      "websocket_connect_timeout_ms",
+    ] as const) {
+      const val = spec[key];
+      if (val !== undefined) lines.push(`${key} = ${String(val)}`);
+    }
+    for (const key of ["query_params", "http_headers", "env_http_headers"] as const) {
+      const val = spec[key];
+      if (val !== undefined) lines.push(`${key} = ${tomlInlineStringTable(val)}`);
     }
   }
-  if (Object.keys(envHeaders).length > 0) {
-    set(`${prefix}.env_http_headers`, tomlTable(envHeaders));
+  return `${lines.join("\n")}\n`;
+}
+
+interface ProviderLaunch {
+  args: string[];
+  useTempCodexHome: boolean;
+}
+
+async function prepareProviderLaunch(
+  userProvider: CodexUserProvider,
+  environment: Readonly<Record<string, string | undefined>>,
+  folder: Folder,
+): Promise<ProviderLaunch | null> {
+  if (!needsProviderConfigFile(userProvider)) {
+    return {
+      args: userProvider.model ? ["-c", `model=${toml(userProvider.model)}`] : [],
+      useTempCodexHome: false,
+    };
   }
-  return { args, env };
+  // A provider requiring ChatGPT/OpenAI auth without OPENAI_API_KEY relies on ~/.codex/auth.json,
+  // which is absent from the Check's isolated temp CODEX_HOME; fail closed rather than putting
+  // provider settings in argv or falling back to OpenAI.
+  if (userProvider.provider?.requires_openai_auth === true && !environment.OPENAI_API_KEY) {
+    console.info(
+      "Codex custom provider requires OpenAI account sign-in and cannot run in an isolated temp CODEX_HOME.",
+    );
+    return null;
+  }
+  const tomlConfig = serializeCodexProviderConfig(userProvider);
+  if (tomlConfig === null) {
+    console.info("Codex custom provider configuration could not be serialized safely.");
+    return null;
+  }
+  try {
+    await writeFile(join(folder.codexHome, "config.toml"), tomlConfig, { mode: 0o600 });
+  } catch (error) {
+    console.info("Could not write temporary Codex provider config:", errorCode(error));
+    return null;
+  }
+  return { args: [], useTempCodexHome: true };
 }
 
 /** A path names Codex's copy inside an app (ChatGPT.app's, or a Windows app's), which IncarnaMind never starts. */
@@ -645,7 +687,7 @@ async function preflight(
   instructions: string,
   defaults: Defaults,
   userProvider: CodexUserProvider | null,
-  providerOverrides: ProviderOverrides,
+  providerLaunch: ProviderLaunch,
   signal: AbortSignal,
 ): Promise<boolean> {
   const expected = [
@@ -663,11 +705,11 @@ async function preflight(
         [
           "debug",
           "prompt-input",
-          ...overrides(folder, server, tools, instructions, CATALOG, providerOverrides.args),
+          ...overrides(folder, server, tools, instructions, CATALOG, providerLaunch.args),
           ...(model ? ["-c", `model=${toml(model)}`] : []),
         ],
         {
-          env: { ...server.env, ...providerOverrides.env, CODEX_HOME: folder.codexHome },
+          env: { ...server.env, CODEX_HOME: folder.codexHome },
           cwd: folder.work,
           signal,
         },
@@ -741,11 +783,15 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
     ]);
     run.signal.throwIfAborted();
     if (userProvider === null) {
-      console.info("Could not read Codex provider configuration; the check goes by its link.");
-      return { kind: "failed", reason: "unsupported" };
+      console.info("Could not read Codex provider configuration; the check did not start.");
+      return { kind: "failed", reason: "check-unsupported" };
     }
     const customProvider = isCustomProviderConfigured(userProvider, environment);
-    const providerOverrides = providerOverridesOf(userProvider);
+    const providerLaunch = await prepareProviderLaunch(userProvider, environment, folder);
+    run.signal.throwIfAborted();
+    if (providerLaunch === null) {
+      return { kind: "failed", reason: "check-unsupported" };
+    }
     const defaults = await writeCatalog(models, folder, userProvider, customProvider);
     run.signal.throwIfAborted();
     if (!defaults) {
@@ -760,12 +806,17 @@ export async function runCodex(run: CodexRun): Promise<CodexEnd> {
       run.instructions,
       defaults,
       userProvider,
-      providerOverrides,
+      providerLaunch,
       run.signal,
     );
     run.signal.throwIfAborted();
-    if (!offered) return { kind: "failed", reason: "unsupported" };
-    return await execute(run, folder, defaults.execCatalog, providerOverrides);
+    if (!offered) {
+      return {
+        kind: "failed",
+        reason: providerLaunch.useTempCodexHome ? "check-unsupported" : "unsupported",
+      };
+    }
+    return await execute(run, folder, defaults.execCatalog, providerLaunch);
   } finally {
     await rm(folder.root, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) =>
       console.warn("Could not remove the folder of a Codex run:", errorCode(error)),
@@ -777,9 +828,11 @@ async function execute(
   run: CodexRun,
   folder: Folder,
   execCatalog: string,
-  providerOverrides: ProviderOverrides,
+  providerLaunch: ProviderLaunch,
 ): Promise<CodexEnd> {
-  const childEnv = { ...run.server.env, ...providerOverrides.env };
+  const childEnv = providerLaunch.useTempCodexHome
+    ? { ...run.server.env, CODEX_HOME: folder.codexHome }
+    : { ...run.server.env };
   const child = await processes
     .spawn(
       run.path,
@@ -787,7 +840,7 @@ async function execute(
         "exec",
         "--json",
         "--ephemeral",
-        "--ignore-user-config",
+        ...(providerLaunch.useTempCodexHome ? [] : ["--ignore-user-config"]),
         "--ignore-rules",
         "--strict-config",
         "--skip-git-repo-check",
@@ -799,7 +852,7 @@ async function execute(
           run.tools,
           run.instructions,
           execCatalog,
-          providerOverrides.args,
+          providerLaunch.args,
         ),
         "-",
       ],

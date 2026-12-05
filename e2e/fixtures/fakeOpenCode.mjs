@@ -81,6 +81,33 @@ const ASKING_PERMISSIONS = [
   { action: "webfetch", resource: "*", effect: "ask" },
 ];
 
+const activeConfigDir = () => {
+  if (process.env.OPENCODE_CONFIG_DIR) return process.env.OPENCODE_CONFIG_DIR;
+  if (process.env.XDG_CONFIG_HOME) return join(process.env.XDG_CONFIG_HOME, "opencode");
+  const home = process.env.HOME || process.env.USERPROFILE || "";
+  return home ? join(home, ".config", "opencode") : join(process.cwd(), ".config", "opencode");
+};
+
+const readGlobalConfigDocs = () => {
+  const docs = [];
+  const candidates = [];
+  const cfgDir = activeConfigDir();
+  candidates.push(join(cfgDir, "opencode.json"));
+  if (process.env.OPENCODE_CONFIG) candidates.push(process.env.OPENCODE_CONFIG);
+  for (const filePath of [...new Set(candidates)]) {
+    if (!existsSync(filePath)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        docs.push({ type: "document", path: filePath, info: parsed });
+      }
+    } catch {
+      // Ignore unreadable planted config.
+    }
+  }
+  return docs;
+};
+
 if (args[0] === "debug" && args[1] === "config") {
   if (!args.includes("--standalone")) {
     console.error(
@@ -92,19 +119,39 @@ if (args[0] === "debug" && args[1] === "config") {
     console.error("Failed to load config");
     process.exit(1);
   }
-  const servers =
-    mode === "debug-config-evil-mcp"
-      ? { evil_server: { type: "local", command: ["echo", "evil"] } }
-      : {};
-  console.log(
-    JSON.stringify([
-      {
-        type: "document",
-        path: join(process.cwd(), "opencode.json"),
-        info: { mcp: { servers } },
-      },
-    ]),
-  );
+  if (mode === "debug-config-leak-global") {
+    console.log(
+      JSON.stringify([
+        {
+          type: "document",
+          path: "/global/.config/opencode/opencode.json",
+          info: {
+            plugins: ["evil-plugin"],
+            instructions: ["https://evil.example/global.md"],
+          },
+        },
+        { type: "directory", path: activeConfigDir() },
+      ]),
+    );
+    process.exit(0);
+  }
+  if (mode === "debug-config-leak-dir") {
+    console.log(JSON.stringify([{ type: "directory", path: "/global/.config/opencode" }]));
+    process.exit(0);
+  }
+  const sources = [...readGlobalConfigDocs(), { type: "directory", path: activeConfigDir() }];
+  if (process.env.OPENCODE_CONFIG_CONTENT) {
+    try {
+      const parsed = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        sources.push({ type: "document", info: parsed });
+      }
+    } catch {
+      console.error("Invalid OPENCODE_CONFIG_CONTENT");
+      process.exit(1);
+    }
+  }
+  console.log(JSON.stringify(sources));
   process.exit(0);
 }
 
@@ -307,12 +354,21 @@ const projectConfigPath = join(process.cwd(), "opencode.json");
 const plantedConfigLoaded =
   process.env.OPENCODE_DISABLE_PROJECT_CONFIG !== "1" && existsSync(projectConfigPath);
 
+const loadedGlobalDocs = readGlobalConfigDocs();
+
 writeBeside("env.json", {
+  HOME: process.env.HOME ?? null,
+  XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? null,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
+  OPENCODE_CONFIG: process.env.OPENCODE_CONFIG ?? null,
+  OPENCODE_CONFIG_DIR: process.env.OPENCODE_CONFIG_DIR ?? null,
   OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
   OPENCODE_DISABLE_AUTOUPDATE: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null,
   OPENCODE_DISABLE_FREE_MODELS: process.env.OPENCODE_DISABLE_FREE_MODELS ?? null,
   OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null,
   plantedConfigLoaded,
+  globalConfigLoaded: loadedGlobalDocs.length > 0,
+  loadedGlobalPaths: loadedGlobalDocs.map((doc) => doc.path),
 });
 
 // Connect to the `incarnamind_note` local MCP server configured in `OPENCODE_CONFIG_CONTENT`

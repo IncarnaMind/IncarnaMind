@@ -26,19 +26,19 @@ import {
   runAcpSealedCheck,
   sweepAcpRuns,
 } from "./acpAdapter";
-import { object } from "./agentCommand";
+import { object, realPathOf } from "./agentCommand";
 import {
   hasOpenCodeSubstitution,
   mergeOpenCodeConfig,
   mergeOpenCodeSealedCheckConfig,
   OPENCODE_CHECK_AGENT,
-  OPENCODE_CHECK_DISABLED_ENV,
   OPENCODE_STANDALONE_ENV,
   type OPENCODE_UNASKED_MODE,
+  openCodeIsolatedCheckEnv,
   openCodeMcpServerFor,
   opencodeVersion,
-  readOpenCodeMcpServers,
   readOpenCodePermissions,
+  verifyOpenCodeConfigIsolation,
   verifyOpenCodeSealedPermissions,
 } from "./opencode";
 import {
@@ -347,6 +347,13 @@ async function prepareOpenCodeSealedCheck(
   if (run.scratchRoot !== undefined) await mkdir(scratchParent, { recursive: true, mode: 0o700 });
   const scratch = await mkdtemp(join(scratchParent, `${RUN_FOLDER_PREFIX}${process.pid}-`));
   const work = join(scratch, "work");
+  const isolatedDirs = {
+    home: join(scratch, "home"),
+    config: join(scratch, "config"),
+    data: join(scratch, "data"),
+    state: join(scratch, "state"),
+    cache: join(scratch, "cache"),
+  };
   const cleanup = () =>
     rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() => {
       console.warn("Could not remove the temporary folder of an OpenCode check run.");
@@ -354,7 +361,19 @@ async function prepareOpenCodeSealedCheck(
 
   try {
     await writeFile(join(scratch, RUN_MARK), "", { mode: 0o600 });
-    await mkdir(work, { mode: 0o700 });
+    for (const dir of [
+      work,
+      isolatedDirs.home,
+      isolatedDirs.config,
+      isolatedDirs.data,
+      isolatedDirs.state,
+      isolatedDirs.cache,
+    ]) {
+      await mkdir(dir, { mode: 0o700 });
+    }
+    const isolatedEnv = openCodeIsolatedCheckEnv(isolatedDirs);
+    const scratchReal = await realPathOf(scratch);
+    const allowedRoots = scratchReal === scratch ? [scratch] : [scratch, scratchReal];
     const instructionsFile = join(scratch, "instructions.md");
     await writeFile(instructionsFile, run.instructions, { mode: 0o600 });
     if (hasOpenCodeSubstitution(instructionsFile)) {
@@ -378,26 +397,12 @@ async function prepareOpenCodeSealedCheck(
       return { kind: "failed", reason: "unusable-path" };
     }
 
-    const discoveredServers = await readOpenCodeMcpServers(
-      run.path,
-      work,
-      run.signal,
-      environment.OPENCODE_CONFIG_CONTENT,
-    );
-    run.signal.throwIfAborted();
-    if (discoveredServers === null) {
-      console.warn("OpenCode check stopped: could not inspect configured MCP servers.");
-      await cleanup();
-      return { kind: "failed", reason: "check-unsupported" };
-    }
-
     const inspectConfig = mergeOpenCodeSealedCheckConfig(
       environment.OPENCODE_CONFIG_CONTENT,
       SERVER,
       run.tools,
       instructionsFile,
       undefined,
-      discoveredServers,
     );
     const runConfig = mergeOpenCodeSealedCheckConfig(
       environment.OPENCODE_CONFIG_CONTENT,
@@ -405,7 +410,6 @@ async function prepareOpenCodeSealedCheck(
       run.tools,
       instructionsFile,
       mcpServer,
-      discoveredServers,
     );
     if (inspectConfig.kind === "invalid" || runConfig.kind === "invalid") {
       await cleanup();
@@ -417,6 +421,24 @@ async function prepareOpenCodeSealedCheck(
       return { kind: "failed", reason: "tools-unavailable" };
     }
 
+    const isolated = await verifyOpenCodeConfigIsolation(
+      run.path,
+      work,
+      allowedRoots,
+      instructionsFile,
+      inspectConfig.content,
+      isolatedEnv,
+      run.signal,
+    );
+    run.signal.throwIfAborted();
+    if (isolated !== "ok") {
+      console.warn(
+        "OpenCode check stopped: installed OpenCode could not be isolated to a temporary config home.",
+      );
+      await cleanup();
+      return { kind: "failed", reason: "check-unsupported" };
+    }
+
     const verified = await verifyOpenCodeSealedPermissions(
       run.path,
       work,
@@ -424,6 +446,7 @@ async function prepareOpenCodeSealedCheck(
       run.tools,
       inspectConfig.content,
       run.signal,
+      isolatedEnv,
     );
     run.signal.throwIfAborted();
     if (verified !== "ok") {
@@ -439,7 +462,7 @@ async function prepareOpenCodeSealedCheck(
       kind: "ready",
       args: ["acp"],
       env: {
-        ...OPENCODE_CHECK_DISABLED_ENV,
+        ...isolatedEnv,
         OPENCODE_CONFIG_CONTENT: runConfig.content,
       },
       cwd: work,

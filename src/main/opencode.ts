@@ -5,7 +5,7 @@
  * port 49374), and reading compiled permissions through `opencode debug agents --standalone`.
  */
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import { OPENCODE_TOOL_OUTPUT } from "../core/agents/resultBound";
@@ -36,6 +36,51 @@ export const OPENCODE_CHECK_DISABLED_ENV: Readonly<Record<string, string>> = {
   OPENCODE_DISABLE_FILEWATCHER: "1",
   OPENCODE_DISABLE_MODELS_FETCH: "1",
 };
+
+/** Temporary directories that isolate an OpenCode Check from the User's global config and data dirs. */
+export interface OpenCodeIsolatedDirs {
+  home: string;
+  config: string;
+  data: string;
+  state: string;
+  cache: string;
+}
+
+/**
+ * Environment overrides that point OpenCode at an empty temporary config home and data dir and
+ * neutralize `OPENCODE_CONFIG` / `OPENCODE_CONFIG_DIR` so global plugins, instructions and MCP
+ * servers cannot load during a sealed Check.
+ */
+export function openCodeIsolatedCheckEnv(
+  dirs: OpenCodeIsolatedDirs,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  return {
+    ...OPENCODE_CHECK_DISABLED_ENV,
+    HOME: dirs.home,
+    XDG_CONFIG_HOME: dirs.config,
+    XDG_DATA_HOME: dirs.data,
+    XDG_STATE_HOME: dirs.state,
+    XDG_CACHE_HOME: dirs.cache,
+    OPENCODE_CONFIG: "",
+    OPENCODE_CONFIG_DIR: "",
+    ...(platform === "win32" && {
+      USERPROFILE: dirs.home,
+      APPDATA: dirs.config,
+      LOCALAPPDATA: dirs.data,
+    }),
+  };
+}
+
+/** Only model and provider selection keys carry over from inherited `OPENCODE_CONFIG_CONTENT` into a sealed Check. */
+const OPENCODE_SEALED_INHERITED_KEYS = [
+  "model",
+  "small_model",
+  "provider",
+  "providers",
+  "enabled_providers",
+  "disabled_providers",
+] as const;
 
 /** Built-in OpenCode actions that must resolve to `"deny"` during a sealed background Check. */
 const OPENCODE_SEALED_DENIED_ACTIONS = [
@@ -259,59 +304,111 @@ function mcpServerNamesFrom(mcp: unknown): string[] {
     .map(([name]) => name);
 }
 
+function isInsideRoot(candidate: string, root: string): boolean {
+  const rel = relative(resolve(root), resolve(candidate));
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function hasAnyPlugin(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "string") return value !== "";
+  return true;
+}
+
+function hasEnabledMcpServer(mcp: unknown): boolean {
+  if (mcp === undefined || mcp === null) return false;
+  if (!isPlainObject(mcp)) return true;
+  const entries =
+    "servers" in mcp && isPlainObject(mcp.servers)
+      ? Object.values(mcp.servers)
+      : Object.values(mcp).filter(isPlainObject);
+  return entries.some((entry) => {
+    if (!isPlainObject(entry)) return true;
+    return entry.disabled !== true && entry.enabled !== false;
+  });
+}
+
 /**
- * Parses ONLY MCP server names from `opencode debug config --standalone` JSON output, ignoring
- * every command, URL, environment value, header and credential. Returns `null` on unrecognized
- * output so sealed Checks fail closed.
+ * Verifies `opencode debug config --standalone` output for a sealed Check running in an isolated
+ * config home: every config directory must sit inside `allowedRoots`, no file-backed config
+ * document may load (`path` must be absent), and inline config documents may hold no plugins, no
+ * enabled MCP servers (the Check's own server is attached only after probing), and no instructions
+ * outside `instructionsFile`. Returns `false` on any unrecognized or leaking output.
  */
-export function parseOpenCodeConfigServers(stdout: string): string[] | null {
+export function isOpenCodeIsolatedConfig(
+  stdout: string,
+  allowedRoots: readonly string[],
+  instructionsFile?: string,
+): boolean {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
   } catch {
-    return null;
+    return false;
   }
-  if (!Array.isArray(parsed)) return null;
-  const names = new Set<string>();
+  if (!Array.isArray(parsed)) return false;
   for (const raw of parsed) {
-    if (!isPlainObject(raw) || typeof raw.type !== "string") return null;
-    if (raw.type === "directory") continue;
-    if (raw.type !== "document" || !isPlainObject(raw.info)) return null;
-    for (const name of mcpServerNamesFrom(raw.info.mcp)) names.add(name);
+    if (!isPlainObject(raw) || typeof raw.type !== "string") return false;
+    if (raw.type === "directory") {
+      if (typeof raw.path !== "string" || raw.path === "") return false;
+      if (!allowedRoots.some((root) => isInsideRoot(raw.path as string, root))) return false;
+      continue;
+    }
+    if (raw.type !== "document" || !isPlainObject(raw.info)) return false;
+    if (typeof raw.path === "string" && raw.path !== "") return false;
+    if (hasAnyPlugin(raw.info.plugin) || hasAnyPlugin(raw.info.plugins)) return false;
+    if (hasEnabledMcpServer(raw.info.mcp)) return false;
+    if (raw.info.instructions !== undefined) {
+      if (!Array.isArray(raw.info.instructions)) return false;
+      for (const item of raw.info.instructions) {
+        if (
+          typeof item !== "string" ||
+          instructionsFile === undefined ||
+          item !== instructionsFile
+        ) {
+          return false;
+        }
+      }
+    }
   }
-  return [...names];
+  return true;
 }
 
 /**
- * Reads configured MCP server names through `opencode debug config --standalone` without reading
- * `~/.config/opencode` directly or logging any config values. Returns `null` on failure.
+ * Probes `opencode debug config --standalone` inside the Check's isolated config home and data dir.
+ * Fails closed (`"unsupported"`) if the binary exits non-zero, prints unrecognized output, or loads
+ * any config directory, file, plugin, instruction or enabled MCP server outside the isolated run.
  */
-export async function readOpenCodeMcpServers(
+export async function verifyOpenCodeConfigIsolation(
   path: string,
   cwd: string,
+  allowedRoots: readonly string[],
+  instructionsFile: string,
+  configContent: string,
+  isolatedEnv: Readonly<Record<string, string>>,
   signal?: AbortSignal,
-  inheritedConfigContent?: string,
-): Promise<string[] | null> {
+): Promise<"ok" | "unsupported"> {
   const result = await short(path, ["debug", "config", "--standalone"], {
     cwd,
     env: {
-      ...OPENCODE_CHECK_DISABLED_ENV,
-      ...(inheritedConfigContent !== undefined && {
-        OPENCODE_CONFIG_CONTENT: inheritedConfigContent,
-      }),
+      ...isolatedEnv,
+      OPENCODE_CONFIG_CONTENT: configContent,
     },
     ...(signal && { signal }),
   });
-  if (signal?.aborted || result.kind !== "exited" || result.code !== 0) return null;
-  return parseOpenCodeConfigServers(result.stdout);
+  if (signal?.aborted || result.kind !== "exited" || result.code !== 0) return "unsupported";
+  return isOpenCodeIsolatedConfig(result.stdout, allowedRoots, instructionsFile)
+    ? "ok"
+    : "unsupported";
 }
 
 /**
- * Builds `OPENCODE_CONFIG_CONTENT` for a sealed background Check: preserves User provider/model
- * settings from inherited `OPENCODE_CONFIG_CONTENT`, defines a dedicated `incarnamind_check`
- * primary agent denying `*` and allowing only `${runServer}_${tool}` for `tools`, replaces
- * `instructions` with `instructionsFile` alone, and disables `incarnamind` plus every discovered
- * User MCP server.
+ * Builds `OPENCODE_CONFIG_CONTENT` for a sealed background Check: keeps only model/provider
+ * selection keys from inherited `OPENCODE_CONFIG_CONTENT`, defines a dedicated `incarnamind_check`
+ * primary agent denying `*` and allowing only `${runServer}_${tool}` for `tools`, sets
+ * `instructions` to `instructionsFile` alone, and disables `incarnamind` plus any inherited MCP
+ * server names.
  */
 export function mergeOpenCodeSealedCheckConfig(
   inherited: string | undefined,
@@ -319,7 +416,6 @@ export function mergeOpenCodeSealedCheckConfig(
   tools: readonly string[],
   instructionsFile?: string,
   server?: OpenCodeMcpServer,
-  discoveredServers: readonly string[] = [],
 ): { kind: "ok"; content: string } | { kind: "invalid" } {
   let base: Record<string, unknown> = {};
   if (inherited !== undefined && inherited.trim() !== "") {
@@ -333,14 +429,10 @@ export function mergeOpenCodeSealedCheckConfig(
     base = parsed;
   }
 
-  const merged: Record<string, unknown> = { ...base };
-  delete merged.permission;
-  delete merged.permissions;
-  delete merged.agent;
-  delete merged.agents;
-  delete merged.mcp;
-  delete merged.instructions;
-  delete merged.snapshot;
+  const merged: Record<string, unknown> = {};
+  for (const key of OPENCODE_SEALED_INHERITED_KEYS) {
+    if (key in base) merged[key] = base[key];
+  }
 
   const sealedRules: OpenCodePermissionRule[] = [
     { action: "*", resource: "*", effect: "deny" },
@@ -370,7 +462,7 @@ export function mergeOpenCodeSealedCheckConfig(
   const servers: Record<string, unknown> = {
     [SERVER_KEY]: disableServer,
   };
-  for (const name of [...discoveredServers, ...mcpServerNamesFrom(base.mcp)]) {
+  for (const name of mcpServerNamesFrom(base.mcp)) {
     if (name !== "" && name !== runServer) servers[name] = disableServer;
   }
   if (server !== undefined) {
@@ -434,11 +526,12 @@ export async function verifyOpenCodeSealedPermissions(
   tools: readonly string[],
   configContent: string,
   signal?: AbortSignal,
+  isolatedEnv: Readonly<Record<string, string>> = OPENCODE_CHECK_DISABLED_ENV,
 ): Promise<"ok" | "isolation" | "unsupported"> {
   const result = await short(path, ["debug", "agents", "--standalone"], {
     cwd,
     env: {
-      ...OPENCODE_CHECK_DISABLED_ENV,
+      ...isolatedEnv,
       OPENCODE_CONFIG_CONTENT: configContent,
     },
     ...(signal && { signal }),

@@ -24,7 +24,7 @@
 //
 // Like Codex 0.170.0, it refuses a feature it doesn't know.
 import { spawn } from "node:child_process";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -95,8 +95,30 @@ for (let at = 0; at < args.length; at++) {
   }
 }
 
-/** The `-c key=value` settings, each value as TOML gives a string, list or other value. */
+/** Settings from `CODEX_HOME/config.toml` (unless `--ignore-user-config`), then `-c key=value`. */
 const settings = new Map();
+const configTomlPath =
+  !args.includes("--ignore-user-config") && process.env.CODEX_HOME
+    ? join(process.env.CODEX_HOME, "config.toml")
+    : "";
+const configToml =
+  configTomlPath && existsSync(configTomlPath) ? readFileSync(configTomlPath, "utf8") : "";
+if (configToml !== "") {
+  for (const rawLine of configToml.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith("[")) continue;
+    const eq = line.indexOf("=");
+    if (eq < 0) continue;
+    const key = line.slice(0, eq).trim();
+    if (key !== "model" && key !== "model_provider") continue;
+    const raw = line.slice(eq + 1).trim();
+    try {
+      settings.set(key, JSON.parse(raw));
+    } catch {
+      settings.set(key, raw);
+    }
+  }
+}
 for (let at = 0; at < args.length; at++) {
   if (args[at] !== "-c") continue;
   const [key, ...rest] = String(args[at + 1]).split("=");
@@ -108,6 +130,18 @@ for (let at = 0; at < args.length; at++) {
     // A table or a bare word: kept as written.
   }
   settings.set(key, value);
+}
+const activeModelProvider = settings.get("model_provider");
+if (
+  typeof activeModelProvider === "string" &&
+  activeModelProvider !== "" &&
+  activeModelProvider !== "openai" &&
+  configToml !== "" &&
+  !configToml.includes(`[model_providers.${JSON.stringify(activeModelProvider)}]`) &&
+  !configToml.includes(`[model_providers.${activeModelProvider}]`)
+) {
+  console.error(`Error: Unknown model_provider: ${activeModelProvider}`);
+  process.exit(1);
 }
 const setting = (key) => settings.get(`mcp_servers.incarnamind.${key}`);
 

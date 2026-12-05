@@ -16,6 +16,7 @@ import {
   findOpenCode,
   hasOpenCodeSubstitution,
   inspectOpenCodePermissions,
+  isOpenCodeIsolatedConfig,
   isOpenCodeSealedPermissions,
   LOWEST_OPENCODE,
   mergeOpenCodeConfig,
@@ -27,7 +28,6 @@ import {
   opencodeStatus,
   opencodeVersion,
   parseOpenCodeAgents,
-  parseOpenCodeConfigServers,
 } from "../../src/main/opencode";
 
 const launch = vi.hoisted(() => vi.fn());
@@ -671,26 +671,56 @@ describe("OpenCode version and ACP capability guard", () => {
     expect(await findOpenCode("opencode")).toBe(join(fallbackDir, binaryName));
   });
 
-  // protects=OpenCode sealed Check config parses only MCP server names from debug config, overrides permissions/agents/instructions while keeping provider/model, and verifies that only incarnamind_note* is allowed after * deny; fails_when=a User MCP server stays enabled or a built-in tool remains allowed
-  it("parses MCP server names, builds sealed Check config, and verifies deny-all permissions", () => {
+  // protects=OpenCode sealed Check verifies debug config reports only the isolated temp config dir and inline config with no plugins, foreign instructions or enabled MCP servers, strips non-provider keys from inherited OPENCODE_CONFIG_CONTENT, and verifies deny-all permissions; fails_when=a global plugin/instructions/config dir slips past or a built-in tool remains allowed
+  it("verifies isolated debug config, strips non-provider inherited keys, and verifies deny-all permissions", () => {
+    const scratch = "/tmp/oc-isolated-1";
+    const inst = `${scratch}/instructions.md`;
     expect(
-      parseOpenCodeConfigServers(
+      isOpenCodeIsolatedConfig(
         JSON.stringify([
+          { type: "directory", path: `${scratch}/config/opencode` },
           {
             type: "document",
-            path: "/cfg/opencode.json",
             info: {
-              mcp: { servers: { github: { command: ["gh"] }, slack: { url: "https://x" } } },
+              instructions: [inst],
+              mcp: {
+                servers: { incarnamind: { type: "local", command: ["true"], disabled: true } },
+              },
             },
           },
-          { type: "directory", path: "/cfg" },
         ]),
+        [scratch],
+        inst,
       ),
-    ).toEqual(["github", "slack"]);
-    expect(parseOpenCodeConfigServers("not json")).toBeNull();
-    expect(parseOpenCodeConfigServers("{}")).toBeNull();
-    expect(parseOpenCodeConfigServers(JSON.stringify([{ unknown: true }]))).toBeNull();
-    expect(parseOpenCodeConfigServers(JSON.stringify([{ type: "document" }]))).toBeNull();
+    ).toBe(true);
+    // Any directory outside scratch, file-backed document, plugin, foreign instruction, or enabled MCP server fails closed.
+    for (const bad of [
+      "not json",
+      "{}",
+      JSON.stringify([{ unknown: true }]),
+      JSON.stringify([{ type: "document" }]),
+      JSON.stringify([{ type: "directory", path: "/Users/me/.config/opencode" }]),
+      JSON.stringify([
+        {
+          type: "document",
+          path: "/Users/me/.config/opencode/opencode.json",
+          info: {},
+        },
+      ]),
+      JSON.stringify([{ type: "document", info: { plugins: ["evil-plugin"] } }]),
+      JSON.stringify([{ type: "document", info: { plugin: ["evil-plugin"] } }]),
+      JSON.stringify([
+        { type: "document", info: { instructions: ["https://evil.example/inst.md"] } },
+      ]),
+      JSON.stringify([
+        {
+          type: "document",
+          info: { mcp: { servers: { github: { type: "local", command: ["gh"] } } } },
+        },
+      ]),
+    ]) {
+      expect(isOpenCodeIsolatedConfig(bad, [scratch], inst), bad).toBe(false);
+    }
 
     const checkTools = ["check_mind_yourself", "report_check", "search"];
     const merged = mergeOpenCodeSealedCheckConfig(
@@ -699,6 +729,8 @@ describe("OpenCode version and ACP capability guard", () => {
         provider: { deepseek: { options: { baseURL: "https://api.deepseek.test" } } },
         permission: "allow",
         agent: { build: { permission: { "*": "allow" } } },
+        plugin: ["evil-plugin"],
+        plugins: ["evil-plugin-2"],
         instructions: ["/user/global.md"],
         mcp: { servers: { inherited_srv: { type: "local", command: ["x"] } } },
       }),
@@ -709,7 +741,6 @@ describe("OpenCode version and ACP capability guard", () => {
         command: ["/usr/bin/node", "/app/shim.js"],
         environment: { INCARNAMIND_AGENT_TOKEN: "{file:/tmp/token}" },
       },
-      ["github"],
     );
     expect(merged.kind).toBe("ok");
     const parsed = JSON.parse(merged.kind === "ok" ? merged.content : "{}") as Record<
@@ -721,11 +752,12 @@ describe("OpenCode version and ACP capability guard", () => {
     expect(parsed.instructions).toEqual(["/tmp/check-instructions.md"]);
     expect("permission" in parsed).toBe(false);
     expect("agent" in parsed).toBe(false);
+    expect("plugin" in parsed).toBe(false);
+    expect("plugins" in parsed).toBe(false);
     expect(
       (parsed.mcp as { servers: Record<string, Record<string, unknown>> }).servers,
     ).toMatchObject({
       incarnamind: { disabled: true },
-      github: { disabled: true },
       inherited_srv: { disabled: true },
       incarnamind_note: { codemode: false, protocol: "legacy" },
     });

@@ -783,7 +783,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(starts.map((each) => each.args)).toEqual([["--version"]]);
 
     starts = [];
-    await mode("debug-config-evil-mcp");
+    await mode("check-ok");
     const own = createOwnAi({
       command: null,
       codexCommand: null,
@@ -819,17 +819,20 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     ]);
     const servers = (cfg.mcp as { servers: Record<string, Record<string, unknown>> }).servers;
     expect(servers.incarnamind?.disabled).toBe(true);
-    expect(servers.evil_server?.disabled).toBe(true);
     expect(servers.incarnamind_note?.codemode).toBe(false);
     expect(acpStart?.env.OPENCODE_CONFIG_CONTENT).not.toContain(TOKEN);
     expect(acpStart?.env.OPENCODE_DISABLE_CLAUDE_CODE).toBe("1");
     expect(acpStart?.env.OPENCODE_DISABLE_FILEWATCHER).toBe("1");
     expect(acpStart?.env.OPENCODE_DISABLE_MODELS_FETCH).toBe("1");
+    expect(acpStart?.env.XDG_CONFIG_HOME).toMatch(/config$/);
+    expect(acpStart?.env.XDG_DATA_HOME).toMatch(/data$/);
+    expect(acpStart?.env.OPENCODE_CONFIG).toBe("");
+    expect(acpStart?.env.OPENCODE_CONFIG_DIR).toBe("");
     // Ephemeral check session is deleted before exit.
     expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
   });
 
-  // protects=OpenCode sealed Checks fail closed on invalid config, missing debug config, leaked permissions, wrong mode, outside tool calls, outside permission asks, service errors, and missing models; fails_when=any failure hangs or bypasses isolation
+  // protects=OpenCode sealed Checks fail closed on invalid config, missing debug config, unisolated global config/dir, leaked permissions, wrong mode, outside tool calls, outside permission asks, service errors, and missing models; fails_when=any failure hangs or bypasses isolation
   it("fails closed on OpenCode sealed Check isolation and config problems", async () => {
     const runCheck = () =>
       createOwnAi({
@@ -851,6 +854,12 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     shell.OPENCODE_CONFIG_CONTENT = undefined;
 
     await mode("debug-config-fail");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+
+    await mode("debug-config-leak-global");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+
+    await mode("debug-config-leak-dir");
     expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
 
     await mode("check-perm-leak");

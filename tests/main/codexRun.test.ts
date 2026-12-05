@@ -7,7 +7,17 @@
  */
 import { spawn as spawnNode } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -56,6 +66,8 @@ let starts: {
   env: Record<string, string>;
   cwd: string | undefined;
   catalog: string | null;
+  configToml: string | null;
+  configTomlMode: number | null;
 }[];
 
 beforeEach(async () => {
@@ -77,12 +89,16 @@ beforeEach(async () => {
     ) => {
       const at = args.findIndex((arg) => arg.startsWith("model_catalog_json="));
       const catalogFile = at >= 0 ? JSON.parse(args[at]?.split("=")[1] ?? '""') : null;
+      const cfgPath = options.env?.CODEX_HOME ? join(options.env.CODEX_HOME, "config.toml") : null;
+      const hasCfg = cfgPath !== null && existsSync(cfgPath);
       starts.push({
         args,
         env: options.env ?? {},
         cwd: options.cwd,
         catalog:
           catalogFile && existsSync(catalogFile) ? await readFile(catalogFile, "utf8") : null,
+        configToml: hasCfg ? await readFile(cfgPath, "utf8") : null,
+        configTomlMode: hasCfg ? (await stat(cfgPath)).mode & 0o777 : null,
       });
       const child = spawnNode(process.execPath, [FAKE_CODEX, ...args], {
         cwd: options.cwd,
@@ -418,8 +434,8 @@ describe("whether Codex can run a check", () => {
     ]);
   });
 
-  // protects=a Codex configured with a custom model_provider (non-OpenAI auth) reports ready when its env_key is present, preserves its model/provider across --ignore-user-config without putting header secrets on argv, uses use_responses_lite:false for exec while preflight verifies exact tools with use_responses_lite:true, and tolerates pre-turn error notices and benign non-item events while still failing closed on unknown item events; fails_when=custom providers are dropped by --ignore-user-config, secrets reach argv, pre-turn error notices stop the check, or unknown item events slip past
-  it("runs custom model providers across --ignore-user-config and handles pre-turn notices and benign events", async () => {
+  // protects=a Codex configured with a custom model_provider (non-OpenAI auth) reports ready when its env_key is present, passes provider settings via a 0o600 config.toml in its temp CODEX_HOME (removed after the run) with zero secrets on argv, uses use_responses_lite:false for exec while preflight verifies exact tools with use_responses_lite:true, and tolerates pre-turn error notices and benign non-item events while still failing closed on unknown item events; fails_when=custom providers are dropped, secrets reach argv, config.toml stays behind, pre-turn error notices stop the check, or unknown item events slip past
+  it("runs custom model providers via private 0o600 CODEX_HOME config.toml and handles pre-turn notices and benign events", async () => {
     const userConfig = {
       model: "deepseek-flash",
       model_provider: "deepseek",
@@ -430,6 +446,7 @@ describe("whether Codex can run a check", () => {
           env_key: "DEEPSEEK_API_KEY",
           wire_api: "responses",
           requires_openai_auth: false,
+          query_params: { "api-key": "secret-query-value-999" },
           http_headers: { "X-Custom-Auth": "secret-header-value-12345" },
         },
       },
@@ -449,17 +466,28 @@ describe("whether Codex can run a check", () => {
     const preflight = starts.find((start) => start.args[1] === "prompt-input");
     const exec = execOf();
     if (!preflight || !exec) throw new Error("expected preflight and exec");
-    expect(exec.args).toContain("--ignore-user-config");
-    expect(value(exec.args, "model")).toBe('"deepseek-flash"');
-    expect(value(exec.args, "model_provider")).toBe('"deepseek"');
-    expect(value(exec.args, "model_providers.deepseek.base_url")).toBe(
-      '"https://api.deepseek.test/v1"',
+    // Custom provider runs in isolated temp CODEX_HOME with 0o600 config.toml, no --ignore-user-config, and zero secrets in argv.
+    expect(exec.args).not.toContain("--ignore-user-config");
+    expect(exec.env.CODEX_HOME).toMatch(/codex-home$/);
+    expect(exec.configToml).toContain('model = "deepseek-flash"');
+    expect(exec.configToml).toContain('model_provider = "deepseek"');
+    expect(exec.configToml).toContain('[model_providers."deepseek"]');
+    expect(exec.configToml).toContain('base_url = "https://api.deepseek.test/v1"');
+    expect(exec.configToml).toContain('env_key = "DEEPSEEK_API_KEY"');
+    expect(exec.configToml).toContain('query_params = { "api-key" = "secret-query-value-999" }');
+    expect(exec.configToml).toContain(
+      'http_headers = { "X-Custom-Auth" = "secret-header-value-12345" }',
     );
-    expect(value(exec.args, "model_providers.deepseek.env_key")).toBe('"DEEPSEEK_API_KEY"');
-    expect(value(exec.args, "model_providers.deepseek.requires_openai_auth")).toBe("false");
-    // Secret HTTP header stays in env via env_http_headers, never on argv.
-    expect(exec.args.join(" ")).not.toContain("secret-header-value-12345");
-    expect(Object.values(exec.env)).toContain("secret-header-value-12345");
+    if (process.platform !== "win32") expect(exec.configTomlMode).toBe(0o600);
+    // Zero secrets or provider settings on argv (both preflight and exec).
+    for (const start of [preflight, exec]) {
+      expect(start.args.join(" ")).not.toContain("secret-query-value-999");
+      expect(start.args.join(" ")).not.toContain("secret-header-value-12345");
+      expect(start.args.join(" ")).not.toContain("query_params");
+      expect(start.args.join(" ")).not.toContain("model_providers");
+    }
+    // Temp CODEX_HOME (and its config.toml) is removed after the run.
+    expect(existsSync(exec.env.CODEX_HOME ?? "")).toBe(false);
     const preflightModels = JSON.parse(preflight.catalog ?? "{}").models as Record<
       string,
       unknown
