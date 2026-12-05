@@ -21,8 +21,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createRequestTraceChannel,
+  type RequestTraceChannel,
+} from "../../src/core/agents/requestTrace";
 import { sweepCodexRuns } from "../../src/main/codex";
 import { createOwnAi } from "../../src/main/ownAi";
+import { requestTraceLine } from "../../src/main/requestTraceStore";
 import { processRunning } from "../helpers/processRunning";
 
 const launch = vi.hoisted(() => vi.fn());
@@ -133,6 +138,7 @@ const run = (
   signal = new AbortController().signal,
   started?: () => void,
   limits: { runMs?: number; codexStallMs?: number; maxRunBytes?: number } = {},
+  trace?: RequestTraceChannel,
 ) =>
   createOwnAi({ command: null, codexCommand: "codex", ...limits }).run({
     client: "codex",
@@ -141,6 +147,7 @@ const run = (
     instructions: INSTRUCTIONS,
     prompt: "The User pressed Check on their note “Tides” (mindId: m1). Check it.",
     signal,
+    ...(trace && { trace }),
     ...(started && { started }),
   });
 
@@ -310,25 +317,48 @@ describe("a check run on the User's own Codex (#3639)", () => {
     });
   }, 30_000);
 
-  // protects=a fallback can be told apart in the log: the tools a preflight listed, and what Codex printed when it ended before its turn, never the grant; fails_when=the link is all anyone can see of why the background didn't run, or the grant reaches the log
-  it("logs why a run went by the link, without the grant", async () => {
+  it("logs the fallback and traces its stderr without the grant", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const recorded: string[] = [];
+    const trace = createRequestTraceChannel(
+      {
+        log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+        store: {
+          open: (_conversation, _request, secrets) => (event) => {
+            recorded.push(requestTraceLine(event, secrets));
+          },
+          remove: async () => true,
+          removePairing: async () => undefined,
+        },
+        conversationId: "conversation",
+        mode: "check",
+        program: "codex",
+      },
+      "request",
+      new AbortController().signal,
+    );
     try {
       await mode("extra-tool");
       await run();
       await mode("late");
-      await run();
+      await run(undefined, undefined, {}, trace);
       await mode("late-debug");
-      await run();
+      await run(undefined, undefined, {}, trace);
       await mode("late-split");
-      await run();
+      await run(undefined, undefined, {}, trace);
       const logged = info.mock.calls.map((call) => call.join(" ")).join("\n");
+      const stderr = recorded.join("");
       expect(logged).toContain("functions.request_user_input");
-      expect(logged).toContain("unknown configuration field");
-      expect(logged).toContain("xxxx[hidden] end");
+      expect(logged).toContain("Codex ended before its turn started");
+      expect(logged).not.toContain("unknown configuration field");
       expect(logged).not.toContain("DEBUG-MARKER");
-      expect(logged).not.toContain(TOKEN.slice(0, 10));
-      expect(logged).toContain("Error: 配置无效");
+      expect(logged).not.toContain(TOKEN);
+      expect(logged).not.toContain("配置无效");
+      expect(stderr).toContain("unknown configuration field");
+      expect(stderr).toContain("DEBUG-MARKER");
+      expect(stderr).toContain("xxxx[redacted] end");
+      expect(stderr).toContain("Error: 配置无效");
+      expect(stderr).not.toContain(TOKEN);
     } finally {
       info.mockRestore();
     }

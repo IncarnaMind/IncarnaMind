@@ -19,6 +19,7 @@ import {
   resolveOwnAiPrompt,
 } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
   object,
@@ -40,7 +41,10 @@ import {
   opencodeDbOf,
   type Places,
 } from "./ownPlaces";
+import { traceProgram } from "./requestProgramTrace";
 import { sayingNow } from "./streamedInput";
+
+export { acpWriter } from "./acpWriter";
 
 const PROBE_MS = 15_000;
 const TOOLS_READY_MS = 10_000;
@@ -144,43 +148,6 @@ function waitSettle(ms: number, signal: AbortSignal): Promise<void> {
     timer.unref?.();
     signal.addEventListener("abort", finish, { once: true });
   });
-}
-
-/** Strict JSON-RPC 2.0 writer for ACP over newline-delimited stdio. */
-export function acpWriter<T>(stdin: Writable) {
-  let last = 0;
-  const waiting = new Map<number, (message: Record<string, unknown>) => T | undefined>();
-  const write = (message: Record<string, unknown>) => {
-    if (stdin.writable) stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-  };
-  return {
-    request(
-      method: string,
-      params: Record<string, unknown>,
-      then: (message: Record<string, unknown>) => T | undefined,
-    ): number {
-      const id = ++last;
-      waiting.set(id, then);
-      write({ id, method, params });
-      return id;
-    },
-    notify(method: string, params?: Record<string, unknown>): void {
-      write({ method, ...(params && { params }) });
-    },
-    respond(id: unknown, result: Record<string, unknown>): void {
-      write({ id, result });
-    },
-    unsupported(id: unknown, method: string): void {
-      write({ id, error: { code: -32601, message: `IncarnaMind doesn't take ${method}.` } });
-    },
-    answered(message: Record<string, unknown>): { value: T | undefined } | null {
-      if ("method" in message || typeof message.id !== "number") return null;
-      const then = waiting.get(message.id);
-      if (!then) return null;
-      waiting.delete(message.id);
-      return { value: then(message) };
-    },
-  };
 }
 
 /** Default ACP JSON-RPC error classification into IncarnaMind's failure categories. */
@@ -397,6 +364,7 @@ export interface AcpConversationRun {
   scratchRoot?: string;
   instructions: string;
   prompt: string;
+  trace?: import("../core/agents/requestTrace").RequestTraceChannel;
   deliverPrompt?: () => string;
   /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
   buildPrompt?(): string;
@@ -508,6 +476,7 @@ export interface AcpSealedCheckRun {
   tools: readonly string[];
   instructions: string;
   prompt: string;
+  trace?: import("../core/agents/requestTrace").RequestTraceChannel;
   /** Parent folder for any per-run scratch directory (`tmpdir()` by default). */
   scratchRoot?: string;
   /** Optional wait for our grant server's initial `tools/list`. */
@@ -603,6 +572,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   warm?: AcpWarmServerHandle,
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
+  const recording = traceProgram("acp", run.trace);
+  recording?.instructions(run.instructions);
+  let stopStderr: (() => void) | undefined;
+  let clearRpcTrace: (() => void) | undefined;
   if (warm) warm.lastTurnGracefulStop = false;
   const failureOf = program.classifyError ?? defaultAcpFailure;
   const isMissing = program.isMissingSession ?? missingAcpSession;
@@ -733,6 +706,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       tree = wholeTree(child, closed, run.processes);
     }
 
+    const process = warm?.proc.child ?? child;
+    if (process) stopStderr = recording?.stderr(process);
     let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = warm?.rpc ?? null;
     let loadingSession = false;
     let version = warm?.agentVersion || run.version || "";
@@ -1136,7 +1111,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           : { sessionId: openedId, configId: modelConfigId ?? "model", value: wanted };
         rpc.request(setMethod, setParams, (changed) => {
           if (changed.error !== undefined) {
-            console.warn(`${agent} refused model selection:`, text(object(changed.error).message));
+            console.warn(`${agent} refused model selection.`);
             return { kind: "failed", reason: failureOf(changed.error) };
           }
           const changedResult = object(changed.result);
@@ -1167,7 +1142,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (run.session !== null && isMissing(message.error)) {
           return { kind: "failed", reason: "lost-conversation" };
         }
-        console.warn(`${agent} couldn't open a session:`, text(object(message.error).message));
+        console.warn(`${agent} couldn't open a session.`);
         return { kind: "failed", reason: failureOf(message.error) };
       }
       const result = object(message.result);
@@ -1635,7 +1610,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             };
         writer.request(setMethod, setParams, (changed) => {
           if (changed.error !== undefined) {
-            console.warn(`${agent} refused model selection:`, text(object(changed.error).message));
+            console.warn(`${agent} refused model selection.`);
             return { kind: "failed", reason: failureOf(changed.error) };
           }
           const changedResult = object(changed.result);
@@ -1738,6 +1713,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       signal: turnSignal,
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
+      ...(recording && { unreadable: recording.unreadable }),
       // IncarnaMind keeps none of the agent's messages whole (#3955). A question counts while it
       // waits on the User (`asking`), each call's record while it is kept (`keepCall`), a helper's
       // call too, each call of IncarnaMind's server as its step, each helper's id, and the steps and
@@ -1754,6 +1730,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       },
       begin(stdin: Writable) {
         rpc = warm ? warm.rpc : acpWriter<OwnAiEnd>(stdin);
+        rpc.observe(recording?.send);
+        clearRpcTrace = rpc.observe;
         const writer = rpc;
         if (warm?.initialized) {
           startSessionOnServer(writer);
@@ -1820,6 +1798,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         own.meanwhile?.(send);
       },
       onMessage(message: Record<string, unknown>): OwnAiEnd | undefined {
+        recording?.receive(message);
         if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
           toldHeard = performance.now();
           progress?.({ kind: "heard" });
@@ -1920,6 +1899,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       throw error;
     });
   } finally {
+    clearRpcTrace?.();
+    stopStderr?.();
     disposeHelpers?.();
     lifecycle.abort();
     for (const waiting of questions.values()) waiting.abort();
@@ -2003,6 +1984,9 @@ export async function runAcpSealedCheck(
   run: AcpSealedCheckRun,
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
+  const recording = traceProgram("acp", run.trace);
+  recording?.instructions(run.instructions);
+  let stopStderr: (() => void) | undefined;
   const failureOf = program.classifyError ?? defaultAcpFailure;
   const isMissing = program.isMissingSession ?? missingAcpSession;
   const kept = keptBytes(run.maxBytes);
@@ -2035,6 +2019,7 @@ export async function runAcpSealedCheck(
       replaceEnv: prepared.replaceEnv ?? true,
       processGroup: true,
     });
+    stopStderr = recording?.stderr(child);
     const closed = new Promise((resolve) =>
       child.once("close", (code, sig) => {
         childGone.abort();
@@ -2253,6 +2238,7 @@ export async function runAcpSealedCheck(
       end: cancelAndEnd,
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
+      ...(recording && { unreadable: recording.unreadable }),
       counted: () => false,
       stallMs: run.stallMs,
       busy: () => {
@@ -2262,6 +2248,7 @@ export async function runAcpSealedCheck(
       },
       begin(stdin: Writable) {
         rpc = acpWriter<OwnAiEnd>(stdin);
+        rpc.observe(recording?.send);
         const writer = rpc;
         writer.request(
           "initialize",
@@ -2304,6 +2291,7 @@ export async function runAcpSealedCheck(
         );
       },
       onMessage(message) {
+        recording?.receive(message);
         if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
           toldHeard = performance.now();
           progress?.({ kind: "heard" });
@@ -2325,6 +2313,7 @@ export async function runAcpSealedCheck(
       throw error;
     });
   } finally {
+    stopStderr?.();
     if (deleteTimer !== null) clearTimeout(deleteTimer);
     lifecycle.abort();
     if (

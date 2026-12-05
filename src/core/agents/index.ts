@@ -101,6 +101,7 @@ import {
   isWindowsPipe,
   listenForAgents,
 } from "./socket";
+import { createTurnGatedAccess } from "./turnGatedAccess";
 import { createAgentWorkings } from "./workings";
 
 export { type AgentAccess, AgentRefusedError } from "./access";
@@ -887,39 +888,6 @@ export function createAgents(options: AgentsOptions) {
       markToolsListed: () => void;
     }
   >();
-
-  /**
-   * Wraps a mutable per-turn `AgentAccess` slot for a warm MCP connection: advertises result/part
-   * bounds immediately so `tools/list` completes once, and refuses every tool call whenever no turn
-   * is active (`getActive() === null`) so idle warm processes hold zero ambient authority.
-   */
-  const createTurnGatedAccess = (
-    getActive: () => AgentAccess | null,
-    resultBound: AgentAccess["resultBound"],
-    partBound: AgentAccess["partBound"],
-  ): AgentAccess => {
-    const requireActive = (): AgentAccess => {
-      const active = getActive();
-      if (!active) {
-        throw new AgentRefusedError("off", "This session has no active request right now.");
-      }
-      return active;
-    };
-    return new Proxy({} as AgentAccess, {
-      get(_target, prop) {
-        if (prop === "resultBound") return getActive()?.resultBound ?? resultBound;
-        if (prop === "partBound") return getActive()?.partBound ?? partBound;
-        if (prop === "allowedTools") return getActive()?.allowedTools ?? CONVERSATION_TOOLS;
-        if (prop === "then" || typeof prop === "symbol") return undefined;
-        const key = prop as keyof AgentAccess;
-        return (...args: unknown[]) => {
-          const active = requireActive();
-          const fn = active[key] as (...params: unknown[]) => unknown;
-          return fn.apply(active, args);
-        };
-      },
-    });
-  };
 
   /** A grant admitted as the pairing, held in memory only until `end`, which closes its connections. */
   const grantFor = (pairingId: string, grant: RunGrant) => {
@@ -1798,6 +1766,7 @@ export function createAgents(options: AgentsOptions) {
       runPrefix?: string,
       stoppedFor?: CheckRun["stoppedFor"],
       onShareTask?: (task: string) => void,
+      requestTrace?: CheckRun["requestTrace"],
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal): Promise<void>;
@@ -1812,6 +1781,7 @@ export function createAgents(options: AgentsOptions) {
         ...(stoppedFor && { stoppedFor }),
         ...(share && { share }),
         ...(onShareTask && { onShareTask }),
+        ...(requestTrace && { requestTrace }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
         ...(runPrefix && { runPrefix }),
@@ -1831,6 +1801,7 @@ export function createAgents(options: AgentsOptions) {
       onRepeated?: CheckRun["onRepeated"],
       runPrefix?: string,
       stoppedFor?: CheckRun["stoppedFor"],
+      requestTrace?: CheckRun["requestTrace"],
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal): Promise<void>;
@@ -1842,6 +1813,7 @@ export function createAgents(options: AgentsOptions) {
         kind: "check",
         mindId: targetId,
         reply: { turnId, scopeMindId },
+        ...(requestTrace && { requestTrace }),
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),
         ...(stoppedFor && { stoppedFor }),
