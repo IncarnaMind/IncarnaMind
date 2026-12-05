@@ -16,6 +16,8 @@ export interface NearCitationCandidate {
 const NEAR_QUOTE_CHARS = 160;
 const NEAR_MALFORMED_INNER =
   /^(?:[a-z0-9]{7}|[a-z0-9]{9}|[a-z0-9]{5,7}\.[1-9]\d{0,4}|[a-z2-9]{6}[-_,;:][1-9]\d{0,4})$/;
+const NEAR_SHORT_MALFORMED_INNER =
+  /^(?:[1-9]\d{0,6}[-_,;:.][1-9]\d{0,4}[a-z]{1,3}|[1-9]\d{0,6}\.[1-9]?\d{0,4}[a-z]\d[a-z]|[1-9]\d{0,6}[a-z]{2})$/;
 
 const clipQuote = (quote: string): string => {
   const clean = quote.replace(/\s+/g, " ").trim();
@@ -25,14 +27,21 @@ const clipQuote = (quote: string): string => {
 };
 
 /**
- * Extracts the inner identifier of a malformed `[cite:...]` tag when it has the shape of a
- * single-character typo of an 8-character token or `handle.sentence` ref (excluding `.0`, bare
- * handles without `.n`, and unclosed/broken-quote tags so they keep malformed-tag wording).
+ * Extracts the inner identifier of a malformed `[cite:...]` or `[:...]` tag when it has the shape
+ * of a single-character typo of an 8-character token, legacy `handle.sentence` ref, or short
+ * `P.Sxx` ref (prefixed with `:` for short refs; excluding `.0`, bare handles without `.n`, and
+ * unclosed/broken-quote tags so they keep malformed-tag wording).
  */
 export function extractNearMalformedInner(raw: string): string | null {
-  if (!raw.startsWith("[cite:") || !raw.endsWith("]")) return null;
-  const inner = raw.slice("[cite:".length, -1);
-  return NEAR_MALFORMED_INNER.test(inner) ? inner : null;
+  if (raw.startsWith("[cite:") && raw.endsWith("]")) {
+    const inner = raw.slice("[cite:".length, -1);
+    return NEAR_MALFORMED_INNER.test(inner) ? inner : null;
+  }
+  if (raw.startsWith("[:") && raw.endsWith("]")) {
+    const inner = raw.slice("[:".length, -1);
+    return NEAR_SHORT_MALFORMED_INNER.test(inner) ? `:${inner}` : null;
+  }
+  return null;
 }
 
 export function formatNearCitationAdvice(candidate: NearCitationCandidate, t: Say): string {
@@ -81,7 +90,7 @@ export function formatOutOfRangeSentenceAdvice(
       });
 }
 
-const INLINE_CITE_TAG = /\[cite:[^\]]*(?:\]|$)/g;
+const INLINE_CITE_TAG = /\[(?:cite:[^\]]*|:[1-9]\d*[^\]]*)(?:\]|$)/g;
 const MISSING_QUOTE_MARK = /\[(?:quote not found|未找到引文)\]/g;
 const MARKDOWN_LINK = /\[([^\]]+)\]\([^)]*\)/g;
 const LEADING_BLOCK_MARK = /^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/gm;
@@ -112,17 +121,18 @@ function findTagOccurrences(rawText: string, cite: string): { start: number; end
       at = idx + needle.length;
     }
   }
-  if (!cite.startsWith("[cite:") || !cite.endsWith("]")) return hits;
-  // A ref inside a `[cite:h1.1, h2.2]` list does not appear as a standalone `[cite:h1.1]`.
-  const inner = cite.slice("[cite:".length, -1);
+  const prefix = cite.startsWith("[cite:") ? "[cite:" : cite.startsWith("[:") ? "[:" : null;
+  if (!prefix || !cite.endsWith("]")) return hits;
+  // A ref inside a `[cite:h1.1, h2.2]` or `[:1.1aa, 2.2bb]` list does not appear standalone.
+  const inner = cite.slice(prefix.length, -1);
   if (inner === "") return hits;
-  const tagPattern = /\[cite:[^\]]+\]/g;
+  const tagPattern = prefix === "[cite:" ? /\[cite:[^\]]+\]/g : /\[:[^\]]+\]/g;
   for (const match of rawText.matchAll(tagPattern)) {
     const tagText = match[0];
     const offset = match.index ?? 0;
     const end = offset + tagText.length;
     if (hits.some((each) => each.start === offset && each.end === end)) continue;
-    const atInner = tagText.indexOf(inner, "[cite:".length);
+    const atInner = tagText.indexOf(inner, prefix.length);
     if (atInner === -1) continue;
     const before = tagText[atInner - 1] ?? "";
     const after = tagText[atInner + inner.length] ?? "";

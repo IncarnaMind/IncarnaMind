@@ -1734,7 +1734,7 @@ export function createAgents(options: AgentsOptions) {
       reply: string,
       mindId?: string,
     ): PersistedReplyCitations {
-      if (!reply.includes("[cite:")) return { reply, citations: [] };
+      if (!reply.includes("[cite:") && !reply.includes("[:")) return { reply, citations: [] };
       const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
       let access = scoped
         ? createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId)

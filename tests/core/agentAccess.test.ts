@@ -1048,8 +1048,13 @@ function partedLibrary(
   /** The Passages a part's one text with handles gives, by the handle before each sentence. */
   const handled = (text: string | undefined) => [
     ...new Set(
-      [...(text ?? "").matchAll(/\[cite:([a-z0-9]+)\.(\d+)\]/g)].flatMap((found) => {
-        const resolved = registry.resolve("pairing", found[1] ?? "", Number(found[2]));
+      [...(text ?? "").matchAll(/\[:(\d+)\.(\d+)([a-z]{2})\]/g)].flatMap((found) => {
+        const resolved = registry.resolveShort(
+          "pairing",
+          Number(found[1]),
+          Number(found[2]),
+          found[3] ?? "",
+        );
         return resolved.status === "ok" ? [resolved.passageId] : [];
       }),
     ),
@@ -1132,7 +1137,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
     const library = partedLibrary({
       a1: [paragraph(0)],
       a2: [paragraph(1)],
-      b: Array.from({ length: 2_000 }, (_, at) => `Line ${at}.`),
+      b: Array.from({ length: 2_000 }, (_, at) => `Line ${at} logged at the outer pier.`),
     });
     // Ids of one length across versions, as the store's are.
     for (const id of ["a1", "a2"]) library.append(id, []);
@@ -1162,7 +1167,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
     const library = partedLibrary({ a: Array.from({ length: 60 }, (_, at) => paragraph(at)) });
     const first = await library.access.readParts({ documentIds: ["a"], part: 1, cited: true });
     expect(first.parts).toBeGreaterThan(2);
-    library.rename("a", `Report a ${"with a much longer name ".repeat(150)}`);
+    library.rename("a", `Report a ${"with a much longer name ".repeat(250)}`);
     const second = await library.access.readParts({
       documentIds: ["a"],
       part: 2,
@@ -1297,7 +1302,9 @@ describe("a read by parts while its Documents change (#3970)", () => {
       }
       expect(follows).toBeGreaterThan(1);
       const words = (text: string) =>
-        text.replace(/\[cite:[a-z0-9]+\.\d+\] /g, "").replace(/\s+/g, "");
+        text
+          .replace(/(?:\[:\d+\.\d+[a-z]{2}\]|\[cite:[a-z2-9]{5,6}\.\d+\]) /g, "")
+          .replace(/\s+/g, "");
       expect(words(read.join(""))).toBe(words(texts.join("")));
     },
   );
@@ -1511,8 +1518,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
     }
     const fullest = Math.max(...parts.map((part) => resultSize(part, bound).tokens));
     expect(fullest).toBeGreaterThan(bound.tokens * 0.8);
-    const words = (text: string) =>
-      text.replace(/\[cite:[a-z0-9]+\.\d+\] /g, "").replace(/\s+/g, "");
+    const words = (text: string) => text.replace(/\[:\d+\.\d+[a-z]{2}\] /g, "").replace(/\s+/g, "");
     for (const [id, each] of Object.entries(texts)) {
       expect(words((joined.get(id) ?? []).join(""))).toBe(words(each.join("")));
     }
@@ -1558,7 +1564,7 @@ describe("a handle read from a Transcript stored again since (#3970)", () => {
   const lastYes = async (library: ReturnType<typeof transcript>) => {
     const read = await library.access.readPassages({ documentId: "meeting", cited: true });
     return read.passages.map(
-      (each) => [...each.text.matchAll(/(\[cite:[a-z0-9]+\.\d+\]) Yes\./g)].at(-1)?.[1] ?? "",
+      (each) => [...each.text.matchAll(/(\[:\d+\.\d+[a-z]{2}\]) Yes\./g)].at(-1)?.[1] ?? "",
     );
   };
 
@@ -2570,7 +2576,7 @@ describe("an example the User asks their AI in (#3791)", () => {
     const runAccess = accessAnswering({ asked: false, reason: "not-ready" }, overrides, runGrant);
     const found = await runAccess.search({ query: "gross margin", cited: true });
     const creditPassage = found.passages.find((each) => each.documentId === "credit-results");
-    const handle = creditPassage?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+    const handle = creditPassage?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
     expect(handle).not.toBe("");
 
     // Persisting and hydrating with askedIn: EXAMPLE resolves the example Document Citation.
@@ -2589,14 +2595,12 @@ describe("an example the User asks their AI in (#3791)", () => {
       documentId: "credit-results",
     });
 
-    // Grantless access without askedIn keeps the example Document outside reach on both persist and hydrate.
+    // Grantless access without askedIn keeps the example Document outside reach on both persist and hydrate,
+    // stripping the out-of-scope handle without storing a synthetic not-found Citation (#4065).
     const grantlessAccess = accessAnswering({ asked: false, reason: "not-ready" }, overrides);
     const grantlessPersisted = grantlessAccess.persistReplyCitations(`Revenue rose. ${handle}`);
-    expect(grantlessPersisted.reply).not.toContain("ex9k2m4p");
-    expect(grantlessPersisted.citations[0]?.citation).toMatchObject({
-      check: "not-found",
-      documentId: "",
-    });
+    expect(grantlessPersisted.reply).toBe("Revenue rose.");
+    expect(grantlessPersisted.citations).toEqual([]);
     const grantlessHydrated = grantlessAccess.citationsNow(["ex9k2m4p"]);
     expect(grantlessHydrated[0]).toMatchObject({
       report: { check: "unknown" },
@@ -3054,7 +3058,7 @@ describe("an example the User asks their AI in (#3791)", () => {
     );
 
     const found = await access.search({ query: "tides", cited: true });
-    const handle = found.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+    const handle = found.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
     expect(handle).not.toBe("");
 
     // Change the Passage before persisting the reply.
@@ -3107,5 +3111,97 @@ describe("an example the User asks their AI in (#3791)", () => {
       },
     });
     expect(recheck).not.toHaveBeenCalled();
+  });
+
+  // protects=persistReplyCitations strips wrong-check, unknown, and out-of-scope short handles without storing synthetic not-found Citations (#4065); fails_when=a slipped or out-of-scope handle persists a synthetic not-found citation row or leaves raw handle text in the reply
+  it("strips wrong-check, unknown, and out-of-scope short handles in persistReplyCitations without storing synthetic citations", async () => {
+    const passageCites = createPassageCiteRegistry();
+    const tidePassage = passageOf("tides", "tides");
+    let folderDocs = ["tides"];
+    let notCitedIds = new Set<string>();
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        passageCites,
+        documentsIn: () => folderDocs,
+        liveDocuments: () => [{ id: "tides", name: "Tides", contentHash: tidePassage.contentHash }],
+        documentsNamed: (ids) =>
+          ids.includes("tides") ? [{ id: "tides", name: "Tides", kind: "markdown" }] : [],
+        search: async () => [tidePassage],
+        passage: (id) => (id === tidePassage.passageId ? tidePassage : null),
+        passagesBetween: (docId) => (docId === "tides" ? [tidePassage] : []),
+        notCited: (passageId) => notCitedIds.has(passageId),
+        citing: {
+          locate: () => null,
+          citeQuote: (passageId, quote) =>
+            passageId === tidePassage.passageId
+              ? {
+                  passageId: tidePassage.passageId,
+                  documentId: "tides",
+                  documentName: "Tides",
+                  contentHash: tidePassage.contentHash,
+                  pageFrom: tidePassage.pageFrom,
+                  pageTo: tidePassage.pageTo,
+                  location: null,
+                  quote,
+                  check: "found",
+                  checkReason: null,
+                }
+              : null,
+        },
+        citations: {
+          documentsOf: () => new Set(),
+          find: () => null,
+          near: () => [],
+          mint: (pairingId, citation) => ({
+            token: "ok123456",
+            pairingId,
+            passageId: citation.passageId,
+            documentId: citation.documentId,
+            documentName: citation.documentName,
+            contentHash: citation.contentHash,
+            pageFrom: citation.pageFrom,
+            pageTo: citation.pageTo,
+            location: citation.location,
+            quote: citation.quote,
+          }),
+        },
+      },
+    );
+
+    const found = await access.search({ query: "tides", cited: true });
+    const match = found.passages[0]?.text.match(/\[:(\d+)\.(\d+)([a-z]{2})\]/);
+    const goodHandle = match?.[0] ?? "";
+    expect(goodHandle).not.toBe("");
+    const wrongCheck = `[:${match?.[1]}.${match?.[2]}${match?.[3] === "aa" ? "ab" : "aa"}]`;
+    const unknownHandle = "[:999.1aa]";
+
+    const persisted = access.persistReplyCitations(
+      `Wrong check ${wrongCheck}. Unknown ${unknownHandle}. Bad list [:999.1aa, .2ab]. Good ${goodHandle}.`,
+    );
+    expect(persisted.reply).not.toContain(wrongCheck);
+    expect(persisted.reply).not.toContain(unknownHandle);
+    expect(persisted.reply).not.toContain("[:999.1aa");
+    expect(persisted.reply).toMatch(/Good \[cite:[a-z0-9]{8}\]\.$/);
+    expect(persisted.citations).toEqual([]);
+
+    // Mixed list keeps the valid handle and silently drops the wrong-check sibling without synthetic citations.
+    const mixedList = access.persistReplyCitations(
+      `Mixed [:1.${match?.[2]}${match?.[3]}, .${match?.[2]}${match?.[3] === "aa" ? "ab" : "aa"}].`,
+    );
+    expect(mixedList.reply).toMatch(/^Mixed \[cite:[a-z0-9]{8}\]\.$/);
+    expect(mixedList.citations).toEqual([]);
+
+    // Not-cited Document handle and revoked Document handle are both stripped with zero synthetic citations.
+    notCitedIds = new Set([tidePassage.passageId]);
+    const notCitedPersisted = access.persistReplyCitations(`Working ${goodHandle}.`);
+    expect(notCitedPersisted.reply).toBe("Working.");
+    expect(notCitedPersisted.citations).toEqual([]);
+
+    notCitedIds = new Set();
+    folderDocs = [];
+    const revokedPersisted = access.persistReplyCitations(`Unshared ${goodHandle}.`);
+    expect(revokedPersisted.reply).toBe("Unshared.");
+    expect(revokedPersisted.citations).toEqual([]);
   });
 });

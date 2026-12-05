@@ -158,7 +158,9 @@ async function handles(window: Page, agent: Client): Promise<Map<string, string>
         })
       ).structuredContent as { passages: { text: string }[]; next: string | null };
       for (const passage of read.passages)
-        for (const match of passage.text.matchAll(/\[cite:([a-z2-9]{5,6}\.\d+)\] ([^\n]*)/g))
+        for (const match of passage.text.matchAll(
+          /(\[:\d+\.\d+[a-z]{2}\]|\[cite:[a-z2-9]{5,6}\.\d+\]) ([^\n]*)/g,
+        ))
           if (match[1] && match[2]) lines.set(match[2], match[1]);
       from = read.next;
     } while (from);
@@ -182,7 +184,7 @@ function markdownOf(count: number, cite: Map<string, string>): string {
     const bullets: string[] = [];
     for (let i = s * per; i < Math.min(count, (s + 1) * per); i++) {
       const sentence = noteSentence(i);
-      const tags = sentence.cites.map(([d, k]) => `[cite:${cite.get(`${d}:${k}`)}]`).join("");
+      const tags = sentence.cites.map(([d, k]) => cite.get(`${d}:${k}`) ?? "").join("");
       bullets.push(`- ${sentence.text.slice(0, -1)} ${tags}.`);
     }
     parts.push(bullets.join("\n"));
@@ -203,7 +205,7 @@ function resultsFor(
     if (i === undefined) return [];
     const sentence = noteSentence(i);
     const verdict = verdictOf(i);
-    const cites = sentence.cites.map(([d, k]) => `[cite:${cite.get(`${d}:${k}`)}]`);
+    const cites = sentence.cites.map(([d, k]) => cite.get(`${d}:${k}`) ?? "");
     if (verdict === "not found")
       return [{ n: each.n, verdict, explanation: "No interview gives this figure." }];
     if (verdict === "overstated")
@@ -748,7 +750,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
         const lead: string[] = [];
         for (let k = 0; k < 3 && sentenceIdx < proseSentences; k++) {
           const item = noteSentence(sentenceIdx++);
-          const tags = item.cites.map(([d, c]) => `[cite:${cite.get(`${d}:${c}`)}]`).join("");
+          const tags = item.cites.map(([d, c]) => cite.get(`${d}:${c}`) ?? "").join("");
           lead.push(`${item.text.slice(0, -1)} ${tags}.`);
         }
         parts.push(lead.join(" "));
@@ -776,7 +778,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
         const sectionEnd = Math.min(proseSentences, (s + 1) * perSection);
         while (sentenceIdx < sectionEnd) {
           const item = noteSentence(sentenceIdx++);
-          const tags = item.cites.map(([d, c]) => `[cite:${cite.get(`${d}:${c}`)}]`).join("");
+          const tags = item.cites.map(([d, c]) => cite.get(`${d}:${c}`) ?? "").join("");
           bullets.push(`- ${item.text.slice(0, -1)} ${tags}.`);
         }
         if (bullets.length > 0) parts.push(bullets.join("\n"));
@@ -964,7 +966,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
         if (sentences.length === 0) break;
         const mapped = sentences.map((each) => {
           const found = resultsFor([each], proseSentences, cite)[0];
-          return found ?? { n: each.n, verdict: "supported", cites: [`[cite:${fallbackCite}]`] };
+          return found ?? { n: each.n, verdict: "supported", cites: [fallbackCite] };
         });
         for (let off = 0; off < mapped.length; off += 25) {
           const rep = await agent.callTool({

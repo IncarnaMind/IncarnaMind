@@ -532,7 +532,7 @@ async function run(message) {
     });
     const passages = found?.passages ?? [];
     const allHandles = passages.flatMap(
-      (each) => each.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/g) ?? [],
+      (each) => each.text.match(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[a-z0-9]{6}\.\d+\]/g) ?? [],
     );
     const h1 = allHandles[0] ?? "";
     const h2 = allHandles[1] ?? allHandles[0] ?? "";

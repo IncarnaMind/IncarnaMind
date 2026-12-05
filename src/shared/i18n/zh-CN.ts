@@ -8466,9 +8466,9 @@ export const zhCN = {
   "agents.read.planGone":
     "这些文档的第 {part} 部分没有可用的 plan：未提供，或已不再保留。请不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
   "agents.read.handles.with":
-    "这个 plan 是带 cited 建立的，所以各部分都带 [cite:…] 标识。如不需要，请以 cited: false、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+    "这个 plan 是带 cited 建立的，所以各部分都带 [:…] 标识。如不需要，请以 cited: false、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
   "agents.read.handles.without":
-    "这个 plan 是不带 cited 建立的，所以各部分不带 [cite:…] 标识。如需引用，请以 cited: true、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+    "这个 plan 是不带 cited 建立的，所以各部分不带 [:…] 标识。如需引用，请以 cited: true、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
   "agents.read.gone": "本部分不含 {names}：统计各部分之后已被删除、移走或不再共享。",
   "agents.read.goneAsked":
     "统计这些部分之后已被删除或不再共享：{names}。请用不含它们的 documentIds、不带 plan 重新读取第 1 部分。",
@@ -8723,7 +8723,7 @@ export const zhCN = {
   "agents.check.changeNotOnce":
     "第 {sentences} 句的修改没有保留：要替换的文字没有在句中恰好出现一次。如需给出修改，请为这句重新交回同样的结论，replace 照句中原文逐字复制。",
   "agents.check.changeCitation":
-    "第 {sentences} 句的修改没有保留：其中含有 [cite:…] 标记。修改只写句中的文字，引用留在原处。如需给出修改，请为这句重新交回同样的结论，修改中不带标记。",
+    "第 {sentences} 句的修改没有保留：其中含有引用标记（[:…] 或 [cite:…]）。修改只写句中的文字，引用留在原处。如需给出修改，请为这句重新交回同样的结论，修改中不带标记。",
   "agents.check.changeLineBreak":
     "第 {sentences} 句的修改没有保留：其中有换行。修改只写一句话，在同一行内。如需给出修改，请为这句重新交回同样的结论，修改写在一行内。",
   "agents.check.changeObject":
@@ -8925,7 +8925,7 @@ export const zhCN = {
   "agents.propose.emptyTab":
     "{name} 中有一个空的标签页：请在它的 ```tab 块之后写上其中的内容，让用户能看到并决定是否接受。",
   "agents.propose.unplaced":
-    "无法写入这些修改：其中有 IncarnaMind 没有添加的引用、脚注或计算结果。引用时只用 IncarnaMind 给出的 [cite:…]。",
+    "无法写入这些修改：其中有 IncarnaMind 没有添加的引用、脚注或计算结果。引用时只用 IncarnaMind 给出的 [:…] 或 [cite:…]。",
   "agents.propose.missingNumber":
     "{name} 的文字漏掉了[缺少数字]，它表示一个未能计算的数字，因此没有写入任何修改。请按原样保留[缺少数字]。",
   "agents.propose.typedTag":
@@ -8964,7 +8964,7 @@ export const zhCN = {
   "agents.propose.citationHandleChangedNamed":
     "未添加：读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
   "agents.propose.citationMalformed":
-    "未添加：引用标记格式有误。请使用 cited: true 返回的句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的引用标识。",
+    "未添加：引用标记格式有误。请使用 cited: true 返回的 [:…] 句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的 [cite:…] 引用标识。",
   "agents.propose.citationTooManyFiles":
     "未添加：单次调用最多核对 {max} 处文件引文，请分批补充其余引用。",
   "agents.create.emptyText": "请填写笔记内容。",
