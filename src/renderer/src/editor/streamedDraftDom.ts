@@ -9,6 +9,7 @@
 import { markdownToBlocks, parseTableRow } from "../../../core/answers/markdown";
 import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
 import { type TableAlign, tableStart } from "../../../shared/markdownTables";
+import { holdTrailingPartialCitation, stripStreamedCitations } from "./streamedDraftCitations";
 import { WORD_LOOK_DOM_ATTRIBUTE } from "./wordSchema";
 
 const FENCE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
@@ -19,10 +20,6 @@ const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
 const MATH_BLOCK = /^ {0,3}(\$\$|\\\[)/;
 const PIPE_ROW = /^ {0,3}\|/;
 
-const COMPLETE_CITE = /[ \t]*\[cite:[^\]]*\]/g;
-const TRAILING_PARTIAL_CITE = /[ \t]*\[(?:c(?:i(?:t(?:e(?::[^\]]*)?)?)?)?)?$/;
-const TRAILING_CODE_PARTIAL_CITE = /\[(?:c(?:i(?:t(?:e(?::[^\]]*)?)?)?)?)?$/;
-const MAX_PENDING_CITE = 300;
 const PLAIN_TAIL_TRIGGER = /[\n*_~`[\]\\$<#>|-]/;
 
 const isBlank = (line: string): boolean => line.trim() === "";
@@ -46,39 +43,6 @@ function dedent(line: string, width: number): string {
     i += 1;
   }
   return line.slice(i);
-}
-
-/**
- * Strips `[cite:…]` tokens from streamed draft text so raw citation tokens never flash before
- * landing; when `open` is true, also trims an incomplete trailing `[cite:...` prefix.
- */
-export function stripStreamedCitations(text: string, open: boolean): string {
-  let cleaned = text.replace(COMPLETE_CITE, "");
-  if (open) {
-    const lastOpen = cleaned.lastIndexOf("[");
-    if (lastOpen >= 0 && cleaned.length - lastOpen <= MAX_PENDING_CITE) {
-      let start = lastOpen;
-      while (start > 0 && (cleaned[start - 1] === " " || cleaned[start - 1] === "\t")) start--;
-      if (start === 0 || cleaned[start - 1] === "\n") start = lastOpen;
-      const tail = cleaned.slice(start);
-      if (TRAILING_PARTIAL_CITE.test(tail)) {
-        cleaned = cleaned.slice(0, cleaned.length - tail.length);
-      }
-    }
-  }
-  return cleaned;
-}
-
-/**
- * Holds back an incomplete trailing `[cite:...` prefix on a live fenced-code line while keeping
- * complete `[cite:...]` tags literal so the draft matches `propose_changes` (which leaves tags
- * inside code blocks untouched).
- */
-function holdTrailingPartialCitation(text: string): string {
-  const lastOpen = text.lastIndexOf("[");
-  if (lastOpen < 0 || text.length - lastOpen > MAX_PENDING_CITE) return text;
-  const tail = text.slice(lastOpen);
-  return TRAILING_CODE_PARTIAL_CITE.test(tail) ? text.slice(0, lastOpen) : text;
 }
 
 function wrapMarks(node: Node, marks: readonly MarkJSON[] | undefined, doc: Document): Node {
