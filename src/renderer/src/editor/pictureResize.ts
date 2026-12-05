@@ -2,7 +2,7 @@ import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection } from "@tiptap/pm/state";
 import { IMAGE_NODE, type PageSetup, PICTURE_NODE } from "../../../core/api";
-import { MARGIN, PAPER } from "../../../core/pageDefaults";
+import { MARGIN, PAPER, twipsToPixels } from "../../../core/pageDefaults";
 import { asOneStep } from "./editorUndo";
 
 export type PictureCorner = "nw" | "ne" | "sw" | "se";
@@ -12,8 +12,7 @@ export interface PictureSize {
   height: number;
 }
 
-const TWIPS_PER_PIXEL = 15;
-export const EXPORT_PICTURE_MAX_WIDTH = Math.floor((PAPER.a4.width - 2 * MARGIN) / TWIPS_PER_PIXEL);
+export const EXPORT_PICTURE_MAX_WIDTH = twipsToPixels(PAPER.a4.width - 2 * MARGIN);
 export const MIN_PICTURE_WIDTH = 48;
 export const PICTURE_RESIZE_STEP = 24;
 export const PICTURE_RESIZE_LARGE_STEP = 64;
@@ -22,7 +21,7 @@ export function exportPictureMaxWidth(setup: PageSetup): number {
   const section = setup.sections[0];
   if (!section) return EXPORT_PICTURE_MAX_WIDTH;
   const textTwips = section.width - section.margins.left - section.margins.right;
-  return textTwips > 0 ? Math.floor(textTwips / TWIPS_PER_PIXEL) : EXPORT_PICTURE_MAX_WIDTH;
+  return textTwips > 0 ? twipsToPixels(textTwips) : EXPORT_PICTURE_MAX_WIDTH;
 }
 
 const CORNER_SIGNS: Readonly<Record<PictureCorner, { sx: 1 | -1; sy: 1 | -1 }>> = {
@@ -65,7 +64,14 @@ export function sizeFromStep(
   minWidth = MIN_PICTURE_WIDTH,
 ): PictureSize {
   const ratio = aspect > 0 && Number.isFinite(aspect) ? aspect : 1;
-  const width = clampWidth(current.width + delta, minWidth, maxWidth);
+  const high = Math.max(1, Math.round(maxWidth));
+  const low = Math.min(high, Math.max(1, Math.round(minWidth)));
+  if (delta > 0 && current.width >= high) return current;
+  if (delta < 0 && current.width <= low) return current;
+  const width =
+    delta > 0
+      ? Math.min(high, Math.max(1, Math.round(current.width + delta)))
+      : Math.max(low, Math.round(current.width + delta));
   const height = Math.max(1, Math.round(width / ratio));
   return { width, height };
 }

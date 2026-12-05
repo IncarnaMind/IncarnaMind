@@ -109,39 +109,49 @@ describe("resized picture size survives Word export and import", () => {
     }
   });
 
-  test("a picture resized to the maximum export width survives Word export and import unchanged", async () => {
-    const core = startCore(await createTempDataFolder());
-    try {
-      const mind = await core.createMind({ title: "Maximum width check" });
-      const maxWidth = exportPictureMaxWidth(await core.getPageSetup(mind.id));
-      const maxHeight = Math.round(maxWidth / 2);
-      const src = `data:image/png;base64,${gradientPng().toString("base64")}`;
-      const client = await connectToMind(core, mind.id);
-      writeMind(client, [
-        {
-          type: "heading",
-          attrs: { level: 1 },
-          content: [{ type: "text", text: "Maximum width check" }],
-        },
-        {
-          type: PICTURE_NODE,
-          attrs: { src, alt: "Full-width chart", width: maxWidth, height: maxHeight },
-        },
-      ]);
-      await client.settled();
+  for (const { paper, region, expectedWidth } of [
+    { paper: "A4", region: "GB", expectedWidth: 602 },
+    { paper: "Letter", region: "US", expectedWidth: 624 },
+  ]) {
+    test(`a picture resized to the maximum ${paper} export width (${expectedWidth}px) survives Word export and import unchanged`, async () => {
+      const core = startCore(await createTempDataFolder(), { systemRegion: () => region });
+      try {
+        const mind = await core.createMind({ title: `Maximum width ${paper}` });
+        const maxWidth = exportPictureMaxWidth(await core.getPageSetup(mind.id));
+        expect(maxWidth).toBe(expectedWidth);
+        const maxHeight = Math.round(expectedWidth / 2);
+        const src = `data:image/png;base64,${gradientPng().toString("base64")}`;
+        const client = await connectToMind(core, mind.id);
+        writeMind(client, [
+          {
+            type: "heading",
+            attrs: { level: 1 },
+            content: [{ type: "text", text: `Maximum width ${paper}` }],
+          },
+          {
+            type: PICTURE_NODE,
+            attrs: { src, alt: "Full-width chart", width: expectedWidth, height: maxHeight },
+          },
+        ]);
+        await client.settled();
 
-      const exported = await core.exportMind(mind.id, { format: "docx" });
-      const imported = await importWord(core, Buffer.from(exported.data), "Maximum width.docx");
-      const importedJson = readMind(imported.client).toJSON() as {
-        content?: Record<string, unknown>[];
-      };
-      const importedImage = findImage(importedJson.content ?? []);
-      expect(importedImage?.attrs).toMatchObject({
-        width: maxWidth,
-        height: maxHeight,
-      });
-    } finally {
-      await core.close();
-    }
-  });
+        const exported = await core.exportMind(mind.id, { format: "docx" });
+        const imported = await importWord(
+          core,
+          Buffer.from(exported.data),
+          `Maximum width ${paper}.docx`,
+        );
+        const importedJson = readMind(imported.client).toJSON() as {
+          content?: Record<string, unknown>[];
+        };
+        const importedImage = findImage(importedJson.content ?? []);
+        expect(importedImage?.attrs).toMatchObject({
+          width: expectedWidth,
+          height: maxHeight,
+        });
+      } finally {
+        await core.close();
+      }
+    });
+  }
 });

@@ -67,6 +67,7 @@ export function PictureResizeFrame({
   const savedHeight =
     typeof node.attrs.height === "number" && node.attrs.height > 0 ? node.attrs.height : undefined;
   const displayWidth = draftSize?.width ?? savedWidth;
+  const displayHeight = draftSize?.height ?? (savedWidth !== undefined ? savedHeight : undefined);
 
   useLayoutEffect(() => {
     if (!keepHandleFocusRef.current || !selected) return;
@@ -207,11 +208,23 @@ export function PictureResizeFrame({
   const metrics = showHandles ? pictureMetrics(node, imageRef.current) : null;
   const Tag = inline ? "span" : "div";
 
+  const hasStoredRatio = displayWidth !== undefined && displayHeight !== undefined;
+
   return (
     <Tag
       className={inline ? "mind-picture-frame mind-picture-frame--inline" : "mind-picture-frame"}
       data-picture-resizing={draftSize ? "true" : undefined}
-      style={displayWidth !== undefined ? { width: `${displayWidth}px` } : undefined}
+      data-stored-ratio={hasStoredRatio ? "true" : undefined}
+      style={
+        displayWidth !== undefined
+          ? {
+              width: `${displayWidth}px`,
+              ...(displayHeight !== undefined && {
+                aspectRatio: `${displayWidth} / ${displayHeight}`,
+              }),
+            }
+          : undefined
+      }
     >
       {children}
       {!draftSize && overlay}

@@ -830,7 +830,6 @@ function MindEditorView({
       : text
         ? t("editor.footnote.labelWithText", { number, text })
         : t("editor.footnote.label", { number });
-  /** The position of the formula whose LaTeX is being edited. */
   const [exportWidth, setExportWidth] = useState(EXPORT_PICTURE_MAX_WIDTH);
   useEffect(() => {
     let active = true;
@@ -845,6 +844,7 @@ function MindEditorView({
     };
   }, [mindId]);
 
+  /** The position of the formula whose LaTeX is being edited. */
   const [editingMath, setEditingMath] = useState<number | null>(null);
   const [cite, setCite] = useState<CitePlace | null>(null);
   /** A Mind still filling in from a Word file can't be edited until it has (#104). */

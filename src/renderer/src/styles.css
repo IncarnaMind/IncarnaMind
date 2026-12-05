@@ -8310,6 +8310,10 @@
     max-width: 100%;
     height: auto;
   }
+  .mind-picture-frame[data-stored-ratio] > .mind-picture-block-image,
+  .mind-picture-frame[data-stored-ratio] > .mind-image {
+    height: 100%;
+  }
   .mind-picture-handle {
     position: absolute;
     z-index: 2;
@@ -8370,7 +8374,6 @@
     pointer-events: none;
   }
 
-  /* Word-style Insert Table grid picker: hover or arrows to choose rows and columns. */
   .table-grid-picker {
     position: fixed;
     z-index: 60;

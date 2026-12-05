@@ -40,6 +40,10 @@ describe("picture resize calculations", () => {
     expect(smaller).toEqual({ width: 396, height: Math.round(396 / aspect) });
     expect(sizeFromStep({ width: 60, height: 19 }, aspect, -40, 680).width).toBe(MIN_PICTURE_WIDTH);
     expect(sizeFromStep({ width: 670, height: 207 }, aspect, 40, 680).width).toBe(680);
+    expect(sizeFromStep({ width: 650, height: 325 }, 2, 24, 602)).toEqual({
+      width: 650,
+      height: 325,
+    });
   });
 
   test("fit to text and reset to actual size keep proportions within the column", () => {
@@ -64,11 +68,11 @@ describe("picture resize calculations", () => {
       getBoundingClientRect: () => ({ width: 300, height: 200 }),
       closest: (selector: string) =>
         selector === "[data-export-width]"
-          ? { dataset: { exportWidth: "601" } }
+          ? { dataset: { exportWidth: "602" } }
           : { clientWidth: 680 },
     } as unknown as HTMLImageElement;
     const metrics = pictureMetrics(node, image);
-    expect(metrics.maxWidth).toBe(601);
+    expect(metrics.maxWidth).toBe(602);
     expect(metrics.aspect).toBeCloseTo(1.5, 5);
     expect(sizeFromStep(metrics.current, metrics.aspect, 60, metrics.maxWidth)).toEqual({
       width: 360,
