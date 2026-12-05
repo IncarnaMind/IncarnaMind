@@ -111,6 +111,7 @@ import {
   type AgentSavedFile,
   type AgentToolName,
   ALL_SHARED_ID,
+  type AskedSentence,
   BLOCK_ID_ATTRIBUTE,
   CITATION_NODE,
   type Citation,
@@ -291,7 +292,13 @@ import {
   text,
   whole,
 } from "./refusals";
-import type { AgentRequests, KeptRequest, RequestNamed, RequestPaged } from "./requests";
+import type {
+  AgentRequests,
+  KeptRequest,
+  RequestFixQuote,
+  RequestNamed,
+  RequestPaged,
+} from "./requests";
 import {
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
@@ -1833,6 +1840,8 @@ export interface AgentAccessDeps {
   /** The requests the User made of their own AI, kept for each agent to read once (./requests). */
   requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind"> &
     Partial<Pick<AgentRequests, "byId">>;
+  /** Whether a stored app-link fix request's quote may still be delivered to `pairingId` (#4059). */
+  allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
   /** The checks the User asked of an agent, for a Note it may not have written (./askedChecks). */
   askedChecks: Pick<AskedChecks, "holds" | "end" | "recordReportRefusal" | "clearReportRefusals"> &
     Partial<Pick<AskedChecks, "runId">>;
@@ -15186,6 +15195,71 @@ export function createAgentAccess(
             })).result.title
           : rawTitle;
       };
+      const redactFixText = (
+        req: KeptRequest,
+        pairing: AdmittedPairing,
+        raw: string,
+      ): { text: string; remaining: RequestFixQuote[] } => {
+        const entries = req.named?.fixQuotes;
+        if (!entries || entries.length === 0 || req.mindId === null || !deps.allowFixQuote) {
+          return { text: raw, remaining: entries ?? [] };
+        }
+        const sorted = [...entries].sort((a, b) => a.start - b.start);
+        let out = "";
+        let cursor = 0;
+        let removed = 0;
+        const remaining: RequestFixQuote[] = [];
+        for (const entry of sorted) {
+          const start = Math.max(cursor, Math.min(raw.length, entry.start));
+          const end = Math.max(start, Math.min(raw.length, entry.end));
+          if (end <= start) continue;
+          if (deps.allowFixQuote(pairing.id, req.mindId, entry.sentence)) {
+            out += raw.slice(cursor, end);
+            remaining.push({
+              start: start - removed,
+              end: end - removed,
+              sentence: entry.sentence,
+            });
+          } else {
+            out += raw.slice(cursor, start);
+            removed += end - start;
+          }
+          cursor = end;
+        }
+        out += raw.slice(cursor);
+        return { text: out, remaining };
+      };
+      const redactFixSlice = (
+        req: KeptRequest,
+        pairing: AdmittedPairing,
+        raw: string,
+        sliceStart: number,
+        sliceEnd: number,
+      ): string => {
+        const entries = req.named?.fixQuotes;
+        if (!entries || entries.length === 0 || req.mindId === null || !deps.allowFixQuote) {
+          return raw.slice(sliceStart, sliceEnd);
+        }
+        const denied = entries
+          .filter(
+            (entry) =>
+              entry.end > sliceStart &&
+              entry.start < sliceEnd &&
+              !deps.allowFixQuote?.(pairing.id, req.mindId ?? "", entry.sentence),
+          )
+          .sort((a, b) => a.start - b.start);
+        if (denied.length === 0) return raw.slice(sliceStart, sliceEnd);
+        let out = "";
+        let cursor = sliceStart;
+        for (const entry of denied) {
+          const start = Math.max(cursor, entry.start);
+          const end = Math.min(sliceEnd, entry.end);
+          if (start > cursor) out += raw.slice(cursor, start);
+          if (end > cursor) cursor = end;
+        }
+        if (cursor < sliceEnd) out += raw.slice(cursor, sliceEnd);
+        return out;
+      };
       const requestDisclosures = (req: KeptRequest, looking: Looking | null) => {
         const ids = [
           ...new Set([
@@ -15231,7 +15305,22 @@ export function createAgentAccess(
           }
           const title = requestTitleOf(stored, looking);
           const rel = fromArg - paged.baseOffset;
-          const tail = remainder.slice(rel);
+          const rulesOnlyPaged =
+            paged.rules !== undefined &&
+            paged.inst === undefined &&
+            paged.open === undefined &&
+            paged.scope === undefined &&
+            paged.sel === undefined &&
+            (stored.named?.fixQuotes?.length ?? 0) > 0;
+          const sliceTail = (chars: number): string => {
+            if (rulesOnlyPaged && paged.rules) {
+              const rawStart = paged.rules[0] + rel;
+              return redactFixSlice(stored, pairing, stored.text, rawStart, rawStart + chars);
+            }
+            return safeSlice(remainder.slice(rel), chars);
+          };
+          const rawTail = remainder.slice(rel);
+          const tail = sliceTail(rawTail.length);
           const wholePage: AgentReadRequest = {
             mindId: stored.mindId,
             title,
@@ -15247,10 +15336,11 @@ export function createAgentAccess(
               usageMeta: { isContinuation: true },
             };
           }
-          const page = fitWhile(tail.length, (chars): AgentReadRequest => {
-            const slice = safeSlice(tail, chars);
-            const omitted = tail.length - slice.length;
-            const nextFrom = fromArg + slice.length;
+          const page = fitWhile(rawTail.length, (chars): AgentReadRequest => {
+            const rawSlice = safeSlice(rawTail, chars);
+            const slice = sliceTail(rawSlice.length);
+            const omitted = rawTail.length - rawSlice.length;
+            const nextFrom = fromArg + rawSlice.length;
             return {
               mindId: stored.mindId,
               title,
@@ -15324,6 +15414,10 @@ export function createAgentAccess(
         let instruction = "";
         let selLead = "";
         let selBody = "";
+        const fixRedacted =
+          !organized && instStart === null && selStart === null
+            ? redactFixText(chosen, pairing, chosen.text)
+            : null;
         if (organized) {
           rules = organized.text;
         } else if (instStart !== null) {
@@ -15345,7 +15439,7 @@ export function createAgentAccess(
           }
           selBody = chosen.text.slice(selStart);
         } else {
-          rules = chosen.text;
+          rules = fixRedacted ? fixRedacted.text : chosen.text;
         }
         const openFull =
           openItems.length > 0
@@ -15391,8 +15485,22 @@ export function createAgentAccess(
         const askedCheckHolds =
           chosen.mindId !== null && deps.askedChecks.holds(pairing.id, chosen.mindId);
         const fixAskMindId = chosen.sentences.length > 0 ? chosen.mindId : null;
+        const baseNamed: RequestNamed | null =
+          fixRedacted !== null && chosen.named
+            ? (() => {
+                const { fixQuotes: _dropped, ...restNamed } = chosen.named;
+                return {
+                  ...restNamed,
+                  ...(fixRedacted.remaining.length > 0 && { fixQuotes: fixRedacted.remaining }),
+                };
+              })()
+            : chosen.named;
         if (resultFits(wholeResult)) {
-          const read = deps.requests.markRead(chosen.id, fullRequest);
+          const read = deps.requests.markRead(
+            chosen.id,
+            fullRequest,
+            fixRedacted !== null ? baseNamed : undefined,
+          );
           if (!read) return none;
           askedFromIncarnaMind = true;
           requestedSorting = organized ? organized.target : null;
@@ -15748,10 +15856,10 @@ export function createAgentAccess(
         const updatedNamed: RequestNamed | null =
           remainder.length > 0
             ? {
-                ...(chosen.named ?? { open: [], folders: [], documents: [] }),
+                ...(baseNamed ?? { open: [], folders: [], documents: [] }),
                 paged: pagedCoords(baseOffset),
               }
-            : chosen.named;
+            : baseNamed;
         const read = deps.requests.markRead(chosen.id, fullRequest, updatedNamed);
         if (!read) return none;
         askedFromIncarnaMind = true;

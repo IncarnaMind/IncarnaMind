@@ -38,7 +38,7 @@ import {
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { parseSearchScope } from "../scope";
 import { frontLinkFor, promptLinkFor } from "./clients";
-import type { RequestNamed } from "./requests";
+import type { RequestFixQuote, RequestNamed } from "./requests";
 
 type Say = (key: MessageKey, params?: MessageParams) => string;
 
@@ -134,6 +134,43 @@ const verdictOf = (asked: AskedSentence, say: Say) => say(`agents.ask.verdict.${
 const quoteOf = (asked: AskedSentence, say: Say) =>
   asked.quote ? say("agents.ask.request.quote", { quote: quotedName(asked.quote) }) : "";
 
+/** Renders a fix request while recording each embedded quote's exact span in `request` (#4059). */
+function renderFixWithQuotes(
+  askedSentences: readonly AskedSentence[],
+  say: Say,
+  build: (quoteSlot: (each: AskedSentence, index: number) => string) => string,
+): { request: string; named?: RequestNamed } {
+  let tag = "\uE000FQ";
+  while (
+    askedSentences.some(
+      (each) => each.sentence.includes(tag) || (each.quote?.includes(tag) ?? false),
+    )
+  ) {
+    tag += "X";
+  }
+  const slot = (index: number) => `${tag}:${index}\uE001`;
+  let request = build((each, index) => (each.quote ? slot(index) : ""));
+  const fixQuotes: RequestFixQuote[] = [];
+  for (let index = 0; index < askedSentences.length; index += 1) {
+    const each = askedSentences[index];
+    if (!each?.quote) continue;
+    const token = slot(index);
+    const at = request.indexOf(token);
+    if (at === -1) continue;
+    const rendered = quoteOf(each, say);
+    request = `${request.slice(0, at)}${rendered}${request.slice(at + token.length)}`;
+    if (rendered !== "") {
+      fixQuotes.push({ start: at, end: at + rendered.length, sentence: each });
+    }
+  }
+  return {
+    request,
+    ...(fixQuotes.length > 0 && {
+      named: { open: [], folders: [], documents: [], fixQuotes },
+    }),
+  };
+}
+
 /** The line the User sends, and the request that waits: the Note named by its title, and its id in the request. */
 export function agentRequest(
   note: { title: string; mindId: string } | null,
@@ -192,20 +229,22 @@ export function agentRequest(
       }));
       const [only] = ask.sentences;
       if (only && ask.sentences.length === 1) {
-        return {
-          line: say("agents.ask.line.fix", { title }),
-          request: say("agents.ask.request.fix", {
+        const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
+          say("agents.ask.request.fix", {
             ...named,
             sentence: quotedName(only.sentence),
             verdict: verdictOf(only, say),
-            quote: quoteOf(only, say),
+            quote: quoteSlot(only, 0),
           }),
+        );
+        return {
+          line: say("agents.ask.line.fix", { title }),
+          ...rendered,
           sentences,
         };
       }
-      return {
-        line: say("agents.ask.line.fixAll", { title, count: ask.sentences.length }),
-        request: say("agents.ask.request.fixAll", {
+      const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
+        say("agents.ask.request.fixAll", {
           ...named,
           count: ask.sentences.length,
           sentences: ask.sentences
@@ -214,11 +253,15 @@ export function agentRequest(
                 n: at + 1,
                 sentence: quotedName(each.sentence),
                 verdict: verdictOf(each, say),
-                quote: quoteOf(each, say),
+                quote: quoteSlot(each, at),
               }),
             )
             .join("\n"),
         }),
+      );
+      return {
+        line: say("agents.ask.line.fixAll", { title, count: ask.sentences.length }),
+        ...rendered,
         sentences,
       };
     }
@@ -375,21 +418,23 @@ function fileRequest(
   };
   const [only] = ask.sentences;
   if (only && ask.sentences.length === 1) {
-    return {
-      line: say("agents.ask.line.fixFile", { title }),
-      request: say(words.fix, {
+    const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
+      say(words.fix, {
         ...named,
         where: whereOf(only),
         sentence: quotedName(only.sentence),
         verdict: verdictOf(only, say),
-        quote: quoteOf(only, say),
+        quote: quoteSlot(only, 0),
       }),
+    );
+    return {
+      line: say("agents.ask.line.fixFile", { title }),
+      ...rendered,
       sentences,
     };
   }
-  return {
-    line: say("agents.ask.line.fixFileAll", { title, count: ask.sentences.length }),
-    request: say(words.fixAll, {
+  const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
+    say(words.fixAll, {
       ...named,
       count: ask.sentences.length,
       sentences: ask.sentences
@@ -399,11 +444,15 @@ function fileRequest(
             where: whereOf(each),
             sentence: quotedName(each.sentence),
             verdict: verdictOf(each, say),
-            quote: quoteOf(each, say),
+            quote: quoteSlot(each, at),
           }),
         )
         .join("\n"),
     }),
+  );
+  return {
+    line: say("agents.ask.line.fixFileAll", { title, count: ask.sentences.length }),
+    ...rendered,
     sentences,
   };
 }

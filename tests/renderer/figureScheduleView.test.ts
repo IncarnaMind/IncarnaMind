@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
     groups: [] as { id: string; name: string; parentId: string | null; keepInside: boolean }[],
     documentWalls: {} as Record<string, { wallId: string; byUser: boolean }>,
   },
+  documents: [] as { id: string; name: string; contentHash: string }[],
   reportError: vi.fn(),
   copied: vi.fn(),
 }));
@@ -36,7 +37,9 @@ vi.mock("../../src/renderer/src/store", () => {
     get library() {
       return state.library;
     },
-    documents: [],
+    get documents() {
+      return state.documents;
+    },
     minds: [],
     settings: { language: "en" },
     reportError: state.reportError,
@@ -924,5 +927,110 @@ test("withholds walled workbook cell-input formulas and walled Analysis differen
     }
   } finally {
     state.library = prevLibrary;
+  }
+});
+
+// protects=Copy on FigureScheduleView withholds source-only omitted footing labels when their source Document is behind a wall, while preserving open omitted footing labels (#4059); fails_when=a walled workbook's omitted footing label appears in copied TSV or HTML.
+test("withholds source-only labels on blocked omitted footing rows while keeping open ones (#4059)", async () => {
+  const prevLibrary = state.library;
+  const prevDocuments = state.documents;
+  state.library = {
+    groups: [{ id: "wall-1", name: "Vault", parentId: null, keepInside: true }],
+    documentWalls: { doc: { wallId: "wall-1", byUser: true } },
+  };
+  state.documents = [
+    { id: "doc", name: "Invented accounts", contentHash: "v1" },
+    { id: "open-doc", name: "Open Accounts", contentHash: "v2" },
+  ];
+  try {
+    const openCitation: Citation = {
+      ...citation,
+      documentId: "open-doc",
+      documentName: "Open Accounts",
+      contentHash: "v2",
+      quote: "Public line 250",
+    };
+    const walledOmittedInput: FigureInput = {
+      ...input,
+      label: "Confidential Side-Letter Debt",
+      citation,
+    };
+    const openOmittedInput: FigureInput = {
+      ...input,
+      label: "Open Footing Line",
+      citation: openCitation,
+      unitStatement: null,
+    };
+    const walledTotal = row("walled-total", 1, {
+      sourceInput: null,
+      source: null,
+      footing: [
+        {
+          id: "walled-total",
+          axis: "row",
+          role: "total",
+          componentIds: ["first"],
+          excludedIds: [],
+          sum: 1200,
+          difference: 50,
+          agrees: false,
+        },
+      ],
+      sourceFooting: [
+        {
+          axis: "row",
+          componentIds: ["first"],
+          inputs: [walledOmittedInput],
+          sum: 1250,
+          agrees: true,
+        },
+      ],
+    });
+    const openTotal = row("open-total", 2, {
+      sourceInput: openOmittedInput,
+      footing: [
+        {
+          id: "open-total",
+          axis: "row",
+          role: "total",
+          componentIds: ["first"],
+          excludedIds: [],
+          sum: 1200,
+          difference: 50,
+          agrees: false,
+        },
+      ],
+      sourceFooting: [
+        {
+          axis: "row",
+          componentIds: ["first"],
+          inputs: [openOmittedInput],
+          sum: 1250,
+          agrees: true,
+        },
+      ],
+    });
+
+    await render(
+      schedule([row("first", 3, { sourceInput: openOmittedInput }), walledTotal, openTotal]),
+    );
+    await click(mainOf("walled-total"));
+    await press(mainOf("walled-total"), "ArrowRight");
+    await click(mainOf("open-total"));
+    await press(mainOf("open-total"), "ArrowRight");
+    await press(mainOf("open-total"), "a", { ctrlKey: true });
+    await press(mainOf("open-total"), "c", { ctrlKey: true });
+    await act(async () => {});
+
+    expect(state.copied).toHaveBeenCalled();
+    const [plain = "", html = ""] = (state.copied.mock.calls.at(-1) ?? []) as [string?, string?];
+    for (const payload of [plain, html]) {
+      expect(payload).toContain("Kept inside Vault");
+      expect(payload).not.toContain("Confidential Side-Letter Debt");
+      expect(payload).toContain("Open Footing Line");
+    }
+  } finally {
+    state.library = prevLibrary;
+    state.documents = prevDocuments;
   }
 });

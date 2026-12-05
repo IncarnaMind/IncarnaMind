@@ -2385,3 +2385,477 @@ describe("walled stored Document id resolving by contentHash to an open live Doc
     ydoc.destroy();
   });
 });
+
+describe("delivery-time fix-quote gating and carried turn settlement (#4059)", () => {
+  // protects=a held fix quote recorded before a partial re-check that keeps the same checkId and swaps evidence to an open Document is withheld at delivery once the original Document moves behind a wall, while a quote matching the current allowed evidence still delivers (#4059); fails_when=allowFixQuote lets a stale quote from the now-walled Document through because the check mark's current citations are open.
+  test("withholds a held fix quote whose original Document moved behind a wall after a same-checkId re-check", async () => {
+    const prompts: string[] = [];
+    const firstRun = Promise.withResolvers<void>();
+    const runnerReady = Promise.withResolvers<void>();
+    let resolveDone: (() => void) | null = null;
+    const secondDone = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      async purge() {
+        return true;
+      },
+      async run(request) {
+        request.started?.();
+        prompts.push(request.prompt);
+        if (prompts.length === 1) {
+          runnerReady.resolve();
+          await firstRun.promise;
+        } else if (prompts.length === 3) {
+          resolveDone?.();
+        }
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+    const fx = await setupFixture("en", true, ownAi);
+    const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+    await fx.core.moveToFolder({
+      mindIds: [fx.mind.id],
+      documentIds: [fx.openDoc.id, fx.secretDoc.id],
+      folderId: openFolder.id,
+    });
+
+    const sentence = "Net debt was zero in Q3.";
+    const client = await connectToMind(fx.core, fx.mind.id);
+    writeMind(client, [
+      paragraph(
+        text(sentence, [
+          checkMark(
+            [{ documentId: fx.secretDoc.id, contentHash: fx.secretDoc.contentHash }],
+            "c-recheck",
+            "contradicted",
+            sentence,
+            { says: fx.secretSays, evidence: fx.secretEvidence },
+          ),
+        ]),
+      ),
+    ]);
+    await client.settled();
+
+    const { pairing } = await fx.core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+
+    const started = await fx.core.askInNote({
+      mindId: fx.mind.id,
+      words: "Initial check.",
+      pairingId: pairing.id,
+    });
+    expect(started.kind).toBe("started");
+    if (started.kind !== "started") return;
+    await runnerReady.promise;
+
+    // 1. Hold a fix turn while Secret Ledger is open and cited by c-recheck.
+    const heldStale = await fx.core.askInNote({
+      mindId: fx.mind.id,
+      words: "",
+      pairingId: pairing.id,
+      conversationId: started.conversationId,
+      fixAsk: true,
+      fix: {
+        sentences: [
+          {
+            sentence,
+            verdict: "contradicted",
+            checkId: "c-recheck",
+            quote: fx.secretQuote,
+          },
+        ],
+        language: "en",
+      },
+    });
+    expect(heldStale.kind).toBe("sent");
+
+    // 2. Partial re-check keeps checkId "c-recheck" but replaces evidence with openDoc.
+    writeMind(client, [
+      paragraph(
+        text(sentence, [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-recheck",
+            "contradicted",
+            sentence,
+            { says: fx.visibleVerdict, evidence: fx.openEvidence },
+          ),
+        ]),
+      ),
+    ]);
+    await client.settled();
+
+    // 3. Move Secret Ledger behind a wall, and also hold a positive-control fix matching openEvidence.
+    await fx.wallSecret();
+    const heldCurrent = await fx.core.askInNote({
+      mindId: fx.mind.id,
+      words: "",
+      pairingId: pairing.id,
+      conversationId: started.conversationId,
+      fixAsk: true,
+      fix: {
+        sentences: [
+          {
+            sentence,
+            verdict: "contradicted",
+            checkId: "c-recheck",
+            quote: fx.openQuote,
+          },
+        ],
+        language: "en",
+      },
+    });
+    expect(heldCurrent.kind).toBe("sent");
+
+    firstRun.resolve();
+    await secondDone;
+
+    expect(prompts).toHaveLength(3);
+    expect(prompts[1]).toContain(sentence);
+    expect(prompts[1]).not.toContain(fx.secretFigure);
+    expect(prompts[1]).not.toContain(fx.secretQuote);
+    expect(prompts[2]).toContain(fx.openQuote);
+  });
+
+  // protects=app-link fix requests created via askAgent re-evaluate allowFixQuote at read_request delivery on both single-page reads and paged continuations when a Document moves behind a wall after ask time (#4059); fails_when=read_request serves a quote stored in agent_requests.text after its Document is walled, or drops open quotes / drifts pagination offsets.
+  test("re-gates app-link fix quotes on read_request single-page and paged continuations", async () => {
+    const fx = await setupFixture("en", true);
+    const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+    const [secondOpen] = await addAndProcess(fx.core, [
+      await writeSourceFile(
+        fx.sources,
+        "Second Open.txt",
+        "Second Open states operating cash flow was $77,000.",
+      ),
+    ]);
+    if (!secondOpen) throw new Error("Expected Second Open Document");
+    const secondOpenQuote = "Second Open states operating cash flow was $77,000.";
+    const secondOpenEvidence = {
+      passageId: "p-open-2",
+      documentId: secondOpen.id,
+      documentName: secondOpen.name,
+      contentHash: secondOpen.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: { kind: "page" as const, from: 1, to: 1 },
+      quote: secondOpenQuote,
+      check: "found" as const,
+    };
+    await fx.core.moveToFolder({
+      mindIds: [fx.mind.id],
+      documentIds: [fx.openDoc.id, secondOpen.id, fx.secretDoc.id],
+      folderId: openFolder.id,
+    });
+
+    const sOpen = "Gross margin reached 40% in Q3.";
+    const sSecret = "Net debt was zero in Q3.";
+    const sTailOpen = "Operating cash flow was zero in Q3.";
+    const padSentence = (index: number) =>
+      `Filler sentence ${index} ${"padding words ".repeat(110)}end-${index}.`;
+    const fillerBlocks = Array.from({ length: 24 }, (_, idx) => {
+      const sentence = padSentence(idx);
+      return paragraph(
+        text(sentence, [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            `c-pad-${idx}`,
+            "contradicted",
+            sentence,
+            { says: fx.visibleVerdict, evidence: fx.openEvidence },
+          ),
+        ]),
+      );
+    });
+    const client = await connectToMind(fx.core, fx.mind.id);
+    writeMind(client, [
+      paragraph(
+        text(sOpen, [
+          checkMark(
+            [{ documentId: fx.openDoc.id, contentHash: fx.openDoc.contentHash }],
+            "c-open-app",
+            "contradicted",
+            sOpen,
+            { says: fx.visibleVerdict, evidence: fx.openEvidence },
+          ),
+        ]),
+      ),
+      ...fillerBlocks,
+      paragraph(
+        text(sSecret, [
+          checkMark(
+            [{ documentId: fx.secretDoc.id, contentHash: fx.secretDoc.contentHash }],
+            "c-secret-app",
+            "contradicted",
+            sSecret,
+            { says: fx.secretSays, evidence: fx.secretEvidence },
+          ),
+        ]),
+      ),
+      paragraph(
+        text(sTailOpen, [
+          checkMark(
+            [{ documentId: secondOpen.id, contentHash: secondOpen.contentHash }],
+            "c-open-tail",
+            "contradicted",
+            sTailOpen,
+            { says: secondOpenQuote, evidence: secondOpenEvidence },
+          ),
+        ]),
+      ),
+    ]);
+    await client.settled();
+
+    const { pairing, launch } = await fx.core.connectAgent({
+      name: "VS Code",
+      client: "vscode",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      // 1. Single-page fix: ask while secretDoc is open, THEN wall secretDoc before read_request.
+      await fx.core.askAgent({
+        pairingId: pairing.id,
+        mindId: fx.mind.id,
+        ask: {
+          kind: "fix",
+          sentences: [
+            {
+              sentence: sSecret,
+              verdict: "contradicted",
+              checkId: "c-secret-app",
+              quote: fx.secretQuote,
+            },
+            {
+              sentence: sOpen,
+              verdict: "contradicted",
+              checkId: "c-open-app",
+              quote: fx.openQuote,
+            },
+          ],
+        },
+      });
+      const vault = await fx.wallSecret();
+      const single = JSON.parse(
+        resultText(await agent.callTool({ name: "read_request", arguments: {} })),
+      ) as { request: string };
+      expect(single.request).toContain(sSecret);
+      expect(single.request).not.toContain(fx.secretFigure);
+      expect(single.request).not.toContain(fx.secretQuote);
+      expect(single.request).toContain(sOpen);
+      expect(single.request).toContain(fx.openQuote);
+
+      // 2. Paged fix: unwall secretDoc, ask a >32 KB multi-sentence fix, read page 1 while open,
+      //    THEN wall secretDoc before reading continuation pages.
+      await fx.core.assignDocumentGroup(fx.secretDoc.id, openFolder.id);
+      await fx.core.askAgent({
+        pairingId: pairing.id,
+        mindId: fx.mind.id,
+        ask: {
+          kind: "fix",
+          sentences: [
+            {
+              sentence: sOpen,
+              verdict: "contradicted",
+              checkId: "c-open-app",
+              quote: fx.openQuote,
+            },
+            ...Array.from({ length: 24 }, (_, idx) => ({
+              sentence: padSentence(idx),
+              verdict: "contradicted" as const,
+              checkId: `c-pad-${idx}`,
+            })),
+            {
+              sentence: sSecret,
+              verdict: "contradicted",
+              checkId: "c-secret-app",
+              quote: fx.secretQuote,
+            },
+            {
+              sentence: sTailOpen,
+              verdict: "contradicted",
+              checkId: "c-open-tail",
+              quote: secondOpenQuote,
+            },
+          ],
+        },
+      });
+      const page1 = JSON.parse(
+        resultText(await agent.callTool({ name: "read_request", arguments: {} })),
+      ) as { request: string; requestId?: string; nextFrom?: number };
+      expect(page1.request).toContain(fx.openQuote);
+      expect(page1.requestId).toBeTruthy();
+      expect(typeof page1.nextFrom).toBe("number");
+
+      // Wall Secret Ledger between page 1 and page 2.
+      await fx.core.assignDocumentGroup(fx.secretDoc.id, vault.id);
+      let combinedTail = "";
+      let nextFrom = page1.nextFrom;
+      let pages = 0;
+      while (typeof nextFrom === "number" && pages < 10) {
+        pages += 1;
+        const cont = JSON.parse(
+          resultText(
+            await agent.callTool({
+              name: "read_request",
+              arguments: { requestId: page1.requestId, from: nextFrom },
+            }),
+          ),
+        ) as { request: string; nextFrom?: number };
+        combinedTail += cont.request;
+        nextFrom = cont.nextFrom;
+      }
+      expect(nextFrom).toBeUndefined();
+      expect(combinedTail).toContain(sSecret);
+      expect(combinedTail).not.toContain(fx.secretFigure);
+      expect(combinedTail).not.toContain(fx.secretQuote);
+      expect(combinedTail).toContain(sTailOpen);
+      expect(combinedTail).toContain(secondOpenQuote);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  // protects=when a carried fix request grows past MAX_WORDS on reformatting during handOn (for example after unwalled quotes are re-included), handOn settles the carried turn to unsent and still runs subsequent held turns instead of stranding carried rows in waiting (#4059); fails_when=handOn throws and leaves carried rows stuck in waiting.
+  test("settles carried fix requests to unsent and advances nextHeld when reformatting exceeds MAX_WORDS", async () => {
+    const prompts: string[] = [];
+    const firstRun = Promise.withResolvers<void>();
+    const runnerReady = Promise.withResolvers<void>();
+    const followDone = Promise.withResolvers<void>();
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      async purge() {
+        return true;
+      },
+      async run(request) {
+        request.started?.();
+        prompts.push(request.prompt);
+        if (prompts.length === 1) {
+          runnerReady.resolve();
+          await firstRun.promise;
+        } else {
+          followDone.resolve();
+        }
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+    const fx = await setupFixture("en", true, ownAi);
+    const openFolder = await fx.core.createLibraryGroup({ name: "Open Work", description: "" });
+    const longQuote = `Long open quote ${"detail text ".repeat(50)}end-quote.`;
+    const [longDoc] = await addAndProcess(fx.core, [
+      await writeSourceFile(fx.sources, "Long Open.txt", longQuote),
+    ]);
+    if (!longDoc) throw new Error("Expected Long Open Document");
+    const longEvidence = {
+      passageId: "p-long-open",
+      documentId: longDoc.id,
+      documentName: longDoc.name,
+      contentHash: longDoc.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: { kind: "page" as const, from: 1, to: 1 },
+      quote: longQuote,
+      check: "found" as const,
+    };
+    const vault = await fx.wallSecret();
+    await fx.core.moveToFolder({
+      mindIds: [fx.mind.id],
+      documentIds: [fx.openDoc.id],
+      folderId: openFolder.id,
+    });
+    // Start with longDoc behind the wall so quotes are stripped at askInNote time (<= 4000 chars).
+    await fx.core.assignDocumentGroup(longDoc.id, vault.id);
+
+    const sentences = Array.from({ length: 8 }, (_, idx) => ({
+      id: `c-big-${idx}`,
+      text: `Big claim ${idx} ${"statement words ".repeat(16)}done-${idx}.`,
+    }));
+    const client = await connectToMind(fx.core, fx.mind.id);
+    writeMind(
+      client,
+      sentences.map((item) =>
+        paragraph(
+          text(item.text, [
+            checkMark(
+              [{ documentId: longDoc.id, contentHash: longDoc.contentHash }],
+              item.id,
+              "contradicted",
+              item.text,
+              { says: "Differs.", evidence: longEvidence },
+            ),
+          ]),
+        ),
+      ),
+    );
+    await client.settled();
+
+    const { pairing } = await fx.core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    await fx.core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+
+    const started = await fx.core.askInNote({
+      mindId: fx.mind.id,
+      words: "Initial turn.",
+      pairingId: pairing.id,
+    });
+    expect(started.kind).toBe("started");
+    if (started.kind !== "started") return;
+    await runnerReady.promise;
+
+    // Hold the fix request while longDoc is walled (fits MAX_WORDS without quotes), then click Send now
+    // without a meanwhile listener so it waits in `sent` to be carried by handOn().
+    const carriedFix = await fx.core.askInNote({
+      mindId: fx.mind.id,
+      words: "",
+      pairingId: pairing.id,
+      conversationId: started.conversationId,
+      fixAsk: true,
+      fix: {
+        sentences: sentences.map((item) => ({
+          sentence: item.text,
+          verdict: "contradicted" as const,
+          checkId: item.id,
+          quote: longQuote,
+        })),
+        language: "en",
+      },
+    });
+    expect(carriedFix.kind).toBe("sent");
+    if (carriedFix.kind !== "sent") return;
+    await fx.core.sendNowInNote(started.conversationId, carriedFix.turnId);
+
+    // Queue a normal held follow-up behind it to verify nextHeld still runs.
+    const followUp = await fx.core.askInNote({
+      mindId: fx.mind.id,
+      words: "Follow-up after failed carried fix.",
+      pairingId: pairing.id,
+      conversationId: started.conversationId,
+    });
+    expect(followUp.kind).toBe("sent");
+
+    // Unwall longDoc before turn 1 ends so reformatting restores all 8 long quotes (> 4000 chars).
+    await fx.core.assignDocumentGroup(longDoc.id, openFolder.id);
+    firstRun.resolve();
+    await followDone.promise;
+
+    const turns = await fx.core.noteConversation(started.conversationId);
+    const carriedTurn = turns.find((each) => each.id === carriedFix.turnId);
+    expect(carriedTurn?.outcome).toBe("unsent");
+    expect(prompts.some((each) => each.includes("Follow-up after failed carried fix."))).toBe(true);
+  });
+});

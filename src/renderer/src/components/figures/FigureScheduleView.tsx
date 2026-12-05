@@ -176,11 +176,13 @@ export function FigureScheduleView(props: FigureScheduleViewProps) {
       const blockedOutcome = childOutcomes.find(isWallBlocked) ?? null;
       const lineWalled = "withheldDocument" in parent || (gate.hasWall && blockedOutcome !== null);
       const nameCell =
-        lineWalled && line.cell
-          ? line.cell.label
-            ? `${line.cell.label}: ${line.cell.note}`
-            : line.cell.note
-          : shows.name;
+        lineWalled && line.omitted
+          ? ""
+          : lineWalled && line.cell
+            ? line.cell.label
+              ? `${line.cell.label}: ${line.cell.note}`
+              : line.cell.note
+            : shows.name;
       return [
         "",
         nameCell,

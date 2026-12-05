@@ -2194,28 +2194,39 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       const going = running.get(conversation.id);
-      const carrying =
-        going ??
-        (() => {
-          const firstWords = first.fix ? fixWordsFor(pairing.id, mindId, first.fix) : first.words;
-          db.run(
-            "UPDATE own_ai_turns SET request = ?, outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
-            [firstWords, options.now(), first.turnId],
-          );
-          return begin({
-            mindId,
-            pairing,
+      let carrying = going;
+      if (!carrying) {
+        let firstWords: string;
+        try {
+          firstWords = first.fix ? fixWordsFor(pairing.id, mindId, first.fix) : first.words;
+        } catch (error) {
+          options.log.warn("agents.ownAiConversation.carriedFormatFailed", {
             turnId: first.turnId,
-            conversation: conversationById(conversation.id) ?? conversation,
-            request: firstWords,
-            quote: "",
-            caret: "",
-            selection: null,
-            model: turn.model,
-            ...(first.fixAsk && { fixAsk: true as const }),
-            ...(first.fix !== undefined && { fix: first.fix }),
+            error: error instanceof Error ? error.name : "unknown",
           });
-        })();
+          sent.unshift(...next);
+          unsent();
+          nextHeld(conversation.id);
+          return;
+        }
+        db.run(
+          "UPDATE own_ai_turns SET request = ?, outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
+          [firstWords, options.now(), first.turnId],
+        );
+        carrying = begin({
+          mindId,
+          pairing,
+          turnId: first.turnId,
+          conversation: conversationById(conversation.id) ?? conversation,
+          request: firstWords,
+          quote: "",
+          caret: "",
+          selection: null,
+          model: turn.model,
+          ...(first.fixAsk && { fixAsk: true as const }),
+          ...(first.fix !== undefined && { fix: first.fix }),
+        });
+      }
       for (const each of going ? next : rest)
         carrying.live.send(each.turnId, each.words, each.fixAsk, each.fix);
     };
