@@ -388,7 +388,6 @@ describe("general ACP adapter (#4049)", () => {
       progress: (step) => steps.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
 
@@ -467,7 +466,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(missing).toEqual({ kind: "failed", reason: "lost-conversation" });
@@ -483,7 +481,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(dbDown).toEqual({ kind: "failed", reason: "service" });
@@ -515,7 +512,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end).toEqual({
@@ -536,7 +532,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(standard).toEqual({
@@ -559,7 +554,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(resumed).toEqual({ kind: "finished", reply: "via=resume server=none reply=today" });
@@ -578,7 +572,6 @@ describe("general ACP adapter (#4049)", () => {
       progress: (step) => steps.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(loaded).toEqual({ kind: "finished", reply: "via=load server=none reply=today" });
@@ -604,7 +597,6 @@ describe("general ACP adapter (#4049)", () => {
         own: { ask: async () => "deny" },
         signal: new AbortController().signal,
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       },
     );
@@ -638,7 +630,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(failed).toEqual({ kind: "failed", reason: "plan-limit" });
@@ -671,7 +662,6 @@ describe("general ACP adapter (#4049)", () => {
         signal: stop.signal,
         stopSignal: stop.signal,
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       }),
     ).rejects.toThrow();
@@ -745,7 +735,6 @@ describe("general ACP adapter (#4049)", () => {
       progress: (step) => steps1.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end1).toEqual({ kind: "finished", reply: "ok" });
@@ -797,7 +786,6 @@ describe("general ACP adapter (#4049)", () => {
       progress: (step) => steps2.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end2).toEqual({ kind: "finished", reply: "ok" });
@@ -844,7 +832,6 @@ describe("general ACP adapter (#4049)", () => {
       progress: (step) => steps3.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end3).toEqual({
@@ -884,7 +871,6 @@ describe("general ACP adapter (#4049)", () => {
       progress: (step) => steps4.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end4).toEqual({
@@ -916,7 +902,6 @@ describe("general ACP adapter (#4049)", () => {
         progress: (step) => steps.push(step),
         signal: new AbortController().signal,
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       });
       expect(end).toEqual({ kind: "finished", reply: "ok" });
@@ -1000,7 +985,6 @@ describe("general ACP adapter (#4049)", () => {
         progress: (step) => steps.push(step),
         signal: new AbortController().signal,
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       });
       expect(end).toEqual({ kind: "finished", reply: "ok" });

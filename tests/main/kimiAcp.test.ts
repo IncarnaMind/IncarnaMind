@@ -318,7 +318,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       progress,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
 
@@ -373,7 +372,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       own: { ask: async () => "deny" },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(second).toEqual({ kind: "finished", reply: "Resumed ok." });
@@ -506,7 +504,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
         own: { ask: async () => "deny" },
         signal: AbortSignal.timeout(5_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 5_000,
       });
       expect(end).toEqual({ kind: "failed", reason: "unsafe-settings" });
@@ -901,7 +898,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       own: { ask: async () => "deny" },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(quotaEnd).toEqual({ kind: "failed", reason: "plan-limit" });
@@ -936,7 +932,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       own: { ask: async () => "deny" },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(loginOutageEnd).toEqual({ kind: "failed", reason: "service" });
@@ -1081,7 +1076,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(switchEnd).toEqual({ kind: "finished", reply: "ok" });
@@ -1154,7 +1148,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(unknownEnd).toEqual({ kind: "finished", reply: "done" });
@@ -1243,7 +1236,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       progress: (step) => steps.push(step),
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end).toEqual({ kind: "finished", reply: "Done." });

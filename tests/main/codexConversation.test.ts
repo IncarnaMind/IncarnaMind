@@ -798,7 +798,9 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       reason: "too-much",
     });
     await mode("conv-one-line-bytes");
-    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+    // 200 deltas of 1 KB grow one line to ~400 KB kept across runner and conversation,
+    // whereas counting the whole line on each delta would exceed 20 MB.
+    expect(await converse({ maxRunBytes: 500_000 }).ended).toEqual({
       kind: "finished",
       reply: "Said it all.",
     });
@@ -983,7 +985,6 @@ rl.on("line", async (line) => {
       progress: (step) => steps.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end).toEqual({ kind: "finished", reply: "Done." });
@@ -1099,7 +1100,6 @@ rl.on("line", async (line) => {
       progress: (step) => steps.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end).toEqual({ kind: "finished", reply: "Steered." });
@@ -1189,7 +1189,6 @@ rl.on("line", (line) => {
       progress: (step) => steps.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end).toEqual({ kind: "finished", reply: "\n\n   Done." });
@@ -1276,7 +1275,6 @@ rl.on("line", (line) => {
         progress: (step) => steps.push(step),
         signal: new AbortController().signal,
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       });
       expect(end).toMatchObject({ kind: "finished", reply: "Done." });
