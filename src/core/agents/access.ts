@@ -4588,6 +4588,7 @@ export function createAgentAccess(
     unread: string | null,
     made: Pick<PartPlan, "asked" | "cited" | "listed">,
     room = MAX_PARTED_CHARS,
+    limit: ResultBound = currentPartBound(),
   ):
     | { plan: PartPlan; chars: number; tokens: number }
     | { plan: null; chars: number; reason: "tooMuch" | "room" } => {
@@ -4663,7 +4664,7 @@ export function createAgentAccess(
       ...(unread !== null && { unread }),
     });
     const framed = sizesAdded([frame, notReadRoom(partialFor(documentIds))]);
-    const plan = planParts(weighed, framed, currentPartBound());
+    const plan = planParts(weighed, framed, limit);
     const spans = new Map<string, PartRange>();
     plan.forEach((inPart, at) => {
       for (const { documentId } of inPart) {
@@ -4773,13 +4774,13 @@ export function createAgentAccess(
     documentId: string,
     last: WindowedPassage | undefined,
     after: number,
+    limit: ResultBound,
   ): { tail: WindowedPassage[]; beyond?: WindowedPassage } => {
     const tail: WindowedPassage[] = [];
     let previous = last;
     let shown = 0;
     let held = 0;
     let from = after + 1;
-    const limit = currentPartBound();
     const room = () => shown <= limit.bytes && held <= MAX_TAIL_PARTS * limit.bytes;
     while (room()) {
       const batch = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1);
@@ -4902,6 +4903,7 @@ export function createAgentAccess(
     pairing: AdmittedPairing,
     reach: ReadonlySet<string>,
     input: AgentReadInput,
+    limit: ResultBound,
   ): Promise<{
     result: AgentPartResult;
     passages: number;
@@ -5021,7 +5023,14 @@ export function createAgentAccess(
           unread.map((each) => each.id),
         );
       }
-      const made = partsOf(pairing, readIds, unreadSaid, { asked, cited: citing, listed: false });
+      const made = partsOf(
+        pairing,
+        readIds,
+        unreadSaid,
+        { asked, cited: citing, listed: false },
+        MAX_PARTED_CHARS,
+        limit,
+      );
       if (made.plan === null) {
         throw new AgentRefusedError("invalid", t("agents.read.partsTooMuch"));
       }
@@ -5093,7 +5102,7 @@ export function createAgentAccess(
       // Later parts give the rest only while the Document holds more past this segment.
       const past = !last && counted.at(-1)?.position === segment.to + 1 ? counted.pop() : undefined;
       const { tail, beyond } = last
-        ? tailOf(segment.documentId, counted.at(-1), counted.at(-1)?.position ?? segment.to)
+        ? tailOf(segment.documentId, counted.at(-1), counted.at(-1)?.position ?? segment.to, limit)
         : { tail: [] };
       const passages = [...counted, ...tail];
       if (changedBefore(using, segment, passages[0]?.contentHash)) {
@@ -5370,7 +5379,6 @@ export function createAgentAccess(
         tokens: using.tokens,
       };
     };
-    const limit = currentPartBound();
     const docsCovered = (taken: number): number => {
       let left = taken;
       let covered = 0;
@@ -10272,6 +10280,7 @@ export function createAgentAccess(
     },
 
     readParts(input) {
+      const limit = currentPartBound();
       return call(
         "read_passages",
         "",
@@ -10282,6 +10291,7 @@ export function createAgentAccess(
             pairing,
             reach,
             input,
+            limit,
           );
           const named = summarizeNoteRead(
             result.documents.map((each) => ({ id: each.documentId, name: each.document })),
@@ -10302,7 +10312,7 @@ export function createAgentAccess(
               : undefined;
           return {
             result,
-            bound: currentPartBound(),
+            bound: limit,
             count: passages,
             documentIds: [...named.documentIds],
             ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
@@ -10508,6 +10518,7 @@ export function createAgentAccess(
     },
 
     readPassages(input) {
+      const limit = currentPartBound();
       let failedSummary = "";
       return call(
         "read_passages",
@@ -10528,7 +10539,6 @@ export function createAgentAccess(
           const cited = input?.cited === true;
           if (input?.passageId === undefined) {
             try {
-              const limit = currentPartBound();
               const result =
                 input?.from !== undefined
                   ? readOn(pairing, reach, input.from, cited, limit)
