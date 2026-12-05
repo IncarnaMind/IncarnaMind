@@ -27,6 +27,7 @@ const SENTENCE_STOP = /[.!?。！？…]/u;
 const STOP_ABBREVIATION =
   /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|fig|no|inc|ltd|co|corp|p|pp|e\.g|i\.e|u\.s)\.$/iu;
 const LIST_NUMBER_STOP = /^\s*\d+\.$/u;
+const NEXT_SENTENCE_NUMBER = /^[([“"'-]?\d/u;
 const CITATION_LIST_COMMA = /^[,，、]$/u;
 const HORIZONTAL_SPACE = /[^\S\r\n]/u;
 /** A space between a Citation and the punctuation after it is not kept (#612). */
@@ -421,7 +422,7 @@ export function citationsBeforeTheStop(
         nextStart === endOfRun ||
         nextStart >= span.to ||
         text.charAt(nextStart) === "\n" ||
-        !WORD_CHAR.test(text.slice(nextStart, span.to))
+        !NEXT_SENTENCE_NUMBER.test(text.slice(nextStart, span.to))
       ) {
         continue;
       }
