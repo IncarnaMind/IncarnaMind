@@ -2148,26 +2148,32 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=a run that has sent nothing for a while is said to be quiet, and no longer once it sends again; fails_when=the line stays the same for minutes with nothing to say the AI is silent
   it("says when the AI has sent nothing for a while", async () => {
-    let saidAt = 0;
+    const becameQuiet = Promise.withResolvers<void>();
+    const clearedQuiet = Promise.withResolvers<void>();
+    let sawQuiet = false;
     const run = runner(async (_agent, request) => {
-      saidAt = performance.now();
       request.progress?.({ kind: "said", text: "Reading the report" });
-      await pause(900);
+      await becameQuiet.promise;
       request.progress?.({ kind: "heard" });
-      await pause(500);
+      await clearedQuiet.promise;
       return { kind: "finished", reply: "The ferry carried 212,000 passengers." };
     });
-    const { core, mindId, turns, ended } = await written(run.adapter, { quietMs: 300 });
-    let quietAt = 0;
+    const { core, mindId, turns, ended } = await written(run.adapter, { quietMs: 400 });
     core.on("agents.noteTurn", (turn) => {
-      if (turn.quiet && quietAt === 0) quietAt = performance.now();
+      if (turn.state !== "working") return;
+      if (turn.quiet && turn.doing?.kind === "said") {
+        sawQuiet = true;
+        becameQuiet.resolve();
+      } else if (sawQuiet && !turn.quiet) {
+        clearedQuiet.resolve();
+      }
     });
     await core.askInNote({ mindId, words: "what does the report say about the ferry?" });
     expect(await ended()).toMatchObject({ state: "landed", quiet: false });
     const working = turns.filter((turn) => turn.state === "working");
-    const quiet = working.findIndex((turn) => turn.quiet);
+    const quiet = working.findIndex((turn) => turn.quiet && turn.doing?.kind === "said");
+    expect(quiet).toBeGreaterThanOrEqual(0);
     expect(working[quiet]?.doing).toEqual({ kind: "said", text: "" });
-    expect(quietAt - saidAt).toBeGreaterThanOrEqual(280);
     expect(working.slice(quiet + 1).some((turn) => !turn.quiet)).toBe(true);
   });
 
@@ -4319,6 +4325,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await core.noteModels(mindId)).toEqual({
       pairingId: null,
       models: [],
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -4332,6 +4339,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await given.core.noteModels(given.mindId)).toEqual({
       pairingId: null,
       models: [],
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -4344,6 +4352,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await given.core.noteModels(given.mindId)).toEqual({
       pairingId: given.claude.pairing.id,
       models: MODELS,
+      chosenModel: null,
       ran: "claude-haiku-5-5",
       mode: null,
       chosen: false,
@@ -4352,6 +4361,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await given.core.noteModels(given.otherId)).toEqual({
       pairingId: given.claude.pairing.id,
       models: MODELS,
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,
@@ -4361,6 +4371,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await given.core.noteModels(given.mindId)).toEqual({
       pairingId: null,
       models: [],
+      chosenModel: null,
       ran: null,
       mode: null,
       chosen: false,

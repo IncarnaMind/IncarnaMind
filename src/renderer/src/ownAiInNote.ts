@@ -38,7 +38,6 @@ import {
   deleteNoteConversation,
   moveConversation,
   noteConversationTitle,
-  noteModelKey,
   openColumnAt,
   openNoteHistory,
   refreshNoteConversations,
@@ -62,7 +61,6 @@ export {
   deleteNoteConversation,
   moveConversation,
   noteConversationTitle,
-  noteModelKey,
   openColumnAt,
   openNoteHistory,
   refreshNoteConversations,
@@ -624,11 +622,6 @@ export async function askInNote(
       ? (opts.conversationId ??
         (inflight && opts.intoRunning && typeof liveActive === "string" ? liveActive : null))
       : liveActive;
-  const modelKey = noteModelKey(
-    typeof targetConversationId === "string" ? targetConversationId : null,
-    pairingId ?? null,
-  );
-  const model = cols.model[modelKey];
   // A new request brings the newest back into view in the column.
   useNoteColumns.setState({ at: null });
 
@@ -672,7 +665,6 @@ export async function askInNote(
       ...(targetConversationId !== undefined && { conversationId: targetConversationId }),
       ...(opts.intoRunning === true && { intoRunning: true }),
       ...(opts.mode !== undefined && { mode: opts.mode }),
-      ...(model && { model }),
       ...(asked.quote !== "" && { quote: asked.quote }),
       ...(asked.selection && { selection: asked.selection }),
       ...(asked.caret && !asked.selection && { caret: asked.caret }),
@@ -699,48 +691,8 @@ export async function askInNote(
     }
     return start.kind;
   }
-  const syncDecidedModel = (decided: {
-    pairing: AgentPairing;
-    conversationId: string;
-    model?: string | null;
-  }) => {
-    const blankKey = noteModelKey(null, decided.pairing.id);
-    const decidedModel = decided.model;
-    if (decidedModel === null) {
-      useNoteColumns.setState((state) => {
-        const next = { ...state.model };
-        let changed = false;
-        for (const key of [
-          decided.conversationId,
-          blankKey,
-          targetConversationId === null ? modelKey : "",
-        ]) {
-          if (key && key in next) {
-            delete next[key];
-            changed = true;
-          }
-        }
-        return changed ? { model: next } : state;
-      });
-    } else if (typeof decidedModel === "string") {
-      useNoteColumns.setState((state) => {
-        const next = { ...state.model, [decided.conversationId]: decidedModel };
-        if (targetConversationId === null) {
-          delete next[blankKey];
-          if (modelKey !== decided.conversationId) delete next[modelKey];
-        }
-        return { model: next };
-      });
-    } else if (targetConversationId === null && model && decided.pairing.id === pairingId) {
-      useNoteColumns.setState((state) => {
-        const { [modelKey]: _blank, ...rest } = state.model;
-        return { model: { ...rest, [decided.conversationId]: model } };
-      });
-    }
-    if (decided.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
-  };
   if (start.kind === "sent") {
-    syncDecidedModel(start);
+    if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
     if (pendingStart) {
       startingByPairing.delete(pendingKey);
       pendingStart.resolve();
@@ -763,7 +715,7 @@ export async function askInNote(
     return "sent";
   }
   if (start.kind === "started") {
-    syncDecidedModel(start);
+    if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
     if (sending) {
       if (typeof targetConversationId === "string") {
         if (

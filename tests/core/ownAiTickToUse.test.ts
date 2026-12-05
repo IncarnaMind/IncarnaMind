@@ -45,12 +45,16 @@ function fakeRunner() {
       ) => Promise<Awaited<ReturnType<OwnAiRunner["run"]>>>)
     | null = null;
   let onInstalled: ((client: OwnAiClient) => Promise<boolean>) | null = null;
+  let onStatus:
+    | ((client: OwnAiClient) => Promise<Awaited<ReturnType<OwnAiRunner["status"]>>>)
+    | null = null;
   const adapter: OwnAiRunner = {
     choosesModes: (client) => client === "claude-code",
     installed: async (client) =>
       onInstalled ? onInstalled(client) : (installedByClient.get(client) ?? true),
     preflightFresh: async (client) => freshByClient.get(client) ?? true,
     status: async (client) => {
+      if (onStatus) return onStatus(client);
       if (!(installedByClient.get(client) ?? true)) return { kind: "missing" };
       freshByClient.set(client, true);
       return { kind: "ready" };
@@ -87,6 +91,9 @@ function fakeRunner() {
     },
     setOnInstalled: (fn: typeof onInstalled) => {
       onInstalled = fn;
+    },
+    setOnStatus: (fn: typeof onStatus) => {
+      onStatus = fn;
     },
   };
 }
@@ -747,5 +754,108 @@ describe("tick to use, nothing installed, and optional external setup", () => {
     await waitForTurns(1);
     expect(turns.at(-1)?.state).toBe("stopped");
     expect(run.runs).toHaveLength(0);
+  });
+
+  // protects=once a request is registered for cancellation, Stop wins over a pending status check resolving signed-out so the turn ends stopped rather than returning a problem; fails_when=signed-out status overrides Stop and returns a problem
+  it("ends as a stopped turn when Stop arrives while the status check is pending and later resolves signed-out", async () => {
+    const { core, note, run, turns, waitForTurns } = await setupEnv();
+    await core.setOwnAiProgram("claude-code", true);
+    const gate = Promise.withResolvers<Awaited<ReturnType<OwnAiRunner["status"]>>>();
+    const entered = Promise.withResolvers<void>();
+    run.setOnStatus(async () => {
+      entered.resolve();
+      return gate.promise;
+    });
+
+    const pendingAsk = core.askInNote({ mindId: note.id, words: "Stop during status" });
+    await entered.promise;
+    await core.stopInNote(note.id);
+    gate.resolve({ kind: "signed-out" });
+
+    const started = await pendingAsk;
+    expect(started.kind).toBe("started");
+    await waitForTurns(1);
+    expect(turns.at(-1)?.state).toBe("stopped");
+    expect(run.runs).toHaveLength(0);
+  });
+
+  // protects=once a request is registered for cancellation, Stop wins over a socket wait that rejects so the turn ends stopped with no link handoff; fails_when=a rejected socket wait returns link after Stop
+  it("ends as a stopped turn with no link handoff when Stop arrives during a socket wait that rejects", async () => {
+    const { createOwnAiConversations } = await import("../../src/core/agents/ownAiConversations");
+    const { migrate, migrations, openDatabase } = await import("../../src/core/storage");
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, "incarnamind.sqlite"));
+    migrate(db, migrations);
+    const lifetime = new AbortController();
+    const run = fakeRunner();
+    const log = {
+      debug: () => undefined,
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+    };
+    const pairing = {
+      id: "p-claude",
+      name: "Claude Code",
+      folderIds: [ALL_SHARED_ID],
+      client: "claude-code",
+      propose: true,
+      shareTagNames: true,
+      createdAt: "2026-12-05T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+    const enteredSocket = Promise.withResolvers<void>();
+    const socketGate = Promise.withResolvers<void>();
+    const events: NoteTurnEvent[] = [];
+    let seq = 0;
+    const convs = createOwnAiConversations({
+      db,
+      log,
+      now: () => "2026-12-05T00:00:00.000Z",
+      newId: () => `id-${++seq}`,
+      lifetime: lifetime.signal,
+      runner: run.adapter,
+      askable: () => [pairing],
+      isHostedEnabled: () => true,
+      isTickedOnly: () => true,
+      titleOf: () => "Harbour note",
+      noteStatus: () => (_id, fallback) => ({ title: fallback, deleted: false }),
+      agentName: () => "Claude Code",
+      conversationGrant: () => ({
+        launch: { command: "node", args: [], env: {} },
+        end: async () => undefined,
+      }),
+      ensureReachable: async () => {
+        enteredSocket.resolve();
+        await socketGate.promise;
+      },
+      consented: async () => true,
+      heldBack: () => null,
+      onReachChange: () => () => undefined,
+      turned: (event) => {
+        if (event.state !== "working") events.push(event);
+      },
+      moded: () => undefined,
+      citationsOf: () => [],
+      persistReplyCitations: (_pairingId, reply) => ({ reply, citations: [] }),
+    });
+    try {
+      const pendingAsk = convs.ask({ mindId: "mind-1", words: "Stop during socket wait" });
+      await enteredSocket.promise;
+      convs.stop("mind-1");
+      socketGate.reject(new Error("socket unavailable"));
+
+      const started = await pendingAsk;
+      expect(started.kind).toBe("started");
+      const deadline = Date.now() + 2_000;
+      while (events.length === 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(events.at(-1)?.state).toBe("stopped");
+      expect(run.runs).toHaveLength(0);
+    } finally {
+      lifetime.abort();
+      db.close();
+    }
   });
 });

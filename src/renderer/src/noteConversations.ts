@@ -9,10 +9,6 @@ import { create } from "zustand";
 import type { NoteConversationSummary, NoteTurn, NoteTurnEvent } from "../../core/api";
 import { core } from "./core";
 
-/** Storage key for a chosen model: per conversation, or per pairing while blank. */
-export const noteModelKey = (conversationId: string | null, pairingId: string | null): string =>
-  conversationId ?? (pairingId ? `pairing:${pairingId}` : "");
-
 /** Display title of a conversation: user-chosen title, else its first request's words. */
 export const noteConversationTitle = (
   conversation: Pick<NoteConversationSummary, "title" | "firstRequest">,
@@ -97,8 +93,6 @@ export const useNoteColumns = create<{
    * first conversation started in another window, never after an explicit New conversation (#3937).
    */
   adoptFirstByPairing: Readonly<Record<string, true>>;
-  /** Chosen model per conversationId (or `pairing:<id>` for a blank new conversation). */
-  model: Readonly<Record<string, string>>;
   /** Unsent words in each Note's input, keyed by mindId (#3919). */
   draftByMind: Readonly<Record<string, string>>;
   /** The reply turnId the conversation opens scrolled to, from clicking the foot line. */
@@ -115,7 +109,6 @@ export const useNoteColumns = create<{
   activeByPairing: {},
   seeded: {},
   adoptFirstByPairing: {},
-  model: {},
   draftByMind: {},
   at: null,
   place: savedPlace(),
@@ -231,10 +224,8 @@ export async function deleteNoteConversation(conversationId: string): Promise<vo
       }
     }
     if (changed) persistActive(activeByPairing);
-    const { [conversationId]: _m, ...model } = state.model;
     return {
       activeByPairing,
-      model,
       turnsCache: state.turnsCache?.conversationId === conversationId ? null : state.turnsCache,
       changed: state.changed + 1,
     };

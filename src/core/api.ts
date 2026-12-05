@@ -14347,6 +14347,8 @@ export interface NoteModels {
   /** The pairing the core selected for this Note or conversation, or null when none is available. */
   pairingId?: string | null;
   models: NoteModel[];
+  /** The model chosen by the input for this conversation or blank Note and pairing, or null. */
+  chosenModel?: string | null;
   /** As the run named it, e.g. "claude-haiku-5-5"; null until a run in this conversation has. */
   ran: string | null;
   /**
@@ -17227,6 +17229,15 @@ export interface CoreApi {
    */
   noteModels(mindId: string, conversationId?: string | null): Promise<NoteModels>;
   /**
+   * Chooses the model for this conversation or blank Note, scoped to its current pairing; null
+   * clears the override back to the program's default. Kept in core memory across window reloads.
+   */
+  chooseNoteModel(
+    mindId: string,
+    conversationId: string | null,
+    model: string | null,
+  ): Promise<void>;
+  /**
    * Chooses the AI's permission mode for the conversation by the input (#3765, #3731): for this
    * conversation only, taken by a request running now from its next step where the AI can; null
    * goes back to the User's own settings for the AI. Writes nothing to the AI's own settings.
@@ -17627,6 +17638,8 @@ export interface CoreEvents {
   "agents.noteDraft": NoteDraftEvent;
   /** The mode the input shows for a conversation may have changed (see `noteModels`). */
   "agents.noteMode": { conversationId: string | null; mindId: string };
+  /** The chosen model the input shows for a conversation or blank Note may have changed. */
+  "agents.noteModel": { conversationId: string | null; mindId: string | null };
   /** The list or names of own-AI Note conversations changed (#3731). */
   "agents.noteConversationsChanged": { conversationId?: string };
   /** An outside agent asked to show one of its Citations: open it in the viewer, in front. */
@@ -18186,6 +18199,7 @@ const methods: Record<CoreApiMethod, true> = {
   renameNoteConversation: true,
   deleteNoteConversation: true,
   noteModels: true,
+  chooseNoteModel: true,
   chooseNoteMode: true,
   ownAiRunsHere: true,
   handedFileOf: true,

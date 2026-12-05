@@ -3,13 +3,7 @@ import type { NoteModel } from "../../../../core/api";
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { modelDescriptionOf } from "../../opencodeHosted";
-import {
-  noteModelKey,
-  useBackgroundAgent,
-  useNoteAsks,
-  useNoteColumns,
-  useNoteTrails,
-} from "../../ownAiInNote";
+import { useBackgroundAgent, useNoteAsks, useNoteTrails } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
 import { CheckLineIcon, ChevronRightLineIcon } from "../icons";
 import { menuClass } from "../ui";
@@ -34,12 +28,11 @@ export function NoteModelChoice({
   const t = useT();
   const activePairingId = useBackgroundAgent(mindId)?.id ?? null;
   const [resolved, setResolved] = useState<{
-    pairingId: string | null;
     models: readonly NoteModel[];
+    chosenModel: string | null;
     ran: string | null;
-  }>({ pairingId: null, models: [], ran: null });
-  const modelKey = noteModelKey(conversationId, resolved.pairingId ?? activePairingId);
-  const chosen = useNoteColumns((state) => state.model[modelKey]);
+  }>({ models: [], chosenModel: null, ran: null });
+  const [reads, setReads] = useState(0);
   const menu = usePopoverMenu({ align: "end", side: "above" });
   // A run hears the list before it names its model, so each run that names one, and each that
   // ends, may bring a list.
@@ -49,27 +42,31 @@ export function NoteModelChoice({
   const ended = useNoteAsks((state) =>
     conversationId !== null ? state.byConversation[conversationId]?.state !== "working" : true,
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each run names its model, as it ends, and when the active pairing changes.
+  useEffect(
+    () =>
+      core.on("agents.noteModel", (changed) => {
+        if (
+          (changed.conversationId === null && changed.mindId === null) ||
+          (changed.conversationId === conversationId &&
+            (changed.mindId === null || changed.mindId === mindId))
+        ) {
+          setReads((count) => count + 1);
+        }
+      }),
+    [mindId, conversationId],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each run names its model, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
     let current = true;
-    core.noteModels(mindId, conversationId).then(({ pairingId, models: listed, ran: last }) => {
+    core.noteModels(mindId, conversationId).then(({ models: listed, chosenModel, ran: last }) => {
       if (!current) return;
-      const effectivePairing = pairingId ?? activePairingId;
-      setResolved({ pairingId: effectivePairing, models: listed, ran: last });
-      const key = noteModelKey(conversationId, effectivePairing);
-      const { model } = useNoteColumns.getState();
-      const kept = model[key];
-      // A model no longer offered isn't sent: the agent's own default answers instead.
-      if (kept !== undefined && !listed.some((each) => each.value === kept)) {
-        const { [key]: _gone, ...rest } = model;
-        useNoteColumns.setState({ model: rest });
-      }
+      setResolved({ models: listed, chosenModel: chosenModel ?? null, ran: last });
     }, useAppStore.getState().reportError);
     return () => {
       current = false;
     };
-  }, [mindId, conversationId, activePairingId, runsNamed, ended]);
-  const { models, ran } = resolved;
+  }, [mindId, conversationId, activePairingId, runsNamed, ended, reads]);
+  const { models, chosenModel: chosen, ran } = resolved;
   if (models.length === 0) return null;
   // With none chosen, the model that last ran here, and none until one has: the User's own setting
   // may name another than the list's first, which is the agent's general default.
@@ -121,9 +118,10 @@ export function NoteModelChoice({
               aria-checked={each.value === current?.value}
               onClick={() => {
                 menu.close();
-                useNoteColumns.setState((state) => ({
-                  model: { ...state.model, [modelKey]: each.value },
-                }));
+                core
+                  .chooseNoteModel(mindId, conversationId, each.value)
+                  .then(() => setReads((count) => count + 1))
+                  .catch(useAppStore.getState().reportError);
               }}
               className="note-column-model-item"
             >

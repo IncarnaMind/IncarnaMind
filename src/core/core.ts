@@ -8169,6 +8169,8 @@ export function createCore(adapters: CoreAdapters): Core {
     turned: (turn) => events.emit("agents.noteTurn", turn),
     drafted: (draft) => events.emit("agents.noteDraft", draft),
     moded: (conversationId, mindId) => events.emit("agents.noteMode", { conversationId, mindId }),
+    modeled: (conversationId, mindId) =>
+      events.emit("agents.noteModel", { conversationId, mindId }),
     changed: (conversationId) =>
       events.emit(
         "agents.noteConversationsChanged",
@@ -10973,6 +10975,16 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       const { models, ...rest } = await ownAiConversations.models(mindId, conversationId);
       return { models: [...models], ...rest };
+    },
+    chooseNoteModel: async (mindId, conversationId, model) => {
+      if (
+        typeof mindId !== "string" ||
+        (conversationId !== null && typeof conversationId !== "string") ||
+        (model !== null && typeof model !== "string")
+      ) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      await ownAiConversations.chooseModel(mindId, conversationId, model);
     },
     chooseNoteMode: async (mindId, conversationId, mode) => {
       if (
