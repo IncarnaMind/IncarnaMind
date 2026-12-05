@@ -12,7 +12,7 @@ import { isCitationStyleId, withRecentStyle } from "../shared/citationStyles";
 import { citedLocation, parseQuotedWords, quoteNotAtItsPlace } from "../shared/citations";
 import type { DrawnPage } from "../shared/citedPage";
 import { foundElsewhere } from "../shared/claimChecks";
-import { displayName } from "../shared/documentNames";
+import { displayName, fileNameOf } from "../shared/documentNames";
 import {
   chosenExportMarks,
   exportMarksOf,
@@ -7522,6 +7522,17 @@ export function createCore(adapters: CoreAdapters): Core {
           };
         });
       },
+      documentFileNames: (documentIds) => {
+        const files = new Map<string, string>();
+        for (const document of documents.getMany(documentIds)) {
+          if (document.web) continue;
+          const file = fileNameOf(document.path);
+          if (file.length > document.name.length + 1 && file.startsWith(`${document.name}.`)) {
+            files.set(document.id, file);
+          }
+        }
+        return files;
+      },
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
       liveDocuments: () => documents.names(),
@@ -8144,7 +8155,8 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
-    noteFolderParts: (pairingId, mindId) => agents.noteFolderParts(pairingId, mindId),
+    noteFolderParts: (pairingId, mindId, startedVersion) =>
+      agents.noteFolderParts(pairingId, mindId, startedVersion),
     draftTarget: (pairingId, mindId, front, version) =>
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),

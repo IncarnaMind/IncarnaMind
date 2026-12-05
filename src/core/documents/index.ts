@@ -25,6 +25,7 @@ import { existsSync, renameSync } from "node:fs";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { LiveDocument } from "../../shared/citations";
+import { MAX_DOCUMENT_NAME_LENGTH } from "../../shared/documentNames";
 import { joinUnits, locationOf, quoteInUnits } from "../../shared/locations";
 import { readableQuote } from "../../shared/readableQuote";
 import {
@@ -184,7 +185,7 @@ const MAX_SEARCH_LIMIT = 200;
 /** A Document's language is told from the start of its first few Passages: a few thousand characters. */
 const LANGUAGE_SAMPLE_PASSAGES = 4;
 const LANGUAGE_SAMPLE_CHARACTERS = 1000;
-export const MAX_NAME_LENGTH = 500;
+export const MAX_NAME_LENGTH = MAX_DOCUMENT_NAME_LENGTH;
 const SEARCH_MODES: readonly SearchMode[] = ["hybrid", "keyword", "vector"];
 
 /**
