@@ -14,11 +14,13 @@ import {
   dismissChatSetup,
   expectReadyDocuments,
   launchApp,
+  motionSettled,
   newMind,
   paletteFound,
   pointAndClick,
   removeDataFolder,
   setLanguage,
+  setSidebarShown,
   setWindowSize,
   stubClipboard,
 } from "./app";
@@ -197,6 +199,9 @@ async function setUp({
 
 /** Opens the Document from the sidebar list, beside the Mind. */
 async function openDocument(window: Page, name: RegExp | string): Promise<void> {
+  if ((await window.getByTestId("sidebar-toggle").getAttribute("aria-expanded")) === "false") {
+    await setSidebarShown(window, true);
+  }
   const item = window.getByTestId("document-list-item").filter({ hasText: name });
   await pointAndClick(window, item.getByTestId("open-document"));
 }
@@ -206,8 +211,11 @@ const cell = (window: Page, reference: string) =>
 
 /** Drags from one cell to another, as selecting a range of cells does. */
 async function dragCells(window: Page, from: string, to: string): Promise<void> {
+  const target = cell(window, to);
+  await expect(target).toBeVisible();
+  await motionSettled(window);
   const start = await cell(window, from).boundingBox();
-  const end = await cell(window, to).boundingBox();
+  const end = await target.boundingBox();
   if (!start || !end) throw new Error("A cell to select isn't in view.");
   await window.mouse.move(start.x + 6, start.y + 6, { steps: 4 });
   await window.mouse.down();
