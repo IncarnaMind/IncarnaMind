@@ -7,7 +7,6 @@ export interface GroupedDocumentRead {
   readonly documentIds?: readonly string[];
   readonly summary: string;
   readonly readBatch?: NoteReadBatch;
-  readonly output?: string;
 }
 
 export type GroupedStepRow =
@@ -83,7 +82,6 @@ function addUniqueRead(
     documentId?: string;
     documentIds?: readonly string[];
     summary: string;
-    output?: string;
     readBatch?: NoteReadBatch;
   },
   fallbackIndex: number,
@@ -96,7 +94,6 @@ function addUniqueRead(
       ...(step.documentId !== undefined && { documentId: step.documentId }),
       ...(step.documentIds !== undefined && { documentIds: [...new Set(step.documentIds)] }),
       summary: step.summary,
-      ...(step.output !== undefined && { output: step.output }),
       ...(step.readBatch && { readBatch: step.readBatch }),
     });
     return;
@@ -113,7 +110,6 @@ function addUniqueRead(
     ...current,
     ...(hasAnyIds && { documentIds: mergedIds }),
     summary,
-    ...(step.output !== undefined && { output: step.output }),
     ...(readBatch && { readBatch }),
   };
 }

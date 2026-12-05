@@ -86,12 +86,13 @@ import {
   opencodeConfigOf,
   opencodeDataOf,
   opencodeDbOf,
+  shortenPlaces,
 } from "./ownPlaces";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import { QWEN_SERVER, runQwenConversation, runQwenSealedCheck, sweepQwenRuns } from "./qwenAcp";
 import { quotingNow, StreamedWriteParser, writingNow } from "./streamedInput";
 import { createStreamedThinking } from "./streamedThinking";
-import { toolOutput } from "./toolOutput";
+import { toolOutput, withShortenedToolPaths } from "./toolOutput";
 
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
 export const LOWEST_CLAUDE_CODE = "2.1.248";
@@ -1463,9 +1464,13 @@ export function createOwnAi({
       const worked = workingTime(runMs, () => asking.size > 0);
       const signal = AbortSignal.any([request.signal, worked.signal, compactionOver.signal]);
       const kept = keptBytes(maxRunBytes);
-      const progress = request.progress && told(kept, request.progress);
       const scratch = await mkdtemp(join(tmpdir(), "incarnamind-check-"));
       const cwd = ready?.folder ?? scratch;
+      let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
+      let shorten = (text: string) => text;
+      const publish =
+        request.progress && withShortenedToolPaths(request.progress, (text) => shorten(text));
+      const progress = publish && told(kept, publish);
       const ours = (tool: unknown) =>
         typeof tool === "string" && tool.startsWith(`mcp__${SERVER}__`);
       const { own } = request;
@@ -1481,7 +1486,6 @@ export function createOwnAi({
       const ownCalls = new Map<string, NonNullable<ReturnType<typeof actionOf>>>();
       const conversationOnlyCalls = new Set<string>();
       const commands = new Map<string, { wait: number; until: number }>();
-      let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
       const mode = (value: unknown) => {
         if (own && typeof value === "string" && value !== "") {
           progress?.({ kind: "mode", mode: value });
@@ -1825,6 +1829,7 @@ export function createOwnAi({
             opencodeDb: opencodeDbOf(environment),
             kimiHome: kimiHomeOf(environment),
           };
+          shorten = shortenPlaces(places);
         }
         const configFile = join(scratch, "mcp.json");
         const { command: server, args, env } = request.server;
@@ -1933,7 +1938,6 @@ export function createOwnAi({
                 const id = String(part.tool_use_id);
                 running.delete(id);
                 commands.delete(id);
-                const output = toolOutput(part.content);
                 const direct = directTools.get(id);
                 if (direct !== undefined) {
                   directTools.delete(id);
@@ -1941,10 +1945,7 @@ export function createOwnAi({
                     kind: "tool",
                     name: direct,
                     id,
-                    result: {
-                      ...(output && { output }),
-                      ...(part.is_error === true && { failed: true }),
-                    },
+                    result: part.is_error === true ? { failed: true } : {},
                   });
                 }
                 if (emittedDraftCalls.delete(id)) {
@@ -1954,6 +1955,7 @@ export function createOwnAi({
                 if (action) {
                   ownCalls.delete(id);
                   const conversationOnly = conversationOnlyCalls.delete(id);
+                  const output = direct === undefined ? toolOutput(part.content) : "";
                   progress?.({
                     kind: "own",
                     id,
@@ -1999,7 +2001,7 @@ export function createOwnAi({
                       ownCalls.set(block.id, action);
                       const conversationOnly = CLAUDE_CODE_CONVERSATION_ONLY_TOOLS.has(name);
                       if (conversationOnly) conversationOnlyCalls.add(block.id);
-                      request.progress?.({
+                      publish?.({
                         kind: "own",
                         id: block.id,
                         action,

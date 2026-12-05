@@ -29,9 +29,10 @@ import {
   opencodeDataOf,
   opencodeDbOf,
   type Places,
+  shortenPlaces,
 } from "./ownPlaces";
 import { createStreamedThinking } from "./streamedThinking";
-import { toolOutput } from "./toolOutput";
+import { toolOutput, withShortenedToolPaths } from "./toolOutput";
 
 const PROBE_MS = 15_000;
 const TOOLS_READY_MS = 10_000;
@@ -546,7 +547,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   const parseConfig = (result: Record<string, unknown>) => acpConfigOf(result, program.defaultMode);
   const { own } = run;
   const kept = keptBytes(run.maxBytes);
-  const progress = run.progress && told(kept, run.progress);
+  let shorten = (text: string) => text;
+  const publish = run.progress && withShortenedToolPaths(run.progress, (text) => shorten(text));
+  const progress = publish && told(kept, publish);
   const environment = await processes.environment();
 
   const prepared = await program.prepareRun(run, environment);
@@ -578,6 +581,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       kimiHome: kimiHomeOf(environment),
     };
     const steering = agentSteering(places);
+    shorten = shortenPlaces(places);
 
     let toolsListedAt: number | null = null;
     const toolsReady = run.waitForToolsListed
@@ -1131,18 +1135,20 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const status = text(merged.status);
 
       if (status === "completed" || status === "failed" || status === "cancelled") {
+        const onlyOurServer = asks.isOnlyOurServer(merged, serverName);
         const rawOutput = object(merged.rawOutput);
-        const output =
-          toolOutput(merged.content) ||
-          toolOutput(merged.rawOutput) ||
-          toolOutput([{ text: rawOutput.stdout }, { text: rawOutput.stderr }]);
+        const output = onlyOurServer
+          ? ""
+          : toolOutput(merged.content) ||
+            toolOutput(merged.rawOutput) ||
+            toolOutput([{ text: rawOutput.stdout }, { text: rawOutput.stderr }]);
         const directTool = asks.directOurTool(merged, serverName);
         if (directTool !== null) {
           progress?.({
             kind: "tool",
             name: directTool,
             id: callId,
-            result: { ...(output && { output }), ...(status !== "completed" && { failed: true }) },
+            result: status === "completed" ? {} : { failed: true },
           });
         }
         dropCall(callId);
@@ -1167,7 +1173,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             ...(output && { output }),
             ...(conversationOnly && { conversationOnly: true as const }),
           });
-        } else if (asks.isOnlyOurServer(merged, serverName)) {
+        } else if (onlyOurServer) {
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
           // counts here, as a told one did (#3955).
           if (!inputTold) kept.called(object(merged.rawInput));
@@ -1235,8 +1241,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const conversationOnly = isConversationOnly(merged, isChild);
       ownSteps.set(callId, action);
       if (conversationOnly) conversationOnlySteps.add(callId);
-      const publish = hasDetails ? progress : run.progress;
-      publish?.({
+      const report = hasDetails ? progress : publish;
+      report?.({
         kind: "own",
         id: callId,
         action,

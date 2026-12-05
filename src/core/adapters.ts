@@ -1874,7 +1874,7 @@ export type OwnAiProgress =
       id?: string;
       input?: Record<string, unknown>;
       inputLength?: number;
-      result?: { output?: string; failed?: true };
+      result?: { failed?: true };
     }
   /**
    * The AI thinks. `text`: the summary of its thinking so far, in its own words, where the agent

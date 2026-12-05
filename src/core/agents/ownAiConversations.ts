@@ -2334,7 +2334,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const call = step.id ? runSteps.streamedCall(now.steps, step.id, step.name) : undefined;
         if (step.result) {
           if (call) {
-            if (step.result.output !== undefined) call.output = step.result.output;
             if (step.result.failed && call.done === undefined) call.done = false;
             delete call.going;
             delete call.inputLength;

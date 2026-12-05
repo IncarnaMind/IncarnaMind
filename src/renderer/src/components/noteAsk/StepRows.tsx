@@ -360,7 +360,7 @@ export function StepLine({
       }
       preview={preview}
       state={state}
-      output={step.kind === "call" || step.kind === "own" ? step.output : undefined}
+      output={step.kind === "own" ? step.output : undefined}
     />
   );
 }
@@ -401,18 +401,7 @@ function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[]
                 title={doc.readBatch || doc.summary ? label : undefined}
                 className="note-column-read-doc"
               >
-                {doc.output ? (
-                  <NativeChatToolRun
-                    label={doc.readBatch ? <ReadLabel batch={doc.readBatch} kind="item" /> : label}
-                    icon={<StepIcon kind="read" />}
-                    state="done"
-                    output={doc.output}
-                  />
-                ) : doc.readBatch ? (
-                  <ReadLabel batch={doc.readBatch} kind="item" />
-                ) : (
-                  label
-                )}
+                {doc.readBatch ? <ReadLabel batch={doc.readBatch} kind="item" /> : label}
               </li>
             );
           })}
@@ -464,7 +453,6 @@ export function GroupedStepsList({
                   icon={<StepIcon kind="read" />}
                   label={only.readBatch ? <ReadLabel batch={only.readBatch} kind="did" /> : label}
                   state="done"
-                  output={only.output}
                 />
               </li>
             );

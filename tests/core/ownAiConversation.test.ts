@@ -1310,7 +1310,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           kind: "tool",
           name: "propose_changes",
           id: "write",
-          result: { output: "The Note changed while writing.", failed: true },
+          result: { failed: true },
         });
         return { kind: "finished", reply: "I could not write the summary." };
       });
@@ -1357,7 +1357,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           id: "write",
           summary: expect.any(String),
           done: false,
-          output: "The Note changed while writing.",
         },
       ]);
     },

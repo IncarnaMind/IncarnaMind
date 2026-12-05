@@ -18,7 +18,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
@@ -1130,6 +1130,9 @@ rl.on("line", (line) => {
 
     // Same mcpToolCall id reused across servers: an open IncarnaMind tool call never masks a
     // completion-only foreign MCP tool call (with or without server/tool metadata) sharing its id.
+    const file = join(homedir(), "harbour.md");
+    const shortenedFile = join("~", "harbour.md");
+    const passage = "The ferry left after the freight van boarded.";
     const sameMcpIdSteps = await runScriptedCodex([
       {
         method: "item/started",
@@ -1163,10 +1166,37 @@ rl.on("line", (line) => {
             server: "incarnamind_note",
             tool: "read_mind",
             status: "completed",
+            result: { content: [{ type: "text", text: passage }] },
+          },
+        },
+      },
+      {
+        method: "item/completed",
+        params: {
+          item: {
+            type: "fileChange",
+            id: "file-change",
+            status: "completed",
+            changes: [
+              {
+                path: file,
+                kind: { type: "update" },
+                diff: `--- ${file}\n+++ ${file}\n@@ -1 +1 @@\n-Late.\n+On time.`,
+              },
+            ],
           },
         },
       },
     ]);
+    expect(sameMcpIdSteps).toContainEqual(
+      expect.objectContaining({
+        kind: "own",
+        id: "file-change",
+        action: expect.objectContaining({ value: shortenedFile, change: "- Late.\n+ On time." }),
+        output: `--- ${shortenedFile}\n+++ ${shortenedFile}\n@@ -1 +1 @@\n-Late.\n+On time.`,
+      }),
+    );
+    expect(JSON.stringify(sameMcpIdSteps)).not.toContain(passage);
     expect(
       sameMcpIdSteps.some(
         (step) =>

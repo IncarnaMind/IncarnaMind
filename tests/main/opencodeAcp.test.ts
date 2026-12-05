@@ -1452,8 +1452,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     serverSide.destroy();
   });
 
-  // protects=direct incarnamind_note_<tool> updates emit progress({kind:"tool",name}) once on pending (or zero-arg in_progress) and progress({kind:"tool",name,input}) once on in_progress while suppressing all kind:"own" external command steps (#3966); fails_when=duplicate tool steps fire, zero-arg tools stay silent, or our Tools show as raw command steps
-  it("emits deduplicated live tool progress for direct incarnamind_note calls with zero own command steps", async () => {
+  // protects=direct Tool steps keep their labels and command previews shorten home paths; fails_when=a Tool step repeats or is missing, or progress exposes a Passage or home path
+  it("reports deduplicated direct Tool steps and shortens external command output", async () => {
     await mode("conv-direct-tools");
     const run = converse();
     expect(await run.ended).toEqual({ kind: "finished", reply: "Read doc-1 directly." });
@@ -1469,7 +1469,10 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       { kind: "tool", id: "call-direct-zero-arg", name: "list_minds" },
       { kind: "tool", id: "call-direct-zero-arg", name: "list_minds", result: {} },
     ]);
-    expect(run.steps.filter((step) => step.kind === "own")).toEqual([]);
+    expect(run.steps.filter((step) => step.kind === "own")).toEqual([
+      expect.objectContaining({ id: "harbour-path", state: "done", output: "~" }),
+    ]);
+    expect(JSON.stringify(run.steps)).not.toContain("Freight boarded in two groups.");
   });
 
   // protects=finished calls' outputs don't count towards the run's size limit (#3955): reads whose outputs together pass the limit still finish, a late repeat of a finished call shows nothing more, and what the run still holds (calls being written) past the limit stops it; fails_when=a long full read of many Documents is stopped for its finished outputs, or the limit no longer bounds what the run holds

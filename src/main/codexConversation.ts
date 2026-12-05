@@ -31,9 +31,10 @@ import {
   opencodeDataOf,
   opencodeDbOf,
   type Places,
+  shortenPlaces,
 } from "./ownPlaces";
 import { createStreamedThinking } from "./streamedThinking";
-import { toolOutput } from "./toolOutput";
+import { toolOutput, withShortenedToolPaths } from "./toolOutput";
 
 /**
  * IncarnaMind's server for the run, by a name no connection writes: Codex merges what the run
@@ -151,7 +152,6 @@ export interface CodexConversation {
 export async function runCodexConversation(run: CodexConversation): Promise<OwnAiEnd> {
   const { own } = run;
   const kept = keptBytes(run.maxBytes);
-  const progress = run.progress && told(kept, run.progress);
   const environment = await processes.environment();
   const places: Places = {
     folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
@@ -163,6 +163,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     opencodeDb: opencodeDbOf(environment),
     kimiHome: kimiHomeOf(environment),
   };
+  const progress =
+    run.progress && told(kept, withShortenedToolPaths(run.progress, shortenPlaces(places)));
   const asking: Asking = {
     places,
     steering: agentSteering(places),
@@ -529,13 +531,11 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     }
     if (item.type === "mcpToolCall" && item.server === SERVER) {
       going.delete(id);
-      const result = object(item.result);
-      const output = toolOutput(object(item.error).message ?? result.content ?? result.output);
       progress?.({
         kind: "tool",
         name: text(item.tool),
         id,
-        result: { ...(output && { output }), ...(item.status === "failed" && { failed: true }) },
+        result: item.status === "failed" ? { failed: true } : {},
       });
       return;
     }

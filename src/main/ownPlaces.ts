@@ -180,6 +180,42 @@ export function placeOf(
   return outside(whole);
 }
 
+export function shortenPlaces({ folders, home }: Places): (text: string) => string {
+  const roots = new Map<string, string>();
+  const add = (root: string, label: string) => {
+    if (!isAbsolute(root) || root === parse(root).root) return;
+    const spellings = [root];
+    if (process.platform === "win32") {
+      spellings.push(root.replaceAll("\\", "/"), root.replaceAll("\\", "\\\\"));
+    }
+    for (const spelling of spellings) roots.set(asCompared(spelling), label);
+  };
+  for (const path of new Set([home, homedir()])) {
+    if (path === "") continue;
+    add(resolve(path), "~");
+    if (elsewhereOnWindows(path)) continue;
+    const real = realOf(path);
+    if (real !== null) add(real, "~");
+  }
+  for (const folder of folders) add(folder, ".");
+
+  const alternatives = [...roots.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map((root) => root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (alternatives.length === 0) return (text) => text;
+  const separator = process.platform === "win32" ? String.raw`\\\\|[\\/]` : "/";
+  const paths = new RegExp(
+    String.raw`(${alternatives.join("|")})(?:(${separator})|(?![\p{L}\p{N}_.~-]))`,
+    process.platform === "linux" ? "gu" : "giu",
+  );
+  return (text) =>
+    text.replace(paths, (match: string, root: string, slash?: string) => {
+      const label = roots.get(asCompared(root));
+      if (label === ".") return slash ? "" : ".";
+      return label === "~" ? `~${slash ?? ""}` : match;
+    });
+}
+
 /**
  * Characters that draw nothing, which an older Mac disk (HFS+), and folders some Linux kernels fold
  * the case of, leave out when they compare names, so that CLAUDE.md with one inside is CLAUDE.md.

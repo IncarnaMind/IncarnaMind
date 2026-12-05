@@ -4749,7 +4749,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       kind: "tool",
       name: "search",
       id: "toolu_whole",
-      result: { output: "found" },
+      result: {},
     });
 
     // The same, with its block's end before its whole message: the input still counts once.
@@ -4767,7 +4767,11 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
   });
 
   /** A request in a Note's conversation whose Claude Code prints the lines `printing` makes, then its result. */
-  const asked = async (printing: string, maxRunBytes = CAP) => {
+  const asked = async (
+    printing: string,
+    maxRunBytes = CAP,
+    progress?: (step: OwnAiProgress) => void,
+  ) => {
     useClaude({
       run: `
         const lines = require("node:readline").createInterface({ input: process.stdin });
@@ -4783,7 +4787,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
           if (v.type !== "user" || !first) return;
           first = false;
           say({ ...v, isReplay: true });
-          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          say(${JSON.stringify(init(["Bash", "Read", "mcp__incarnamind__read_mind", "mcp__incarnamind__read_passages"]))});
           ${printing}
           say({ type: "result", subtype: "success", is_error: false, result: "Done." });
         });
@@ -4798,6 +4802,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       own: { ask: async () => "deny" },
       instructions: INSTRUCTIONS,
       prompt: "In their note “Tides” (mindId: m1), the User's request: shorter",
+      progress,
       conversation: {
         key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a2c",
         sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e2b",
@@ -4806,6 +4811,52 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       signal: new AbortController().signal,
     });
   };
+
+  // protects=Tool steps show shortened Paths and app labels; fails_when=a home path or raw Passage appears in the emitted steps
+  it("shortens paths in Read and Bash previews and omits raw Passage results", async () => {
+    const path = join(homedir(), "Documents", "harbour.txt");
+    const short = join("~", "Documents", "harbour.txt");
+    const passage = "Freight boarded in two groups. 货车分两批登船。";
+    const steps: OwnAiProgress[] = [];
+    const calls = [
+      { id: "file", name: "Read", input: { file_path: path }, output: [{ text: `Read ${path}` }] },
+      { id: "shell", name: "Bash", input: { command: "pwd" }, output: `位置：${path}` },
+      {
+        id: "passages",
+        name: "mcp__incarnamind__read_passages",
+        input: { documentId: "doc-1" },
+        output: [{ text: passage }],
+      },
+    ];
+    const end = await asked(
+      `for (const { id, name, input, output } of ${JSON.stringify(calls)}) {
+        say({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
+        say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] } });
+      }`,
+      CAP,
+      (step) => steps.push(step),
+    );
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(steps).toContainEqual(
+      expect.objectContaining({ kind: "own", id: "file", state: "done", output: `Read ${short}` }),
+    );
+    expect(steps).toContainEqual(
+      expect.objectContaining({
+        kind: "own",
+        id: "shell",
+        state: "done",
+        output: `位置：${short}`,
+      }),
+    );
+    expect(steps).toContainEqual({
+      kind: "tool",
+      id: "passages",
+      name: "read_passages",
+      result: {},
+    });
+    expect(JSON.stringify(steps)).not.toContain(JSON.stringify(homedir()).slice(1, -1));
+    expect(JSON.stringify(steps)).not.toContain(passage);
+  });
 
   /**
    * The lines of a summary of 20 Documents on Claude Code 2.1.332 that the old count cut off at
