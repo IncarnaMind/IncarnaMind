@@ -2158,9 +2158,15 @@ test("where the column doesn't fit beside the groups, measured on the tab area, 
     await fromConversationMenu(window, window.locator("body"), "conversation-move-left");
     await expectColumnBeside(window, HARBOUR_ASKED);
 
-    // At 1440 a Note and a Document can't both keep their room beside the column: upward; with
-    // the sidebar hidden they can. A press outside folds it, as it folds one opened upward.
+    // At 1440 a Document beside the Note folds the sidebar away (71a2bc166f), and the two keep
+    // their room beside the column. With the sidebar shown again they can't: upward; hidden, they
+    // can. A press outside folds it, as it folds one opened upward.
     await arrange(window, [note(harbour), document]);
+    await expect(window.getByTestId("sidebar-toggle")).toHaveAttribute("aria-expanded", "false");
+    await expectColumnBeside(window, HARBOUR_ASKED);
+    await expectReadable(window, 0);
+    await expectWholeToolbar(window, 1);
+    await setSidebarShown(window, true);
     await expectUpward(window, 0, HARBOUR_ASKED);
     await setSidebarShown(window, false);
     const landed = await widthAsColumnLands(window, 0);
@@ -2249,6 +2255,8 @@ test("scrolled to its end, a Note's last line stands above its conversation open
     ] as const) {
       await setWindowSize(app, window, width, height);
       const note = window.getByTestId("tab-group").first();
+      // Beside a Document the sidebar folds away (71a2bc166f); shown, it leaves the column no room.
+      if (width === 1440) await setSidebarShown(window, true);
       await showConversation(window, 0, true);
       await expectUpward(window, 0, HARBOUR_ASKED);
       expect((await boxOf(note.getByTestId("note-ask-panel"))).height).toBeGreaterThan(
