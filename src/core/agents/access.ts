@@ -524,7 +524,6 @@ export interface AgentNoteFolderParts {
  */
 export const MAX_PROMPT_FOLDERS = 25;
 
-/** One shared Folder named in a Note conversation's prompt so `read_passages`/`search` skip `list_minds`. */
 export interface AgentPromptFolder {
   readonly id: string;
   readonly name: string;
@@ -532,7 +531,6 @@ export interface AgentPromptFolder {
   readonly documents: number;
 }
 
-/** Prompt metadata for a Note conversation: empty-Note `version` (skips `read_mind`) and shared Folders. */
 export interface AgentNotePromptContext {
   readonly emptyVersion: string | null;
   readonly folders: readonly AgentPromptFolder[];

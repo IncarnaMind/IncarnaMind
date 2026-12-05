@@ -555,7 +555,6 @@ export const NOTE_CONVERSATION_CLIENTS: readonly NoteConversationClientId[] =
     "noteConversation" in client && client.noteConversation === true ? [client.id] : [],
   );
 
-/** The MCP server name each Note-conversation program registers for a Note's conversation. */
 export const NOTE_CONVERSATION_SERVERS: Readonly<Record<NoteConversationClientId, string>> = {
   "claude-code": SERVER_KEY,
   codex: "incarnamind_note",
@@ -564,7 +563,6 @@ export const NOTE_CONVERSATION_SERVERS: Readonly<Record<NoteConversationClientId
   "kimi-code": SERVER_KEY,
 };
 
-/** Every MCP server name IncarnaMind registers across standing settings and Note conversations. */
 export const REGISTERED_SERVER_NAMES: readonly string[] = [
   ...new Set([SERVER_KEY, ...Object.values(NOTE_CONVERSATION_SERVERS)]),
 ];

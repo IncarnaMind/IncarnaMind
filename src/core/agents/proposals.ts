@@ -65,21 +65,17 @@ import {
   withoutEmphasisEscapes,
 } from "../answers/markdown";
 import {
-  ANALYSIS_TABLE_NODE,
   BLOCK_ID_ATTRIBUTE,
   CALCULATED_FIGURE_NODE,
   CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
-  COMPARISON_TABLE_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
-  IMAGE_NODE,
   MIND_CONTENT_FIELD,
   NOTE_TAB_NODE,
   NOTE_TAB_TITLE_ATTRIBUTE,
   type OutsideAgentRequest,
-  PAGE_BREAK_NODE,
   PICTURE_NODE,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -1429,10 +1425,6 @@ function topOf(element: Y.XmlElement, tops: ReadonlyMap<unknown, number>): numbe
 
 const NON_PROSE_BLOCKS: ReadonlySet<string> = new Set(["codeBlock", "blockMath", "horizontalRule"]);
 const UNNAMED_CONTENT_BLOCKS: ReadonlySet<string> = new Set([
-  ANALYSIS_TABLE_NODE,
-  COMPARISON_TABLE_NODE,
-  IMAGE_NODE,
-  PAGE_BREAK_NODE,
   TABLE_OF_CONTENTS_NODE,
   WORD_BLOCK_NODE,
 ]);

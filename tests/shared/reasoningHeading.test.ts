@@ -29,11 +29,28 @@ describe("reasoningHeading", () => {
     expect(sanitizeReasoningHeading("Checking 2.5kg cargo weights")).toBe(
       "Checking 2.5kg cargo weights",
     );
+    expect(sanitizeReasoningHeading("Refining search terms")).toBe("Refining search terms");
+    expect(sanitizeReasoningHeading("Planning the search")).toBe("Planning the search");
+    expect(sanitizeReasoningHeading("Deciding what to ask")).toBe("Deciding what to ask");
+    expect(sanitizeReasoningHeading("Reviewing IncarnaMind notes")).toBe(
+      "Reviewing IncarnaMind notes",
+    );
     expect(sanitizeReasoningHeading("A".repeat(150)).length).toBe(120);
+    const withEmoji = `${"A".repeat(119)}🔍B`;
+    const truncated = sanitizeReasoningHeading(withEmoji);
+    expect(Array.from(truncated).length).toBe(120);
+    expect(truncated).toBe(`${"A".repeat(119)}…`);
+    const fitsByCodePoints = `${"A".repeat(118)}🔍B`;
+    expect(sanitizeReasoningHeading(fitsByCodePoints)).toBe(fitsByCodePoints);
+    const allEmoji = sanitizeReasoningHeading("🔍".repeat(125));
+    expect(Array.from(allEmoji).length).toBe(120);
+    expect(/[\uD800-\uDFFF]/.test(allEmoji.replace(/\p{Extended_Pictographic}/gu, ""))).toBe(false);
 
     for (const leaked of [
       "Calling search on /workspace/private.pdf",
       "Using incarnamind",
+      "Connecting to IncarnaMind server",
+      "Checking IncarnaMind MCP",
       "Handle S=423",
       "Checking /workspace/private.pdf",
       "Opening ~/Documents/secret.md",
@@ -48,6 +65,9 @@ describe("reasoningHeading", () => {
       "Checking C:notes",
       "Checking private.pdf",
       "Opening v1.summary.docx",
+      "阅读季度报告.pdf",
+      "Reading 季度报告.docx",
+      "Reading 报告.md now",
       "Reading SKILL.md",
       "Checking report.docx",
       "Listing minds and checking ¶35 against version 1zjm9i7qh1k",

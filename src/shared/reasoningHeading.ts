@@ -16,11 +16,10 @@ const CONTROL_OR_BIDI = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu;
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const TOOL_AND_SERVER_NAMES = [
+const ALL_TOOL_NAMES = [
   ...new Set([
     ...AGENT_TOOLS,
     ...RESERVED_TOOL_NAMES,
-    ...REGISTERED_SERVER_NAMES,
     "ToolSearch",
     "exec_command",
     "shell_command",
@@ -31,36 +30,58 @@ const TOOL_AND_SERVER_NAMES = [
   ]),
 ];
 
+const EXPLICIT_TOOL_IDENTIFIERS = ALL_TOOL_NAMES.filter((name) => /[_-]|[A-Z]/.test(name));
+const PLAIN_WORD_TOOLS = ALL_TOOL_NAMES.filter((name) => !/[_-]|[A-Z]/.test(name));
+const EXPLICIT_SERVER_NAMES = REGISTERED_SERVER_NAMES.filter((name) => /[_-]/.test(name));
+const PLAIN_SERVER_NAMES = REGISTERED_SERVER_NAMES.filter((name) => !/[_-]/.test(name));
+
+const plainToolsAlt = PLAIN_WORD_TOOLS.map(escapeRegExp).join("|");
+const plainServersAlt = PLAIN_SERVER_NAMES.map(escapeRegExp).join("|");
+
 const INTERNAL_LEAK = new RegExp(
   [
-    // Paragraph markers and internal parameter/field names.
     "¶\\d+",
     "\\b(?:mindId|folderId|passageId|documentId|toolCallId|pairingId|conversationId|threadId|turnId|itemId|requestId|blockId|callId|sessionId|canvasId)\\b",
-    // Every registered IncarnaMind Tool, server name of any program, and built-in agent tool name.
-    `\\b(?:${TOOL_AND_SERVER_NAMES.map(escapeRegExp).join("|")})\\b`,
+    `\\b(?:${[...EXPLICIT_TOOL_IDENTIFIERS, ...EXPLICIT_SERVER_NAMES].map(escapeRegExp).join("|")})\\b`,
+    ...(plainToolsAlt !== ""
+      ? [
+          `\`(?:${plainToolsAlt})\``,
+          `\\b(?:${plainToolsAlt})\\s*\\(`,
+          `(?:[./\\\\]|::)(?:${plainToolsAlt})\\b`,
+          `\\b(?:call|calling|called|invoke|invoking|run|running|use|using|execute|executing)\\s+(?:the\\s+)?(?:${plainToolsAlt})\\b`,
+          `\\b(?:${plainToolsAlt})\\s+tool\\b`,
+        ]
+      : []),
+    ...(plainServersAlt !== ""
+      ? [
+          `\`(?:${plainServersAlt})\``,
+          `\\b(?:${plainServersAlt})\\s+(?:mcp|server)\\b`,
+          `\\b(?:mcp|server)\\s+(?:${plainServersAlt})\\b`,
+          `\\b(?:${plainServersAlt})(?:[./\\\\]|::)`,
+        ]
+      : []),
     "\\bmcp__",
-    // Citation tags (`[cite:…]`, `[:P.Sxx]`), key=value handles (e.g. S=423, P=12, id=abc), and letter:number handles.
     "\\[cite:",
     "\\[:",
     "\\bcite:",
     "\\b[A-Za-z][A-Za-z0-9_-]{0,12}=[A-Za-z0-9_.:-]+",
     "\\b[SPC][:#]\\d+\\b",
-    // UUIDs, version hashes, prefixed internal ids, and opaque mixed-alphanumeric ids/hashes.
     "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
     "\\bversion\\s+[a-z0-9]{6,}\\b",
     "\\b(?:doc|mind|folder|group|psg|passage|conv|turn|msg|call|req|pair|plan|cite|blk|block|tab|chk|run|rs|item)[_-][a-z0-9_-]{2,}\\b",
     "\\b(?=[a-z0-9]*\\d)(?=[a-z0-9]*[a-z])[a-z0-9]{8,}\\b",
-    // Paths: leading slash/tilde, slash segment, backslash segment, Windows drive letter, or file name with extension.
     "(?:^|[\\s\"'(\\[{`])~?/[^\\s]",
     "[\\p{L}\\p{N}_.-]+/[\\p{L}\\p{N}_.-]+",
     "\\\\[^\\s]|[^\\s]\\\\",
     "\\b[A-Za-z]:(?:[\\\\/\\S]|$)",
-    "(?:^|[\\s\"'(\\[{`/@\\\\])[\\w-]+(?:\\.[\\w-]+)*\\.[A-Za-z][A-Za-z0-9]{1,5}\\b",
+    "[\\p{L}\\p{N}_-]+(?:\\.[\\p{L}\\p{N}_-]+)*\\.[A-Za-z][A-Za-z0-9]{1,5}(?![\\p{L}\\p{N}_])",
   ].join("|"),
   "iu",
 );
 
-// Case-sensitive sentence Citation handles: legacy (`k7m2p9.3`, `bcdfgh.12`) and short (`12.3ab`).
+const LOWERCASE_SERVER_NAME =
+  plainServersAlt !== "" ? new RegExp(`\\b(?:${plainServersAlt})\\b`) : null;
+
 const SENTENCE_HANDLE = /\b[a-z2-9]{5,6}\.[1-9]\d{0,4}\b/;
 const SHORT_HANDLE_CANDIDATE = /\b[1-9]\d*\.[1-9]\d*([a-z]{2})\b/g;
 
@@ -81,13 +102,18 @@ export function sanitizeReasoningHeading(summary: string | null | undefined): st
   if (
     cleaned === "" ||
     INTERNAL_LEAK.test(cleaned) ||
+    (LOWERCASE_SERVER_NAME?.test(cleaned) ?? false) ||
     SENTENCE_HANDLE.test(cleaned) ||
     hasShortCiteHandle(cleaned)
   ) {
     return "";
   }
-  if (cleaned.length <= MAX_HEADING_CHARS) return cleaned;
-  return `${cleaned.slice(0, MAX_HEADING_CHARS - 1).trimEnd()}…`;
+  const chars = Array.from(cleaned);
+  if (chars.length <= MAX_HEADING_CHARS) return cleaned;
+  return `${chars
+    .slice(0, MAX_HEADING_CHARS - 1)
+    .join("")
+    .trimEnd()}…`;
 }
 
 /**
