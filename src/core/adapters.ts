@@ -2034,6 +2034,9 @@ export interface OwnAiRunner {
     onProgramVersion?(version: string | null): void;
     /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043). */
     onOutputTruncated?(): void;
+    /** A complete Tool output recorded in the model session, where the runner exposes it. */
+    onToolOutput?(text: string): void;
+    onCheckContextLost?(): void;
     conversation?: { key: string; sessionId: string; resume: boolean };
     /** One of the values a run's "models" step gave; absent: the agent's own default. */
     model?: string;

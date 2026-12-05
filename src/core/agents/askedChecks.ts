@@ -134,6 +134,10 @@ export interface ConversationRun extends ConversationHears {
 
 /** What a conversation's run hears of its own calls, and only its own (#3627). */
 export interface ConversationHears {
+  sheetContext?: {
+    generation(): number;
+    given(sheets: readonly string[], confirmed: () => void): void;
+  };
   /**
    * Each call of the run as IncarnaMind starts it, once it is let in. What it returns hears the
    * rest of that call, for the request the run was on as it started: the AI may take a request

@@ -40,6 +40,8 @@ import { sayingNow } from "./streamedInput";
  * would stand in for the run's grant. The connection's own is turned off for the run.
  */
 const SERVER = "incarnamind_note";
+const CHECK_SERVER = "incarnamind_note_check";
+const CHECK_TOOLS = ["check_mind_yourself", "report_check"] as const;
 /** As long as a Tool of IncarnaMind's may take; Codex's own default is a minute. */
 const TOOL_TIMEOUT_SEC = 120;
 /**
@@ -134,6 +136,8 @@ export interface CodexConversation {
   model?: string;
   listModels?: boolean;
   progress?(step: OwnAiProgress): void;
+  onToolOutput?(text: string): void;
+  onCheckContextLost?(): void;
   /** Resets the per-request working-time budget at most once per user-sent message id (#3815). */
   resetTime?(id: string): void;
   started?(): void;
@@ -180,6 +184,12 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
 
   let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = null;
   let threadId: string | null = null;
+  let directCheckTools = false;
+  let checkOutputsKnown = true;
+  const checksMayHaveLostContext = () => {
+    checkOutputsKnown = false;
+    run.onCheckContextLost?.();
+  };
   let turnId: string | null = null;
   let turning = false;
   let first = true;
@@ -232,19 +242,32 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     progress?.({ kind: "thinking", text: saying });
   };
 
-  const config = {
+  const toolServer = {
+    command: run.server.command,
+    args: run.server.args,
+    // The grant reaches the server from Codex's environment, by name.
+    env_vars: Object.keys(run.server.env),
+    default_tools_approval_mode: "approve",
+    tool_timeout_sec: TOOL_TIMEOUT_SEC,
+  };
+  const config = () => ({
     mcp_servers: {
       // Given a command, as a table of Codex's needs one, though it never starts.
       [SERVER_KEY]: { command: run.server.command, enabled: false },
       [SERVER]: {
-        command: run.server.command,
-        args: run.server.args,
-        // The grant reaches the server from Codex's environment, by name.
-        env_vars: Object.keys(run.server.env),
+        ...toolServer,
         ...(run.tools !== "all" && { enabled_tools: run.tools }),
-        default_tools_approval_mode: "approve",
-        tool_timeout_sec: TOOL_TIMEOUT_SEC,
+        ...(directCheckTools && { disabled_tools: CHECK_TOOLS }),
       },
+      ...(directCheckTools && {
+        [CHECK_SERVER]: {
+          ...toolServer,
+          enabled_tools: CHECK_TOOLS,
+          tools: Object.fromEntries(
+            CHECK_TOOLS.map((name) => [name, { output_token_limit: TOOL_OUTPUT_TOKENS }]),
+          ),
+        },
+      }),
     },
     // A project AGENTS.md, as one written in the conversation's folder, steers none of its later
     // requests; Codex's own in its home still does (#3653).
@@ -253,9 +276,15 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     history: { persistence: "none" },
     // Memories Codex makes of a thread outlive the thread; the thread itself is kept out of them
     // too, for a Codex of the User's that has them on (`thread/memoryMode/set`).
-    features: { memories: false },
+    features: {
+      memories: false,
+      ...(directCheckTools && {
+        code_mode_only_strict_3p_tools: false,
+        code_mode: { direct_only_tool_namespaces: [`mcp__${CHECK_SERVER}`] },
+      }),
+    },
     tool_output_token_limit: TOOL_OUTPUT_TOKENS,
-  };
+  });
 
   const startTurn = (prompt: string, id: string | null) => {
     if (!rpc || threadId === null) return;
@@ -355,8 +384,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     const writer = rpc;
     const params = {
       cwd: run.cwd,
-      developerInstructions: `${run.instructions}\n\n${SCRIPT_OUTPUT}`,
-      config,
+      developerInstructions: `${run.instructions}\n\n${SCRIPT_OUTPUT}${directCheckTools ? "\nCall check_mind_yourself and report_check directly. Their results are given to you whole." : ""}`,
+      config: config(),
       ...(run.model && { model: run.model }),
     };
     const thread = run.thread;
@@ -385,7 +414,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     const meta = object(params._meta);
     if (
       method === "mcpServer/elicitation/request" &&
-      params.serverName === SERVER &&
+      (params.serverName === SERVER || (directCheckTools && params.serverName === CHECK_SERVER)) &&
       meta.codex_approval_kind === "mcp_tool_call"
     ) {
       // IncarnaMind's own Tool: its grant decides what it may do.
@@ -479,7 +508,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       progress?.({ kind: "compacting" });
       return;
     }
-    if (item.type === "mcpToolCall" && item.server === SERVER) {
+    if (item.type === "mcpToolCall" && (item.server === SERVER || item.server === CHECK_SERVER)) {
       if (key !== "") startedItems.add(key);
       going.set(id, performance.now());
       const name = text(item.tool);
@@ -488,6 +517,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "subAgentActivity") {
+      checksMayHaveLostContext();
       if (key !== "") startedItems.add(key);
       progress?.({ kind: "outside" });
       const subId = text(item.agentThreadId) || id;
@@ -515,7 +545,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     progress?.({ kind: "own", id, action, state: "going" });
   };
 
-  const itemCompleted = (item: Record<string, unknown>) => {
+  const itemCompleted = (item: Record<string, unknown>, fromOwnThread: boolean) => {
     const id = text(item.id);
     const key = itemKey(item);
     const wasStarted = key !== "" && startedItems.delete(key);
@@ -539,11 +569,26 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       progress?.({ kind: "compacted" });
       return;
     }
-    if (item.type === "mcpToolCall" && item.server === SERVER) {
+    if (item.type === "mcpToolCall" && (item.server === SERVER || item.server === CHECK_SERVER)) {
       going.delete(id);
+      if (
+        directCheckTools &&
+        fromOwnThread &&
+        checkOutputsKnown &&
+        compacting === null &&
+        item.server === CHECK_SERVER &&
+        item.status === "completed"
+      ) {
+        const result = object(item.result).structuredContent;
+        if (result !== undefined && result !== null) {
+          const output = JSON.stringify(result);
+          if (Buffer.byteLength(output) <= TOOL_OUTPUT_TOKENS * 4) run.onToolOutput?.(output);
+        }
+      }
       return;
     }
     if (item.type === "subAgentActivity") {
+      checksMayHaveLostContext();
       if (!wasStarted) progress?.({ kind: "outside" });
       const subId = text(item.agentThreadId) || id;
       if (subId !== "") {
@@ -662,6 +707,11 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
         const writer = rpc;
         writer.request("initialize", initializeParams("incarnamind"), (message) => {
           if (message.error !== undefined) throw new Error("Codex didn't take the handshake.");
+          // Only reuse output where this version's direct Tool routing and result bound are known.
+          directCheckTools =
+            run.onToolOutput !== undefined &&
+            run.tools === "all" &&
+            /^incarnamind\/0\.170\.0\s/.test(text(object(message.result).userAgent));
           writer.notify("initialized");
           if (!run.listModels) {
             openThread();
@@ -697,6 +747,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           typeof from === "string" &&
           from !== threadId
         ) {
+          if (object(params.item).server === CHECK_SERVER) checksMayHaveLostContext();
           return undefined;
         }
         if (method === "turn/started") {
@@ -707,9 +758,13 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           return undefined;
         }
         if (method === "turn/completed") return turnEnded(object(params.turn));
+        if (method === "thread/compacted" && from === threadId) {
+          run.onCheckContextLost?.();
+        }
         if (method === "item/started") itemStarted(object(params.item));
-        else if (method === "item/completed") itemCompleted(object(params.item));
-        else if (method === "item/agentMessage/delta") {
+        else if (method === "item/completed") {
+          itemCompleted(object(params.item), threadId !== null && from === threadId);
+        } else if (method === "item/agentMessage/delta") {
           const id = text(params.itemId);
           const said = `${written.get(id) ?? ""}${text(params.delta)}`;
           written.set(id, said);

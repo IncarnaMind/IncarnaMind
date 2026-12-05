@@ -84,6 +84,7 @@ import {
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, heading, note, readMind, shownWithChanges, writeMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";
+import { xlsxOf } from "../helpers/office";
 import { plainDeck } from "../helpers/pptx";
 import { random } from "../helpers/random";
 
@@ -321,6 +322,111 @@ interface Gate {
   at: Promise<void>;
   reached(): void;
 }
+
+describe("workbook parts in a Codex Note check", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  it.each([false, true])(
+    "reuses only the parts confirmed in this session (%s)",
+    async (confirmed) => {
+      type Draw = {
+        task: string;
+        sheets?: string[];
+        sheetsNext?: number;
+        sentences: { n: number }[];
+      };
+      const agentRun = runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        const draw = async (sheetsFrom?: number, task?: string) =>
+          structured<Draw>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId, ...(sheetsFrom !== undefined && { sheetsFrom, task }) },
+            }),
+          );
+        const report = async (page: Draw) =>
+          structured<Draw & { marked: number; next?: string }>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: page.task,
+                results: page.sentences.map(({ n }) => ({ n, verdict: "not found" })),
+              },
+            }),
+          );
+        const readParts = async (page: Draw) => {
+          let cursor = page.sheetsNext;
+          let parts = 1;
+          if (confirmed) request.onToolOutput?.(JSON.stringify(page));
+          while (cursor !== undefined) {
+            const part = await draw(cursor, page.task);
+            if (confirmed) request.onToolOutput?.(JSON.stringify(part));
+            cursor = part.sheetsNext;
+            parts += 1;
+          }
+          return parts;
+        };
+
+        const first = await draw();
+        expect(first.sentences.length).toBeGreaterThan(0);
+        expect(await readParts(first)).toBeGreaterThanOrEqual(3);
+        const next = await report(first);
+        expect(next.marked).toBe(first.sentences.length);
+        expect(next.sentences.length).toBeGreaterThan(0);
+        if (confirmed) {
+          expect(next.sheets).toBeUndefined();
+          expect(next.sheetsNext).toBeUndefined();
+          request.progress?.({ kind: "compacting" });
+          request.progress?.({ kind: "compacted" });
+        } else {
+          expect(next.sheetsNext).toBeDefined();
+        }
+        const blocked = await report(next);
+        expect(blocked.marked).toBe(0);
+        const resumeFrom = confirmed ? 0 : next.sheetsNext;
+        expect(blocked.next).toContain(`sheetsFrom: ${resumeFrom}`);
+        if (confirmed) {
+          const replay = await draw(0, next.task);
+          expect(replay.sheets?.length).toBeGreaterThan(0);
+          await readParts({ ...replay, task: next.task });
+          expect((await report(next)).marked).toBe(next.sentences.length);
+        }
+        return { kind: "finished", reply: "Checked." };
+      });
+      const { core, claude, ended } = await written(agentRun.adapter, { client: "codex" });
+      await core.updateSettings({ user: { checkAssistantWrites: false } });
+      const outside = await connectLegacyAgent(claude.launch);
+      const source = await createSourceFolder();
+      const path = join(source, "Parts.xlsx");
+      await writeFile(
+        path,
+        xlsxOf([
+          {
+            name: "Sales",
+            rows: [
+              ["Item", "Revenue"],
+              ...Array.from({ length: 120 }, (_, row) => [`Route ${row + 1}`, row + 100]),
+              ...Array.from({ length: 720 }, (_, row) => [
+                `Sales guidance ${row + 1}: ${"Estimates are for planning purposes only. ".repeat(3)}`,
+              ]),
+            ],
+          },
+        ]),
+      );
+      const { mindId } = structured<{ mindId: string }>(
+        await outside.callTool({ name: "hand_over_file", arguments: { path } }),
+      );
+      expect((await core.askInNote({ mindId, words: "Check this workbook Note." })).kind).toBe(
+        "started",
+      );
+      expect((await ended())?.state).toBe("landed");
+    },
+    60_000,
+  );
+});
 
 /** A promise to hold a step at, and how to let it go. */
 /** A PNG of one pixel, as the app's drawer gives an SVG back. */

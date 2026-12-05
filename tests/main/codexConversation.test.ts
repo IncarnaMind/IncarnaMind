@@ -119,6 +119,8 @@ function converse({
   maxRunBytes,
   stallMs,
   formerConversations,
+  onToolOutput,
+  onCheckContextLost,
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
   resume?: boolean;
@@ -128,6 +130,8 @@ function converse({
   maxRunBytes?: number;
   stallMs?: number;
   formerConversations?: string;
+  onToolOutput?: (text: string) => void;
+  onCheckContextLost?: () => void;
 } = {}) {
   const steps: OwnAiProgress[] = [];
   const asked: OwnAiAsk[] = [];
@@ -157,6 +161,8 @@ function converse({
     conversation: { key: KEY, sessionId: "session-1", resume },
     listModels: true,
     progress: (step) => steps.push(step),
+    ...(onToolOutput && { onToolOutput }),
+    ...(onCheckContextLost && { onCheckContextLost }),
     started: () => {
       started++;
     },
@@ -171,6 +177,27 @@ const ownSteps = (steps: OwnAiProgress[]) =>
   );
 
 describe("a Note's conversation on the User's own Codex (#3653)", () => {
+  it("recognizes check output on the direct Tool route and hears when its thread compacts", async () => {
+    await mode("conv-workbook");
+    const output = vi.fn();
+    const lost = vi.fn();
+    const run = converse({ onToolOutput: output, onCheckContextLost: lost });
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Checked." });
+    const [opened] = await sent("thread/start");
+    expect(opened?.config).toMatchObject({
+      mcp_servers: {
+        incarnamind_note: { disabled_tools: ["check_mind_yourself", "report_check"] },
+        incarnamind_note_check: {
+          enabled_tools: ["check_mind_yourself", "report_check"],
+          tools: { check_mind_yourself: { output_token_limit: 200_000 } },
+        },
+      },
+      features: { code_mode: { direct_only_tool_namespaces: ["mcp__incarnamind_note_check"] } },
+    });
+    expect(output.mock.calls).toEqual([[JSON.stringify({ sheets: ["North sales"] })]]);
+    expect(lost).toHaveBeenCalledOnce();
+  });
+
   // protects=the request runs Codex's app-server in the conversation's own folder, with IncarnaMind's server added beside the User's own by the names of its grant's variables, IncarnaMind's instructions added to Codex's, no project AGENTS.md and no prompt history kept; a command Codex asks about is the card's question with exactly what it runs and Codex's own answers, Allow once goes back as Codex's "accept" and the command runs; fails_when=the grant is on the command line, the run is sealed, a project AGENTS.md steers it, or the answer reaches Codex as another
   it("asks before a command, and runs it once allowed", async () => {
     await mode("conv-command");

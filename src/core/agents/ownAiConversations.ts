@@ -84,6 +84,7 @@ import type { Database } from "../storage";
 import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from "../usageEvents";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
+import { createCheckSheetContext } from "./checkSheetContext";
 import { isNoteConversationClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
 import { extractCitationTokens } from "./inlineCitations";
@@ -2195,6 +2196,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const each of going ? next : rest)
         carrying.live.send(each.turnId, each.words, each.fixAsk);
     };
+    const sheetContext = client === "codex" ? createCheckSheetContext() : undefined;
     const progress = (step: OwnAiProgress) => {
       if (!isAllowedProgressStep(step)) sessions.markUnknown(conversation.id);
       if (!over && BEGUN[step.kind]) begun();
@@ -2202,6 +2204,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       heard();
       if (step.kind === "heard" || step.kind === "outside") return;
       if (step.kind === "taken") {
+        sheetContext?.clear();
         take(step.id);
         return;
       }
@@ -2217,6 +2220,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "compacting" || step.kind === "compacted") {
+        sheetContext?.clear();
         compacting = step.kind === "compacting";
         if (current) {
           current.doing = compacting
@@ -2820,6 +2824,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
       checkRunPrefix,
+      ...(sheetContext && { sheetContext }),
       calling: () => {
         const of = current ?? latest;
         calls += 1;
@@ -2934,6 +2939,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
     };
     const runOnce = (resume: boolean, sid: string) => {
+      sheetContext?.clear();
       return options.runner
         ? options.runner
             .run({
@@ -2948,9 +2954,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               onProgramVersion: (reported) =>
                 grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),
               onOutputTruncated: () => {
+                sheetContext?.clear();
                 fallbackPartBound.add(conversation.id);
                 grant.setProgramVersion?.(null);
               },
+              ...(sheetContext && {
+                onToolOutput: sheetContext.received,
+                onCheckContextLost: sheetContext.clear,
+              }),
               conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),
               ...(options.runner?.choosesModes(client) && {

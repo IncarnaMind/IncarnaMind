@@ -387,6 +387,7 @@ export function firstUncoveredOffset(
 export interface PackedWorkbookSheets {
   sheets: string[];
   sheetsNext: number | undefined;
+  deliveredStart: number;
   /** Exclusive end index of the delivered entries (`[start, deliveredEnd)`). */
   deliveredEnd: number;
   /** Total entries in the plan. */
@@ -406,6 +407,7 @@ export function packWorkbookSheets(options: {
   from: number | undefined;
   buildResult: (sheets: string[], sheetsNext: number | undefined) => unknown;
   plan?: SheetFramingPlan;
+  covered?: readonly (readonly [number, number])[];
   /** The rows without figures a check's first part names above its sheets (#3986). */
   withoutFigures?: RowsWithoutFigures;
   maxTokens?: number;
@@ -431,12 +433,14 @@ export function packWorkbookSheets(options: {
   const totalEntries = entries.length;
   const autoLimit = options.plan ? options.plan.autoEnd : totalEntries;
 
-  if (options.from === undefined) {
+  const covered = options.covered ?? [];
+  if (options.from === undefined && covered.length === 0) {
     const full = [...options.sheets];
     if (fits(full, undefined)) {
       return {
         sheets: given(full),
         sheetsNext: undefined,
+        deliveredStart: 0,
         deliveredEnd: autoLimit,
         totalEntries,
         usedFraming: false,
@@ -447,6 +451,7 @@ export function packWorkbookSheets(options: {
       return {
         sheets: given(autoAll),
         sheetsNext: undefined,
+        deliveredStart: 0,
         deliveredEnd: autoLimit,
         totalEntries,
         usedFraming: true,
@@ -454,25 +459,31 @@ export function packWorkbookSheets(options: {
     }
   }
 
-  const start = Math.max(0, Math.floor(options.from ?? 0));
-  const limit = start < autoLimit ? autoLimit : totalEntries;
+  const from = Math.max(0, Math.floor(options.from ?? 0));
+  const limit = options.from === undefined || from < autoLimit ? autoLimit : totalEntries;
+  const start = firstUncoveredOffset(covered, [[from, limit]]) ?? Math.max(from, limit);
   if (start >= limit) {
     return {
       sheets: [],
       sheetsNext: undefined,
+      deliveredStart: start,
       deliveredEnd: start,
       totalEntries,
       usedFraming: true,
     };
   }
 
-  const remaining = limit - start;
-  const allRemaining = formatEntries(entries.slice(start, limit));
-  if (fits(allRemaining, undefined)) {
+  const gapEnd = covered.find(([startOfRange]) => startOfRange > start)?.[0] ?? limit;
+  const partEnd = Math.min(gapEnd, limit);
+  const nextGap = firstUncoveredOffset(covered, [[partEnd, limit]]) ?? undefined;
+  const remaining = partEnd - start;
+  const allRemaining = formatEntries(entries.slice(start, partEnd));
+  if (fits(allRemaining, nextGap)) {
     return {
       sheets: given(allRemaining),
-      sheetsNext: undefined,
-      deliveredEnd: limit,
+      sheetsNext: nextGap,
+      deliveredStart: start,
+      deliveredEnd: partEnd,
       totalEntries,
       usedFraming: true,
     };
@@ -495,7 +506,8 @@ export function packWorkbookSheets(options: {
   const next = start + count;
   return {
     sheets: count > 0 ? given(formatEntries(entries.slice(start, next))) : [],
-    sheetsNext: next < limit ? next : undefined,
+    sheetsNext: next < partEnd ? next : nextGap,
+    deliveredStart: start,
     deliveredEnd: next,
     totalEntries,
     usedFraming: true,

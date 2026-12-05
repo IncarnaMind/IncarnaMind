@@ -1081,8 +1081,8 @@ interface DrawnTask {
     sheetsKey: string;
     framingSheets: readonly string[];
     plan?: SheetFramingPlan;
-    requiredEnd: number;
     totalEntries: number;
+    covered: [number, number][];
   };
 }
 
@@ -5762,8 +5762,37 @@ export function createAgentAccess(
     },
     forTask: (_connection, task) => fallbackSheetDeliveries.get(task),
   };
-  /** Framing entry keys already delivered to this connection under `lastSheetsKey` (#3974). */
-  let deliveredEntryKeys = new Set<string>();
+  const sheetContext = grant?.kind === "conversation" ? grant.sheetContext : undefined;
+  const sheetGenerations = new WeakMap<SheetDeliveryRecord, number>();
+  let lastSheets:
+    | {
+        mindId: string;
+        scope: string;
+        generation: number;
+        entries: Set<string>;
+      }
+    | undefined;
+  const coveredFor = (mindId: string, scope: string, entries: readonly SheetLineEntry[]) => {
+    const covered: [number, number][] = [];
+    if (
+      lastSheets?.mindId !== mindId ||
+      lastSheets.scope !== scope ||
+      lastSheets.generation !== sheetContext?.generation()
+    )
+      return covered;
+    const held = lastSheets.entries;
+    let start: number | undefined;
+    const keys = sheetEntryKeys(entries);
+    for (const [index, key] of keys.entries()) {
+      if (held.has(key)) start ??= index;
+      else if (start !== undefined) {
+        covered.push([start, index]);
+        start = undefined;
+      }
+    }
+    if (start !== undefined) covered.push([start, keys.length]);
+    return covered;
+  };
   const prioritySheetsFor = (items: readonly { cell?: string }[]): string[] => {
     const names: string[] = [];
     for (const item of items) {
@@ -5843,21 +5872,26 @@ export function createAgentAccess(
   const planOfDelivery = (delivery: SheetDeliveryRecord): SheetFramingPlan | undefined =>
     delivery.plan as SheetFramingPlan | undefined;
   const recordDeliveredEntries = (
-    sheetsKey: string,
+    mindId: string,
+    scope: string,
     entries: readonly SheetLineEntry[],
     start: number,
     end: number,
+    sheets: readonly string[],
   ) => {
-    if (sheetsKey === "") return;
-    if (sheetsKey !== lastSheetsKey) {
-      lastSheetsKey = sheetsKey;
-      deliveredEntryKeys = new Set();
-    }
-    const keys = sheetEntryKeys(entries);
-    for (let i = Math.max(0, start); i < Math.min(end, keys.length); i++) {
-      const key = keys[i];
-      if (key !== undefined) deliveredEntryKeys.add(key);
-    }
+    if (!sheetContext || end <= start) return;
+    const generation = sheetContext.generation();
+    const keys = sheetEntryKeys(entries).slice(start, end);
+    sheetContext.given(sheets, () => {
+      if (
+        lastSheets?.mindId !== mindId ||
+        lastSheets.scope !== scope ||
+        lastSheets.generation !== generation
+      ) {
+        lastSheets = { mindId, scope, generation, entries: new Set() };
+      }
+      for (const key of keys) lastSheets.entries.add(key);
+    });
   };
   const recordSheetDelivery = (
     mindId: string,
@@ -5866,17 +5900,11 @@ export function createAgentAccess(
     framingSheets: readonly string[],
     plan: SheetFramingPlan | undefined,
     totalEntries: number,
-    deliveredEnd: number,
-    usedFraming: boolean,
     sheetsKey = "",
+    covered: [number, number][] = [],
   ) => {
     const requiredEnd = plan ? plan.autoEnd : totalEntries;
-    const covered: [number, number][] = deliveredEnd > 0 ? [[0, deliveredEnd]] : [];
-    const entries = plan ? plan.entries : flattenFramingSheets(framingSheets);
-    if (sheetsKey !== "") {
-      recordDeliveredEntries(sheetsKey, entries, 0, usedFraming ? deliveredEnd : entries.length);
-    }
-    sheetDelivery.record({
+    const delivery = {
       mindId,
       task,
       connection,
@@ -5888,7 +5916,16 @@ export function createAgentAccess(
       totalEntries,
       covered,
       stale: false,
-    });
+    };
+    sheetDelivery.record(delivery);
+    if (sheetContext) sheetGenerations.set(delivery, sheetContext.generation());
+  };
+  const refreshSheetCoverage = (delivery: SheetDeliveryRecord): void => {
+    const generation = sheetContext?.generation();
+    if (generation !== undefined && generation !== sheetGenerations.get(delivery)) {
+      delivery.covered.length = 0;
+      sheetGenerations.set(delivery, generation);
+    }
   };
   /**
    * The bound a result's sentences are fitted to beside a workbook's sheets (#3974): sheets taking
@@ -6305,8 +6342,6 @@ export function createAgentAccess(
   }) =>
     each.id ??
     `${each.cell ?? ""}\u0000${each.row ?? ""}\u0000${each.column ?? ""}\u0000${each.n}\u0000${each.text}`;
-  /** The workbook `sheets` text this connection last received, so unchanged sheets aren't resent. */
-  let lastSheetsKey: string | null = null;
 
   const rowsAsked = (
     sheets: readonly string[] | undefined,
@@ -6327,7 +6362,6 @@ export function createAgentAccess(
     build: (part: DrawnPart) => object,
     page: (part: DrawnPart) => object,
     howOf: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => string,
-    includeUnchangedSheets = false,
     onTask?: (task: string) => void,
     conversation?: {
       scopeMindId: string;
@@ -6367,13 +6401,17 @@ export function createAgentAccess(
         };
       };
       const sheetsKey = sheets && sheets.length > 0 ? JSON.stringify(sheets) : null;
-      const isCoveredUnderLastKey = (sentencesToCheck: readonly { cell?: string }[]): boolean => {
-        if (sheetsKey === null || sheetsKey !== lastSheetsKey) return false;
+      const alreadyGiven = (sentencesToCheck: readonly { cell?: string }[]): boolean => {
+        if (!conversation || sheetsKey === null) return false;
         const req = buildRequiredFor(sentencesToCheck);
-        if (!req || req.required.length === 0) return true;
-        return sheetEntryKeys(req.required).every((key) => deliveredEntryKeys.has(key));
+        if (!req) return true;
+        return (
+          firstUncoveredOffset(coveredFor(mindId, conversation.runKey, req.required), [
+            [0, req.requiredEnd],
+          ]) === null
+        );
       };
-      return { sheetsKey, buildRequiredFor, isCoveredUnderLastKey };
+      return { sheetsKey, buildRequiredFor, alreadyGiven };
     };
 
     const party =
@@ -6425,23 +6463,19 @@ export function createAgentAccess(
         const pageCap = Math.min(allPending.length, CONVERSATION_CHECK_PAGE_SENTENCES);
         const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
-        const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
+        const { sheetsKey, buildRequiredFor, alreadyGiven } = buildRequiredForOf(
           sheets,
           framingSheets,
           sheetFraming,
         );
         const sentSheets =
-          sheets &&
-          sheets.length > 0 &&
-          (includeUnchangedSheets || !isCoveredUnderLastKey(allPending))
-            ? sheets
-            : undefined;
+          sheets && sheets.length > 0 && !alreadyGiven(allPending) ? sheets : undefined;
         const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
         const sentSheetFraming = sentSheets ? sheetFraming : undefined;
         const how = howOf({
           framed: peeked.value.framed === true,
           sheets: sheets !== undefined && sheets.length > 0,
-          rows: rowsAsked(sentSheets, sentSheetFraming),
+          rows: rowsAsked(sheets, sheetFraming),
         });
         const suffixDigits = String(share.tasks.size + 2).length;
         const provisionalTask = `${peeked.value.task.split(".")[0]}.${"9".repeat(suffixDigits)}`;
@@ -6456,13 +6490,21 @@ export function createAgentAccess(
           }
           return kept;
         };
-        const sheetNotes = sentSheets
-          ? omittedSheetLines(
-              sentSheetFraming && sentSheetFraming.length > 0
-                ? buildSheetFramingPlan(sentSheetFraming, prioritySheetsFor(allPending))
-                : undefined,
-            )
-          : [];
+        const heldSheetNotes =
+          sheetsKey !== null &&
+          lastSheets?.mindId === mindId &&
+          lastSheets.scope === runKey &&
+          lastSheets.generation === sheetContext?.generation()
+            ? [t("agents.check.sheetsHeld")]
+            : [];
+        const sheetNotes = [
+          ...heldSheetNotes,
+          ...(sentSheetFraming?.length
+            ? omittedSheetLines(
+                buildSheetFramingPlan(sentSheetFraming, prioritySheetsFor(allPending)),
+              )
+            : []),
+        ];
         const pagedSheets: Pick<DrawnPart, "sheets" | "sheetsNext" | "sheetNotes"> = sentSheets
           ? { sheets: [], sheetsNext: Number.MAX_SAFE_INTEGER, sheetNotes }
           : {};
@@ -6565,7 +6607,12 @@ export function createAgentAccess(
           });
         };
         let shownCount: number;
-        if (sentSheets) {
+        const fitsWithoutSheets = () =>
+          fitWhile(pageCap, (count) => pageOf(count, { sheetNotes })).count;
+        const ifAlreadyGiven = sentSheets && heldSheetNotes.length > 0 ? fitsWithoutSheets() : 0;
+        if (ifAlreadyGiven > 0 && alreadyGiven(allPending.slice(0, ifAlreadyGiven))) {
+          shownCount = ifAlreadyGiven;
+        } else if (sentSheets) {
           const beside = sentencesBesideSheets(pageOf(0, pagedSheets), sentSheets);
           shownCount = beside.whole
             ? fitWhile(pageCap, (count) => pageOf(count, { sheets: sentSheets, sheetNotes })).count
@@ -6575,7 +6622,7 @@ export function createAgentAccess(
             shownCount = fitWhile(pageCap, (count) => pageOf(count, pagedSheets)).count;
           }
         } else {
-          shownCount = fitWhile(pageCap, (count) => pageOf(count, {})).count;
+          shownCount = fitsWithoutSheets();
         }
         if (shownCount === 0) {
           if (every) share.everyParties.add(party ?? "");
@@ -6642,8 +6689,8 @@ export function createAgentAccess(
                       sheetsKey,
                       framingSheets: req.framingSheets,
                       plan: req.plan,
-                      requiredEnd: req.requiredEnd,
                       totalEntries: req.totalEntries,
+                      covered: coveredFor(mindId, conversation.runKey, req.required),
                     }
                   : undefined;
               })()
@@ -6701,17 +6748,7 @@ export function createAgentAccess(
       if (!sheets || sheets.length === 0) {
         fallbackNonWorkbookTasks.add(task);
       }
-      const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
-        sheets,
-        framingSheets,
-        sheetFraming,
-      );
-      const sentSheets =
-        sheets &&
-        sheets.length > 0 &&
-        (includeUnchangedSheets || !isCoveredUnderLastKey(drawn.value.sentences))
-          ? sheets
-          : undefined;
+      const sentSheets = sheets?.length ? sheets : undefined;
       const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
       const sentSheetFraming = sentSheets ? sheetFraming : undefined;
       const how = howOf({
@@ -6813,21 +6850,6 @@ export function createAgentAccess(
         }
       }
       if (fit.sentences.length > 0) {
-        const inherited =
-          !sentSheets && sheetsKey !== null
-            ? (() => {
-                const req = buildRequiredFor(fit.sentences);
-                return req
-                  ? {
-                      sheetsKey,
-                      framingSheets: req.framingSheets,
-                      plan: req.plan,
-                      requiredEnd: req.requiredEnd,
-                      totalEntries: req.totalEntries,
-                    }
-                  : undefined;
-              })()
-            : undefined;
         return {
           ok: true,
           value: {
@@ -6842,7 +6864,6 @@ export function createAgentAccess(
             ...(sentSheets && { sheets: sentSheets }),
             ...(sentFramingSheets && { framingSheets: sentFramingSheets }),
             ...(sentSheetFraming && { sheetFraming: sentSheetFraming }),
-            ...(inherited && { inheritedSheets: inherited }),
           },
         };
       }
@@ -6998,9 +7019,8 @@ export function createAgentAccess(
           orderedFraming,
           plan,
           packed.totalEntries,
-          packed.deliveredEnd,
-          packed.usedFraming,
           JSON.stringify(sheets),
+          addCoveredRange([], 0, packed.deliveredEnd),
         );
       }
       return build(packed.sheets, packed.sheetsNext, sheetNotes);
@@ -7277,6 +7297,7 @@ export function createAgentAccess(
   const packDrawn = <R extends object>(
     mindId: string,
     pairingId: string,
+    scope: string,
     drawn: DrawnTask,
     left: number,
     build: (part: DrawnPart) => R,
@@ -7296,12 +7317,19 @@ export function createAgentAccess(
         sheetFraming && sheetFraming.length > 0
           ? buildSheetFramingPlan(sheetFraming, priorities)
           : undefined;
-      const sheetNotes = omittedSheetLines(plan);
       const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+      const entries = plan?.entries ?? flattenFramingSheets(orderedFraming);
+      const sheetsKey = JSON.stringify(sheets);
+      const covered = coveredFor(mindId, scope, entries);
+      const sheetNotes = [
+        ...(covered.length > 0 ? [t("agents.check.sheetsHeld")] : []),
+        ...omittedSheetLines(plan),
+      ];
       const packed = packWorkbookSheets({
         sheets,
         framingSheets: orderedFraming,
         plan,
+        covered,
         withoutFigures: rowsWithoutFiguresOf(sheetFraming),
         from: undefined,
         buildResult: (partSheets, sheetsNext) =>
@@ -7324,9 +7352,16 @@ export function createAgentAccess(
         orderedFraming,
         plan,
         packed.totalEntries,
-        packed.deliveredEnd,
-        packed.usedFraming,
-        JSON.stringify(sheets),
+        sheetsKey,
+        addCoveredRange(covered, packed.deliveredStart, packed.deliveredEnd),
+      );
+      recordDeliveredEntries(
+        mindId,
+        scope,
+        entries,
+        packed.deliveredStart,
+        packed.usedFraming ? packed.deliveredEnd : entries.length,
+        packed.sheets,
       );
       return build({
         ...head,
@@ -7339,21 +7374,24 @@ export function createAgentAccess(
       });
     }
     if (inheritedSheets) {
-      sheetDelivery.record({
+      recordSheetDelivery(
         mindId,
         task,
-        connection,
         pairingId,
-        framingSheets: inheritedSheets.framingSheets,
-        plan: inheritedSheets.plan,
-        sheetsKey: inheritedSheets.sheetsKey,
-        requiredEnd: inheritedSheets.requiredEnd,
-        totalEntries: inheritedSheets.totalEntries,
-        covered: inheritedSheets.requiredEnd > 0 ? [[0, inheritedSheets.requiredEnd]] : [],
-        stale: false,
-      });
+        inheritedSheets.framingSheets,
+        inheritedSheets.plan,
+        inheritedSheets.totalEntries,
+        inheritedSheets.sheetsKey,
+        inheritedSheets.covered,
+      );
     }
-    return build({ ...head, sentences, ...(passages !== undefined && { passages }), left });
+    return build({
+      ...head,
+      sentences,
+      ...(passages !== undefined && { passages }),
+      left,
+      ...(inheritedSheets && { sheetNotes: [t("agents.check.sheetsHeld")] }),
+    });
   };
 
   /**
@@ -13686,6 +13724,10 @@ export function createAgentAccess(
               }
             }
             const deliveryPlan = planOfDelivery(activeDelivery);
+            refreshSheetCoverage(activeDelivery);
+            const firstUnread = firstUncoveredOffset(activeDelivery.covered, [
+              [0, activeDelivery.requiredEnd],
+            ]);
             const buildPart = (
               partSheets: string[],
               sheetsNext: number | undefined,
@@ -13713,21 +13755,24 @@ export function createAgentAccess(
               framingSheets: [...activeDelivery.framingSheets],
               plan: deliveryPlan,
               from: sheetsFrom,
+              ...(sheetContext && sheetsFrom === firstUnread && { covered: activeDelivery.covered }),
               buildResult: buildPart,
               maxTokens: bound.tokens,
               maxBytes: bound.bytes,
             });
-            if (packed.deliveredEnd > sheetsFrom) {
-              addCoveredRange(activeDelivery.covered, sheetsFrom, packed.deliveredEnd);
-              if (activeDelivery.sheetsKey !== "" && activeDelivery.sheetsKey === lastSheetsKey) {
+            if (packed.deliveredEnd > packed.deliveredStart) {
+              addCoveredRange(activeDelivery.covered, packed.deliveredStart, packed.deliveredEnd);
+              if (sheetContext) {
                 const deliveryEntries = deliveryPlan
                   ? deliveryPlan.entries
                   : flattenFramingSheets(activeDelivery.framingSheets);
                 recordDeliveredEntries(
-                  activeDelivery.sheetsKey,
+                  mind.id,
+                  reportRunScopeFor(pairing.id, mind.id),
                   deliveryEntries,
-                  sheetsFrom,
+                  packed.deliveredStart,
                   packed.deliveredEnd,
+                  packed.sheets,
                 );
               }
             }
@@ -13869,7 +13914,6 @@ export function createAgentAccess(
                 sent = rules.sent;
                 return rules.how;
               },
-              true,
               shareTask,
               isConversation
                 ? {
@@ -13922,7 +13966,14 @@ export function createAgentAccess(
               return {
                 result:
                   sentences.length > 0
-                    ? packDrawn(mind.id, pairing.id, drawn.value, share.left, buildDrawn)
+                    ? packDrawn(
+                        mind.id,
+                        pairing.id,
+                        checkRunKey,
+                        drawn.value,
+                        share.left,
+                        buildDrawn,
+                      )
                     : { mindId: mind.id, title, task, sentences, how: t("agents.check.allGiven") },
                 count: sentences.length,
                 documentIds: [...new Set((passages ?? []).map((each) => each.documentId))],
@@ -14330,6 +14381,7 @@ export function createAgentAccess(
             throw new AgentRefusedError("invalid", t("agents.check.sheetsTaskMismatch", { task }));
           }
           if (pendingSheets) {
+            refreshSheetCoverage(pendingSheets);
             const uncovered = firstUncoveredOffset(pendingSheets.covered, [
               [0, pendingSheets.requiredEnd],
             ]);
@@ -14876,7 +14928,6 @@ export function createAgentAccess(
                   sent = rules.sent;
                   return rules.how;
                 },
-                false,
                 (drawnTaskId) => {
                   if (grant?.kind === "check") grant.onShareTask?.(drawnTaskId);
                   else if (grant?.kind === "conversation")
@@ -15034,7 +15085,7 @@ export function createAgentAccess(
           const result = end
             ? reportOf([...after, countedLine, ...standsLine], end)
             : next && share
-              ? packDrawn(mind.id, pairing.id, next, share.left, withDraw)
+              ? packDrawn(mind.id, pairing.id, reportRunKey, next, share.left, withDraw)
               : shown
                 ? shown.result
                 : drawProblem !== null
