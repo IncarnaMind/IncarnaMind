@@ -104,8 +104,7 @@ export const noteSlashItems: readonly SlashItem[] = [
     keywords: ["image", "photo", "picture", "screenshot", "tupian"],
     icon: <ImageLineIcon />,
     run(editor, range) {
-      editor.chain().focus().deleteRange(range).run();
-      editor.commands.choosePicture();
+      editor.commands.choosePicture({ replace: range });
     },
   },
   {

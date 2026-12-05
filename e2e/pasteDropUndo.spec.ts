@@ -299,3 +299,106 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+test("cancelled pinyin, pinyin after typing, /picture, and non-moving arrows keep exact Undo steps", async () => {
+  const pngPath = join(dataDir, "tide-photo.png");
+  await writeFile(pngPath, gradientPng());
+  const { app, window } = await launchApp(dataDir, { home });
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1000, 720);
+    await newMind(window);
+    const editor = frontMind(window).getByTestId("mind-editor");
+    const line = editor.locator("h1, p").first();
+    await pointAndClick(window, editor);
+    await afterEditorFocus(window);
+    const cdp = await window.context().newCDPSession(window);
+
+    await window.keyboard.type("Draft");
+    await expect(line).toHaveText("Draft");
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(line).toHaveText("");
+
+    await cdp.send("Input.imeSetComposition", { text: "chao", selectionStart: 4, selectionEnd: 4 });
+    await window.waitForTimeout(650);
+    await cdp.send("Input.imeSetComposition", {
+      text: "chaoxi",
+      selectionStart: 6,
+      selectionEnd: 6,
+    });
+    await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+    await expect(line).toHaveText("");
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expect(line).toHaveText("Draft");
+
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(line).toHaveText("");
+    await window.keyboard.type("Harbour ");
+    await cdp.send("Input.imeSetComposition", { text: "chao", selectionStart: 4, selectionEnd: 4 });
+    await window.waitForTimeout(650);
+    await cdp.send("Input.imeSetComposition", {
+      text: "chaoxi",
+      selectionStart: 6,
+      selectionEnd: 6,
+    });
+    await cdp.send("Input.insertText", { text: "潮汐" });
+    await expect(line).toHaveText("Harbour 潮汐");
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(line).toHaveText("Harbour ");
+
+    await clickEndOf(window, line);
+    await window.keyboard.press("Enter");
+    const secondLine = editor.locator("h1, p").nth(1);
+    await window.keyboard.type("Tide /picture");
+    await expect(window.getByTestId("slash-item-picture")).toHaveAttribute("aria-selected", "true");
+    await window.evaluate(() => {
+      const original = HTMLInputElement.prototype.click;
+      HTMLInputElement.prototype.click = function () {
+        if (this.type === "file") {
+          this.dataset.testid = "picture-picker-input";
+          HTMLInputElement.prototype.click = original;
+          return;
+        }
+        return original.call(this);
+      };
+    });
+    await window.keyboard.press("Enter");
+    await window.getByTestId("picture-picker-input").setInputFiles(pngPath);
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+    await expect(secondLine).toHaveText("Tide ");
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(0);
+    await expect(secondLine).toHaveText("Tide /picture");
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+    await expect(secondLine).toHaveText("Tide ");
+
+    await newMind(window);
+    const secondEditor = frontMind(window).getByTestId("mind-editor");
+    const firstBlock = secondEditor.locator("h1, p").first();
+    await pointAndClick(window, secondEditor);
+    await afterEditorFocus(window);
+
+    await window.keyboard.type("Draft");
+    await window.keyboard.press("ArrowRight");
+    await window.keyboard.type("!");
+    await expect(firstBlock).toHaveText("Draft!");
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(firstBlock).toHaveText("");
+
+    await window.keyboard.type("Tail");
+    await window.keyboard.press("ArrowLeft");
+    await window.keyboard.press("ArrowLeft");
+    await window.keyboard.press("ArrowLeft");
+    await window.keyboard.press("ArrowLeft");
+    await window.keyboard.press("Delete");
+    await window.keyboard.press("ArrowLeft");
+    await window.keyboard.press("ArrowUp");
+    await window.keyboard.type("S");
+    await expect(firstBlock).toHaveText("Sail");
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(firstBlock).toHaveText("Tail");
+  } finally {
+    await app.close();
+  }
+});

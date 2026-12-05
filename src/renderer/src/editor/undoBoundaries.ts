@@ -1,8 +1,15 @@
 import { Extension } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
-import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import {
+  type EditorState,
+  Plugin,
+  PluginKey,
+  type Selection,
+  type Transaction,
+} from "@tiptap/pm/state";
 import { isInTable } from "@tiptap/pm/tables";
-import { AttrStep } from "@tiptap/pm/transform";
+import { AttrStep, ReplaceStep } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
 
@@ -69,6 +76,54 @@ const isCheckboxToggle = (transaction: Transaction): boolean =>
   transaction.steps.length > 0 &&
   transaction.steps.every((step) => step instanceof AttrStep && step.attr === "checked");
 
+interface SelectionPositions {
+  anchor: number;
+  head: number;
+}
+
+function readDomPositions(view: EditorView): SelectionPositions | null {
+  const selection = view.dom.ownerDocument.getSelection?.();
+  if (!selection?.anchorNode || !selection.focusNode) return null;
+  if (!view.dom.contains(selection.anchorNode) || !view.dom.contains(selection.focusNode)) {
+    return null;
+  }
+  try {
+    return {
+      anchor: view.posAtDOM(selection.anchorNode, selection.anchorOffset),
+      head: view.posAtDOM(selection.focusNode, selection.focusOffset),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function positionsMoved(before: SelectionPositions, after: SelectionPositions | null): boolean {
+  return after !== null && (before.anchor !== after.anchor || before.head !== after.head);
+}
+
+function stepOutsideSelection(transaction: Transaction, selection: Selection): boolean {
+  if (!selection.empty) return false;
+  const pos = selection.from;
+  return transaction.steps.some(
+    (step) => step instanceof ReplaceStep && (pos < step.from || step.to < pos),
+  );
+}
+
+type YUndoRedoStack = NonNullable<
+  ReturnType<typeof yUndoPluginKey.getState>
+>["undoManager"]["redoStack"];
+
+interface CompositionSnapshot {
+  doc: ProseMirrorNode;
+  undoLength: number;
+  redoStack: YUndoRedoStack;
+}
+
+interface PendingNav {
+  selection: Selection;
+  positions: SelectionPositions;
+}
+
 export interface UndoBoundariesOptions {
   /** State whose Yjs UndoManager owns this editor's history, when edited in a secondary editor. */
   target?: () => EditorState | null;
@@ -77,6 +132,7 @@ export interface UndoBoundariesOptions {
 interface UndoBoundariesStorage {
   inUiBoundary: boolean;
   sealBefore: boolean;
+  onPostTransaction: ((state: EditorState) => void) | null;
 }
 
 /**
@@ -96,7 +152,7 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
   },
 
   addStorage() {
-    return { inUiBoundary: false, sealBefore: false };
+    return { inUiBoundary: false, sealBefore: false, onPostTransaction: null };
   },
 
   addProseMirrorPlugins() {
@@ -106,8 +162,10 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
     let composing = false;
     let compositionCaptured = false;
     let compositionId: unknown = null;
+    let compositionSnapshot: CompositionSnapshot | null = null;
     let compositionEndTimer: ReturnType<typeof setTimeout> | null = null;
     let boundaryTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingNav: PendingNav | null = null;
     let sealNextEdit = false;
 
     const clearBoundaryTimer = () => {
@@ -121,18 +179,66 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
       storage.inUiBoundary = false;
       storage.sealBefore = false;
     };
+    const snapshotComposition = (state: EditorState) => {
+      const manager = yUndoPluginKey.getState(historyState(state))?.undoManager;
+      compositionSnapshot = {
+        doc: state.doc,
+        undoLength: manager?.undoStack.length ?? 0,
+        redoStack: manager ? [...manager.redoStack] : [],
+      };
+    };
+    const rollbackIfCancelled = (state: EditorState): boolean => {
+      if (!compositionSnapshot || !state.doc.eq(compositionSnapshot.doc)) return false;
+      const manager = yUndoPluginKey.getState(historyState(state))?.undoManager;
+      if (manager) {
+        if (manager.undoStack.length > compositionSnapshot.undoLength) {
+          manager.undoStack.length = compositionSnapshot.undoLength;
+        }
+        manager.redoStack.splice(0, manager.redoStack.length, ...compositionSnapshot.redoStack);
+        if (compositionCaptured) manager.stopCapturing();
+      }
+      compositionSnapshot = null;
+      return true;
+    };
     const finishComposition = () => {
       if (compositionEndTimer !== null) {
         clearTimeout(compositionEndTimer);
         compositionEndTimer = null;
       }
+      if (viewRef && compositionSnapshot) {
+        if (!rollbackIfCancelled(viewRef.state) && compositionCaptured) {
+          stopYUndoCapturing(historyState(viewRef.state));
+        }
+      }
       composing = false;
       compositionCaptured = false;
       compositionId = null;
+      compositionSnapshot = null;
+    };
+    const snapshotNav = (view: EditorView): PendingNav => ({
+      selection: view.state.selection,
+      positions: readDomPositions(view) ?? {
+        anchor: view.state.selection.anchor,
+        head: view.state.selection.head,
+      },
+    });
+    const checkPendingNav = (view: EditorView, finish = false) => {
+      if (!pendingNav) return;
+      if (
+        !view.state.selection.eq(pendingNav.selection) ||
+        positionsMoved(pendingNav.positions, readDomPositions(view))
+      ) {
+        pendingNav = null;
+        stopYUndoCapturing(historyState(view.state));
+        sealNextEdit = true;
+      } else if (finish) {
+        pendingNav = null;
+      }
     };
     const armBoundary = (waitForDomObserver = false) => {
       if (compositionEndTimer !== null) finishComposition();
       clearBoundaryTimer();
+      pendingNav = null;
       storage.inUiBoundary = true;
       storage.sealBefore = false;
       if (waitForDomObserver) {
@@ -157,6 +263,12 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
       });
     };
 
+    storage.onPostTransaction = (state) => {
+      if (compositionEndTimer !== null && compositionSnapshot) {
+        rollbackIfCancelled(state);
+      }
+    };
+
     return [
       new Plugin({
         key: new PluginKey("undoBoundaries"),
@@ -165,7 +277,9 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
           return {
             destroy() {
               viewRef = null;
+              pendingNav = null;
               sealNextEdit = false;
+              storage.onPostTransaction = null;
               clearPending();
               finishComposition();
             },
@@ -173,27 +287,36 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
         },
         props: {
           handleDOMEvents: {
-            compositionstart() {
-              if (compositionEndTimer !== null) {
-                clearTimeout(compositionEndTimer);
-                compositionEndTimer = null;
-              }
+            compositionstart(view) {
+              if (compositionEndTimer !== null) finishComposition();
+              pendingNav = null;
+              sealNextEdit = false;
               composing = true;
               compositionCaptured = false;
               compositionId = null;
+              snapshotComposition(view.state);
               return false;
             },
-            compositionend() {
-              // Keep composing open across ProseMirror's post-compositionend microtask flush.
+            compositionend(view) {
+              rollbackIfCancelled(view.state);
+              // Keep composing open past ProseMirror's 20 ms post-compositionend flush.
               if (compositionEndTimer !== null) clearTimeout(compositionEndTimer);
-              compositionEndTimer = setTimeout(finishComposition, 0);
+              compositionEndTimer = setTimeout(finishComposition, 30);
               return false;
             },
             mousedown(view) {
               if (!composing && !view.composing) {
-                stopYUndoCapturing(historyState(view.state));
-                sealNextEdit = true;
+                checkPendingNav(view);
+                if (!pendingNav) pendingNav = snapshotNav(view);
               }
+              return false;
+            },
+            mouseup(view) {
+              if (!composing && !view.composing) checkPendingNav(view, true);
+              return false;
+            },
+            keyup(view) {
+              if (!composing && !view.composing) checkPendingNav(view, true);
               return false;
             },
             cut(view) {
@@ -202,6 +325,7 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
               return false;
             },
             beforeinput(view, event) {
+              if (!composing && !view.composing) checkPendingNav(view, true);
               if (NATIVE_BOUNDARY_INPUTS.has(event.inputType)) {
                 stopYUndoCapturing(historyState(view.state));
                 armBoundary(true);
@@ -217,7 +341,8 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
             armBoundary();
             return false;
           },
-          handleTextInput() {
+          handleTextInput(view) {
+            if (!composing && !view.composing) checkPendingNav(view, true);
             clearPending();
             return false;
           },
@@ -236,9 +361,9 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
             }
             const mod = event.metaKey || event.ctrlKey;
             const key = event.key.toLowerCase();
+            checkPendingNav(view, !NAVIGATION_KEYS.has(key));
             if (NAVIGATION_KEYS.has(key)) {
-              stopYUndoCapturing(historyState(view.state));
-              sealNextEdit = true;
+              pendingNav = snapshotNav(view);
             } else if (event.key === "Tab" && !mod && !event.altKey && isInTable(view.state)) {
               armBoundary();
             } else if (event.key === "Enter" && !mod && !event.altKey && !event.shiftKey) {
@@ -263,6 +388,7 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
                 transaction.storedMarksSet)
             ) {
               clearPending();
+              pendingNav = null;
               sealNextEdit = false;
               stopYUndoCapturing(historyState(state));
               closeHistory(transaction);
@@ -271,6 +397,7 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
           }
           if (inComposition) {
             clearPending();
+            pendingNav = null;
             sealNextEdit = false;
             if (
               compositionCaptured &&
@@ -278,6 +405,9 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
             ) {
               keepYUndoCapturing(historyState(state));
             } else {
+              if (!compositionSnapshot) snapshotComposition(state);
+              stopYUndoCapturing(historyState(state));
+              closeHistory(transaction);
               compositionCaptured = true;
               if (trComp != null) compositionId = trComp;
             }
@@ -289,12 +419,17 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
             isCheckboxToggle(transaction)
           ) {
             clearPending();
+            pendingNav = null;
             sealNextEdit = false;
             markUndoBoundary(transaction);
             stopYUndoCapturing(historyState(state));
             closeHistory(transaction);
             return true;
           }
+          if (pendingNav && stepOutsideSelection(transaction, pendingNav.selection)) {
+            sealNextEdit = true;
+          }
+          pendingNav = null;
           if (storage.sealBefore || sealNextEdit) {
             storage.sealBefore = false;
             sealNextEdit = false;
@@ -313,6 +448,7 @@ export const UndoBoundaries = Extension.create<UndoBoundariesOptions, UndoBounda
   },
 
   onTransaction({ transaction }) {
+    this.storage.onPostTransaction?.(this.editor.state);
     if (transaction.getMeta(UNDO_BOUNDARY_META) === true) {
       stopYUndoCapturing(this.options.target?.() ?? this.editor.state);
     }

@@ -980,4 +980,135 @@ describe("paste, drop and image paste stand as their own Undo steps", () => {
     expect(countFootnotes()).toBe(0);
     expect(editor.getText()).toBe("Body /footnote");
   });
+
+  test("a cancelled pinyin composition leaves the Undo and Redo stacks unchanged", async () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Draft");
+    expect(editor.getText()).toBe("Draft");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("");
+
+    editor.view.dom.dispatchEvent(new window.Event("compositionstart", { bubbles: true }));
+    editor.view.dispatch(editor.state.tr.insertText("chao", 1, 1).setMeta("composition", 1));
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    editor.view.dispatch(editor.state.tr.insertText("chaoxi", 1, 5).setMeta("composition", 1));
+    editor.view.dispatch(editor.state.tr.delete(1, 7).setMeta("composition", 1));
+    editor.view.dom.dispatchEvent(new window.Event("compositionend", { bubbles: true }));
+    expect(editor.getText()).toBe("");
+
+    expect(editor.commands.undo()).toBe(false);
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("Draft");
+  });
+
+  test("a pinyin composition immediately after typing stands as its own Undo step", async () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Harbour ");
+    const start = editor.state.selection.from;
+    editor.view.dom.dispatchEvent(new window.Event("compositionstart", { bubbles: true }));
+    editor.view.dispatch(
+      editor.state.tr.insertText("chao", start, start).setMeta("composition", 1),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    editor.view.dispatch(
+      editor.state.tr.insertText("chaoxi", start, start + 4).setMeta("composition", 1),
+    );
+    editor.view.dispatch(
+      editor.state.tr.insertText("潮汐", start, start + 6).setMeta("composition", 1),
+    );
+    editor.view.dom.dispatchEvent(new window.Event("compositionend", { bubbles: true }));
+    expect(editor.getText()).toBe("Harbour 潮汐");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Harbour ");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("Harbour ");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getText()).toBe("Harbour 潮汐");
+  });
+
+  test("/picture removes its query and inserts the picked picture in one Undo and Redo step", async () => {
+    const { editor } = createNoteEditor();
+    editor.commands.setTextSelection(1);
+
+    typeText(editor, "Tide ");
+    const slashStart = editor.state.selection.from;
+    typeText(editor, "/picture");
+    const slashEnd = editor.state.selection.to;
+
+    const pictureItem = noteSlashItems.find((item) => item.id === "picture");
+    if (!pictureItem) throw new Error("Missing /picture slash item.");
+    pictureItem.run(editor, { from: slashStart, to: slashEnd });
+
+    const input = document.body.querySelector('input[type="file"]') as HTMLInputElement | null;
+    if (!input) throw new Error("File picker input was not opened.");
+    const png = new File([new Uint8Array([137, 80, 78, 71])], "tide.png", { type: "image/png" });
+    Object.defineProperty(input, "files", { configurable: true, value: [png] });
+    input.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+    await vi.waitFor(() => expect(pictureCount(editor)).toBe(1));
+    expect(editor.getText().trim()).toBe("Tide");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(pictureCount(editor)).toBe(0);
+    expect(editor.getText()).toBe("Tide /picture");
+
+    expect(editor.commands.redo()).toBe(true);
+    expect(pictureCount(editor)).toBe(1);
+    expect(editor.getText().trim()).toBe("Tide");
+  });
+
+  test("an arrow key that does not move the caret does not split typing", () => {
+    const { editor } = createNoteEditor([
+      { type: "paragraph", content: [{ type: "text", text: "Tail" }] },
+    ]);
+    vi.spyOn(editor.view, "endOfTextblock").mockReturnValue(true);
+
+    const pressNav = (key: string, keyCode: number) => {
+      const event = {
+        type: "keydown",
+        key,
+        keyCode,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        isComposing: false,
+        preventDefault() {},
+        getModifierState: () => false,
+      };
+      editor.state.plugins.some((plugin) =>
+        plugin.props.handleKeyDown?.call(plugin, editor.view, event as never),
+      );
+    };
+
+    editor.commands.setTextSelection(1);
+    editor.view.dispatch(editor.state.tr.delete(1, 2));
+    pressNav("ArrowLeft", 37);
+    pressNav("ArrowUp", 38);
+    typeText(editor, "S");
+    expect(editor.getText()).toBe("Sail");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Tail");
+
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    typeText(editor, "Draft");
+    pressNav("ArrowRight", 39);
+    typeText(editor, "!");
+    expect(editor.getText()).toBe("TailDraft!");
+
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).toBe("Tail");
+  });
 });
