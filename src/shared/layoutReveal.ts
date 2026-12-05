@@ -1,8 +1,10 @@
 import type { LayoutChange, LayoutGroup, LayoutTab, TabItem, WindowLayout } from "../core/api";
 
 /** Items that have at most one tab per window: revealed wherever they are open. */
-export const oneTabEach = (item: TabItem): item is { kind: "library" } | { kind: "home" } =>
-  item.kind === "library" || item.kind === "home";
+export const oneTabEach = (
+  item: TabItem,
+): item is { kind: "library" } | { kind: "home" } | { kind: "artifacts" } =>
+  item.kind === "library" || item.kind === "home" || item.kind === "artifacts";
 
 export const sameTabItem = (a: TabItem, b: TabItem): boolean =>
   a.kind === b.kind &&

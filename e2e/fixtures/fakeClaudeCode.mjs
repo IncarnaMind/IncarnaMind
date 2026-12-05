@@ -848,6 +848,59 @@ async function run(message) {
       });
       return;
     }
+    if (mode === "artifact-turn") {
+      // Drives multi-turn Note, Canvas, Word, and handed-file creation/updates from a JSON plan.
+      const plan = JSON.parse(readOr(`${modeFile}.plan.json`, "{}"));
+      const out = {};
+      for (const created of plan.createNotes ?? []) {
+        const res = await use("create_mind", {
+          title: created.title,
+          markdown: created.markdown,
+        });
+        if (res?.mindId) out.createdMindId = res.mindId;
+      }
+      for (const edit of plan.editNotes ?? []) {
+        const targetId = edit.mindId || mindId;
+        const read = await use("read_mind", { mindId: targetId, named: true });
+        await use("propose_changes", {
+          mindId: targetId,
+          version: read?.version,
+          changes: edit.changes,
+        });
+      }
+      for (const canvas of plan.publishCanvases ?? []) {
+        const res = await use("publish_canvas", {
+          title: canvas.title,
+          html: canvas.html,
+        });
+        if (res?.canvasId) out.canvasId = res.canvasId;
+      }
+      for (const canvas of plan.updateCanvases ?? []) {
+        await use("update_canvas", {
+          canvasId: canvas.canvasId,
+          version: canvas.version,
+          ...(canvas.title !== undefined && { title: canvas.title }),
+          html: canvas.html,
+        });
+      }
+      if (plan.word) await use("save_as_word", { mindId: plan.wordMindId || mindId });
+      for (const item of plan.files ?? []) {
+        const dest = join(process.cwd(), item.name);
+        copyFileSync(item.source, dest);
+        await use("hand_over_file", { path: dest });
+      }
+      if (Object.keys(out).length > 0) {
+        writeAtomic(`${modeFile}.plan.out.json`, JSON.stringify(out));
+      }
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: plan.reply || "Done.",
+      });
+      return;
+    }
     if (mode === "word") {
       sayText("Saving your note as a Word file.");
       const saved = await use("save_as_word", { mindId });
