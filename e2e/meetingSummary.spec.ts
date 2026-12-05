@@ -249,7 +249,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect.poll(readRoute).toBe(agents.claude);
       await expect(notes).toHaveValue(agents.claude);
       await bridge.evaluate((core, pairingId) => core.disconnectAgent(pairingId), agents.claude);
-      await expect(route.locator("option").filter({ hasText: "My Claude Code" })).toHaveCount(0);
+      await expect(
+        route.locator("option:not([disabled])").filter({ hasText: "My Claude Code" }),
+      ).toHaveCount(0);
+      await expect(route.locator(`option[value="${agents.claude}"][disabled]`)).toContainText(
+        "My Claude Code",
+      );
       await expect(settings.getByTestId("meeting-summary-unavailable")).toBeVisible();
       const builtin = await chooseSummaryModel(window, route);
       await expect.poll(readRoute).toBe(builtin);
