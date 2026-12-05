@@ -3,6 +3,7 @@ import { everyCheckResultOf, setEveryCheckResult } from "../../../shared/everyCh
 import { countShownOf, setCountShown } from "../../../shared/mindWordCount";
 import { openOrigin } from "../editor/originActions";
 import { useShownPages } from "../shownPages";
+import { useAppStore } from "../store";
 import type { Command, CommandContext } from "./registry";
 import { mindShown, onlyOne } from "./targets";
 
@@ -66,4 +67,22 @@ export const pageCommands: readonly Command[] = [
       if (doc) setEveryCheckResult(doc, !everyCheckResultOf(doc));
     },
   },
+  {
+    id: "mind.citationNumbers",
+    label: (_ctx, t) =>
+      t(citationNumbersShown() ? "citation.numbers.hide" : "citation.numbers.show"),
+    keywords: ["citation.numbers.keywords"],
+    group: "main",
+    // Run again, it switches back; no Note's text changes.
+    reversible: true,
+    when: (ctx) => onlyOne(ctx) && pageShown(ctx) !== null,
+    run: () => toggleCitationNumbers(),
+  },
 ];
+
+/** Whether every Note shows its Citations' numbered chips (#4155): the User's setting, off by default. */
+export const citationNumbersShown = (): boolean =>
+  useAppStore.getState().settings?.user.citationNumbers === true;
+
+export const toggleCitationNumbers = (): Promise<void> =>
+  useAppStore.getState().updateSettings({ user: { citationNumbers: !citationNumbersShown() } });

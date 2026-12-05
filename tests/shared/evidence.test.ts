@@ -29,6 +29,7 @@ const settings = (leaveOutOwnFiles: boolean): Pick<Settings, "user"> => ({
     monthlyCap: null,
     webSearch: false,
     keepWebPageLook: false,
+    citationNumbers: false,
     taskNotifications: true,
     recentCitationStyles: [],
     newMindStyle: { font: "default", size: "default" },

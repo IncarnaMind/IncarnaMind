@@ -20,7 +20,6 @@ import {
   type CitationAttributes,
   type CitationCheck,
   type CitationRecheck,
-  type FormattedCluster,
   type SignOffNow,
   type StyledRun,
 } from "../../../core/api";
@@ -51,7 +50,7 @@ import {
 import { checkedByMe } from "../../../shared/signOffs";
 import { useAnswers } from "../answers";
 import { CallStartsContext, OtherCallsContext, useTranscriptStart } from "../callStarts";
-import { type MindFormatting, useMindFormatting } from "../citationFormatting";
+import { useMindFormatting } from "../citationFormatting";
 import { followNewVersion } from "../citationUpdate";
 import { useCitationRecheck, useQuoteLook } from "../citationVersion";
 import { applyCitationWording, citationWordingFix } from "../citationWording";
@@ -86,13 +85,9 @@ import { pageDate } from "../webPages";
 import { CardKeyHint } from "./CardKeyHint";
 import { CitationGroupCard } from "./CitationGroupCard";
 import { CitationQuotedWords } from "./CitationQuotedWords";
+import { CitationRunPager, focusRunStep } from "./CitationRunPager";
 import { cameBack, enterCard, goingElsewhere, isSpaceKey, returnAtEnds } from "./cardFocus";
-import {
-  type ClusterPlace,
-  citationClusters,
-  clusterPlaceOf,
-  memberMarker,
-} from "./citationClusters";
+import { citationClusters, clusterPlaceOf, memberMarker } from "./citationClusters";
 import {
   type CitationLook,
   groupBadgeText,
@@ -100,6 +95,7 @@ import {
   useCitationLooks,
   worstLook,
 } from "./citationLooks";
+import { ClusterRuns, chipHidden, noteOf, styledMarker, workAt } from "./citationMarker";
 import { citationGroupOf, citationNumberOf } from "./citationNumbers";
 import {
   QuoteWithUnsureWords,
@@ -110,6 +106,7 @@ import {
   useScannedText,
 } from "./citationScan";
 import { sentenceAround } from "./citationSentence";
+import { pressesWords, underlineFocused } from "./citedWords";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
 import {
   AssistantFoldedContext,
@@ -123,12 +120,19 @@ import {
   useCitedOrigin,
 } from "./mindContext";
 import { Popover } from "./Popover";
-import { onPeek, onShiftPressTaken, pointedCard, useCitationPeek } from "./peek";
+import {
+  type CitationRun,
+  onPeek,
+  onPressCitation,
+  onShiftPressTaken,
+  pointedCard,
+  useCitationPeek,
+} from "./peek";
 import { keyboardTakesOver, onKeyboardTakesOver, pointerMayAsk } from "./pointerRest";
 import { isQuietFocus } from "./quietFocus";
 import { ScreenCitationCard } from "./ScreenCitationCard";
 import { SignOffLine, SignOffToggle } from "./SignOff";
-import { StyledRuns, StyledRunView } from "./StyledRuns";
+import { StyledRuns } from "./StyledRuns";
 import {
   clearTakenMarkerPress,
   hasSelectionToExtend,
@@ -302,6 +306,8 @@ export function CitationView({
   const { peeking, byKeyboard, hold, dropPointer, clear: clearPeek } = useCitationPeek();
   /** The focus is in the card: Space on the marker went in (#3102). */
   const [inCard, setInCard] = useState(false);
+  /** Pressed with Citations side by side with it: their cards, one at a time (#4155). */
+  const [run, setRun] = useState<CitationRun | null>(null);
   const open = pinned || peeking;
   /** Shown, and what ⌘K's "Open cited page" acts on: not while it waits in a folded assistant (#2270). */
   const cardShown = open && !assistantFolded && !hidden;
@@ -309,6 +315,7 @@ export function CitationView({
   useEffect(() => {
     if (!cardShown) {
       setInCard(false);
+      setRun(null);
       enteredBySpace.current = false;
     }
   }, [cardShown]);
@@ -479,6 +486,17 @@ export function CitationView({
     if (pinned) recordStep();
   }, [pinned, recordStep]);
 
+  // Its words were pressed: the card opens and stays, as a press on the marker keeps it.
+  useEffect(() => {
+    const element = marker.current;
+    if (!element) return;
+    return onPressCitation(element, (press) => {
+      if (!press) return dismiss();
+      setRun(press.run);
+      setPinned(true);
+    });
+  }, [dismiss]);
+
   // A check that arrives after its card was opened ticks step 3, though the card may have been
   // drawn again meanwhile and no longer pinned. A Citation that can't be checked forgets it.
   useEffect(() => {
@@ -618,8 +636,11 @@ export function CitationView({
     hold("focus", true, true);
     enterWhenDrawn.current = !enterCard(cardRef.current);
   };
+  const runShown = useRef(run);
+  runShown.current = run;
   const cardEntry = useRef({
     focus: () => {
+      if (focusRunStep(cardRef.current, runShown.current)) return;
       if (!enterWhenDrawn.current) return;
       enterWhenDrawn.current = false;
       enterCard(cardRef.current);
@@ -740,21 +761,48 @@ export function CitationView({
     if (mindId && at !== null) pinCitation(mindId, at);
   };
 
-  // The number, the Document, where it points and the check: the marker only shows the number.
-  const label = inFootnote
-    ? t("citation.inFootnote.label", { document: pointsTo, badge: badgeText })
-    : many
-      ? t("citation.group.label", {
-          number,
-          count: groupLooks.length,
-          document: pointsTo,
-          badge: groupBadge,
-        })
-      : t("citation.label", { number, document: pointsTo, badge: badgeText });
-
   // In the Mind's citation style (#289): the first Citation of a cluster draws it whole.
   const inCluster = clusterPlaceOf(decorations);
   const styled = styledMarker(formatting, inCluster);
+  const numbersShown = useAppStore((store) => store.settings?.user.citationNumbers === true);
+  /** Its number is hidden (#4155): its words open its card, and it keeps the keyboard's stop. */
+  const unnumbered =
+    !inFootnote &&
+    !hidden &&
+    chipHidden({
+      numbersShown,
+      pressable: mindId !== null && pressesWords(editor.state),
+      styled,
+      check: shownCheck,
+      recheck: shownRecheck,
+    });
+  // A chip that shows its number again with the focus (a problem found, numbers turned on) takes
+  // its words' accent underline away.
+  const wasUnnumbered = useRef(unnumbered);
+  useEffect(() => {
+    if (wasUnnumbered.current && !unnumbered) underlineFocused(editor.view);
+    wasUnnumbered.current = unnumbered;
+  }, [unnumbered, editor]);
+
+  // The number, the Document, where it points and the check: the marker only shows the number.
+  const label = inFootnote
+    ? t("citation.inFootnote.label", { document: pointsTo, badge: badgeText })
+    : unnumbered
+      ? many
+        ? t("citation.unnumbered.group.label", {
+            count: groupLooks.length,
+            document: pointsTo,
+            badge: groupBadge,
+          })
+        : t("citation.unnumbered.label", { document: pointsTo, badge: badgeText })
+      : many
+        ? t("citation.group.label", {
+            number,
+            count: groupLooks.length,
+            document: pointsTo,
+            badge: groupBadge,
+          })
+        : t("citation.label", { number, document: pointsTo, badge: badgeText });
   const members = inCluster
     ? (citationClusters(editor.state)[inCluster.cluster]?.members ?? [])
     : [];
@@ -799,10 +847,12 @@ export function CitationView({
               ? "citation-marker--joined"
               : styled.kind === "runs"
                 ? `citation-marker--styled ${styled.raised ? "citation-marker--raised" : ""}`
-                : ""
+                : unnumbered
+                  ? "citation-marker--hidden"
+                  : ""
         }`}
         aria-label={label}
-        title={styled.kind === "runs" ? undefined : label}
+        title={styled.kind === "runs" || unnumbered ? undefined : label}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-keyshortcuts="Space"
@@ -855,9 +905,11 @@ export function CitationView({
           enteredBySpace.current = false;
           if (isQuietFocus(event.currentTarget) || cameBack(event.nativeEvent)) return;
           if (event.currentTarget.matches(":focus-visible")) keyboardTakesOver(event.currentTarget);
+          if (unnumbered) underlineFocused(editor.view);
           hold("focus", true, true);
         }}
         onBlur={(event) => {
+          if (mindId !== null) underlineFocused(editor.view);
           // A Space that found no card drawn goes in when one is drawn, not for a card that opens later.
           enterWhenDrawn.current = false;
           hold("focus", false, goingElsewhere(event.relatedTarget, cardRef.current));
@@ -922,7 +974,12 @@ export function CitationView({
           <Popover
             anchor={marker.current}
             placement="top"
-            onDismiss={dismiss}
+            onDismiss={(how) => {
+              // Cards of pressed words came from the Note, whose caret Esc goes back to, wherever a
+              // step through the run left the focus.
+              if (how === "escape" && run && !enteredBySpace.current) editor.view.focus();
+              dismiss();
+            }}
             initialFocus={cardEntry}
             aria-label={label}
             data-testid="citation-card"
@@ -956,6 +1013,7 @@ export function CitationView({
               marker.current?.focus();
             }}
           >
+            {run && <CitationRunPager run={run} />}
             {many ? (
               <CitationGroupCard
                 card={cardRef}
@@ -1040,102 +1098,6 @@ export function CitationView({
         )}
     </NodeViewWrapper>
   );
-}
-
-/** How a Citation's marker reads in the Mind's citation style. */
-type StyledMarker =
-  /** IncarnaMind's numbered chip: Numbered, or the style's form until it is formatted. */
-  | { kind: "numbered" }
-  /**
-   * The style's in-text form, drawn by the cluster's first Citation; `raised` when the style
-   * raises all of it (GB/T 7714's "[1]"), which the chip then does instead of its text.
-   */
-  | { kind: "runs"; runs: FormattedCluster["runs"]; raised: boolean }
-  /** A note style: the note's number among the Mind's footnotes (`CitationNumbers`). */
-  | { kind: "note" }
-  /** A later Citation of a cluster its first one draws: nothing of its own to show. */
-  | { kind: "joined" };
-
-/**
- * What a Citation's marker shows: the style's form once its cluster is formatted as it is now
- * (the answer may be for clusters that have changed since), IncarnaMind's number until then.
- */
-function styledMarker(
-  formatting: MindFormatting | undefined,
-  place: ClusterPlace | null,
-): StyledMarker {
-  const formatted = formatting?.formatted;
-  if (!formatting || !formatted || !place || formatted.form === "numbered") {
-    return { kind: "numbered" };
-  }
-  if (formatted.style !== formatting.style) return { kind: "numbered" };
-  const cluster = formatted.clusters[place.cluster];
-  if (!cluster || formatting.signatures[place.cluster] !== place.signature) {
-    return { kind: "numbered" };
-  }
-  if (place.member > 0) return { kind: "joined" };
-  if (formatted.form === "note") return { kind: "note" };
-  const raised =
-    cluster.runs.length > 0 &&
-    cluster.runs.every((run) => run.script === "sup" || run.text.trim() === "");
-  return {
-    kind: "runs",
-    runs: raised ? cluster.runs.map(({ script: _, ...run }) => run) : cluster.runs,
-    raised,
-  };
-}
-
-/** In a note style, the note a Citation's cluster is written as, once it is formatted. */
-function noteOf(
-  formatting: MindFormatting | undefined,
-  place: ClusterPlace | null,
-): StyledRun[] | null {
-  const formatted = formatting?.formatted;
-  if (!formatted || !place || formatted.form !== "note") return null;
-  if (formatting.signatures[place.cluster] !== place.signature) return null;
-  return (formatted.clusters[place.cluster]?.runs ?? []).map(({ work: _, ...run }) => run);
-}
-
-/** Which of a cluster's works the element is part of; its own place for its affixes. */
-function workAt(target: EventTarget | null, place: ClusterPlace | null): number | null {
-  if (!place || !(target instanceof Element)) return null;
-  const work = target.closest<HTMLElement>("[data-work]")?.dataset.work;
-  return work === undefined ? place.member : Number(work);
-}
-
-/**
- * A cluster in the style's words, each work's words in its own Citation's colours and, when
- * its quote isn't found, with its mark (not found turns amber), and no links: a click here
- * opens the Citation, not an address.
- */
-function ClusterRuns({
-  runs,
-  checks,
-}: {
-  runs: FormattedCluster["runs"];
-  /** Each member's check, by its place in the cluster. */
-  checks: readonly CitationCheck[];
-}) {
-  let marked: number | undefined;
-  return runs.map(({ work, link: _, ...run }, index) => {
-    const check = work === undefined ? undefined : checks[work];
-    const first = work !== undefined && work !== marked;
-    if (work !== undefined) marked = work;
-    return (
-      <span
-        // biome-ignore lint/suspicious/noArrayIndexKey: runs have no identity but their place.
-        key={index}
-        data-work={work}
-        data-check={check}
-        className="citation-run"
-      >
-        {first && check !== undefined && check !== "found" && (
-          <CheckMarkIcon check={check} className="citation-run-icon" />
-        )}
-        <StyledRunView run={run} />
-      </span>
-    );
-  });
 }
 
 /**
