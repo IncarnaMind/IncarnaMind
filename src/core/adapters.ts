@@ -27,6 +27,7 @@ import type { NoteConversationClientId } from "./agents/clients";
 import type { AnswerEngine } from "./answers/engine";
 import type {
   AgentLaunch,
+  AgentToolName,
   AudioSource,
   CallWatchProblem,
   CopilotProfileId,
@@ -1408,6 +1409,8 @@ export interface CoreAdapters {
     openLink?(url: string): Promise<void>;
     /** Reaches a mounted editable Note editor in the host window for lossless agent writes (#3839). */
     openNoteEditor?: OpenNoteEditor;
+    /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
+    beforeCall?(tool: AgentToolName, summary: string): Promise<void> | void;
   };
   /** Runs the built-in embedding model (see `Embedder`). */
   embedder: Embedder;
@@ -1533,6 +1536,11 @@ export interface CoreAdapters {
    * it is still waiting for it (#3677). Defaults to 30 seconds; tests shorten it.
    */
   ownAiQuietMs?: number;
+  /**
+   * How often windows hear working updates of a Note's conversation at most. Defaults to 200 ms;
+   * tests shorten it.
+   */
+  ownAiTellMs?: number;
   /**
    * How long a Note's check on the User's own AI may take, all its runs side by side together
    * (#3946). Defaults to 15 minutes, as long as one run may; tests shorten it.
@@ -1867,8 +1875,8 @@ export type OwnAiProgress =
   | { kind: "compacting" }
   | { kind: "compacted" }
   | { kind: "said"; text: string }
-  /** A call of IncarnaMind's server as it starts, and its input once it is written whole. */
-  | { kind: "tool"; name: string; input?: Record<string, unknown> }
+  /** A call of IncarnaMind's server as it starts, its input once written whole, or its end (`done`). */
+  | { kind: "tool"; name: string; input?: Record<string, unknown>; done?: true }
   /**
    * The AI thinks. `text`: the summary of its thinking so far, in its own words, where the agent
    * gives one (#3677); "" as a new stretch of thinking begins.

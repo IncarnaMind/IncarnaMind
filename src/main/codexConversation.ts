@@ -148,7 +148,6 @@ export interface CodexConversation {
   started?(): void;
   signal: AbortSignal;
   maxBytes: number;
-  maxReplyChars: number;
   stallMs: number;
   /** Where what it starts is noted while it runs, for the next start to end after a crash. */
   processes?: string;
@@ -227,6 +226,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
   const written = new Map<string, string>();
+  const ourTools = new Map<string, string>();
   const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
   let thought = "";
@@ -275,6 +275,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     reply = "";
     openSubagents.clear();
     openCommands.clear();
+    ourTools.clear();
     rpc.request(
       "turn/start",
       {
@@ -410,26 +411,41 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       else writer.unsupported(id, method);
       if (refusal) {
         const step = text(params.itemId) || String(id);
-        progress?.({
-          kind: "own",
-          id: step,
-          action: ownSteps.get(step) ?? {
-            kind: "other",
-            value: text(meta.tool_name) || text(params.reason) || method,
-          },
-          state: "refused",
-        });
+        const refusedOurTool = ourTools.get(step);
+        if (refusedOurTool !== undefined) {
+          ourTools.delete(step);
+          progress?.({ kind: "tool", name: refusedOurTool, done: true });
+        } else {
+          progress?.({
+            kind: "own",
+            id: step,
+            action: ownSteps.get(step) ?? {
+              kind: "other",
+              value: text(meta.tool_name) || text(params.reason) || method,
+            },
+            state: "refused",
+          });
+        }
       }
       return;
     }
     const waiting = new AbortController();
     questions.set(id, waiting);
     const { answer, ...asked } = question;
+    const finishRefusedOurTool = () => {
+      const step = text(params.itemId);
+      if (step === "") return;
+      const toolName = ourTools.get(step);
+      if (toolName === undefined) return;
+      ourTools.delete(step);
+      progress?.({ kind: "tool", name: toolName, done: true });
+    };
     own
       .ask(asked, waiting.signal)
       .then(
         (given) => {
           if (questions.get(id) === waiting && !waiting.signal.aborted) {
+            if (given === "deny") finishRefusedOurTool();
             const answered = answer(given);
             if (answered.decision === "cancel") cancelled = true;
             writer.respond(id, answered);
@@ -442,6 +458,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
             "A question of Codex's couldn't wait on the User, so it was refused:",
             error instanceof Error ? error.message : String(error),
           );
+          finishRefusedOurTool();
           const refused = answer("deny");
           if (refused.decision === "cancel") cancelled = true;
           writer.respond(id, refused);
@@ -468,11 +485,13 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       const client = text(item.clientId);
       if (client === "") return;
       steered.delete(client);
+      ourTools.clear();
       if (knownSent.has(client)) run.resetTime?.(client);
       progress?.({ kind: "taken", id: client });
       return;
     }
     if (item.type === "agentMessage") {
+      tellThought(null);
       written.set(id, "");
       return;
     }
@@ -485,14 +504,17 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "contextCompaction") {
+      tellThought(null);
       compacting = performance.now();
       progress?.({ kind: "compacting" });
       return;
     }
     if (item.type === "mcpToolCall" && item.server === SERVER) {
+      tellThought(null);
       if (key !== "") startedItems.add(key);
       going.set(id, performance.now());
       const name = text(item.tool);
+      if (id !== "" && name !== "") ourTools.set(id, name);
       progress?.({ kind: "tool", name });
       progress?.({ kind: "tool", name, input: object(item.arguments) });
       return;
@@ -520,6 +542,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       }
       return;
     }
+    tellThought(null);
     ownSteps.set(id, action);
     going.set(id, performance.now());
     progress?.({ kind: "own", id, action, state: "going" });
@@ -536,7 +559,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       const said = text(item.text);
       if (said.trim() === "") return;
       reply = said;
-      progress?.({ kind: "said", text: said.slice(0, run.maxReplyChars) });
+      progress?.({ kind: "said", text: said });
       return;
     }
     if (item.type === "reasoning") {
@@ -551,6 +574,10 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     }
     if (item.type === "mcpToolCall" && item.server === SERVER) {
       going.delete(id);
+      const recorded = id !== "" ? ourTools.get(id) : undefined;
+      const wasCurrentTurn = id === "" || ourTools.delete(id);
+      const name = text(item.tool) || recorded || "";
+      if (wasCurrentTurn && name !== "") progress?.({ kind: "tool", name, done: true });
       return;
     }
     if (item.type === "subAgentActivity") {
@@ -597,15 +624,16 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     const hadBackground = openSubagents.size > 0 || openCommands.size > 0;
     openSubagents.clear();
     openCommands.clear();
+    ourTools.clear();
     const end: OwnAiEnd =
       turn.status === "completed"
         ? {
             kind: "finished",
-            reply: reply.slice(0, run.maxReplyChars),
+            reply,
             ...(hadBackground && { backgroundStopped: true }),
           }
         : turn.status === "interrupted" && cancelled
-          ? { kind: "finished", reply: reply.slice(0, run.maxReplyChars), endedAtAsk: true }
+          ? { kind: "finished", reply, endedAtAsk: true }
           : {
               kind: "failed",
               reason:
@@ -721,10 +749,10 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
         else if (method === "item/completed") itemCompleted(object(params.item));
         else if (method === "item/agentMessage/delta") {
           const id = text(params.itemId);
-          const said = `${written.get(id) ?? ""}${text(params.delta)}`.slice(0, run.maxReplyChars);
+          const said = `${written.get(id) ?? ""}${text(params.delta)}`;
           written.set(id, said);
           kept.hold(wordsOf(id), Buffer.byteLength(said));
-          progress?.({ kind: "said", text: said });
+          if (said.trim() !== "") progress?.({ kind: "said", text: said });
         } else if (method === "item/reasoning/summaryTextDelta") {
           const delta = text(params.delta);
           if (delta === "") return undefined;

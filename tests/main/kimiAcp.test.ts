@@ -318,7 +318,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       progress,
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
 
@@ -373,7 +372,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       own: { ask: async () => "deny" },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(second).toEqual({ kind: "finished", reply: "Resumed ok." });
@@ -506,7 +504,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
         own: { ask: async () => "deny" },
         signal: AbortSignal.timeout(5_000),
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 5_000,
       });
       expect(end).toEqual({ kind: "failed", reason: "unsafe-settings" });
@@ -901,7 +898,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       own: { ask: async () => "deny" },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(quotaEnd).toEqual({ kind: "failed", reason: "plan-limit" });
@@ -936,7 +932,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       own: { ask: async () => "deny" },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(loginOutageEnd).toEqual({ kind: "failed", reason: "service" });
@@ -1081,7 +1076,6 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(switchEnd).toEqual({ kind: "finished", reply: "ok" });
@@ -1154,10 +1148,107 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       },
       signal: AbortSignal.timeout(10_000),
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(unknownEnd).toEqual({ kind: "finished", reply: "done" });
     expect(seenModes).toEqual(["auto"]);
+  });
+
+  // protects=Kimi Code direct IncarnaMind calls emit done:true on completed/cancelled while title-only spoofs stay own steps and never emit done:true (#4046); fails_when=Kimi omits done:true or matches by title
+  it("emits done:true for structured Kimi IncarnaMind tool calls and never by title (#4046)", async () => {
+    const dir = await makeTempDir("incarnamind-kimi-progress-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const cli = await writeFakeCli(
+      dir,
+      "kimi-progress.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "kp1" } });
+        else if (msg.method === "session/prompt") {
+          for (const update of [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "k-call-1",
+              status: "in_progress",
+              _meta: { toolName: "mcp__${KIMI_NOTE_SERVER}__read_passages" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "k-call-1",
+              status: "completed",
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "mcp__${KIMI_NOTE_SERVER}__search__call_2",
+              status: "in_progress",
+              rawInput: { query: "ferry" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "mcp__${KIMI_NOTE_SERVER}__search__call_2",
+              status: "cancelled",
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "foreign-kimi-1",
+              status: "in_progress",
+              kind: "other",
+              title: "read_passages (${KIMI_NOTE_SERVER} MCP Server)",
+              rawInput: { arg: "secret" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "foreign-kimi-1",
+              status: "completed",
+            },
+          ]) {
+            send({ method: "session/update", params: { sessionId: "kp1", update } });
+          }
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "kp1",
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } },
+            },
+          });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const steps: OwnAiProgress[] = [];
+    const end = await runKimiConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Help.",
+      prompt: "Go.",
+      session: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(steps.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_passages" },
+      { kind: "tool", name: "read_passages", done: true },
+      { kind: "tool", name: "search", input: { query: "ferry" } },
+      { kind: "tool", name: "search", done: true },
+    ]);
+    expect(
+      steps
+        .filter((step): step is Extract<OwnAiProgress, { kind: "own" }> => step.kind === "own")
+        .map((step) => step.id),
+    ).toEqual(["foreign-kimi-1", "foreign-kimi-1"]);
   });
 });

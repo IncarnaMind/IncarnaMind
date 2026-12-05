@@ -75,7 +75,12 @@ import {
   opencodeVersion,
   readOpenCodePermissions,
 } from "./opencode";
-import { deleteOpenCodeSessions, runOpenCodeConversation, sweepOpenCodeRuns } from "./opencodeAcp";
+import {
+  deleteOpenCodeSessions,
+  runOpenCodeConversation,
+  runOpenCodeSealedCheck,
+  sweepOpenCodeRuns,
+} from "./opencodeAcp";
 import { modelsIn } from "./ownAiModels";
 import {
   codexHomeOf,
@@ -104,26 +109,18 @@ const RUN_MS = 15 * 60_000;
  * the run's time bounds those.
  */
 const MAX_RUN_BYTES = 8 * 1024 * 1024;
-/** As much of the agent's last reply as the Note's label and its conversation show. */
-const MAX_REPLY_CHARS = 4000;
 
-/**
- * A result's words, no more than the reply may hold: of the words of several results joined, the
- * last is kept whole and the earlier give way (#3897).
- */
+/** A result's words, joining multiple results when background work produced more than one (#3897). */
 const replyOf = (result: Record<string, unknown>) => {
   const replies = Array.isArray(result.replies)
     ? result.replies.map(String)
     : [String(result.result ?? "")];
-  let from = 0;
-  while (from < replies.length - 1 && replies.slice(from).join("\n\n").length > MAX_REPLY_CHARS)
-    from += 1;
-  return replies.slice(from).join("\n\n").slice(0, MAX_REPLY_CHARS);
+  return replies.join("\n\n");
 };
 /** Of a reply that joins the words of several results, the last's, which the line shows (#3947). */
 const newestOf = (result: Record<string, unknown>) =>
   Array.isArray(result.replies) && result.replies.length > 1
-    ? { newest: String(result.replies.at(-1)).slice(0, MAX_REPLY_CHARS) }
+    ? { newest: String(result.replies.at(-1)) }
     : {};
 /**
  * How long a run may send nothing that shows it getting anywhere before it is stopped as stalled
@@ -745,7 +742,6 @@ export function createOwnAi({
         ...(request.started && { started: request.started }),
         signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(noted && { processes: noted }),
       });
@@ -791,7 +787,7 @@ export function createOwnAi({
         ...(request.started && { started: request.started }),
       });
       if (end.kind === "finished") {
-        return { kind: "finished", reply: end.reply.slice(0, MAX_REPLY_CHARS) };
+        return { kind: "finished", reply: end.reply };
       }
       if (end.cause) console.warn("A check run on Codex ended with:", end.cause);
       return { kind: "failed", reason: end.reason };
@@ -1003,7 +999,6 @@ export function createOwnAi({
         signal,
         stopSignal: request.signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         settleMs,
@@ -1025,14 +1020,16 @@ export function createOwnAi({
     }
   }
 
-  /** A request of a Note's conversation on OpenCode; background Checks stay sealed and excluded. */
   async function runOnOpenCode(
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> {
-    if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
     const path = await opencode();
     if (path === null) return { kind: "failed", reason: "unsupported" };
-    return runOpenCodeOwn(request, path, request.conversation, request.own);
+    if (request.conversation && request.own) {
+      return runOpenCodeOwn(request, path, request.conversation, request.own);
+    }
+    if (request.conversation) return { kind: "failed", reason: "unsupported" };
+    return runSimpleAcpCheck("OpenCode", runOpenCodeSealedCheck, request, path);
   }
 
   const keepAcpSession = async (records: string, what: string, key: string, id: string) => {
@@ -1110,7 +1107,6 @@ export function createOwnAi({
         signal,
         stopSignal: request.signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         settleMs,
@@ -1132,8 +1128,8 @@ export function createOwnAi({
   }
 
   async function runSimpleAcpCheck(
-    agent: "Qwen Code",
-    runnerFn: typeof runQwenSealedCheck,
+    agent: "Qwen Code" | "OpenCode",
+    runnerFn: typeof runQwenSealedCheck | typeof runOpenCodeSealedCheck,
     request: Parameters<OwnAiRunner["run"]>[0],
     path: string,
   ): ReturnType<OwnAiRunner["run"]> {
@@ -1154,10 +1150,13 @@ export function createOwnAi({
         ...(request.started && { started: request.started }),
         signal,
         maxBytes: maxRunBytes,
-        maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(acpStepMs !== undefined && { stepMs: acpStepMs }),
         ...(noted && { processes: noted }),
+        ...(agent === "OpenCode" &&
+          keptIn !== undefined && {
+            onUndeletedSession: (id: string) => keepOpenCodeSession(randomUUID(), id),
+          }),
       });
     } catch (error) {
       if (request.signal.aborted) throw error;
@@ -1404,7 +1403,7 @@ export function createOwnAi({
         if (path === null) return { kind: "missing" };
         const identity = await identityOf(path);
         if (identity !== null && opencodePassed?.identity === identity) return { kind: "ready" };
-        const checked = await opencodeStatus(path, undefined, noted);
+        const checked = await opencodeStatus(path, undefined, noted, acpScratchRoot);
         if (checked.status.kind === "ready" && identity !== null && checked.version) {
           opencodePassed = { identity, version: checked.version };
         }
@@ -1493,6 +1492,7 @@ export function createOwnAi({
       // A run with its own abilities (#3653): its own calls as they go, by their ids, and until when
       // each command of them may run silently, as Claude Code's own time for it.
       const ownCalls = new Map<string, NonNullable<ReturnType<typeof actionOf>>>();
+      const ourTools = new Map<string, string>();
       const conversationOnlyCalls = new Set<string>();
       const commands = new Map<string, { wait: number; until: number }>();
       let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
@@ -1719,31 +1719,36 @@ export function createOwnAi({
             if (call.input) kept.called(call.input);
           }
         }
-        if (event.type === "content_block_start" && block.type === "tool_use" && ours(block.name)) {
-          const existing = writing.get(index);
-          if (existing) letGo(index, !existing.input);
-          const name = String(block.name).slice(`mcp__${SERVER}__`.length);
-          const id = typeof block.id === "string" ? block.id.trim() : "";
-          writing.set(index, {
-            id,
-            name,
-            json: "",
-            bytes: 0,
-            told: "",
-            at: Number.NEGATIVE_INFINITY,
-            ...(name === "propose_changes"
-              ? {
-                  parser: new StreamedWriteParser(),
-                  draftCallId: id || `call-${++nextDraftSeq}-${index}`,
-                  draftPending: new Map(),
-                  draftAt: Number.NEGATIVE_INFINITY,
-                  draftTimer: null,
-                  draftEmitted: false,
-                }
-              : {}),
-          });
-          progress?.({ kind: "tool", name });
+        if (event.type === "content_block_start" && block.type === "tool_use") {
+          tellThought(null);
+          if (ours(block.name)) {
+            const existing = writing.get(index);
+            if (existing) letGo(index, !existing.input);
+            const name = String(block.name).slice(`mcp__${SERVER}__`.length);
+            const id = typeof block.id === "string" ? block.id.trim() : "";
+            writing.set(index, {
+              id,
+              name,
+              json: "",
+              bytes: 0,
+              told: "",
+              at: Number.NEGATIVE_INFINITY,
+              ...(name === "propose_changes"
+                ? {
+                    parser: new StreamedWriteParser(),
+                    draftCallId: id || `call-${++nextDraftSeq}-${index}`,
+                    draftPending: new Map(),
+                    draftAt: Number.NEGATIVE_INFINITY,
+                    draftTimer: null,
+                    draftEmitted: false,
+                  }
+                : {}),
+            });
+            if (id !== "") ourTools.set(id, name);
+            progress?.({ kind: "tool", name });
+          }
         } else if (event.type === "content_block_start" && block.type === "text") {
+          tellThought(null);
           written = "";
         } else if (event.type === "content_block_start" && block.type === "thinking") {
           tellThought(null);
@@ -1831,8 +1836,10 @@ export function createOwnAi({
               : { kind: "quoting", passageId: told },
           );
         } else if (delta.type === "text_delta" && typeof delta.text === "string") {
-          written = `${written}${delta.text}`.slice(0, MAX_REPLY_CHARS);
-          progress?.({ kind: "said", text: written });
+          if (progress) {
+            written = `${written}${delta.text}`;
+            if (written.trim() !== "") progress({ kind: "said", text: written });
+          }
         }
       };
       try {
@@ -1919,6 +1926,7 @@ export function createOwnAi({
                 const end = endOf(result);
                 failure = null;
                 written = "";
+                ourTools.clear();
                 progress?.({ kind: "answered", end });
               },
               readOn: (result: Record<string, unknown>) =>
@@ -1959,6 +1967,11 @@ export function createOwnAi({
                 commands.delete(id);
                 if (emittedDraftCalls.delete(id)) {
                   progress?.({ kind: "draftEnd", callId: id });
+                }
+                const ourTool = ourTools.get(id);
+                if (ourTool !== undefined) {
+                  ourTools.delete(id);
+                  progress?.({ kind: "tool", name: ourTool, done: true });
                 }
                 const action = ownCalls.get(id);
                 if (action) {
@@ -2050,7 +2063,7 @@ export function createOwnAi({
                 typeof part.text === "string" &&
                 part.text.trim() !== ""
               ) {
-                progress?.({ kind: "said", text: part.text.slice(0, MAX_REPLY_CHARS) });
+                progress?.({ kind: "said", text: part.text });
               }
               if (stray(part)) throw new StrayRunError("a call to a tool of its own");
               const isToolUse = typeof part.type === "string" && part.type.endsWith("tool_use");
@@ -2058,6 +2071,9 @@ export function createOwnAi({
               if (part.type === "tool_use") whole(part);
               if (part.type === "tool_use" && (ours(part.name) || !own)) {
                 running.add(String(part.id));
+                if (ours(part.name) && typeof part.id === "string" && part.id !== "") {
+                  ourTools.set(part.id, String(part.name).slice(`mcp__${SERVER}__`.length));
+                }
                 continue;
               }
               if (!own) continue;
@@ -2067,6 +2083,7 @@ export function createOwnAi({
                 commands.set(String(part.id), { wait, until: performance.now() + wait });
               const action = actionOf(toolName, part.input, places);
               if (action) {
+                tellThought(null);
                 const callId = String(part.id);
                 const conversationOnly = CLAUDE_CODE_CONVERSATION_ONLY_TOOLS.has(toolName);
                 ownCalls.set(callId, action);

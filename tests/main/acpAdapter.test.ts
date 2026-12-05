@@ -251,6 +251,27 @@ rl.on("line", (line) => {
       send({ id: msg.id, result: { stopReason: "end_turn" } });
       return;
     }
+    if (text.startsWith("perm-and-done:")) {
+      const spec = JSON.parse(text.slice("perm-and-done:".length));
+      globalThis.__permPrompt = { id: msg.id, sessionId: msg.params.sessionId, spec };
+      send({
+        method: "session/update",
+        params: { sessionId: msg.params.sessionId, update: spec.start },
+      });
+      send({
+        id: "perm-check-1",
+        method: "session/request_permission",
+        params: {
+          sessionId: msg.params.sessionId,
+          toolCall: spec.askToolCall,
+          options: [
+            { optionId: "allow_once", kind: "allow_once" },
+            { optionId: "reject_once", kind: "reject_once" },
+          ],
+        },
+      });
+      return;
+    }
     const via = seenMethods.includes("session/resume")
       ? "resume"
       : seenMethods.includes("session/load")
@@ -268,6 +289,32 @@ rl.on("line", (line) => {
       },
     });
     send({ id: msg.id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (msg.id === "perm-check-1" && globalThis.__permPrompt) {
+    const { id, sessionId, spec } = globalThis.__permPrompt;
+    globalThis.__permPrompt = null;
+    if (spec.done) {
+      send({
+        method: "session/update",
+        params: { sessionId, update: spec.done },
+      });
+    }
+    for (const chunk of spec.replyChunks ?? [
+      "perm=" + JSON.stringify(msg.result?.outcome ?? null),
+    ]) {
+      send({
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: chunk },
+          },
+        },
+      });
+    }
+    send({ id, result: { stopReason: "end_turn" } });
     return;
   }
   if (msg.method === "session/delete") {
@@ -379,7 +426,6 @@ describe("general ACP adapter (#4049)", () => {
       progress: (step) => steps.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
 
@@ -458,7 +504,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(missing).toEqual({ kind: "failed", reason: "lost-conversation" });
@@ -474,7 +519,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(dbDown).toEqual({ kind: "failed", reason: "service" });
@@ -506,7 +550,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(end).toEqual({
@@ -527,7 +570,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(standard).toEqual({
@@ -550,7 +592,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(resumed).toEqual({ kind: "finished", reply: "via=resume server=none reply=today" });
@@ -569,7 +610,6 @@ describe("general ACP adapter (#4049)", () => {
       progress: (step) => steps.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(loaded).toEqual({ kind: "finished", reply: "via=load server=none reply=today" });
@@ -595,7 +635,6 @@ describe("general ACP adapter (#4049)", () => {
         own: { ask: async () => "deny" },
         signal: new AbortController().signal,
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       },
     );
@@ -629,7 +668,6 @@ describe("general ACP adapter (#4049)", () => {
       own: { ask: async () => "deny" },
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
     expect(failed).toEqual({ kind: "failed", reason: "plan-limit" });
@@ -662,12 +700,228 @@ describe("general ACP adapter (#4049)", () => {
         signal: stop.signal,
         stopSignal: stop.signal,
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       }),
     ).rejects.toThrow();
 
     expect(kept).toEqual(["gen-sess-1"]);
+  });
+
+  // protects=direct IncarnaMind ACP calls emit done:true on completion/cancellation from structured identity or a prior direct start even when isOnlyOurServer is false, while title-only spoofs never emit done:true and permission auto-approval stays gated strictly on isDirectOurServer (#4046); fails_when=done:true is gated behind isOnlyOurServer or matches by title
+  it("emits done:true from structured direct identity or prior direct start even when isOnlyOurServer is false, never by title (#4046)", async () => {
+    const singleUnderscoreTool = (toolCall: Record<string, unknown>, server: string) => {
+      const explicit = directOurOpenCodeTool(toolCall, server);
+      if (explicit !== null) return explicit;
+      const callId = typeof toolCall.toolCallId === "string" ? toolCall.toolCallId : "";
+      const prefix = `mcp_${server}_`;
+      if (!callId.startsWith(prefix)) return null;
+      const match = /^([a-z][a-z0-9_]*)-\d+-\d+$/.exec(callId.slice(prefix.length));
+      return match?.[1] ?? null;
+    };
+
+    // Program where directOurTool recognizes structured single-underscore callIds, while
+    // isOnlyOurServer and isDirectOurServer remain false for them (never widening auto-approval).
+    const splitIdentityProgram: AcpProgram<AcpConversationRun> = {
+      ...GENERIC_PROGRAM,
+      asks: {
+        ...GENERIC_PROGRAM.asks,
+        directOurTool: singleUnderscoreTool,
+        isDirectOurServer: () => false,
+        isOnlyOurServer: () => false,
+      },
+    };
+
+    const steps1: OwnAiProgress[] = [];
+    const end1 = await runAcpConversation(splitIdentityProgram, {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: `updates:${JSON.stringify([
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "mcp_incarnamind_note_read_passages-1700000000-1",
+          status: "in_progress",
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "mcp_incarnamind_note_read_passages-1700000000-1",
+          status: "completed",
+        },
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "mcp_incarnamind_note_search-1700000000-2",
+          status: "completed",
+        },
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "foreign-title-spoof-1",
+          status: "in_progress",
+          kind: "other",
+          title: "read_passages (incarnamind_note MCP Server)",
+          rawInput: { arg: "secret" },
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "foreign-title-spoof-1",
+          status: "completed",
+        },
+      ])}`,
+      session: "gen-sess-1",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps1.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end1).toEqual({ kind: "finished", reply: "ok" });
+    expect(steps1.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_passages" },
+      { kind: "tool", name: "read_passages", done: true },
+      { kind: "tool", name: "search", done: true },
+    ]);
+    // Only the foreign spoof became an `own` step; neither direct IncarnaMind call fell through.
+    expect(
+      steps1
+        .filter((step): step is Extract<OwnAiProgress, { kind: "own" }> => step.kind === "own")
+        .map((step) => step.id),
+    ).toEqual(["foreign-title-spoof-1", "foreign-title-spoof-1"]);
+
+    // Case 2: call announced as a direct start with rawInput, whose completion update replaces
+    // merged identity so directOurTool and isOnlyOurServer both return false on completion.
+    const dropIdentityOnDone: AcpProgram<AcpConversationRun> = {
+      ...GENERIC_PROGRAM,
+      asks: {
+        ...GENERIC_PROGRAM.asks,
+        mergeToolCall: (_prev, incoming) => ({ ...incoming }),
+        isOnlyOurServer: () => false,
+      },
+    };
+    const steps2: OwnAiProgress[] = [];
+    const end2 = await runAcpConversation(dropIdentityOnDone, {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: `updates:${JSON.stringify([
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "direct-start-1",
+          name: "incarnamind_note_list_minds",
+          status: "in_progress",
+          rawInput: { folderId: "f-1" },
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "direct-start-1",
+          status: "cancelled",
+        },
+      ])}`,
+      session: "gen-sess-1",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps2.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end2).toEqual({ kind: "finished", reply: "ok" });
+    expect(steps2.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "list_minds", input: { folderId: "f-1" } },
+      { kind: "tool", name: "list_minds", done: true },
+    ]);
+    expect(steps2.filter((step) => step.kind === "own")).toEqual([]);
+
+    // Case 3: permission auto-approval is never widened by directOurTool; when isDirectOurServer is
+    // false for a single-underscore callId, request_permission still asks/refuses and completion still closes done:true.
+    let askCount = 0;
+    const steps3: OwnAiProgress[] = [];
+    const end3 = await runAcpConversation(splitIdentityProgram, {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: `perm-and-done:${JSON.stringify({
+        start: {
+          sessionUpdate: "tool_call",
+          toolCallId: "mcp_incarnamind_note_read_passages-1700000000-9",
+          status: "pending",
+        },
+        askToolCall: {
+          toolCallId: "mcp_incarnamind_note_read_passages-1700000000-9",
+          kind: "other",
+          title: "read_passages (incarnamind_note MCP Server)",
+        },
+        done: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "mcp_incarnamind_note_read_passages-1700000000-9",
+          status: "failed",
+        },
+      })}`,
+      session: "gen-sess-1",
+      kept: async () => {},
+      own: {
+        ask: async () => {
+          askCount += 1;
+          return "deny";
+        },
+      },
+      progress: (step) => steps3.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end3).toEqual({
+      kind: "finished",
+      reply: 'perm={"outcome":"selected","optionId":"reject_once"}',
+    });
+    expect(askCount).toBe(1);
+    expect(steps3.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_passages" },
+      { kind: "tool", name: "read_passages", done: true },
+    ]);
+
+    // Case 4: an announced direct call whose permission is denied/refused with NO follow-up
+    // tool_call_update still closes with done:true, and whitespace-only message chunks do not emit said.
+    const steps4: OwnAiProgress[] = [];
+    const end4 = await runAcpConversation(splitIdentityProgram, {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: `perm-and-done:${JSON.stringify({
+        start: {
+          sessionUpdate: "tool_call",
+          toolCallId: "mcp_incarnamind_note_read_passages-1700000000-10",
+          status: "pending",
+        },
+        askToolCall: {
+          toolCallId: "mcp_incarnamind_note_read_passages-1700000000-10",
+          kind: "other",
+          title: "read_passages (incarnamind_note MCP Server)",
+        },
+        replyChunks: ["\n\n", "   ", "Done."],
+      })}`,
+      session: "gen-sess-1",
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps4.push(step),
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end4).toEqual({
+      kind: "finished",
+      reply: "\n\n   Done.",
+    });
+    expect(steps4.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_passages" },
+      { kind: "tool", name: "read_passages", done: true },
+    ]);
+    expect(steps4.filter((step) => step.kind === "said")).toEqual([
+      { kind: "said", text: "\n\n   Done." },
+    ]);
   });
 
   // protects=each unmapped ACP tool update (completed-without-prior-own-step and in-progress-with-details) emits an outside step so the conversation flips unknown (#4050); fails_when=either outside progress emission in acpAdapter.ts is removed
@@ -686,7 +940,6 @@ describe("general ACP adapter (#4049)", () => {
         progress: (step) => steps.push(step),
         signal: new AbortController().signal,
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       });
       expect(end).toEqual({ kind: "finished", reply: "ok" });
@@ -770,7 +1023,6 @@ describe("general ACP adapter (#4049)", () => {
         progress: (step) => steps.push(step),
         signal: new AbortController().signal,
         maxBytes: 1024 * 1024,
-        maxReplyChars: 4000,
         stallMs: 10_000,
       });
       expect(end).toEqual({ kind: "finished", reply: "ok" });
@@ -846,7 +1098,6 @@ describe("general ACP adapter (#4049)", () => {
       progress: (step) => steps.push(step),
       signal: new AbortController().signal,
       maxBytes: 1024 * 1024,
-      maxReplyChars: 4000,
       stallMs: 10_000,
     });
 
