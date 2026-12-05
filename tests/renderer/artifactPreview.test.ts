@@ -185,12 +185,15 @@ afterEach(() => {
 });
 
 describe("ArtifactPreview Note version snapshots", () => {
-  // protects=a numbered Note version (including the latest version, e.g. 3 of 3) renders ONLY its saved snapshot and never loads the live Note, so later User edits are never mislabelled as an AI version; fails_when=the latest numbered version calls openMind and displays live text instead of its saved snapshot
-  test("renders the latest numbered version from its saved snapshot and never loads the live Note", async () => {
+  // protects=a numbered Note version (including the latest version, e.g. 3 of 3) renders ONLY its saved snapshot and saved version title (even after the live Note is renamed) and never loads the live Note; fails_when=the latest numbered version calls openMind, displays live text, or shows the post-turn renamed live Note title under 3 of 3
+  test("renders the latest numbered version from its saved snapshot with its saved title after the live Note is renamed, and never loads the live Note", async () => {
     const v1 = makeVersion(1);
     const v2 = makeVersion(2);
     const v3 = makeVersion(3);
-    const item = makeNoteItem([v1, v2, v3]);
+    const item: AiOutput = {
+      ...makeNoteItem([v1, v2, v3]),
+      name: "Renamed live timetable",
+    };
     const mounted = await mountPreview({
       readSnapshot: async (id) =>
         id === "out-v3" ? noteSnapshotBytes("Saved version 3 snapshot text.") : null,
@@ -199,6 +202,8 @@ describe("ArtifactPreview Note version snapshots", () => {
       await mounted.render(item, v3);
       expect(mounted.readAiOutputNoteSnapshot).toHaveBeenCalledWith("out-v3");
       expect(mounted.openMind).not.toHaveBeenCalled();
+      expect(mounted.container.querySelector("h1")?.textContent).toBe("Ferry timetable");
+      expect(mounted.container.textContent).not.toContain("Renamed live timetable");
       expect(mounted.container.textContent).toContain("Saved version 3 snapshot text.");
       expect(mounted.container.textContent).not.toContain("LIVE USER EDIT");
     } finally {

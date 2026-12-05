@@ -456,12 +456,15 @@ describe("AI outputs list through CoreApi", () => {
     expect(wordRow?.file?.mindId).toBeTruthy();
     expect(wordRow?.file?.needsCheck).toBe(true);
 
-    // Renaming a Note updates its live row name.
+    // Renaming a Note after turn 3 updates its list row name, while version 3 of 3 keeps its saved title.
     await core.renameMind(createdMindId, "Ferry executive summary");
     const afterRename = await core.listAiOutputs();
-    expect(
-      afterRename.find((item) => item.kind === "note" && item.note?.mindId === createdMindId)?.name,
-    ).toBe("Ferry executive summary");
+    const renamedNote = afterRename.find(
+      (item) => item.kind === "note" && item.note?.mindId === createdMindId,
+    );
+    expect(renamedNote?.name).toBe("Ferry executive summary");
+    expect(renamedNote?.versions).toHaveLength(3);
+    expect(renamedNote?.versions[2]?.name).toBe("Ferry summary");
 
     // Deleting a Note keeps its row with deleted: true and hides its snapshot until restored.
     const madeV1Id = madeNote?.versions[0]?.id ?? "";

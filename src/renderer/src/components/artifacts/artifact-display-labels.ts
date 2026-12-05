@@ -28,7 +28,14 @@ export function artifactVersionName(
   version: AiOutputVersion | null,
   t: TranslateFn,
 ): string {
-  const name = version?.name.trim() ? version.name : item.name;
+  const name =
+    version !== null
+      ? item.kind === "note"
+        ? version.name
+        : version.name.trim()
+          ? version.name
+          : item.name
+      : item.name;
   return artifactName({ kind: item.kind, name }, t);
 }
 

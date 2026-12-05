@@ -511,11 +511,10 @@ export function createAiOutputs(options: AiOutputsOptions) {
         const liveName = liveMind
           ? mindName({ title: row.mind_title ?? "", autoTitle: row.mind_auto_title ?? "" })
           : "";
-        const versionName = liveName || row.title;
         addNoteEntry(row.target_id, liveMind, liveName, row.created_at, {
           id: row.id,
           version: 1,
-          name: versionName,
+          name: row.title,
           createdAt: row.updated_at,
           pairingId: row.pairing_id,
           client: clientOf(row.pairing_client),
@@ -609,7 +608,7 @@ export function createAiOutputs(options: AiOutputsOptions) {
           addNoteEntry(change.mindId, liveMind, liveName, row.created_at, {
             id: `turn:${row.turn_id}:${change.mindId}`,
             version: 1,
-            name: liveName || change.title,
+            name: change.title,
             createdAt: row.updated_at,
             pairingId: row.pairing_id,
             client,
@@ -639,7 +638,7 @@ export function createAiOutputs(options: AiOutputsOptions) {
           addNoteEntry(row.mind_id, liveMind, liveName, row.created_at, {
             id: `turn:${row.turn_id}`,
             version: 1,
-            name: liveName || row.mind_title_snapshot,
+            name: row.mind_title_snapshot,
             createdAt: row.updated_at,
             pairingId: row.pairing_id,
             client,
