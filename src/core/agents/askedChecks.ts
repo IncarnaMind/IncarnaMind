@@ -213,6 +213,19 @@ export type RunCall = Pick<
   handed?: AgentHandedFileInfo;
   readBatch?: NoteReadBatch;
   nothingLeft?: true;
+  /** Proposal request id, counts, and touched Block ids of a `propose_changes` call, for Note cards and Open. */
+  changeRequest?: string;
+  /** Earlier owned requests whose Proposals are still pending and now wait with this call. */
+  heldRequests?: { request: string; count: number }[];
+  changeCounts?: {
+    changed: number;
+    added: number;
+    removed: number;
+    tables: number;
+    tablesRemoved: number;
+  };
+  changeFilled?: true;
+  blockIds?: string[];
 };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */

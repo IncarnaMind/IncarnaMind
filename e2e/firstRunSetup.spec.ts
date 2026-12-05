@@ -298,7 +298,15 @@ test("Meetings step: quiet Details fold, single button on empty key, Finish on k
     await expect(meetings.getByTestId("setup-next")).toHaveText(later);
     await expect(meetings.getByTestId("setup-next")).toBeEnabled();
 
-    // Details fold closed by default, opens to CloudLine + hourly cost, closes back.
+    // Audio line stays hidden until a key is entered, then Details folds closed by default.
+    await expect(meetings.getByTestId("setup-transcription-summary")).toHaveCount(0);
+    await expect(meetings.getByTestId("setup-transcription-details")).toHaveCount(0);
+
+    // Key typed: switches to Finish + quiet skip and reveals audio line; stray char disables Finish; clearing resets.
+    await keyField.fill("sk-fake-12345");
+    await expect(meetings.getByTestId("setup-next")).toHaveText(finish);
+    await expect(meetings.getByTestId("setup-next")).toBeEnabled();
+    await expect(meetings.getByTestId("setup-skip")).toHaveText(later);
     await expect(meetings.getByTestId("setup-transcription-summary")).toContainText(
       language === "en"
         ? "Audio goes to Soniox while you record."
@@ -317,17 +325,12 @@ test("Meetings step: quiet Details fold, single button on empty key, Finish on k
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(meetings.getByTestId("setup-transcription-sends")).toHaveCount(0);
-
-    // Key typed: switches to Finish + quiet skip; stray char disables Finish; clearing resets.
-    await keyField.fill("sk-fake-12345");
-    await expect(meetings.getByTestId("setup-next")).toHaveText(finish);
-    await expect(meetings.getByTestId("setup-next")).toBeEnabled();
-    await expect(meetings.getByTestId("setup-skip")).toHaveText(later);
     await keyField.fill("sk-bad🔑");
     await expect(meetings.getByTestId("setup-next")).toHaveText(finish);
     await expect(meetings.getByTestId("setup-next")).toBeDisabled();
     await expect(meetings.getByTestId("setup-skip")).toBeEnabled();
     await keyField.fill("");
+    await expect(meetings.getByTestId("setup-transcription-summary")).toHaveCount(0);
     await expect(meetings.getByTestId("setup-skip")).toHaveCount(0);
     await expect(meetings.getByTestId("setup-next")).toHaveText(later);
     await expect(meetings.getByTestId("setup-next")).toBeEnabled();

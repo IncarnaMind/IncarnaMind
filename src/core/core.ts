@@ -8176,6 +8176,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return content.peek(mindId, (blocks) => isEmptyNoteForFirstWrite(blocks, mindName(mind)));
     },
     noteStatus: hostedNoteStatus,
+    mindBlocks: (mindId, look) => content.peek(mindId, look),
     agentName: (pairingId) =>
       agents.settings().pairings.find((each) => each.id === pairingId)?.name ?? "Claude Code",
     agentClient: (pairingId) => {

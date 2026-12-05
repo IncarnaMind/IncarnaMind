@@ -657,6 +657,8 @@ test("a tall Note with an Answer and a table above: back in its tab, the line le
     await window.keyboard.press("Enter");
     await window.keyboard.type("/table");
     await window.keyboard.press("Enter");
+    await expect(window.getByTestId("table-grid-picker")).toBeVisible();
+    await window.keyboard.press("Enter");
     await expect(editor.locator("table td").first()).toBeVisible();
 
     const scroller = window.locator(
