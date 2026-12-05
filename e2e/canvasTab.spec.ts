@@ -341,18 +341,18 @@ function parseRgb(css: string): Rgb {
   return { r: Number(match[1]), g: Number(match[2]), b: Number(match[3]) };
 }
 
-async function setAppearance(window: Page, appearance: "light" | "dark"): Promise<void> {
-  await window.evaluate(
+async function setAppearance(page: Page, appearance: "light" | "dark"): Promise<void> {
+  await page.evaluate(
     (value) =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
         device: { appearance: value },
       }),
     appearance,
   );
-  await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", appearance);
   await expect
     .poll(() =>
-      window.evaluate(
+      page.evaluate(
         (wantDark) => window.matchMedia("(prefers-color-scheme: dark)").matches === wantDark,
         appearance === "dark",
       ),
