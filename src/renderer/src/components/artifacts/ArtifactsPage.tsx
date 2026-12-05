@@ -129,7 +129,6 @@ export function ArtifactsPage() {
 
         <ArtifactDetailDrawer
           item={selectedItem}
-          variant="page"
           onClose={() => setSelectedId(null)}
           onClosed={restoreFocus}
         />

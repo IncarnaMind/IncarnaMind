@@ -2,7 +2,7 @@ import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { CANVAS_PARTITION } from "../src/shared/canvases";
@@ -16,6 +16,7 @@ import {
   frontMind,
   launchApp,
   motionSettled,
+  pathsOpened,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -70,7 +71,7 @@ const canvasHtml = (heading: string, subtitle: string, rows: readonly [string, s
     .map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`)
     .join("")}</tbody></table></body></html>`;
 
-test("Made by AI groups versions into one row per item, supports version switching, live updates, conversation cards + beside preview, search, filters, Open, and deleted Note handling", async () => {
+test("Made by AI groups versions into one row per item, supports version switching, live updates, conversation cards that go to their tab, search, filters, Open, and deleted Note handling", async () => {
   test.setTimeout(180_000);
   const stillsDir =
     STILLS_DIR ||
@@ -578,13 +579,13 @@ test("Made by AI groups versions into one row per item, supports version switchi
       await setWindowSize(app, window, 1440, 900);
     }
 
-    // 16. Open conversation on Harbour brief in left column: verify reply cards & beside preview!
+    // 16. Open conversation on Harbour brief in left column and read its reply cards.
     await pointAndClick(
       window,
       window.locator(`[data-testid="mind-row"][data-mind-id="${briefMindId}"]`).first(),
     );
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", briefMindId);
-    // Open conversation panel and move to left column so cards + beside preview sit side by side.
+    // Open the conversation panel and move it to the left column.
     if ((await window.getByTestId("note-column").count()) === 0) {
       await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
       const panel = group.getByTestId("note-ask-panel");
@@ -631,92 +632,134 @@ test("Made by AI groups versions into one row per item, supports version switchi
     await expect(turn1WordCard.getByTestId("note-column-saved-check")).toHaveText("Check");
     await expect(turn1WordCard.getByTestId("note-column-saved-more")).toBeVisible();
 
-    // Click Turn 2's Note card -> opens the same preview beside the conversation at version 2 of 3!
-    await pointAndClick(window, turn2NoteCard.getByTestId("note-column-made-preview"));
-    await expect(drawer).toBeVisible();
-    await expect(drawer).toHaveAttribute("data-drawer-variant", "beside-column");
-    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 3");
-    await expect(turn2NoteCard).toHaveAttribute("data-current", "true");
-    await expect(window.getByTestId("artifact-note-editor")).toContainText("pier one");
-    await expect(window.getByTestId("artifact-note-editor")).not.toContainText("21:00");
-    if (stillsDir) {
-      await setTheme(window, "light");
-      await captureStill(window, stillsDir, "conv-note-light-en");
-      await setTheme(window, "dark");
-      await captureStill(window, stillsDir, "conv-note-dark-en");
+    // A card goes to the thing's own tab, never to a preview beside it (#4154).
+    const tabs = (which = "") => window.locator(`[role="tab"][data-tab-id]${which}`);
+    const closeTabs = async (which: string) => {
+      for (let left = await tabs(which).count(); left > 0; left--) {
+        await pointAndClick(window, tabs(which).first().getByTestId("tab-close"));
+        await expect(tabs(which)).toHaveCount(left - 1);
+      }
+    };
+    const showBrief = async () => {
+      await pointAndClick(window, tabs(`[data-mind-id="${briefMindId}"]`));
+      await expect(frontMind(window)).toHaveAttribute("data-mind-id", briefMindId);
+      await expect(turns).toHaveCount(4);
+    };
+    const pressCard = async (card: Locator, testId = "note-column-made-main") => {
+      await pointAndClick(window, card.getByTestId(testId));
+      await expect(drawer).toHaveCount(0);
+    };
+    const capturePair = async (name: string) => {
+      if (!stillsDir) return;
+      await captureStill(window, stillsDir, `${name}-light-en`);
       await setLanguage(window, "zh-CN");
-      await expect(turn2CanvasCard.locator(".note-column-made-kind")).toHaveText("页面 · 第 2 版");
-      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("第 2 版，共 3 版");
-      await captureStill(window, stillsDir, "conv-note-dark-zh");
-      await setTheme(window, "light");
-      await captureStill(window, stillsDir, "conv-note-light-zh");
+      await captureStill(window, stillsDir, `${name}-light-zh`);
       await setLanguage(window, "en");
-    }
+    };
 
-    // Click Turn 2's Canvas card -> switches preview beside conversation to Canvas version 2 of 3!
-    await pointAndClick(window, turn2CanvasCard.getByTestId("note-column-made-preview"));
-    await expect(drawer.getByTestId("artifact-version-label")).toHaveText("2 of 3");
-    await expect(turn2CanvasCard).toHaveAttribute("data-current", "true");
-    const convCanvasFrame = window.locator(
-      '[data-testid="artifact-canvas-sandbox"] [data-testid="canvas-frame"]',
+    // 17. The Note in front, which the AI just wrote in: its card stays there, at that paragraph.
+    await writeFile(
+      join(bin, "mode.plan.json"),
+      JSON.stringify({
+        editNotes: [
+          {
+            changes: [
+              { paragraph: "¶2", text: "The south quay holds 21 boats since the new pontoon." },
+            ],
+          },
+        ],
+        reply: "Updated the south quay count.",
+      }),
     );
-    await expect(convCanvasFrame).toBeAttached();
-    const convCanvasUrl = (await convCanvasFrame.getAttribute("src")) ?? "";
-    await expect
-      .poll(() => inCanvas(app, convCanvasUrl, "document.querySelector('p')?.textContent ?? ''"))
-      .toContain("Version 2");
-    if (stillsDir) {
-      await setTheme(window, "light");
-      await captureStill(window, stillsDir, "conv-canvas-light-en");
-      await setTheme(window, "dark");
-      await setLanguage(window, "zh-CN");
-      await expect(drawer.getByTestId("artifact-version-label")).toHaveText("第 2 版，共 3 版");
-      await captureStill(window, stillsDir, "conv-canvas-dark-zh");
-      await setLanguage(window, "en");
-      await setTheme(window, "light");
-    }
-
-    // Escape closes conversation preview without closing NoteColumn.
-    await window.keyboard.press("Escape");
-    await expect(window.getByTestId("artifact-drawer")).toHaveCount(0);
-    await expect(column).toBeVisible();
-
-    // 17. Open on conversation Canvas card -> opens real Canvas tab.
-    await pointAndClick(window, turn2CanvasCard.getByTestId("note-column-made-open"));
-    await expect(window.getByTestId("canvas-view")).toBeVisible();
-
-    // 18. Return to Harbour brief conversation and click Open on File card -> opens Document viewer.
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${briefMindId}"]`).first(),
-    );
-    await expect(column).toBeVisible();
-    await pointAndClick(window, turn2DeckCard.getByTestId("note-column-saved-open"));
-    await expect(window.getByTestId("viewer")).toBeVisible();
-
-    // 19. Return to Harbour brief conversation and click Open on Note card -> reveals Ferry timetable change.
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${briefMindId}"]`).first(),
-    );
+    await pointAndClick(window, column.getByTestId("note-ask-input"));
+    await window.keyboard.type("Update the south quay count");
+    await window.keyboard.press("Enter");
+    await waitTurns(4);
+    await expect(turns).toHaveCount(4);
+    const ownCard = turns
+      .nth(3)
+      .locator('[data-testid="note-column-made"][data-artifact-kind="note"]');
+    await expect(ownCard.locator(".note-column-made-title")).toHaveText("Harbour brief");
+    const caretBlock = () =>
+      window.evaluate(() => {
+        const anchor = document.getSelection()?.anchorNode;
+        const element = anchor instanceof Element ? anchor : anchor?.parentElement;
+        return element?.closest(".mind-editor p")?.textContent ?? "";
+      });
+    await pointAndClick(window, frontMind(window).locator(".mind-editor p").first());
+    await expect.poll(caretBlock).toContain("north quay");
+    const openTabs = await tabs().count();
+    await pressCard(ownCard);
+    await expect.poll(caretBlock).toContain("21 boats");
+    await expect(tabs()).toHaveCount(openTabs);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", briefMindId);
-    let noteCardScope = column;
-    if ((await column.count()) === 0) {
-      await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-      noteCardScope = group.getByTestId("note-ask-panel");
-    }
-    await expect(noteCardScope).toBeVisible();
-    await pointAndClick(
-      window,
-      noteCardScope
-        .getByTestId("note-column-turn")
-        .nth(1)
-        .locator('[data-testid="note-column-made"][data-artifact-kind="note"]')
-        .first()
-        .getByTestId("note-column-made-open"),
-    );
+    await capturePair("card-note-in-front");
+
+    // 18. A Note that isn't open gets one tab, at the change that waits there.
+    const timetableTab = tabs(`[data-mind-id="${timetableMindId}"]`);
+    await closeTabs(`[data-mind-id="${timetableMindId}"]`);
+    const withoutTimetable = await tabs().count();
+    await pressCard(turn2NoteCard);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", timetableMindId);
+    await expect(timetableTab).toHaveCount(1);
+    await expect(tabs()).toHaveCount(withoutTimetable + 1);
     await expect(frontMind(window).locator("ins.proposal-insert").first()).toBeVisible();
+    await capturePair("card-note-opened");
+
+    // 19. Open in another tab: that tab comes to the front, and there is no second one.
+    await showBrief();
+    await pressCard(turn2NoteCard);
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", timetableMindId);
+    await expect(timetableTab).toHaveCount(1);
+    await expect(tabs()).toHaveCount(withoutTimetable + 1);
+
+    // 20. A page: one tab when it isn't open, the same tab after that.
+    const canvasTab = tabs(`[data-canvas-id="${turn1Out.canvasId}"]`);
+    await showBrief();
+    await closeTabs(`[data-canvas-id="${turn1Out.canvasId}"]`);
+    const withoutCanvas = await tabs().count();
+    for (let press = 0; press < 2; press++) {
+      await pressCard(turn2CanvasCard);
+      await expect(window.getByTestId("canvas-view")).toBeVisible();
+      await expect(canvasTab).toHaveAttribute("aria-selected", "true");
+      await expect(canvasTab).toHaveCount(1);
+      await expect(tabs()).toHaveCount(withoutCanvas + 1);
+      await showBrief();
+    }
+
+    // 21. A deck opens beside the Note; behind another file's tab, its card brings it back.
+    await closeTabs('[data-kind="document"]');
+    const withoutFiles = await tabs().count();
+    await pressCard(turn2DeckCard, "note-column-saved-main");
+    await expect(window.getByTestId("viewer")).toBeVisible();
+    const deckTab = tabs('[data-kind="document"]').filter({ hasText: "Board deck" });
+    await expect(deckTab).toHaveAttribute("aria-selected", "true");
+    await expect(tabs()).toHaveCount(withoutFiles + 1);
+    await capturePair("card-deck-opened");
+    // Kept, so the next file's preview tab doesn't take its place.
+    await deckTab.dblclick();
+    await expect(deckTab).not.toHaveAttribute("data-preview", "true");
+
+    // 22. A Word file's card goes to its tab here; only its Open button opens Word.
+    const wordCard = turns
+      .nth(0)
+      .locator('[data-testid="note-column-saved"][data-artifact-kind="word"]');
+    await pressCard(wordCard, "note-column-saved-main");
+    const wordTab = tabs('[data-kind="document"]').filter({ hasText: "Harbour brief" });
+    await expect(wordTab).toHaveAttribute("aria-selected", "true");
+    await expect(deckTab).toHaveAttribute("aria-selected", "false");
+    expect(await pathsOpened(app)).toEqual([]);
+    await pressCard(turn2DeckCard, "note-column-saved-main");
+    await expect(deckTab).toHaveAttribute("aria-selected", "true");
+    await expect(deckTab).toHaveCount(1);
+    await expect(tabs()).toHaveCount(withoutFiles + 2);
+    await pointAndClick(window, wordCard.getByTestId("note-column-saved-open"));
+    await expect.poll(() => pathsOpened(app)).toEqual([expect.stringMatching(/\.docx$/)]);
+
+    // 23. Open on a Note card does the same as pressing it.
+    await pointAndClick(window, turn2NoteCard.getByTestId("note-column-made-open"));
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", timetableMindId);
+    await expect(timetableTab).toHaveCount(1);
   } finally {
     await codexClient?.close().catch(() => {});
     await app.close();
