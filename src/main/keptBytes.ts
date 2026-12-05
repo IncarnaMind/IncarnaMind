@@ -95,7 +95,7 @@ export function keptBytes(max: number): KeptBytes {
           add(`${step.id}${JSON.stringify(step.action)}`);
           return;
         case "tool":
-          if (!step.result) called(step.input);
+          called(step.input);
           return;
         case "models":
           hold("models", bytesOf(JSON.stringify(step.models)));

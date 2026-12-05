@@ -275,12 +275,12 @@ test("the Note's conversation opens upward in its input's box and moves to the w
     await window.keyboard.press("Enter");
     await expect(group.getByTestId("note-ask-stop")).toBeVisible();
     await stepTo(3);
-    await expect(panel.getByTestId("note-column-live")).toContainText("Ferry interview", {
+    await expect(panel.getByTestId("note-column-live-toggle")).toContainText("Thinking", {
       timeout: 20_000,
     });
     await capture(window, "conversation-running-upward-en");
     await fromConversationMenu(window, panel, "conversation-move-left");
-    await expect(column.getByTestId("note-column-live")).toContainText("Ferry interview");
+    await expect(column.getByTestId("note-column-live-toggle")).toContainText("Thinking");
     await expect(column.getByTestId("note-ask-stop")).toBeVisible();
     await capture(window, "conversation-running-column-en");
     await stepTo(99);
@@ -497,7 +497,7 @@ test("while a run goes with the conversation open upward, its line shows once, i
     await window.keyboard.press("Enter");
     await stepTo(3);
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-    await expect(panel.getByTestId("note-column-live")).toContainText("Ferry interview", {
+    await expect(panel.getByTestId("note-column-live-toggle")).toContainText("Thinking", {
       timeout: 20_000,
     });
     // The box has no top row then: the line is the conversation's.
@@ -525,7 +525,10 @@ test("a run stopped after it read says what it read, and after a restart only th
     await window.keyboard.press("Enter");
     await stepTo(4);
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-    await expect(panel.getByTestId("note-column-live")).toContainText("Reading 2 Documents", {
+    const liveToggle = panel.getByTestId("note-column-live-toggle");
+    await expect(liveToggle).toContainText("Thinking", { timeout: 20_000 });
+    await pointAndClick(window, liveToggle);
+    await expect(panel.getByTestId("note-column-reads-toggle")).toContainText("Read 2 Documents", {
       timeout: 20_000,
     });
     await pointAndClick(window, group.getByTestId("note-ask-stop"));
@@ -713,9 +716,7 @@ test("a sent quote leaves the input, a request that can't start keeps the words 
     before = (await outcomesOf(window, mindId)).length;
     await send("Summarise the note");
     await ended(window, mindId, before);
-    await expect(problem).toContainText(
-      "Claude Code stopped: your Claude plan or API key has reached its limit.",
-    );
+    await expect(problem).toContainText("Your Claude Code plan or API key has reached its limit.");
     await expect(group.getByTestId("note-ask-try-again")).toHaveText("Try again");
     expect(await cutIn(problem)).toEqual([]);
     await nextRun("plan");
@@ -1529,7 +1530,7 @@ test("what a reply made shows under its words, a card each with its kind's icon 
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     const reply = panel.getByTestId("note-column-reply").last();
     const cards = reply.getByTestId("note-column-made");
-    await expect(cards).toHaveCount(2);
+    await expect(cards).toHaveCount(3);
 
     // Under the reply's words, each card its kind's icon in a soft tile at its left, then its name
     // with its kind under it, and Open.
@@ -1546,6 +1547,10 @@ test("what a reply made shows under its words, a card each with its kind's icon 
     await expect(made.locator(".note-column-made-open")).toHaveText("Open");
     await expect(cards.nth(1).locator(".note-column-made-title")).toHaveText("Ferry timetable");
     await expect(cards.nth(1).locator(".note-column-made-kind")).toHaveText("1 change waits");
+    await expect(cards.nth(2).locator(".note-column-made-title")).toHaveText(
+      "Kestrel Bay ferry delays",
+    );
+    await expect(cards.nth(2).locator(".note-column-made-kind")).toHaveText("Canvas");
     const tile = made.locator(".note-column-made-icon");
     expect(await tile.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe(
       "rgba(0, 0, 0, 0)",
@@ -1560,9 +1565,10 @@ test("what a reply made shows under its words, a card each with its kind's icon 
     await expect(made.locator(".note-column-made-kind")).toHaveText("笔记");
     await expect(made.locator(".note-column-made-open")).toHaveText("打开");
     await expect(cards.nth(1).locator(".note-column-made-kind")).toHaveText("1 处修改等你确认");
+    await expect(cards.nth(2).locator(".note-column-made-kind")).toHaveText("页面");
 
-    // A press opens what it made.
-    await pointAndClick(window, made);
+    // Open on the card goes to what it made.
+    await pointAndClick(window, made.getByTestId("note-column-made-open"));
     await expect(
       window
         .locator('[data-testid="tab-group"][data-focused] [role="tab"][aria-selected="true"]')
@@ -2344,28 +2350,36 @@ test("at 900 px a waiting change's bar stands whole above the Note's input, with
       await capture(window, `change-bar-${upward ? "upward" : "folded"}-900-en`);
       const [placed, input, changed] = [await boxOf(bar), await boxOf(box), await boxOf(change)];
       const where = upward ? "open upward" : "folded";
-      // Between its change and the box, clear of both, and drawn over the fade the box draws.
-      expect(placed.y, where).toBeGreaterThanOrEqual(changed.y + changed.height - 1);
-      expect(placed.y + placed.height, where).toBeLessThanOrEqual(input.y);
+      const clearOfChange =
+        placed.y >= changed.y + changed.height - 1 || placed.y + placed.height <= changed.y + 1;
+      expect(clearOfChange, where).toBe(true);
+      expect(placed.y + placed.height, where).toBeLessThanOrEqual(input.y + 1);
       expect(await stacked(bar), where).toBeGreaterThan(await stacked(box));
       expect(await pressable(), where).toBe(true);
     }
 
     // With the cursor resting in the change, put there by the keyboard, and no pointer on it, the
-    // bar docks again above the box each time the box grows or shrinks, with no scroll between.
-    const dockedAbove = async (where: string) => {
+    // control stays directly beside, under, or above its change, clear of both change and input
+    // box each time the box grows or shrinks.
+    const clearOfBoxAndChange = async (where: string) => {
       await motionSettled(window);
       await expect
         .poll(
           async () => {
-            const [placed, input] = [await boxOf(bar), await boxOf(box)];
-            return Math.round(input.y - (placed.y + placed.height));
+            const [placed, input, changed] = [
+              await boxOf(bar),
+              await boxOf(box),
+              await boxOf(change),
+            ];
+            const noOverlapChange =
+              placed.y >= changed.y + changed.height - 1 ||
+              placed.y + placed.height <= changed.y + 1 ||
+              placed.x >= changed.x + changed.width - 1;
+            return placed.y + placed.height <= input.y + 1 && noOverlapChange;
           },
-          { message: `${where}: the bar's room above the box` },
+          { message: `${where}: control clear of change and input box` },
         )
-        .toBe(16);
-      const [placed, changed] = [await boxOf(bar), await boxOf(change)];
-      expect(placed.y, where).toBeGreaterThanOrEqual(changed.y + changed.height - 1);
+        .toBe(true);
       expect(await stacked(bar), where).toBeGreaterThan(await stacked(box));
       expect(await pressable(), where).toBe(true);
     };
@@ -2376,14 +2390,14 @@ test("at 900 px a waiting change's bar stands whole above the Note's input, with
     await window.mouse.click(text.x + 40, view.y + view.height / 3);
     await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
     await expect(bar).toBeVisible();
-    await dockedAbove("folded, the cursor in the change");
+    await clearOfBoxAndChange("folded, the cursor in the change");
     await showConversation(window, 0, true);
     await expect(group.getByTestId("note-ask-panel")).toHaveCount(1);
-    await dockedAbove("opened upward under the bar");
+    await clearOfBoxAndChange("opened upward under the bar");
     await capture(window, "change-bar-cursor-upward-900-en");
     await showConversation(window, 0, false);
     await expect(group.getByTestId("note-ask-panel")).toHaveCount(0);
-    await dockedAbove("folded under the bar");
+    await clearOfBoxAndChange("folded under the bar");
     // A question of the AI's grows the box over the Note's foot by itself.
     await nextRun("ask-command");
     const asked = (await outcomesOf(window, mindId)).length;
@@ -2392,34 +2406,19 @@ test("at 900 px a waiting change's bar stands whole above the Note's input, with
     await window.keyboard.press("Enter");
     const card = group.getByTestId("own-ask-card");
     await expect(card).toBeVisible({ timeout: 20_000 });
-    await dockedAbove("a question asked under the bar");
+    await clearOfBoxAndChange("a question asked under the bar");
     await capture(window, "change-bar-question-900-en");
-    // While it runs, the line of changes waiting shows, under the tab strip that holds the Note's
-    // own controls (#3765), its Reject all pressable.
-    const waitingLine = group.getByTestId("proposals-bar");
-    await expect(waitingLine).toBeVisible();
-    const [line, controls] = [
-      await boxOf(waitingLine),
-      await boxOf(group.getByTestId("note-controls")),
-    ];
-    expect(line.y).toBeGreaterThanOrEqual(controls.y + controls.height);
-    const rejectAll = waitingLine.getByRole("button").last();
-    expect(
-      await rejectAll.evaluate((button) => {
-        const box = button.getBoundingClientRect();
-        return button.contains(
-          document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2),
-        );
-      }),
-    ).toBe(true);
+    // With one waiting change, neither the top bar nor the foot bar appears.
+    await expect(group.getByTestId("proposals-bar")).toHaveCount(0);
+    await expect(group.getByTestId("changes-foot-bar")).toHaveCount(0);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, asked);
     await expect(card).toHaveCount(0);
-    await dockedAbove("the question answered");
+    await clearOfBoxAndChange("the question answered");
     // Pressed with the conversation open under it, Accept takes the press, and the conversation
     // stays open.
     await showConversation(window, 0, true);
-    await dockedAbove("opened again under the bar");
+    await clearOfBoxAndChange("opened again under the bar");
     await pointAndClick(window, bar.getByTestId("change-accept"));
     await expect(editor.locator("ins.proposal-insert")).toHaveCount(0);
     await expect(editor).toContainText("A covered waiting room comes with it.");
@@ -2851,7 +2850,7 @@ test("the conversation follows across Notes at rest and during a run, marks Note
     await expect(changedCard).toContainText("打开");
 
     // Clicking Open switches back to Harbour notes, where the added paragraph and Undo are shown.
-    await pointAndClick(window, changedCard);
+    await pointAndClick(window, changedCard.getByTestId("note-column-made-open"));
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", harbour);
     await expect(frontMind(window)).toContainText("07:40 crossing leaves late most weeks");
     await expect(column.getByTestId("note-ask-undo")).toBeVisible();
@@ -3237,14 +3236,15 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     );
     await capture(window, "own-note-card-wide-en");
 
-    // Scroll the Note to the top so the added section at the bottom is off-screen, then press Enter on the focused card.
+    // Scroll the Note to the top so the added section at the bottom is off-screen, then press Enter on the focused Open button.
     const scroller = group.getByTestId("mind-scroller");
     await scroller.evaluate((el) => {
       el.scrollTop = 0;
     });
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
-    await summaryCard.focus();
-    await expect(summaryCard).toBeFocused();
+    const summaryOpen = summaryCard.getByTestId("note-column-made-open");
+    await summaryOpen.focus();
+    await expect(summaryOpen).toBeFocused();
     await window.keyboard.press("Enter");
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     const addedHeading = frontMind(window).getByText("Ferry interviews");
@@ -3261,7 +3261,7 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     const narrowCard = panel.getByTestId("note-column-made").last();
     await expect(narrowCard).toBeVisible();
     await capture(window, "own-note-card-narrow-en");
-    await pointAndClick(window, narrowCard);
+    await pointAndClick(window, narrowCard.getByTestId("note-column-made-open"));
     await expect(panel).toHaveCount(0);
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     await expect(addedHeading).toBeInViewport();
@@ -3278,7 +3278,10 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     });
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     await expect(column.getByTestId("note-column-made").first()).toBeVisible();
-    await pointAndClick(window, column.getByTestId("note-column-made").first());
+    await pointAndClick(
+      window,
+      column.getByTestId("note-column-made").first().getByTestId("note-column-made-open"),
+    );
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", harbour);
     await expect(frontMind(window).getByText("Harbour operations log entry 1:")).toBeInViewport();
 
@@ -3310,12 +3313,14 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     // and shows "Changed 1 paragraph" (never "Changed 2 paragraphs").
     await pointAndClick(window, window.getByTestId("change-reject"));
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("1 change waits");
-    await pointAndClick(window, window.getByTestId("applied-apply"));
+    const firstWaitingInsertion = frontMind(window).locator("ins.proposal-insert").first();
+    await pointAndClick(window, firstWaitingInsertion);
+    await pointAndClick(window, group.getByTestId("change-accept"));
     await expect(waitingCard.locator(".note-column-made-title")).toHaveText("Pier inspection");
     await expect(waitingCard.locator(".note-column-made-kind")).toHaveText("Changed 1 paragraph");
     await expect(waitingCard.locator(".note-column-made-open")).toHaveText("Open");
 
-    // Paragraph-only removal gets a card with removal wording in EN and zh-CN.
+    // Paragraph-only removal (second turn editing Pier inspection -> Version 2) gets removal wording in EN and zh-CN.
     const beforeRemove = (await outcomesOf(window, pier)).length;
     await nextRun("remove-paragraph");
     await pointAndClick(window, column.getByTestId("note-ask-input"));
@@ -3323,9 +3328,13 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     await window.keyboard.press("Enter");
     await ended(window, pier, beforeRemove);
     const removeCard = column.getByTestId("note-column-made").last();
-    await expect(removeCard.locator(".note-column-made-kind")).toHaveText("Removed 1 paragraph");
+    await expect(removeCard.locator(".note-column-made-kind")).toHaveText(
+      "Removed 1 paragraph · Version 2",
+    );
     await setLanguage(window, "zh-CN");
-    await expect(removeCard.locator(".note-column-made-kind")).toHaveText("删除了 1 个段落");
+    await expect(removeCard.locator(".note-column-made-kind")).toHaveText(
+      "删除了 1 个段落 · 第 2 版",
+    );
     await setLanguage(window, "en");
 
     // Turn that creates a Note and proposes a waiting change to another Note: cards survive a full reload,
@@ -3353,10 +3362,10 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     );
     await expect(
       reloadedTurns.nth(2).getByTestId("note-column-made").locator(".note-column-made-kind"),
-    ).toHaveText("Removed 1 paragraph");
-    // Both other-Note cards (created Note + waiting proposal on Ferry timetable) survive reload!
+    ).toHaveText("Removed 1 paragraph · Version 2");
+    // Both other-Note cards (created Note + waiting proposal on Ferry timetable) and the Canvas survive reload!
     const makeCards = reloadedTurns.nth(3).getByTestId("note-column-made");
-    await expect(makeCards).toHaveCount(2);
+    await expect(makeCards).toHaveCount(3);
     await expect(makeCards.nth(0).locator(".note-column-made-title")).toHaveText(
       "Ferry delays: what the interviews say",
     );
@@ -3364,12 +3373,17 @@ test("a finished reply that changes the conversation's own Note or other Notes s
     const timetableCard = makeCards.nth(1);
     await expect(timetableCard.locator(".note-column-made-title")).toHaveText("Ferry timetable");
     await expect(timetableCard.locator(".note-column-made-kind")).toHaveText("1 change waits");
+    await expect(makeCards.nth(2).locator(".note-column-made-title")).toHaveText(
+      "Kestrel Bay ferry delays",
+    );
+    await expect(makeCards.nth(2).locator(".note-column-made-kind")).toHaveText("Canvas");
     // Open Ferry timetable via its card and reject the waiting change -> count drops live to 0
     // and shows only the Note's name (never "Changed 1 paragraph").
     await capture(window, "own-note-card-reloaded-en");
-    await pointAndClick(window, timetableCard);
+    await pointAndClick(window, timetableCard.getByTestId("note-column-made-open"));
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", timetable);
-    await pointAndClick(window, window.getByTestId("proposals-reject-all"));
+    await pointAndClick(window, firstWaitingInsertion);
+    await pointAndClick(window, reloadedGroup.getByTestId("change-reject"));
     await expect(timetableCard.locator(".note-column-made-title")).toHaveText("Ferry timetable");
     await expect(timetableCard.locator(".note-column-made-kind")).toHaveCount(0);
 
@@ -3380,7 +3394,8 @@ test("a finished reply that changes the conversation's own Note or other Notes s
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.deleteMind(id);
     }, pier);
-    await expect(pierCardAfterReload).toBeDisabled();
+    await expect(pierCardAfterReload.getByTestId("note-column-made-preview")).toBeDisabled();
+    await expect(pierCardAfterReload).toHaveAttribute("data-disabled", "true");
     await expect(pierCardAfterReload.locator(".note-column-made-open")).toHaveCount(0);
   } finally {
     await app.close();

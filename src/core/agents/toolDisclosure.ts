@@ -26,6 +26,7 @@ export const AGENT_TOOL_DISCLOSURE = {
   propose_changes: "records",
   create_mind: "records",
   check_mind: "records",
+  check_this_note: "shows-nothing",
   check_mind_yourself: "records",
   report_check: "records",
   // Kept for AgentToolName activity-history compatibility; not registered as an MCP Tool and shows no Document text.

@@ -633,6 +633,21 @@ async function act(mode, prompt) {
       return false;
     }
     reply("Done after the subagent.");
+  } else if (mode === "explain-gated") {
+    while (
+      Number(
+        (() => {
+          try {
+            return readFileSync(`${modeFile}.step`, "utf8").trim();
+          } catch {
+            return "0";
+          }
+        })(),
+      ) < 1
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    reply("South pier holds 19 boats.");
   } else if (prompt.startsWith("slow:")) {
     await new Promise((resolve) => setTimeout(resolve, Number(prompt.slice(5))));
     reply(`Answered: ${prompt}`);
@@ -659,7 +674,15 @@ lines.on("line", async (line) => {
   if (message.method === "initialize")
     answer({ userAgent: "fake/0.170.0", codexHome: process.env.CODEX_HOME ?? "" });
   else if (message.method === "initialized") return;
-  else if (message.method === "model/list")
+  else if (message.method === "config/read") {
+    let config = { model: null, model_provider: null, model_providers: {} };
+    try {
+      config = JSON.parse(readFileSync(beside("user-config.json"), "utf8"));
+    } catch {
+      // No custom user config file beside modeFile: default empty config.
+    }
+    answer({ config });
+  } else if (message.method === "model/list")
     answer({
       data: [
         {

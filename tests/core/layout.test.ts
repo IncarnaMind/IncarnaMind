@@ -31,13 +31,15 @@ function describeLayout(layout: WindowLayout, names: Record<string, string>): st
             ? "Library"
             : tab.item.kind === "home"
               ? "Home"
-              : (names[
-                  tab.item.kind === "mind" || tab.item.kind === "figures"
-                    ? tab.item.mindId
-                    : tab.item.kind === "canvas"
-                      ? tab.item.canvasId
-                      : tab.item.documentId
-                ] ?? "?");
+              : tab.item.kind === "artifacts"
+                ? "Artifacts"
+                : (names[
+                    tab.item.kind === "mind" || tab.item.kind === "figures"
+                      ? tab.item.mindId
+                      : tab.item.kind === "canvas"
+                        ? tab.item.canvasId
+                        : tab.item.documentId
+                  ] ?? "?");
         return `${tab.id === group.activeTabId ? "*" : ""}${tab.pinned ? "^" : ""}${tab.preview ? "~" : ""}${name}`;
       })
       .join(" "),
@@ -160,10 +162,10 @@ describe("Tabs and groups", () => {
       change({ type: "open", item, where: { in: "side", from: mindGroup }, preview: true, behind });
 
     await intoMindGroup(report, false);
-    expect(shown(await beside(report, false))).toEqual(["*Lit review", "*Report"]);
+    expect(shown(await beside(report, false))).toEqual(["*Report", "*Lit review"]);
     await intoMindGroup(paper, true);
-    expect(shown(await beside(paper, true))).toEqual(["*Lit review", "*Report ~Paper"]);
-    expect(shown(await beside(notes, true))).toEqual(["*Lit review", "*Report ~Notes"]);
+    expect(shown(await beside(paper, true))).toEqual(["*Report ~Paper", "*Lit review"]);
+    expect(shown(await beside(notes, true))).toEqual(["*Report ~Notes", "*Lit review"]);
   });
 
   test("a Mind that isn't there doesn't open", async () => {
@@ -174,7 +176,7 @@ describe("Tabs and groups", () => {
     );
   });
 
-  test("a Citation opens its Document as a preview to the right, the focus staying in the Mind; the next replaces it", async () => {
+  test("a Citation opens its Document as a preview to the left, the focus staying in the Mind; the next replaces it", async () => {
     const { mind, change, shown, report, paper, notes } = await setUp();
     const lit = await mind("Lit review");
     const opened = await change({ type: "open", item: lit });
@@ -201,7 +203,7 @@ describe("Tabs and groups", () => {
       });
 
     let layout = await cite(report, "Parks are cooler");
-    expect(shown(layout)).toEqual(["*Lit review", "*~Report"]);
+    expect(shown(layout)).toEqual(["*~Report", "*Lit review"]);
     expect(layout.focusedGroupId).toBe(from);
     expect(layout.groups[0]?.width).toBeCloseTo(0.5);
     const preview = tabOf(layout, report).tab;
@@ -222,13 +224,13 @@ describe("Tabs and groups", () => {
     // Three Citations in a row leave one tab: the preview, showing the last.
     await cite(paper, "Cooling reaches");
     layout = await cite(notes, "Notes");
-    expect(shown(layout)).toEqual(["*Lit review", "*~Notes"]);
-    expect(layout.groups[1]?.tabs[0]?.id).toBe(preview.id);
+    expect(shown(layout)).toEqual(["*~Notes", "*Lit review"]);
+    expect(layout.groups[0]?.tabs[0]?.id).toBe(preview.id);
 
     // Kept, the next Citation opens beside it.
     layout = await change({ type: "keep", tabId: preview.id });
     layout = await cite(report, "Parks are cooler");
-    expect(shown(layout)).toEqual(["*Lit review", "Notes *~Report"]);
+    expect(shown(layout)).toEqual(["Notes *~Report", "*Lit review"]);
     const openedBefore = tabOf(layout, notes).tab.opened;
 
     // A Citation to a Document already open in another group is shown there, at its quote.
@@ -240,7 +242,7 @@ describe("Tabs and groups", () => {
       focus: false,
       place: { quote: "field" },
     });
-    expect(shown(layout)).toEqual(["*Lit review", "*Notes ~Report"]);
+    expect(shown(layout)).toEqual(["*Notes ~Report", "*Lit review"]);
     expect(tabOf(layout, notes).tab.place).toEqual({ quote: "field" });
     expect(tabOf(layout, notes).tab.opened).toBe(openedBefore + 1);
 
@@ -295,17 +297,17 @@ describe("Tabs and groups", () => {
       });
 
     let layout = await cite(mindGroup);
-    expect(shown(layout)).toEqual(["*Lit review", "*~Report"]);
+    expect(shown(layout)).toEqual(["*~Report", "*Lit review"]);
     const { group, tab } = tabOf(layout, report);
 
     // The Document's own group has the focus, as when it is read: still no second tab.
     layout = await change({ type: "focus", groupId: group.id });
     layout = await cite(group.id);
-    expect(shown(layout)).toEqual(["*Lit review", "*~Report"]);
+    expect(shown(layout)).toEqual(["*~Report", "*Lit review"]);
     expect(tabOf(layout, report).tab.opened).toBe(tab.opened + 1);
 
     layout = await cite(mindGroup, true);
-    expect(shown(layout)).toEqual(["*Lit review", "*Report"]);
+    expect(shown(layout)).toEqual(["*Report", "*Lit review"]);
     expect(tabOf(layout, report).tab.opened).toBe(tab.opened + 2);
 
     layout = await change({
@@ -314,7 +316,7 @@ describe("Tabs and groups", () => {
       where: { in: "group", groupId: mindGroup },
       preview: false,
     });
-    expect(shown(layout)).toEqual(["Lit review *Report", "*Report"]);
+    expect(shown(layout)).toEqual(["*Report", "Lit review *Report"]);
   });
 
   test("a Document not open yet opens as a preview even when Open the page keeps what it finds", async () => {
@@ -330,7 +332,7 @@ describe("Tabs and groups", () => {
       keep: true,
     });
 
-    expect(shown(layout)).toEqual(["*Lit review", "*~Paper"]);
+    expect(shown(layout)).toEqual(["*~Paper", "*Lit review"]);
   });
 
   test("a Document behind the Mind in its group moves beside it, with one tab left, its state kept and the Mind still in view", async () => {
@@ -365,7 +367,7 @@ describe("Tabs and groups", () => {
     expect(shown(layout)).toEqual(["*Lit review Report"]);
     const before = tabOf(layout, report).tab;
     layout = await cite(report);
-    expect(shown(layout)).toEqual(["*Lit review", "*Report"]);
+    expect(shown(layout)).toEqual(["*Report", "*Lit review"]);
     expect(tabsOf(layout, report)).toHaveLength(1);
     expect(tabOf(layout, report).tab.id).toBe(before.id);
     expect(tabOf(layout, report).tab.place).toEqual({ quote: "Parks are cooler" });
@@ -373,15 +375,15 @@ describe("Tabs and groups", () => {
 
     // A preview stays a preview.
     layout = await behindMind(paper, true);
-    expect(shown(layout)).toEqual(["*Lit review ~Paper", "*Report"]);
+    expect(shown(layout)).toEqual(["*Report", "*Lit review ~Paper"]);
     layout = await cite(paper);
-    expect(shown(layout)).toEqual(["*Lit review", "Report *~Paper"]);
+    expect(shown(layout)).toEqual(["Report *~Paper", "*Lit review"]);
 
     // A pinned tab stays pinned, at the left of its new group.
     layout = await behindMind(notes, false);
     layout = await change({ type: "pin", tabId: tabOf(layout, notes).tab.id, pinned: true });
     layout = await cite(notes);
-    expect(shown(layout)).toEqual(["*Lit review", "*^Notes Report ~Paper"]);
+    expect(shown(layout)).toEqual(["*^Notes Report ~Paper", "*Lit review"]);
     expect(tabsOf(layout, notes)).toHaveLength(1);
   });
 
@@ -403,7 +405,7 @@ describe("Tabs and groups", () => {
       preview: true,
     });
     layout = await change({ type: "show", tabId: tabOf(layout, lit).tab.id });
-    expect(shown(layout)).toEqual(["*Lit review ~Report", "*~Paper"]);
+    expect(shown(layout)).toEqual(["*~Paper", "*Lit review ~Report"]);
 
     layout = await change({
       type: "open",
@@ -412,7 +414,7 @@ describe("Tabs and groups", () => {
       preview: true,
       focus: false,
     });
-    expect(shown(layout)).toEqual(["*Lit review", "*~Report"]);
+    expect(shown(layout)).toEqual(["*~Report", "*Lit review"]);
 
     // From a list: the Mind's group is the focused one, and a Document behind the Mind still moves.
     layout = await change({
@@ -423,7 +425,7 @@ describe("Tabs and groups", () => {
     });
     layout = await change({ type: "show", tabId: tabOf(layout, lit).tab.id });
     layout = await change({ type: "open", item: paper, where: { in: "beside" }, preview: true });
-    expect(shown(layout)).toEqual(["*Lit review", "~Report *Paper"]);
+    expect(shown(layout)).toEqual(["~Report *Paper", "*Lit review"]);
   });
 
   test("Documents from a list open beside the Mind, or in the group showing a Document; the Library has one tab", async () => {
@@ -436,18 +438,18 @@ describe("Tabs and groups", () => {
       where: { in: "beside" },
       preview: true,
     });
-    expect(shown(layout)).toEqual(["*Draft", "*~Report"]);
-    expect(focusedIndex(layout)).toBe(1);
+    expect(shown(layout)).toEqual(["*~Report", "*Draft"]);
+    expect(focusedIndex(layout)).toBe(0);
     // The focused group shows a Document: the next one replaces its preview there.
     layout = await change({ type: "open", item: paper, where: { in: "beside" }, preview: true });
-    expect(shown(layout)).toEqual(["*Draft", "*~Paper"]);
+    expect(shown(layout)).toEqual(["*~Paper", "*Draft"]);
 
     layout = await change({ type: "open", item: { kind: "library" } });
-    expect(shown(layout)).toEqual(["*Draft", "~Paper *Library"]);
-    layout = await change({ type: "focus", groupId: layout.groups[0]?.id as string });
+    expect(shown(layout)).toEqual(["~Paper *Library", "*Draft"]);
+    layout = await change({ type: "focus", groupId: layout.groups[1]?.id as string });
     layout = await change({ type: "open", item: { kind: "library" }, where: { in: "side" } });
-    expect(shown(layout)).toEqual(["*Draft", "~Paper *Library"]);
-    expect(focusedIndex(layout)).toBe(1);
+    expect(shown(layout)).toEqual(["~Paper *Library", "*Draft"]);
+    expect(focusedIndex(layout)).toBe(0);
   });
 
   test("tabs move between groups and split off new ones, three at most; a group whose last tab goes goes too", async () => {
@@ -579,14 +581,14 @@ describe("Tabs and groups", () => {
     const draft = await mind("Draft");
     let layout = await change({ type: "open", item: draft });
     layout = await change({ type: "open", item: report, where: { in: "side" }, focus: false });
-    expect(shown(layout)).toEqual(["*Draft", "*Report"]);
+    expect(shown(layout)).toEqual(["*Report", "*Draft"]);
 
     layout = await change({ type: "close", tabId: tabOf(layout, draft).tab.id });
     expect(shown(layout)).toEqual(["*Report"]);
     layout = await change({ type: "reopen" });
 
-    expect(shown(layout)).toEqual(["*Draft", "*Report"]);
-    expect(focusedIndex(layout)).toBe(0);
+    expect(shown(layout)).toEqual(["*Report", "*Draft"]);
+    expect(focusedIndex(layout)).toBe(1);
   });
 
   test("a closed tab opened again since is shown on reopening, not doubled; a closed copy still comes back", async () => {
@@ -731,7 +733,7 @@ describe("Tabs and groups", () => {
     await change({ type: "open", item: alpha });
     await change({ type: "open", item: beta });
     await change({ type: "open", item: report, where: { in: "side" } });
-    expect(shown(await core.getLayout(WINDOW))).toEqual(["Alpha *Beta", "*Report"]);
+    expect(shown(await core.getLayout(WINDOW))).toEqual(["*Report", "Alpha *Beta"]);
 
     if (alpha.kind !== "mind" || beta.kind !== "mind") throw new Error("Minds.");
     await core.deleteMind(alpha.mindId);
@@ -746,7 +748,7 @@ describe("Tabs and groups", () => {
       ],
       { reopen: true },
     );
-    expect(shown(await core.getLayout(WINDOW))).toEqual(["Alpha *Beta", "*Report"]);
+    expect(shown(await core.getLayout(WINDOW))).toEqual(["*Report", "Alpha *Beta"]);
   });
 
   test("Minds restored together come back with their groups in the order the groups had", async () => {
@@ -861,14 +863,14 @@ describe("Tabs and groups", () => {
     await change({ type: "open", item: paper, where: { in: "group" }, preview: true });
     layout = await change({ type: "resize", widths: [600, 400] });
     const before = shown(layout);
-    expect(before).toEqual(["*^Beta Alpha", "Report *~Paper"]);
+    expect(before).toEqual(["Report *~Paper", "*^Beta Alpha"]);
     core.close();
 
     const restarted = startCore(dataDir);
     const after = await restarted.getLayout(WINDOW);
     expect(describeLayout(after, names)).toEqual(before);
     expect(after.groups.map((group) => group.width)).toEqual([0.6, 0.4]);
-    expect(focusedIndex(after)).toBe(1);
+    expect(focusedIndex(after)).toBe(0);
     expect(tabOf(after, report).tab.place).toEqual({ pageFrom: 2, quote: "Parks" });
 
     if (alpha.kind !== "mind" || paper.kind !== "document") throw new Error("Kinds.");
@@ -877,7 +879,7 @@ describe("Tabs and groups", () => {
     restarted.close();
 
     const again = startCore(dataDir);
-    expect(describeLayout(await again.getLayout(WINDOW), names)).toEqual(["*^Beta", "*Report"]);
+    expect(describeLayout(await again.getLayout(WINDOW), names)).toEqual(["*Report", "*^Beta"]);
   });
 
   test("a Canvas's tab survives a restart, and a deleted Canvas leaves none behind (#3406)", async () => {

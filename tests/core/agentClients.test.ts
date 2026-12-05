@@ -434,7 +434,7 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(clientWaitsForToolsListed("gemini-cli")).toBe(false);
     expect(clientWaitsForToolsListed("claude-code")).toBe(false);
     expect(clientWaitsForToolsListed("codex")).toBe(false);
-    expect(clientWaitsForToolsListed("opencode")).toBe(false);
+    expect(clientWaitsForToolsListed("opencode")).toBe(true);
     expect(clientWaitsForToolsListed(null)).toBe(false);
 
     expect(isCommandLineProgram("kimi-code")).toBe(true);
@@ -447,7 +447,6 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(isCommandLineProgram("codex")).toBe(false);
     expect(isCommandLineProgram("other")).toBe(false);
 
-    // Ask-elsewhere line is decided by whether a non-chat client runs in a Note, never by CLI-ness alone.
     expect(asksOutsideNote("claude-code")).toBe(false);
     expect(asksOutsideNote("codex")).toBe(false);
     expect(asksOutsideNote("opencode")).toBe(false);
@@ -455,8 +454,10 @@ describe("IncarnaMind's entry read back from a settings file, in each format", (
     expect(asksOutsideNote("kimi-code")).toBe(false);
     expect(asksOutsideNote("claude-desktop")).toBe(false);
     expect(asksOutsideNote("workbuddy")).toBe(false);
-    expect(asksOutsideNote("other")).toBe(false);
-    expect(asksOutsideNote(null)).toBe(false);
+    expect(asksOutsideNote("other")).toBe(true);
+    expect(asksOutsideNote("goose")).toBe(true);
+    expect(asksOutsideNote(null)).toBe(true);
+    expect(asksOutsideNote(undefined)).toBe(false);
     expect(asksOutsideNote("gemini-cli")).toBe(true);
     expect(asksOutsideNote("cursor")).toBe(true);
     expect(asksOutsideNote("cline")).toBe(true);

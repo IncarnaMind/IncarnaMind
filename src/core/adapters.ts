@@ -27,6 +27,7 @@ import type { NoteConversationClientId } from "./agents/clients";
 import type { AnswerEngine } from "./answers/engine";
 import type {
   AgentLaunch,
+  AgentToolName,
   AudioSource,
   CallWatchProblem,
   CopilotProfileId,
@@ -1408,6 +1409,8 @@ export interface CoreAdapters {
     openLink?(url: string): Promise<void>;
     /** Reaches a mounted editable Note editor in the host window for lossless agent writes (#3839). */
     openNoteEditor?: OpenNoteEditor;
+    /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
+    beforeCall?(tool: AgentToolName, summary: string): Promise<void> | void;
   };
   /** Runs the built-in embedding model (see `Embedder`). */
   embedder: Embedder;
@@ -1533,6 +1536,11 @@ export interface CoreAdapters {
    * it is still waiting for it (#3677). Defaults to 30 seconds; tests shorten it.
    */
   ownAiQuietMs?: number;
+  /**
+   * How often windows hear working updates of a Note's conversation at most. Defaults to 200 ms;
+   * tests shorten it.
+   */
+  ownAiTellMs?: number;
   /**
    * How long a Note's check on the User's own AI may take, all its runs side by side together
    * (#3946). Defaults to 15 minutes, as long as one run may; tests shorten it.
@@ -1854,6 +1862,8 @@ export type OwnAiFailure =
    * doesn't help.
    */
   | "unusable-path"
+  /** The command-line program is no longer installed on this computer. */
+  | "missing"
   | "other";
 
 /**
@@ -1867,14 +1877,15 @@ export type OwnAiProgress =
   | { kind: "compacting" }
   | { kind: "compacted" }
   | { kind: "said"; text: string }
-  /** A call of IncarnaMind's server as it starts, and its input once it is written whole. */
+  /** A call of IncarnaMind's server as it starts, receives input or ends. */
   | {
       kind: "tool";
       name: string;
       id?: string;
       input?: Record<string, unknown>;
       inputLength?: number;
-      result?: { failed?: true };
+      done?: true;
+      failed?: true;
     }
   /**
    * The AI thinks. `text`: the summary of its thinking so far, in its own words, where the agent
@@ -1907,6 +1918,7 @@ export type OwnAiProgress =
       kind: "own";
       id: string;
       action: NoteAction;
+      preview?: true;
       state: "going" | "done" | "failed" | "refused";
       output?: string;
       /** True when IncarnaMind's per-program exempt list treats this tool as reading nothing outside the conversation (#4050). */
@@ -1937,6 +1949,13 @@ export type OwnAiProgress =
    */
   | { kind: "outside" };
 
+/** Details reported by the User's own AI when a plan or API key hits its usage limit. */
+export interface OwnAiLimit {
+  kind?: "plan" | "key";
+  /** ISO 8601 UTC timestamp when the limit resets, if the program gave one. */
+  resetsAt?: string;
+}
+
 /** How a run of the User's own AI ended, or one of its requests before the last (#3765). */
 export type OwnAiEnd =
   | {
@@ -1960,8 +1979,9 @@ export type OwnAiEnd =
        * them, or a limit while work in the background still ran. The words aren't its answer.
        */
       endedBy?: OwnAiFailure;
+      endedLimit?: OwnAiLimit;
     }
-  | { kind: "failed"; reason: OwnAiFailure };
+  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit };
 
 /**
  * What a run with its own abilities asks before it does something with a tool of its own (#3653):
@@ -1991,6 +2011,13 @@ export interface OwnAiModel {
  * The User's own command-line AI, started once for a job the User pressed, with no window and no
  * chat kept (ADR-0032). The desktop app runs Claude Code and Codex (src/main/ownAi.ts).
  */
+/** A prompt handed to a running agent: either ready text or a lazy builder evaluated at delivery (#4059). */
+export type OwnAiPrompt = string | (() => string);
+
+/** Evaluates a lazy or static agent prompt right when the adapter sends it (#4059). */
+export const resolveOwnAiPrompt = (prompt: OwnAiPrompt): string =>
+  typeof prompt === "function" ? prompt() : prompt;
+
 export interface OwnAiRunner {
   /** Whether the agent's command is on this computer, found without starting anything of it. */
   installed(client: OwnAiClient): Promise<boolean>;
@@ -1999,7 +2026,38 @@ export interface OwnAiRunner {
    * run's `modes`; where it doesn't, the agent keeps the User's own settings for it.
    */
   choosesModes(client: OwnAiClient): boolean;
-  status(client: OwnAiClient): Promise<OwnAiStatus>;
+  status(
+    client: OwnAiClient,
+    warm?: {
+      server: AgentLaunch;
+      leaseKey: string;
+      instructions: string;
+      conversationKey?: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<OwnAiStatus>;
+  /**
+   * Whether the remembered preflight for `client` still matches the current launch environment
+   * and resolved executable on disk (cheap filesystem check, no subprocesses). When false,
+   * cached preflight for `client` has been invalidated so the next check re-probes it.
+   */
+  preflightFresh?(client: OwnAiClient): Promise<boolean>;
+  /**
+   * Clears remembered installed/version/sign-in preflight checks for `client` (or every program
+   * when omitted) so the next request rechecks.
+   */
+  invalidatePreflight?(client?: OwnAiClient): void;
+  /**
+   * Stops warm conversation processes/pooled servers for `client` (or all programs when omitted),
+   * optionally narrowed to a single `conversationKey`.
+   */
+  closeWarm?(client?: OwnAiClient, conversationKey?: string): Promise<void>;
+  /**
+   * Whether a live, idle warm process or pooled server is still retained for
+   * `(client, conversationKey, leaseKey)`. Used after a turn ends or stops so the core keeps a
+   * warm MCP lease only while the adapter actually kept its process warm.
+   */
+  hasWarm?(client: OwnAiClient, conversationKey: string, leaseKey: string): boolean;
   /**
    * One run, resolved when it ends. `server`: IncarnaMind's server as the agent starts it, with a
    * grant; `tools`: the only ones of it the agent may call, or all of them; `instructions`:
@@ -2011,6 +2069,8 @@ export interface OwnAiRunner {
   run(request: {
     client: OwnAiClient;
     server: AgentLaunch;
+    /** Identifies a warm turn-gated MCP lease when reusing a warm conversation process or server pool. */
+    leaseKey?: string;
     /**
      * Resolves once IncarnaMind's grant server finishes answering `tools/list` after this call
      * subscribes, so agents whose MCP servers connect asynchronously can wait before sending a
@@ -2032,16 +2092,22 @@ export interface OwnAiRunner {
        * (#3765), each with an id its "taken" step names. The agent takes them in order, at its next
        * step or once its reply ends, and the run goes on until each one has its answer.
        */
-      meanwhile?(send: (id: string, prompt: string) => void): void;
+      meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
     };
     instructions: string;
     prompt: string;
+    /** Optional lazy prompt builder evaluated right when the adapter delivers the initial turn (#4059). */
+    deliverPrompt?: () => string;
     /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
     buildPrompt?(): string;
     /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
     onProgramVersion?(version: string | null): void;
-    /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043). */
-    onOutputTruncated?(): void;
+    /** Reports whether the active tool-call delivery path is verified to carry a larger part without cutting it (#3948). */
+    onPartDelivery?(verified: boolean): void;
+    /** Called once all open Codex tool calls and yielded cells settle cleanly without truncation (#3948). */
+    onDeliverySettled?(): void;
+    /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043, #3948). */
+    onOutputTruncated?(keptFraction?: number): void;
     conversation?: { key: string; sessionId: string; resume: boolean };
     /** One of the values a run's "models" step gave; absent: the agent's own default. */
     model?: string;

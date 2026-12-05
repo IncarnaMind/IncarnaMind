@@ -39,6 +39,18 @@ import { analysisReport } from "./report";
 
 const ANALYSIS_PROVIDER: ToolProviderInfo = { kind: "analysis", id: "analysis", name: "Analysis" };
 
+/** Document table or sheet coverage read by one `run_analysis` call (#3977). */
+export interface AnalysisCodeRead {
+  documentId: string;
+  contentHash: string;
+  /** Sheet name (`""` for CSV / single unnamed sheet), or null for a table inside a prose Document. */
+  sheet: string | null;
+  /** Non-empty visible sheet names of the workbook (`[""]` for CSV), or null for a prose table. */
+  requiredSheets: readonly string[] | null;
+  /** True only when the whole sheet ran cleanly without range bounds, cut rows, unread sheets, or unknown unread parts. */
+  wholeSheet: boolean;
+}
+
 export interface AnalysisToolOptions {
   runtime: AnalysisRuntime;
   /**
@@ -66,6 +78,8 @@ export interface AnalysisToolOptions {
   library?(list: string): LibraryList | null;
   /** The Library's lists a run read, told with the run. */
   readLibrary?(analysis: AnswerAnalysis, lists: readonly string[]): void;
+  /** Document table/sheet coverage read by this run (#3977). */
+  readCode?(analysis: AnswerAnalysis, reads: readonly AnalysisCodeRead[]): void;
   /**
    * Reads a spreadsheet or CSV Document whole off the main thread when its indexed Units don't
    * cover the requested sheet or rows (#3962).
@@ -143,6 +157,7 @@ interface WorkbookRunMeta {
   unread: UnreadParts | null;
   unknown: boolean;
   atWholeLimit: boolean;
+  ranged: boolean;
 }
 
 type Read =
@@ -380,6 +395,12 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
     const { source, units } = found;
     const parsed = parseRange(text(given.range) || undefined);
     if (!parsed.ok) return { ok: false, problem: parsed.problem };
+    const ranged = !(
+      parsed.bounds.firstRow === 1 &&
+      parsed.bounds.lastRow === null &&
+      parsed.bounds.firstColumn === 0 &&
+      parsed.bounds.lastColumn === null
+    );
     const sheets = sheetsOf(units);
     const isTableFile = source.documentKind === "xlsx" || source.documentKind === "csv";
     if (sheets.length === 0 && !isTableFile) return documentTableInput(name, given, source, units);
@@ -476,6 +497,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
           unread: remainingUnread,
           unknown: false,
           atWholeLimit: true,
+          ranged,
         },
       };
     };
@@ -541,6 +563,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         unread: remainingParts,
         unknown: unreadUnknown,
         atWholeLimit: false,
+        ranged,
       },
     };
   };
@@ -680,6 +703,47 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         analysis,
         ok.flatMap((read) => (read.library ? [read.library] : [])),
       );
+      if (options.readCode) {
+        const codeReads: AnalysisCodeRead[] = [];
+        for (const read of ok) {
+          if (read.record?.kind !== "range") continue;
+          const { documentId, contentHash } = read.record.citation;
+          if (!read.workbook) {
+            codeReads.push({
+              documentId,
+              contentHash,
+              sheet: null,
+              requiredSheets: null,
+              wholeSheet: false,
+            });
+            continue;
+          }
+          const sheetKey = read.workbook.sheetRead ?? "";
+          const requiredSheets =
+            read.workbook.sheets.length > 0
+              ? read.workbook.sheets.filter((each) => !each.empty).map((each) => each.name)
+              : [""];
+          const sheetRowsCut =
+            read.record.cut ||
+            (read.workbook.unread?.rowsCut.some((each) => each.sheet === sheetKey) ?? false);
+          const hasUnreadSheets = (read.workbook.unread?.sheetsNotRead.length ?? 0) > 0;
+          const wholeSheet =
+            usable &&
+            !read.workbook.ranged &&
+            !sheetRowsCut &&
+            !read.workbook.unknown &&
+            !hasUnreadSheets &&
+            requiredSheets.length > 0;
+          codeReads.push({
+            documentId,
+            contentHash,
+            sheet: sheetKey,
+            requiredSheets,
+            wholeSheet,
+          });
+        }
+        options.readCode(analysis, codeReads);
+      }
       options.ran(toolCallId, analysis);
       const lists = ok.flatMap(({ library, job }) =>
         library && job.kind === "table"

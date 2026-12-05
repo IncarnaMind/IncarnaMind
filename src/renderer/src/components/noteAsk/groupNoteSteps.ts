@@ -288,6 +288,5 @@ export function liveReadRun(
     const summary = doing.summary || lastTrailing?.summary || "";
     return { count, summary };
   }
-
   return null;
 }

@@ -488,12 +488,12 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   });
   expect(label).toMatchObject({ size: "12px", weight: "400" });
   expect(label.spread).toBeLessThan(24);
-  // A tab of its own in the group beside the meeting's Mind, which stays where it was.
+  // A tab of its own in the group left of the meeting's Mind, which stays where it was.
   await expect(window.getByTestId("tab-group")).toHaveCount(2);
-  const mindGroup = await window.getByTestId("tab-group").first().boundingBox();
+  const mindGroup = await window.getByTestId("tab-group").nth(1).boundingBox();
   const transcriptBox = await transcript.boundingBox();
   if (!mindGroup || !transcriptBox) throw new Error("The groups aren't drawn.");
-  expect(transcriptBox.x).toBeGreaterThanOrEqual(mindGroup.x + mindGroup.width - 1);
+  expect(transcriptBox.x + transcriptBox.width).toBeLessThanOrEqual(mindGroup.x + 1);
   await expect(control).toHaveAttribute("data-status", "recording");
   await shot(window, "meeting-transcript-wide-en");
   // A narrow window shows its groups merged: the Transcript is the tab after the Mind's.

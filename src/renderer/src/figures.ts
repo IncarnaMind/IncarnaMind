@@ -39,6 +39,18 @@ export function useFigureSchedule(
 ): FigureSchedule | null {
   const documents = useAppStore((state) => state.documents);
   const mind = useAppStore((state) => state.minds.find((each) => each.id === mindId));
+  const wallKey = useAppStore((state) => {
+    const groups = (state.library?.groups ?? [])
+      .filter((group) => group.keepInside)
+      .map((group) => `${group.id}:${group.name}`)
+      .sort()
+      .join(",");
+    const walls = Object.entries(state.library?.documentWalls ?? {})
+      .map(([docId, wall]) => `${docId}:${wall.wallId}`)
+      .sort()
+      .join(",");
+    return `${groups}|${walls}`;
+  });
   const [read, setRead] = useState<{ doc: Y.Doc; schedule: FigureSchedule } | null>(null);
   // The last schedule the core gave, shown or not: the next is asked for as a change to it.
   const given = useRef<{ mindId: string; token: string; schedule: FigureSchedule } | null>(null);
@@ -123,7 +135,7 @@ export function useFigureSchedule(
       blocks.unobserveDeep(scheduleRefresh);
       marks.unobserve(refresh);
     };
-  }, [mindId, doc, documents, mind?.folderId, mind?.title, settleMs, deferInitial]);
+  }, [mindId, doc, documents, mind?.folderId, mind?.title, wallKey, settleMs, deferInitial]);
   return read?.doc === doc ? (read?.schedule ?? null) : null;
 }
 

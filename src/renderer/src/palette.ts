@@ -685,7 +685,7 @@ export async function runItem(
       }
       store.openDocument(
         { documentId: item.documentId, ...atPassage(item) },
-        { as: inTab ? "here" : "list" },
+        { as: inTab ? "here" : "list", focus: true },
       );
       return;
     case "annotation":
@@ -697,7 +697,7 @@ export async function runItem(
             pageTo: item.pageTo ?? item.pageFrom,
           }),
         },
-        { as: inTab ? "here" : "list" },
+        { as: inTab ? "here" : "list", focus: true },
       );
       {
         const tab = viewerTabOf(item.documentId);

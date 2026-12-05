@@ -382,6 +382,13 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
             { kind: "call", tool: "read_passages", summary: "Corrupt scan.pdf", done: false },
             readStep("doc-2", "Report 2"),
             {
+              kind: "call",
+              tool: "propose_changes",
+              summary: "",
+              done: false,
+              writeProblem: "too-long",
+            },
+            {
               kind: "own",
               action: { kind: "command", value: "python3 totals.py" },
               failed: true,
@@ -407,6 +414,9 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     const visibleFailures = container.querySelector('[data-testid="note-column-failed-steps"]');
     expect(visibleFailures?.textContent).toContain("Couldn’t read “Corrupt scan.pdf”");
+    expect(visibleFailures?.textContent).toContain(
+      "Couldn’t change the note. The AI sent too much text at once. Ask it to write one section at a time.",
+    );
     expect(visibleFailures?.textContent).toContain("Couldn’t finish a command");
     expect(visibleFailures?.textContent).not.toContain("python3 totals.py");
     expect(
@@ -436,6 +446,9 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     });
     const zhFailures = container.querySelector('[data-testid="note-column-failed-steps"]');
     expect(zhFailures?.textContent).toContain("无法读取“Corrupt scan.pdf”");
+    expect(zhFailures?.textContent).toContain(
+      "未能修改笔记。AI 一次发来的文字太多。可以让 AI 分章节写入。",
+    );
     expect(zhFailures?.textContent).toContain("命令未能完成");
     expect(zhFailures?.textContent).not.toContain("失败");
     expect(zhFailures?.textContent).not.toContain("python3 totals.py");
@@ -847,7 +860,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(notices).toHaveLength(2);
     for (const notice of notices) {
       expect(notice.textContent).toBe(
-        "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+        "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
       );
       expect(notice.previousElementSibling?.getAttribute("data-testid")).toBe(
         "note-column-command-code",
@@ -859,7 +872,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       setLanguage("zh-CN");
     });
     expect(container.querySelector('[data-testid="own-first"]')?.textContent).toBe(
-      "Claude Code 在这里也会按自己的设置使用自己的工具，IncarnaMind 看不到，也无法撤销。",
+      "你可以查看 Claude Code 自行调用工具的步骤，IncarnaMind 无法限制或撤销这些操作。",
     );
   });
 
@@ -907,7 +920,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     const notices = [...(list?.querySelectorAll('[data-testid="own-first"]') ?? [])];
     expect(notices).toHaveLength(1);
     expect(notices[0]?.textContent).toBe(
-      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
     );
     // Must be the VERY LAST item in the list (never between rows).
     expect(list?.lastElementChild?.querySelector('[data-testid="own-first"]')).toBe(notices[0]);
@@ -977,7 +990,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
                 kind: "pptx",
                 title: "Board review",
                 version: 2,
-                status: "checked",
+                status: "not-checked",
                 why: null,
               },
             },
@@ -1023,13 +1036,14 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     await renderTurns([turn]);
     const cards = [...container.querySelectorAll('[data-testid="note-column-saved"]')];
     expect(cards).toHaveLength(3);
-    // Card 0: save_as_word (.docx extension stripped to match handed-over cards)
+    // Card 0: save_as_word (.docx extension stripped, Show in Finder inside More menu)
     expect(cards[0]?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour brief");
-    expect(cards[0]?.querySelector('[data-testid="note-column-saved-show"]')).not.toBeNull();
-    // Card 1: deduplicated Board review (v2, Check opens m-v2)
+    expect(cards[0]?.querySelector('[data-testid="note-column-saved-more"]')).not.toBeNull();
+    // Card 1: deduplicated Board review (v2, Check opens m-v2, More menu present)
     expect(cards[1]?.getAttribute("data-handed-file")).toBe("f-deck");
     expect(cards[1]?.textContent).toContain("Board review");
     expect(cards[1]?.querySelector('[data-testid="note-column-saved-check"]')).not.toBeNull();
+    expect(cards[1]?.querySelector('[data-testid="note-column-saved-more"]')).not.toBeNull();
     const openMind = vi.fn();
     useAppStore.setState({ openMind });
     await act(async () => {
@@ -1571,6 +1585,234 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     },
   );
 
+  test("renders persisted steps, worked duration, and reading coverage line across reload in EN and zh-CN with unread breakdown on press", async () => {
+    setLanguage("en");
+    const openDocument = vi.fn().mockResolvedValue(null);
+    useAppStore.setState({
+      documents: [
+        {
+          id: "doc-unread-1",
+          name: "Berth 7 Inspection.pdf",
+          folderId: null,
+          kind: "pdf",
+          status: "ready",
+          fileStatus: "ok",
+          filePath: "/tmp/berth7.pdf",
+          contentHash: "h1",
+          createdAt: "2026-11-29T10:00:00.000Z",
+          updatedAt: "2026-11-29T10:00:00.000Z",
+        } as never,
+      ],
+      openDocument,
+    });
+
+    const incompleteTurn = makeTurn("turn-reading-incomplete", {
+      outcome: "landed",
+      reply: "Here are the main findings.",
+      steps: [
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "Q1 Report.pdf",
+          documentId: "doc-read-1",
+        },
+        {
+          kind: "call",
+          tool: "search",
+          summary: "tariff increase",
+          done: true,
+        },
+      ],
+      workedMs: 9_000,
+      reading: {
+        kind: "scope",
+        total: 6,
+        read: 2,
+        readThisTurn: 2,
+        readEarlier: 0,
+        partial: 1,
+        searched: 1,
+        untouched: 2,
+        searchedSet: true,
+        documents: [
+          { documentId: "doc-unread-1", name: "Berth 7 Inspection.pdf", state: "untouched" },
+          { documentId: "doc-unread-2", name: "Q4 Customs Log.pdf", state: "untouched" },
+          { documentId: "doc-searched-1", name: "Tariff Memo.md", state: "searched" },
+          {
+            documentId: "doc-partial-1",
+            name: "Annual Ledger.xlsx",
+            state: "partial",
+            via: "code",
+          },
+          { documentId: "doc-read-1", name: "Q1 Report.pdf", state: "read" },
+          { documentId: "doc-read-2", name: "Q2 Report.pdf", state: "read" },
+        ],
+      },
+    });
+    const allReadTurn = makeTurn("turn-reading-all", {
+      outcome: "landed",
+      reply: "All four documents match.",
+      workedMs: 4_000,
+      reading: {
+        kind: "scope",
+        total: 4,
+        read: 4,
+        readThisTurn: 4,
+        readEarlier: 0,
+        partial: 0,
+        searched: 0,
+        untouched: 0,
+        searchedSet: false,
+        documents: [
+          { documentId: "d1", name: "Doc 1.md", state: "read" },
+          { documentId: "d2", name: "Doc 2.md", state: "read" },
+          { documentId: "d3", name: "Doc 3.md", state: "read" },
+          { documentId: "d4", name: "Doc 4.md", state: "read" },
+        ],
+      },
+    });
+    const singleReadTurn = makeTurn("turn-reading-single", {
+      outcome: "landed",
+      reply: "Read the single document.",
+      workedMs: 2_000,
+      reading: {
+        kind: "scope",
+        total: 1,
+        read: 1,
+        readThisTurn: 1,
+        readEarlier: 0,
+        partial: 0,
+        searched: 0,
+        untouched: 0,
+        searchedSet: false,
+        documents: [{ documentId: "d-only", name: "Solo.md", state: "read" }],
+      },
+    });
+
+    // Empty in-memory trails (simulating full restart): persisted steps, Worked for 9s, and reading lines all render.
+    await renderTurns([incompleteTurn, allReadTurn, singleReadTurn]);
+
+    const turns = container.querySelectorAll('[data-testid="note-column-turn"]');
+    expect(turns).toHaveLength(3);
+    expect(
+      turns[0]?.querySelector('[data-testid="note-column-steps-toggle"]')?.textContent,
+    ).toContain("Worked for 9s");
+    const reading0 = turns[0]?.querySelector('[data-testid="note-column-reading"]');
+    expect(reading0?.hasAttribute("data-incomplete")).toBe(true);
+    expect(reading0?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent).toBe(
+      "Read 2 of 6 Documents · 1 in part · 1 only searched · 2 not read",
+    );
+
+    const reading1 = turns[1]?.querySelector('[data-testid="note-column-reading"]');
+    expect(reading1?.hasAttribute("data-incomplete")).toBe(false);
+    expect(reading1?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent).toBe(
+      "Read all 4 Documents",
+    );
+
+    // Single-Document full read hides the reading line.
+    expect(turns[2]?.querySelector('[data-testid="note-column-reading"]')).toBeNull();
+
+    // Pressing the incomplete reading line opens the breakdown with unread groups first, opens live doc, and Esc closes.
+    const toggle = reading0?.querySelector(
+      '[data-testid="note-column-reading-toggle"]',
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      toggle?.click();
+    });
+    const list = reading0?.querySelector('[data-testid="note-column-reading-list"]');
+    expect(list).not.toBeNull();
+    const groups = [...(list?.querySelectorAll(".note-column-reading-group") ?? [])].map((el) =>
+      el.getAttribute("data-group"),
+    );
+    expect(groups).toEqual(["untouched", "searched", "partial", "read"]);
+
+    const docBtn = list?.querySelector(
+      '[data-testid="note-column-reading-doc"][data-document-id="doc-unread-1"]',
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      docBtn?.click();
+    });
+    expect(openDocument).toHaveBeenCalledWith({ documentId: "doc-unread-1" });
+
+    await act(async () => {
+      const esc = Object.assign(new Event("keydown", { bubbles: true, cancelable: true }), {
+        key: "Escape",
+      });
+      list?.dispatchEvent(esc);
+    });
+    expect(reading0?.querySelector('[data-testid="note-column-reading-list"]')).toBeNull();
+
+    // Switch to zh-CN and verify copy follows docs/agents/zh-CN.md spacing and terminology.
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(turns[0]?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent).toBe(
+      "完整阅读 2/6 个文档 · 1 个仅读部分 · 1 个仅搜索 · 2 个未读",
+    );
+    expect(turns[1]?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent).toBe(
+      "已完整阅读全部 4 个文档",
+    );
+
+    // Reading line also appears when reply is empty or when the run stopped mid-way.
+    setLanguage("en");
+    const stoppedAndEmpty: NoteTurn[] = [
+      makeTurn("turn-empty-reply", {
+        outcome: "landed",
+        reply: "",
+        changedCount: 1,
+        workedMs: 5_000,
+        reading: {
+          kind: "scope",
+          total: 5,
+          read: 2,
+          readThisTurn: 2,
+          readEarlier: 0,
+          partial: 0,
+          searched: 0,
+          untouched: 3,
+          searchedSet: false,
+          documents: [
+            { documentId: "u1", name: "Unread 1.md", state: "untouched" },
+            { documentId: "u2", name: "Unread 2.md", state: "untouched" },
+            { documentId: "u3", name: "Unread 3.md", state: "untouched" },
+            { documentId: "r1", name: "Read 1.md", state: "read" },
+            { documentId: "r2", name: "Read 2.md", state: "read" },
+          ],
+        },
+      }),
+      makeTurn("turn-stopped-reading", {
+        outcome: "stopped",
+        reply: "",
+        workedMs: 3_000,
+        reading: {
+          kind: "scope",
+          total: 4,
+          read: 1,
+          readThisTurn: 1,
+          readEarlier: 0,
+          partial: 1,
+          searched: 0,
+          untouched: 2,
+          searchedSet: false,
+          documents: [
+            { documentId: "s1", name: "Stopped U1.md", state: "untouched" },
+            { documentId: "s2", name: "Stopped U2.md", state: "untouched" },
+            { documentId: "s3", name: "Stopped P1.md", state: "partial" },
+            { documentId: "s4", name: "Stopped R1.md", state: "read" },
+          ],
+        },
+      }),
+    ];
+    await renderTurns(stoppedAndEmpty);
+    const rendered = container.querySelectorAll('[data-testid="note-column-turn"]');
+    expect(
+      rendered[0]?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent,
+    ).toBe("Read 2 of 5 Documents · 3 not read");
+    expect(
+      rendered[1]?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent,
+    ).toBe("Read 1 of 4 Documents · 1 in part · 2 not read");
+  });
+
   // protects=a finished reply shows the shared Note card for own-Note and other-Note changes across reload, keeps waiting counts live and strictly turn-scoped (dropping as the User accepts/rejects and saying what changed at zero), deduplicates per Note, opens at the first application's surviving Block else Note top (never the old cursor), handles removals, disables when deleted, and follows docs/agents/zh-CN.md 个段落; fails_when=an older turn inherits another turn's waiting proposals after reload, other-Note cards vanish after reload, waiting count stays static, Open overwrites first change or leaves old cursor, removals drop the card, or Chinese uses bare 段
   test("renders the shared Note card for own-Note and other-Note changes across reload, keeps waiting counts live and turn-scoped, jumps to the first surviving changed Block or Note top, and shows removal and Chinese 个段落 wording", async () => {
     const { readMindHandle } = await import("../../src/renderer/src/commands/handles");
@@ -1763,24 +2005,104 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       const turns = [...container.querySelectorAll('[data-testid="note-column-turn"]')];
       expect(turns).toHaveLength(3);
 
-      const card0 = turns[0]?.querySelector(
-        '[data-testid="note-column-made"]',
+      const card0 = turns[0]?.querySelector('[data-testid="note-column-made"]');
+      const card0Open = card0?.querySelector(
+        '[data-testid="note-column-made-open"]',
+      ) as HTMLButtonElement | null;
+      const card0Preview = card0?.querySelector(
+        '[data-testid="note-column-made-preview"]',
       ) as HTMLButtonElement | null;
       expect(card0).not.toBeNull();
-      expect(card0?.disabled).toBe(false);
+      // Preview is NOT offered when aiOutputs has no entry for this turn, while Open stays enabled.
+      expect(card0Preview?.disabled).toBe(true);
+      expect(card0?.getAttribute("data-clickable")).toBeNull();
+      expect(card0Open?.disabled).toBe(false);
       expect(card0?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour notes");
       expect(card0?.querySelector(".note-column-made-kind")?.textContent).toBe(
         "Changed 2 paragraphs",
       );
-      expect(card0?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
-      expect(turns[0]?.querySelector('[data-testid="note-column-reply"]')?.contains(card0)).toBe(
-        true,
-      );
+      expect(card0Open?.textContent).toBe("Open");
+      expect(
+        turns[0]?.querySelector('[data-testid="note-column-reply"]')?.contains(card0 ?? null),
+      ).toBe(true);
+
+      // Once aiOutputs holds the matching turn version, Preview becomes enabled and opens that version.
+      const { useAiOutputsStore } = await import("../../src/renderer/src/aiOutputsStore");
+      await act(async () => {
+        useAiOutputsStore.setState({
+          items: [
+            {
+              id: `note:${MIND_ID}`,
+              kind: "note",
+              name: "Harbour notes",
+              pairingId: "pairing-1",
+              client: "claude-code",
+              program: "Claude Code",
+              model: null,
+              createdAt: "2026-11-29T10:00:00.000Z",
+              conversation: null,
+              deleted: false,
+              versions: [
+                {
+                  id: "turn:turn-old",
+                  version: 1,
+                  name: "Harbour notes",
+                  createdAt: "2026-11-29T10:00:00.000Z",
+                  pairingId: "pairing-1",
+                  client: "claude-code",
+                  program: "Claude Code",
+                  model: null,
+                  conversation: null,
+                  turnId: "turn-old",
+                  note: {
+                    mindId: MIND_ID,
+                    turnId: "turn-old",
+                    created: false,
+                    changedCount: 2,
+                    waitingCount: 0,
+                    firstBlockId: "b-2",
+                    requests: ["req-old"],
+                    hasSnapshot: false,
+                  },
+                },
+              ],
+              note: {
+                mindId: MIND_ID,
+                turnId: "turn-old",
+                created: false,
+                changedCount: 2,
+                waitingCount: 0,
+                firstBlockId: "b-2",
+                requests: ["req-old"],
+                hasSnapshot: false,
+              },
+            },
+          ],
+          loaded: true,
+          conversationPreview: null,
+        });
+      });
+      const card0Indexed = container.querySelector('[data-testid="note-column-made"]');
+      const card0IndexedPreview = card0Indexed?.querySelector(
+        '[data-testid="note-column-made-preview"]',
+      ) as HTMLButtonElement | null;
+      expect(card0IndexedPreview?.disabled).toBe(false);
+      expect(card0Indexed?.getAttribute("data-clickable")).toBe("true");
+      await act(async () => {
+        card0IndexedPreview?.click();
+      });
+      expect(useAiOutputsStore.getState().conversationPreview).toEqual({
+        outputId: `note:${MIND_ID}`,
+        version: 1,
+      });
+      await act(async () => {
+        useAiOutputsStore.setState({ items: [], loaded: false, conversationPreview: null });
+      });
 
       // Clicking Open on older resolved turn jumps to b-2, NEVER selecting newer turn's proposal on b-3.
       await act(async () => setColumnOpen(true));
       await act(async () => {
-        card0?.click();
+        card0Open?.click();
         flushFrames();
       });
       expect(useNoteColumns.getState().open).toBe(false);
@@ -1788,12 +2110,13 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-2");
 
       // Newer waiting turn shows its own 2 live waiting proposals and Open jumps to b-3.
-      const card2 = turns[2]?.querySelector(
-        '[data-testid="note-column-made"]',
+      const card2 = turns[2]?.querySelector('[data-testid="note-column-made"]');
+      const card2Open = card2?.querySelector(
+        '[data-testid="note-column-made-open"]',
       ) as HTMLButtonElement | null;
       expect(card2?.querySelector(".note-column-made-kind")?.textContent).toBe("2 changes wait");
       await act(async () => {
-        card2?.click();
+        card2Open?.click();
         flushFrames();
       });
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-3");
@@ -2035,19 +2358,19 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         ],
       });
       await renderTurns([firstWinsTurn, survivingFallbackTurn, allGoneTurn]);
-      const navCards = [
-        ...container.querySelectorAll<HTMLButtonElement>('[data-testid="note-column-made"]'),
+      const navOpens = [
+        ...container.querySelectorAll<HTMLButtonElement>('[data-testid="note-column-made-open"]'),
       ];
       editor.commands.setTextSelection(editor.state.doc.content.size - 1);
       await act(async () => {
-        navCards[0]?.click();
+        navOpens[0]?.click();
         flushFrames();
       });
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-2");
 
       editor.commands.setTextSelection(1);
       await act(async () => {
-        navCards[1]?.click();
+        navOpens[1]?.click();
         flushFrames();
       });
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-3");
@@ -2055,7 +2378,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       // All changed Blocks gone: jumps to Note's top (b-1), NEVER leaving cursor at b-3.
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-3");
       await act(async () => {
-        navCards[2]?.click();
+        navOpens[2]?.click();
         flushFrames();
       });
       expect(editor.state.selection.$from.parent.attrs.id).toBe("b-1");
@@ -2144,11 +2467,13 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         noteChanges: [makeCard("mind-gone", "Old brief", { changed: 1 })],
       });
       await renderTurns([deletedTurn]);
-      const deletedCard = container.querySelector(
-        '[data-testid="note-column-made"]',
+      const deletedCard = container.querySelector('[data-testid="note-column-made"]');
+      const deletedPreview = deletedCard?.querySelector(
+        '[data-testid="note-column-made-preview"]',
       ) as HTMLButtonElement | null;
       expect(deletedCard).not.toBeNull();
-      expect(deletedCard?.disabled).toBe(true);
+      expect(deletedCard?.getAttribute("data-disabled")).toBe("true");
+      expect(deletedPreview?.disabled).toBe(true);
       expect(deletedCard?.querySelector(".note-column-made-open")).toBeNull();
     } finally {
       otherDoc.off("update", otherUpdateListener);

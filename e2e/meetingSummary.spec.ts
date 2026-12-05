@@ -130,7 +130,11 @@ async function chooseSummaryModel(window: Page, route: Locator, modelId?: string
     { modelId: ready.modelId, providerId: ready.provider.id },
     ready.provider.service?.id ?? null,
   );
+  const current = await (await coreOf(window)).evaluate(
+    async (core) => (await core.getSettings()).device.meetingSummaryRoute,
+  );
   await route.selectOption(value);
+  if (current !== value) await pointAndClick(window, window.getByTestId("meeting-summary-allow"));
   return value;
 }
 
@@ -231,22 +235,30 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(notes).toHaveValue("");
       await expect(route).toHaveValue("");
       await help.selectOption("");
-      await expect(route.locator("option")).toHaveCount(1);
-      await notes.selectOption(agents.vscode);
-      await expect(route.locator("option")).toHaveCount(1);
-      await notes.selectOption(agents.codex);
+      await expect(route.locator(`option[value="${agents.vscode}"]`)).toHaveCount(0);
       await expect(route.locator(`option[value="${agents.codex}"]`)).toHaveText("My Codex");
-      await expect(route.locator(`option[value="${agents.claude}"]`)).toHaveCount(0);
-      await notes.selectOption(agents.claude);
       await expect(route.locator(`option[value="${agents.claude}"]`)).toHaveText("My Claude Code");
       await route.selectOption(agents.claude);
+      await expect(settings.getByTestId("meeting-summary-consent")).toContainText("My Claude Code");
+      expect(await readRoute()).toBeNull();
+      await pointAndClick(window, settings.getByTestId("meeting-summary-cancel"));
+      await expect(route).toHaveValue("");
+      expect(await readRoute()).toBeNull();
+      await route.selectOption(agents.claude);
+      await pointAndClick(window, settings.getByTestId("meeting-summary-allow"));
       await expect.poll(readRoute).toBe(agents.claude);
+      await expect(notes).toHaveValue(agents.claude);
       await bridge.evaluate((core, pairingId) => core.disconnectAgent(pairingId), agents.claude);
-      await expect(route.locator("option").filter({ hasText: "My Claude Code" })).toHaveCount(0);
-      await expect(route.locator(`option[value="${agents.codex}"]`)).toHaveCount(0);
-      await notes.selectOption("");
+      await expect(
+        route.locator("option:not([disabled])").filter({ hasText: "My Claude Code" }),
+      ).toHaveCount(0);
+      await expect(route.locator(`option[value="${agents.claude}"][disabled]`)).toContainText(
+        "My Claude Code",
+      );
+      await expect(settings.getByTestId("meeting-summary-unavailable")).toBeVisible();
       const builtin = await chooseSummaryModel(window, route);
       await expect.poll(readRoute).toBe(builtin);
+      await expect(notes).toHaveValue("");
       if (language === "en") {
         await selectLocalChatModel(window, "replacement-model");
         await expect(route.locator("option").filter({ hasText: /replacement/i })).toHaveJSProperty(

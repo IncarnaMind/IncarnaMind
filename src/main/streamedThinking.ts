@@ -2,9 +2,16 @@
 import type { OwnAiProgress } from "../core/adapters";
 
 const MAX_THOUGHT_CHARS = 16_000;
+const TELL_EVERY_MS = 50;
 
 export function createStreamedThinking(progress: ((step: OwnAiProgress) => void) | undefined) {
-  const open = new Map<string, { startedAt: number; text: string }>();
+  type Thought = {
+    startedAt: number;
+    text: string;
+    nextAt: number;
+    pending?: ReturnType<typeof setTimeout>;
+  };
+  const open = new Map<string, Thought>();
 
   const publish = (id: string, startedAt: number, text: string, completedAt?: number) =>
     progress?.({
@@ -16,14 +23,15 @@ export function createStreamedThinking(progress: ((step: OwnAiProgress) => void)
     });
 
   const start = (id: string) => {
-    if (open.has(id)) return;
+    if (!progress || open.has(id)) return;
     const startedAt = Date.now();
-    open.set(id, { startedAt, text: "" });
+    open.set(id, { startedAt, text: "", nextAt: 0 });
     publish(id, startedAt, "");
   };
 
   const finish = (id: string, final?: string) => {
     const block = open.get(id);
+    if (block?.pending !== undefined) clearTimeout(block.pending);
     open.delete(id);
     const text = (final || block?.text || "").slice(-MAX_THOUGHT_CHARS);
     if (block) publish(id, block.startedAt, text, Date.now());
@@ -38,10 +46,22 @@ export function createStreamedThinking(progress: ((step: OwnAiProgress) => void)
       const block = open.get(id);
       if (!block) return;
       block.text = (block.text + delta).slice(-MAX_THOUGHT_CHARS);
-      publish(id, block.startedAt, block.text);
+      if (block.pending !== undefined) return;
+      const flush = () => {
+        delete block.pending;
+        block.nextAt = performance.now() + TELL_EVERY_MS;
+        publish(id, block.startedAt, block.text);
+      };
+      const wait = block.nextAt - performance.now();
+      if (wait <= 0) flush();
+      else block.pending = setTimeout(flush, wait);
     },
     finish,
-    forget: (id: string) => open.delete(id),
+    forget(id: string) {
+      const block = open.get(id);
+      if (block?.pending !== undefined) clearTimeout(block.pending);
+      open.delete(id);
+    },
     finishOpen() {
       for (const id of open.keys()) finish(id);
     },

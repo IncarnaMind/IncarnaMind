@@ -29,6 +29,9 @@ export function createClaudeStreamedThinking(
       }
       const block = object(event.content_block);
       const delta = object(event.delta);
+      if (event.type === "content_block_start" && block.type !== "thinking") {
+        for (const id of stream.blocks.values()) checkpoints.finish(id);
+      }
       if (event.type === "content_block_start" && block.type === "thinking") {
         const id = `${stream.messageId}/${event.index}`;
         stream.blocks.set(event.index, id);

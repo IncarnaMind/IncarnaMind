@@ -8,10 +8,26 @@
 import { realpath } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Writable } from "node:stream";
-import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
+import {
+  type OwnAiAsk,
+  type OwnAiEnd,
+  type OwnAiFailure,
+  type OwnAiLimit,
+  type OwnAiModel,
+  type OwnAiProgress,
+  type OwnAiPrompt,
+  resolveOwnAiPrompt,
+} from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
-import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import {
+  MAX_LINE_BYTES,
+  object,
+  type PersistentJsonProcess,
+  processes,
+  readJsonLines,
+  wholeTree,
+} from "./agentCommand";
 import { TOOL_OUTPUT_TOKENS } from "./codex";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import {
@@ -21,7 +37,9 @@ import {
   questionOf,
   refusalOf,
 } from "./codexAsks";
+import { createCodexDeliveryTracker } from "./codexDelivery";
 import { keptBytes, told } from "./keptBytes";
+import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
@@ -50,7 +68,7 @@ const TOOL_TIMEOUT_SEC = 120;
  * its model as a seventh (#3948). Called directly, the Tools would go one call at a time, as this
  * Codex asks its model for no parallel calls.
  */
-const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest, and a Tool result a script stores or picks lines from without printing never reaches you. When a script prints IncarnaMind's skill or what its Tools return, such as Documents read with \`read_passages\`, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every result whole: every part of every Document you read, before you write.`;
+const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest, and a Tool result a script stores or picks lines from without printing never reaches you. When a script prints IncarnaMind's skill or what its Tools return, such as Documents read with \`read_passages\`, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every result whole: every part of every Document you read, before you write. If a script yields and you call \`wait\`, pass \`max_tokens: ${TOOL_OUTPUT_TOKENS}\` as well.`;
 /**
  * How long one of Codex's own steps, or a compaction, keeps the run from counting as stalled when
  * its end never comes: as long as a run's compaction may take (src/main/ownAi.ts).
@@ -123,35 +141,81 @@ export interface CodexConversation {
   tools: readonly string[] | "all";
   instructions: string;
   prompt: string;
+  deliverPrompt?: () => string;
   /** The thread Codex keeps the conversation as, to continue; null for a new one. */
   thread: string | null;
   /** Told the thread's id once Codex opened it, before the prompt goes. */
   kept(threadId: string): Promise<void>;
   own: {
     ask(asked: OwnAiAsk, signal: AbortSignal): Promise<NoteAnswer>;
-    meanwhile?(send: (id: string, prompt: string) => void): void;
+    meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
   };
   model?: string;
   listModels?: boolean;
   progress?(step: OwnAiProgress): void;
+  /** Reports whether the active Codex call path is verified to carry a larger part whole (#3948). */
+  onPartDelivery?(verified: boolean): void;
+  /** Called once all open Codex tool calls and yielded cells settle cleanly without truncation (#3948). */
+  onDeliverySettled?(): void;
+  /** Called if Codex truncates an `exec`, `wait`, or direct Tool output (#3948). */
+  onOutputTruncated?(keptFraction?: number): void;
   /** Resets the per-request working-time budget at most once per user-sent message id (#3815). */
   resetTime?(id: string): void;
   started?(): void;
   signal: AbortSignal;
+  /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
+  stopSignal?: AbortSignal;
+  /** Bounded grace window for protocol-native `turn/interrupt` before forcing tree termination. */
+  stopGraceMs?: number;
   maxBytes: number;
   stallMs: number;
   /** Where what it starts is noted while it runs, for the next start to end after a crash. */
   processes?: string;
 }
 
+export interface CodexOpenThreadState {
+  cwd: string;
+  model: string;
+  mode: string | null;
+  sandboxed: boolean;
+}
+
+export interface CodexWarmServerHandle {
+  readonly proc: PersistentJsonProcess;
+  readonly rpc: ReturnType<typeof appServerWriter<OwnAiEnd>>;
+  initialized: boolean;
+  cachedModels: readonly OwnAiModel[] | null;
+  readonly openThreads: Map<string, CodexOpenThreadState>;
+  /** Set when the most recent turn settled cleanly via `turn/interrupt` within grace. */
+  lastTurnGracefulStop?: boolean;
+  close(): Promise<void>;
+}
+
+const DEFAULT_CODEX_STOP_GRACE_MS = 3_000;
+
 /**
  * Runs the request until Codex's turn for it, and each one sent meanwhile, ends; aborting
  * `signal` ends it, and every process it started, at once. A thread to continue that Codex no
- * longer has ends "lost-conversation".
+ * longer has ends "lost-conversation". When `warm` is provided, reuses the pooled `codex
+ * app-server` and any already-open thread rather than spawning a fresh process.
  */
-export async function runCodexConversation(run: CodexConversation): Promise<OwnAiEnd> {
+export async function runCodexConversation(
+  run: CodexConversation,
+  warm?: CodexWarmServerHandle,
+): Promise<OwnAiEnd> {
   const { own } = run;
   const kept = keptBytes(run.maxBytes);
+  const delivery = createCodexDeliveryTracker({
+    server: SERVER,
+    onVerified: (verified) => run.onPartDelivery?.(verified),
+    onSettled: () => run.onDeliverySettled?.(),
+    onTruncated: (keptFraction) => {
+      console.warn(
+        "Codex truncated an exec, wait, or Tool output; dropping this conversation to 32,000-byte parts.",
+      );
+      run.onOutputTruncated?.(keptFraction);
+    },
+  });
   const environment = await processes.environment();
   const places: Places = {
     folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
@@ -164,29 +228,35 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     kimiHome: kimiHomeOf(environment),
   };
   const progress =
-    run.progress && told(kept, withShortenedToolPaths(run.progress, shortenPlaces(places)));
+    run.progress &&
+    told(kept, withShortenedToolPaths(run.progress, shortenPlaces(places), kept.max));
   const asking: Asking = {
     places,
     steering: agentSteering(places),
     files: (item) => fileItems.get(item),
     sandboxed: true,
   };
-  const child = await processes.spawn(
-    run.path,
-    [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
-    { cwd: run.cwd, env: { ...run.server.env }, processGroup: true },
-  );
-  const closed = new Promise((resolve) => child.once("close", resolve));
-  const tree = wholeTree(child, closed, run.processes);
+  let child: Awaited<ReturnType<typeof processes.spawn>> | null = null;
+  let tree: ReturnType<typeof wholeTree> | null = null;
+  if (!warm) {
+    child = await processes.spawn(
+      run.path,
+      [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
+      { cwd: run.cwd, env: { ...run.server.env }, processGroup: true },
+    );
+    const closed = new Promise((resolve) => child?.once("close", resolve));
+    tree = wholeTree(child, closed, run.processes);
+  }
 
-  let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = null;
+  if (warm) warm.lastTurnGracefulStop = false;
+  let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = warm?.rpc ?? null;
   let threadId: string | null = null;
   let turnId: string | null = null;
   let turning = false;
   let first = true;
   // Requests sent meanwhile (#3765): steered into the turn going, or waiting for the next.
-  const queued: { id: string; prompt: string }[] = [];
-  const steered = new Map<string, string>();
+  const queued: { id: string; prompt: OwnAiPrompt }[] = [];
+  const steered = new Map<string, OwnAiPrompt>();
   // Each user-sent message gets at most one byte-cap reset (#3815).
   const knownSent = new Set<string>();
   const bytesReset = new Set<string>();
@@ -215,9 +285,11 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   // The User said no where Codex offers only "cancel", which ends its turn: the request is over.
   let cancelled = false;
   let failure: OwnAiFailure | null = null;
+  let limitInfo: OwnAiLimit | undefined;
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
   const written = new Map<string, string>();
+  const ourTools = new Map<string, string>();
   const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
   const thinking = createStreamedThinking(progress);
@@ -250,7 +322,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     tool_output_token_limit: TOOL_OUTPUT_TOKENS,
   };
 
-  const startTurn = (prompt: string, id: string | null) => {
+  const startTurn = (prompt: OwnAiPrompt, id: string | null) => {
     if (!rpc || threadId === null) return;
     if (first) run.started?.();
     first = false;
@@ -258,11 +330,12 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     reply = "";
     openSubagents.clear();
     openCommands.clear();
+    ourTools.clear();
     rpc.request(
       "turn/start",
       {
         threadId,
-        input: [{ type: "text", text: prompt }],
+        input: [{ type: "text", text: resolveOwnAiPrompt(prompt) }],
         ...(id !== null && { clientUserMessageId: id }),
       },
       (message) => {
@@ -277,14 +350,14 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     );
   };
 
-  const steer = (id: string, prompt: string) => {
+  const steer = (id: string, prompt: OwnAiPrompt) => {
     if (!rpc || threadId === null || turnId === null) return;
     steered.set(id, prompt);
     rpc.request(
       "turn/steer",
       {
         threadId,
-        input: [{ type: "text", text: prompt }],
+        input: [{ type: "text", text: resolveOwnAiPrompt(prompt) }],
         expectedTurnId: turnId,
         clientUserMessageId: id,
       },
@@ -297,11 +370,12 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   };
   /** Steers what waits into the turn going, oldest first, once there is one to steer into. */
   const flush = () => {
-    if (!rpc || threadId === null || turnId === null || !turning) return;
+    if (!rpc || threadId === null || turnId === null || !turning || run.signal.aborted) return;
     for (const { id, prompt } of queued.splice(0)) steer(id, prompt);
   };
   // One line for every request sent meanwhile: a later one never goes ahead of one still waiting.
-  const send = (id: string, prompt: string) => {
+  const send = (id: string, prompt: OwnAiPrompt) => {
+    if (run.signal.aborted) return;
     knownSent.add(id);
     queued.push({ id, prompt });
     flush();
@@ -331,11 +405,18 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     rpc?.request("thread/memoryMode/set", { threadId: id, mode: "disabled" }, (set) => {
       if (set.error !== undefined)
         throw new Error("Codex didn't keep the thread out of its memories.");
+      warm?.openThreads.set(id, {
+        cwd: run.cwd,
+        model: model || (run.model ?? ""),
+        mode,
+        sandboxed: asking.sandboxed,
+      });
       void run.kept(id).then(
-        () => startTurn(run.prompt, null),
+        () => startTurn(run.deliverPrompt ?? run.prompt, null),
         (error: unknown) => {
           console.warn("Could not keep the id of Codex's thread:", error);
-          tree.end();
+          if (warm) void warm.close();
+          else tree?.end();
         },
       );
       return undefined;
@@ -354,7 +435,20 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     };
     const thread = run.thread;
     if (thread === null) {
-      writer.request("thread/start", params, opened);
+      writer.request("thread/start", { ...params, experimentalRawEvents: true }, opened);
+      return;
+    }
+    const alreadyOpen = warm?.openThreads.get(thread);
+    if (
+      alreadyOpen &&
+      alreadyOpen.cwd === run.cwd &&
+      (!run.model || run.model === alreadyOpen.model)
+    ) {
+      threadId = thread;
+      asking.sandboxed = alreadyOpen.sandboxed;
+      if (alreadyOpen.mode) progress?.({ kind: "mode", mode: alreadyOpen.mode });
+      if (alreadyOpen.model !== "") progress?.({ kind: "model", model: alreadyOpen.model });
+      startTurn(run.prompt, null);
       return;
     }
     // The id comes from a file of IncarnaMind's: a thread of another folder is never resumed here.
@@ -375,6 +469,12 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   const ask = (id: unknown, method: string, params: Record<string, unknown>) => {
     if (!rpc) return;
     const writer = rpc;
+    if (gracefullyStopping) {
+      const refusal = refusalOf(method, params);
+      if (refusal) writer.respond(id, refusal);
+      else writer.unsupported(id, method);
+      return;
+    }
     const meta = object(params._meta);
     if (
       method === "mcpServer/elicitation/request" &&
@@ -393,26 +493,41 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       else writer.unsupported(id, method);
       if (refusal) {
         const step = text(params.itemId) || String(id);
-        progress?.({
-          kind: "own",
-          id: step,
-          action: ownSteps.get(step) ?? {
-            kind: "other",
-            value: text(meta.tool_name) || text(params.reason) || method,
-          },
-          state: "refused",
-        });
+        const refusedOurTool = ourTools.get(step);
+        if (refusedOurTool !== undefined) {
+          ourTools.delete(step);
+          progress?.({ kind: "tool", name: refusedOurTool, id: step, done: true, failed: true });
+        } else {
+          progress?.({
+            kind: "own",
+            id: step,
+            action: ownSteps.get(step) ?? {
+              kind: "other",
+              value: text(meta.tool_name) || text(params.reason) || method,
+            },
+            state: "refused",
+          });
+        }
       }
       return;
     }
     const waiting = new AbortController();
     questions.set(id, waiting);
     const { answer, ...asked } = question;
+    const finishRefusedOurTool = () => {
+      const step = text(params.itemId);
+      if (step === "") return;
+      const toolName = ourTools.get(step);
+      if (toolName === undefined) return;
+      ourTools.delete(step);
+      progress?.({ kind: "tool", name: toolName, id: step, done: true, failed: true });
+    };
     own
       .ask(asked, waiting.signal)
       .then(
         (given) => {
           if (questions.get(id) === waiting && !waiting.signal.aborted) {
+            if (given === "deny") finishRefusedOurTool();
             const answered = answer(given);
             if (answered.decision === "cancel") cancelled = true;
             writer.respond(id, answered);
@@ -425,6 +540,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
             "A question of Codex's couldn't wait on the User, so it was refused:",
             error instanceof Error ? error.message : String(error),
           );
+          finishRefusedOurTool();
           const refused = answer("deny");
           if (refused.decision === "cancel") cancelled = true;
           writer.respond(id, refused);
@@ -451,11 +567,14 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       const client = text(item.clientId);
       if (client === "") return;
       steered.delete(client);
+      ourTools.clear();
       if (knownSent.has(client)) run.resetTime?.(client);
       progress?.({ kind: "taken", id: client });
       return;
     }
     if (item.type === "agentMessage") {
+      thinking.finishOpen();
+      rawThought.finishOpen();
       written.set(id, "");
       return;
     }
@@ -464,15 +583,20 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       return;
     }
     if (item.type === "contextCompaction") {
+      thinking.finishOpen();
+      rawThought.finishOpen();
       compacting = performance.now();
       progress?.({ kind: "compacting" });
       return;
     }
     if (item.type === "mcpToolCall" && item.server === SERVER) {
+      thinking.finishOpen();
+      rawThought.finishOpen();
       if (key !== "") startedItems.add(key);
       going.set(id, performance.now());
       const name = text(item.tool);
-      progress?.({ kind: "tool", name, id, input: object(item.arguments) });
+      if (id !== "" && name !== "") ourTools.set(id, name);
+      progress?.({ kind: "tool", name, ...(id !== "" && { id }), input: object(item.arguments) });
       return;
     }
     if (item.type === "subAgentActivity") {
@@ -498,6 +622,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       }
       return;
     }
+    thinking.finishOpen();
+    rawThought.finishOpen();
     ownSteps.set(id, action);
     going.set(id, performance.now());
     progress?.({ kind: "own", id, action, state: "going" });
@@ -531,12 +657,18 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     }
     if (item.type === "mcpToolCall" && item.server === SERVER) {
       going.delete(id);
-      progress?.({
-        kind: "tool",
-        name: text(item.tool),
-        id,
-        result: item.status === "failed" ? { failed: true } : {},
-      });
+      const recorded = id !== "" ? ourTools.get(id) : undefined;
+      ourTools.delete(id);
+      const name = text(item.tool) || recorded || "";
+      if (name !== "" && (id === "" || recorded !== undefined)) {
+        progress?.({
+          kind: "tool",
+          name,
+          ...(id !== "" && { id }),
+          done: true,
+          ...(item.status === "failed" && { failed: true as const }),
+        });
+      }
       return;
     }
     if (item.type === "subAgentActivity") {
@@ -599,17 +731,91 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     }
   };
 
+  const hardStop = new AbortController();
+  let gracefullyStopping = false;
+  let gracefullyStopped = false;
+  let stopGraceTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearStopGrace = () => {
+    if (stopGraceTimer !== undefined) {
+      clearTimeout(stopGraceTimer);
+      stopGraceTimer = undefined;
+    }
+  };
+  const abortReason = () =>
+    run.signal.reason ?? new DOMException("The request was stopped.", "AbortError");
+  const onRunAbort = () => {
+    const isUserStop = run.stopSignal ? run.stopSignal.aborted : true;
+    if (
+      !warm ||
+      !isUserStop ||
+      !rpc ||
+      threadId === null ||
+      turnId === null ||
+      !turning ||
+      openSubagents.size > 0 ||
+      openCommands.size > 0 ||
+      !warm.proc.alive() ||
+      gracefullyStopping
+    ) {
+      hardStop.abort(abortReason());
+      return;
+    }
+    gracefullyStopping = true;
+    queued.length = 0;
+    steered.clear();
+    for (const [qId, waiting] of questions) {
+      waiting.abort();
+      rpc.respond(qId, { decision: "cancel" });
+    }
+    questions.clear();
+    const targetThread = threadId;
+    const targetTurn = turnId;
+    rpc.request("turn/interrupt", { threadId: targetThread, turnId: targetTurn }, (res) => {
+      if (res.error !== undefined) {
+        clearStopGrace();
+        hardStop.abort(abortReason());
+      }
+      return undefined;
+    });
+    stopGraceTimer = setTimeout(() => {
+      stopGraceTimer = undefined;
+      hardStop.abort(abortReason());
+    }, run.stopGraceMs ?? DEFAULT_CODEX_STOP_GRACE_MS);
+  };
+  if (warm) {
+    if (run.signal.aborted) {
+      hardStop.abort(abortReason());
+    } else {
+      run.signal.addEventListener("abort", onRunAbort, { once: true });
+    }
+  }
+
   const turnEnded = (turn: Record<string, unknown>): OwnAiEnd | undefined => {
     if (turnId !== null && turn.id !== turnId) return undefined;
-    for (const id of rawReasoning) rawThought.finish(id);
-    rawReasoning.clear();
     thinking.finishOpen();
+    rawThought.finishOpen();
+    rawReasoning.clear();
     commandOutputs.clear();
+    delivery.onTurnReset();
     turning = false;
     turnId = null;
     const hadBackground = openSubagents.size > 0 || openCommands.size > 0;
     openSubagents.clear();
     openCommands.clear();
+    ourTools.clear();
+    if (gracefullyStopping) {
+      clearStopGrace();
+      gracefullyStopped = true;
+      const cleanStatus = turn.status === "interrupted" || turn.status === "completed";
+      if (warm && !hadBackground && cleanStatus) warm.lastTurnGracefulStop = true;
+      return { kind: "failed", reason: "other" };
+    }
+    const failedReason =
+      failureOf(turn.error) ?? failure ?? (turn.status === "failed" ? "service" : "other");
+    const failedLimit =
+      failedReason === "plan-limit"
+        ? mergeOwnAiLimit(limitInfo, extractOwnAiLimit([turn.error]))
+        : undefined;
     const end: OwnAiEnd =
       turn.status === "completed"
         ? {
@@ -621,12 +827,11 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           ? { kind: "finished", reply, endedAtAsk: true }
           : {
               kind: "failed",
-              reason:
-                failureOf(turn.error) ??
-                failure ??
-                (turn.status === "failed" ? "service" : "other"),
+              reason: failedReason,
+              ...(failedLimit && { limit: failedLimit }),
             };
     failure = null;
+    limitInfo = undefined;
     cancelled = false;
     // Steered in as the turn ended, and never taken: it goes as the next turn.
     for (const [id, prompt] of steered) queued.push({ id, prompt });
@@ -640,137 +845,175 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     return undefined;
   };
 
-  try {
-    return await readJsonLines<OwnAiEnd>(child, {
-      agent: "Codex",
-      signal: run.signal,
-      end: tree.end,
-      kept,
-      lineMaxBytes: MAX_LINE_BYTES,
-      // What IncarnaMind keeps whole of Codex's messages (#3955): a question of Codex's while it
-      // waits, a step, a call or a file's change as it starts, and a whole message's words. The
-      // words as they come count where they are kept, until their message comes whole. The rest is
-      // read and let go: the thinking and output as they come, what a step or call returned, its
-      // thinking whole, the turn's and the thread's notices, what answers IncarnaMind's own
-      // requests, and another thread's items.
-      counted: (message) => {
-        const method = text(message.method);
-        if (method !== "" && "id" in message) return true;
-        const params = object(message.params);
-        if (typeof params.threadId === "string" && params.threadId !== threadId) return false;
-        const item = object(params.item);
-        if (method === "item/started") return !STARTS_KEPT_NOT.has(text(item.type));
-        return method === "item/completed" && item.type === "agentMessage";
-      },
-      startsRequest: (message) => {
-        if (text(message.method) !== "item/started") return false;
-        const params = object(message.params);
-        if (threadId === null || params.threadId !== threadId) return false;
-        const item = object(params.item);
-        return item.type === "userMessage" && claimBytesReset(text(item.clientId));
-      },
-      stallMs: run.stallMs,
-      // A question waits on the User for as long as they take; a command of its own, as a long
-      // build, runs as long as Codex's own limit for it lets it.
-      busy: () => {
-        if (questions.size > 0) return true;
-        const since = performance.now() - STEP_MS;
-        return (
-          (compacting !== null && compacting > since) ||
-          [...going.values()].some((at) => at > since)
-        );
-      },
-      begin(stdin: Writable) {
-        rpc = appServerWriter<OwnAiEnd>(stdin);
-        const writer = rpc;
+  const turnHandlers = {
+    signal: warm ? hardStop.signal : run.signal,
+    kept,
+    lineMaxBytes: MAX_LINE_BYTES,
+    // What IncarnaMind keeps whole of Codex's messages (#3955): a question of Codex's while it
+    // waits, a step, a call or a file's change as it starts, and a whole message's words. The
+    // words as they come count where they are kept, until their message comes whole. The rest is
+    // read and let go: the thinking and output as they come, what a step or call returned, its
+    // thinking whole, the turn's and the thread's notices, what answers IncarnaMind's own
+    // requests, and another thread's items.
+    counted: (message: Record<string, unknown>) => {
+      const method = text(message.method);
+      if (method !== "" && "id" in message) return true;
+      const params = object(message.params);
+      if (typeof params.threadId === "string" && params.threadId !== threadId) return false;
+      const item = object(params.item);
+      if (method === "item/started") return !STARTS_KEPT_NOT.has(text(item.type));
+      return method === "item/completed" && item.type === "agentMessage";
+    },
+    startsRequest: (message: Record<string, unknown>) => {
+      if (text(message.method) !== "item/started") return false;
+      const params = object(message.params);
+      if (threadId === null || params.threadId !== threadId) return false;
+      const item = object(params.item);
+      return item.type === "userMessage" && claimBytesReset(text(item.clientId));
+    },
+    stallMs: run.stallMs,
+    // A question waits on the User for as long as they take; a command of its own, as a long
+    // build, runs as long as Codex's own limit for it lets it.
+    busy: () => {
+      if (questions.size > 0) return true;
+      const since = performance.now() - STEP_MS;
+      return (
+        (compacting !== null && compacting > since) || [...going.values()].some((at) => at > since)
+      );
+    },
+    begin(stdin: Writable) {
+      rpc = warm ? warm.rpc : appServerWriter<OwnAiEnd>(stdin);
+      const writer = rpc;
+      const afterInit = () => {
+        if (!run.listModels) {
+          openThread();
+          return;
+        }
+        if (warm?.cachedModels && warm.cachedModels.length > 0) {
+          progress?.({ kind: "models", models: [...warm.cachedModels] });
+          openThread();
+          return;
+        }
+        writer.request("model/list", { includeHidden: false }, (models) => {
+          const listed = modelsOf(object(models.result));
+          if (warm && listed.length > 0) warm.cachedModels = listed;
+          if (listed.length > 0) progress?.({ kind: "models", models: listed });
+          openThread();
+          return undefined;
+        });
+      };
+      if (warm?.initialized) {
+        afterInit();
+      } else {
         writer.request("initialize", initializeParams("incarnamind"), (message) => {
           if (message.error !== undefined) throw new Error("Codex didn't take the handshake.");
           writer.notify("initialized");
-          if (!run.listModels) {
-            openThread();
-            return undefined;
-          }
-          writer.request("model/list", { includeHidden: false }, (models) => {
-            const listed = modelsOf(object(models.result));
-            if (listed.length > 0) progress?.({ kind: "models", models: listed });
-            openThread();
-            return undefined;
-          });
+          if (warm) warm.initialized = true;
+          afterInit();
           return undefined;
         });
-        own.meanwhile?.(send);
-      },
-      onMessage(message) {
-        if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
-          toldHeard = performance.now();
-          progress?.({ kind: "heard" });
-        }
-        const method = text(message.method);
-        if (method !== "" && "id" in message) {
-          ask(message.id, method, object(message.params));
-          return undefined;
-        }
-        if (method === "") return rpc?.answered(message)?.value;
-        const params = object(message.params);
-        // A subagent's thread tells its turns and items on this connection too: they aren't the
-        // request's, whose turn they would otherwise end or be steered into.
-        const from = params.threadId;
-        if (
-          (method.startsWith("turn/") || method.startsWith("item/")) &&
-          typeof from === "string" &&
-          from !== threadId
-        ) {
-          return undefined;
-        }
-        if (method === "turn/started") {
-          const turn = object(params.turn);
-          if (typeof turn.id === "string") turnId = turn.id;
-          turning = true;
-          flush();
-          return undefined;
-        }
-        if (method === "turn/completed") return turnEnded(object(params.turn));
-        if (method === "item/started") itemStarted(object(params.item));
-        else if (method === "item/completed") itemCompleted(object(params.item));
-        else if (method === "item/agentMessage/delta") {
-          const id = text(params.itemId);
-          const said = `${written.get(id) ?? ""}${text(params.delta)}`;
-          written.set(id, said);
-          kept.hold(wordsOf(id), Buffer.byteLength(said));
-          progress?.({ kind: "said", text: said });
-        } else if (
-          method === "item/reasoning/textDelta" ||
-          method === "item/reasoning/summaryTextDelta"
-        ) {
-          const id = text(params.itemId);
-          if (id === "") return undefined;
-          if (method === "item/reasoning/textDelta") {
-            if (!rawReasoning.has(id)) {
-              rawReasoning.add(id);
-              thinking.forget(id);
-            }
-            rawThought.append(id, text(params.delta));
-          } else if (!rawReasoning.has(id)) {
-            thinking.append(id, text(params.delta));
-          }
-        } else if (
-          method === "item/commandExecution/outputDelta" ||
-          method === "item/fileChange/outputDelta"
-        ) {
-          const id = text(params.itemId);
-          commandOutputs.set(id, toolOutput((commandOutputs.get(id) ?? "") + text(params.delta)));
-        } else if (method === "serverRequest/resolved") {
-          // Withdrawn: the turn it belonged to ended, as a Stop of Codex's own does.
-          const id = params.requestId;
-          questions.get(id)?.abort();
-          questions.delete(id);
-        } else if (method === "error") {
-          failure = failureOf(params.error) ?? failure;
-        }
+      }
+      own.meanwhile?.(send);
+    },
+    onMessage(message: Record<string, unknown>): OwnAiEnd | undefined {
+      if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
+        toldHeard = performance.now();
+        progress?.({ kind: "heard" });
+      }
+      const method = text(message.method);
+      if (method !== "" && "id" in message) {
+        ask(message.id, method, object(message.params));
         return undefined;
-      },
+      }
+      if (method === "") return rpc?.answered(message)?.value;
+      const params = object(message.params);
+      // A subagent's thread tells its turns and items on this connection too: they aren't the
+      // request's, whose turn they would otherwise end or be steered into.
+      const from = params.threadId;
+      if (
+        (method.startsWith("turn/") ||
+          method.startsWith("item/") ||
+          method === "rawResponseItem/completed") &&
+        typeof from === "string" &&
+        from !== threadId
+      ) {
+        return undefined;
+      }
+      if (method === "turn/started") {
+        delivery.onTurnReset();
+        const turn = object(params.turn);
+        if (typeof turn.id === "string") turnId = turn.id;
+        turning = true;
+        flush();
+        return undefined;
+      }
+      if (method === "turn/completed") return turnEnded(object(params.turn));
+      if (method === "rawResponseItem/completed") {
+        delivery.onRawResponseItem(object(params.item));
+        return undefined;
+      }
+      if (method === "item/started") itemStarted(object(params.item));
+      else if (method === "item/completed") itemCompleted(object(params.item));
+      else if (method === "item/agentMessage/delta") {
+        const id = text(params.itemId);
+        const said = `${written.get(id) ?? ""}${text(params.delta)}`;
+        written.set(id, said);
+        kept.hold(wordsOf(id), Buffer.byteLength(said));
+        if (said.trim() !== "") progress?.({ kind: "said", text: said });
+      } else if (
+        method === "item/reasoning/textDelta" ||
+        method === "item/reasoning/summaryTextDelta"
+      ) {
+        const id = text(params.itemId);
+        if (id === "") return undefined;
+        if (method === "item/reasoning/textDelta") {
+          if (!rawReasoning.has(id)) {
+            rawReasoning.add(id);
+            thinking.forget(id);
+          }
+          rawThought.append(id, text(params.delta));
+        } else if (!rawReasoning.has(id)) {
+          thinking.append(id, text(params.delta));
+        }
+      } else if (
+        method === "item/commandExecution/outputDelta" ||
+        method === "item/fileChange/outputDelta"
+      ) {
+        const id = text(params.itemId);
+        if (id !== "") {
+          commandOutputs.set(id, toolOutput((commandOutputs.get(id) ?? "") + text(params.delta)));
+        }
+      } else if (method === "serverRequest/resolved") {
+        // Withdrawn: the turn it belonged to ended, as a Stop of Codex's own does.
+        const id = params.requestId;
+        questions.get(id)?.abort();
+        questions.delete(id);
+      } else if (method === "error") {
+        const nextFailure = failureOf(params.error);
+        failure = nextFailure ?? failure;
+        if (nextFailure === "plan-limit" || failure === "plan-limit") {
+          limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([params.error, params]));
+        }
+      }
+      return undefined;
+    },
+  };
+
+  try {
+    if (warm) {
+      const end = await warm.proc.runTurn<OwnAiEnd>(turnHandlers);
+      if (gracefullyStopped) throw abortReason();
+      return end;
+    }
+    if (!child || !tree) throw new Error("Codex process was not started.");
+    return await readJsonLines<OwnAiEnd>(child, {
+      agent: "Codex",
+      end: tree.end,
+      ...turnHandlers,
     });
   } finally {
+    clearStopGrace();
+    if (warm) run.signal.removeEventListener("abort", onRunAbort);
     for (const waiting of questions.values()) waiting.abort();
     questions.clear();
     thinking.finishOpen();

@@ -170,6 +170,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(card.getByTestId("note-column-saved-kind")).toHaveText("Word");
       await shot(window, `saved-word-file-card-${language}`);
       await pointAndClick(window, card.getByTestId("note-column-saved-open"));
+      await pointAndClick(window, card.getByTestId("note-column-saved-more"));
       await pointAndClick(window, card.getByTestId("note-column-saved-show"));
       await expect.poll(async () => (await pathsOpened(app)).length).toBe(1);
       const [saved] = await pathsOpened(app);

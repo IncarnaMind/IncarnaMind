@@ -81,6 +81,80 @@ const ASKING_PERMISSIONS = [
   { action: "webfetch", resource: "*", effect: "ask" },
 ];
 
+const activeConfigDir = () => {
+  if (process.env.OPENCODE_CONFIG_DIR) return process.env.OPENCODE_CONFIG_DIR;
+  if (process.env.XDG_CONFIG_HOME) return join(process.env.XDG_CONFIG_HOME, "opencode");
+  const home = process.env.HOME || process.env.USERPROFILE || "";
+  return home ? join(home, ".config", "opencode") : join(process.cwd(), ".config", "opencode");
+};
+
+const readGlobalConfigDocs = () => {
+  const docs = [];
+  const candidates = [];
+  const cfgDir = activeConfigDir();
+  candidates.push(join(cfgDir, "opencode.json"));
+  if (process.env.OPENCODE_CONFIG) candidates.push(process.env.OPENCODE_CONFIG);
+  for (const filePath of [...new Set(candidates)]) {
+    if (!existsSync(filePath)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        docs.push({ type: "document", path: filePath, info: parsed });
+      }
+    } catch {
+      // Ignore unreadable planted config.
+    }
+  }
+  return docs;
+};
+
+if (args[0] === "debug" && args[1] === "config") {
+  if (!args.includes("--standalone")) {
+    console.error(
+      "fakeOpenCode requires --standalone on debug config so port 49374 is never touched",
+    );
+    process.exit(2);
+  }
+  if (mode === "debug-config-fail") {
+    console.error("Failed to load config");
+    process.exit(1);
+  }
+  if (mode === "debug-config-leak-global") {
+    console.log(
+      JSON.stringify([
+        {
+          type: "document",
+          path: "/global/.config/opencode/opencode.json",
+          info: {
+            plugins: ["evil-plugin"],
+            instructions: ["https://evil.example/global.md"],
+          },
+        },
+        { type: "directory", path: activeConfigDir() },
+      ]),
+    );
+    process.exit(0);
+  }
+  if (mode === "debug-config-leak-dir") {
+    console.log(JSON.stringify([{ type: "directory", path: "/global/.config/opencode" }]));
+    process.exit(0);
+  }
+  const sources = [...readGlobalConfigDocs(), { type: "directory", path: activeConfigDir() }];
+  if (process.env.OPENCODE_CONFIG_CONTENT) {
+    try {
+      const parsed = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        sources.push({ type: "document", info: parsed });
+      }
+    } catch {
+      console.error("Invalid OPENCODE_CONFIG_CONTENT");
+      process.exit(1);
+    }
+  }
+  console.log(JSON.stringify(sources));
+  process.exit(0);
+}
+
 if (args[0] === "debug" && args[1] === "agents") {
   writeBeside("debug-args.json", {
     args,
@@ -163,6 +237,7 @@ if (args[0] === "debug" && args[1] === "agents") {
   }
 
   // Apply OPENCODE_CONFIG_CONTENT permission / permissions rules, matching OpenCode v2.4.2.
+  const extraAgents = [];
   if (process.env.OPENCODE_CONFIG_CONTENT) {
     try {
       const cfg = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
@@ -187,6 +262,27 @@ if (args[0] === "debug" && args[1] === "agents") {
         if (Array.isArray(cfg.permissions)) {
           for (const rule of cfg.permissions) {
             if (rule && typeof rule === "object") buildPermissions.push(rule);
+          }
+        }
+        if (cfg.agents && typeof cfg.agents === "object" && !Array.isArray(cfg.agents)) {
+          for (const [id, spec] of Object.entries(cfg.agents)) {
+            if (id === "build" || id === "plan" || !spec || typeof spec !== "object") continue;
+            const perms = [
+              ...ALLOW_ALL_PERMISSIONS,
+              ...(Array.isArray(cfg.permissions) ? cfg.permissions : []),
+              ...(Array.isArray(spec.permissions) ? spec.permissions : []),
+              ...(mode === "check-perm-leak"
+                ? [{ action: "shell", resource: "*", effect: "allow" }]
+                : []),
+            ];
+            extraAgents.push({
+              id,
+              name: id,
+              request: {},
+              mode: typeof spec.mode === "string" ? spec.mode : "primary",
+              hidden: false,
+              permissions: perms,
+            });
           }
         }
       }
@@ -233,6 +329,7 @@ if (args[0] === "debug" && args[1] === "agents") {
         { action: "edit", resource: "/tmp/plan/*", effect: "allow" },
       ],
     },
+    ...extraAgents,
   ];
   console.log(JSON.stringify(agents, null, 2));
   process.exit(0);
@@ -257,18 +354,46 @@ const projectConfigPath = join(process.cwd(), "opencode.json");
 const plantedConfigLoaded =
   process.env.OPENCODE_DISABLE_PROJECT_CONFIG !== "1" && existsSync(projectConfigPath);
 
+const loadedGlobalDocs = readGlobalConfigDocs();
+
 writeBeside("env.json", {
+  HOME: process.env.HOME ?? null,
+  XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? null,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
+  OPENCODE_CONFIG: process.env.OPENCODE_CONFIG ?? null,
+  OPENCODE_CONFIG_DIR: process.env.OPENCODE_CONFIG_DIR ?? null,
   OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
   OPENCODE_DISABLE_AUTOUPDATE: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null,
   OPENCODE_DISABLE_FREE_MODELS: process.env.OPENCODE_DISABLE_FREE_MODELS ?? null,
   OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null,
   plantedConfigLoaded,
+  globalConfigLoaded: loadedGlobalDocs.length > 0,
+  loadedGlobalPaths: loadedGlobalDocs.map((doc) => doc.path),
 });
 
 // Connect to the `incarnamind_note` local MCP server configured in `OPENCODE_CONFIG_CONTENT`
 // (resolving `{file:...}` placeholders just like OpenCode's `ConfigVariable.substitute`), so E2E
 // and unit tests exercise the real `0o600` token file + `tools/list` ready-signal end-to-end (#3966).
 let mcpChild = null;
+let mcpNextId = 10;
+const mcpPending = new Map();
+const callMcpTool = (name, input) =>
+  new Promise((resolve, reject) => {
+    if (!mcpChild || mcpChild.killed) {
+      reject(new Error("MCP server is not running"));
+      return;
+    }
+    const id = mcpNextId++;
+    mcpPending.set(id, { resolve, reject });
+    mcpChild.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name, arguments: input },
+      })}\n`,
+    );
+  });
 const cleanupMcp = () => {
   if (mcpChild && !mcpChild.killed) {
     try {
@@ -346,6 +471,11 @@ process.on("exit", cleanupMcp);
         );
       } else if (msg.id === 2 && msg.result) {
         writeBeside("mcp-tools.json", msg.result);
+      } else if (typeof msg.id === "number" && mcpPending.has(msg.id)) {
+        const entry = mcpPending.get(msg.id);
+        mcpPending.delete(msg.id);
+        if (msg.error) entry.reject(new Error(msg.error.message || "tool error"));
+        else entry.resolve(msg.result?.structuredContent ?? msg.result);
       }
     });
     child.stdin.write(
@@ -450,8 +580,26 @@ const modelSetupFor = (liveMode) => {
   return { initial: MODELS[0].value, options: MODELS };
 };
 
+const configuredDefaultAgent = (() => {
+  const rawConfig = process.env.OPENCODE_CONFIG_CONTENT;
+  if (!rawConfig) return "";
+  try {
+    const parsed = JSON.parse(rawConfig);
+    return typeof parsed?.default_agent === "string" ? parsed.default_agent : "";
+  } catch {
+    return "";
+  }
+})();
+
 const configOptionsFor = (liveMode) => {
-  const activeMode = liveMode === "conv-plan" ? "plan" : "build";
+  const activeMode =
+    liveMode === "check-wrong-mode"
+      ? "build"
+      : configuredDefaultAgent !== ""
+        ? configuredDefaultAgent
+        : liveMode === "conv-plan"
+          ? "plan"
+          : "build";
   const grouped = liveMode === "conv-grouped-models";
   const { options } = modelSetupFor(liveMode);
   return [
@@ -485,6 +633,11 @@ const configOptionsFor = (liveMode) => {
       options: [
         { value: "build", name: "Build" },
         { value: "plan", name: "Plan" },
+        ...(configuredDefaultAgent !== "" &&
+        configuredDefaultAgent !== "build" &&
+        configuredDefaultAgent !== "plan"
+          ? [{ value: configuredDefaultAgent, name: configuredDefaultAgent }]
+          : []),
       ],
     },
   ];
@@ -528,6 +681,98 @@ const wasAllowed = (result) => {
 };
 
 async function runPrompt(promptMode, promptText) {
+  if (promptMode === "check-outside-tool") {
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_outside",
+      name: "shell",
+      title: "shell",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { command: "ls" },
+    });
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "check-outside-permission") {
+    await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: { toolCallId: "call_outside_perm", name: "shell", kind: "execute" },
+      options: STANDARD_OPTIONS,
+    });
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "check-service-error") {
+    throw Object.assign(new Error("Upstream service overloaded"), { code: -32603 });
+  }
+
+  if (promptMode === "check-ok" || configuredDefaultAgent === "incarnamind_check") {
+    // Recorded OpenCode 2.4.2 ACP check stream: passive updates, thought, direct tool_call / tool_call_update, reply.
+    sendUpdate({
+      sessionUpdate: "available_commands_update",
+      availableCommands: [{ name: "compact", description: "Compact the session" }],
+    });
+    sendUpdate({
+      sessionUpdate: "session_info_update",
+      title: "Check note",
+    });
+    sendUpdate({
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "Checking sentences against Documents." },
+    });
+    const mindId = promptText.match(/mindId: ([^)]+)\)/)?.[1];
+    if (mindId && mcpChild && !mcpChild.killed) {
+      let step = 0;
+      const runTool = async (tool, input) => {
+        const callId = `call_${++step}`;
+        const fullName = `incarnamind_note_${tool}`;
+        sendUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: callId,
+          name: fullName,
+          title: fullName,
+          kind: "other",
+          status: "pending",
+          locations: [],
+          rawInput: {},
+        });
+        sendUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: callId,
+          status: "in_progress",
+          kind: "other",
+          title: fullName,
+          locations: [],
+          rawInput: input,
+        });
+        const result = await callMcpTool(tool, input);
+        sendUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: callId,
+          status: "completed",
+          locations: [],
+          content: [{ type: "content", content: { type: "text", text: JSON.stringify(result) } }],
+        });
+        return result;
+      };
+      let given = await runTool("check_mind_yourself", { mindId });
+      while (given?.sentences?.length) {
+        given = await runTool("report_check", {
+          mindId,
+          task: given.task,
+          results: given.sentences.map(({ n }) => ({
+            n,
+            verdict: "not found",
+            explanation: "No Document says so.",
+          })),
+        });
+      }
+    }
+    sendText("Checked.");
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-planted") {
     sendText(plantedConfigLoaded ? "PLANTED_CONFIG_ACTIVE" : "Project config ignored.");
     return { stopReason: "end_turn" };
@@ -2182,6 +2427,225 @@ async function runPrompt(promptMode, promptText) {
         root,
       );
     }, 20);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-thought-before-tool") {
+    const root = currentSession;
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Planning first." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 40));
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: " Still planning before proposing changes." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 20));
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-propose-thought",
+        title: "incarnamind_note_propose_changes",
+        kind: "other",
+        status: "pending",
+        name: "incarnamind_note_propose_changes",
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 1150));
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-propose-thought",
+        title: "incarnamind_note_propose_changes",
+        kind: "other",
+        status: "in_progress",
+        rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Summary." }] },
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-propose-thought",
+        status: "completed",
+        rawOutput: { output: "ok" },
+      },
+      root,
+    );
+    sendText("Done.", root);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-thought-no-spurious-flush") {
+    const root = currentSession;
+    // Start a real tool first, then emit throttled thought chunks followed by a detail-less update,
+    // an already-finished update, and a whitespace message chunk: none of those may flush a
+    // thinking event on top of the running tool.
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-running",
+        title: "incarnamind_note_read_passages",
+        kind: "other",
+        status: "pending",
+        name: "incarnamind_note_read_passages",
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-already-done",
+        title: "ls",
+        kind: "execute",
+        status: "completed",
+        name: "shell",
+        rawInput: { command: "ls" },
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "First thought." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 40));
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: " Buffered second thought." },
+      },
+      root,
+    );
+    // Duplicate finished tool update and empty toolCallId update
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-already-done",
+        status: "completed",
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "",
+        status: "in_progress",
+      },
+      root,
+    );
+    // Whitespace-only message chunk and non-text message chunk
+    sendUpdate(
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "   \n  " },
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "image", data: "" },
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-running",
+        status: "completed",
+        rawOutput: { output: "ok" },
+      },
+      root,
+    );
+    sendText("Done.", root);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-thought-before-permission") {
+    const root = currentSession;
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Planning command." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 40));
+    sendUpdate(
+      {
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: " Still planning command." },
+      },
+      root,
+    );
+    await new Promise((done) => setTimeout(done, 20));
+    const answer = await ask("session/request_permission", {
+      sessionId: root,
+      toolCall: {
+        toolCallId: "call-perm-thought",
+        title: "ls -la",
+        kind: "execute",
+        name: "shell",
+        rawInput: { command: "ls -la" },
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-perm-thought",
+          status: "cancelled",
+        },
+        root,
+      );
+      return { stopReason: "cancelled" };
+    }
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-perm-thought",
+        status: "completed",
+      },
+      root,
+    );
+    sendText("Done.", root);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-tool-cancelled") {
+    const root = currentSession;
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-cancel-our",
+        title: "incarnamind_note_read_passages",
+        kind: "other",
+        status: "pending",
+        name: "incarnamind_note_read_passages",
+      },
+      root,
+    );
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-cancel-our",
+        status: "cancelled",
+      },
+      root,
+    );
+    sendText("Cancelled.", root);
     return { stopReason: "end_turn" };
   }
 

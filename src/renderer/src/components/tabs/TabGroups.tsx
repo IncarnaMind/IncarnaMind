@@ -17,6 +17,8 @@ import { useShareDialog } from "../../shareDialog";
 import { useAppStore } from "../../store";
 import { forgetTabCloseFocus, resumeTabCloseFocus } from "../../tabFocus";
 import { useGroupsMerged } from "../../useWindowWidth";
+import { ArtifactsPage } from "../artifacts/ArtifactsPage";
+import { ConversationArtifactPreview } from "../artifacts/ConversationArtifactPreview";
 import { CanvasTab } from "../canvases/CanvasTab";
 import { ExportDialog } from "../ExportDialog";
 import { FigureScheduleTab } from "../figures/FigureScheduleTab";
@@ -106,7 +108,7 @@ export function TabGroups() {
         data-testid="tab-groups"
         data-merged={merged || undefined}
         data-resizing={asked.length > 0 || undefined}
-        className="tab-groups"
+        className="tab-groups relative"
         style={
           column.width > 0
             ? ({ "--note-column-width": `${column.width}px` } as CSSProperties)
@@ -144,7 +146,9 @@ export function TabGroups() {
             </Fragment>
           ))}
         </WindowColumnContext.Provider>
+        {column.value.drawn && <ConversationArtifactPreview variant="beside-column" />}
       </div>
+      {!column.value.drawn && <ConversationArtifactPreview variant="beside-groups" />}
       <DragFeedback dragged={drag.draggedTabId !== null} target={drag.target} />
       <ExportDialog mind={exportMind ?? null} onClose={() => useExportDialog.getState().close()} />
       <ShareDialog mind={shareMind ?? null} onClose={() => useShareDialog.getState().close()} />
@@ -348,12 +352,12 @@ function TabGroup({
       aria-label={t("tabs.group", { n: index + 1 })}
       className="tab-group"
       style={{ flexGrow: share }}
-      onPointerDownCapture={() => {
-        if (!focused)
+      onPointerDownCapture={(event) => {
+        if (!focused && !(event.target as Element).closest('[data-testid="sidebar-toggle"]'))
           void useAppStore.getState().changeLayout({ type: "focus", groupId: group.id });
       }}
-      onFocusCapture={() => {
-        if (!focused)
+      onFocusCapture={(event) => {
+        if (!focused && !(event.target as Element).closest('[data-testid="sidebar-toggle"]'))
           void useAppStore.getState().changeLayout({ type: "focus", groupId: group.id });
       }}
     >
@@ -380,6 +384,8 @@ function TabGroup({
               <LibraryPane />
             ) : tab.item.kind === "home" ? (
               <HomePane />
+            ) : tab.item.kind === "artifacts" ? (
+              <ArtifactsPage />
             ) : tab.item.kind === "canvas" ? (
               <CanvasTab key={`${tab.id}:${tab.item.canvasId}`} canvasId={tab.item.canvasId} />
             ) : (

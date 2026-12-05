@@ -41,9 +41,14 @@ const citationView = ReactNodeViewRenderer(CitationView, {
   },
 });
 
-const docOf = (text: string, citations: readonly NoteCitation[], checkDoc: Uint8Array | null) => ({
+const docOf = (
+  text: string,
+  citations: readonly NoteCitation[],
+  checkDoc: Uint8Array | null,
+  streaming: boolean,
+) => ({
   type: "doc",
-  content: withCitationGlue(parseReplyContent(text, citations, checkDoc).blocks),
+  content: withCitationGlue(parseReplyContent(text, citations, checkDoc, { streaming }).blocks),
 });
 
 const NO_FOOTING: NoteFooting = new Map();
@@ -95,15 +100,22 @@ export function Reply({
   mindId,
   turnId,
   checkDoc = null,
+  streaming = false,
 }: {
   text: string;
   citations: readonly NoteCitation[];
   mindId?: string;
   turnId?: string;
   checkDoc?: Uint8Array | null;
+  streaming?: boolean;
 }) {
   const docVersion = checkDocKey(checkDoc);
-  const shown = useRef(JSON.stringify([text, citations, docVersion]));
+  const nextDoc = useMemo(
+    () => docOf(text, citations, checkDoc, streaming),
+    [text, citations, checkDoc, streaming],
+  );
+  const nextKey = useMemo(() => JSON.stringify([nextDoc, docVersion]), [nextDoc, docVersion]);
+  const shown = useRef(nextKey);
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
@@ -127,8 +139,9 @@ export function Reply({
   const editor = useEditor(
     {
       editable: false,
+      enableCoreExtensions: { clipboardTextSerializer: false },
       shouldRerenderOnTransaction: false,
-      content: docOf(text, citations, checkDoc),
+      content: nextDoc,
       editorProps: PROPS,
       extensions: [
         ...noteExtensions({ citationView, checklistLabel }),
@@ -141,13 +154,14 @@ export function Reply({
     [],
   );
 
-  // A reply is written as it comes, or updated when its check lands: drawn again only then.
+  // A reply is written as it comes, or updated when its check lands: drawn again only when the
+  // rendered blocks actually differ, so replacing streamed preview tokens with final persisted
+  // tokens never remounts Citation chips or jumps.
   useEffect(() => {
-    const next = JSON.stringify([text, citations, docVersion]);
-    if (next === shown.current || editor.isDestroyed) return;
-    shown.current = next;
-    editor.commands.setContent(docOf(text, citations, checkDoc), { emitUpdate: false });
-  }, [editor, text, citations, checkDoc, docVersion]);
+    if (nextKey === shown.current || editor.isDestroyed) return;
+    shown.current = nextKey;
+    editor.commands.setContent(nextDoc, { emitUpdate: false });
+  }, [editor, nextDoc, nextKey]);
 
   const versions = useMemo(
     () =>

@@ -10,6 +10,7 @@ import type { ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
+import { type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
 import { entryBytes, type KeptBytes } from "./keptBytes";
@@ -24,6 +25,7 @@ export interface ClaudeCodeTurn {
   scratch: string;
   systemPrompt: string;
   prompt: string;
+  deliverPrompt?: () => string;
   signal: AbortSignal;
   /** What IncarnaMind keeps of the turn (`keptOfClaudeCode`, and the pieces counted where kept); past its most, it is stopped. */
   kept: KeptBytes;
@@ -78,7 +80,7 @@ export interface ClaudeCodeTurn {
      * it goes (#3765). `taken` hears each, by its id, as Claude Code echoes it back on taking it;
      * `answered`, each result that ends a request before the last.
      */
-    meanwhile?(send: (id: string, prompt: string) => void): void;
+    meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
     taken?(id: string): void;
     answered?(result: Record<string, unknown>, nextId?: string): void;
     /**
@@ -113,9 +115,9 @@ export interface ClaudeCodeTurn {
   busy?(): boolean;
 }
 
-const SYSTEM_PROMPT_FILE = "system-prompt.txt";
+export const SYSTEM_PROMPT_FILE = "system-prompt.txt";
 
-function argsOf(turn: ClaudeCodeTurn): string[] {
+export function buildClaudeCodeArgs(turn: ClaudeCodeTurn): string[] {
   const { server } = turn;
   const kept = [
     ...(turn.model ? ["--model", turn.model] : []),
@@ -186,22 +188,28 @@ function argsOf(turn: ClaudeCodeTurn): string[] {
   ];
 }
 
+export function claudeCodeEnvOf(
+  turn: Pick<ClaudeCodeTurn, "own" | "partial">,
+): Record<string, string> {
+  return {
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    ...(!turn.own && {
+      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+      // The User's CLAUDE.md files and Claude Code's memory are not IncarnaMind's to give the turn.
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    }),
+    // A Tool input streams as it is written, so a run writing a long one isn't quiet meanwhile.
+    ...(turn.partial && { CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1" }),
+  };
+}
+
 /** Starts the turn and resolves with its result message, a successful one or not. */
 export async function runClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<Record<string, unknown>> {
   await writeFile(join(turn.scratch, SYSTEM_PROMPT_FILE), turn.systemPrompt, { mode: 0o600 });
-  const child = await processes.spawn(turn.command ?? "claude", argsOf(turn), {
+  const child = await processes.spawn(turn.command ?? "claude", buildClaudeCodeArgs(turn), {
     cwd: turn.cwd,
-    env: {
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      ...(!turn.own && {
-        ENABLE_CLAUDEAI_MCP_SERVERS: "false",
-        // The User's CLAUDE.md files and Claude Code's memory are not IncarnaMind's to give the turn.
-        CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
-        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-      }),
-      // A Tool input streams as it is written, so a run writing a long one isn't quiet meanwhile.
-      ...(turn.partial && { CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: "1" }),
-    },
+    env: claudeCodeEnvOf(turn),
     processGroup: true,
   });
   return turn.own ? readOwnTurn(child, turn, turn.own) : readTurn(child, turn);
@@ -327,7 +335,7 @@ export class ClaudeCodeReadOnError extends Error {
   }
 }
 
-const userMessage = (content: string) => ({
+export const claudeUserMessage = (content: string) => ({
   type: "user",
   message: { role: "user", content },
   parent_tool_use_id: null,
@@ -343,7 +351,7 @@ const userMessage = (content: string) => ({
  * it stopped itself is never answered. Two tasks that end together are both told before it takes
  * either up: it answers the first with an empty result, then both in one turn, named for the second.
  */
-function backgroundWork(kept: KeptBytes) {
+export function backgroundWork(kept: KeptBytes) {
   const running = new Set<string>();
   const started = new Set<string>();
   // Each ended task's run not yet answered, and those brought into the turn going.
@@ -427,15 +435,15 @@ function readOwnTurn(
   let input: Writable | null = null;
   // Sent before the prompt could go, then sent and not yet echoed, oldest first; the first echo
   // is the prompt's own.
-  const held: { id: string; prompt: string }[] = [];
+  const held: { id: string; prompt: OwnAiPrompt }[] = [];
   const untaken: string[] = [];
   let promptTaken = false;
-  const send = (id: string, prompt: string) => {
+  const send = (id: string, prompt: OwnAiPrompt) => {
     if (!prompted || !input) {
       held.push({ id, prompt });
       return;
     }
-    write(input, userMessage(prompt));
+    write(input, claudeUserMessage(resolveOwnAiPrompt(prompt)));
     untaken.push(id);
   };
   // Nothing goes before Claude Code takes the hook, so a wait on it ends well before the stall.
@@ -537,7 +545,7 @@ function readOwnTurn(
             });
           }
           prompted = true;
-          write(stdin, userMessage(turn.prompt));
+          write(stdin, claudeUserMessage(turn.deliverPrompt ? turn.deliverPrompt() : turn.prompt));
           for (const each of held.splice(0)) send(each.id, each.prompt);
           if (own.modes) {
             stopHearing = own.modes.hear((mode) => {

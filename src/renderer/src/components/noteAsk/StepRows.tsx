@@ -209,7 +209,13 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
     return ownToolText(step.action.value, going, step.failed === true, t);
   }
   if (!going && step.done === false) {
-    return failedCallText(step.tool, step.summary, t);
+    const label = failedCallText(step.tool, step.summary, t);
+    return step.writeProblem
+      ? t("noteColumn.writeProblem", {
+          label,
+          reason: t(`noteColumn.writeProblem.${step.writeProblem}`),
+        })
+      : label;
   }
   if (step.tool === "read_passages" && step.readBatch) {
     return noteReadText(step.readBatch, going ? "doing" : "did", t);
@@ -295,7 +301,7 @@ function CommandStepRow({
   );
 }
 
-/** One step row inside a step list: fixed icon column, one non-wrapping line, tooltip on full text. */
+/** One step row inside a step list, with a fixed icon column and the full label on hover. */
 export function StepLine({
   step,
   going,
@@ -343,6 +349,7 @@ export function StepLine({
     );
   }
   const text = stepText(step, t, going || state === "running" || state === "stopped");
+  const writeProblem = failed && step.kind === "call" && step.writeProblem;
   const readBatch =
     step.kind === "call" && !failed && step.tool === "read_passages" ? step.readBatch : undefined;
   const inputLength = step.kind === "call" ? step.inputLength : undefined;
@@ -356,7 +363,13 @@ export function StepLine({
     <NativeChatToolRun
       icon={<StepIcon kind={iconKind} />}
       label={
-        readBatch ? <ReadLabel batch={readBatch} kind={state === "done" ? "did" : "doing"} /> : text
+        readBatch ? (
+          <ReadLabel batch={readBatch} kind={state === "done" ? "did" : "doing"} />
+        ) : writeProblem ? (
+          <span className="note-column-step-label--problem">{text}</span>
+        ) : (
+          text
+        )
       }
       preview={preview}
       state={state}
@@ -465,7 +478,6 @@ export function GroupedStepsList({
             ? ownNoticeText
             : undefined;
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: grouped rows append in order
           <li
             key={
               (row.step.kind === "reasoning" || row.step.kind === "call") && row.step.id

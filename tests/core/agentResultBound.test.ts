@@ -14,6 +14,8 @@ import { DATABASE_FILE } from "../../src/core";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { createAgentServer } from "../../src/core/agents/mcp";
 import {
+  CODEX_MIN_EXEC_OUTPUT_TOKENS,
+  CODEX_STARTED_PART_BOUND,
   countLines,
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
@@ -61,6 +63,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
+import { accessAnswering } from "../helpers/fakeAgentAccess";
 import { refOf, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -366,7 +369,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     }
   });
 
-  // protects=only the Claude Code a Note's conversation starts reads parts as large as read_passages declares to it, the declared characters within Claude Code's 500,000 and its bytes under them, so a part is never saved to a file in any script; the User's own terminal and every other host keep their part (#3970); fails_when=the declared size passes Claude Code's ceiling, a part's bytes pass what it declares, or a terminal, Codex, OpenCode or an unknown host gets the larger part
+  // protects=only the Claude Code a Note's conversation starts reads parts as large as read_passages declares to it, the declared characters within Claude Code's 500,000 and its bytes under them, so a part is never saved to a file in any script; the User's own terminal and hosts without a verified started bound keep their part (#3970, #3948); fails_when=the declared size passes Claude Code's ceiling, a part's bytes pass what it declares, or an outside terminal, unverified OpenCode or an unknown host gets the larger part
   it("bounds a part of the Claude Code a Note's conversation starts by what its Tool declares", () => {
     const started = partBoundFor("claude-code", true);
     const declared = started.declaredChars ?? 0;
@@ -383,6 +386,150 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       const text = character.repeat(1_000);
       expect(text.length).toBeLessThanOrEqual(Buffer.byteLength(text, "utf8"));
     }
+  });
+
+  // protects=a started Codex Note conversation gets the 288,000-byte part bound only when the active delivery path is verified (direct MCP or covering exec budget with no yielded wait), while unverified Codex paths and external Codex keep DEFAULT_RESULT_BOUND (#3948); fails_when=an unverified started Codex path gets more than 32,000 bytes, verified started Codex stays on 32,000 bytes, or CODEX_MIN_EXEC_OUTPUT_TOKENS fails to cover a full part
+  it("gives a started Codex Note conversation 288,000-byte parts only when delivery is verified", () => {
+    expect(partBoundFor("codex")).toEqual(DEFAULT_RESULT_BOUND);
+    expect(partBoundFor("codex", false)).toEqual(DEFAULT_RESULT_BOUND);
+    expect(partBoundFor("codex", false, null, true)).toEqual(DEFAULT_RESULT_BOUND);
+    expect(partBoundFor("codex", true)).toEqual(DEFAULT_RESULT_BOUND);
+    expect(partBoundFor("codex", true, null, false)).toEqual(DEFAULT_RESULT_BOUND);
+    const verified = partBoundFor("codex", true, null, true);
+    expect(verified).toEqual(CODEX_STARTED_PART_BOUND);
+    expect(verified).toEqual({ tokens: 144_000, bytes: 288_000, ceiling: true });
+    expect(verified.declaredChars).toBeUndefined();
+    // Codex counts output tokens as UTF-8 bytes / 4; the minimum exec budget covers a full part with headroom.
+    expect(Math.ceil(verified.bytes / 4)).toBeLessThan(CODEX_MIN_EXEC_OUTPUT_TOKENS);
+    expect(2 * Math.ceil(verified.bytes / 4)).toBeLessThanOrEqual(200_000);
+  });
+
+  // protects=readParts captures the part bound once before the first await and uses that one value for planning, readPart fitting, and MCP result fitting even if delivery verification flips mid-read (#3948); fails_when=verification flipping false->true during refreshLiveTranscripts mixes 288,000 B planning with 32,000 B MCP fitting and clips Passage text without a continuation
+  it("captures one part bound before awaiting refresh so a mid-read verification flip never clips Passages", async () => {
+    const makePassages = (documentId: string, documentName: string, count: number) =>
+      Array.from({ length: count }, (_, position) => ({
+        passageId: `${documentId}.p.${String(position).padStart(4, "0")}`,
+        documentId,
+        documentName,
+        documentKind: "markdown" as const,
+        contentHash: `hash-${documentId}`,
+        pageFrom: null,
+        pageTo: null,
+        position,
+        seq: position,
+        windowFrom: 0,
+        windowTo: 0,
+        text: `MARKER-${documentId}-${position}: ${"Harbour audit summary of berth depth, tides and vessels. ".repeat(20)}`,
+      }));
+    const byDoc = new Map([
+      ["doc-1", makePassages("doc-1", "First log", 35)],
+      ["doc-2", makePassages("doc-2", "Second log", 35)],
+    ]);
+
+    let verified = false;
+    let flipTo: boolean | null = true;
+    const oversizedCalls: { tool: string; size: Measured }[] = [];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["doc-1", "doc-2"],
+        documentsNamed: (ids) =>
+          ids.map((id) => ({
+            id,
+            name: id === "doc-1" ? "First log" : "Second log",
+            kind: "markdown" as const,
+          })),
+        passagesBetween: (documentId, from, to) =>
+          (byDoc.get(documentId) ?? []).slice(from, to + 1),
+        refreshLiveTranscripts: () => {
+          if (flipTo === null) return undefined;
+          const next = flipTo;
+          flipTo = null;
+          return Promise.resolve().then(() => {
+            verified = next;
+          });
+        },
+        partBound: () => partBoundFor("codex", true, null, verified),
+      },
+    );
+
+    const { server } = createAgentServer(access, "0.0.0", false, (tool, size) => {
+      oversizedCalls.push({ tool, size });
+    });
+    const toServer = new PassThrough();
+    const toClient = new PassThrough();
+    await server.connect(new StdioServerTransport(toServer, toClient));
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(pairTransport(toServer, toClient));
+    await client.listTools();
+
+    type PartOut = {
+      part: number;
+      parts: number;
+      plan: string;
+      documents: { documentId: string; passages?: { text: string }[] }[];
+      left?: string;
+    };
+
+    // 1. Starts unverified (32,000 B), flips to verified (288,000 B) during refreshLiveTranscripts:
+    // planning and MCP fitting both use the captured 32,000 B bound with no silent clipping.
+    const firstRes = await client.callTool({
+      name: "read_passages",
+      arguments: { folderId: "coast", part: 1 },
+    });
+    expect((firstRes as { isError?: boolean }).isError ?? false).toBe(false);
+    const first = structured<PartOut>(firstRes);
+    expect(oversizedCalls).toEqual([]);
+    expect(first.left).toBeUndefined();
+    expect(resultFits(first, DEFAULT_RESULT_BOUND)).toBe(true);
+    expect(first.parts).toBeGreaterThan(1);
+
+    const seen = new Set<string>();
+    const collect = (out: PartOut) => {
+      for (const doc of out.documents) {
+        for (const p of doc.passages ?? []) {
+          const m = /MARKER-doc-\d+-\d+/.exec(p.text);
+          if (m?.[0]) seen.add(m[0]);
+        }
+      }
+    };
+    collect(first);
+    for (let part = 2; part <= first.parts; part += 1) {
+      const nextRes = await client.callTool({
+        name: "read_passages",
+        arguments: { folderId: "coast", plan: first.plan, part },
+      });
+      const out = structured<PartOut>(nextRes);
+      expect(out.left).toBeUndefined();
+      collect(out);
+    }
+    expect(seen.size).toBe(70);
+
+    // 2. Starts verified (288,000 B), flips to unverified (32,000 B) during refreshLiveTranscripts:
+    // both Documents return whole in 1 part at the captured 288,000 B bound with no MCP clipping.
+    verified = true;
+    flipTo = false;
+    const secondRes = await client.callTool({
+      name: "read_passages",
+      arguments: { folderId: "coast", part: 1 },
+    });
+    expect((secondRes as { isError?: boolean }).isError ?? false).toBe(false);
+    const second = structured<PartOut>(secondRes);
+    expect(oversizedCalls).toEqual([]);
+    expect(second.left).toBeUndefined();
+    expect(second.parts).toBe(1);
+    expect(resultFits(second, CODEX_STARTED_PART_BOUND)).toBe(true);
+    const secondSeen = new Set<string>();
+    for (const doc of second.documents) {
+      for (const p of doc.passages ?? []) {
+        const m = /MARKER-doc-\d+-\d+/.exec(p.text);
+        if (m?.[0]) secondSeen.add(m[0]);
+      }
+    }
+    expect(secondSeen.size).toBe(70);
+
+    await client.close();
+    await server.close();
   });
 
   // protects=OpenCode's started part bound and per-run tool_output setting derive from one constant with byte headroom and line cap, and only activate on a verified initialize version >= 2.4.2 (#4043); fails_when=a part could exceed OPENCODE_TOOL_OUTPUT bytes or lines, or an older/unreported/outside OpenCode takes more than 48,000 bytes

@@ -175,8 +175,8 @@ const WRAPPED = Object.keys(WRAPS) as Wrap[];
  * ("[note:1]") by their handles.
  */
 function agentText(rng: ReturnType<typeof random>) {
-  const tokens: Record<string, number> = {};
-  const wrapped: { wrap: Wrap; token: Citable }[] = [];
+  const units: { tokens: Citable[]; wrapped: { wrap: Wrap; token: Citable }[] }[] = [];
+  let current: { tokens: Citable[]; wrapped: { wrap: Wrap; token: Citable }[] } | null = null;
   let keepsCitation = false;
   let keepsNote = false;
   let writesBlocks = false;
@@ -185,12 +185,12 @@ function agentText(rng: ReturnType<typeof random>) {
     if (roll < 0.02) {
       const token = rng.pick(CITABLE);
       const wrap = rng.pick(WRAPPED);
-      wrapped.push({ wrap, token });
+      current?.wrapped.push({ wrap, token });
       return WRAPS[wrap].wrap(`[cite:${token}]`);
     }
     if (roll < 0.12) {
       const token = rng.pick(CITABLE);
-      tokens[token] = (tokens[token] ?? 0) + 1;
+      current?.tokens.push(token);
       return `[cite:${token}]`;
     }
     if (roll < 0.16) {
@@ -204,8 +204,14 @@ function agentText(rng: ReturnType<typeof random>) {
     if (roll < 0.6) return rng.pick(NOISE);
     return rng.pick(WORDS);
   };
-  const words = (min: number, spread: number) =>
-    Array.from({ length: min + Math.floor(rng.next() * spread) }, piece).join(" ");
+  const words = (min: number, spread: number) => {
+    const unit = { tokens: [] as Citable[], wrapped: [] as { wrap: Wrap; token: Citable }[] };
+    units.push(unit);
+    current = unit;
+    const built = Array.from({ length: min + Math.floor(rng.next() * spread) }, piece).join(" ");
+    current = null;
+    return built;
+  };
   const plainWords = () =>
     Array.from({ length: 2 + Math.floor(rng.next() * 3) }, () => rng.pick(WORDS)).join(" ");
   const block = (): string => {
@@ -225,7 +231,7 @@ function agentText(rng: ReturnType<typeof random>) {
     return `${words(3, 8)}.`;
   };
   const text = Array.from({ length: 1 + Math.floor(rng.next() * 3) }, block).join("\n\n");
-  return { text, tokens, wrapped, keepsCitation, keepsNote, writesBlocks };
+  return { text, units, keepsCitation, keepsNote, writesBlocks };
 }
 
 const CASES = 2000;
@@ -245,7 +251,9 @@ describe("an outside agent's change, whatever it writes (#352)", () => {
         };
         const accepted = outcome === "accepted";
         const reads = path === "rewrite" && written.writesBlocks ? "add" : path;
-        const wraps = written.wrapped.map((each) => ({ ...each, made: WRAPS[each.wrap][reads] }));
+        const wraps = written.units.flatMap((unit) =>
+          unit.wrapped.map((each) => ({ ...each, made: WRAPS[each.wrap][reads] })),
+        );
         if (wraps.some((each) => each.made === "refused")) expect(accepted).toBe(false);
         // A rewrite replaces the User's paragraph: what it keeps of it, it keeps by handle, and
         // never a figure.
@@ -256,11 +264,14 @@ describe("an outside agent's change, whatever it writes (#352)", () => {
         add(`harbours: ${harbours.quote}`, keepsNote);
         add(CALCULATED_FIGURE_NODE, keepsAll ? 2 : 1);
         if (accepted) {
-          for (const [token, n] of Object.entries(written.tokens)) {
-            add(`moon: ${QUOTES[token as Citable]}`, n);
+          // Strictly identical repeats within the same sentence/cell deduplicate to one Citation.
+          for (const unit of written.units) {
+            const cited = new Set<Citable>(unit.tokens);
+            for (const each of unit.wrapped) {
+              if (WRAPS[each.wrap][reads] === "cites") cited.add(each.token);
+            }
+            for (const token of cited) add(`moon: ${QUOTES[token]}`, 1);
           }
-          for (const { token, made } of wraps)
-            add(`moon: ${QUOTES[token]}`, made === "cites" ? 1 : 0);
         }
         expect(citingIn(blocks), `${path} #${index}: ${JSON.stringify(written.text)}`).toEqual(
           expected,

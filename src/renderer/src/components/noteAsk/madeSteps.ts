@@ -1,9 +1,16 @@
 import type { NoteStep } from "../../../../core/api";
 
-/** The Tools whose steps make or change a Note or file the User may open. */
-const MAKES = new Set(["create_mind", "propose_changes", "save_as_word", "hand_over_file"]);
+/** The Tools whose steps make or change a Note, Canvas, or file the User may preview or open. */
+const MAKES = new Set([
+  "create_mind",
+  "propose_changes",
+  "publish_canvas",
+  "update_canvas",
+  "save_as_word",
+  "hand_over_file",
+]);
 
-export type MadeKind = "note" | "changed" | "file" | "handed";
+export type MadeKind = "note" | "changed" | "canvas" | "file" | "handed";
 
 export function madeKind(step: NoteStep): MadeKind | null {
   if (
@@ -16,18 +23,23 @@ export function madeKind(step: NoteStep): MadeKind | null {
     return null;
   if (step.tool === "create_mind" && step.done === true) return "note";
   if (step.tool === "propose_changes" && step.mindId && step.waiting) return "changed";
+  if (step.tool === "publish_canvas" || step.tool === "update_canvas") {
+    return step.canvasId ? "canvas" : null;
+  }
   if (step.tool === "save_as_word" && step.file) return "file";
   if (step.tool === "hand_over_file" && step.handed) return "handed";
   return null;
 }
 
 /**
- * What a turn made or changed, keeping one card per Note (a Note made and then written to, or
- * proposed to twice) and one updated card per handed file across polls and versions (#3653).
+ * What a turn made or changed, keeping one card per Note, Canvas, Word file, or handed file
+ * across repeated calls and polls in the same turn (#3653).
  */
 export function madeStepsOf(steps: readonly NoteStep[]): NoteStep[] {
   const result: NoteStep[] = [];
   const handedIndex = new Map<string, number>();
+  const fileIndex = new Map<string, number>();
+  const canvasIndex = new Map<string, number>();
   const noteIndex = new Map<string, number>();
   for (const step of steps) {
     const kind = madeKind(step);
@@ -38,6 +50,27 @@ export function madeStepsOf(steps: readonly NoteStep[]): NoteStep[] {
         result[existing] = step;
       } else {
         handedIndex.set(step.handed.fileId, result.length);
+        result.push(step);
+      }
+      continue;
+    }
+    if (kind === "file" && step.file) {
+      const key = step.fileId ?? step.file.path;
+      const existing = fileIndex.get(key);
+      if (existing !== undefined) {
+        result[existing] = step;
+      } else {
+        fileIndex.set(key, result.length);
+        result.push(step);
+      }
+      continue;
+    }
+    if (kind === "canvas" && step.canvasId) {
+      const existing = canvasIndex.get(step.canvasId);
+      if (existing !== undefined) {
+        result[existing] = step;
+      } else {
+        canvasIndex.set(step.canvasId, result.length);
         result.push(step);
       }
       continue;

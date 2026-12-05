@@ -712,6 +712,7 @@ export function citationSource(
 /** What a Citation's footnote is about: the Document and version quoted, the place, and its check. */
 export interface FootnoteSubject {
   documentId: string | null;
+  documentName?: string | null;
   contentHash: string | null;
   location: CitationLocation | null;
   /** The note carries the "[unverified]" marker: a verified Citation can't share it. */
@@ -730,7 +731,13 @@ export interface FootnoteSubject {
  */
 export function footnoteSubjectKey(subject: FootnoteSubject): string {
   return [
-    subject.contentHash ? `content:${subject.contentHash}` : `document:${subject.documentId ?? ""}`,
+    subject.contentHash
+      ? `content:${subject.contentHash}`
+      : subject.documentId
+        ? `document:${subject.documentId}`
+        : subject.documentName
+          ? `name:${subject.documentName}`
+          : "document:",
     subject.location ? JSON.stringify(subject.location) : "",
     subject.unverified ? "unverified" : "verified",
     subject.link ?? "",

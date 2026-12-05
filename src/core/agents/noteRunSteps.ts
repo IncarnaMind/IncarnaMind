@@ -5,22 +5,28 @@ type CallStep = Extract<NoteStep, { kind: "call" }>;
 type ReasoningStep = Extract<NoteStep, { kind: "reasoning" }>;
 
 export function createNoteRunSteps() {
-  const calls = new Map<string, CallStep>();
+  const calls = new Map<string, { step: CallStep; steps: NoteStep[] }>();
   const recorded = new WeakSet<CallStep>();
   const runningOnServer = new WeakSet<CallStep>();
   const thoughts = new Map<string, ReasoningStep>();
+  const discardCall = (steps: NoteStep[], step: CallStep) => {
+    const at = steps.indexOf(step);
+    if (at !== -1) steps.splice(at, 1);
+    if (step.id !== undefined) calls.delete(step.id);
+  };
 
   return {
+    discardCall,
     thought(steps: NoteStep[], progress: Extract<OwnAiProgress, { kind: "thinking" }>) {
-      const { id, text = "", startedAt, completedAt } = progress;
+      const { id, text, startedAt, completedAt } = progress;
       if (id === undefined) return;
       let step = thoughts.get(id);
       if (!step) {
-        step = { kind: "reasoning", id, text, ...(startedAt !== undefined && { startedAt }) };
+        step = { kind: "reasoning", id, text: "", ...(startedAt !== undefined && { startedAt }) };
         thoughts.set(id, step);
         steps.push(step);
       }
-      step.text = text;
+      if (text !== undefined) step.text = text;
       if (completedAt !== undefined) {
         step.completedAt ??= completedAt;
         delete step.going;
@@ -29,7 +35,7 @@ export function createNoteRunSteps() {
       }
     },
     streamedCall(steps: NoteStep[], id: string, tool: AgentToolName) {
-      let step = calls.get(id);
+      let step = calls.get(id)?.step;
       if (!step) {
         step = steps.find(
           (each): each is CallStep =>
@@ -37,7 +43,7 @@ export function createNoteRunSteps() {
         ) ?? { kind: "call", tool, summary: "", going: true };
         if (step.id === undefined && !steps.includes(step)) steps.push(step);
         step.id = id;
-        calls.set(id, step);
+        calls.set(id, { step, steps });
       }
       return step;
     },
@@ -48,7 +54,7 @@ export function createNoteRunSteps() {
       );
       if (preview) {
         runningOnServer.add(preview);
-        return undefined;
+        return preview;
       }
       const step: CallStep = { kind: "call", tool, summary: "", going: true };
       runningOnServer.add(step);
@@ -73,6 +79,8 @@ export function createNoteRunSteps() {
         candidates.find((each) => each.summary === "") ??
         (candidates.length === 1 ? candidates[0] : undefined);
       if (step) {
+        delete step.documentIds;
+        delete step.readBatch;
         Object.assign(step, result);
         delete step.going;
         delete step.inputLength;
@@ -81,6 +89,25 @@ export function createNoteRunSteps() {
         recorded.add(result);
         steps.push(result);
       }
+      return step ?? result;
+    },
+    finishCall(id: string, failed: boolean) {
+      const entry = calls.get(id);
+      if (!entry) return undefined;
+      const { step, steps } = entry;
+      if (!failed && !recorded.has(step)) {
+        if (!runningOnServer.has(step)) {
+          discardCall(steps, step);
+        }
+        return steps;
+      }
+      if (failed && step.done === undefined) step.done = false;
+      delete step.going;
+      delete step.inputLength;
+      return steps;
+    },
+    hasRecordedCall(steps: readonly NoteStep[], tool: AgentToolName) {
+      return steps.some((step) => step.kind === "call" && step.tool === tool && recorded.has(step));
     },
     settle(steps: NoteStep[]) {
       for (const step of steps) {

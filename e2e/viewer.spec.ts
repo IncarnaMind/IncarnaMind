@@ -13,6 +13,7 @@ import {
   interceptOpenPath,
   launchApp,
   linkFolderFromSidebar,
+  motionSettled,
   newMind,
   openDocumentAt,
   openDocumentMenu,
@@ -37,17 +38,18 @@ async function screenshot(target: Page | Locator, name: string): Promise<void> {
 }
 
 /**
- * Makes the Document's group, right of the Mind's, this wide, as dragging the
+ * Makes the Document's group, left of the Mind's, this wide, as dragging the
  * divider between them would, through the core's bridge.
  */
 async function setViewerWidth(window: Page, width: number): Promise<void> {
   await expect(window.getByTestId("tab-group")).toHaveCount(2);
+  await motionSettled(window);
   await window.evaluate(async (wanted) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const groups = document.querySelector('[data-testid="tab-groups"]');
     if (!groups) throw new Error("No groups.");
     const room = groups.getBoundingClientRect().width - 1;
-    await bridge.changeLayout("main", { type: "resize", widths: [room - wanted, wanted] });
+    await bridge.changeLayout("main", { type: "resize", widths: [wanted, room - wanted] });
   }, width);
   await expect.poll(() => widthOf(window.getByTestId("viewer"))).toBeCloseTo(width, 0);
 }
@@ -190,6 +192,8 @@ test("clicking a PDF in the sidebar opens it in a tab beside the Mind, and anoth
   await expect.poll(() => widthOf(page1)).toBe(fitted);
 
   // Another Document replaces the PDF's preview: one tab, not a pile.
+  // The sidebar folded while viewer + Mind were open; bring it back to pick the second Document.
+  await window.getByTestId("sidebar-toggle").click();
   await items.filter({ hasText: "Field notes" }).getByTestId("open-document").click();
   await expect(window.getByTestId("viewer-title")).toHaveText("Field notes");
   await expect(window.getByTestId("document-tab")).toHaveCount(1);
@@ -318,6 +322,10 @@ test("in a narrow viewer with the outline open, Fit width fits the page in the w
   await screenshot(viewer, "viewer-fit-width-outline");
 
   // A Word file's pages fit beside its outline too.
+  if (await window.getByTestId("sidebar-panel").getAttribute("data-hidden")) {
+    await window.getByTestId("sidebar-toggle").click();
+    await motionSettled(window);
+  }
   await items.filter({ hasText: "Coastal Flood Risk Review" }).getByTestId("open-document").click();
   const docx = viewer.getByTestId("viewer-docx");
   await expect(docx).toHaveAttribute("data-rendered", "yes");
@@ -892,12 +900,12 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
   const header = viewer.getByTestId("viewer-header");
   await expect(viewer.locator("header")).toHaveCount(1);
   const headerBox = await boxOf(header);
-  const strip = await boxOf(window.getByTestId("tab-strip").nth(1));
+  const strip = await boxOf(window.getByTestId("tab-strip").nth(0));
   expect(headerBox.height).toBe(36);
   expect(headerBox.y).toBe(strip.y + strip.height);
 
-  // In order: the outline toggle, the name, its Tags, page navigation, zoom, Select area, Keep
-  // open (it is a preview), its own app, and its ⋯ menu.
+  // In order: the outline toggle, the name, its Tags, page navigation, zoom, Find, Select area,
+  // Keep open (it is a preview), its own app, and its ⋯ menu.
   const controls = header.locator("button, input, [data-testid='viewer-title']");
   expect(
     await controls.evaluateAll((elements) =>
@@ -913,6 +921,7 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
     "pdf-zoom-out",
     "pdf-zoom-in",
     "pdf-fit-width",
+    "pdf-find",
     "viewer-area-select",
     "viewer-keep",
     "viewer-open-externally",
@@ -934,7 +943,7 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
   await header.getByTestId("pdf-outline-button").focus();
   const reached: (string | null)[] = [];
   const annotationsShown = await header.getByTestId("viewer-annotations-toggle").isVisible();
-  for (let step = 0; step < (annotationsShown ? 10 : 9); step++) {
+  for (let step = 0; step < (annotationsShown ? 11 : 10); step++) {
     await window.keyboard.press("Tab");
     reached.push(
       await window.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? null),
@@ -947,6 +956,7 @@ test("a Document's tab has one 36px toolbar under its group's strip, holding eve
     "pdf-zoom-out",
     "pdf-zoom-in",
     "pdf-fit-width",
+    "pdf-find",
     "viewer-area-select",
     "viewer-keep",
     "viewer-open-externally",

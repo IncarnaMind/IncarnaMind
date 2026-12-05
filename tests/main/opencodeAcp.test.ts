@@ -646,6 +646,28 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
   });
 
+  it("resumes with the same instructions path and a fresh grant", async () => {
+    await mode("");
+    expect(await converse({}).ended).toMatchObject({ kind: "finished" });
+    expect(await converse({ resume: true }).ended).toMatchObject({ kind: "finished" });
+    const [first, resumed] = starts
+      .filter(({ args }) => args[0] === "acp")
+      .map(
+        ({ env }) =>
+          JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}") as {
+            instructions: string[];
+            mcp: { servers: { incarnamind_note: { environment: Record<string, string> } } };
+          },
+      );
+    const instructionsPath = first?.instructions[0];
+    if (!first || !resumed || !instructionsPath) throw new Error("Missing OpenCode instructions.");
+    expect(resumed.instructions).toEqual(first.instructions);
+    expect(await readFile(instructionsPath, "utf8")).toBe(INSTRUCTIONS);
+    const grantOf = (config: typeof first) =>
+      config.mcp.servers.incarnamind_note.environment.INCARNAMIND_AGENT_TOKEN;
+    expect(grantOf(resumed)).not.toBe(grantOf(first));
+  });
+
   // protects=Stop while waiting on a card or running a step sends session/cancel, withdraws the question, and ends the whole process tree; fails_when=Stop hangs or leaves child processes running
   it.skipIf(process.platform === "win32")(
     "stops via session/cancel and tears down the whole process tree while asking and while running",
@@ -765,14 +787,34 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await converse().ended).toEqual({ kind: "failed", reason: "signed-out" });
   });
 
-  // protects=< 2.4.2 guard blocks `run` directly without ever spawning `opencode acp`, and background Checks (no `own`/`conversation`) are always rejected as unsupported; fails_when=old OpenCode runs acp or background Check starts OpenCode
-  it("blocks < 2.4.2 before spawning acp and rejects background Checks on OpenCode", async () => {
+  // protects=< 2.4.2 guard blocks `run` directly without ever spawning `opencode acp`, while >= 2.4.2 runs sealed background Checks with dedicated deny-all-except-incarnamind_note permissions, disabled User MCP servers, and session/delete cleanup; fails_when=old OpenCode runs acp, a sealed Check leaks outside tools or User MCP servers, or an ephemeral check session stays behind
+  it("blocks < 2.4.2 before spawning acp and runs sealed background Checks on OpenCode >= 2.4.2", async () => {
     await mode("old-version");
     expect(await converse().ended).toEqual({ kind: "failed", reason: "unsupported" });
     expect(starts.map((each) => each.args)).toEqual([["--version"]]);
 
     starts = [];
-    await mode("");
+    await mode("old-version");
+    const ownOld = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    });
+    expect(
+      await ownOld.run({
+        client: "opencode",
+        server: SERVER,
+        tools: ["check_mind_yourself", "report_check"],
+        instructions: INSTRUCTIONS,
+        prompt: "Check it.",
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ kind: "failed", reason: "check-unsupported" });
+    expect(starts.map((each) => each.args)).toEqual([["--version"]]);
+
+    starts = [];
+    await mode("check-ok");
     const own = createOwnAi({
       command: null,
       codexCommand: null,
@@ -788,8 +830,86 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
         prompt: "Check it.",
         signal: new AbortController().signal,
       }),
-    ).toEqual({ kind: "failed", reason: "unsupported" });
-    expect(starts).toEqual([]);
+    ).toEqual({ kind: "finished", reply: "Checked." });
+    expect(starts.map((each) => each.args)).toEqual([
+      ["--version"],
+      ["debug", "config", "--standalone"],
+      ["debug", "agents", "--standalone"],
+      ["acp"],
+    ]);
+    const acpStart = starts.find((each) => each.args[0] === "acp");
+    const cfg = JSON.parse(acpStart?.env.OPENCODE_CONFIG_CONTENT ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(cfg.default_agent).toBe("incarnamind_check");
+    expect(cfg.permissions).toEqual([
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "incarnamind_note_check_mind_yourself", resource: "*", effect: "allow" },
+      { action: "incarnamind_note_report_check", resource: "*", effect: "allow" },
+    ]);
+    const servers = (cfg.mcp as { servers: Record<string, Record<string, unknown>> }).servers;
+    expect(servers.incarnamind?.disabled).toBe(true);
+    expect(servers.incarnamind_note?.codemode).toBe(false);
+    expect(acpStart?.env.OPENCODE_CONFIG_CONTENT).not.toContain(TOKEN);
+    expect(acpStart?.env.OPENCODE_DISABLE_CLAUDE_CODE).toBe("1");
+    expect(acpStart?.env.OPENCODE_DISABLE_FILEWATCHER).toBe("1");
+    expect(acpStart?.env.OPENCODE_DISABLE_MODELS_FETCH).toBe("1");
+    expect(acpStart?.env.XDG_CONFIG_HOME).toMatch(/config$/);
+    expect(acpStart?.env.XDG_DATA_HOME).toMatch(/data$/);
+    expect(acpStart?.env.OPENCODE_CONFIG).toBe("");
+    expect(acpStart?.env.OPENCODE_CONFIG_DIR).toBe("");
+    // Ephemeral check session is deleted before exit.
+    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
+  });
+
+  // protects=OpenCode sealed Checks fail closed on invalid config, missing debug config, unisolated global config/dir, leaked permissions, wrong mode, outside tool calls, outside permission asks, service errors, and missing models; fails_when=any failure hangs or bypasses isolation
+  it("fails closed on OpenCode sealed Check isolation and config problems", async () => {
+    const runCheck = () =>
+      createOwnAi({
+        command: null,
+        codexCommand: null,
+        opencodeCommand: "opencode",
+        conversations,
+      }).run({
+        client: "opencode",
+        server: SERVER,
+        tools: ["check_mind_yourself", "report_check"],
+        instructions: INSTRUCTIONS,
+        prompt: "Check it.",
+        signal: new AbortController().signal,
+      });
+
+    shell.OPENCODE_CONFIG_CONTENT = "{invalid";
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "bad-config" });
+    shell.OPENCODE_CONFIG_CONTENT = undefined;
+
+    await mode("debug-config-fail");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+
+    await mode("debug-config-leak-global");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+
+    await mode("debug-config-leak-dir");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+
+    await mode("check-perm-leak");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
+
+    await mode("check-wrong-mode");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
+
+    await mode("check-outside-tool");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
+
+    await mode("check-outside-permission");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
+
+    await mode("check-service-error");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "service" });
+
+    await mode("no-models");
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "signed-out" });
   });
 
   // protects=grouped ACP configOptions[].options flatten cleanly, corrupt .opencode-sessions files are never overwritten, waiting on a User card pauses workingTime past runMs, and mid-turn EOF or invalid JSON fail cleanly without hanging; fails_when=grouped models are dropped, corrupt session ids are clobbered, card wait times out, or EOF/invalid JSON hangs
@@ -1465,9 +1585,9 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
         name: "read_passages",
         input: { documentId: "doc-1", cited: true },
       },
-      { kind: "tool", id: "call-direct-1", name: "read_passages", result: {} },
+      { kind: "tool", id: "call-direct-1", name: "read_passages", done: true },
       { kind: "tool", id: "call-direct-zero-arg", name: "list_minds" },
-      { kind: "tool", id: "call-direct-zero-arg", name: "list_minds", result: {} },
+      { kind: "tool", id: "call-direct-zero-arg", name: "list_minds", done: true },
     ]);
     expect(run.steps.filter((step) => step.kind === "own")).toEqual([
       expect.objectContaining({ id: "harbour-path", state: "done", output: "~" }),
@@ -1879,6 +1999,62 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await openTool.ended).toEqual({ kind: "failed", reason: "stalled" });
   });
 
+  // protects=starting a Tool cancels any pending throttled thinking timer so a stale thinking event never overwrites Writing the change, and completing a direct IncarnaMind Tool emits done:true (#4046); fails_when=a throttled thought fires after tool_call starts or completed omits done:true
+  it("cancels pending thought timer on tool_call and emits done:true when direct IncarnaMind tool completes (#4046)", async () => {
+    await mode("conv-thought-before-tool");
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Done." });
+    const toolStartIdx = run.steps.findIndex(
+      (step) => step.kind === "tool" && step.name === "propose_changes" && !step.done,
+    );
+    expect(toolStartIdx).toBeGreaterThan(-1);
+    const thinkingAfterTool = run.steps
+      .slice(toolStartIdx + 1)
+      .filter((step) => step.kind === "thinking");
+    expect(thinkingAfterTool).toEqual([]);
+    expect(run.steps).toContainEqual(
+      expect.objectContaining({ kind: "tool", name: "propose_changes", done: true }),
+    );
+  });
+
+  // protects=duplicate/empty tool updates and whitespace/non-text message chunks never flush a stale thinking event onto a running tool (#4046); fails_when=spurious thinking fires on ignored tool updates or whitespace/non-text chunks
+  it("never flushes buffered thinking on ignored tool updates or whitespace/non-text message chunks (#4046)", async () => {
+    await mode("conv-thought-no-spurious-flush");
+    const flushRun = converse();
+    expect(await flushRun.ended).toEqual({ kind: "finished", reply: "Done." });
+    const thinking = flushRun.steps.filter((step) => step.kind === "thinking");
+    expect(thinking.filter((step) => step.completedAt !== undefined)).toHaveLength(1);
+    expect(thinking.at(-1)).toMatchObject({
+      text: expect.stringContaining("Buffered second thought"),
+      completedAt: expect.any(Number),
+    });
+  });
+
+  // protects=a permission ask cancels any pending throttled thought timer so Thinking never fires during the ask (#4046); fails_when=a throttled thought fires after handlePermission starts an own step
+  it("cancels pending thought timer when a permission ask arrives (#4046)", async () => {
+    await mode("conv-thought-before-permission");
+    const permRun = converse({
+      answer: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1150));
+        return "once";
+      },
+    });
+    expect(await permRun.ended).toEqual({ kind: "finished", reply: "Done." });
+    const ownIdx = permRun.steps.findIndex((step) => step.kind === "own" && step.state === "going");
+    expect(ownIdx).toBeGreaterThan(-1);
+    expect(permRun.steps.slice(ownIdx + 1).filter((step) => step.kind === "thinking")).toEqual([]);
+  });
+
+  // protects=an ACP tool_call_update with status:"cancelled" terminates the tool and emits done:true for direct IncarnaMind calls (#4046); fails_when=cancelled leaves the tool open with no done:true
+  it("treats ACP tool status cancelled as terminal and emits done:true for direct calls (#4046)", async () => {
+    await mode("conv-tool-cancelled");
+    const cancelRun = converse();
+    expect(await cancelRun.ended).toEqual({ kind: "finished", reply: "Cancelled." });
+    expect(cancelRun.steps).toContainEqual(
+      expect.objectContaining({ kind: "tool", name: "read_passages", done: true, failed: true }),
+    );
+  });
+
   // protects=OpenCode runs send OPENCODE_TOOL_OUTPUT in OPENCODE_CONFIG_CONTENT, report initialize's agentInfo.version before buildPrompt runs, keep 48,000 on older or missing initialize versions, and keep 48,000 when tool_output is absent (#4043); fails_when=tool_output is omitted from config, buildPrompt runs before initialize, or unverified/unset runs get 288,000
   it("raises OpenCode's part bound only when tool_output is set and initialize reports a verified version", async () => {
     // 1. Default run with verified initialize version ("2.4.2"): buildPrompt sees 288,000 after initialize.
@@ -1972,8 +2148,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect("tool_output" in (JSON.parse(absentEnv ?? "{}") as Record<string, unknown>)).toBe(false);
   });
 
-  // protects=when OpenCode truncates one of our own incarnamind_note tool results despite raised tool_output (via rawOutput.metadata.truncated or its trailing [showing ...] notice), the adapter fires onOutputTruncated once and logs one warning naming the version with zero payload text, while ignoring OpenCode's own tools (#4043); fails_when=silent truncation goes unnoticed, payload text leaks into logs, or unrelated bash/read truncation trips the fallback
-  it("detects OpenCode truncation on our own tool results once without logging payload text", async () => {
+  // protects=when OpenCode truncates one of our own incarnamind_note tool results (via rawOutput.metadata.truncated or its trailing [showing ...] notice), the adapter fires onOutputTruncated on every truncated result while logging one warning naming the version with zero payload text, and ignores OpenCode's own tools (#4043, #3977); fails_when=silent or repeated truncation goes unnoticed, payload text leaks into logs, or unrelated bash/read truncation trips the fallback
+  it("detects OpenCode truncation on every truncated result of our tools while warning once without logging payload text", async () => {
     expect(isOpenCodeResultTruncated({ rawOutput: { metadata: { truncated: false } } })).toBe(
       false,
     );
@@ -2018,7 +2194,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       }),
     ).toBe(false);
 
-    // 1. Metadata flag + marker across two of our calls: fires once, warns once with version and zero payload text.
+    // 1. Metadata flag + marker across two of our calls: notifies on every truncated result, warns once with version and zero payload text.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const truncWarns = () =>
       warn.mock.calls
@@ -2033,7 +2209,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
         },
       }).ended,
     ).toMatchObject({ kind: "finished" });
-    expect(fired).toBe(1);
+    expect(fired).toBe(2);
     expect(truncWarns()).toHaveLength(1);
     const logged = truncWarns()[0] ?? "";
     expect(logged).toContain("2.4.2");

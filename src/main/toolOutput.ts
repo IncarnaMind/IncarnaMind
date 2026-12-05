@@ -7,8 +7,29 @@ const MAX_OUTPUT_CHARS = 8_000;
 export function withShortenedToolPaths(
   publish: (step: OwnAiProgress) => void,
   shorten: (text: string) => string,
+  maxBytes: number,
 ) {
+  const sizes = new Map<string, number>();
+  let bytes = 0;
+  // Dropping a preview leaves the program's output budget and turn lifecycle untouched.
+  const fits = (key: string, text: string) => {
+    const size = Buffer.byteLength(text);
+    const previous = sizes.get(key) ?? 0;
+    if (bytes + size - previous > maxBytes) return false;
+    if (size > 0) sizes.set(key, size);
+    else sizes.delete(key);
+    bytes += size - previous;
+    return true;
+  };
   return (step: OwnAiProgress) => {
+    if (step.kind === "thinking" && step.id !== undefined && step.text !== undefined) {
+      if (fits(`thought ${step.id}`, step.text)) publish(step);
+      else {
+        const { text: _text, ...timing } = step;
+        publish(timing);
+      }
+      return;
+    }
     if (step.kind !== "own") {
       publish(step);
       return;
@@ -24,10 +45,12 @@ export function withShortenedToolPaths(
         value: shorten(value),
       }));
     }
+    const { output, ...rest } = step;
+    const shortened = output === undefined ? undefined : shorten(output);
     publish({
-      ...step,
+      ...rest,
       action,
-      ...(step.output !== undefined && { output: shorten(step.output) }),
+      ...(shortened !== undefined && fits(`output ${step.id}`, shortened) && { output: shortened }),
     });
   };
 }

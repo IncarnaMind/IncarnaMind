@@ -1912,9 +1912,10 @@ export const en = {
     "Nothing to check against: the Document this note’s Search scope names was deleted.",
   "checks.changeScope": "Change the Search scope…",
   "checks.problem.nothing": "There’s no sentence to check in what you selected.",
-  "checks.waiting.one": "1 sentence with changes waiting wasn’t checked",
-  "checks.waiting": "{count} sentences with changes waiting weren’t checked",
-  "checks.acceptAndCheck": "Accept all and check",
+  "checks.decideWaiting.one": "Decide the waiting change before checking.",
+  "checks.decideWaiting": "Decide the waiting changes before checking.",
+  "checks.decideWaiting.go.one": "Go to change",
+  "checks.decideWaiting.go": "Go to first change",
   "checks.problem.local-mode": "Not checked: “Keep everything on this computer” is on.",
   "checks.problem.no-provider": "Checking needs your AI",
   "checks.tryAgain": "Try again",
@@ -2175,10 +2176,12 @@ export const en = {
   "assistant.quote.leftOut":
     "The selection from “{document}” wasn’t sent: those words aren’t there now.",
   "composer.edit.translateInto": "Translate into ",
-  "proposal.region": "Changes waiting",
-  "proposal.count": "{count} changes waiting",
-  "proposal.count.one": "1 change waiting",
   "proposal.position": "Change {index} of {count}",
+  "proposal.foot.position": "{index} of {count}",
+  "proposal.foot.from": "from {names}",
+  "proposal.foot.previous": "Previous change",
+  "proposal.foot.next": "Next change",
+  "proposal.foot.label": "Waiting changes",
   "proposal.accept": "Accept",
   "proposal.reject": "Reject",
   "proposal.acceptAll": "Accept all",
@@ -2247,9 +2250,11 @@ export const en = {
   // An outside agent's change waiting in a Note (#352), named after its pairing.
   "proposal.proposedBy": "Proposed by {agent}",
   "proposal.removedBlock": "Removed",
-  "proposal.uncited.one": "1 sentence with no Citation",
-  "proposal.uncited": "{count} sentences with no Citation",
+  "proposal.uncited.one": "1 with no Citation",
+  "proposal.uncited": "{count} with no Citation",
   "proposal.uncited.next": "Select the next sentence with no Citation",
+  "proposal.held.mostText": "Rewrites most of your text",
+  "proposal.held.selection": "Takes text out of your selection",
   "proposal.why": "Why: {reason}",
   "edit.applied": "Changed {count} paragraphs",
   "edit.applied.one": "Changed 1 paragraph",
@@ -2273,7 +2278,6 @@ export const en = {
   "edit.changes": "{paragraphs} and {tables}",
   "edit.count.tables": "{count} tables",
   "edit.count.tables.one": "1 table",
-  "edit.held.own": "Waiting for you: this rewrites most of your text",
   "edit.applied.parts": "{count} parts",
   "edit.applied.undo": "Undo",
   "edit.undo.changedSince": "You changed this since",
@@ -2281,9 +2285,6 @@ export const en = {
   "change.rewrote": "Rewrote “{heading}”",
   "change.showOriginal": "Show original",
   "change.hideOriginal": "Hide original",
-  "edit.held": "Waiting for you: this edit takes text out of your selection",
-  "edit.held.apply": "Apply",
-  "edit.held.discard": "Discard",
   "edit.kept.paragraphs": "Kept {count} paragraphs the edit left out",
   "edit.kept.paragraphs.one": "Kept 1 paragraph the edit left out",
   "edit.kept.blocks": "Kept {count} Blocks the edit left out",
@@ -2435,6 +2436,7 @@ export const en = {
   "viewer.outline.expand": "Expand {title}",
   "viewer.outline.collapse": "Collapse {title}",
   "viewer.outline.untitled": "Untitled",
+  "viewer.find.label": "Find in Document",
   "noteTabs.defaultTitle": "Tab {n}",
   "noteTabs.panel": "Tabs and outline",
   "noteTabs.show": "Show tabs and outline",
@@ -4129,7 +4131,7 @@ export const en = {
   "privacy.intro": "IncarnaMind collects no usage data.",
   "privacy.flows.intro":
     "Your files are read on this computer. Only these services receive anything.",
-  "privacy.flows.none": "None. Everything stays on this computer.",
+  "privacy.flows.none": "No services allowed yet",
   "privacy.flows.intro.details":
     "Nothing goes to a service you haven’t allowed, or at all while “Keep everything on this computer” is on. Where a provider offers it, IncarnaMind asks it not to store your requests.",
   "privacy.flows.sends": "Sends:",
@@ -4199,6 +4201,10 @@ export const en = {
   "privacy.skills.title": "Skill scripts",
   "privacy.skills.body":
     "Skill scripts run here and can send what they read. Each asks before it runs, unless you set it to Always allow.",
+  "privacy.meetings.words":
+    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
+  "privacy.meetings.wordsHere":
+    "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   "privacy.screen.title": "Shared screen",
   "privacy.screen.sendsText": "Questions can send screen text to your selected model.",
   "privacy.screen.sendsPicture": "A visual question can also send one picture.",
@@ -6751,6 +6757,8 @@ export const en = {
   "error.firstRun.work": "Those aren’t kinds of work the setup asks about.",
   "error.firstRun.noPicks": "There are no picks to send.",
   "error.agent.proposeChoice": "Whether an agent may propose changes must be true or false.",
+  "error.agent.unknownProgram": "Unknown command-line AI program.",
+  "error.agent.enabledChoice": "Whether a program is enabled must be true or false.",
   "error.agent.nameTooLong": "An agent’s name can be at most {max} characters.",
   "error.agent.nameTaken": "An agent named “{name}” is already connected.",
   "error.agent.noFolders": "Choose at least one Folder for the agent to read.",
@@ -7022,8 +7030,6 @@ export const en = {
   "command.proposal.accept": "Accept change",
   "command.edit.undoApplied": "Undo the AI edit",
   "command.edit.removeKept": "Remove what the edit left out",
-  "command.edit.applyHeld": "Apply the waiting edit",
-  "command.edit.discardHeld": "Discard the waiting edit",
   "command.proposal.reject": "Reject change",
   "command.proposal.acceptAll": "Accept all changes",
   "command.proposal.rejectAll": "Reject all changes",
@@ -7323,6 +7329,7 @@ export const en = {
   "approvals.tools.always": "Always allow",
   "approvals.tools.off": "Off",
   "approvals.settings.title": "Approvals",
+  "approvals.settings.none": "None changed",
   "approvals.settings.body": "Tools and Skills you changed from the default.",
   "approvals.settings.revoke": "Reset",
   "approvals.settings.revokeLabel": "Reset {name} to its default",
@@ -7761,9 +7768,10 @@ export const en = {
   "meetings.duration.minutes": "{count} min",
   "meetings.duration.hours": "{hours} h {minutes} min",
   "meetings.audio.recorded": "Recorded {time}",
-  "meetings.audio.kept": "Audio stays on this computer; deleted within a day.",
-  "meetings.audio.keptCloud": "The recording stays on this computer; deleted within a day.",
-  "meetings.audio.keptToDelete": "Audio stays on this computer until you delete it.",
+  "meetings.audio.kept": "Stays on this computer; deleted a day after the meeting ends.",
+  "meetings.audio.keptCloud":
+    "The recording stays on this computer; deleted a day after the meeting ends.",
+  "meetings.audio.keptToDelete": "Stays on this computer until you delete it.",
   "meetings.audio.keptToDeleteCloud": "The recording stays on this computer until you delete it.",
   "meetings.audio.keptUntil": "Audio stays on this computer until {time}",
   "meetings.audio.keptWhile": "Audio stays on this computer until a day after the meeting.",
@@ -7836,13 +7844,8 @@ export const en = {
   "meetings.settings.screen": "Ask to read the shared screen when a meeting starts",
   "meetings.settings.screenBody": "Choose a window to read during each meeting.",
   "meetings.settings.keepAudio": "Keep a meeting’s audio",
-  "meetings.settings.keepAudioOff": "A meeting’s audio is deleted a day after it ends.",
-  "meetings.settings.keepAudioOn": "A meeting’s audio stays until you delete it.",
   "meetings.words.title": "Words to know",
-  "meetings.words.body":
-    "Names and terms that transcription writes as you do: people, companies, products. Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents. A cloud service you transcribe with gets them with the audio.",
-  "meetings.words.bodyHere":
-    "Names and terms that transcription writes as you do: people, companies, products. Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+  "meetings.words.body": "Names and terms your transcripts should spell your way.",
   "meetings.words.waiting":
     "{provider} gets the audio but not these words: you chose it before they were sent. Send them, and with each meeting it also gets your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   "meetings.words.send": "Send to {provider}",
@@ -9054,6 +9057,10 @@ export const en = {
     "read every part again from part 1 without plan, which counts them all.",
   "agents.read.reread":
     "Changed before this part after their earlier parts were read: {names}. read_passages with documentIds set to rereadIds, from part 1, reads them again.",
+  "agents.read.morePart.one":
+    "{count} more Document from this part didn’t fit: call read_passages with plan {plan} for {parts}.",
+  "agents.read.morePart.other":
+    "{count} more Documents from this part didn’t fit: call read_passages with plan {plan} for {parts}.",
   "agents.read.planGone":
     "There’s no plan for part {part} of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
   "agents.read.handles.with":
@@ -9195,6 +9202,9 @@ export const en = {
   "agents.check.tooMany":
     "This agent has started {max} checks in the last hour, which is the most it may. Try again later.",
   "agents.check.stopped.user": "It was stopped in IncarnaMind before it finished.",
+  "agents.check.conversationOnly": "This check starts from the note’s conversation.",
+  "agents.check.conversationUnavailable":
+    "None of your connected AIs can run this check in the background.",
   "agents.check.stopped.cost-cap": "It stopped at the monthly spending cap set in IncarnaMind.",
   "agents.check.stopped.plan-limit": "It stopped at the limit of the AI model’s plan.",
   // An outside agent checks a note it wrote with its own model (#3342).
@@ -9220,6 +9230,10 @@ export const en = {
     "Context above sentences {sentences} changed before this report, so those results weren’t kept; draw them again.",
   "agents.check.framingChanged.shared.one":
     "Context above sentence {sentences} changed before this report, so that result wasn’t kept; draw it again.",
+  "agents.check.editedInConversation":
+    "Sentences {sentences} or their context changed before this report. Their results weren’t kept.",
+  "agents.check.editedInConversation.one":
+    "Sentence {sentences} or its context changed before this report. Its result wasn’t kept.",
   "agents.check.evidenceCite.unit": "the citation on “{document}” (unit {from})",
   "agents.check.evidenceCite.units": "the citation on “{document}” (units {from}–{to})",
   "agents.check.evidenceCite.incomplete": "the citation on “{document}” (incomplete unit range)",
@@ -9449,7 +9463,10 @@ export const en = {
   "agents.propose.text": "Give the text for {name}.",
   "agents.propose.textTooLong":
     "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
-  "agents.propose.version": "Give the version read_mind returned with named.",
+  "agents.propose.version":
+    "Give the version read_mind (named: true) or your last propose_changes returned. You can omit version only for a first add (¶0+) into an empty note.",
+  "agents.propose.versionNotEmpty":
+    "This note is not empty, so a version is required. Read it with read_mind (named: true) and pass its version.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
   "agents.propose.citationNotFoundShort":
@@ -9633,6 +9650,8 @@ export const en = {
     "1 sentence of the note holds no check result yet, and the User has what is written checked as it lands: check it now, before you finish, with check_mind_yourself, then report_check.",
   "agents.write.checkNow":
     "{count} sentences of the note hold no check result yet, and the User has what is written checked as it lands: check them now, before you finish, with check_mind_yourself, then report_check.",
+  "agents.write.unreadDocuments":
+    "You have read {read} of {total} Documents in this request in full so far. Do not say you covered all {total} Documents unless you read the rest; name what was left out.",
   "agents.read.unchecked.one":
     "1 sentence of this note holds no check result yet: to tell the User whether it is right, check it with check_mind_yourself, which gives it.",
   "agents.read.unchecked":
@@ -9640,7 +9659,8 @@ export const en = {
   "agents.mind.namedChoice": "named must be true or false.",
   "agents.mind.rangeNeedsNamed": "from and to name paragraphs, so pass named: true with them.",
   "agents.mind.fromOrOffset": "Pass either from or offset, not both.",
-  "agents.mind.paragraphName": "{field} must be a paragraph name such as ¶12.",
+  "agents.mind.paragraphName":
+    "{field} must be a paragraph name such as ¶12 or the exact text of a unique Markdown heading in this note.",
   "agents.mind.emptyRange": "This note is empty: it has no paragraphs to read from {from}.",
   "agents.mind.fromOutOfRange": "{from} isn’t in this note: its paragraphs are {first} to {last}.",
   "agents.mind.rangeOrder":
@@ -9673,6 +9693,34 @@ export const en = {
     "Disconnect all {count}? What they wrote in IncarnaMind stays.",
   "agents.settings.disconnectAll.confirm": "Disconnect all",
   "agents.settings.disconnectAll.keep": "Keep them",
+  // Settings → AI → command-line AI programs (tick to use, optional external setup).
+  "agents.programs.foundTitle": "On this computer",
+  "agents.programs.foundCount.one": "1 detected",
+  "agents.programs.foundCount.other": "{count} detected",
+  "agents.programs.refresh": "Refresh",
+  "agents.programs.refreshing": "Refreshing…",
+  "agents.programs.notFoundTitle": "Available to install",
+  "agents.programs.notFoundCount.one": "1 program",
+  "agents.programs.notFoundCount.other": "{count} programs",
+  "agents.programs.notFoundDetail": "Not found on this computer.",
+  "agents.programs.installLink": "Install",
+  "agents.programs.toggleAria": "Use {agent} in IncarnaMind",
+  "agents.programs.consent.claude":
+    "Checks and note requests run Claude Code in the background on your Claude plan or API key. It can read your Documents and notes and write or edit notes; what it reads goes to its AI model.",
+  "agents.programs.consent.codex":
+    "Checks and note requests run Codex in the background on your ChatGPT plan or API key. It can read your Documents and notes and write or edit notes; what it reads goes to its AI model.",
+  "agents.programs.consent.opencode":
+    "Note requests run OpenCode in the note’s conversation and can read your Documents and write or edit notes. With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
+  "agents.programs.consent.qwen":
+    "Note requests run Qwen Code in the note’s conversation; ask for a check there, or use a checked version with an API key for background checks. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
+  "agents.programs.consent.kimi":
+    "Note requests run Kimi Code in the note’s conversation; ask for a check there. It can read your Documents and write or edit notes; what it reads goes to its AI model.",
+  "agents.programs.external.title": "Also use IncarnaMind from {agent} itself",
+  "agents.programs.external.configured": "Set up",
+  "agents.programs.checksOnly": "Used for checks",
+  "agents.programs.external.detail": "Adds IncarnaMind to {agent} settings and installs its Skill.",
+  "agents.programs.external.setupButton": "Set up in {agent}…",
+  "agents.programs.otherAppsTitle": "Other AI apps",
   "agents.setup.bundle": "One click: Claude opens to install it",
   "agents.setup.link": "One click: {agent} opens to install it",
   "agents.setup.file": "IncarnaMind adds itself to the settings of {agent}",
@@ -9760,6 +9808,7 @@ export const en = {
   "agents.activity.changed": "Changed the note “{text}”",
   "agents.activity.create_mind": "Wrote the note “{text}”",
   "agents.activity.check_mind": "Had the note “{text}” checked",
+  "agents.activity.check_this_note": "Requested the check status for the note “{text}”",
   "agents.activity.check_mind_yourself": "Read the note “{text}” to check it",
   "agents.activity.report_check": "Checked the note “{text}” itself",
   "agents.activity.calculate": "Worked out “{text}”",
@@ -10096,6 +10145,8 @@ export const en = {
     "This version of {agent} can’t run background checks. Ask for a check in this note’s conversation.",
   "agents.ownCheck.problem.managed-settings":
     "Settings here limit {agent} to note conversations. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.bad-config":
+    "{agent} couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON. Fix it, then try again.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
@@ -10203,6 +10254,43 @@ export const en = {
   "noteColumn.failed.search.any": "Couldn’t search your Documents",
   "noteColumn.failed.propose_changes": "Couldn’t change “{summary}”",
   "noteColumn.failed.propose_changes.any": "Couldn’t change the note",
+  "noteColumn.writeProblem": "{label}. {reason}",
+  "noteColumn.writeProblem.too-long":
+    "The AI sent too much text at once. Ask it to write one section at a time.",
+  "noteColumn.writeProblem.change-count":
+    "The AI sent an empty list or too many changes. Ask for one change at a time.",
+  "noteColumn.writeProblem.paragraph":
+    "The AI couldn’t find the paragraph. Select the text or say where to add the new text.",
+  "noteColumn.writeProblem.empty-text":
+    "The AI sent no usable text. Ask it to write the replacement text or remove the paragraph.",
+  "noteColumn.writeProblem.markup":
+    "The AI included tool instructions in the draft. Ask it to send just the text for the note.",
+  "noteColumn.writeProblem.formula":
+    "The AI put a Citation inside a formula. Ask it to move the Citation next to the formula.",
+  "noteColumn.writeProblem.citation":
+    "The AI sent an unusable reference. Ask it to put the reference after the words it supports.",
+  "noteColumn.writeProblem.preserve-text":
+    "The change would remove text you wrote. Ask the AI to keep that text in the revised paragraph.",
+  "noteColumn.writeProblem.table":
+    "The AI’s table edit couldn’t be applied. Ask it to edit a specific row or column.",
+  "noteColumn.writeProblem.visual":
+    "The AI couldn’t add or replace an image or chart. Ask it to try that change on its own.",
+  "noteColumn.writeProblem.figure":
+    "The AI couldn’t keep a figure as shown. Ask it to reread the affected text and preserve the figures.",
+  "noteColumn.writeProblem.reread":
+    "The AI needs the current text. Ask it to reread the affected paragraphs and try again.",
+  "noteColumn.writeProblem.waiting":
+    "Another edit is in progress or waiting for review. Let it finish or review it, then try again.",
+  "noteColumn.writeProblem.read-only":
+    "This AI can only read your notes. Allow changes in its connection settings, then try again.",
+  "noteColumn.writeProblem.unavailable":
+    "The AI couldn’t access the note or a source. Check what’s shared, then try again.",
+  "noteColumn.writeProblem.connection":
+    "This AI can’t change notes right now. Check its access in Settings and try again.",
+  "noteColumn.writeProblem.invalid":
+    "The AI sent a change the note couldn’t use. Ask for a specific edit to the affected text.",
+  "noteColumn.writeProblem.failed":
+    "Something went wrong while saving. Check the note, then ask the AI to retry the missing change.",
   "noteColumn.failed.create_mind": "Couldn’t write “{summary}”",
   "noteColumn.failed.create_mind.any": "Couldn’t create the note",
   "noteColumn.failed.save_as_word": "Couldn’t save “{summary}”",
@@ -10248,6 +10336,9 @@ export const en = {
   "noteColumn.what.doc": "“{document}”",
   "noteColumn.what.oneDoc": "1 Document",
   "noteColumn.made.note": "Note",
+  "noteColumn.made.canvas": "Canvas",
+  "noteColumn.made.version": "{what} · Version {version}",
+  "noteColumn.made.previewLabel": "Preview {title}",
   "noteColumn.made.open": "Open",
   "noteColumn.saved.openLabel": "Open “{title}”",
   "noteColumn.saved.checkLabel": "Check “{title}”",
@@ -10322,6 +10413,8 @@ export const en = {
   // Conversation follows the User across Notes (#3731): target chip, History list, delete dialog.
   "noteAsk.workingIn": "Working in “{title}”",
   "noteAsk.workingIn.open": "Open “{title}”",
+  "noteAsk.queuedStub": "{count} queued",
+  "noteAsk.switchAi": "Change in Settings › AI",
   "noteColumn.history": "History",
   "noteColumn.historyClose": "Close history",
   "noteColumn.historyEmpty": "No conversations yet.",
@@ -10337,6 +10430,32 @@ export const en = {
   "noteColumn.changed.one": "Changed 1 paragraph",
   "noteColumn.changed.other": "Changed {count} paragraphs",
   "noteColumn.removed": "Removed {changes}",
+  "noteColumn.reading.all": "Read all {total} Documents",
+  "noteColumn.reading.some": "Read {read} of {total} Documents",
+  "noteColumn.reading.partial": "{count} in part",
+  "noteColumn.reading.searched": "{count} only searched",
+  "noteColumn.reading.untouched": "{count} not read",
+  "noteColumn.reading.unreadableOnly.one": "1 Document couldn’t be read",
+  "noteColumn.reading.unreadableOnly.other": "{count} Documents couldn’t be read",
+  "noteColumn.reading.openRead.one": "Read 1 Document in full",
+  "noteColumn.reading.openRead.other": "Read {count} Documents in full",
+  "noteColumn.reading.openPartial.one": "Read 1 Document in part",
+  "noteColumn.reading.openPartial.other": "Read {count} Documents in part",
+  "noteColumn.reading.openSearched.one": "Searched 1 Document (none read in full)",
+  "noteColumn.reading.openSearched.other": "Searched {count} Documents (none read in full)",
+  "noteColumn.reading.group.untouched": "Not read",
+  "noteColumn.reading.group.searched": "Only searched",
+  "noteColumn.reading.group.partial": "Read in part",
+  "noteColumn.reading.group.unreadable": "Could not read",
+  "noteColumn.reading.group.read": "Read in full",
+  "noteColumn.reading.group.earlier": "Read earlier in this conversation",
+  "noteColumn.reading.group.alsoRead": "Also read outside this set",
+  "noteColumn.reading.viaCode": "via analysis",
+  "noteColumn.reading.reason.processing": "still processing",
+  "noteColumn.reading.reason.failed": "couldn’t be read",
+  "noteColumn.reading.reason.no-text": "no text",
+  "noteColumn.reading.openDocument": "Open “{name}”",
+  "noteAsk.unreadFoot": "Based on {read} of {total} Documents",
   "noteColumn.historyCommand": "Conversation history",
   "noteColumn.newCommand": "New conversation",
   "noteColumn.deleteCommand": "Delete conversation",
@@ -10475,7 +10594,7 @@ export const en = {
   "ownAsk.by.refused": "IncarnaMind can’t show this question, so it said no",
   "ownAsk.askAgain": "Ask again",
   "ownAsk.first":
-    "{agent} also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+    "You can see {agent}’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
   "ownAsk.mode.auto": "{agent} is set to decide for itself, so here it acts without asking you.",
   "ownAsk.mode.autoEdit":
     "{agent} is set to edit files automatically, so here it acts without asking you.",
@@ -10518,6 +10637,7 @@ export const en = {
   "noteAsk.did.propose_sorting": "Organized your Library",
   "noteAsk.did.ask": "Searched your Documents",
   "noteAsk.did.check_mind": "Checked the note",
+  "noteAsk.did.check_this_note": "Read the check status",
   "noteAsk.did.report_check": "Saved check results",
   "noteAsk.did.read_canvas": "Read a page",
   "noteAsk.did.read_request": "Read your request",
@@ -10529,7 +10649,7 @@ export const en = {
   "noteAsk.wholeNote": "Ask about the whole note",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.noAi": "Asking needs your AI",
-  "noteAsk.askElsewhere": "{agent} doesn’t run in a note — ask it in its own window.",
+  "noteAsk.askElsewhere": "Ask in {agent}’s window.",
   "noteAsk.connectToAsk": "Connect your AI to ask",
   "noteAsk.connect": "Connect",
   "noteAsk.cantRead.one": "{agent} can’t read this note",
@@ -10540,6 +10660,7 @@ export const en = {
   "noteAsk.action.edit": "Change it",
   "noteAsk.action.explain": "Explain this",
   "noteAsk.problem.signed-out": "{agent} isn’t signed in on this computer.",
+  "noteAsk.problem.missing": "{agent} isn’t installed on this computer.",
   "noteAsk.signIn": "Sign in",
   "noteAsk.tryAgain": "Try again",
   "noteAsk.problem.too-old":
@@ -10560,8 +10681,11 @@ export const en = {
     "{agent} can’t run here: a path on this computer has characters it can’t use.",
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
-  "noteAsk.problem.plan-limit":
-    "{agent} stopped: your Claude plan or API key has reached its limit.",
+  "noteAsk.problem.plan-limit": "Your {agent} plan or API key has reached its limit.",
+  "noteAsk.problem.planLimit.plan": "Your {agent} plan has reached its limit.",
+  "noteAsk.problem.planLimit.key": "Your {agent} API key has reached its limit.",
+  "noteAsk.problem.planLimit.resetsAt": "Resets at {time}.",
+  "noteAsk.problem.planLimit.resetsOn": "Resets {time}.",
   "noteAsk.problem.billing":
     "{agent} stopped: the account it signs in with can’t be billed. Check its billing, then try again.",
   "noteAsk.problem.timeout": "{agent} took longer than 15 minutes, so it stopped.",
@@ -10609,6 +10733,7 @@ export const en = {
     "With your own AI, you open the request after the meeting and send it there.",
   "meetings.notesAgent.default": "IncarnaMind model when available",
   "meetings.notesAgent.disconnected": "Disconnected AI",
+  "meetings.notesAgent.disconnectedNamed": "{ai} (not connected)",
   "meetings.notesAgent.open": "Prepare notes with {agent}",
   "meetings.notesAgent.ready": "Your meeting transcript is ready.",
   "meetings.notesAgent.needsAccess":
@@ -10622,6 +10747,8 @@ export const en = {
   "meetings.help.agent.disclosure":
     "Choosing Claude Code or Codex lets it receive your question, relevant confirmed speech from the last ten minutes of this transcript and the words still being transcribed when you ask. Share the meeting folder with it first.",
   "meetings.help.agent.builtin": "Use the app’s answer model",
+  "meetings.help.agent.none": "None",
+  "meetings.help.agent.noAi": "No AI set up yet.",
   "meetings.help.agent.missing": "Selected AI unavailable",
   "error.meeting.callHelpAgentDenied":
     "Share the meeting folder with your selected AI or choose another in Meetings settings.",
@@ -10636,12 +10763,17 @@ export const en = {
   "meetings.help.agent.openTranscript": "Open in transcript",
   "meetings.help.agent.original": "Source {number} · {location}",
   "meetings.summary.setting": "Automatic meeting summary",
+  "meetings.summary.body": "A summary of the meeting that updates as it goes, written by your AI.",
+  "meetings.summary.confirm":
+    "{ai} receives newly confirmed transcript lines, the previous overview, and its decisions and action items about once a minute and after the meeting stops. Cloud requests count toward your AI’s usage.",
+  "meetings.summary.allow": "Allow",
+  "meetings.summary.cancel": "Cancel",
   "meetings.summary.disclosure":
     "The selected AI receives newly confirmed transcript lines, the previous overview, and its decisions and action items about once a minute and after you stop. Cloud requests count toward your AI’s usage.",
   "meetings.summary.off": "Off",
   "meetings.summary.builtin": "{model} via {provider}",
-  "meetings.summary.setup": "Choose Claude Code or Codex for meeting notes.",
   "meetings.summary.agentUnavailable": "Selected AI unavailable",
+  "meetings.summary.agentDisconnected": "{ai} isn’t connected.",
   "meetings.summary.title": "Quick AI summary",
   "error.meeting.summaryContentChanged": "The summary changed elsewhere. Your draft is still here.",
   "error.meeting.summaryContentUnavailable": "This summary is no longer available to edit.",
@@ -11060,4 +11192,47 @@ export const en = {
   "undo.resolvedComment": "Resolved a comment",
   "undo.reopenedComment": "Reopened a comment",
   "undo.deletedComment": "Deleted a comment",
+  "artifacts.title": "Made by AI",
+  "artifacts.open.command": "Open Made by AI",
+  "artifacts.open.keywords": "made by ai outputs artifacts notes canvases word files",
+  "artifacts.retry": "Try again",
+  "artifacts.loadFailed": "Couldn’t load what your AI made.",
+  "artifacts.empty": "Nothing made by AI yet.",
+  "artifacts.noMatches": "No matching items.",
+  "artifacts.untitled": "Untitled file",
+  "artifacts.kind.note": "Note",
+  "artifacts.kind.canvas": "Canvas",
+  "artifacts.kind.word": "Word file",
+  "artifacts.kind.file": "File",
+  "artifacts.kind.fileFormat": "{format} file",
+  "artifacts.program.unknown": "AI",
+  "artifacts.search.label": "Search names",
+  "artifacts.search.placeholder": "Search names",
+  "artifacts.search.clear": "Clear search",
+  "artifacts.filter.button": "Filter",
+  "artifacts.filter.program": "Program",
+  "artifacts.filter.clear": "Clear filters",
+  "artifacts.filter.remove": "Remove {filter} filter",
+  "artifacts.column.name": "Name",
+  "artifacts.column.kind": "Kind",
+  "artifacts.column.madeBy": "Made by",
+  "artifacts.column.conversation": "Conversation",
+  "artifacts.column.when": "When",
+  "artifacts.column.actions": "Actions",
+  "artifacts.actions.more": "More for {name}",
+  "artifacts.preview.action": "Preview",
+  "artifacts.open": "Open",
+  "artifacts.openInLibrary": "Open in Library",
+  "artifacts.drawer.label": "Preview of {name}",
+  "artifacts.drawer.close": "Close preview",
+  "artifacts.version.label": "{current} of {total}",
+  "artifacts.version.previous": "Previous version",
+  "artifacts.version.next": "Next version",
+  "artifacts.preview.noteLabel": "{title} (read-only preview)",
+  "artifacts.preview.noSnapshot":
+    "No saved snapshot for this version. Open the note to read its current text.",
+  "artifacts.preview.unavailable": "Couldn’t load this note’s preview.",
+  "artifacts.deleted.badge": "Deleted",
+  "artifacts.deleted.note": "This note was deleted.",
+  "artifacts.deleted.file": "This file is no longer in the Library.",
 } as const satisfies Record<string, string>;

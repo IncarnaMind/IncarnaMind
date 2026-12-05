@@ -54,6 +54,23 @@ const OPENCODE_STARTED_PART_BOUND: ResultBound = {
   maxLines: OPENCODE_TOOL_OUTPUT.max_lines,
 };
 
+/**
+ * Part bound for a Note conversation started on Codex once the active delivery path is verified
+ * (`tool_output_token_limit: 200_000` direct MCP call, or `exec` script with covering
+ * `max_output_tokens` and no yielded `wait`; #3948).
+ */
+export const CODEX_STARTED_PART_BOUND: ResultBound = {
+  tokens: 144_000,
+  bytes: 288_000,
+  ceiling: true,
+};
+
+/**
+ * Minimum `exec` `max_output_tokens` required to cover `CODEX_STARTED_PART_BOUND` (288,000 bytes / 4
+ * = 72,000 Codex tokens plus wrapper headroom; #3948).
+ */
+export const CODEX_MIN_EXEC_OUTPUT_TOKENS = 80_000;
+
 const CANONICAL_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 function parseStableSemver(version: string | null | undefined): [number, number, number] | null {
@@ -102,9 +119,14 @@ const HOST_LIMITS: Readonly<Record<string, HostLimits>> = {
     started: { tokens: 144_000, bytes: 288_000, ceiling: true, declaredChars: 300_000 },
   },
   // Past `tool_output_token_limit`, 10,000 tokens counted as UTF-8 bytes / 4, the middle of a
-  // result is cut out, and the model is given less than it is sent even under it (#3941): only
-  // the default is known to hold.
-  codex: { result: DEFAULT_RESULT_BOUND, parts: DEFAULT_RESULT_BOUND },
+  // result is cut out, and Codex 0.170.0 caps default `exec` and yielded `wait` at 10,000 tokens
+  // (~40 kB; #3941, #3948). Outside runs and unverified Codex paths keep `DEFAULT_RESULT_BOUND`;
+  // started Codex conversations use `CODEX_STARTED_PART_BOUND` only when delivery is verified.
+  codex: {
+    result: DEFAULT_RESULT_BOUND,
+    parts: DEFAULT_RESULT_BOUND,
+    started: CODEX_STARTED_PART_BOUND,
+  },
   // By default the first 51,200 bytes and 2,000 lines of a result are kept (#3941); when
   // IncarnaMind starts OpenCode with `OPENCODE_TOOL_OUTPUT` and ACP `initialize` reports a
   // verified version, parts scale with `OPENCODE_STARTED_PART_BOUND` (#4043).
@@ -121,21 +143,24 @@ export function resultBoundFor(client: string | null | undefined): ResultBound {
 }
 
 /**
- * The bound of a part of many Documents' text for the connected AI program (#3970); `started`:
+ * The bound of a part of Documents' text for the connected AI program (#3970); `started`:
  * IncarnaMind started it for a Note's conversation, rather than the User in their own terminal.
- * `startedVersion`: the version reported at `initialize` when the run also set the program's
- * output limit; without a verified version, OpenCode keeps its 48,000-byte default (#4043).
+ * `startedVersion`: OpenCode's version reported at `initialize` (#4043). `deliveryVerified`:
+ * Codex's active delivery path is verified to carry the larger part without `exec`/`wait` cutting
+ * it (#3948).
  */
 export function partBoundFor(
   client: string | null | undefined,
   started = false,
   startedVersion?: string | null,
+  deliveryVerified = false,
 ): ResultBound {
   const limits = client ? HOST_LIMITS[client] : undefined;
   const useStarted =
     started &&
     limits?.started !== undefined &&
-    (client !== "opencode" || opencodeHonoursToolOutput(startedVersion));
+    (client !== "opencode" || opencodeHonoursToolOutput(startedVersion)) &&
+    (client !== "codex" || deliveryVerified);
   return (useStarted ? limits?.started : undefined) ?? limits?.parts ?? resultBoundFor(client);
 }
 

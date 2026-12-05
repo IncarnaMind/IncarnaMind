@@ -9,17 +9,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
+import {
+  type OwnAiAsk,
+  type OwnAiEnd,
+  type OwnAiFailure,
+  type OwnAiModel,
+  type OwnAiProgress,
+  type OwnAiPrompt,
+  resolveOwnAiPrompt,
+} from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import {
   MAX_LINE_BYTES,
   object,
+  type PersistentJsonProcess,
   processes,
   readJsonLines,
   StalledError,
   wholeTree,
 } from "./agentCommand";
 import { keptBytes, told } from "./keptBytes";
+import { extractOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
@@ -37,6 +47,7 @@ import { toolOutput, withShortenedToolPaths } from "./toolOutput";
 const PROBE_MS = 15_000;
 const TOOLS_READY_MS = 10_000;
 const TOOLS_SETTLE_MS = 50;
+const DEFAULT_ACP_STOP_GRACE_MS = 3_000;
 const DELETE_ON_FAIL_MS = 1_000;
 /** How long deleting a session opened for a run that never prompted may take after the run ends. */
 const DELETE_AFTER_MS = 15_000;
@@ -136,7 +147,7 @@ function waitSettle(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Strict JSON-RPC 2.0 writer for ACP over newline-delimited stdio. */
-function acpWriter<T>(stdin: Writable) {
+export function acpWriter<T>(stdin: Writable) {
   let last = 0;
   const waiting = new Map<number, (message: Record<string, unknown>) => T | undefined>();
   const write = (message: Record<string, unknown>) => {
@@ -386,6 +397,7 @@ export interface AcpConversationRun {
   scratchRoot?: string;
   instructions: string;
   prompt: string;
+  deliverPrompt?: () => string;
   /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
   buildPrompt?(): string;
   /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
@@ -398,7 +410,7 @@ export interface AcpConversationRun {
   kept(sessionId: string): Promise<void>;
   own: {
     ask(asked: OwnAiAsk, signal: AbortSignal): Promise<NoteAnswer>;
-    meanwhile?(send: (id: string, prompt: string) => void): void;
+    meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
   };
   model?: string;
   listModels?: boolean;
@@ -407,6 +419,8 @@ export interface AcpConversationRun {
   signal: AbortSignal;
   /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
   stopSignal?: AbortSignal;
+  /** Bounded grace window for protocol-native `session/cancel` before forcing tree termination. */
+  stopGraceMs?: number;
   maxBytes: number;
   stallMs: number;
   /** How long an open tool call holds off `stallMs` (`STEP_MS` by default). */
@@ -431,6 +445,8 @@ export type AcpPreparedRun =
       /** How `run.instructions` reaches the program, required so no adapter silently drops it. */
       instructions: AcpInstructionsDelivery;
       clientCapabilities?: Record<string, unknown>;
+      /** True when the prepared process config raised output limits (#4043). */
+      raisedToolOutput?: boolean;
       /** Called once ACP `initialize` returns, with `agentInfo.version` (or `""` if omitted; #4043). */
       onInitialized?(reportedVersion: string): void;
       /** Called when a completed tool update belongs directly to IncarnaMind's per-run server (#4043). */
@@ -505,6 +521,8 @@ export interface AcpSealedCheckRun {
   stallMs: number;
   stepMs?: number;
   processes?: string;
+  /** Called if an ephemeral check session could not be deleted so the host can retry later. */
+  onUndeletedSession?(sessionId: string): Promise<void>;
 }
 
 export type AcpPreparedSealedCheck =
@@ -515,6 +533,12 @@ export type AcpPreparedSealedCheck =
       env: Record<string, string>;
       cwd: string;
       mcpServers: readonly Record<string, unknown>[];
+      /** True (default) to spawn with ONLY `env`; false to merge `env` onto the login-shell environment. */
+      replaceEnv?: boolean;
+      /** When set, `session/new` and every mode update must stay on this exact mode id, else fail closed as `"isolation"`. */
+      expectedMode?: string;
+      /** When true, deletes the ephemeral check session via `session/delete` once `session/prompt` finishes. */
+      deleteSessionAfterPrompt?: boolean;
       clientCapabilities?: Record<string, unknown>;
       cleanup?(): Promise<void>;
     };
@@ -527,32 +551,77 @@ export interface AcpSealedCheckProgram {
     "mergeToolCall" | "directOurTool" | "isDirectOurServer" | "allowOnce" | "refusal"
   >;
   classifyError?(error: unknown): OwnAiFailure;
+  isMissingSession?(error: unknown): boolean;
   prepareCheck(
     run: AcpSealedCheckRun,
     environment: Readonly<Record<string, string | undefined>>,
   ): Promise<AcpPreparedSealedCheck>;
+  deleteSessions?(
+    path: string,
+    sessions: readonly string[],
+    cwd: string,
+    signal: AbortSignal,
+    notedProcesses?: string,
+  ): Promise<boolean>;
+}
+
+export interface AcpLoadedSessionState {
+  cwd: string;
+  activeMode: string;
+  currentModel: string;
+  modelConfigId: string | null;
+  models: readonly OwnAiModel[];
+  toolsReady: boolean;
+}
+
+export interface AcpWarmServerHandle {
+  readonly proc: PersistentJsonProcess;
+  readonly rpc: ReturnType<typeof acpWriter<OwnAiEnd>>;
+  /** When set, the warm pool owns the prepared environment/scratch and skips per-turn prepareRun. */
+  readonly prepared?: Extract<AcpPreparedRun, { kind: "ready" }>;
+  /** Per-turn callbacks rebound to the live request when reusing `prepared`. */
+  turnCallbacks?: Pick<
+    Extract<AcpPreparedRun, { kind: "ready" }>,
+    "onInitialized" | "onOurToolCompleted" | "inspectMode"
+  >;
+  initialized: boolean;
+  agentCapabilities: Record<string, unknown>;
+  agentVersion: string;
+  readonly loadedSessions: Map<string, AcpLoadedSessionState>;
+  /** Set when the most recent turn settled cleanly via `session/cancel` within grace. */
+  lastTurnGracefulStop?: boolean;
+  close(): Promise<void>;
 }
 
 /**
  * Runs a Note conversation turn (and any requests sent meanwhile) over ACP v1 using `program`'s
- * settings.
+ * settings. When `warm` is provided, reuses the pooled ACP process and any already-loaded session.
  */
 export async function runAcpConversation<TRun extends AcpConversationRun>(
   program: AcpProgram<TRun>,
   run: TRun,
+  warm?: AcpWarmServerHandle,
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
+  if (warm) warm.lastTurnGracefulStop = false;
   const failureOf = program.classifyError ?? defaultAcpFailure;
   const isMissing = program.isMissingSession ?? missingAcpSession;
   const parseConfig = (result: Record<string, unknown>) => acpConfigOf(result, program.defaultMode);
   const { own } = run;
   const kept = keptBytes(run.maxBytes);
   let shorten = (text: string) => text;
-  const publish = run.progress && withShortenedToolPaths(run.progress, (text) => shorten(text));
+  const publish =
+    run.progress && withShortenedToolPaths(run.progress, (text) => shorten(text), kept.max);
   const progress = publish && told(kept, publish);
   const environment = await processes.environment();
 
-  const prepared = await program.prepareRun(run, environment);
+  const prepared: AcpPreparedRun =
+    warm?.prepared !== undefined
+      ? {
+          ...warm.prepared,
+          ...(warm.turnCallbacks ?? {}),
+        }
+      : await program.prepareRun(run, environment);
   if (prepared.kind === "failed") return prepared;
 
   const lifecycle = new AbortController();
@@ -583,34 +652,38 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const steering = agentSteering(places);
     shorten = shortenPlaces(places);
 
+    let sessionId: string | null = null;
     let toolsListedAt: number | null = null;
-    const toolsReady = run.waitForToolsListed
-      ? run.waitForToolsListed(lifecycle.signal).then(
-          () => {
-            toolsListedAt = performance.now();
-            return true;
-          },
-          (error: unknown) => {
-            if (!lifecycle.signal.aborted) {
-              console.warn(`IncarnaMind's tools didn't report ready to ${agent}:`, error);
-            }
-            return false;
-          },
-        )
-      : null;
+    const reusingReadySession =
+      run.session !== null &&
+      warm?.loadedSessions.get(run.session)?.cwd === run.cwd &&
+      warm?.loadedSessions.get(run.session)?.toolsReady === true;
+    const toolsReady = reusingReadySession
+      ? null
+      : run.waitForToolsListed
+        ? run.waitForToolsListed(lifecycle.signal).then(
+            () => {
+              toolsListedAt = performance.now();
+              if (sessionId !== null) {
+                const loaded = warm?.loadedSessions.get(sessionId);
+                if (loaded) loaded.toolsReady = true;
+              }
+              return true;
+            },
+            (error: unknown) => {
+              if (!lifecycle.signal.aborted) {
+                console.warn(`IncarnaMind's tools didn't report ready to ${agent}:`, error);
+              }
+              return false;
+            },
+          )
+        : null;
 
-    const child = await processes.spawn(run.path, [...prepared.args], {
-      cwd: run.cwd,
-      env: prepared.env,
-      processGroup: true,
-    });
-    const closed = new Promise((resolve) =>
-      child.once("close", (code, sig) => {
-        childGone.abort();
-        resolve([code, sig]);
-      }),
-    );
-    if (run.session === null && child.stdout) {
+    let child: Awaited<ReturnType<typeof processes.spawn>> | null = null;
+    let tree: ReturnType<typeof wholeTree> | null = null;
+    const attachNewSessionObserver = (
+      stdout: NonNullable<Awaited<ReturnType<typeof processes.spawn>>["stdout"]>,
+    ) => {
       let leftover = "";
       const decoder = new StringDecoder("utf8");
       const onData = (chunk: Buffer | string) => {
@@ -634,18 +707,39 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           }
         }
       };
-      child.stdout.on("data", onData);
-      stopListeningNewSession = () => {
-        child.stdout?.off("data", onData);
-        stopListeningNewSession = null;
+      stdout.on("data", onData);
+      const stop = () => {
+        stdout.off("data", onData);
+        if (stopListeningNewSession === stop) stopListeningNewSession = null;
       };
+      return stop;
+    };
+    if (warm) {
+      void warm.proc.closed.then(() => childGone.abort());
+      if (run.session === null && warm.proc.child.stdout) {
+        stopListeningNewSession = attachNewSessionObserver(warm.proc.child.stdout);
+      }
+    } else {
+      child = await processes.spawn(run.path, [...prepared.args], {
+        cwd: run.cwd,
+        env: prepared.env,
+        processGroup: true,
+      });
+      const closed = new Promise((resolve) =>
+        child?.once("close", (code, sig) => {
+          childGone.abort();
+          resolve([code, sig]);
+        }),
+      );
+      if (run.session === null && child.stdout) {
+        stopListeningNewSession = attachNewSessionObserver(child.stdout);
+      }
+      tree = wholeTree(child, closed, run.processes);
     }
-    const tree = wholeTree(child, closed, run.processes);
 
-    let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
-    let sessionId: string | null = null;
+    let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = warm?.rpc ?? null;
     let loadingSession = false;
-    let version = run.version ?? "";
+    let version = warm?.agentVersion || run.version || "";
     let turning = false;
     let waitingForTools = false;
     let first = true;
@@ -654,7 +748,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     let reply = "";
     let partText = "";
     let resetPart = false;
-    const queued: { id: string; prompt: string }[] = [];
+    const queued: { id: string; prompt: OwnAiPrompt }[] = [];
     // Each call of the request as its updates merge it, until it ends: counted as it is kept (#3955),
     // for an update brings its input again, its output so far, and keys of the program's own.
     const toolCalls = new Map<string, Record<string, unknown>>();
@@ -680,6 +774,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const childCalls = new Map<string, Set<string>>();
     const toldDirectStart = new Set<string>();
     const toldDirectInput = new Set<string>();
+    const announcedDirect = new Map<string, string>();
+    const previewed = new Map<string, NoteAction>();
     const helpers = program.background
       ? program.background.create({
           ...(run.settleMs !== undefined && { settleMs: run.settleMs }),
@@ -732,11 +828,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
     const cancelAndEnd = () => {
       cancelSession();
-      tree.end();
+      if (warm) void warm.close();
+      else tree?.end();
     };
 
-    const sendPrompt = (prompt: string, takenId: string | null) => {
+    const sendPrompt = (prompt: OwnAiPrompt, takenId: string | null) => {
       if (!rpc || sessionId === null || run.signal.aborted) return;
+      const promptText = resolveOwnAiPrompt(prompt);
       for (const [qId, waiting] of questions) {
         waiting.abort();
         asking(qId);
@@ -764,23 +862,49 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       childCalls.clear();
       toldDirectStart.clear();
       toldDirectInput.clear();
+      announcedDirect.clear();
+      previewed.clear();
       finishThought();
       if (takenId !== null) progress?.({ kind: "taken", id: takenId });
       rpc.request(
         "session/prompt",
         {
           sessionId,
-          prompt: [{ type: "text", text: prompt }],
+          prompt: [{ type: "text", text: promptText }],
         },
         (message) => {
           turning = false;
+          if (gracefullyStopping) {
+            clearStopGrace();
+            gracefullyStopped = true;
+            const stopReason = text(object(message.result).stopReason);
+            if (
+              warm &&
+              message.error === undefined &&
+              (stopReason === "cancelled" || stopReason === "end_turn") &&
+              !helpers.isLive() &&
+              going.size === 0
+            ) {
+              warm.lastTurnGracefulStop = true;
+            }
+            return { kind: "failed", reason: "other" };
+          }
           finishThought();
           const stopReason = text(object(message.result).stopReason);
           const next = queued.shift();
           if (message.error !== undefined || stopReason === "cancelled") {
+            const failedReason = message.error !== undefined ? failureOf(message.error) : "other";
+            const failedLimit =
+              message.error !== undefined && failedReason === "plan-limit"
+                ? extractOwnAiLimit([message.error])
+                : undefined;
             const end: OwnAiEnd =
               message.error !== undefined
-                ? { kind: "failed", reason: failureOf(message.error) }
+                ? {
+                    kind: "failed",
+                    reason: failedReason,
+                    ...(failedLimit && { limit: failedLimit }),
+                  }
                 : denied
                   ? { kind: "finished", reply, endedAtAsk: true }
                   : { kind: "failed", reason: "other" };
@@ -820,7 +944,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       );
     };
 
-    const send = (id: string, prompt: string) => {
+    const send = (id: string, prompt: OwnAiPrompt) => {
+      if (gracefullyStopping || run.signal.aborted) return;
       if (!turning && helpers.isLive() && rpc && sessionId !== null && !run.signal.aborted) {
         const parts = joinedParts();
         progress?.({
@@ -918,11 +1043,22 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const finishPrompt = (modelName: string) => {
         if (setupSignal.aborted) return;
         if (modelName !== "") progress?.({ kind: "model", model: modelName });
-        const rawPrompt = run.buildPrompt ? run.buildPrompt() : run.prompt;
-        const promptText =
-          run.session === null && prepared.instructions.kind === "prompt"
-            ? prepared.instructions.format(run.instructions, rawPrompt)
-            : rawPrompt;
+        let promptText: string;
+        try {
+          const rawPrompt = run.deliverPrompt
+            ? run.deliverPrompt()
+            : run.buildPrompt
+              ? run.buildPrompt()
+              : run.prompt;
+          promptText =
+            run.session === null && prepared.instructions.kind === "prompt"
+              ? prepared.instructions.format(run.instructions, rawPrompt)
+              : rawPrompt;
+        } catch (error) {
+          console.warn(`Could not build ${agent}'s prompt:`, error);
+          failAsync({ kind: "failed", reason: "other" });
+          return;
+        }
         sendPrompt(promptText, null);
       };
 
@@ -995,10 +1131,19 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           }
           const changedResult = object(changed.result);
           const updated = parseConfig(changedResult);
+          const nextModel = updated.currentModel || wanted;
+          const tracked = warm?.loadedSessions.get(openedId);
+          if (tracked) {
+            tracked.currentModel = nextModel;
+            if (updated.models.length > 0) tracked.models = updated.models;
+          }
           const switchedMode = explicitModeOf(changedResult);
-          if (switchedMode !== "") void queueModeCheck(switchedMode, setupSignal);
+          if (switchedMode !== "") {
+            if (tracked) tracked.activeMode = switchedMode;
+            void queueModeCheck(switchedMode, setupSignal);
+          }
           void waitPendingModeChecks(setupSignal).then(() => {
-            finishPrompt(updated.currentModel || wanted);
+            finishPrompt(nextModel);
           });
           return undefined;
         });
@@ -1007,6 +1152,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
     const onSessionOpened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
       loadingSession = false;
+      sessionNewRequestId = null;
       if (message.error !== undefined) {
         if (run.session !== null && isMissing(message.error)) {
           return { kind: "failed", reason: "lost-conversation" };
@@ -1021,6 +1167,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       stopListeningNewSession?.();
       if (run.session === null) pendingNewSession = id;
       const parsed = parseConfig(result);
+      warm?.loadedSessions.set(id, {
+        cwd: run.cwd,
+        activeMode: parsed.activeMode,
+        currentModel: parsed.currentModel,
+        modelConfigId: parsed.modelConfigId,
+        models: parsed.models,
+        toolsReady: toolsListedAt !== null,
+      });
       if (run.listModels && parsed.models.length > 0) {
         progress?.({ kind: "models", models: parsed.models });
       }
@@ -1040,6 +1194,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const writer = rpc;
       const from = text(params.sessionId);
       if (
+        gracefullyStopping ||
         loadingSession ||
         (!turning && !helpers.isLive()) ||
         (from !== "" && sessionId !== null && from !== sessionId)
@@ -1047,6 +1202,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         writer.respond(id, asks.refusal(params));
         return;
       }
+      finishThought();
       const rawTool = object(params.toolCall);
       const callId = text(rawTool.toolCallId);
       const merged = callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
@@ -1061,21 +1217,33 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         }
       }
 
+      const finishRefusedDirect = (): boolean => {
+        if (callId === "") return false;
+        const directTool = announcedDirect.get(callId);
+        if (directTool === undefined) return false;
+        announcedDirect.delete(callId);
+        progress?.({ kind: "tool", name: directTool, id: callId, done: true, failed: true });
+        return true;
+      };
+
       const question = asks.question(params, merged, places, steering, serverName);
       if (!question) {
         denied = true;
         if (callId !== "") going.delete(callId);
         writer.respond(id, asks.refusal(params));
+        const closedDirect = finishRefusedDirect();
         const step = callId || String(id);
-        progress?.({
-          kind: "own",
-          id: step,
-          action: ownSteps.get(step) ?? {
-            kind: "other",
-            value: text(merged.name) || text(merged.title) || "tool",
-          },
-          state: "refused",
-        });
+        if (!closedDirect || ownSteps.has(step)) {
+          progress?.({
+            kind: "own",
+            id: step,
+            action: ownSteps.get(step) ?? {
+              kind: "other",
+              value: text(merged.name) || text(merged.title) || "tool",
+            },
+            state: "refused",
+          });
+        }
         if (helpers.isLive()) helpers.onAskDenied();
         return;
       }
@@ -1098,6 +1266,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             if (given === "deny") {
               denied = true;
               if (callId !== "") going.delete(callId);
+              finishRefusedDirect();
               if (helpers.isLive()) helpers.onAskDenied();
             } else if (given === "once" && callId !== "") {
               going.set(callId, performance.now());
@@ -1113,6 +1282,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             );
             denied = true;
             if (callId !== "") going.delete(callId);
+            finishRefusedDirect();
             if (helpers.isLive()) helpers.onAskDenied();
             writer.respond(id, answer("deny"));
           },
@@ -1135,22 +1305,27 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const status = text(merged.status);
 
       if (status === "completed" || status === "failed" || status === "cancelled") {
-        const onlyOurServer = asks.isOnlyOurServer(merged, serverName);
+        if (!isChild) finishThought();
+        const startedDirect = announcedDirect.get(callId) ?? null;
+        const directTool = asks.directOurTool(merged, serverName) ?? startedDirect;
+        const preview = previewed.get(callId);
+        previewed.delete(callId);
+        const onlyOurServer = directTool !== null || asks.isOnlyOurServer(merged, serverName);
         const rawOutput = object(merged.rawOutput);
         const output = onlyOurServer
           ? ""
           : toolOutput(merged.content) ||
             toolOutput(merged.rawOutput) ||
             toolOutput([{ text: rawOutput.stdout }, { text: rawOutput.stderr }]);
-        const directTool = asks.directOurTool(merged, serverName);
-        if (directTool !== null) {
+        const reportDone = (name: string) => {
           progress?.({
             kind: "tool",
-            name: directTool,
+            name,
             id: callId,
-            result: status === "completed" ? {} : { failed: true },
+            done: true,
+            ...(status !== "completed" && { failed: true as const }),
           });
-        }
+        };
         dropCall(callId);
         finished.add(callId);
         kept.add(callId);
@@ -1158,6 +1333,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         const inputTold = toldDirectInput.has(callId);
         toldDirectStart.delete(callId);
         toldDirectInput.delete(callId);
+        announcedDirect.delete(callId);
         const bg = !isChild && status === "completed" ? helpers.onToolCompleted(merged) : null;
         const withBg = (action: NoteAction): NoteAction =>
           bg === "shell" && action.kind === "command" ? { ...action, background: true } : action;
@@ -1173,10 +1349,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             ...(output && { output }),
             ...(conversationOnly && { conversationOnly: true as const }),
           });
+          if (!isChild && startedDirect !== null) reportDone(startedDirect);
         } else if (onlyOurServer) {
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
           // counts here, as a told one did (#3955).
           if (!inputTold) kept.called(object(merged.rawInput));
+          if (!isChild && directTool !== null) reportDone(directTool);
           if (status === "completed") prepared.onOurToolCompleted?.(merged, version);
         } else {
           const action = asks.actionOfTool(merged, places, steering, serverName);
@@ -1191,6 +1369,16 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               ...(conversationOnly && { conversationOnly: true as const }),
             });
           } else {
+            if (preview) {
+              publish?.({
+                kind: "own",
+                id: callId,
+                action: preview,
+                state: status === "completed" ? "done" : "failed",
+                preview: true,
+                ...(output && { output }),
+              });
+            }
             progress?.({ kind: "outside" });
           }
         }
@@ -1207,6 +1395,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       helpers.cancelSettle();
       const directTool = asks.directOurTool(merged, serverName);
       if (directTool !== null) {
+        if (!isChild) finishThought();
         const rawInput = object(merged.rawInput);
         const hasInput = Object.keys(rawInput).length > 0;
         if (
@@ -1214,10 +1403,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           !toldDirectStart.has(callId)
         ) {
           toldDirectStart.add(callId);
+          announcedDirect.set(callId, directTool);
           progress?.({ kind: "tool", name: directTool, id: callId });
         }
         if (status === "in_progress" && hasInput && !toldDirectInput.has(callId)) {
           toldDirectInput.add(callId);
+          announcedDirect.set(callId, directTool);
           progress?.({ kind: "tool", name: directTool, id: callId, input: rawInput });
         }
         return;
@@ -1227,22 +1418,26 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         (Array.isArray(merged.locations) && merged.locations.length > 0) ||
         (Array.isArray(merged.content) && merged.content.length > 0);
       if (asks.isOnlyOurServer(merged, serverName)) return;
-      const existing = ownSteps.get(callId);
-      if (existing && (existing.kind !== "other" || !hasDetails)) return;
-      const title = text(merged.title);
-      const action =
-        (hasDetails ? asks.actionOfTool(merged, places, steering, serverName) : null) ??
-        (title !== "" ? { kind: "other" as const, value: title } : null);
-      if (existing?.kind === "other" && action?.kind === "other") return;
+      if (ownSteps.has(callId)) return;
+      if (!hasDetails) {
+        const title = text(merged.title);
+        if (title !== "" && !previewed.has(callId)) {
+          const action = { kind: "other" as const, value: title };
+          previewed.set(callId, action);
+          publish?.({ kind: "own", id: callId, action, state: "going", preview: true });
+        }
+        return;
+      }
+      const action = asks.actionOfTool(merged, places, steering, serverName);
       if (!action) {
         progress?.({ kind: "outside" });
         return;
       }
+      if (!isChild) finishThought();
       const conversationOnly = isConversationOnly(merged, isChild);
       ownSteps.set(callId, action);
       if (conversationOnly) conversationOnlySteps.add(callId);
-      const report = hasDetails ? progress : publish;
-      report?.({
+      progress?.({
         kind: "own",
         id: callId,
         action,
@@ -1315,6 +1510,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         if (childSession) return;
         const nextMode = explicitModeOf(update);
         if (nextMode !== "") {
+          const cached = warm?.loadedSessions.get(sessionId);
+          if (cached) cached.activeMode = nextMode;
           void queueModeCheck(
             nextMode,
             AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]),
@@ -1323,7 +1520,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         return;
       }
       if (kind !== "tool_call" && kind !== "tool_call_update") return;
-      if (!childSession && kind === "tool_call") finishThought();
       noteParentWake();
       handleToolUpdate(update, childSession);
     };
@@ -1386,10 +1582,186 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
     const childUpdateMethod = program.background?.childUpdateMethod;
 
-    return await readJsonLines<OwnAiEnd>(child, {
-      agent,
-      signal: AbortSignal.any([run.signal, settled.signal]),
-      end: cancelAndEnd,
+    const startSessionOnServer = (writer: ReturnType<typeof acpWriter<OwnAiEnd>>) => {
+      const caps = warm?.agentCapabilities ?? {};
+      if (program.background?.supportsChildUpdates(caps)) {
+        helpers.markChildUpdatesSupported();
+      }
+      if (warm?.agentVersion) {
+        version = warm.agentVersion;
+      }
+      prepared.onInitialized?.(warm?.agentVersion ?? version);
+      if (run.session === null) {
+        sessionNewRequestId = writer.request(
+          "session/new",
+          { cwd: run.cwd, mcpServers: prepared.mcpServers },
+          onSessionOpened,
+        );
+        return;
+      }
+      const alreadyLoaded = warm?.loadedSessions.get(run.session);
+      if (alreadyLoaded && alreadyLoaded.cwd === run.cwd) {
+        sessionId = run.session;
+        if (run.listModels && alreadyLoaded.models.length > 0) {
+          progress?.({ kind: "models", models: [...alreadyLoaded.models] });
+        }
+        const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
+        const waitCachedToolsReady = async (): Promise<boolean> => {
+          if (toolsReady === null) return true;
+          waitingForTools = true;
+          const ok = await waitBounded(toolsReady, run.toolsReadyMs ?? TOOLS_READY_MS, setupSignal);
+          waitingForTools = false;
+          if (setupSignal.aborted) return false;
+          if (!ok) {
+            console.warn(
+              `${agent} didn't load IncarnaMind's tools in time; stopping without sending the request.`,
+            );
+            if (!run.signal.aborted) failAsync({ kind: "failed", reason: "tools-unavailable" });
+            return false;
+          }
+          const settleMs = run.toolsSettleMs ?? TOOLS_SETTLE_MS;
+          if (toolsListedAt !== null && settleMs > 0) {
+            const left = settleMs - (performance.now() - toolsListedAt);
+            if (left > 0) await waitSettle(left, setupSignal);
+          }
+          return !setupSignal.aborted;
+        };
+        void queueModeCheck(alreadyLoaded.activeMode, setupSignal);
+        const needsSwitch = Boolean(run.model && run.model !== alreadyLoaded.currentModel);
+        if (!needsSwitch) {
+          void (async () => {
+            if (!(await waitCachedToolsReady())) return;
+            await waitPendingModeChecks(setupSignal);
+            if (setupSignal.aborted) return;
+            if (alreadyLoaded.currentModel !== "") {
+              progress?.({ kind: "model", model: alreadyLoaded.currentModel });
+            }
+            sendPrompt(
+              run.deliverPrompt
+                ? run.deliverPrompt()
+                : run.buildPrompt
+                  ? run.buildPrompt()
+                  : run.prompt,
+              null,
+            );
+          })();
+          return;
+        }
+        const wanted = run.model;
+        if (!wanted) return;
+        const useSetModel =
+          alreadyLoaded.modelConfigId === null && program.modelSetMethod === "session/set_model";
+        const setMethod = useSetModel ? "session/set_model" : "session/set_config_option";
+        const setParams = useSetModel
+          ? { sessionId: run.session, modelId: wanted }
+          : {
+              sessionId: run.session,
+              configId: alreadyLoaded.modelConfigId ?? "model",
+              value: wanted,
+            };
+        writer.request(setMethod, setParams, (changed) => {
+          if (changed.error !== undefined) {
+            console.warn(`${agent} refused model selection:`, text(object(changed.error).message));
+            return { kind: "failed", reason: failureOf(changed.error) };
+          }
+          const changedResult = object(changed.result);
+          const updated = parseConfig(changedResult);
+          const nextModel = updated.currentModel || wanted;
+          alreadyLoaded.currentModel = nextModel;
+          if (updated.models.length > 0) alreadyLoaded.models = updated.models;
+          const switchedMode = explicitModeOf(changedResult);
+          if (switchedMode !== "") {
+            alreadyLoaded.activeMode = switchedMode;
+            void queueModeCheck(switchedMode, setupSignal);
+          }
+          void (async () => {
+            if (!(await waitCachedToolsReady())) return;
+            await waitPendingModeChecks(setupSignal);
+            if (setupSignal.aborted) return;
+            if (nextModel !== "") progress?.({ kind: "model", model: nextModel });
+            sendPrompt(
+              run.deliverPrompt
+                ? run.deliverPrompt()
+                : run.buildPrompt
+                  ? run.buildPrompt()
+                  : run.prompt,
+              null,
+            );
+          })();
+          return undefined;
+        });
+        return;
+      }
+      const sessionCaps = object(caps.sessionCapabilities);
+      const supportsResume =
+        sessionCaps.resume !== undefined &&
+        sessionCaps.resume !== null &&
+        sessionCaps.resume !== false;
+      const supportsLoad = caps.loadSession === true;
+      const reconnectMethod =
+        program.resumeMethod ??
+        (supportsResume ? "session/resume" : supportsLoad ? "session/load" : null);
+      if (reconnectMethod === null) {
+        console.warn(
+          `${agent} advertises neither session/resume nor session/load; cannot continue the conversation.`,
+        );
+        failAsync({ kind: "failed", reason: "lost-conversation" });
+        return;
+      }
+      if (reconnectMethod === "session/load") loadingSession = true;
+      writer.request(
+        reconnectMethod,
+        { sessionId: run.session, cwd: run.cwd, mcpServers: prepared.mcpServers },
+        onSessionOpened,
+      );
+    };
+
+    const hardStop = new AbortController();
+    let gracefullyStopping = false;
+    let gracefullyStopped = false;
+    let stopGraceTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearStopGrace = () => {
+      if (stopGraceTimer !== undefined) {
+        clearTimeout(stopGraceTimer);
+        stopGraceTimer = undefined;
+      }
+    };
+    const abortReason = () =>
+      run.signal.reason ?? new DOMException("The request was stopped.", "AbortError");
+    const onWarmAbort = () => {
+      const isUserStop = run.stopSignal ? run.stopSignal.aborted : true;
+      if (
+        !warm ||
+        !isUserStop ||
+        sessionId === null ||
+        !turning ||
+        helpers.isLive() ||
+        !warm.proc.alive() ||
+        gracefullyStopping
+      ) {
+        cancelSession();
+        hardStop.abort(abortReason());
+        return;
+      }
+      gracefullyStopping = true;
+      queued.length = 0;
+      cancelSession();
+      stopGraceTimer = setTimeout(() => {
+        stopGraceTimer = undefined;
+        hardStop.abort(abortReason());
+      }, run.stopGraceMs ?? DEFAULT_ACP_STOP_GRACE_MS);
+    };
+    if (warm) {
+      if (run.signal.aborted) {
+        hardStop.abort(abortReason());
+      } else {
+        run.signal.addEventListener("abort", onWarmAbort, { once: true });
+      }
+    }
+    const turnSignal = AbortSignal.any([warm ? hardStop.signal : run.signal, settled.signal]);
+
+    const turnHandlers = {
+      signal: turnSignal,
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
       // IncarnaMind keeps none of the agent's messages whole (#3955). A question counts while it
@@ -1407,62 +1779,73 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         return [...going.values()].some((at) => at > since);
       },
       begin(stdin: Writable) {
-        rpc = acpWriter<OwnAiEnd>(stdin);
+        rpc = warm ? warm.rpc : acpWriter<OwnAiEnd>(stdin);
         const writer = rpc;
-        writer.request(
-          "initialize",
-          {
-            protocolVersion: 1,
-            clientCapabilities: prepared.clientCapabilities ?? {},
-            clientInfo: { name: "incarnamind", version: "1" },
-          },
-          (message) => {
-            if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
-              throw new Error(`${agent} didn't take the ACP handshake.`);
-            }
-            const result = object(message.result);
-            const caps = object(result.agentCapabilities);
-            if (program.background?.supportsChildUpdates(caps)) {
-              helpers.markChildUpdatesSupported();
-            }
-            const reported = text(object(result.agentInfo).version);
-            if (reported !== "") version = reported;
-            prepared.onInitialized?.(reported);
-            if (run.session === null) {
-              sessionNewRequestId = writer.request(
-                "session/new",
-                { cwd: run.cwd, mcpServers: prepared.mcpServers },
-                onSessionOpened,
-              );
-            } else {
-              const sessionCaps = object(caps.sessionCapabilities);
-              const supportsResume =
-                sessionCaps.resume !== undefined &&
-                sessionCaps.resume !== null &&
-                sessionCaps.resume !== false;
-              const supportsLoad = caps.loadSession === true;
-              const reconnectMethod =
-                program.resumeMethod ??
-                (supportsResume ? "session/resume" : supportsLoad ? "session/load" : null);
-              if (reconnectMethod === null) {
-                console.warn(
-                  `${agent} advertises neither session/resume nor session/load; cannot continue the conversation.`,
-                );
-                return { kind: "failed", reason: "lost-conversation" };
+        if (warm?.initialized) {
+          startSessionOnServer(writer);
+        } else {
+          writer.request(
+            "initialize",
+            {
+              protocolVersion: 1,
+              clientCapabilities: prepared.clientCapabilities ?? {},
+              clientInfo: { name: "incarnamind", version: "1" },
+            },
+            (message) => {
+              if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
+                throw new Error(`${agent} didn't take the ACP handshake.`);
               }
-              if (reconnectMethod === "session/load") loadingSession = true;
-              writer.request(
-                reconnectMethod,
-                { sessionId: run.session, cwd: run.cwd, mcpServers: prepared.mcpServers },
-                onSessionOpened,
-              );
-            }
-            return undefined;
-          },
-        );
+              const result = object(message.result);
+              const caps = object(result.agentCapabilities);
+              const reported = text(object(result.agentInfo).version);
+              if (reported !== "") version = reported;
+              if (warm) {
+                warm.initialized = true;
+                warm.agentCapabilities = caps;
+                warm.agentVersion = version;
+                startSessionOnServer(writer);
+                return undefined;
+              }
+              if (program.background?.supportsChildUpdates(caps)) {
+                helpers.markChildUpdatesSupported();
+              }
+              prepared.onInitialized?.(reported);
+              if (run.session === null) {
+                sessionNewRequestId = writer.request(
+                  "session/new",
+                  { cwd: run.cwd, mcpServers: prepared.mcpServers },
+                  onSessionOpened,
+                );
+              } else {
+                const sessionCaps = object(caps.sessionCapabilities);
+                const supportsResume =
+                  sessionCaps.resume !== undefined &&
+                  sessionCaps.resume !== null &&
+                  sessionCaps.resume !== false;
+                const supportsLoad = caps.loadSession === true;
+                const reconnectMethod =
+                  program.resumeMethod ??
+                  (supportsResume ? "session/resume" : supportsLoad ? "session/load" : null);
+                if (reconnectMethod === null) {
+                  console.warn(
+                    `${agent} advertises neither session/resume nor session/load; cannot continue the conversation.`,
+                  );
+                  return { kind: "failed", reason: "lost-conversation" };
+                }
+                if (reconnectMethod === "session/load") loadingSession = true;
+                writer.request(
+                  reconnectMethod,
+                  { sessionId: run.session, cwd: run.cwd, mcpServers: prepared.mcpServers },
+                  onSessionOpened,
+                );
+              }
+              return undefined;
+            },
+          );
+        }
         own.meanwhile?.(send);
       },
-      onMessage(message) {
+      onMessage(message: Record<string, unknown>): OwnAiEnd | undefined {
         if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
           toldHeard = performance.now();
           progress?.({ kind: "heard" });
@@ -1483,7 +1866,29 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         }
         return undefined;
       },
-    }).catch((error: unknown) => {
+    };
+
+    const runPromise = warm
+      ? warm.proc
+          .runTurn<OwnAiEnd>(turnHandlers)
+          .then((result) => {
+            if (gracefullyStopped) throw abortReason();
+            return result;
+          })
+          .finally(() => {
+            clearStopGrace();
+            run.signal.removeEventListener("abort", onWarmAbort);
+          })
+      : (() => {
+          if (!child) throw new Error(`${agent} process was not started.`);
+          return readJsonLines<OwnAiEnd>(child, {
+            agent,
+            end: cancelAndEnd,
+            ...turnHandlers,
+          });
+        })();
+
+    return await runPromise.catch((error: unknown) => {
       if (
         error instanceof StalledError &&
         !run.signal.aborted &&
@@ -1568,7 +1973,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     if (pendingNewSession !== null) {
       await forgetUnkeptSession(program, run, pendingNewSession);
     }
-    await prepared.cleanup?.();
+    if (!warm || warm.prepared === undefined) {
+      await prepared.cleanup?.();
+    }
   }
 }
 
@@ -1623,6 +2030,7 @@ export async function runAcpSealedCheck(
 ): Promise<OwnAiEnd> {
   const { agent, asks, serverName } = program;
   const failureOf = program.classifyError ?? defaultAcpFailure;
+  const isMissing = program.isMissingSession ?? missingAcpSession;
   const kept = keptBytes(run.maxBytes);
   const progress = run.progress && told(kept, run.progress);
   const environment = await processes.environment();
@@ -1632,6 +2040,9 @@ export async function runAcpSealedCheck(
 
   const lifecycle = new AbortController();
   const childGone = new AbortController();
+  let sessionId: string | null = null;
+  let sessionDeleted = false;
+  let deleteTimer: ReturnType<typeof setTimeout> | null = null;
   try {
     let toolsListedAt: number | null = null;
     const toolsReady = run.waitForToolsListed
@@ -1647,7 +2058,7 @@ export async function runAcpSealedCheck(
     const child = await processes.spawn(run.path, [...prepared.args], {
       cwd: prepared.cwd,
       env: prepared.env,
-      replaceEnv: true,
+      replaceEnv: prepared.replaceEnv ?? true,
       processGroup: true,
     });
     const closed = new Promise((resolve) =>
@@ -1659,9 +2070,9 @@ export async function runAcpSealedCheck(
     const tree = wholeTree(child, closed, run.processes);
 
     let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
-    let sessionId: string | null = null;
     let turning = false;
     let waitingForTools = false;
+    let deletingSession = false;
     let reply = "";
     let partText = "";
     let resetPart = false;
@@ -1703,7 +2114,8 @@ export async function runAcpSealedCheck(
         return stray("a permission ask outside this check session");
       }
       const rawTool = object(params.toolCall);
-      if (asks.isDirectOurServer(rawTool, serverName)) {
+      const allowedTool = asks.directOurTool(rawTool, serverName);
+      if (allowedTool !== null && run.tools.includes(allowedTool)) {
         const allow = asks.allowOnce(params);
         if (allow) {
           rpc.respond(id, allow);
@@ -1714,7 +2126,11 @@ export async function runAcpSealedCheck(
       return stray("a permission ask outside IncarnaMind's server");
     };
 
-    const SEALED_PASSIVE_UPDATES = new Set(["available_commands_update", "usage_update"]);
+    const SEALED_PASSIVE_UPDATES = new Set([
+      "available_commands_update",
+      "usage_update",
+      "session_info_update",
+    ]);
 
     const handleSessionUpdate = (params: Record<string, unknown>): OwnAiEnd | undefined => {
       if (sessionId === null) return undefined;
@@ -1752,6 +2168,16 @@ export async function runAcpSealedCheck(
         return undefined;
       }
       if (SEALED_PASSIVE_UPDATES.has(kind)) return undefined;
+      if (
+        prepared.expectedMode !== undefined &&
+        (kind === "current_mode_update" || kind === "config_option_update")
+      ) {
+        const nextMode = explicitModeOf(update);
+        if (nextMode !== "" && nextMode !== prepared.expectedMode) {
+          return stray(`a mode change to ${nextMode}`);
+        }
+        return undefined;
+      }
       if (kind !== "tool_call" && kind !== "tool_call_update") {
         return stray(`an unexpected session update (${kind || "unknown"})`);
       }
@@ -1761,7 +2187,7 @@ export async function runAcpSealedCheck(
       const merged = asks.mergeToolCall(toolCalls.get(callId), update);
       toolCalls.set(callId, merged);
       const directTool = asks.directOurTool(merged, serverName);
-      if (directTool === null) {
+      if (directTool === null || !run.tools.includes(directTool)) {
         return stray(
           `a tool call outside IncarnaMind's server (${text(merged.name) || text(merged.title) || callId})`,
         );
@@ -1819,12 +2245,29 @@ export async function runAcpSealedCheck(
           },
           (message) => {
             turning = false;
-            if (message.error !== undefined) {
-              return { kind: "failed", reason: failureOf(message.error) };
-            }
-            const stopReason = text(object(message.result).stopReason);
-            if (stopReason === "cancelled") return { kind: "failed", reason: "other" };
-            return { kind: "finished", reply };
+            const result: OwnAiEnd =
+              message.error !== undefined
+                ? { kind: "failed", reason: failureOf(message.error) }
+                : text(object(message.result).stopReason) === "cancelled"
+                  ? { kind: "failed", reason: "other" }
+                  : { kind: "finished", reply };
+            if (!prepared.deleteSessionAfterPrompt || !rpc) return result;
+            deletingSession = true;
+            deleteTimer = setTimeout(() => {
+              deleteTimer = null;
+              if (deletingSession) failAsync(result);
+            }, DELETE_ON_FAIL_MS);
+            deleteTimer.unref?.();
+            rpc.request("session/delete", { sessionId: openedId }, (del) => {
+              deletingSession = false;
+              if (del.error === undefined || isMissing(del.error)) sessionDeleted = true;
+              if (deleteTimer !== null) {
+                clearTimeout(deleteTimer);
+                deleteTimer = null;
+              }
+              return result;
+            });
+            return undefined;
           },
         );
       })();
@@ -1839,7 +2282,7 @@ export async function runAcpSealedCheck(
       counted: () => false,
       stallMs: run.stallMs,
       busy: () => {
-        if (waitingForTools) return true;
+        if (waitingForTools || deletingSession) return true;
         const since = performance.now() - (run.stepMs ?? STEP_MS);
         return [...going.values()].some((at) => at > since);
       },
@@ -1868,9 +2311,16 @@ export async function runAcpSealedCheck(
                   );
                   return { kind: "failed", reason: failureOf(opened.error) };
                 }
-                const id = text(object(opened.result).sessionId);
+                const openedResult = object(opened.result);
+                const id = text(openedResult.sessionId);
                 if (id === "") return { kind: "failed", reason: "other" };
                 sessionId = id;
+                if (prepared.expectedMode !== undefined) {
+                  const activeMode = acpConfigOf(openedResult, "").activeMode;
+                  if (activeMode !== prepared.expectedMode) {
+                    return stray(`an unexpected check mode (${activeMode || "unknown"})`);
+                  }
+                }
                 startPrompt(id);
                 return undefined;
               },
@@ -1901,7 +2351,29 @@ export async function runAcpSealedCheck(
       throw error;
     });
   } finally {
+    if (deleteTimer !== null) clearTimeout(deleteTimer);
     lifecycle.abort();
+    if (
+      prepared.deleteSessionAfterPrompt &&
+      sessionId !== null &&
+      !sessionDeleted &&
+      program.deleteSessions
+    ) {
+      const deleted = await program
+        .deleteSessions(
+          run.path,
+          [sessionId],
+          prepared.cwd,
+          AbortSignal.timeout(DELETE_ON_FAIL_MS),
+          run.processes,
+        )
+        .catch(() => false);
+      if (!deleted) {
+        await run.onUndeletedSession?.(sessionId).catch((error: unknown) => {
+          console.warn(`Could not keep undeleted ${agent} check session for later sweep:`, error);
+        });
+      }
+    }
     await prepared.cleanup?.();
   }
 }

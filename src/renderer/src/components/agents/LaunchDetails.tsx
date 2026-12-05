@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AgentLaunch } from "../../../../core/api";
 import { AGENT_TOKEN_ENV, HIDDEN_KEY } from "../../../../shared/agentSocket";
+import { writeClipboardText } from "../../clipboard";
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
@@ -24,7 +25,7 @@ export function LaunchDetails({ pairingId }: { pairingId: string }) {
   if (!launch) return null;
   const copy = async (id: string, text: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboardText(text);
       setCopied(id);
     } catch (error) {
       reportError(error);

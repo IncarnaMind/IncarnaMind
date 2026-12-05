@@ -42,7 +42,6 @@ import {
   MAX_AROUND,
   MAX_CHANGE_CHARS,
   MAX_DRAFT_CHARS,
-  READ_PART_TOKENS,
 } from "./access";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
 import {
@@ -57,6 +56,11 @@ import { assertToolDeclared } from "./toolDisclosure";
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
 
+const CHECK_INSTRUCTIONS =
+  "When the User asks for a check of a Note, or whether one you wrote is right, however they ask, check it: start with `check_mind_yourself`, not `check_mind` or your own search, and hand your results back with `report_check`. Its marks in the Note are the answer the User sees; a verdict only in your reply leaves the Note unchecked. Then tell them what needs a look.";
+const HANDOFF_INSTRUCTIONS =
+  "Handoff (“About my note …”, “Check my note …”, open Document, meeting, flagged sentence or search scope): `read_request` first (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId.";
+
 /** What every agent is told about using IncarnaMind (MCP's server instructions, under 2,048 characters). */
 export const SERVER_INSTRUCTIONS = [
   "IncarnaMind holds the User's Documents and Notes, in the Folders they shared with you.",
@@ -64,11 +68,11 @@ export const SERVER_INSTRUCTIONS = [
   "Notes & Note replies from Documents: pass `cited: true` to `search`/`read_passages` and put `[:…]` after each claim in `propose_changes`/`create_mind`/reply (skip `cite`/`check_citations`). Else `cite`. Never invent handles/tokens; quotes check wording, not claims. External chat: Document + Location.",
   "Library: `search` first, not memory; `read_passages` for neighbours or asked Documents (name any unread); `check_citations` on external drafts.",
   "`ask` gives IncarnaMind's whole Answer with checked Citations in one call (it can take a minute).",
-  "Handoff (“About my note …”, “Check my note …”, open Document, meeting, flagged sentence or search scope): `read_request` first (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId.",
-  "Write/change Note: `read_mind` (`named`), `propose_changes` (`¶0+` if empty). Applies at once unless `status` is `waiting`.",
+  HANDOFF_INSTRUCTIONS,
+  "Write/change Note: `read_mind` (`named`), `propose_changes` (empty: `¶0+`, no read). Applies unless `status` is `waiting`.",
   "In a Note you wrote, leave the paragraphs `read_mind` marks as the User's as they are, unless they ask.",
   "Write/summarize (report, meeting summary, draft): `propose_changes` in this/target Note or `create_mind` (new Note/none), not chat; questions and comparisons in chat unless the request asks for them in a Note. Page: `publish_canvas`; Word: `save_as_word`; disk file: `hand_over_file`, unasked.",
-  "When the User asks for a check of a Note, or whether one you wrote is right, however they ask, check it: start with `check_mind_yourself`, not `check_mind` or your own search, and hand your results back with `report_check`. Its marks in the Note are the answer the User sees; a verdict only in your reply leaves the Note unchecked. Then tell them what needs a look.",
+  CHECK_INSTRUCTIONS,
   "A figure no Passage states: `run_analysis` for rows or lists (report its id), else your own working.",
   "`check_mind` is IncarnaMind's own check (its in-app model): use only when asked, never for a check in general.",
 ].join("\n");
@@ -194,6 +198,8 @@ const claimResult = z.enum([
   "needs-recheck",
   "changed",
 ]);
+
+const lookSentences = z.array(z.object({ n: z.number(), words: z.string(), result: claimResult }));
 
 const checkedNote = checkCounts.extend({
   models: z.array(z.string()),
@@ -335,11 +341,23 @@ export function createAgentServer(
   modelReady: boolean,
   oversized: OversizedResult = () => undefined,
 ): AgentServer {
+  const allowed = access.allowedTools ? new Set(access.allowedTools) : null;
+  const wholeNoteCheck = allowed?.has("check_this_note") === true;
   const server = new McpServer(
     { name: SERVER_NAME, title: "IncarnaMind", version },
-    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
+    {
+      capabilities: { tools: {} },
+      instructions: wholeNoteCheck
+        ? SERVER_INSTRUCTIONS.replace(
+            HANDOFF_INSTRUCTIONS,
+            "The first line gives the Note's mindId. For a check of the whole current Note, call `check_this_note` first.",
+          ).replace(
+            CHECK_INSTRUCTIONS,
+            `For other checks, or if \`check_this_note\` is unavailable, use these rules. ${CHECK_INSTRUCTIONS}`,
+          )
+        : SERVER_INSTRUCTIONS,
+    },
   );
-  const allowed = access.allowedTools ? new Set(access.allowedTools) : null;
   const registerTool = <
     OutputArgs extends StandardSchemaWithJSON,
     InputArgs extends StandardSchemaWithJSON,
@@ -454,7 +472,7 @@ export function createAgentServer(
     "read_passages",
     {
       title: "Read Passages",
-      description: `Read a Document: whole up to ~${READ_PART_TOKENS.toLocaleString("en")} tokens, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for Notes/replies for \`[:…]\` handles (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, every \`part\` at once with the \`plan\` list_minds or part 1 gives, in its \`cited\`. \`documentId\`/\`documentIds\` also accept exact Document names (no list_minds first).`,
+      description: `Read a Document: whole when it fits, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for Notes/replies for \`[:…]\` handles (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, every \`part\` at once with the \`plan\` list_minds or part 1 gives, in its \`cited\`. \`documentId\`/\`documentIds\` also accept exact Document names (no list_minds first).`,
       inputSchema: z.object({
         documentId: z.string().optional(),
         folderId: z.string().optional(),
@@ -510,6 +528,14 @@ export function createAgentServer(
           .optional()
           .describe("Documents that changed before this part after earlier parts were read."),
         rereadIds: z.array(z.string()).optional(),
+        more: z
+          .string()
+          .optional()
+          .describe(
+            "Present when remaining Documents of a stored part didn't fit the current bound.",
+          ),
+        morePlan: z.string().optional(),
+        moreParts: z.number().optional(),
       }),
       annotations: READ_ONLY,
       ...(declaredPartBound.declaredChars !== undefined && {
@@ -522,7 +548,11 @@ export function createAgentServer(
       input.plan !== undefined ||
       (input.documentId !== undefined && input.part !== undefined)
         ? answer("read_passages", () => access.readParts(input), access.partBound ?? bound)
-        : answer("read_passages", () => access.readPassages(input)),
+        : answer(
+            "read_passages",
+            () => access.readPassages(input),
+            input.passageId === undefined ? (access.partBound ?? bound) : bound,
+          ),
   );
 
   registerTool(
@@ -778,10 +808,15 @@ export function createAgentServer(
     "propose_changes",
     {
       title: "Change a Note",
-      description: `Change Note with version from read_mind (named) or last propose_changes. ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after a read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send a table whole to its name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. When adding facts from Documents, cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. For plain rewrites of existing Note text, keep its existing Citations without searching Documents. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
+      description: `Change Note with version from read_mind (named) or last propose_changes (omit version for a first ¶0+ write into an empty Note). ¶3 rewrites/removes, ¶3+ after, ¶+ after last applied change (or end after a read), ¶0+ top/empty, ¶end+ end. If numbering shifts, you hold names before it, wrote, and outline; read below via read_mind (named, from/to). Send a table whole to its name; rows after a cell join it. Up to ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/call. When adding facts from Documents, cite in one call (skip cite): put each sentence's \`[:…]\` handle from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. For plain rewrites of existing Note text, keep its existing Citations without searching Documents. Markdown as create_mind. Applies at once unless waiting; returns version, lastParagraph, wrote, outline.`,
       inputSchema: z.object({
         mindId: z.string(),
-        version: z.string().describe("From read_mind (named) or propose_changes."),
+        version: z
+          .string()
+          .optional()
+          .describe(
+            "From read_mind (named) or propose_changes; omit for the first write into an empty Note.",
+          ),
         changes: z
           .array(
             z.object({
@@ -812,6 +847,7 @@ export function createAgentServer(
         refused: leftOut,
         next: z.string().nullable(),
         why: z.string().optional().describe("Why it waits for the User."),
+        unreadDocuments: z.string().optional(),
       }),
       // Changes apply at once (with Undo and a Checkpoint), or wait for the User when held (>50% of
       // their text) or targeting another User Note from a Note's conversation.
@@ -864,6 +900,7 @@ export function createAgentServer(
         uncited: z.array(z.string()),
         next: z.string().nullable(),
         refused: leftOut,
+        unreadDocuments: z.string().optional(),
       }),
       // It adds a Note and changes none: the User deletes it like any other.
       annotations: {
@@ -901,6 +938,33 @@ export function createAgentServer(
     },
     (input) => answer("check_mind", () => access.checkMind(input)),
   );
+
+  if (wholeNoteCheck) {
+    registerTool(
+      "check_this_note",
+      {
+        title: "Check this Note",
+        description:
+          "Start or join the Check when the User asks you to check the whole current Note.",
+        inputSchema: z.object({}).strict(),
+        outputSchema: z.object({
+          status: z
+            .enum(["running", "unavailable", "checked", "stopped", "failed"])
+            .describe(
+              "If running, wait by calling check_this_note again. If unavailable, check in the conversation. For any other status, report the final result.",
+            ),
+          progress: z.object({ done: z.number(), total: z.number() }).optional(),
+          counts: checkCounts.omit({ canBeCited: true }).optional(),
+          toLook: lookSentences.optional(),
+          toLookMore: z.number().optional(),
+          message: z.string().optional(),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+        _meta: ALWAYS_LOAD,
+      },
+      (_input, ctx) => answer("check_this_note", () => access.checkThisNote(ctx.mcpReq.signal)),
+    );
+  }
 
   registerTool(
     "check_mind_yourself",
@@ -1077,8 +1141,7 @@ export function createAgentServer(
         counts: checkCounts
           .optional()
           .describe("When this report ends the check, the Note's results as its page counts them."),
-        toLook: z
-          .array(z.object({ n: z.number(), words: z.string(), result: claimResult }))
+        toLook: lookSentences
           .optional()
           .describe(
             "With counts, the sentences that need a look, in Note order: n is the place among its checked sentences, words their start.",

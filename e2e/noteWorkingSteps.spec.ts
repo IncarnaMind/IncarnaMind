@@ -1,7 +1,7 @@
 import { chmod, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
+import type { AgentToolName, CoreBridge } from "../src/core/api";
 import {
   acceptPlainTextKeys,
   capture,
@@ -10,6 +10,7 @@ import {
   expectReadyDocuments,
   fromConversationMenu,
   launchApp,
+  motionSettled,
   openKestrelNote,
   pointAndClick,
   removeDataFolder,
@@ -22,8 +23,7 @@ import {
  * One-line working state and grouped steps in a Note's conversation (#3940):
  * - While working, one non-wrapping line (truncated with ellipsis in a narrow box) with count
  *   for consecutive Document reads ("Reading 10 Documents"), time so far, and chevron.
- * - Box does not grow by itself while working; pressing the line opens grouped steps so far,
- *   second press closes them; closed at the start of every request.
+ * - Steps open at the start of each request, and closing them keeps the box compact.
  * - One row per Document regardless of how many parts it was read in (no percentages, no "it is
  *   long"); a run of reads collapses to "Read 10 Documents" opening to their names; changes and
  *   commands stay one row each.
@@ -58,7 +58,37 @@ const stepTo = (n: number) => writeFile(join(bin, "mode.step"), String(n));
 
 const LONG_DOC_NAME =
   "Quarterly harbour operations, freight loading, and passenger boarding timetable review – North Pier and Kestrel Bay 2026";
+const TENTH_DOC_NAME = "Ferry interview 9 – harbour log";
 const BAD_DOC_NAME = "Corrupt harbour scan";
+
+type AgentCallHoldGlobal = {
+  incarnamindAgentCallHold?: {
+    hold(tool: AgentToolName, summary?: string): void;
+    heldCount(): number;
+    release(): void;
+  };
+};
+
+const holdAgentCall = (app: ElectronApplication, tool: AgentToolName, summary?: string) =>
+  app.evaluate(
+    (_electron, args) => {
+      const hold = (globalThis as unknown as AgentCallHoldGlobal).incarnamindAgentCallHold;
+      if (!hold)
+        throw new Error("Agent call hold hook is off: launch with INCARNAMIND_TEST_HOOKS=1.");
+      hold.hold(args.tool, args.summary);
+    },
+    { tool, summary },
+  );
+
+const heldAgentCalls = (app: ElectronApplication) =>
+  app.evaluate(
+    () => (globalThis as unknown as AgentCallHoldGlobal).incarnamindAgentCallHold?.heldCount() ?? 0,
+  );
+
+const releaseAgentCalls = (app: ElectronApplication) =>
+  app.evaluate(() => {
+    (globalThis as unknown as AgentCallHoldGlobal).incarnamindAgentCallHold?.release();
+  });
 
 function longReportMarkdown(): string {
   const sections = Array.from(
@@ -237,54 +267,106 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
 
     // Back to wide window: measure box height before reading 9 more Documents.
     await setWindowSize(app, window, 1440, 900);
+    await motionSettled(window);
     const boxHeightBefore = Math.round((await panel.boundingBox())?.height ?? 0);
 
-    // Read 9 more Documents: live line updates in place to "Reading 10 Documents", box does NOT grow.
+    // Read 9 more Documents, holding the 10th MCP read open on the server before the draft
+    // streams: the live line updates in place to "Reading 10 Documents" / "正在读 10 个文档" and
+    // the closed box does NOT grow.
+    await holdAgentCall(app, "read_passages", TENTH_DOC_NAME);
     await stepTo(3);
+    await expect.poll(() => heldAgentCalls(app), { timeout: 20_000 }).toBe(1);
     await expect(liveToggle).toContainText("Reading 10 Documents", { timeout: 20_000 });
     await assertSingleNonWrappingLine(liveToggle);
+    await motionSettled(window);
     const boxHeightAfter = Math.round((await panel.boundingBox())?.height ?? 0);
     expect(Math.abs(boxHeightAfter - boxHeightBefore)).toBeLessThanOrEqual(4);
     await capture(window, "working-one-line-upward-en");
+    await setLanguage(window, "zh-CN");
+    await expect(liveToggle).toContainText("正在读 10 个文档");
+    await setLanguage(window, "en");
+    await expect(liveToggle).toContainText("Reading 10 Documents");
 
-    await stepTo(4);
-    await expect(liveToggle).toContainText("Thinking");
-    // Open the completed reads to see the ten distinct Documents.
-    await pointAndClick(window, liveToggle);
-    await expect(liveToggle).toHaveAttribute("aria-expanded", "true");
-    const readsToggle = panel.getByTestId("note-column-reads-toggle");
-    await expect(readsToggle).toContainText("Read 10 Documents");
-    await capture(window, "working-steps-open-en");
-
-    await pointAndClick(window, readsToggle);
-    const docRows = panel.getByTestId("note-column-read-doc");
-    await expect(docRows).toHaveCount(10);
-    const names = await docRows.allTextContents();
-    expect(names.filter((name) => name === LONG_DOC_NAME)).toHaveLength(1);
-    await expect(panel).not.toContainText("%");
-    await expect(panel).not.toContainText("it is long");
-    await capture(window, "working-steps-reads-open-en");
-
-    // Second press closes the steps.
-    await pointAndClick(window, liveToggle);
-    await expect(liveToggle).toHaveAttribute("aria-expanded", "false");
-    await expect(panel.getByTestId("note-column-steps-list")).toHaveCount(0);
-
-    // Moving to the left column keeps the completed reads available.
+    // Move to the left column while the 10th read is still held on the server: side column shows
+    // the active "Reading 10 Documents" label in both languages.
     await fromConversationMenu(window, panel, "conversation-move-left");
     await expect(column).toBeVisible();
     const colToggle = column.getByTestId("note-column-live-toggle");
-    await expect(colToggle).toContainText("Thinking");
+    await expect(colToggle).toContainText("Reading 10 Documents");
     await assertSingleNonWrappingLine(colToggle);
     await capture(window, "working-one-line-column-en");
 
     await setLanguage(window, "zh-CN");
-    await expect(colToggle).toContainText("思考中");
+    await expect(colToggle).toContainText("正在读 10 个文档");
     await capture(window, "working-one-line-column-zh");
+    await setLanguage(window, "en");
+
+    // A draft delta arriving while the 10th server read is held open shows in the Note without
+    // replacing the active "Reading 10 Documents" live label in either language (#4046).
+    await stepTo(4);
+    const parallelDraft = group.getByTestId("streamed-draft");
+    await expect(parallelDraft).toContainText("Harbour summary draft streaming in parallel.", {
+      timeout: 20_000,
+    });
+    expect(await heldAgentCalls(app)).toBe(1);
+    await expect(colToggle).toContainText("Reading 10 Documents");
+    await setLanguage(window, "zh-CN");
+    await expect(colToggle).toContainText("正在读 10 个文档");
+    await setLanguage(window, "en");
+    await expect(colToggle).toContainText("Reading 10 Documents");
+
+    // Release ONLY the 10th server read while the streamed draft stays open: the draft remains in
+    // the Note and the live line transitions to "Writing the change" / "正在写修改" (#4046).
+    await releaseAgentCalls(app);
+    await expect.poll(() => heldAgentCalls(app), { timeout: 20_000 }).toBe(0);
+    await expect(parallelDraft).toContainText("Harbour summary draft streaming in parallel.");
+    await expect(colToggle).toContainText("Writing the change", { timeout: 20_000 });
+    await assertSingleNonWrappingLine(colToggle);
+    await setLanguage(window, "zh-CN");
+    await expect(colToggle).toContainText("正在写修改");
+    await expect(parallelDraft).toContainText("Harbour summary draft streaming in parallel.");
+    await setLanguage(window, "en");
+    await expect(colToggle).toContainText("Writing the change");
+
+    // Release the draft separately: once it clears, the live line switches immediately to
+    // "Thinking" / "思考中" while steps hold all 10 distinct Documents (#4046).
+    await stepTo(5);
+    await expect(parallelDraft).toHaveCount(0, { timeout: 20_000 });
+    await expect(colToggle).toContainText("Thinking", { timeout: 20_000 });
+    await assertSingleNonWrappingLine(colToggle);
+
+    // Open the steps if the conversation kept them closed when it moved to the left.
     if ((await colToggle.getAttribute("aria-expanded")) === "false") {
       await pointAndClick(window, colToggle);
     }
+    await expect(colToggle).toHaveAttribute("aria-expanded", "true");
+    const readsToggle = column.getByTestId("note-column-reads-toggle");
+    await expect(readsToggle).toContainText("Read 10 Documents");
+    await expect(column.getByTestId("note-column-reasoning-row")).toHaveAttribute(
+      "data-state",
+      "running",
+    );
+    await capture(window, "working-steps-open-en");
+
+    await pointAndClick(window, readsToggle);
+    const docRows = column.getByTestId("note-column-read-doc");
+    await expect(docRows).toHaveCount(10);
+    const names = await docRows.allTextContents();
+    expect(names.filter((name) => name === LONG_DOC_NAME)).toHaveLength(1);
+    await expect(column).not.toContainText("%");
+    await expect(column).not.toContainText("it is long");
+    await capture(window, "working-steps-reads-open-en");
+
+    // Second press closes the steps.
+    await pointAndClick(window, colToggle);
+    await expect(colToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(column.getByTestId("note-column-steps-list")).toHaveCount(0);
+
+    await setLanguage(window, "zh-CN");
+    await expect(colToggle).toContainText("思考中");
+    await pointAndClick(window, colToggle);
     await expect(column.getByTestId("note-column-reads-toggle")).toContainText("读了 10 个文档");
+    await capture(window, "working-steps-open-zh");
     await pointAndClick(window, column.getByTestId("note-column-reads-toggle"));
     await expect(column.getByTestId("note-column-read-doc")).toHaveCount(10);
     const firstReadDocBox = await column
@@ -305,7 +387,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await setLanguage(window, "en");
 
     // Failed Document read + Note change + Question card: question card stands by itself with waiting line.
-    await stepTo(5);
+    await stepTo(6);
     await expect(column.getByTestId("own-ask-card")).toBeVisible({ timeout: 20_000 });
     await expect(column.getByTestId("own-waiting")).toContainText("Waiting for you");
     await capture(window, "working-question-card-en");
@@ -349,6 +431,10 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await expect(stepsList).not.toContainText("couldn’t finish");
     await expect(stepsList).not.toContainText("%");
     await expect(stepsList).not.toContainText("it is long");
+    await expect(stepsList.getByTestId("note-column-reasoning-row")).toHaveAttribute(
+      "data-state",
+      "done",
+    );
     await expect(stepsList.getByTestId("own-first")).toHaveCount(0);
 
     // Every step row stays on one single non-wrapping line.
@@ -360,6 +446,9 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
       expect(height).toBeLessThanOrEqual(28);
     }
     await capture(window, "reply-done-steps-open-en");
+    await setLanguage(window, "zh-CN");
+    await capture(window, "reply-done-steps-open-zh");
+    await setLanguage(window, "en");
 
     // Pressing the unasked command row opens its raw command AND the own-tools notice directly under the code box.
     const cmdRows = stepsList.locator('[data-testid="own-step"][data-kind="command"]');
@@ -371,7 +460,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
       "harbour_summary.py",
     );
     await expect(stepsList.getByTestId("own-first")).toHaveText(
-      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
     );
     await pointAndClick(window, cmdRows.nth(0));
     await expect(stepsList.getByTestId("note-column-command-code")).toHaveCount(0);
@@ -402,6 +491,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await stepTo(99);
     await ended(window, mindId, beforeSecond);
   } finally {
+    await releaseAgentCalls(app).catch(() => {});
     await app.close();
   }
 });
@@ -429,14 +519,14 @@ test("own-tools notice shows as a quiet foot line when an unasked turn has no co
 
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     await expect(panel).toBeVisible();
-    await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
+    // The settled steps start closed.
     await expect(panel.getByTestId("own-first")).toHaveCount(0);
 
     // Opening steps shows the notice as the quiet last item at the foot of the list.
     await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
     const list = panel.getByTestId("note-column-steps-list");
     await expect(list.getByTestId("own-first")).toHaveText(
-      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
     );
     const lastIsNotice = await list.evaluate((ol) =>
       Boolean(ol.lastElementChild?.querySelector('[data-testid="own-first"]')),
@@ -446,7 +536,7 @@ test("own-tools notice shows as a quiet foot line when an unasked turn has no co
     // Same in Simplified Chinese.
     await setLanguage(window, "zh-CN");
     await expect(list.getByTestId("own-first")).toHaveText(
-      "Claude Code 在这里也会按自己的设置使用自己的工具，IncarnaMind 看不到，也无法撤销。",
+      "你可以查看 Claude Code 自行调用工具的步骤，IncarnaMind 无法限制或撤销这些操作。",
     );
   } finally {
     await app.close();

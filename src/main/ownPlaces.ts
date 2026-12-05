@@ -180,7 +180,16 @@ export function placeOf(
   return outside(whole);
 }
 
-export function shortenPlaces({ folders, home }: Places): (text: string) => string {
+export function shortenPlaces(places: Places): (text: string) => string {
+  let shorten: ((text: string) => string) | undefined;
+  return (text) => {
+    if (text === "") return text;
+    shorten ??= pathShortener(places);
+    return shorten(text);
+  };
+}
+
+function pathShortener({ folders, home }: Places): (text: string) => string {
   const roots = new Map<string, string>();
   const add = (root: string, label: string) => {
     if (!isAbsolute(root) || root === parse(root).root) return;

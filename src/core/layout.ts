@@ -132,6 +132,7 @@ function parseItem(value: unknown): TabItem {
       return { kind: "figures", mindId: value.mindId };
     if (value.kind === "library") return { kind: "library" };
     if (value.kind === "home") return { kind: "home" };
+    if (value.kind === "artifacts") return { kind: "artifacts" };
     if (value.kind === "document" && isId(value.documentId)) {
       return { kind: "document", documentId: value.documentId };
     }
@@ -618,6 +619,16 @@ function sideGroup(layout: Layout, from: LayoutGroup, newId: () => string): Layo
   return layout.groups[index - 1] ?? from;
 }
 
+/** The group left of `from`, made if there is room, else the one right of it (DESIGN.md, D76). */
+function leftGroup(layout: Layout, from: LayoutGroup, newId: () => string): LayoutGroup {
+  if (from.tabs.length === 0) return from;
+  const index = layout.groups.indexOf(from);
+  const left = layout.groups[index - 1];
+  if (left) return left;
+  if (layout.groups.length < MAX_TAB_GROUPS) return addGroup(layout, index, from, newId);
+  return layout.groups[index + 1] ?? from;
+}
+
 function show(layout: Layout, group: LayoutGroup, tab: LayoutTab, focus: boolean): void {
   group.activeTabId = tab.id;
   if (focus) layout.focusedGroupId = group.id;
@@ -711,14 +722,17 @@ function open(
 
   let target: LayoutGroup;
   let before: string | null | undefined;
+  const documentLeft = item.kind === "document";
+  const side = (group: LayoutGroup) =>
+    documentLeft ? leftGroup(layout, group, newId) : sideGroup(layout, group, newId);
   if (where.in === "group") {
     target =
       where.groupId === undefined ? focusedGroup(layout) : requireGroup(layout, where.groupId);
     before = where.before;
   } else if (where.in === "side") {
-    target = sideGroup(layout, from, newId);
+    target = side(from);
   } else if (where.in === "beside") {
-    target = shown?.item.kind === "document" ? from : sideGroup(layout, from, newId);
+    target = shown?.item.kind === "document" ? from : side(from);
   } else {
     target = from;
   }

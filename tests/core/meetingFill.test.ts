@@ -4071,7 +4071,10 @@ test.each([
   );
   expect((await settledFill(core, meeting)).state).toBe("filled");
   await client.settled();
-  expect(outline(client).filter(Boolean)).toEqual([fixture.keep, `«${fixture.answer} »\uFFFC`]);
+  expect(outline(client).filter(Boolean)).toEqual([
+    fixture.keep,
+    `«${fixture.answer.slice(0, -1)}»\uFFFC«${fixture.answer.slice(-1)}»`,
+  ]);
   expect(mindCitations(client)).toHaveLength(1);
 });
 
@@ -4285,7 +4288,13 @@ test("refill and its Undo preserve a generated paragraph the User excluded from 
 
   const exclude = (text: string) => {
     const inContext = (node: JSONContent): JSONContent => {
-      if (node.type === "paragraph" && node.content?.some(({ text: run }) => run?.includes(text))) {
+      if (
+        node.type === "paragraph" &&
+        node.content
+          ?.map((run) => run.text ?? "")
+          .join("")
+          .includes(text)
+      ) {
         return { ...node, attrs: { ...node.attrs, includeInContext: false } };
       }
       return node.content ? { ...node, content: node.content.map(inContext) } : node;

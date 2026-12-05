@@ -69,6 +69,7 @@ import { describeError, errorMessage } from "./errors";
 import { folderPathLabel, folderWallOf, isInsideFolder } from "./folders";
 import { languageNow, translateNow } from "./i18n";
 import {
+  activeTabOf,
   createLayoutSlice,
   currentMindIdOf,
   focusedGroupOf,
@@ -108,7 +109,7 @@ import {
   type SettingsTarget,
 } from "./settingsPages";
 import { sortOf, useSort } from "./sortChoices";
-import { returnFocusAfterTabClose } from "./tabFocus";
+import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, makeInTurn, sayWhileSlow, type Undoable, UndoRefused, useUndo } from "./undo";
 import { recordUsage } from "./usage";
@@ -149,6 +150,8 @@ export interface OpenDocumentHow {
   keep?: boolean;
   /** "citation": a tab of its own, not a preview the next Citation opened replaces; the focus stays. */
   stay?: boolean;
+  /** Move layout and keyboard focus to the opened Document, returning focus on close. */
+  focus?: boolean;
 }
 
 /** A file an add skipped: its name, and its path where it was on this computer. */
@@ -257,6 +260,8 @@ export interface AppState extends LayoutSlice {
    * that group shows.
    */
   openHome(options?: { side?: boolean; first?: boolean }): Promise<void>;
+  /** Shows the list of AI-made items (one tab per window). */
+  openArtifacts(options?: { side?: boolean; behind?: boolean }): void;
   /** Every Skill, in name order, on or off. Set once loaded, then follows the core's event. */
   skills: Skill[];
   /** The first-run example Mind and its Documents (onboarding). Null until loaded. */
@@ -1187,6 +1192,14 @@ export const useAppStore = create<AppState>()((set, get) => {
             : { in: "place" },
       });
     },
+    openArtifacts: (options) => {
+      void get().changeLayout({
+        type: "open",
+        item: { kind: "artifacts" },
+        where: options?.side ? { in: "side" } : { in: "place" },
+        ...(options?.behind && { behind: true }),
+      });
+    },
     openLibrary: (filter = "all", options) => {
       const folder = get().library?.groups.some((group) => group.id === filter) ?? false;
       set({ libraryFilter: filter, libraryFolderId: folder ? filter : null });
@@ -1885,6 +1898,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       const { documentId, ...place } = location;
       const item = { kind: "document", documentId } as const;
       const at = Object.keys(place).length > 0 ? { place } : {};
+      const focusViewer = how.focus === true;
+      const origin = focusViewer ? document.activeElement : null;
       // A merged window shows one group: what opens to the side comes to the front.
       const merged = groupsMerged();
       const keep = how.keep ? { keep: true } : {};
@@ -1898,7 +1913,14 @@ export const useAppStore = create<AppState>()((set, get) => {
               where: { in: "group", ...(how.from && { groupId: how.from }) },
             }
           : how.as === "list"
-            ? { type: "open", item, ...at, preview: true, where: { in: "beside" }, focus: merged }
+            ? {
+                type: "open",
+                item,
+                ...at,
+                preview: true,
+                where: { in: "beside" },
+                focus: focusViewer || merged,
+              }
             : {
                 type: "open",
                 item,
@@ -1906,9 +1928,17 @@ export const useAppStore = create<AppState>()((set, get) => {
                 ...keep,
                 preview: !how.stay,
                 where: { in: "side", ...(how.from && { from: how.from }) },
-                focus: merged && !how.stay,
+                focus: focusViewer || (merged && !how.stay),
               };
-      return get().changeLayout(change);
+      const next = await get().changeLayout(change);
+      if (focusViewer && next) {
+        const tab = activeTabOf(focusedGroupOf(next));
+        if (tab?.item.kind === "document" && tab.item.documentId === documentId) {
+          rememberTabReturn(tab.id, origin);
+          focusTabContent(tab.id);
+        }
+      }
+      return next;
     },
 
     openSettings(page, at) {
