@@ -1487,13 +1487,18 @@ export function createAgents(options: AgentsOptions) {
             }
             await syncListening();
             if (!listener) {
+              const error = socketError();
               if (createdId !== null) {
                 await disconnectPairing(createdId, { keepConversations: true });
               } else {
                 for (const prevConsent of previousConsents) options.consent.putBack(prevConsent);
               }
+              if (!shouldListen()) {
+                listenProblem = null;
+                listenProblemPath = null;
+              }
               changed();
-              throw socketError();
+              throw error;
             }
             if (!newlyConnected) changed();
             return { settings: settings(), newlyConnected };
