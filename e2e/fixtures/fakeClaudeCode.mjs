@@ -151,6 +151,7 @@ if (modeFile !== "") {
   }
 }
 if (args[0] === "--version") {
+  if (mode === "missing") process.exit(1);
   console.log(mode === "too-old" ? "2.0.1 (Claude Code)" : "2.1.330 (Claude Code)");
   process.exit(0);
 }

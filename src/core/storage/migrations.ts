@@ -3820,7 +3820,7 @@ export const migrations: readonly Migration[] = [
     `,
   },
   {
-    version: 178,
+    version: 179,
     description:
       "Persist failed/unsent turn problem details, result metadata, and seen timestamps on own_ai_turns",
     sql: `

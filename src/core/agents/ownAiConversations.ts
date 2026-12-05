@@ -1662,17 +1662,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const askedBy = askers.get(turnId) ?? null;
       askers.delete(turnId);
       windowless.delete(turnId);
-      if (problem !== null) {
-        tellEndAgain(
-          preflightEvent(preflight, {
-            state: "failed",
-            problem,
-            ...(versions && { versions }),
-            held: [],
-            askedIn: askedBy,
-          }),
-        );
-      }
+      tellEndAgain(
+        preflightEvent(preflight, {
+          state: problem !== null ? "failed" : "stopped",
+          problem,
+          ...(versions && { versions }),
+          held: [],
+          askedIn: askedBy,
+        }),
+      );
       options.changed?.(conversation.id);
       return hadQueued;
     };

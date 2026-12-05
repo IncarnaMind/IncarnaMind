@@ -342,4 +342,37 @@ describe("own-AI note conversation state lives in the core", () => {
     await third.markNoteTurnsSeen({ turnId: turnB });
     expect(await third.noteUnseenTurns()).toEqual([]);
   });
+
+  it("emits a terminal state and records Not sent when preflight returns link because the program is unavailable", async () => {
+    let available = true;
+    const run = makeRunner(
+      async () => ({ kind: "finished", reply: "Unused" }),
+      async () => (available ? { kind: "ready" } : { kind: "missing" }),
+    );
+    const { core, claude, noteA, events, reopen } = await setup(run.adapter);
+
+    available = false;
+    const start = await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: null,
+      words: "Check the harbour draft",
+    });
+    expect(start).toEqual({ kind: "link" });
+
+    expect(events.map((e) => [e.state, e.problem])).toEqual([
+      ["working", null],
+      ["stopped", null],
+    ]);
+    const convId = events[0]?.conversationId ?? "";
+    expect(convId).not.toBe("");
+    expect(await core.noteConversation(convId)).toMatchObject([
+      { request: "Check the harbour draft", outcome: "unsent", problem: null },
+    ]);
+
+    const restarted = reopen();
+    expect(await restarted.noteConversation(convId)).toMatchObject([
+      { request: "Check the harbour draft", outcome: "unsent", problem: null },
+    ]);
+  });
 });

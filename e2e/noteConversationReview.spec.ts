@@ -3,18 +3,21 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { translate } from "../src/shared/i18n";
 import {
   acceptPlainTextKeys,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
   frontMind,
+  interceptOpenExternal,
   launchApp,
   pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
   sidebarFolder,
+  urlsOpened,
   writeNote,
 } from "./app";
 
@@ -600,6 +603,96 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
     running = await launch();
     await openNoteInFolder(running.window, "Claude Folder", noteC);
     await expect(otherRows()).toHaveCount(0);
+  } finally {
+    await running.app.close();
+  }
+});
+
+test("unavailable program at preflight clears Working, shows Not sent in the conversation, and opens the program link in EN and ZH", async () => {
+  test.setTimeout(180_000);
+  const launch = async () => {
+    const launched = await launchApp(dataDir, {
+      home,
+      ownAi: join(bin, "claude"),
+      extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    });
+    await interceptOpenExternal(launched.app);
+    await acceptPlainTextKeys(launched.window);
+    await dismissChatSetup(launched.window);
+    await setWindowSize(launched.app, launched.window, 1200, 760);
+    return launched;
+  };
+  const running = await launch();
+  try {
+    const report = join(sources, "Schedule.md");
+    await writeFile(report, "# Schedule\n\nMorning ferry leaves at 07:40.\n");
+    const folderId = await running.window.evaluate(async (path) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+      await bridge.addDocuments([path], { groupId: folder.id });
+      await bridge.setAgentsEnabled(true);
+      await bridge.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      return folder.id;
+    }, report);
+    await expectReadyDocuments(running.window, 1);
+
+    const noteId = await writeNote(
+      running.window,
+      "Harbour brief",
+      [{ text: "Morning ferry notes." }],
+      { folderId },
+    );
+    await openNoteInFolder(running.window, "Kestrel Bay", noteId);
+    const group = () => running.window.locator('[data-testid="tab-group"][data-focused]');
+    const input = () => group().getByTestId("note-ask-input");
+    await expect(input()).toBeVisible({ timeout: 20_000 });
+
+    await nextMode("missing");
+
+    const checkIn = async (lang: "en" | "zh-CN", requestText: string, expectedLinks: number) => {
+      await setLanguage(running.window, lang);
+      await pointAndClick(running.window, input());
+      await running.window.keyboard.type(requestText);
+      await running.window.keyboard.press("Enter");
+      await expect
+        .poll(async () =>
+          (await urlsOpened(running.app)).filter((url) => url.startsWith("claude-cli://")),
+        )
+        .toHaveLength(expectedLinks);
+      const links = (await urlsOpened(running.app)).filter((url) =>
+        url.startsWith("claude-cli://"),
+      );
+      expect(new URL(links.at(-1) ?? "").searchParams.get("q") ?? "").toContain(requestText);
+      await expect(running.window.getByTestId("copied-line")).toHaveText(
+        translate(lang, "agents.ask.opened", { agent: "Claude Code" }),
+      );
+      await expect(
+        group().locator('[data-testid="note-ask-pill"][data-state="working"]'),
+      ).toHaveCount(0);
+      const panel = await ensurePanelOpen(running.window);
+      await expect(panel.getByTestId("note-column-working")).toHaveCount(0);
+      const row = panel.getByTestId("note-column-turn").filter({ hasText: requestText });
+      await expect(row).toHaveCount(1);
+      await expect(
+        row.getByTestId("note-column-not-sent").locator(".note-column-sent-word"),
+      ).toHaveText(lang === "en" ? "Not sent" : "未发送");
+    };
+
+    await checkIn("en", "Check the morning timetable", 1);
+    await checkIn("zh-CN", "检查早班渡轮时刻表", 2);
+
+    await running.window.reload();
+    await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteId, {
+      timeout: 20_000,
+    });
+    const panel = await ensurePanelOpen(running.window);
+    await expect(panel.getByTestId("note-column-working")).toHaveCount(0);
+    await expect(panel.getByTestId("note-column-not-sent")).toHaveCount(2);
   } finally {
     await running.app.close();
   }

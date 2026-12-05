@@ -867,11 +867,16 @@ export async function askInNote(
     if (typeof targetConversationId === "string") putConversation(targetConversationId, sending);
     else putPending(pendingKey, sending);
   }
-  const unsent = () => {
+  const startingBlank =
+    targetConversationId === null && !opts.intoRunning && pairingId !== undefined;
+  const unsent = (clearWorking = false) => {
     if (!sending) return;
     if (typeof targetConversationId === "string") {
-      if (useNoteAsks.getState().byConversation[targetConversationId] === sending) {
+      const current = useNoteAsks.getState().byConversation[targetConversationId];
+      if (current === sending) {
         putConversation(targetConversationId, before ?? null);
+      } else if (clearWorking && current?.state === "working") {
+        putConversation(targetConversationId, null);
       }
     } else {
       const curPending = useNoteAsks.getState().pendingByPairing[pendingKey];
@@ -881,10 +886,14 @@ export async function askInNote(
       ) {
         putPending(pendingKey, before ?? null);
       }
+      if (clearWorking && startingBlank && pairingId !== undefined) {
+        const adoptedId = useNoteColumns.getState().activeByPairing[pairingId];
+        if (adoptedId && useNoteAsks.getState().byConversation[adoptedId]?.state === "working") {
+          putConversation(adoptedId, null);
+        }
+      }
     }
   };
-  const startingBlank =
-    targetConversationId === null && !opts.intoRunning && pairingId !== undefined;
   if (startingBlank) startingBlankByPairing.add(pairingId);
   let start: Awaited<ReturnType<typeof core.askInNote>>;
   try {
@@ -908,7 +917,8 @@ export async function askInNote(
   } finally {
     if (startingBlank) startingBlankByPairing.delete(pairingId);
   }
-  if (start.kind === "link" || start.kind === "busy" || start.kind === "sent") unsent();
+  if (start.kind === "link") unsent(true);
+  else if (start.kind === "busy" || start.kind === "sent") unsent();
   if (start.kind === "link" || start.kind === "busy") {
     if (start.kind === "busy") {
       useNotices
