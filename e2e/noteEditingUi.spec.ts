@@ -1,8 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { deflateRawSync } from "node:zlib";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core";
+import { openPackage, writeZip } from "../src/core/documents/formats/zip";
 import type { Language } from "../src/core/language";
+import { EMU_PER_PIXEL, MARGIN, PAPER } from "../src/core/pageDefaults";
 import {
   afterEditorFocus,
   coreOf,
@@ -392,3 +395,109 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+test("outward corner drag keeps an oversized picture and a positive key step reaches the minimum width", async () => {
+  const running = await launchApp(dataDir);
+  const { app, window } = running;
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1300, 780);
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor");
+    await pointAndClick(window, editor.locator("p").last());
+    await afterEditorFocus(window);
+    await pasteSamplePng(window, 650, 130);
+    await pointAndClick(window, editor.locator("p").last());
+    await afterEditorFocus(window);
+    await pasteSamplePng(window, 200, 200);
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(2);
+
+    const core = await coreOf(window);
+    const mindId = await core.evaluate(async (c) => (await c.listMinds())[0]?.id ?? "");
+    const exported = await core.evaluate(async (c, id) => {
+      const result = await c.exportMind(id, { format: "docx" });
+      return Array.from(result.data);
+    }, mindId);
+
+    const archive = openPackage(Uint8Array.from(exported));
+    const names = archive.names();
+    const docXml = new TextDecoder().decode(
+      (await archive.read("word/document.xml")) ?? new Uint8Array(),
+    );
+    const fallbackSize = { cx: 10 * EMU_PER_PIXEL, cy: 10 * EMU_PER_PIXEL };
+    const targetSizes = [{ cx: 650 * EMU_PER_PIXEL, cy: 130 * EMU_PER_PIXEL }, fallbackSize];
+    let extentIndex = 0;
+    let extIndex = 0;
+    const patchedXml = docXml
+      .replace(/<w:pgSz[^>]*\/>/, `<w:pgSz w:w="${PAPER.a4.width}" w:h="${PAPER.a4.height}"/>`)
+      .replace(
+        /<w:pgMar[^>]*\/>/,
+        `<w:pgMar w:top="${MARGIN}" w:right="${MARGIN}" w:bottom="${MARGIN}" w:left="${MARGIN}" w:header="720" w:footer="720" w:gutter="0"/>`,
+      )
+      .replace(/<wp:extent cx="\d+" cy="\d+"\/>/g, () => {
+        const size = targetSizes[extentIndex++] ?? fallbackSize;
+        return `<wp:extent cx="${size.cx}" cy="${size.cy}"/>`;
+      })
+      .replace(/<a:ext cx="\d+" cy="\d+"\/>/g, () => {
+        const size = targetSizes[extIndex++] ?? fallbackSize;
+        return `<a:ext cx="${size.cx}" cy="${size.cy}"/>`;
+      });
+
+    const entries = await Promise.all(
+      names.map(async (name) => ({
+        name,
+        data:
+          name === "word/document.xml"
+            ? new TextEncoder().encode(patchedXml)
+            : ((await archive.read(name)) ?? new Uint8Array()),
+      })),
+    );
+    const docxPath = join(dataDir, "picture-bounds-a4.docx");
+    await writeFile(
+      docxPath,
+      writeZip(entries, (data) => deflateRawSync(data)),
+    );
+
+    const importedId = await core.evaluate(async (c, filePath) => {
+      const imported = await c.importWordFile({ path: filePath, origin: "own" });
+      if (!imported.ok) throw new Error(`Import refused: ${imported.refusal}`);
+      return imported.mind.id;
+    }, docxPath);
+    await window.locator(`[data-testid="mind-list-item"][data-mind-id="${importedId}"]`).click();
+
+    const images = editor.locator("img.mind-image");
+    await expect(images).toHaveCount(2);
+
+    // Dragging the SE corner handle outward on a saved 650 x 130 A4 picture never shrinks it.
+    const wideImage = images.nth(0);
+    await expect.poll(async () => (await pictureAttrs(wideImage)).width).toBe(650);
+    await pointAndClick(window, wideImage);
+    const wideHandle = editor.getByTestId("picture-resize-se");
+    await expect(wideHandle).toBeVisible();
+    const wideBox = await wideHandle.boundingBox();
+    if (!wideBox) throw new Error("Missing SE resize handle for oversized picture");
+    await window.mouse.move(wideBox.x + wideBox.width / 2, wideBox.y + wideBox.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(wideBox.x + wideBox.width / 2 + 40, wideBox.y + wideBox.height / 2, {
+      steps: 4,
+    });
+    await window.mouse.up();
+    const afterOutwardDrag = await pictureAttrs(wideImage);
+    expect(afterOutwardDrag.width).toBe(650);
+    expect(afterOutwardDrag.height).toBe(130);
+
+    // Pressing ArrowRight on a saved 10 x 10 picture with a 48 px minimum steps to 48 x 48.
+    const tinyImage = images.nth(1);
+    await expect.poll(async () => (await pictureAttrs(tinyImage)).width).toBe(10);
+    await pointAndClick(window, tinyImage);
+    const tinyHandle = editor.getByTestId("picture-resize-se");
+    await expect(tinyHandle).toBeVisible();
+    await tinyHandle.focus();
+    await window.keyboard.press("ArrowRight");
+    await expect.poll(async () => (await pictureAttrs(tinyImage)).width).toBe(48);
+    const afterStepUp = await pictureAttrs(tinyImage);
+    expect(afterStepUp.height).toBe(48);
+  } finally {
+    await app.close().catch(() => undefined);
+  }
+});

@@ -49,8 +49,14 @@ export function sizeFromCornerDrag(
   const { sx, sy } = CORNER_SIGNS[corner];
   const rx = start.width > 0 ? (sx * delta.dx) / start.width : 0;
   const ry = start.height > 0 ? (sy * delta.dy) / start.height : 0;
-  const scale = 1 + (Math.abs(rx) >= Math.abs(ry) ? rx : ry);
-  const width = clampWidth(start.width * scale, minWidth, maxWidth);
+  const change = Math.abs(rx) >= Math.abs(ry) ? rx : ry;
+  const high = Math.max(1, Math.round(maxWidth));
+  const low = Math.min(high, Math.max(1, Math.round(minWidth)));
+  if (change === 0) return start;
+  if (change > 0 && start.width >= high) return start;
+  if (change < 0 && start.width <= low) return start;
+  const raw = Math.round(start.width * (1 + change));
+  const width = change > 0 ? clampWidth(raw, low, high) : Math.max(low, raw);
   const height = Math.max(1, Math.round(width / aspect));
   return { width, height };
 }
@@ -66,11 +72,12 @@ export function sizeFromStep(
   const ratio = aspect > 0 && Number.isFinite(aspect) ? aspect : 1;
   const high = Math.max(1, Math.round(maxWidth));
   const low = Math.min(high, Math.max(1, Math.round(minWidth)));
+  if (delta === 0) return current;
   if (delta > 0 && current.width >= high) return current;
   if (delta < 0 && current.width <= low) return current;
   const width =
     delta > 0
-      ? Math.min(high, Math.max(1, Math.round(current.width + delta)))
+      ? clampWidth(current.width + delta, low, high)
       : Math.max(low, Math.round(current.width + delta));
   const height = Math.max(1, Math.round(width / ratio));
   return { width, height };

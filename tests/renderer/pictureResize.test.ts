@@ -44,6 +44,30 @@ describe("picture resize calculations", () => {
       width: 650,
       height: 325,
     });
+    expect(sizeFromCornerDrag("se", { width: 650, height: 130 }, { dx: 40, dy: 0 }, 602)).toEqual({
+      width: 650,
+      height: 130,
+    });
+    expect(sizeFromCornerDrag("se", { width: 650, height: 130 }, { dx: -30, dy: 0 }, 602)).toEqual({
+      width: 620,
+      height: 124,
+    });
+    expect(sizeFromStep({ width: 10, height: 10 }, 1, 24, 602, MIN_PICTURE_WIDTH)).toEqual({
+      width: MIN_PICTURE_WIDTH,
+      height: MIN_PICTURE_WIDTH,
+    });
+    expect(
+      sizeFromCornerDrag(
+        "se",
+        { width: 10, height: 10 },
+        { dx: -20, dy: 0 },
+        602,
+        MIN_PICTURE_WIDTH,
+      ),
+    ).toEqual({
+      width: 10,
+      height: 10,
+    });
   });
 
   test("fit to text and reset to actual size keep proportions within the column", () => {
