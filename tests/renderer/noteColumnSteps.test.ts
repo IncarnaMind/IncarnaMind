@@ -860,7 +860,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(notices).toHaveLength(2);
     for (const notice of notices) {
       expect(notice.textContent).toBe(
-        "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo it.",
+        "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
       );
       expect(notice.previousElementSibling?.getAttribute("data-testid")).toBe(
         "note-column-command-code",
@@ -920,7 +920,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     const notices = [...(list?.querySelectorAll('[data-testid="own-first"]') ?? [])];
     expect(notices).toHaveLength(1);
     expect(notices[0]?.textContent).toBe(
-      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo it.",
+      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
     );
     // Must be the VERY LAST item in the list (never between rows).
     expect(list?.lastElementChild?.querySelector('[data-testid="own-first"]')).toBe(notices[0]);

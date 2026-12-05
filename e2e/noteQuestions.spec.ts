@@ -4652,7 +4652,7 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await expect(panel.getByTestId("own-first")).toHaveCount(0);
     await pointAndClick(window, panel.getByTestId("own-step").last());
     await expect(panel.getByTestId("own-first")).toHaveText(
-      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo it.",
+      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
     );
     await shot(window, "card-auto-en");
     await fromConversationMenu(window, panel, "note-ask-fold");

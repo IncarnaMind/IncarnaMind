@@ -365,7 +365,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
       "harbour_summary.py",
     );
     await expect(stepsList.getByTestId("own-first")).toHaveText(
-      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo it.",
+      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
     );
     await pointAndClick(window, cmdRows.nth(0));
     await expect(stepsList.getByTestId("note-column-command-code")).toHaveCount(0);
@@ -432,7 +432,7 @@ test("own-tools notice shows as a quiet foot line when an unasked turn has no co
     await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
     const list = panel.getByTestId("note-column-steps-list");
     await expect(list.getByTestId("own-first")).toHaveText(
-      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo it.",
+      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
     );
     const lastIsNotice = await list.evaluate((ol) =>
       Boolean(ol.lastElementChild?.querySelector('[data-testid="own-first"]')),
