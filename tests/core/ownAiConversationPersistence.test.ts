@@ -375,4 +375,108 @@ describe("own-AI note conversation state lives in the core", () => {
       { request: "Check the harbour draft", outcome: "unsent", problem: null },
     ]);
   });
+
+  it("sends a queued follow-up when Stop interrupts the first turn during status preflight", async () => {
+    const statusGate = gate();
+    let statusCalls = 0;
+    const run = makeRunner(
+      async (request) => ({
+        kind: "finished",
+        reply: `Handled: ${request.prompt.includes("Queued follow-up") ? "follow-up" : "first"}`,
+      }),
+      async () => {
+        statusCalls += 1;
+        if (statusCalls === 1) {
+          statusGate.reached();
+          await statusGate.shut;
+        }
+        return { kind: "ready" };
+      },
+    );
+    const { core, claude, noteA, events, reopen } = await setup(run.adapter);
+
+    const firstAsk = core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: null,
+      words: "First request",
+    });
+    await statusGate.at;
+    const convId = events[0]?.conversationId ?? "";
+    expect(convId).not.toBe("");
+
+    const queued = await core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: convId,
+      intoRunning: true,
+      words: "Queued follow-up",
+    });
+    expect(queued).toMatchObject({ kind: "sent", conversationId: convId });
+
+    await core.stopInNote(convId);
+    statusGate.open();
+    await expect(firstAsk).resolves.toMatchObject({ kind: "started", conversationId: convId });
+
+    await expect
+      .poll(() => events.some((e) => e.conversationId === convId && e.state === "landed"))
+      .toBe(true);
+
+    expect(
+      (await core.noteConversation(convId)).map((t) => [t.request, t.outcome, t.problem]),
+    ).toEqual([
+      ["First request", "stopped", null],
+      ["Queued follow-up", "landed", null],
+    ]);
+
+    const restarted = reopen();
+    expect(
+      (await restarted.noteConversation(convId)).map((t) => [t.request, t.outcome, t.problem]),
+    ).toEqual([
+      ["First request", "stopped", null],
+      ["Queued follow-up", "landed", null],
+    ]);
+  });
+
+  it("records Stopped rather than a failure when status preflight rejects after Stop", async () => {
+    const statusGate = gate();
+    const run = makeRunner(
+      async () => ({ kind: "finished", reply: "Unused" }),
+      async () => {
+        statusGate.reached();
+        await statusGate.shut;
+        throw new Error("status probe failed after stop");
+      },
+    );
+    const { core, claude, noteA, events, reopen } = await setup(run.adapter);
+
+    const firstAsk = core.askInNote({
+      mindId: noteA.id,
+      pairingId: claude.id,
+      conversationId: null,
+      words: "Check the quay",
+    });
+    await statusGate.at;
+    const convId = events[0]?.conversationId ?? "";
+    expect(convId).not.toBe("");
+
+    await core.stopInNote(convId);
+    statusGate.open();
+    await expect(firstAsk).resolves.toMatchObject({ kind: "started", conversationId: convId });
+
+    expect(
+      events.filter((e) => e.conversationId === convId).map((e) => [e.state, e.problem]),
+    ).toEqual([
+      ["working", null],
+      ["stopped", null],
+    ]);
+    expect(await core.noteConversation(convId)).toMatchObject([
+      { request: "Check the quay", outcome: "stopped", problem: null },
+    ]);
+
+    const restarted = reopen();
+    expect(await restarted.noteConversation(convId)).toMatchObject([
+      { request: "Check the quay", outcome: "stopped", problem: null },
+    ]);
+  });
 });

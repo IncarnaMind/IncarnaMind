@@ -1745,21 +1745,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return hadQueued;
     };
 
-    const stopPreflight = (checksPassed: boolean): NoteRequestStart => {
+    const stopPreflight = (): NoteRequestStart => {
       if (options.lifetime.aborted) {
         failPreflight(null);
         return { kind: "link" };
       }
       preflightSettled = true;
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
-      if (!checksPassed) heldUnsent(conversation.id);
       if (askedIn() === null) askers.delete(turnId);
       endTurn(
         { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId },
         { state: "stopped", problem: null },
         { startedAt: at },
       );
-      if (checksPassed) nextHeld(conversation.id);
+      nextHeld(conversation.id);
       return { kind: "started", pairing, conversationId: conversation.id, turnId };
     };
 
@@ -1767,20 +1766,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let reachable = true;
     try {
       const installed = await runner.installed(client);
-      if (stopped.signal.aborted) return stopPreflight(false);
+      if (stopped.signal.aborted) return stopPreflight();
       if (!installed) {
         failPreflight(null);
         return { kind: "link" };
       }
       // Nothing of the User's agent is started, its `--version` included, before the consent.
       const consented = await options.consented(pairing);
-      if (stopped.signal.aborted) return stopPreflight(false);
+      if (stopped.signal.aborted) return stopPreflight();
       if (!consented) {
         failPreflight(null);
         return { kind: "link" };
       }
       status = await runner.status(client);
-      if (stopped.signal.aborted) return stopPreflight(false);
+      if (stopped.signal.aborted) return stopPreflight();
       if (status.kind === "ready" && options.ensureReachable) {
         try {
           await options.ensureReachable();
@@ -1795,7 +1794,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           reachable = false;
         }
-        if (stopped.signal.aborted) return stopPreflight(false);
+        if (stopped.signal.aborted) return stopPreflight();
       }
       if (
         options.lifetime.aborted ||
@@ -1843,7 +1842,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         };
       }
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
-      if (stopped.signal.aborted) return stopPreflight(true);
+      if (stopped.signal.aborted) return stopPreflight();
       if (askedIn() === null) askers.delete(turnId);
       const run = begin({
         mindId,
@@ -1861,6 +1860,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       options.changed?.(conversation.id);
       return { kind: "started", pairing, conversationId: conversation.id, turnId };
     } catch (error) {
+      if (stopped.signal.aborted) return stopPreflight();
       failPreflight("failed");
       throw error;
     } finally {
