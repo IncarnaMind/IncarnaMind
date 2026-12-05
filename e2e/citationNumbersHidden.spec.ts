@@ -51,6 +51,7 @@ const WORDS = {
     problem: "The office closes at noon.",
     pair: "Tables come in two parts.",
     after: " Ships sail at dawn.",
+    typed: "daily",
   },
   "zh-CN": {
     plain: "港务办公室的笔记。",
@@ -63,6 +64,7 @@ const WORDS = {
     problem: "办公室中午关门。",
     pair: "潮汐表分为两部分。",
     after: "船只黎明出航。",
+    typed: "每天",
   },
 } as const;
 
@@ -229,8 +231,39 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(card).toContainText("Harbours publish the times of high water");
     await expect(editor).toBeFocused();
     await screenshot(window, `citation-numbers-pressed-${language}-wide`);
+
+    // Typing goes into the Note at the caret while the card stays beside it, and a press on other
+    // cited words swaps the card: one is open at a time.
+    const caret = await editor.evaluate((dom) => {
+      const at = dom.ownerDocument.getSelection();
+      if (!at?.anchorNode) throw new Error("No caret after the press.");
+      return (dom as unknown as { editor: Editor }).editor.view.posAtDOM(
+        at.anchorNode,
+        at.anchorOffset,
+      );
+    });
+    await window.keyboard.type(words.typed);
+    expect(
+      await editor.evaluate(
+        (dom, at) =>
+          (dom as unknown as { editor: Editor }).editor.state.doc.textBetween(
+            at.from,
+            at.from + at.length,
+          ),
+        { from: caret, length: words.typed.length },
+      ),
+    ).toBe(words.typed);
+    await expect(card).toHaveCount(1);
+    await pressOn(window, editor, words.heading.slice(1, 4));
+    await expect(card).toHaveCount(1);
     await window.keyboard.press("Escape");
     await expect(card).toBeHidden();
+    await window.keyboard.press("ControlOrMeta+z");
+    expect(
+      await editor.evaluate(
+        (dom) => (dom as unknown as { editor: Editor }).editor.state.doc.child(1).textContent,
+      ),
+    ).toBe(`${words.cited}${words.after}`);
 
     // In a list, a heading and a table cell the same.
     for (const phrase of [words.listed, words.heading, words.cell]) {
@@ -240,17 +273,25 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(card).toBeHidden();
     }
 
-    // A drag across the words and a Shift-press only select.
+    // A Shift-press and a drag across the words only select; Esc puts the selection's menu away.
+    const selectionMenu = window.getByTestId("selection-menu");
+    await window.keyboard.down("Shift");
+    await pressOn(window, editor, words.listed.slice(1, 4));
+    await window.keyboard.up("Shift");
+    await expect(selectionMenu).toBeVisible();
+    await expect(card).toBeHidden();
+    await window.keyboard.press("Escape");
+    await expect(selectionMenu).toBeHidden();
     const from = await pointOn(editor, words.cited.slice(0, 2));
     const to = await pointOn(editor, words.cited.slice(-3));
     await window.mouse.move(from.x, from.y);
     await window.mouse.down();
     await window.mouse.move(to.x, to.y, { steps: 5 });
     await window.mouse.up();
-    await window.keyboard.down("Shift");
-    await pressOn(window, editor, words.listed.slice(1, 4));
-    await window.keyboard.up("Shift");
+    await expect(selectionMenu).toBeVisible();
     await expect(card).toBeHidden();
+    await window.keyboard.press("Escape");
+    await expect(selectionMenu).toBeHidden();
 
     // A sentence whose check's mark is drawn opens one card, the check's, with its Citation's quote.
     await pressOn(window, editor, words.checked.slice(2, 6));
@@ -331,6 +372,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(hiddenChips(editor)).toHaveCount(0);
     await expect(editor.getByTestId("citation-chip").first()).toHaveText(/\d/);
     await screenshot(window, `citation-numbers-shown-${language}-wide`);
+
+    // With numbers shown the chips open the cards, as before; a press in the words only places the caret.
+    await pressOn(window, editor, words.cited.slice(2, 8));
+    await expect(editor.locator(".cited-words")).toHaveCount(0);
+    await expect(card).toBeHidden();
 
     // Narrow: the same text, hidden and shown.
     await setWindowSize(app, window, 760, 900);

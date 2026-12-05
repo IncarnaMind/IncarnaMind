@@ -55,6 +55,7 @@ import {
 } from "../citationFormatting";
 import { noteHandle, readMindHandle } from "../commands/handles";
 import { shortcutLabel } from "../commands/keymap";
+import { citationNumbersShown } from "../commands/page";
 import { commands } from "../commands/registry";
 import { commentIdsOf, commentOnSelection } from "../comments";
 import { startCompareDocuments, useComparisons } from "../comparisons";
@@ -892,7 +893,7 @@ function MindEditorView({
           live: () => liveRef.current,
         }),
         // Pressed words open their Citations' or check's card, so numbers can hide (#4155).
-        CitedWords,
+        CitedWords.configure({ numbersShown: citationNumbersShown }),
         // Pictures pasted or dropped into the Note, and the picture chosen with "/" (#1937).
         Pictures,
         CitationClusters,

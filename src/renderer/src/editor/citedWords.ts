@@ -239,9 +239,13 @@ function pastHiddenChips(view: EditorView, step: -1 | 1, widen: boolean) {
  * A Note's cited words open their Citations' cards when pressed, and a checked sentence its check's
  * card, so a Citation's number can hide (#4155). Ahead of `CitationNumbers`, whose keys act on chips.
  */
-export const CitedWords = Extension.create({
+export const CitedWords = Extension.create<{ numbersShown: () => boolean }>({
   name: "citedWords",
   priority: 1001,
+
+  addOptions() {
+    return { numbersShown: () => false };
+  },
 
   addKeyboardShortcuts() {
     const pass =
@@ -262,6 +266,8 @@ export const CitedWords = Extension.create({
   },
 
   addProseMirrorPlugins() {
+    // With numbers shown, the chips open the cards and a press in the words only places the caret.
+    const { numbersShown } = this.options;
     return [
       new Plugin<Underlined>({
         key: citedWordsKey,
@@ -296,6 +302,7 @@ export const CitedWords = Extension.create({
           // The caret goes where the press was, as in any text; the card opens beside it.
           handleClick(view, _pos, event) {
             if (
+              numbersShown() ||
               event.button !== 0 ||
               event.shiftKey ||
               event.metaKey ||
@@ -314,7 +321,8 @@ export const CitedWords = Extension.create({
           const point = () => {
             frame = 0;
             // A held button is selecting, not pointing.
-            const words = last && last.buttons === 0 ? pressedWords(view, last) : null;
+            const words =
+              last && last.buttons === 0 && !numbersShown() ? pressedWords(view, last) : null;
             underline(view, "pointed", words && { from: words.from, to: words.to });
           };
           const move = (event: MouseEvent) => {
