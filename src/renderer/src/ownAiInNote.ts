@@ -228,8 +228,8 @@ function keepTrail(event: NoteTurnEvent): void {
           state: event.state,
           doing: ended ? (was?.doing ?? null) : event.doing,
           steps: event.steps.length > 0 || !was ? event.steps : was.steps,
-          reply: event.state === "stopped" ? "" : event.reply,
-          citations: event.state === "stopped" ? [] : event.citations,
+          reply: event.reply,
+          citations: event.citations,
           model: event.model ?? was?.model ?? null,
           startedAt: was?.startedAt ?? event.startedAt,
           // An end told again, as a request sent meanwhile waits, ended when it was first told.

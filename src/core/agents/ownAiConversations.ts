@@ -976,7 +976,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const persisted =
       rest.reply && options.persistReplyCitations
         ? options.persistReplyCitations(turn.pairingId, rest.reply, turn.mindId)
-        : { reply: rest.reply ?? "", citations: [] as NoteCitation[] };
+        : {
+            reply: rest.reply ? trimIncompleteCitationTail(rest.reply) : "",
+            citations: [] as NoteCitation[],
+          };
     const { reply, citations: storedCitations } = persisted;
     const tokens = tokensOfReply(reply);
     const storedMap =
@@ -1756,11 +1759,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             : safe;
         const tokens = tokensOfReply(reply);
         const citations =
-          tokens.length > 0
-            ? options
-                .citationsOf(pairing.id, tokens, undefined, mindId)
-                .filter((each) => each.citation.check === "found")
-            : [];
+          tokens.length > 0 ? options.citationsOf(pairing.id, tokens, undefined, mindId) : [];
         result = { reply, citations };
       }
       of.previewInput = raw;
@@ -2852,45 +2851,44 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         folderParts,
       );
     };
-    const runOnce = (resume: boolean, sid: string) => {
-      return options.runner
-        ? options.runner
-            .run({
-              client,
-              server: grant.launch,
-              ...(grant.waitForToolsListed && { waitForToolsListed: grant.waitForToolsListed }),
-              tools: "all",
-              own: { ask, meanwhile },
-              instructions: INSTRUCTIONS,
-              prompt: promptForTurn(),
-              buildPrompt: promptForTurn,
-              onProgramVersion: (reported) =>
-                grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),
-              onOutputTruncated: () => {
-                fallbackPartBound.add(conversation.id);
-                grant.setProgramVersion?.(null);
-              },
-              conversation: { key: conversation.id, sessionId: sid, resume },
-              ...(turn.model !== undefined && { model: turn.model }),
-              ...(options.runner?.choosesModes(client) && {
-                modes: modesFor(chosenModes.get(conversation.id)),
-              }),
-              listModels: true,
-              progress,
-              signal,
-            })
-            .catch((error: unknown) => {
-              if (!signal.aborted) {
-                options.log.warn("agents.ownAiConversation.runFailed", {
-                  error: error instanceof Error ? error.name : "unknown",
-                });
-              }
-              return { kind: "failed" as const, reason: "other" as const };
-            })
-            .finally(() => {
-              send = null;
-            })
-        : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
+    const runOnce = async (resume: boolean, sid: string): Promise<OwnAiEnd> => {
+      const runner = options.runner;
+      if (!runner) return { kind: "failed", reason: "other" };
+      try {
+        return await runner.run({
+          client,
+          server: grant.launch,
+          ...(grant.waitForToolsListed && { waitForToolsListed: grant.waitForToolsListed }),
+          tools: "all",
+          own: { ask, meanwhile },
+          instructions: INSTRUCTIONS,
+          prompt: promptForTurn(),
+          buildPrompt: promptForTurn,
+          onProgramVersion: (reported) =>
+            grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),
+          onOutputTruncated: () => {
+            fallbackPartBound.add(conversation.id);
+            grant.setProgramVersion?.(null);
+          },
+          conversation: { key: conversation.id, sessionId: sid, resume },
+          ...(turn.model !== undefined && { model: turn.model }),
+          ...(runner.choosesModes(client) && {
+            modes: modesFor(chosenModes.get(conversation.id)),
+          }),
+          listModels: true,
+          progress,
+          signal,
+        });
+      } catch (error: unknown) {
+        if (!signal.aborted) {
+          options.log.warn("agents.ownAiConversation.runFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
+        return { kind: "failed", reason: "other" };
+      } finally {
+        send = null;
+      }
     };
 
     let end: OwnAiEnd;
@@ -2934,15 +2932,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // conversation again on that.
     const neverTaken = unsent();
     if (current) {
-      // Kept as the AI wrote it: the conversation shows its Markdown, the line its first words.
+      const outcome = lost
+        ? ({ state: "failed", problem: lost } as const)
+        : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
+          ? ({ state: "stopped", problem: null } as const)
+          : answeredOf(current, end);
+      const reply =
+        end.kind === "finished"
+          ? end.reply.trim() || (outcome.state !== "landed" ? current.written.trim() : "")
+          : outcome.problem === "read-only"
+            ? ""
+            : current.written.trim();
       close(
         current,
-        lost
-          ? { state: "failed", problem: lost }
-          : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
-            ? { state: "stopped", problem: null }
-            : answeredOf(current, end),
-        end.kind === "finished" ? end.reply.trim() : "",
+        outcome,
+        reply,
         !lost && !signal.aborted && end.kind === "finished" && end.endedAtAsk === true,
         end.kind === "finished" ? end.newest : undefined,
       );

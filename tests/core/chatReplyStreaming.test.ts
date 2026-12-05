@@ -222,4 +222,256 @@ describe("Note conversation chat reply streaming through core", () => {
       }
     }
   }, 60_000);
+
+  it("holds back cut-off trailing handles on landing identically to live streaming", async () => {
+    let replyToReturn = "First sentence. [:1";
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      async purge() {
+        return true;
+      },
+      async run(request) {
+        request.started?.();
+        request.progress?.({ kind: "said", text: replyToReturn });
+        await new Promise((r) => setTimeout(r, 80));
+        return { kind: "finished", reply: replyToReturn };
+      },
+    };
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const folder = await core.createLibraryGroup({ name: "Cutoff", description: "" });
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const mind = await core.createMind({ title: "Cutoff note", folderId: folder.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note("Working note.")]);
+    await client.settled();
+
+    for (const [raw, expected] of [
+      ["First sentence. [:1", "First sentence."],
+      ["第一句内容。[:1", "第一句内容。"],
+    ] as const) {
+      replyToReturn = raw;
+      const events: NoteTurnEvent[] = [];
+      const stopListening = core.on("agents.noteTurn", (event) => events.push(event));
+      try {
+        const started = await core.askInNote({ mindId: mind.id, words: "Answer." });
+        expect(started.kind).toBe("started");
+        if (started.kind !== "started") throw new Error("Expected started");
+
+        await expect
+          .poll(() => events.find((e) => e.turnId === started.turnId && e.state === "landed"), {
+            timeout: 15_000,
+          })
+          .toBeDefined();
+
+        const turnEvents = events.filter((e) => e.turnId === started.turnId);
+        const working = turnEvents.filter((e) => e.state === "working" && e.reply !== "");
+        const landed = turnEvents.find((e) => e.state === "landed");
+        expect(working.length).toBeGreaterThan(0);
+        for (const ev of working) {
+          expect(ev.reply).toBe(expected);
+          expect(ev.reply).not.toContain("[:");
+        }
+        expect(landed?.reply).toBe(expected);
+        expect(landed?.reply).not.toContain("[:");
+
+        const stored = (await core.noteConversation(started.conversationId)).find(
+          (t) => t.id === started.turnId,
+        );
+        expect(stored?.reply).toBe(expected);
+      } finally {
+        stopListening();
+      }
+    }
+  }, 60_000);
+
+  it("uses one verification outcome for live and landed inline quotes that fail verification", async () => {
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      async purge() {
+        return true;
+      },
+      async run(request) {
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
+        const found = (await agent.callTool({
+          name: "search",
+          arguments: { query: "Harborview excursions", cited: true },
+        })) as { structuredContent?: { passages?: Array<{ passageId?: string }> } };
+        const passageId = found.structuredContent?.passages?.[0]?.passageId ?? "";
+        expect(passageId).not.toBe("");
+
+        const full = `Claim [cite:${passageId}: words that never appear in the passage].`;
+        request.progress?.({ kind: "said", text: full });
+        await new Promise((r) => setTimeout(r, 80));
+        return { kind: "finished", reply: full };
+      },
+    };
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const [enDoc] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Harborview.md",
+        "# Harborview\n\nHarborview recorded 19 cold-room excursions in 2025.\n",
+      ),
+    ]);
+    if (!enDoc) throw new Error("Document was not added.");
+    const folder = await core.createLibraryGroup({ name: "Parity", description: "" });
+    await core.assignDocumentGroup(enDoc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const mind = await core.createMind({ title: "Parity note", folderId: folder.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note("Working note.")]);
+    await client.settled();
+
+    const events: NoteTurnEvent[] = [];
+    const stopListening = core.on("agents.noteTurn", (event) => events.push(event));
+    try {
+      const started = await core.askInNote({ mindId: mind.id, words: "Check quote parity." });
+      expect(started.kind).toBe("started");
+      if (started.kind !== "started") throw new Error("Expected started");
+
+      await expect
+        .poll(() => events.find((e) => e.turnId === started.turnId && e.state === "landed"), {
+          timeout: 15_000,
+        })
+        .toBeDefined();
+
+      const turnEvents = events.filter((e) => e.turnId === started.turnId);
+      const live = turnEvents.filter((e) => e.state === "working" && e.reply !== "").at(-1);
+      const landed = turnEvents.find((e) => e.state === "landed");
+      expect(live).toBeDefined();
+      expect(landed).toBeDefined();
+      expect(live?.citations).toHaveLength(1);
+      expect(landed?.citations).toHaveLength(1);
+      expect(live?.citations[0]?.citation.check).toBe("not-found");
+      expect(landed?.citations[0]?.citation.check).toBe("not-found");
+      if (live && landed) {
+        expect(replyBlocks(live.reply, live.citations, { streaming: true })).toEqual(
+          replyBlocks(landed.reply, landed.citations),
+        );
+      }
+    } finally {
+      stopListening();
+    }
+  }, 60_000);
+
+  it("keeps safe partial text on stop, program failure, usage limit, and runner exception", async () => {
+    type Mode = "stop" | "failed" | "plan-limit" | "throw";
+    let mode: Mode = "stop";
+    let sawVisible: (() => void) | null = null;
+
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      async purge() {
+        return true;
+      },
+      async run(request) {
+        request.started?.();
+        request.progress?.({ kind: "said", text: "Visible first sentence. [:1" });
+        await new Promise((r) => setTimeout(r, 80));
+        sawVisible?.();
+        if (mode === "stop") {
+          await new Promise<void>((resolve) => {
+            if (request.signal.aborted) resolve();
+            else request.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          return { kind: "failed", reason: "other" };
+        }
+        if (mode === "failed") return { kind: "failed", reason: "other" };
+        if (mode === "plan-limit") return { kind: "failed", reason: "plan-limit" };
+        throw new Error("runner crashed mid-stream");
+      },
+    };
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const folder = await core.createLibraryGroup({ name: "Interruptions", description: "" });
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Codex",
+      client: "codex",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    core.on("consent.requested", (request) => {
+      void core.respondToConsent(request.requestId, true);
+    });
+    const mind = await core.createMind({ title: "Interruption note", folderId: folder.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note("Working note.")]);
+    await client.settled();
+
+    const cases: Array<{
+      mode: Mode;
+      wantState: "stopped" | "failed";
+      wantProblem: string | null;
+    }> = [
+      { mode: "stop", wantState: "stopped", wantProblem: null },
+      { mode: "failed", wantState: "failed", wantProblem: "failed" },
+      { mode: "plan-limit", wantState: "failed", wantProblem: "plan-limit" },
+      { mode: "throw", wantState: "failed", wantProblem: "failed" },
+    ];
+
+    for (const item of cases) {
+      mode = item.mode;
+      const visibleReady = new Promise<void>((resolve) => {
+        sawVisible = resolve;
+      });
+      const events: NoteTurnEvent[] = [];
+      const stopListening = core.on("agents.noteTurn", (event) => events.push(event));
+      try {
+        const started = await core.askInNote({ mindId: mind.id, words: `Run ${item.mode}.` });
+        expect(started.kind).toBe("started");
+        if (started.kind !== "started") throw new Error("Expected started");
+
+        if (item.mode === "stop") {
+          await visibleReady;
+          await core.stopInNote(started.conversationId);
+        }
+
+        await expect
+          .poll(
+            () => events.find((e) => e.turnId === started.turnId && e.state === item.wantState),
+            { timeout: 15_000 },
+          )
+          .toBeDefined();
+
+        const terminal = events.find(
+          (e) => e.turnId === started.turnId && e.state === item.wantState,
+        );
+        expect(terminal?.problem).toBe(item.wantProblem);
+        expect(terminal?.reply).toBe("Visible first sentence.");
+        expect(terminal?.reply).not.toContain("[:");
+
+        const stored = (await core.noteConversation(started.conversationId)).find(
+          (t) => t.id === started.turnId,
+        );
+        expect(stored?.outcome).toBe(item.wantState);
+        expect(stored?.problem).toBe(item.wantProblem);
+        expect(stored?.reply).toBe("Visible first sentence.");
+      } finally {
+        stopListening();
+      }
+    }
+  }, 60_000);
 });

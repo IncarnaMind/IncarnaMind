@@ -496,6 +496,7 @@ function Turn({
   const showReply =
     isStreamingReply ||
     (state === "landed" && displayReply !== "") ||
+    (state === "stopped" && displayReply !== "") ||
     (state === "failed" && displayReply !== "" && turn.problem !== "read-only");
   const canCheckReply =
     state !== "working" && finalCitations.length > 0 && changedInTurn === 0 && made.length === 0;
@@ -607,38 +608,6 @@ function Turn({
         <FailedStepsList steps={failedCallSteps} />
       )}
       {(state === "stopped" || state === "failed") && <MadeCards steps={made} />}
-      {state === "stopped" &&
-        !stopSaid &&
-        (turn.closed.length > 0 && !trail ? (
-          <ol data-testid="note-column-interrupted" className="note-column-list own-closed">
-            {turn.closed.map((action, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: what was asked never reorders
-              <li key={index} className="note-column-step-item">
-                <OwnStepText action={action} by="closed" className="note-column-step" />
-                {index === turn.closed.length - 1 && turn.quote === "" && (
-                  <button
-                    type="button"
-                    data-testid="own-ask-again"
-                    onClick={() =>
-                      void askAgainInNote(
-                        mindId,
-                        { words: turn.request, quote: "", selection: null },
-                        conversationId,
-                      ).catch(useAppStore.getState().reportError)
-                    }
-                    className="note-ask-pill-action"
-                  >
-                    {t("ownAsk.askAgain")}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p data-testid="note-column-interrupted" className="note-column-interrupted">
-            {trail ? stoppedOf(steps, t) : t("noteAsk.stopped")}
-          </p>
-        ))}
       {/* Single reply slot preserved across working -> landed so streamed text never remounts or jumps. */}
       {showReply && (
         <div
@@ -716,7 +685,7 @@ function Turn({
               </span>
             </div>
           )}
-          {state === "failed" && replyCheckButton && (
+          {(state === "failed" || state === "stopped") && replyCheckButton && (
             <div className="note-column-reply-foot">
               <div className="note-column-reply-actions">{replyCheckButton}</div>
             </div>
@@ -733,6 +702,38 @@ function Turn({
           conversationId={conversationId}
         />
       )}
+      {state === "stopped" &&
+        !stopSaid &&
+        (turn.closed.length > 0 && !trail ? (
+          <ol data-testid="note-column-interrupted" className="note-column-list own-closed">
+            {turn.closed.map((action, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: what was asked never reorders
+              <li key={index} className="note-column-step-item">
+                <OwnStepText action={action} by="closed" className="note-column-step" />
+                {index === turn.closed.length - 1 && turn.quote === "" && (
+                  <button
+                    type="button"
+                    data-testid="own-ask-again"
+                    onClick={() =>
+                      void askAgainInNote(
+                        mindId,
+                        { words: turn.request, quote: "", selection: null },
+                        conversationId,
+                      ).catch(useAppStore.getState().reportError)
+                    }
+                    className="note-ask-pill-action"
+                  >
+                    {t("ownAsk.askAgain")}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p data-testid="note-column-interrupted" className="note-column-interrupted">
+            {trail ? stoppedOf(steps, t) : t("noteAsk.stopped")}
+          </p>
+        ))}
       {state === "failed" &&
         turn.problem &&
         (failed ? (

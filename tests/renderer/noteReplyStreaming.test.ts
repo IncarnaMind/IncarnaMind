@@ -338,4 +338,86 @@ describe("NoteConversationBody chat reply streaming", () => {
     expect(replyBox?.textContent).not.toContain("[cite:");
     expect(container.querySelector(".note-column-live-text")?.textContent).toBe("正在回复");
   });
+
+  test("keeps partial reply above the stopped line when interrupted mid-stream", async () => {
+    const turnId = "turn-stopped-partial";
+    useNoteTrails.setState({
+      byTurn: {
+        [turnId]: {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "stopped",
+          doing: null,
+          steps: [],
+          reply: "Visible partial answer before stopping.",
+          citations: [],
+          model: null,
+          startedAt: "2026-12-05T00:00:00.000Z",
+          endedAt: "2026-12-05T00:00:02.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+    await renderTurns([
+      makeTurn(turnId, {
+        outcome: "stopped",
+        reply: "Visible partial answer before stopping.",
+      }),
+    ]);
+
+    const replyBox = container.querySelector('[data-testid="note-column-reply"]');
+    const endLine = container.querySelector('[data-testid="note-column-interrupted"]');
+    expect(replyBox?.textContent).toContain("Visible partial answer before stopping.");
+    expect(endLine?.textContent).toContain("Stopped");
+    expect(Boolean(replyBox && endLine && replyBox.compareDocumentPosition(endLine) & 4)).toBe(
+      true,
+    );
+  });
+
+  test("shows kept partial reply with program-specific usage-limit line for Codex and OpenCode in EN and ZH", async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      setLanguage(language);
+      for (const agent of ["Codex", "OpenCode"] as const) {
+        const turnId = `turn-limit-${language}-${agent}`;
+        const partial =
+          language === "en"
+            ? "Harborview recorded 19 excursions."
+            : "青湾冷库累计发生27次温控偏差。";
+        await act(async () => {
+          root.render(
+            createElement(NoteConversationBody, {
+              mindId: MIND_ID,
+              pairingId: PAIRING_ID,
+              conversationId: CONV_ID,
+              editor,
+              agent,
+              turns: [
+                makeTurn(turnId, {
+                  outcome: "failed",
+                  problem: "plan-limit",
+                  reply: partial,
+                }),
+              ],
+              className: "note-column-body",
+            }),
+          );
+        });
+
+        const replyBox = container.querySelector('[data-testid="note-column-reply"]');
+        const problemLine = container.querySelector(".note-column-interrupted");
+        expect(replyBox?.textContent).toContain(partial);
+        expect(problemLine?.textContent).toContain(agent);
+        expect(problemLine?.textContent).not.toContain("Claude");
+        expect(
+          Boolean(replyBox && problemLine && replyBox.compareDocumentPosition(problemLine) & 4),
+        ).toBe(true);
+      }
+    }
+  });
 });

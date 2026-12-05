@@ -9836,7 +9836,7 @@ export const zhCN = {
   "noteAsk.problem.unusable-path":
     "{agent} 无法在这里运行：这台电脑上的某个路径含有它无法使用的字符。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
-  "noteAsk.problem.plan-limit": "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。",
+  "noteAsk.problem.plan-limit": "{agent} 已停止：你的订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",
   "noteAsk.problem.timeout": "{agent} 超过 15 分钟仍未完成，已停止。",
   "noteAsk.problem.stalled": "{agent} 三分钟没有回应，已停止。",
