@@ -802,21 +802,16 @@ export function createOwnAi({
         stallMs,
         ...(noted && { processes: noted }),
       };
-      if (request.leaseKey !== undefined && codexPool.hasWarm(path, request.leaseKey)) {
-        const alreadyChecked = codexAuthVerifiedForNextRun;
-        codexAuthVerifiedForNextRun = false;
-        if (
-          !alreadyChecked &&
-          !(await codexStillSignedIn(path, (key) => {
-            codexWatchedEnvKeys.add(key);
-          }))
-        ) {
-          await closeWarmPools("codex");
-          invalidateClient("codex");
-          return { kind: "failed", reason: "signed-out" };
-        }
-      } else {
-        codexAuthVerifiedForNextRun = false;
+      if (
+        request.leaseKey !== undefined &&
+        codexPool.hasWarm(path, request.leaseKey) &&
+        !(await codexStillSignedIn(path, (key) => {
+          codexWatchedEnvKeys.add(key);
+        }))
+      ) {
+        await closeWarmPools("codex");
+        invalidateClient("codex");
+        return { kind: "failed", reason: "signed-out" };
       }
       return request.leaseKey !== undefined
         ? await codexPool.run({
@@ -1395,7 +1390,6 @@ export function createOwnAi({
   };
   /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
   const codexWatchedEnvKeys = new Set<string>();
-  let codexAuthVerifiedForNextRun = false;
   const launchEnvKey = async (client: OwnAiClient): Promise<string> => {
     const env = await processes.environment();
     const extra = extraSearchFolders ? await extraSearchFolders() : [];
@@ -1524,7 +1518,6 @@ export function createOwnAi({
     preflight.invalidate(client);
     if (client === undefined || client === "codex") {
       codexWatchedEnvKeys.clear();
-      codexAuthVerifiedForNextRun = false;
     }
     if (client === undefined || client === "opencode") {
       opencodeModeCache.clear();
@@ -1591,7 +1584,6 @@ export function createOwnAi({
           invalidateClient("codex");
           return false;
         }
-        codexAuthVerifiedForNextRun = true;
       }
       return true;
     },

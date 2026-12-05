@@ -701,6 +701,165 @@ rl.on("line", (line) => {
     }
   });
 
+  // protects=a model-picker preflightFresh check never lets a later held turn skip fresh Codex sign-in verification after external sign-out; fails_when=the held turn reuses the warm codex app-server instead of reporting signed-out
+  it("rechecks Codex sign-in before warm reuse when a held turn starts after a model-picker check and external sign-out", async () => {
+    const dataDir = await createTempDataFolder();
+    const home = await createTempDataFolder();
+    const applications = await createTempDataFolder();
+    const commands = await createTempDataFolder();
+    const tempDir = await createTempDataFolder();
+    const shim = await buildAgentShim();
+
+    const signedInFile = join(tempDir, "codex-held-signed-in");
+    const holdFile = join(tempDir, "codex-held-turn2");
+    const activeFile = join(tempDir, "codex-held-turn2-active");
+    const logFile = join(tempDir, "codex-held-events.ndjson");
+    await writeFile(signedInFile, "1");
+    await writeFile(holdFile, "hold");
+
+    const fakeCodex = join(commands, "fake-codex-held-auth.mjs");
+    await writeFile(
+      fakeCodex,
+      `#!${process.execPath}
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("codex-cli 0.170.0"); process.exit(0); }
+if (args[0] === "login" && args[1] === "status") {
+  process.exit(existsSync(${JSON.stringify(signedInFile)}) ? 0 : 1);
+}
+if (!args.includes("app-server")) process.exit(0);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ pid: process.pid, ...o }) + "\\n");
+log({ event: "spawn" });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let turnCounter = 0;
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (!msg.method) return;
+  log({ method: msg.method });
+  if (msg.method === "initialize") {
+    send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
+  } else if (msg.method === "model/list") {
+    send({ id: msg.id, result: { data: [{ id: "m1", displayName: "M1", description: "", isDefault: true }] } });
+  } else if (msg.method === "thread/start") {
+    send({ id: msg.id, result: { thread: { id: "thr-held-1", cwd: msg.params?.cwd ?? "" }, model: "m1" } });
+  } else if (msg.method === "turn/start") {
+    const turnId = "turn-" + (++turnCounter);
+    const text = (msg.params?.input ?? []).map((x) => x.text ?? "").join("");
+    send({ id: msg.id, result: { turn: { id: turnId } } });
+    send({ method: "turn/started", params: { threadId: "thr-held-1", turn: { id: turnId } } });
+    const finish = () => {
+      send({ method: "item/completed", params: { threadId: "thr-held-1", item: { id: "m-" + turnCounter, type: "agentMessage", text: "Warm reply " + turnCounter } } });
+      send({ method: "turn/completed", params: { threadId: "thr-held-1", turn: { id: turnId, status: "completed" } } });
+    };
+    if (text.includes("HOLD_TURN_2")) {
+      writeFileSync(${JSON.stringify(activeFile)}, String(process.pid));
+      const iv = setInterval(() => {
+        if (!existsSync(${JSON.stringify(holdFile)})) { clearInterval(iv); finish(); }
+      }, 20);
+    } else {
+      finish();
+    }
+  } else if (msg.id !== undefined) {
+    send({ id: msg.id, result: {} });
+  }
+});
+`,
+    );
+    await chmod(fakeCodex, 0o755);
+
+    const ownAi = createOwnAi({
+      codexCommand: fakeCodex,
+      conversations: join(dataDir, "conversations"),
+      warmIdleMs: 10_000,
+    });
+    const core = startCore(dataDir, {
+      paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
+      ownAi,
+      agents: {
+        ...(await agentsAdapter(dataDir)),
+        shimScript: shim,
+        applications: [applications],
+        commandFolders: async () => [commands],
+        openLink: async () => undefined,
+      },
+    });
+    try {
+      const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      const noteA = await core.createMind({ title: "Note A", folderId: harbour.id });
+      await core.setOwnAiProgram("codex", true);
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") events.push(event);
+      });
+
+      // Turn 1 warms the Codex app-server.
+      const first = await core.askInNote({ mindId: noteA.id, words: "Turn 1 warm up" });
+      expect(first.kind).toBe("started");
+      if (first.kind !== "started") throw new Error("Expected started");
+      await expect.poll(() => events.length).toBe(1);
+      expect(events[0]?.state).toBe("landed");
+
+      // Turn 2 reuses the warm server and pauses mid-turn.
+      const second = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: first.conversationId,
+        words: "HOLD_TURN_2",
+      });
+      expect(second.kind).toBe("started");
+      await expect
+        .poll(async () => (await readFile(activeFile, "utf8").catch(() => "")) !== "")
+        .toBe(true);
+
+      // Queue Turn 3 as a held turn while Turn 2 is active.
+      const third = await core.askInNote({
+        mindId: noteA.id,
+        conversationId: first.conversationId,
+        words: "Held turn after sign-out",
+      });
+      expect(third.kind).toBe("sent");
+      if (third.kind !== "sent") throw new Error("Expected sent");
+
+      // Model-picker check runs preflightFresh while Codex is still signed in.
+      await core.noteModels(noteA.id, first.conversationId);
+
+      // External sign-out happens after the picker check and before Turn 3 starts.
+      await rm(signedInFile, { force: true });
+
+      // Release Turn 2 so held Turn 3 starts directly without preflight.
+      await rm(holdFile, { force: true });
+      await expect.poll(() => events.length).toBe(3);
+
+      const thirdEvent = events.find((e) => e.turnId === third.turnId);
+      expect(thirdEvent).toMatchObject({ state: "failed", problem: "signed-out" });
+
+      const readEvents = async () =>
+        (await readFile(logFile, "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l) as { pid: number; event?: string; method?: string });
+      const warmPid = (await readEvents()).find((e) => e.event === "spawn")?.pid ?? 0;
+      expect(warmPid).toBeGreaterThan(0);
+      await expect
+        .poll(() => {
+          try {
+            process.kill(warmPid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        })
+        .toBe(false);
+      // Warm server must never have received a 3rd turn/start.
+      expect((await readEvents()).filter((e) => e.method === "turn/start")).toHaveLength(2);
+    } finally {
+      core.close();
+      await ownAi.closeWarm?.();
+    }
+  });
+
   // protects=withdrawing hosted consent while an ACP prewarm is pending cancels the prewarm, kills any spawned server, and never falls back to another probe; fails_when=the prewarmed ACP process survives revocation until idle expiry
   it("cancels and kills a pending ACP prewarm when consent is withdrawn before it finishes", async () => {
     const dataDir = await createTempDataFolder();
