@@ -8556,6 +8556,17 @@
   }
 
   /* A picture in the text, at the size Word drew it, never wider than the text. */
+  .mind-inline-image {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: bottom;
+
+    &.ProseMirror-selectednode .mind-image,
+    &[data-picture-selected] .mind-image {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+  }
   .mind-image {
     display: inline;
     max-width: 100%;
@@ -8570,8 +8581,8 @@
 
   /*
    * A picture pasted into a Note (#1937): a Block of its own, at the size the
-   * Note keeps it, never wider than the text, with its alt text as a quiet
-   * line under it (PictureView).
+   * Note keeps it, never wider than the text, with corner handles when selected
+   * and its alt text as a quiet line under it (PictureView).
    */
   .mind-picture-block {
     margin: 16px 0;
@@ -8582,10 +8593,135 @@
       outline-offset: 2px;
     }
   }
-  .mind-picture-block-image {
+  .mind-picture-frame {
+    position: relative;
     display: block;
+    width: fit-content;
+    max-width: 100%;
+    line-height: 0;
+  }
+  .mind-picture-frame--inline {
+    display: inline-block;
+    vertical-align: bottom;
+  }
+  .mind-picture-block-image,
+  .mind-inline-image .mind-image {
+    display: block;
+    width: 100%;
     max-width: 100%;
     height: auto;
+  }
+  .mind-picture-frame[data-stored-ratio] > .mind-picture-block-image,
+  .mind-picture-frame[data-stored-ratio] > .mind-image {
+    height: 100%;
+  }
+  .mind-picture-handle {
+    position: absolute;
+    z-index: 2;
+    width: 10px;
+    height: 10px;
+    padding: 0;
+    border: 1.5px solid var(--color-accent);
+    border-radius: 2px;
+    background: var(--color-sheet);
+    box-shadow: 0 1px 2px rgba(23, 25, 28, 0.16);
+    outline: none;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -6px;
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+    }
+  }
+  .mind-picture-handle--nw {
+    top: -6px;
+    left: -6px;
+    cursor: nwse-resize;
+  }
+  .mind-picture-handle--ne {
+    top: -6px;
+    right: -6px;
+    cursor: nesw-resize;
+  }
+  .mind-picture-handle--sw {
+    bottom: -6px;
+    left: -6px;
+    cursor: nesw-resize;
+  }
+  .mind-picture-handle--se {
+    bottom: -6px;
+    right: -6px;
+    cursor: nwse-resize;
+  }
+  .mind-picture-size-badge {
+    position: absolute;
+    bottom: 8px;
+    left: 8px;
+    z-index: 3;
+    padding: 2px 6px;
+    border: 1px solid var(--color-rule);
+    border-radius: 4px;
+    background: var(--color-sheet);
+    box-shadow: var(--shadow-popover);
+    font-family: var(--font-sans);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-ink-secondary);
+    pointer-events: none;
+  }
+
+  .table-grid-picker {
+    position: fixed;
+    z-index: 60;
+    padding: 8px;
+    border-radius: 10px;
+    gap: 8px;
+  }
+  .table-grid-header {
+    padding: 0 2px;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-ink);
+  }
+  .table-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    outline: none;
+    border-radius: 4px;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 3px;
+    }
+  }
+  .table-grid-row {
+    display: flex;
+    gap: 3px;
+  }
+  .table-grid-cell {
+    display: block;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 1px solid var(--color-rule-strong);
+    border-radius: 2px;
+    background: var(--color-sheet);
+    cursor: pointer;
+
+    &[data-active] {
+      border-color: var(--color-accent);
+      background: var(--color-accent-wash);
+    }
+    &[data-edge] {
+      box-shadow: 0 0 0 1px var(--color-accent);
+    }
   }
   .mind-picture-alt {
     display: block;

@@ -39,7 +39,7 @@ const WebPageIcon = ({ className }: { className?: string }) => (
 );
 
 const ADD_DOCUMENTS: NewItem = {
-  id: "documents.addFilesOrFolder",
+  id: "documents.add",
   testId: "plus-add-documents",
   icon: PlusLineIcon,
 };

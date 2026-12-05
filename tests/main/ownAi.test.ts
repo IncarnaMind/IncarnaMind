@@ -4450,20 +4450,20 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     });
   });
 
-  // protects=of results joined past the reply's length, the last is kept whole and the earlier give way; fails_when=the last words, the answer the User waited for, are the ones cut
-  it("keeps the last result's words whole when the joined reply is too long", async () => {
+  // protects=results joined across background work are all kept whole past 4,000 characters without silently dropping earlier words; fails_when=earlier results or the final answer are clipped or dropped
+  it("keeps every joined result whole past 4,000 characters", async () => {
     const lines = await background([
       ...COMMAND_ENDED,
-      resultOf("b".repeat(2_000), { origin: ANSWERED_COMMAND }),
+      resultOf("b".repeat(6_000), { origin: ANSWERED_COMMAND }),
     ]);
     const first = lines[7];
-    lines[7] = { ...first, message: { ...first.message, result: "a".repeat(3_000) } };
+    lines[7] = { ...first, message: { ...first.message, result: "a".repeat(8_000) } };
     useClaude({ run: replaying(lines) });
     const run = await converse();
     expect(run.end).toEqual({
       kind: "finished",
-      reply: "b".repeat(2_000),
-      newest: "b".repeat(2_000),
+      reply: `${"a".repeat(8_000)}\n\n${"b".repeat(6_000)}`,
+      newest: "b".repeat(6_000),
     });
   });
 
@@ -4667,11 +4667,19 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
     }`);
     expect(lines.end).toEqual({ kind: "failed", reason: "too-much" });
 
+    // One line growing to 60 kB across 60 deltas counts once (~60 kB < 100 kB, vs ~1.8 MB if each
+    // delta counted the whole line); a single unbounded line past 100 kB still trips the cap.
     const line =
       await checked(`part({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
-    for (let n = 0; n < 300; n++)
+    for (let n = 0; n < 60; n++)
       part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "w".repeat(1000) } });`);
     expect(line.end).toEqual({ kind: "finished", reply: "Checked." });
+
+    const oversizedLine =
+      await checked(`part({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+    for (let n = 0; n < 150; n++)
+      part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "w".repeat(1000) } });`);
+    expect(oversizedLine.end).toEqual({ kind: "failed", reason: "too-much" });
 
     // 25 lines of 3,000 characters, each then whole in its message: each counts once, 77 kB.
     const whole = await checked(`for (let n = 0; n < 25; n++) {

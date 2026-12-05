@@ -58,16 +58,16 @@ describe("the empty states say what to do next, with the button that does it (#7
     expect(said.en("library.none")).toBe("No Documents yet");
     expect(said.zh("library.none")).toBe("还没有文档");
     expect(said.en("startGuide.documents.linkFolder")).toBe("Link a folder…");
-    expect(said.zh("startGuide.documents.linkFolder")).toBe("添加关联文件夹…");
+    expect(said.zh("startGuide.documents.linkFolder")).toBe("关联文件夹…");
   });
 
-  test("the add action is the platform's one way in, never a bare Add files…", () => {
+  test("the add action uses the single Add Documents… name on every platform", () => {
     for (const language of ["en", "zh-CN"] as const) {
       expect(translate(language, addFilesLabelByPlatform(true))).toBe(
-        language === "en" ? "Add files or a folder…" : "添加文件或文件夹…",
+        language === "en" ? "Add Documents…" : "添加文档…",
       );
       expect(translate(language, addFilesLabelByPlatform(false))).toBe(
-        language === "en" ? "Add files…" : "添加文件…",
+        language === "en" ? "Add Documents…" : "添加文档…",
       );
     }
   });

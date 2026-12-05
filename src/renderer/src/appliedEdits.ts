@@ -92,7 +92,7 @@ import {
 import { blockAt } from "./editor/writingPlace";
 import { translateNow as t } from "./i18n";
 import { EDIT_FROM_CORE, FROM_CORE, takeEditUpdates } from "./mindCopies";
-import { rememberNamed } from "./namedChanges";
+import { rememberNamed, rememberTurnBlocks } from "./namedChanges";
 import { useAppStore } from "./store";
 import { pageUndoPlace, type Undoable, UndoRefused, useUndo } from "./undo";
 
@@ -271,6 +271,13 @@ function followHistory(history: object, editor: Editor | null): void {
       } else {
         pending.edit.editor = next;
         const changes = appliedChanges(next.state, anchorChanges(next.state, pending.planned));
+        if (pending.turn) {
+          rememberTurnBlocks(
+            pending.turn,
+            pending.edit.mindId,
+            changedBlockIdsOf(next.state, changes),
+          );
+        }
         const appliedLine: AppliedLine = {
           kind: "applied",
           blockId: firstBlockOf(next.state, changes),
@@ -587,6 +594,21 @@ function firstBlockOf(state: EditorState, changes: readonly AppliedChange[]): st
     return typeof id === "string" ? id : null;
   }
   return null;
+}
+
+/** Every unique top-level Block id touched by `changes` in order, clamping end removals to the last Block. */
+function changedBlockIdsOf(state: EditorState, changes: readonly AppliedChange[]): string[] {
+  const ids: string[] = [];
+  for (const change of changes) {
+    const place = placeOfChange(state, change);
+    if (!place) continue;
+    let index = state.doc.resolve(Math.min(place.from, state.doc.content.size)).index(0);
+    if (index >= state.doc.childCount) index = state.doc.childCount - 1;
+    if (index < 0) continue;
+    const id: unknown = state.doc.child(index).attrs[BLOCK_ID_ATTRIBUTE];
+    if (typeof id === "string" && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
 }
 
 /** What a request counted, with the paragraph named when it came to one and the Note shows only it. */
@@ -1290,9 +1312,11 @@ export function applyArrived(
     let shownLine: Extract<AppliedLine, { kind: "applied" }> | null = null;
     if (!editor.isDestroyed) {
       const said = namedIn(editor.state, changes, facts, turn);
+      const blockId = firstBlockOf(editor.state, changes);
+      if (turn) rememberTurnBlocks(turn, mindId, changedBlockIdsOf(editor.state, changes));
       shownLine = {
         kind: "applied",
-        blockId: firstBlockOf(editor.state, changes),
+        blockId,
         blocks: { paragraphs: facts.changed + facts.wrote, tables: facts.tables },
         facts: said,
         reason: null,
