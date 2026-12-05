@@ -382,7 +382,7 @@ export function createAiOutputs(options: AiOutputsOptions) {
 
     deleteByConversation(conversationId: string, at: string = now()): void {
       db.run(
-        `UPDATE ai_outputs SET deleted_at = ?, updated_at = ?
+        `UPDATE ai_outputs SET deleted_at = ?, snapshot = NULL, updated_at = ?
          WHERE conversation_id = ? AND kind = 'note' AND deleted_at IS NULL`,
         [at, at, conversationId],
       );
@@ -396,8 +396,10 @@ export function createAiOutputs(options: AiOutputsOptions) {
     readNoteSnapshot(versionId: string): Uint8Array | null {
       if (typeof versionId !== "string" || versionId === "") return null;
       const row = db.get<{ snapshot: Uint8Array | null }>(
-        `SELECT snapshot FROM ai_outputs
-         WHERE id = ? AND kind = 'note' AND deleted_at IS NULL AND snapshot IS NOT NULL
+        `SELECT o.snapshot
+         FROM ai_outputs o
+         JOIN minds m ON m.id = o.target_id AND m.deleted_at IS NULL
+         WHERE o.id = ? AND o.kind = 'note' AND o.deleted_at IS NULL AND o.snapshot IS NOT NULL
          LIMIT 1`,
         [versionId],
       );

@@ -30,7 +30,13 @@ export function ConversationArtifactPreview({
   useEffect(() => {
     if (!preview) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        document.querySelector("dialog:modal, [popover]:popover-open")
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       close();

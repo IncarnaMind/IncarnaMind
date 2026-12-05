@@ -463,7 +463,8 @@ describe("AI outputs list through CoreApi", () => {
       afterRename.find((item) => item.kind === "note" && item.note?.mindId === createdMindId)?.name,
     ).toBe("Ferry executive summary");
 
-    // Deleting a Note keeps its row with deleted: true and its title snapshot; restoring clears deleted.
+    // Deleting a Note keeps its row with deleted: true and hides its snapshot until restored.
+    const madeV1Id = madeNote?.versions[0]?.id ?? "";
     await core.deleteMind(createdMindId);
     const afterDelete = await core.listAiOutputs();
     expect(
@@ -473,6 +474,7 @@ describe("AI outputs list through CoreApi", () => {
       name: "Ferry summary",
       deleted: true,
     });
+    expect(await core.readAiOutputNoteSnapshot(madeV1Id)).toBeNull();
 
     await core.restore([{ kind: "mind", id: createdMindId }]);
     const afterRestore = await core.listAiOutputs();
@@ -482,6 +484,18 @@ describe("AI outputs list through CoreApi", () => {
       name: "Ferry executive summary",
       deleted: false,
     });
+    expect(await core.readAiOutputNoteSnapshot(madeV1Id)).not.toBeNull();
+
+    // Permanently deleting a Note scrubs its stored snapshot BLOBs even while its conversation remains.
+    await core.deleteMind(createdMindId);
+    await core.deletePermanently([{ kind: "mind", id: createdMindId }]);
+    const afterPurge = await core.listAiOutputs();
+    const purgedNote = afterPurge.find(
+      (item) => item.kind === "note" && item.note?.mindId === createdMindId,
+    );
+    expect(purgedNote?.deleted).toBe(true);
+    expect(purgedNote?.versions.every((v) => v.note?.hasSnapshot === false)).toBe(true);
+    expect(await core.readAiOutputNoteSnapshot(madeV1Id)).toBeNull();
 
     // Deleting the conversation removes its Note rows and detaches conversation links from Canvas/files.
     await core.deleteNoteConversation(conversationId);
