@@ -947,7 +947,9 @@ export function createCore(adapters: CoreAdapters): Core {
     db,
     now,
     newId: () => crypto.randomUUID(),
-    changed: () => events.emit("aiOutputs.changed", null),
+    changed: () => {
+      if (!lifetime.signal.aborted) events.emit("aiOutputs.changed", null);
+    },
     hasUncheckedText: (mindId) => fileHasUncheckedText(mindId),
   });
   const minds = createMinds(db, now);
@@ -7279,6 +7281,7 @@ export function createCore(adapters: CoreAdapters): Core {
       .join("");
 
   fileHasUncheckedText = (mindId: string): boolean => {
+    if (lifetime.signal.aborted) return false;
     try {
       return content.peek(mindId, (fragment) => {
         const sentences = everySentence(fragment);
@@ -9509,7 +9512,11 @@ export function createCore(adapters: CoreAdapters): Core {
       const result = await inFlow("check-mind", () =>
         withWholeTableRelease(() => checks.checkMind(input)),
       );
-      if (typeof input?.mindId === "string" && handedFiles.ofMind(input.mindId)) {
+      if (
+        !lifetime.signal.aborted &&
+        typeof input?.mindId === "string" &&
+        handedFiles.ofMind(input.mindId)
+      ) {
         aiOutputs.notify();
       }
       return result;
