@@ -150,10 +150,16 @@ export interface LoginShellOptions {
   timeoutMs?: number;
   /** Told when the login shell can't be read; the app's own environment is used instead. */
   reportError?(error: unknown): void;
+  /** Minimum interval (ms) before ordinary calls re-read the login shell environment; defaults to 60_000. */
+  refreshIntervalMs?: number;
+  /** Clock used to throttle periodic refreshes; defaults to `Date.now`. */
+  clock?: () => number;
 }
 
 /** Generous: some shell profiles (nvm, conda, oh-my-zsh) take a few seconds. */
 const LOGIN_SHELL_TIMEOUT_MS = 10_000;
+/** Ordinary calls re-read the login shell at most once a minute so asks stay fast. */
+const LOGIN_SHELL_REFRESH_MS = 60_000;
 
 /**
  * Variables a child mustn't inherit: those the shell sets for itself, and
@@ -363,17 +369,63 @@ export function createProcessLauncher(environment: () => Promise<Environment>): 
   };
 }
 
+export interface LoginShellProcesses extends ProcessLauncher {
+  environment(): Promise<Environment>;
+  /** Re-reads the login shell environment immediately, deduplicating concurrent reads. */
+  refreshEnvironment(): Promise<Environment>;
+  /** Marks the cached environment stale so the next `environment()` call re-reads the login shell. */
+  invalidateEnvironment(): void;
+}
+
 /**
- * The desktop app's launcher: the login shell is asked once, on the first
- * process started, and its answer is kept.
+ * The desktop app's launcher: reads the login shell environment once and remembers it for
+ * `refreshIntervalMs` (default 60 s) so ordinary asks never spawn a shell, refreshing sooner when
+ * the app returns to the front (`refreshEnvironment`) or after a launch failure (`invalidateEnvironment`).
  */
-export function createLoginShellProcesses(
-  options: LoginShellOptions = {},
-): ProcessLauncher & { environment(): Promise<Environment> } {
+export function createLoginShellProcesses(options: LoginShellOptions = {}): LoginShellProcesses {
+  const refreshIntervalMs = options.refreshIntervalMs ?? LOGIN_SHELL_REFRESH_MS;
+  const clock = options.clock ?? Date.now;
   let cached: Promise<Environment> | undefined;
-  const environment = () => {
-    cached ??= readLoginShellEnvironment(options);
+  let inFlight: { generation: number; promise: Promise<Environment> } | undefined;
+  let fetchedAt = Number.NEGATIVE_INFINITY;
+  let stale = false;
+  let generation = 0;
+
+  const readFresh = (): Promise<Environment> => {
+    if (inFlight && inFlight.generation === generation) return inFlight.promise;
+    const readGen = generation;
+    const reading = readLoginShellEnvironment(options).then((env) => {
+      if (readGen === generation) {
+        fetchedAt = clock();
+        cached = Promise.resolve(env);
+        stale = false;
+      }
+      return env;
+    });
+    inFlight = { generation: readGen, promise: reading };
+    void reading.finally(() => {
+      if (inFlight?.promise === reading) inFlight = undefined;
+    });
+    return reading;
+  };
+
+  const environment = (): Promise<Environment> => {
+    if (inFlight && inFlight.generation === generation) {
+      return inFlight.promise;
+    }
+    if (!cached || stale || clock() - fetchedAt >= refreshIntervalMs) {
+      return readFresh();
+    }
     return cached;
   };
-  return { environment, ...createProcessLauncher(environment) };
+
+  return {
+    environment,
+    refreshEnvironment: readFresh,
+    invalidateEnvironment: () => {
+      generation += 1;
+      stale = true;
+    },
+    ...createProcessLauncher(environment),
+  };
 }

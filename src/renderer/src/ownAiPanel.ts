@@ -11,11 +11,12 @@ import type { AgentPairing } from "../../core/api";
 import {
   agentsToAsk,
   noModel,
-  ownAiRunsHereNow,
+  noteAgentsNow,
   useAgentsToAsk,
   useAgentsToAskRead,
   useNoModel,
-  useOwnAiRunsHere,
+  useNoteAgents,
+  useNoteAgentsRead,
   useReadAgentsToAsk,
 } from "./askYourAi";
 import { useClaudeCodeInstallAvailability } from "./claudeCodeInstall";
@@ -125,13 +126,13 @@ const pillOf = (
   hidden: boolean,
   on: AskedOn,
   agents: readonly AgentPairing[],
-  runsHere: readonly string[],
+  noteAgents: readonly AgentPairing[],
 ): OwnAiPill | null =>
   hidden &&
   (on.mindId !== null || on.documentId !== null) &&
   agents.length > 0 &&
   // The Note's own input asks in its place.
-  !(on.mindId !== null && agents.some((each) => runsInBackground(each, runsHere)))
+  !(on.mindId !== null && noteAgents.length > 0)
     ? { ...on, agents }
     : null;
 
@@ -158,10 +159,9 @@ function useReadAskedOn(): void {
 export function useKeyAsksOwnAi(): boolean {
   const hidden = useHiddenForOwnAi();
   const on = useAskedOn();
-  const runsHere = useOwnAiRunsHere();
-  return (
-    pillOf(hidden, on, useAgentsToAsk(on.mindId, on.documentId ?? undefined), runsHere) !== null
-  );
+  const outside = useAgentsToAsk(on.mindId, on.documentId ?? undefined);
+  const hosted = useNoteAgents(on.mindId);
+  return pillOf(hidden, on, outside, on.mindId !== null ? hosted : outside) !== null;
 }
 
 /**
@@ -172,8 +172,12 @@ export function useKeyAsksOwnAi(): boolean {
 export function useOwnAiPillAt(mindId: string): OwnAiPill | null {
   const hidden = useHiddenForOwnAi();
   useReadAgentsToAsk(mindId);
-  const runsHere = useOwnAiRunsHere();
-  return pillOf(hidden, { mindId, documentId: null }, useAgentsToAsk(mindId), runsHere);
+  return pillOf(
+    hidden,
+    { mindId, documentId: null },
+    useAgentsToAsk(mindId),
+    useNoteAgents(mindId),
+  );
 }
 
 /**
@@ -182,11 +186,12 @@ export function useOwnAiPillAt(mindId: string): OwnAiPill | null {
  */
 export function ownAiPillNow(): OwnAiPill | null {
   const on = askedOnOf(groupsMerged());
+  const outside = agentsToAsk(on.mindId, on.documentId ?? undefined);
   return pillOf(
     hiddenForOwnAiNow(),
     on,
-    agentsToAsk(on.mindId, on.documentId ?? undefined),
-    ownAiRunsHereNow(),
+    outside,
+    on.mindId !== null ? noteAgentsNow(on.mindId) : outside,
   );
 }
 
@@ -198,12 +203,26 @@ export function useNoAiForNote(mindId: string): boolean {
   const only = useOwnAiOnly();
   useReadAgentsToAsk(mindId);
   const agents = useAgentsToAskRead(mindId);
-  return only === true && agents !== null && agents.length === 0;
+  const noteAgents = useNoteAgentsRead(mindId);
+  return (
+    only === true &&
+    agents !== null &&
+    noteAgents !== null &&
+    agents.length === 0 &&
+    noteAgents.length === 0
+  );
 }
 
 /** With only their own AI as the way to ask, none of theirs is connected: nothing offers to ask. */
 export function useNoAiConnected(): boolean {
   const only = useOwnAiOnly();
   const agents = useAgentsToAskRead(null);
-  return only === true && agents !== null && agents.length === 0;
+  const noteAgents = useNoteAgentsRead(null);
+  return (
+    only === true &&
+    agents !== null &&
+    noteAgents !== null &&
+    agents.length === 0 &&
+    noteAgents.length === 0
+  );
 }

@@ -72,7 +72,13 @@ import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
 import { createSystemNotifications } from "./notifications";
 import { createOpenNoteEditor } from "./openNoteEditor";
 import { whenPageLoaded } from "./pageLoaded";
-import { chooseExecutor, createElectronAdapters, homeFolder, systemBrowser } from "./platform";
+import {
+  chooseExecutor,
+  createElectronAdapters,
+  homeFolder,
+  refreshLoginShellEnvironments,
+  systemBrowser,
+} from "./platform";
 import { acquireInstance } from "./singleInstance";
 import {
   exitAfterFailedUpdate,
@@ -1028,7 +1034,18 @@ app.whenReady().then(async () => {
     );
   };
 
+  let appBlurred = false;
+  app.on("browser-window-blur", () => {
+    if (!BrowserWindow.getFocusedWindow()) appBlurred = true;
+  });
+  app.on("browser-window-focus", () => {
+    if (!appBlurred) return;
+    appBlurred = false;
+    refreshLoginShellEnvironments();
+  });
   app.on("activate", () => {
+    appBlurred = false;
+    refreshLoginShellEnvironments();
     if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
       reopenSavedWindows();
     }

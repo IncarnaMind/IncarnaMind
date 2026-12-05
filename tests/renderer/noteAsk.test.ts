@@ -193,7 +193,6 @@ beforeEach(() => {
     open: false,
     activeByPairing: {},
     seeded: {},
-    model: {},
     draftByMind: {},
     at: null,
     changed: 0,

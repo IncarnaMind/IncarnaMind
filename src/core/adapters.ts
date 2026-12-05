@@ -1862,6 +1862,8 @@ export type OwnAiFailure =
    * doesn't help.
    */
   | "unusable-path"
+  /** The command-line program is no longer installed on this computer. */
+  | "missing"
   | "other";
 
 /**
@@ -2008,6 +2010,17 @@ export interface OwnAiRunner {
    */
   choosesModes(client: OwnAiClient): boolean;
   status(client: OwnAiClient): Promise<OwnAiStatus>;
+  /**
+   * Whether the remembered preflight for `client` still matches the current launch environment
+   * and resolved executable on disk (cheap filesystem check, no subprocesses). When false,
+   * cached preflight for `client` has been invalidated so the next check re-probes it.
+   */
+  preflightFresh?(client: OwnAiClient): Promise<boolean>;
+  /**
+   * Clears remembered installed/version/sign-in preflight checks for `client` (or every program
+   * when omitted) so the next request rechecks.
+   */
+  invalidatePreflight?(client?: OwnAiClient): void;
   /**
    * One run, resolved when it ends. `server`: IncarnaMind's server as the agent starts it, with a
    * grant; `tools`: the only ones of it the agent may call, or all of them; `instructions`:

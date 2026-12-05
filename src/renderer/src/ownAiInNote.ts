@@ -30,11 +30,11 @@ import type {
 import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
 import { runnerName } from "./askedAgent";
 import {
-  agentsToAsk,
   askFirstAgent,
-  ownAiRunsHereNow,
+  noteAgentsNow,
+  preloadAgentsToAsk,
   useAgentsByMind,
-  useAgentsToAsk,
+  useNoteAgents,
   useOwnAiRunsHere,
 } from "./askYourAi";
 import type { ChangedMind } from "./changedMinds";
@@ -419,31 +419,25 @@ export const turnApplied = (turnId: string): Promise<void> =>
 /** The background-runnable connected AI that can read `mindId`, or null. */
 export function useBackgroundAgent(mindId: string): AgentPairing | null {
   const hidden = useHiddenForOwnAi();
-  const agents = useAgentsToAsk(mindId);
-  const runsHere = useOwnAiRunsHere();
+  const agents = useNoteAgents(mindId);
   const preferredId = useNoteColumns((state) => state.selectedPairingByMind[mindId] ?? "");
   if (!hidden) return null;
   if (preferredId) {
-    const preferred = agents.find(
-      (each) => each.id === preferredId && runsInBackground(each, runsHere),
-    );
+    const preferred = agents.find((each) => each.id === preferredId);
     if (preferred) return preferred;
   }
-  return agents.find((each) => runsInBackground(each, runsHere)) ?? null;
+  return agents[0] ?? null;
 }
 
 export function backgroundAgentNow(mindId: string): AgentPairing | null {
   if (!hiddenForOwnAiNow()) return null;
-  const runsHere = ownAiRunsHereNow();
-  const agents = agentsToAsk(mindId);
+  const agents = noteAgentsNow(mindId);
   const preferredId = useNoteColumns.getState().selectedPairingByMind[mindId] ?? "";
   if (preferredId) {
-    const preferred = agents.find(
-      (each) => each.id === preferredId && runsInBackground(each, runsHere),
-    );
+    const preferred = agents.find((each) => each.id === preferredId);
     if (preferred) return preferred;
   }
-  return agents.find((each) => runsInBackground(each, runsHere)) ?? null;
+  return agents[0] ?? null;
 }
 
 /** What a Note's conversation calls the agent that runs it: Codex on a connection still named as listed. */
@@ -649,7 +643,7 @@ const putPending = (key: string, ask: NoteAsk | null) =>
   });
 
 const nameOf = (mindId: string, pairingId: string) => {
-  const pairing = agentsToAsk(mindId).find((each) => each.id === pairingId);
+  const pairing = noteAgentsNow(mindId).find((each) => each.id === pairingId);
   if (pairing) return nameIn(pairing);
   return (
     useNoteConversations.getState().list.find((each) => each.pairingId === pairingId)?.agent ??
@@ -912,8 +906,7 @@ export async function askInNote(
   const liveActive =
     pairingId && cols.seeded[pairingId] ? (cols.activeByPairing[pairingId] ?? null) : undefined;
   const targetConversationId = opts.conversationId !== undefined ? opts.conversationId : liveActive;
-  const modelKey = typeof targetConversationId === "string" ? targetConversationId : "";
-  const model = cols.model[modelKey];
+  // A new request brings the newest back into view in the column.
   useNoteColumns.setState({ at: null });
 
   const before =
@@ -969,7 +962,6 @@ export async function askInNote(
       ...(targetConversationId !== undefined && { conversationId: targetConversationId }),
       ...(opts.intoRunning === true && { intoRunning: true }),
       ...(opts.mode !== undefined && { mode: opts.mode }),
-      ...(model && { model }),
       ...(asked.quote !== "" && { quote: asked.quote }),
       ...(asked.selection && { selection: asked.selection }),
       ...(asked.caret && !asked.selection && { caret: asked.caret }),
@@ -992,6 +984,7 @@ export async function askInNote(
     return start.kind;
   }
   if (start.kind === "sent") {
+    if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
     if (useNoteColumns.getState().activeByPairing[start.pairing.id] !== start.conversationId) {
       selectConversation(start.pairing.id, start.conversationId);
     }
@@ -1063,12 +1056,7 @@ export async function askInNote(
     return hasQueuedOrTyped ? "kept-unsent" : "problem";
   }
   clearRestoredDraft(mindId);
-  if (targetConversationId === null && model) {
-    useNoteColumns.setState((state) => {
-      const { "": _blank, ...rest } = state.model;
-      return { model: { ...rest, [start.conversationId]: model } };
-    });
-  }
+  if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
   if (sending) {
     if (typeof targetConversationId === "string") {
       if (
