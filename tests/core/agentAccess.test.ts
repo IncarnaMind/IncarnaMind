@@ -164,6 +164,7 @@ describe("check_this_note (#4036)", () => {
   ] as const)("gives progress, then reports a %s run as %s", async (kind, status) => {
     const run = Promise.withResolvers<OwnAiNoteCheckEnd>();
     const check = {
+      startedBy: "conversation" as const,
       result: run.promise,
       progress: () => ({ done: 120, total: 500 }),
       watch: () => () => undefined,

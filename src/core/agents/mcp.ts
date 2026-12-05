@@ -59,6 +59,8 @@ export const SERVER_NAME = "incarnamind";
 
 const CHECK_INSTRUCTIONS =
   "When the User asks for a check of a Note, or whether one you wrote is right, however they ask, check it: start with `check_mind_yourself`, not `check_mind` or your own search, and hand your results back with `report_check`. Its marks in the Note are the answer the User sees; a verdict only in your reply leaves the Note unchecked. Then tell them what needs a look.";
+const HANDOFF_INSTRUCTIONS =
+  "Handoff (“About my note …”, “Check my note …”, open Document, meeting, flagged sentence or search scope): `read_request` first (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId.";
 
 /** What every agent is told about using IncarnaMind (MCP's server instructions, under 2,048 characters). */
 export const SERVER_INSTRUCTIONS = [
@@ -67,7 +69,7 @@ export const SERVER_INSTRUCTIONS = [
   "Notes & Note replies from Documents: pass `cited: true` to `search`/`read_passages` and put `[:…]` after each claim in `propose_changes`/`create_mind`/reply (skip `cite`/`check_citations`). Else `cite`. Never invent handles/tokens; quotes check wording, not claims. External chat: Document + Location.",
   "Library: `search` first, not memory; `read_passages` for neighbours or asked Documents (name any unread); `check_citations` on external drafts.",
   "`ask` gives IncarnaMind's whole Answer with checked Citations in one call (it can take a minute).",
-  "Handoff (“About my note …”, “Check my note …”, open Document, meeting, flagged sentence or search scope): `read_request` first (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId.",
+  HANDOFF_INSTRUCTIONS,
   "Write/change Note: `read_mind` (`named`), `propose_changes` (empty: `¶0+`, no read). Applies unless `status` is `waiting`.",
   "In a Note you wrote, leave the paragraphs `read_mind` marks as the User's as they are, unless they ask.",
   "Write/summarize (report, meeting summary, draft): `propose_changes` in this/target Note or `create_mind` (new Note/none), not chat; questions and comparisons in chat unless the request asks for them in a Note. Page: `publish_canvas`; Word: `save_as_word`; disk file: `hand_over_file`, unasked.",
@@ -348,8 +350,11 @@ export function createAgentServer(
       capabilities: { tools: {} },
       instructions: wholeNoteCheck
         ? SERVER_INSTRUCTIONS.replace(
+            HANDOFF_INSTRUCTIONS,
+            "The first line gives the Note's mindId. For a check of the whole current Note, call `check_this_note` first.",
+          ).replace(
             CHECK_INSTRUCTIONS,
-            "Call `check_this_note` first when the User asks to check the whole Note they are in. For checks of part of a Note or while writing, use `check_mind_yourself` and `report_check`.",
+            `For other checks, or if \`check_this_note\` is unavailable, use these rules. ${CHECK_INSTRUCTIONS}`,
           )
         : SERVER_INSTRUCTIONS,
     },

@@ -186,18 +186,20 @@ export type OwnAiNoteCheckEnd =
   | Exclude<OwnAiCheckStart, { kind: "started" }>;
 
 export interface OwnAiNoteCheck {
+  readonly startedBy: "button" | "conversation";
   result: Promise<OwnAiNoteCheckEnd>;
   progress(): ProgressFloor | undefined;
   watch(listener: (progress: ProgressFloor) => void): () => void;
   stop(): void;
 }
 
-function observeCheck() {
+function observeCheck(startedBy: OwnAiNoteCheck["startedBy"]) {
   const cancel = new AbortController();
   const listeners = new Set<(progress: ProgressFloor) => void>();
   let latest: ProgressFloor | undefined;
   const { promise: result, resolve: settle } = Promise.withResolvers<OwnAiNoteCheckEnd>();
   const note: OwnAiNoteCheck = {
+    startedBy,
     result,
     progress: () => latest,
     watch(listener) {
@@ -302,7 +304,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   function startTarget(
     target: CheckTarget,
     pairingId?: string,
-    startedBy: "button" | "conversation" = "button",
+    startedBy: OwnAiNoteCheck["startedBy"] = "button",
   ): CheckAttempt {
     // Another press is still deciding: this one goes as it goes, so no line waits for an end
     // that never comes.
@@ -315,11 +317,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         observation: already.observation,
       };
     }
-    const observation = observeCheck();
+    const observation = observeCheck(startedBy);
     const started = (async () => {
       if (already) await already.ended;
       if (observation.signal.aborted) return { kind: "stopped" as const };
-      return decide(target, pairingId, observation, startedBy);
+      return decide(target, pairingId, observation);
     })();
     const entry = { started, observation };
     pressing.set(target.targetId, entry);
@@ -346,7 +348,6 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     target: CheckTarget,
     pairingId: string | undefined,
     observation: CheckObservation,
-    startedBy: "button" | "conversation",
   ): Promise<OwnAiCheckStart> {
     const canceled = observation.signal;
     const { runner } = options;
@@ -397,7 +398,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       // The consent can wait as long as the User does: what it found may no longer hold.
       if (options.lifetime.aborted || options.heldBack(pairing, target.scopeMindId))
         return { kind: "link" };
-      const start = await launch(runner, target, pairing, client, observation, startedBy);
+      const start = await launch(runner, target, pairing, client, observation);
       if (
         start.kind === "problem" &&
         (start.problem === "check-unsupported" || start.problem === "managed-settings") &&
@@ -436,8 +437,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     pairing: AgentPairing,
     client: OwnAiClient,
     observation: CheckObservation,
-    startedBy: "button" | "conversation",
   ): Promise<OwnAiCheckStart> {
+    const { startedBy } = observation.note;
     const canceled = observation.signal;
     if (canceled.aborted) return Promise.resolve({ kind: "stopped" });
     const stop = new AbortController();

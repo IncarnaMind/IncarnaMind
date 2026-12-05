@@ -3726,4 +3726,75 @@ describe("Whole-Note Check from the conversation (#4036)", () => {
       cleanup();
     }
   });
+
+  it("keeps a button Check running when a conversation that joined it closes", async () => {
+    const held = gate();
+    const { adapter, runs } = runner(async (agent, request) => {
+      if (request.conversation) {
+        await agent.callTool({ name: "check_this_note", arguments: {} });
+        return { kind: "finished", reply: "" };
+      }
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const initial = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      await reportBatch(agent, mindId, initial.task, initial.sentences, initial.passages);
+      held.reached();
+      await Promise.race([
+        held.shut,
+        new Promise<void>((resolve) => {
+          if (request.signal.aborted) resolve();
+          else request.signal.addEventListener("abort", () => resolve(), { once: true });
+        }),
+      ]);
+      return { kind: "finished", reply: "" };
+    });
+    const { core, folderId, mindId, turns, checkEnds, counts, cleanup } = await setupNote(adapter, {
+      sentenceCount: 8,
+      client: "claude-code",
+    });
+    const join = async (pairingId: string) => {
+      const start = await core.askInNote({
+        mindId,
+        pairingId,
+        conversationId: null,
+        words: "Check this Note.",
+      });
+      expect(start.kind).toBe("started");
+      const conversationId = convOf(start);
+      await expect
+        .poll(() => turns.findLast((turn) => turn.conversationId === conversationId)?.doing)
+        .toMatchObject({ kind: "checking", done: 3, total: 8 });
+      return conversationId;
+    };
+    try {
+      const button = await core.checkWithOwnAi(mindId);
+      if (button.kind !== "started") throw new Error("The button Check did not start.");
+      await held.at;
+      const other = await core.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [folderId],
+        propose: true,
+      });
+      const deleted = await join(other.pairing.id);
+      await core.deleteNoteConversation(deleted);
+      expect((await core.listRunningChecks()).ownAi).toMatchObject([{ mindId }]);
+      const disconnected = await join(other.pairing.id);
+      await core.disconnectAgent(other.pairing.id);
+      await expect
+        .poll(() => turns.findLast((turn) => turn.conversationId === disconnected))
+        .toMatchObject({ state: "failed", problem: "access" });
+      expect((await core.listRunningChecks()).ownAi).toMatchObject([{ mindId }]);
+      expect(checkEnds).toEqual([]);
+      const stopped = await join(button.pairing.id);
+      await core.stopInNote(stopped);
+      await expect.poll(() => checkEnds).toMatchObject([{ mindId, outcome: "stopped" }]);
+      expect(await counts()).toEqual({ supported: 3, notChecked: 5 });
+      expect(runs.filter((run) => !run.conversation)).toHaveLength(1);
+    } finally {
+      held.open();
+      cleanup();
+    }
+  });
 });
