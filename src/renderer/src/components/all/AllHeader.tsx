@@ -21,11 +21,20 @@ function SearchField() {
   const asked = useAllView((state) => state.searchAsked);
   const [open, setOpen] = useState(search !== "");
   const field = useRef<HTMLInputElement>(null);
+  // Only a new ask focuses the field: one made before All was last shown doesn't.
+  const seen = useRef(asked);
+  const [focusing, setFocusing] = useState(0);
   useEffect(() => {
-    if (asked === 0) return;
+    if (asked === seen.current) return;
+    seen.current = asked;
     setOpen(true);
-    requestAnimationFrame(() => field.current?.select());
+    setFocusing((count) => count + 1);
   }, [asked]);
+  useEffect(() => {
+    if (focusing === 0) return;
+    field.current?.focus();
+    field.current?.select();
+  }, [focusing]);
   if (!open && search === "") {
     return (
       <button

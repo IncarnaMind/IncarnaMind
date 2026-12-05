@@ -38,6 +38,7 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
       data-item={item.key}
       data-kind={item.kind}
       data-dragging={row.dragged || undefined}
+      data-example={row.example || undefined}
       {...row.select.rowProps}
       {...(row.rename.renaming ? {} : row.objectMenu.rowProps)}
       {...(row.rename.renaming ? {} : row.dragSource)}
@@ -76,7 +77,7 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
             <span data-testid="all-meta" className="min-w-0 truncate">
               {metaLine(item, at, now, language, t)}
             </span>
-            <CheckChip check={check} />
+            <CheckChip item={item} check={check} />
             <DocumentState item={item} />
           </span>
         </div>

@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import {
   type AllKind,
   filterFolders,
@@ -58,7 +58,7 @@ export function AllPage() {
   const groups = useAppStore((state) => state.library?.groups) ?? NO_GROUPS;
   const view = useAllView();
   const now = useNow();
-  const scroller = useRef<HTMLDivElement>(null);
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const findingSources = useFindSources((state) => state.open);
 
   const folders = useMemo(() => filterFolders(groups, items, language), [groups, items, language]);
@@ -97,7 +97,7 @@ export function AllPage() {
     >
       <AllHeader folders={folders} kinds={kinds} />
       <div
-        ref={scroller}
+        ref={setScroller}
         data-testid="all-scroller"
         className="thin-scrollbar relative min-h-0 flex-1 overflow-y-auto px-8 pt-4 @max-[640px]/all:px-4"
       >

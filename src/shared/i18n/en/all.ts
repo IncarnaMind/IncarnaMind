@@ -4,6 +4,7 @@ export const messages = {
   "all.check.look": "{count} need a look",
   "all.check.look.one": "1 needs a look",
   "all.check.notChecked": "Not checked",
+  "all.check.open": "Open the check of {name}",
   "all.column.check": "Check",
   "all.column.folder": "Folder",
   "all.column.name": "Name",

@@ -6,6 +6,7 @@ export const messages = {
   "all.check.look": "{count} 处需要看",
   "all.check.look.one": "1 处需要看",
   "all.check.notChecked": "未核对",
+  "all.check.open": "打开「{name}」的核对",
   "all.column.check": "核对",
   "all.column.folder": "文件夹",
   "all.column.name": "名称",

@@ -44,6 +44,7 @@ import { defaultHelpKeys, HELP_SHORTCUTS, type HelpKeys } from "../src/shared/me
 import type { TestHooks } from "../src/shared/testHooks";
 import { type FakeOpenAIServer, signInAt } from "../tests/helpers/fakeOpenAI";
 import { APP_ARGS, assertInTemporaryFolder, homeEnv, KEYCHAIN_ARGS } from "../tests/helpers/home";
+import { allItemByKey, allPage, fromFolderMenu, openAll, openFolderInAll } from "./all";
 import { type Engine, launchEnvironment, standIns } from "./launchEnvironment";
 import { assertPackagedMain, mainExecutable } from "./lifecycle";
 import { assertTestBuild } from "./testBuild";
@@ -1189,48 +1190,40 @@ export async function paletteOffers(window: Page, id: string, words: string): Pr
   return count;
 }
 
-/** A Folder's row in the sidebar's Folders view, with what is listed in it, by its name. */
-export const sidebarFolder = (window: Page, name: string) =>
-  window
-    .getByTestId("library-folders")
-    .getByTestId("library-folder")
-    .filter({
-      has: window.locator(':scope > div [data-testid="row-text"]', { hasText: name }),
-    });
-
-/** Opens a Folder's page in the Library's tab, from its menu in the sidebar: "Open in the Library". */
+/** Shows All filtered to a Folder, by its name, as a Folder's Open does (#4169). */
 export async function openFolderInLibrary(window: Page, name: string): Promise<void> {
-  const folder = sidebarFolder(window, name);
-  await folder.getByTestId("folder-row").hover();
-  await folder.getByTestId("folder-menu").click();
-  await folder.getByTestId("folder.open").click();
-  await expect(window.getByTestId("library")).toBeVisible();
+  await openFolderInAll(window, name);
 }
 
 /**
- * Opens a Folder's form (its name, description and evidence choice) under its
- * section in the Library, from its menu in the sidebar: "Edit Description…".
+ * Opens a Folder's form (its name, description and evidence choice) under its line in All, from
+ * its ⋯: "Edit Description…".
  */
 export async function editFolderInLibrary(window: Page, name: string): Promise<Locator> {
-  const folder = sidebarFolder(window, name);
-  await folder.getByTestId("folder-row").hover();
-  await folder.getByTestId("folder-menu").click();
-  await folder.getByTestId("folder.editDescription").click();
-  const form = window.getByTestId("library").getByTestId("folder-form");
+  await openFolderInAll(window, name);
+  await fromFolderMenu(window, "folder.editDescription");
+  const form = allPage(window).getByTestId("folder-form");
   await expect(form).toBeVisible();
   return form;
 }
 
-/** Waits for a Linked folder's row in the sidebar's Folders: its Folder's, or its own (#3613). */
+/** Waits until a Linked folder is linked: the core lists it, with its Folder. */
 export async function showSourceLocations(window: Page): Promise<void> {
-  await expect(window.locator(LINKED_ROW).first()).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(
+      () =>
+        window.evaluate(
+          async () =>
+            (
+              await (
+                globalThis as unknown as { incarnamind: CoreBridge }
+              ).incarnamind.listLinkedFolders()
+            ).length,
+        ),
+      { timeout: 15_000 },
+    )
+    .toBeGreaterThan(0);
 }
-
-/**
- * A Linked folder's row: the Folder bound to it, in Folders (#3613), or, its filing as one Folder
- * turned off, its own row there.
- */
-const LINKED_ROW = '[data-linked-folder-id][data-root="true"]';
 
 /**
  * Puts a Tag on a Document through the core, each by its name (a Document's start will do): the
@@ -1250,9 +1243,6 @@ export async function tagDocument(window: Page, documentName: string, tagName: s
     },
     { document: documentName, tag: tagName },
   );
-  await expect(
-    window.getByTestId("sidebar-tag").filter({ hasText: tagName }).first(),
-  ).toBeAttached();
 }
 
 /**
@@ -1610,16 +1600,10 @@ export async function connectClaudeCode(
   return made;
 }
 
-/** Opens a Note from "Kestrel Bay" in the sidebar, as `connectClaudeCode` makes it. */
+/** Opens a Note from "Kestrel Bay" in All, as `connectClaudeCode` makes it. */
 export async function openKestrelNote(window: Page, mindId: string): Promise<void> {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFolderInAll(window, "Kestrel Bay");
+  await pointAndClick(window, allItemByKey(window, `mind:${mindId}`).getByTestId("all-open"));
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -1901,7 +1885,7 @@ export async function openPrivacySettings(window: Page): Promise<Locator> {
   return privacy;
 }
 
-/** Opens a Document's "More" menu in the sidebar, for rename, its original file, and delete. */
+/** Opens a Document's ⋯ menu from its item in All, for rename, its original file, and delete. */
 export async function openDocumentMenu(item: Locator): Promise<void> {
   await item.hover();
   await item.getByTestId("document-file-menu").click();
@@ -2268,28 +2252,34 @@ export async function linkFolderFromSidebar(
   await confirmLink(await previewLink(app, window, path));
 }
 
-/** A Linked folder's own row in the sidebar, by its folder's name on disk. */
+/** A Linked folder's line in All, once All is filtered to it, by its folder's name on disk. */
 export const linkedFolderRow = (window: Page, name: string) =>
-  window.locator(LINKED_ROW).filter({
-    has: window.getByTestId("row-text").getByText(name, { exact: true }),
-  });
+  window.getByTestId("all-folder-line").filter({ hasText: name });
 
-/**
- * Opens a linked folder's Folder in the sidebar, as a click on its row does, when it is closed: a
- * folder linked through the bridge, not the link dialog, makes its Folder closed (#3613).
- */
+/** Shows a linked folder's Folder in All, by its folder's name on disk (#4169). */
 export async function openLinkedFolder(window: Page, name: string): Promise<void> {
-  const row = linkedFolderRow(window, name).getByTestId("folder-row");
-  await expect(row).toBeVisible({ timeout: 15_000 });
-  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
-  await expect(row).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .poll(
+      async () => {
+        await openAll(window);
+        await window.getByTestId("all-filter-button").click();
+        const found = await window
+          .getByTestId("all-filter-folder")
+          .filter({ hasText: name })
+          .count();
+        await window.keyboard.press("Escape");
+        return found;
+      },
+      { timeout: 15_000 },
+    )
+    .toBeGreaterThan(0);
+  await openFolderInAll(window, name);
 }
 
-/** Opens a Linked folder's "More" menu from its row, its Folder's or its own. Returns the menu. */
-export async function openLinkedFolderMenu(row: Locator): Promise<Locator> {
-  await row.hover();
-  await row.locator('[data-testid="linked-folder-menu"], [data-testid="folder-menu"]').click();
-  const menu = row.locator('[data-testid="linked-folder-actions"], [data-testid="folder-actions"]');
+/** Opens the ⋯ menu of the Folder All is filtered to, a Linked folder's included. Returns the menu. */
+export async function openLinkedFolderMenu(line: Locator): Promise<Locator> {
+  await line.getByTestId("folder-menu").click();
+  const menu = line.page().getByTestId("folder-actions");
   await expect(menu).toBeVisible();
   return menu;
 }
@@ -2374,15 +2364,25 @@ const DOCUMENT_READY_WAIT_MS = 30_000;
  */
 export async function addDocuments(window: Page, paths: string[]): Promise<void> {
   await window.getByTestId("add-documents-input").setInputFiles(paths);
-  const items = window.getByTestId("document-list-item");
-  const listed = Math.min(paths.length, FIRST_LISTED);
-  await expect(items).toHaveCount(listed);
-  for (let index = 0; index < listed; index++) {
-    await expect(items.nth(index)).toHaveAttribute("data-status", "ready", {
-      timeout: DOCUMENT_READY_WAIT_MS,
-    });
-  }
-  if (paths.length > listed) await expectReadyDocuments(window, paths.length);
+  const names = paths.map((path) => basename(path));
+  await expect
+    .poll(
+      () =>
+        window.evaluate(async (wanted) => {
+          const documents = await (
+            globalThis as unknown as { incarnamind: CoreBridge }
+          ).incarnamind.listDocuments();
+          return wanted.filter((name) =>
+            documents.some(
+              (each) =>
+                each.status === "ready" &&
+                (each.path.endsWith(`/${name}`) || each.path.endsWith(`\\${name}`)),
+            ),
+          ).length;
+        }, names),
+      { timeout: DOCUMENT_READY_WAIT_MS * Math.max(1, Math.ceil(paths.length / FIRST_LISTED)) },
+    )
+    .toBe(names.length);
 }
 
 /**
@@ -2898,11 +2898,16 @@ export const gettingStarted = (window: Page) =>
 
 /** The id of the Document listed in the sidebar under `name`. */
 export async function documentIdOf(window: Page, name: string): Promise<string> {
-  const id = await window
-    .getByTestId("document-list-item")
-    .filter({ hasText: name })
-    .getAttribute("data-document-id");
-  if (!id) throw new Error(`No Document named ${name} in the sidebar.`);
+  const id = await window.evaluate(async (wanted) => {
+    const documents = await (
+      globalThis as unknown as { incarnamind: CoreBridge }
+    ).incarnamind.listDocuments();
+    return (
+      documents.find((each) => each.name === wanted) ??
+      documents.find((each) => each.name.includes(wanted))
+    )?.id;
+  }, name);
+  if (!id) throw new Error(`No Document named ${name}.`);
   return id;
 }
 
@@ -3802,9 +3807,9 @@ export const keptWords = (editor: Locator) =>
 export const frontMind = (window: Page) =>
   window.locator('[data-testid="tab-group"][data-focused] [data-testid="mind-pane"]:visible');
 
-/** The example Note's row in the sidebar, which carries no badge: its row says it is the example. */
+/** The example Note's item in All (open All first, with `openAll`). */
 export const exampleRow = (window: Page) =>
-  window.locator('[data-testid="mind-list-item"][data-example]');
+  allPage(window).locator('[data-kind="note"][data-example], [data-kind="meeting"][data-example]');
 
 /** Home is the tab in front and the sidebar's Home row is the page the User is on. */
 export async function expectHomeInFront(window: Page): Promise<void> {
@@ -3817,14 +3822,18 @@ export async function expectHomeInFront(window: Page): Promise<void> {
 export async function expectExampleInFront(window: Page): Promise<void> {
   await expect(frontMind(window)).toBeVisible();
   const mindId = await frontMind(window).getAttribute("data-mind-id");
-  await expect(
-    window.locator(`[data-testid="mind-list-item"][data-example][data-mind-id="${mindId}"]`),
-  ).toHaveAttribute("aria-current", "page");
+  const example = await window.evaluate(
+    async () =>
+      (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getExamples())
+        .mindId,
+  );
+  expect(mindId).toBe(example);
 }
 
-/** Opens the example Note from its row in the sidebar, as a first run's User does from Home. */
+/** Opens the example Note from All, as a User does who looks for it there. */
 export async function openExample(window: Page): Promise<void> {
-  await pointAndClick(window, exampleRow(window).first());
+  await openAll(window);
+  await pointAndClick(window, exampleRow(window).first().getByTestId("all-open"));
   await expect(frontMind(window)).toBeVisible();
 }
 

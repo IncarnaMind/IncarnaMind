@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useRef } from "react";
+import { useCallback, useRef } from "react";
 import { type AllItem, openedOrChanged } from "../../allItems";
 import type { HomeNoteReading } from "../../homeNoteStates";
 import { useT } from "../../i18n";
@@ -31,7 +31,7 @@ export function AllItems({
 }: {
   shown: readonly AllItem[];
   grid: boolean;
-  scroller: RefObject<HTMLElement | null>;
+  scroller: HTMLElement | null;
   readings: ReadonlyMap<string, HomeNoteReading>;
   opened: ReadonlyMap<string, string>;
   snippets: ReadonlyMap<string, string>;
@@ -48,7 +48,7 @@ export function AllItems({
   useSelectionOrder("library", () => shown.map((each) => each.ref));
 
   const reveal = (index: number) => {
-    const scrolling = scroller.current;
+    const scrolling = scroller;
     const inner = body.current;
     if (!scrolling || !inner) return;
     const top = inner.offsetTop + (grid ? 0 : LIST_HEAD) + Math.floor(index / columns) * lineHeight;

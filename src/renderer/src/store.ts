@@ -1526,7 +1526,12 @@ export const useAppStore = create<AppState>()((set, get) => {
         const step = stepNamed(name);
         justMade = { id: folder.id, step, stepNamed };
         push(step);
-        if (!named?.trim()) useRequests.getState().ask({ nameFolder: folder.id });
+        if (!named?.trim()) {
+          // All shows the new Folder with its name to type, as its row in the sidebar did (#4169).
+          showAllOf(folder.id);
+          get().openLibrary();
+          useRequests.getState().ask({ nameFolder: folder.id });
+        }
         madeId = folder.id;
       });
       return madeId;
@@ -2677,4 +2682,14 @@ useAllView.subscribe((view) => {
   if (useAppStore.getState().libraryFolderId !== libraryFolderId) {
     useAppStore.setState({ libraryFolderId });
   }
+});
+
+// A folder just linked: All shows it, its Documents arriving as they are read (#763).
+useRequests.subscribe((requests) => {
+  const linkedId = requests.showLinked;
+  if (linkedId === null) return;
+  useRequests.getState().clear("showLinked");
+  const linked = useAppStore.getState().linkedFolders.find((each) => each.id === linkedId);
+  if (linked) showAllOf(linked.folderId);
+  useAppStore.getState().openLibrary();
 });

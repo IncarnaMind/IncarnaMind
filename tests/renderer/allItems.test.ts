@@ -175,6 +175,20 @@ describe("All lists every item once (#4169)", () => {
     expect(item.madeBy).toBe("Codex");
   });
 
+  test("a handed file's check is not an item of its own: the file's item holds it", () => {
+    const items = allItemsOf(
+      sources({
+        minds: [mindOf("check-h")],
+        documents: [documentOf("h", { kind: "pptx", handedBy: "Claude Code" })],
+        aiOutputs: [handed("h", "pptx")],
+      }),
+    );
+    expect(only(items)).toMatchObject({
+      ref: { kind: "document", id: "h" },
+      checkMindId: "check-h",
+    });
+  });
+
   test("a Note that another one replaced is gone", () => {
     expect(allItemsOf(sources({ minds: [mindOf("old", { supersededBy: "new" })] }))).toEqual([]);
   });

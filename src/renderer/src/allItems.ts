@@ -73,17 +73,20 @@ const later = (a: string, b: string) => (a > b ? a : b);
 export function allItemsOf(sources: AllSources): AllItem[] {
   const outputsByMind = new Map<string, AiOutput>();
   const outputsByDocument = new Map<string, AiOutput>();
+  const fileChecks = new Set<string>();
   for (const output of sources.aiOutputs) {
     if (output.deleted) continue;
     if (output.kind === "note" && output.note) outputsByMind.set(output.note.mindId, output);
     const documentId = output.file?.documentId;
     if (documentId) outputsByDocument.set(documentId, output);
+    if (output.file?.mindId) fileChecks.add(output.file.mindId);
   }
   const meetingMs = new Map(sources.meetings.map((each) => [each.mindId, each.recordedMs]));
   const items: AllItem[] = [];
 
   for (const mind of sources.minds) {
-    if (mind.supersededBy) continue;
+    // A handed file's check is reached from the file's own item, by its Check.
+    if (mind.supersededBy || fileChecks.has(mind.id)) continue;
     const output = outputsByMind.get(mind.id);
     const meeting = meetingMs.get(mind.id);
     items.push({

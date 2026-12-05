@@ -37,6 +37,7 @@ export const AllRow = memo(function AllRow({
       data-item={item.key}
       data-kind={item.kind}
       data-dragging={row.dragged || undefined}
+      data-example={row.example || undefined}
       {...row.select.rowProps}
       {...(row.rename.renaming ? {} : row.objectMenu.rowProps)}
       {...(row.rename.renaming ? {} : row.dragSource)}
@@ -78,7 +79,7 @@ export const AllRow = memo(function AllRow({
         {folder}
       </span>
       <span className="flex min-w-0 items-center gap-1.5 @max-[640px]/all:hidden">
-        <CheckChip check={check} />
+        <CheckChip item={item} check={check} />
         <DocumentState item={item} />
       </span>
       <span

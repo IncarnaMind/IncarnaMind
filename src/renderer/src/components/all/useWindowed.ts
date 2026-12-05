@@ -17,7 +17,7 @@ const MARGIN = 4;
  * `gap` between) as its width fits. A Library of thousands draws a screenful (#4169).
  */
 export function useWindowed(
-  scroller: RefObject<HTMLElement | null>,
+  scrolling: HTMLElement | null,
   body: RefObject<HTMLElement | null>,
   lines: (columns: number) => number,
   lineHeight: number,
@@ -25,7 +25,6 @@ export function useWindowed(
 ): Windowed {
   const [shown, setShown] = useState<Windowed>({ from: 0, to: 0, columns: 1 });
   useLayoutEffect(() => {
-    const scrolling = scroller.current;
     const inner = body.current;
     if (!scrolling || !inner) return;
     const measure = () => {
@@ -50,6 +49,6 @@ export function useWindowed(
       scrolling.removeEventListener("scroll", measure);
       resized.disconnect();
     };
-  }, [scroller, body, lines, lineHeight, grid]);
+  }, [scrolling, body, lines, lineHeight, grid]);
   return shown;
 }

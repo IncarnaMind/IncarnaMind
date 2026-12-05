@@ -19,6 +19,11 @@ export function useAllRow(item: AllItem, element: () => HTMLElement | null) {
   const select = useSelectable(object, "library", () => openItem(object));
   const dragSource = useDragSource(() => rowDrag(object, "library"));
   const dragged = useDraggedRef(object);
+  const example = useAppStore(
+    (state) =>
+      object.kind === "mind" &&
+      [state.examples, ...state.otherExamples].some((each) => each?.mindId === object.id),
+  );
   const moveTo = () => moveFromMenu(element(), object, "library");
   const here: Partial<Record<CommandId, () => void>> =
     object.kind === "mind"
@@ -34,5 +39,5 @@ export function useAllRow(item: AllItem, element: () => HTMLElement | null) {
         ? store.renameDocument(object.id, name)
         : undefined;
   };
-  return { object, objectMenu, rename, select, dragSource, dragged, here, commitName };
+  return { object, objectMenu, rename, select, dragSource, dragged, example, here, commitName };
 }

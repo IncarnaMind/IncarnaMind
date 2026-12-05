@@ -1,4 +1,4 @@
-import type { KeyboardEvent, RefObject } from "react";
+import type { KeyboardEvent } from "react";
 import type { AllItem } from "../../allItems";
 import { selectedOn } from "../../selection";
 import { refKey } from "../../selectionModel";
@@ -18,7 +18,7 @@ const openerOf = (root: ParentNode | null, key: string) =>
 export function useAllKeys(
   shown: readonly AllItem[],
   columns: number,
-  scroller: RefObject<HTMLElement | null>,
+  scroller: HTMLElement | null,
   reveal: (index: number) => void,
 ) {
   const focusAt = (index: number) => {
@@ -26,7 +26,7 @@ export function useAllKeys(
     if (!item) return;
     reveal(index);
     // Once its line is drawn: an item scrolled into view is made on the next frame.
-    requestAnimationFrame(() => openerOf(scroller.current, item.key)?.focus());
+    requestAnimationFrame(() => openerOf(scroller, item.key)?.focus());
   };
 
   return (event: KeyboardEvent<HTMLElement>) => {
@@ -54,7 +54,7 @@ export function useAllKeys(
         .getState()
         .deleteSelection(refs)
         .then(() => {
-          if (next) requestAnimationFrame(() => openerOf(scroller.current, next.key)?.focus());
+          if (next) requestAnimationFrame(() => openerOf(scroller, next.key)?.focus());
         });
       return;
     }
