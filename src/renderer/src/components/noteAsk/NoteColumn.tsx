@@ -50,7 +50,6 @@ import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
 import { ReadLabel } from "./NoteReadLabel";
-import { readOf, stoppedOf } from "./noteStepSummary";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords, doingOf } from "./ownAskWords";
 import { ReadingLine } from "./ReadingLine";
@@ -82,8 +81,9 @@ const workedOf = (trail: NoteTrail) =>
     ? Math.max(1, Math.floor(trail.workedMs / 1000))
     : secondsOf(trail, trail.waitedMs);
 
-/** The steps folded to one line after the reply (#3940): how long the request worked. */
-const foldedOf = (seconds: number, t: Translate): string => t("noteColumn.worked", { seconds });
+/** The steps folded to one line once the request ends (#3940): how long it worked, or ran to Stop. */
+const foldedOf = (seconds: number, stopped: boolean, t: Translate): string =>
+  t(stopped ? "noteColumn.stoppedAfter" : "noteColumn.worked", { seconds });
 
 /** Whether a step is one the AI took with a tool of its own and didn't ask about. */
 export const unasked = (step: NoteStep) => step.kind === "own" && step.by === undefined;
@@ -520,10 +520,6 @@ function Turn({
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle =
     (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle || t("mind.untitled");
-  // A step that didn't run for the stop already says it stopped: the line goes, unless it says
-  // what the run had read.
-  const stopSaid =
-    steps.some((step) => step.kind === "own" && step.by === "stopped") && readOf(steps, t) === null;
   if (state === "held" && conversationId !== null) {
     return (
       <div
@@ -652,7 +648,8 @@ function Turn({
           question={questions[0]}
           agent={agent}
         />
-      ) : state === "landed" && (workedSeconds !== null || groupedFinished.length > 0) ? (
+      ) : (state === "landed" || state === "stopped") &&
+        (workedSeconds !== null || groupedFinished.length > 0) ? (
         <div className="note-column-steps">
           {groupedFinished.length > 0 ? (
             <>
@@ -663,7 +660,9 @@ function Turn({
                 onClick={() => setOpen((was) => !was)}
                 className="answer-steps-line note-column-fold"
               >
-                <span className="answer-steps-text">{foldedOf(workedSeconds ?? 1, t)}</span>
+                <span className="answer-steps-text">
+                  {foldedOf(workedSeconds ?? 1, state === "stopped", t)}
+                </span>
                 <ChevronRightLineIcon
                   className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
                   aria-hidden="true"
@@ -677,12 +676,14 @@ function Turn({
             </>
           ) : (
             <span className="answer-steps-line note-column-fold">
-              <span className="answer-steps-text">{foldedOf(workedSeconds ?? 1, t)}</span>
+              <span className="answer-steps-text">
+                {foldedOf(workedSeconds ?? 1, state === "stopped", t)}
+              </span>
             </span>
           )}
         </div>
       ) : null}
-      {(state === "stopped" || state === "failed") &&
+      {state === "failed" &&
         (trail || hasPersistedSteps) &&
         steps.some((step) => step.kind === "own") && (
           <ol data-testid="note-column-own-steps" className="note-column-list">
@@ -696,9 +697,9 @@ function Turn({
               ))}
           </ol>
         )}
-      {(state === "stopped" || state === "failed") &&
-        (trail || hasPersistedSteps) &&
-        failedCallSteps.length > 0 && <FailedStepsList steps={failedCallSteps} />}
+      {state === "failed" && (trail || hasPersistedSteps) && failedCallSteps.length > 0 && (
+        <FailedStepsList steps={failedCallSteps} />
+      )}
       {(state === "stopped" || state === "failed") && !showReply && cardsNode}
       {/* Single reply slot preserved across working -> landed so streamed text never remounts or jumps. */}
       {showReply && (
@@ -791,7 +792,6 @@ function Turn({
         />
       )}
       {state === "stopped" &&
-        !stopSaid &&
         (turn.closed.length > 0 && !trail && !hasPersistedSteps ? (
           <ol data-testid="note-column-interrupted" className="note-column-list own-closed">
             {turn.closed.map((action, index) => (
@@ -819,7 +819,7 @@ function Turn({
           </ol>
         ) : (
           <p data-testid="note-column-interrupted" className="note-column-interrupted">
-            {trail || hasPersistedSteps ? stoppedOf(steps, t) : t("noteAsk.stopped")}
+            {t("noteAsk.stopped")}
           </p>
         ))}
       {state === "stopped" && !showReply && <ReadingLine reading={reading} />}

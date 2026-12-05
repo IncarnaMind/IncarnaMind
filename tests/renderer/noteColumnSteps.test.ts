@@ -1337,114 +1337,97 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     },
   );
 
-  // protects=stopped line reports unique Document count after a 40-Document batch, an 11-Document Folder read in 2 parts, and a nameless Document instead of saying it read nothing (#3977); fails_when=readOf ignores documentIds or readBatch
+  // protects=a stopped turn reads like a settled one, live and reopened: "Stopped after Ns" opening to every step in order with its mark, then one "Stopped." line; fails_when=the reads come back as a sentence, the failed read sits outside the list, or the top row is missing
   test.each([
     {
       language: "en" as const,
-      afterBatch: "Stopped. It had read 40 Documents.",
-      afterFolder: "Stopped. It had read 11 Documents.",
-      afterNameless: "Stopped. It had read 1 Document.",
+      top: "Stopped after 9s",
+      line: "Stopped.",
+      rows: [
+        ["read", "Read “Harbour notes”"],
+        ["read", "Read “Morning ferry log”"],
+        ["failed", "Couldn’t read “Pier scan”"],
+        ["stopped", "Running a command"],
+      ],
     },
     {
       language: "zh-CN" as const,
-      afterBatch: "已停止。停止前读了 40 个文档。",
-      afterFolder: "已停止。停止前读了 11 个文档。",
-      afterNameless: "已停止。停止前读了 1 个文档。",
+      top: "已停止，用时 9 秒",
+      line: "已停止。",
+      rows: [
+        ["read", "读了“Harbour notes”"],
+        ["read", "读了“Morning ferry log”"],
+        ["failed", "无法读取“Pier scan”"],
+        ["stopped", "正在运行命令"],
+      ],
     },
-  ])(
-    "reports accurate stopped counts after batch, Folder and nameless reads in $language",
-    async ({ language, afterBatch, afterFolder, afterNameless }) => {
-      setLanguage(language);
-      const batch40Ids = Array.from({ length: 40 }, (_, i) => `b-${i + 1}`);
-      const folderPart1Ids = Array.from({ length: 6 }, (_, i) => `f-${i + 1}`);
-      const folderPart2Ids = Array.from({ length: 6 }, (_, i) => `f-${i + 6}`);
-      const scenarios: { id: string; steps: NoteStep[]; expected: string }[] = [
-        {
-          id: `stop-batch-${language}`,
-          steps: [
-            {
-              kind: "call",
-              tool: "read_passages",
-              summary: "Report 01, Report 02 and 38 more",
-              done: true,
-              documentIds: batch40Ids,
-              readBatch: { names: ["Report 01", "Report 02"], total: 40 },
-            },
-          ],
-          expected: afterBatch,
-        },
-        {
-          id: `stop-folder-${language}`,
-          steps: [
-            {
-              kind: "call",
-              tool: "read_passages",
-              summary: "Harbour · 6 Documents",
-              done: true,
-              documentIds: folderPart1Ids,
-              readBatch: {
-                names: ["H1", "H2"],
-                total: 6,
-                folderId: "folder-harbour",
-                folder: "Harbour",
-              },
-            },
-            {
-              kind: "call",
-              tool: "read_passages",
-              summary: "Harbour · 6 Documents",
-              done: true,
-              documentIds: folderPart2Ids,
-              readBatch: {
-                names: ["H6", "H7"],
-                total: 6,
-                folderId: "folder-harbour",
-                folder: "Harbour",
-              },
-            },
-          ],
-          expected: afterFolder,
-        },
-        {
-          id: `stop-nameless-${language}`,
-          steps: [{ kind: "call", tool: "read_passages", summary: "", documentId: "doc-blank" }],
-          expected: afterNameless,
-        },
-      ];
+  ])("shows a stopped turn like a settled one, live and reopened, in $language", async (want) => {
+    setLanguage(want.language);
+    const steps: NoteStep[] = [
+      { kind: "call", tool: "read_mind", summary: "Harbour notes", done: true },
+      readStep("doc-1", "Morning ferry log"),
+      { kind: "call", tool: "read_passages", summary: "Pier scan", done: false },
+      { kind: "own", action: { kind: "command", value: "" }, stopped: true },
+    ];
+    const trail = {
+      conversationId: CONV_ID,
+      mindId: MIND_ID,
+      state: "stopped" as const,
+      doing: null,
+      steps,
+      model: null,
+      startedAt: "2026-11-29T10:00:00.000Z",
+      endedAt: "2026-11-29T10:00:09.000Z",
+      fresh: false,
+      renewed: false,
+      documentsFound: 0,
+      mode: null,
+      askingSince: null,
+      waitedMs: 0,
+      changed: 0,
+    };
+    const texts = (selector: string) =>
+      [...(container.querySelectorAll(selector) as unknown as Iterable<HTMLElement>)].map(
+        (element) => element.textContent,
+      );
 
-      for (const scenario of scenarios) {
-        const turn = makeTurn(scenario.id, { outcome: "stopped", reply: "" });
-        await act(async () => {
-          useNoteTrails.setState({
-            byTurn: {
-              [scenario.id]: {
-                conversationId: CONV_ID,
-                mindId: MIND_ID,
-                state: "stopped",
-                doing: null,
-                steps: scenario.steps,
-                model: null,
-                startedAt: "2026-11-29T10:00:00.000Z",
-                endedAt: "2026-11-29T10:00:04.000Z",
-                fresh: false,
-                renewed: false,
-                documentsFound: 0,
-                mode: null,
-                askingSince: null,
-                waitedMs: 0,
-                changed: 0,
-              },
-            },
-          });
-        });
-        await renderTurns([turn]);
-        const notice = container.querySelector(
-          '[data-testid="note-column-interrupted"]',
-        )?.textContent;
-        expect(notice).toBe(scenario.expected);
-      }
-    },
-  );
+    for (const reopened of [false, true]) {
+      const id = reopened ? "stopped-reopened" : "stopped-live";
+      await act(async () => {
+        useNoteTrails.setState({ byTurn: reopened ? {} : { [id]: trail } });
+      });
+      await renderTurns([
+        makeTurn(id, { outcome: "stopped", ...(reopened && { steps, workedMs: 9000 }) }),
+      ]);
+      const toggle = container.querySelector(
+        '[data-testid="note-column-steps-toggle"]',
+      ) as HTMLButtonElement | null;
+      expect(toggle?.textContent).toBe(want.top);
+      expect(texts('[data-testid="note-column-interrupted"]')).toEqual([want.line]);
+
+      await act(async () => {
+        toggle?.click();
+      });
+      const rows = [
+        ...(container.querySelectorAll(
+          ".note-column-step-row",
+        ) as unknown as Iterable<HTMLElement>),
+      ];
+      // Every row is in the one list, in the order it happened.
+      expect(
+        rows.map((row) => [
+          row.querySelector("[data-step-icon]")?.getAttribute("data-step-icon"),
+          row.textContent,
+        ]),
+      ).toEqual(want.rows);
+      expect(container.querySelectorAll(".note-column-list")).toHaveLength(1);
+      expect(container.querySelector('[data-testid="note-column-failed-steps"]')).toBeNull();
+      expect(texts('[data-testid="note-column-interrupted"]')).toEqual([want.line]);
+      await act(async () => {
+        toggle?.click();
+      });
+    }
+  });
 
   // protects=a mixed run of a 2-part 11-Document Folder read, a single read, and a 40-Document batch sums to 52 unique Documents in the header, keeps Folder count on its row, keeps two same-prefix batches separate, and separates clippable names from non-shrinking counts (#3977); fails_when=header counts calls, Folder loses its count, distinct batches collapse, or long names clip the count
   test.each(["en", "zh-CN"] as const)(

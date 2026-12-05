@@ -3,12 +3,14 @@ import type { AgentToolName, NoteStep } from "../api";
 
 type CallStep = Extract<NoteStep, { kind: "call" }>;
 type ReasoningStep = Extract<NoteStep, { kind: "reasoning" }>;
+type OwnStep = Extract<NoteStep, { kind: "own" }>;
 
 export function createNoteRunSteps() {
   const calls = new Map<string, { step: CallStep; steps: NoteStep[] }>();
   const recorded = new WeakSet<CallStep>();
   const runningOnServer = new WeakSet<CallStep>();
   const thoughts = new Map<string, ReasoningStep>();
+  const titleOnly = new WeakSet<NoteStep>();
   const discardCall = (steps: NoteStep[], step: CallStep) => {
     const at = steps.indexOf(step);
     if (at !== -1) steps.splice(at, 1);
@@ -17,6 +19,16 @@ export function createNoteRunSteps() {
 
   return {
     discardCall,
+    /** What a call that has told only its title so far says of its row. */
+    titled(step: OwnStep, progress: Extract<OwnAiProgress, { kind: "own" }>) {
+      if (step.going && step.action.kind === "other") titleOnly.add(step);
+      if (progress.state !== "going") delete step.going;
+      if (progress.state === "failed") step.failed = true;
+      if (progress.output !== undefined) step.output = progress.output;
+    },
+    classified(step: NoteStep) {
+      titleOnly.delete(step);
+    },
     thought(steps: NoteStep[], progress: Extract<OwnAiProgress, { kind: "thinking" }>) {
       const { id, text, startedAt, completedAt } = progress;
       if (id === undefined) return;
@@ -111,6 +123,11 @@ export function createNoteRunSteps() {
       for (const step of [...steps]) {
         if (step.kind === "call" && step.tool === "hand_over_file" && !recorded.has(step)) {
           discardCall(steps, step);
+          continue;
+        }
+        // A call known only by its title may never have run.
+        if (step.kind === "own" && step.going && titleOnly.has(step)) {
+          steps.splice(steps.indexOf(step), 1);
           continue;
         }
         if (step.kind === "reasoning" && step.going) {

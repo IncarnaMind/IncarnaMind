@@ -109,6 +109,7 @@ import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import type { OwnAiNoteCheck } from "./ownRun";
+import { parseTurnSteps, persistedStepsOf } from "./persistedSteps";
 import {
   createRunReadTracker,
   type EarlierReadingState,
@@ -116,8 +117,6 @@ import {
   type LiveDocumentLookup,
   parseReadVersions,
   parseTurnReading,
-  parseTurnSteps,
-  persistedStepsOf,
   type ReadVersion,
   type RunReadTracker,
 } from "./readCoverage";
@@ -1504,7 +1503,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     resultMeta: StoredResultMeta | null = null,
     seenAt: string | null = null,
   ) => {
-    const stepsJson = runRecord ? JSON.stringify(persistedStepsOf(runRecord.steps)) : "[]";
+    const kept = runRecord ? persistedStepsOf(runRecord.steps, outcome === "stopped") : [];
+    const stepsJson = JSON.stringify(kept);
     const workedMs = runRecord ? Math.max(0, Math.round(runRecord.workedMs)) : null;
     const readingJson =
       runRecord && runRecord.reading !== null ? JSON.stringify(runRecord.reading) : null;
@@ -3675,10 +3675,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       // A title in the stream is a preview. Only the program's classified event can change read scope.
       if (step.kind === "own" && step.preview) {
         if (!current || signal.aborted || over) return;
-        const { step: preview } = ownStep(current, step.id, step.action);
-        if (step.state !== "going") delete preview.going;
-        if (step.state === "failed") preview.failed = true;
-        if (step.output !== undefined) preview.output = step.output;
+        runSteps.titled(ownStep(current, step.id, step.action).step, step);
         tellWorking();
         return;
       }
@@ -3793,6 +3790,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "own") {
         const entry = ownStep(now, step.id, step.action);
         const taken = entry.step;
+        runSteps.classified(taken);
         if (taken.action.kind === "other" || step.action.kind !== "other") {
           taken.action = step.action;
         }

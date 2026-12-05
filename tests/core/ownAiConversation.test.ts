@@ -2221,10 +2221,15 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     },
   );
 
-  // protects=a command still running at Stop stays in the saved conversation, a call known only by its title doesn't; fails_when=reopening the Note no longer says a command ran, or says a tool was used that may never have run
-  it("keeps a command that Stop cut off in the saved conversation", async () => {
+  // protects=a turn Stop ended reads the same reopened: every step in order with its failed or stopped mark, and a call known only by its title in neither; fails_when=reopening drops a read, a command or a cut-off call, loses a mark, or says a tool was used that may never have run
+  it("keeps every step of a stopped turn, in order, for when the Note is reopened", async () => {
     const release = Promise.withResolvers<void>();
-    const run = runner(async (_agent, request) => {
+    const run = runner(async (agent, request) => {
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mindIdOf(request) } });
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: "no-such-document" },
+      });
       request.progress?.({
         kind: "own",
         id: "command",
@@ -2238,19 +2243,36 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         state: "going",
         preview: true,
       });
+      request.progress?.({ kind: "tool", id: "write", name: "propose_changes" });
       await release.promise;
       return { kind: "finished", reply: "" };
     });
     const { core, mindId, turns, ended } = await written(run.adapter);
     await core.askInNote({ mindId, words: "Count the crossings" });
-    await expect.poll(() => turns.at(-1)?.steps.length).toBe(2);
+    await expect.poll(() => turns.at(-1)?.steps.length).toBe(5);
     const conversationId = turns.at(-1)?.conversationId ?? "";
     await core.stopInNote(conversationId);
     release.resolve();
-    expect((await ended())?.state).toBe("stopped");
+    const stopped = await ended();
+    expect(stopped?.state).toBe("stopped");
+    const marks = (steps: readonly NoteStep[] = []) =>
+      steps.map((step) =>
+        step.kind === "call"
+          ? [step.tool, step.done === false ? "failed" : step.stopped ? "stopped" : "done"]
+          : step.kind === "own"
+            ? [step.action.kind, step.stopped ? "stopped" : "done"]
+            : [step.kind],
+      );
+    const happened = [
+      ["read_mind", "done"],
+      ["read_passages", "failed"],
+      ["command", "stopped"],
+      ["propose_changes", "stopped"],
+    ];
+    expect(marks(stopped?.steps)).toEqual(happened);
     await expect
-      .poll(async () => (await core.noteConversation(conversationId))[0]?.steps)
-      .toEqual([{ kind: "own", action: { kind: "command", value: "" } }]);
+      .poll(async () => marks((await core.noteConversation(conversationId))[0]?.steps))
+      .toEqual(happened);
   });
 
   // protects=live previews stay in the open Note without saving their contents; fails_when=the stored steps contain reasoning or a transient field
