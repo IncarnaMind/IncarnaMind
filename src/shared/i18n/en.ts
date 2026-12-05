@@ -10522,7 +10522,7 @@ export const en = {
   "noteAsk.wholeNote": "Ask about the whole note",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.noAi": "Asking needs your AI",
-  "noteAsk.askElsewhere": "{agent} doesn’t run in a note — ask it in its own window.",
+  "noteAsk.askElsewhere": "Ask in {agent}’s window.",
   "noteAsk.connectToAsk": "Connect your AI to ask",
   "noteAsk.connect": "Connect",
   "noteAsk.cantRead.one": "{agent} can’t read this note",

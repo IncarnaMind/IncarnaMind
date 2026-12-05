@@ -9828,7 +9828,7 @@ export const zhCN = {
   "noteAsk.wholeNote": "改为针对整篇笔记",
   "noteAsk.command": "提问，或描述对这篇笔记的修改…",
   "noteAsk.noAi": "提问需要你的 AI",
-  "noteAsk.askElsewhere": "{agent} 不能在笔记里运行，请在它自己的窗口中提问。",
+  "noteAsk.askElsewhere": "在 {agent} 窗口中提问。",
   "noteAsk.connectToAsk": "连接你的 AI 后即可提问",
   "noteAsk.connect": "连接",
   "noteAsk.cantRead.one": "{agent} 无法读取这篇笔记",
