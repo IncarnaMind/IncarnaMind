@@ -26,6 +26,7 @@ export function NativeChatToolLine({
   kind = "tool",
   label,
   icon,
+  title,
   preview,
   state,
   detail,
@@ -35,6 +36,8 @@ export function NativeChatToolLine({
   kind?: "reasoning" | "tool";
   label: ReactNode;
   icon: ReactNode;
+  /** The row's words in full, for hover: a Document's name may be cut short in the row. */
+  title?: string;
   preview?: string;
   state: State;
   detail?: ReactNode;
@@ -52,7 +55,7 @@ export function NativeChatToolLine({
       )}
     </>
   );
-  const title = typeof label === "string" ? visible(label) : undefined;
+  const hover = title === undefined ? undefined : visible(title);
   const className = `note-column-step-row${state === "failed" ? " note-column-step-row--failed" : ""}`;
   return (
     <>
@@ -62,7 +65,7 @@ export function NativeChatToolLine({
           className={`${className} note-column-step-toggle`}
           data-testid={`note-column-${kind}-row`}
           data-state={state}
-          title={title}
+          title={hover}
           aria-expanded={open}
           onClick={() => onOpenChange(!open)}
         >
@@ -73,7 +76,12 @@ export function NativeChatToolLine({
           />
         </button>
       ) : (
-        <div className={className} data-testid={`note-column-${kind}-row`} data-state={state}>
+        <div
+          className={className}
+          data-testid={`note-column-${kind}-row`}
+          data-state={state}
+          title={hover}
+        >
           {inner}
         </div>
       )}
@@ -85,12 +93,14 @@ export function NativeChatToolLine({
 export function NativeChatToolRun({
   label,
   icon,
+  title,
   preview,
   state,
   output,
 }: {
   label: ReactNode;
   icon: ReactNode;
+  title?: string;
   preview?: string;
   state: State;
   output?: string;
@@ -100,6 +110,7 @@ export function NativeChatToolRun({
     <NativeChatToolLine
       label={label}
       icon={icon}
+      title={title}
       state={state}
       preview={preview}
       open={open}

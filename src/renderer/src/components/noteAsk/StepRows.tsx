@@ -295,6 +295,7 @@ export function StepLine({
   return (
     <NativeChatToolRun
       icon={icon}
+      title={text}
       label={
         readBatch ? (
           <ReadLabel batch={readBatch} kind={state === "done" ? "did" : "doing"} />
@@ -397,6 +398,7 @@ export function GroupedStepsList({
               <li key={index} className="note-column-step-item">
                 <NativeChatToolRun
                   icon={<StepIcon kind="read" />}
+                  title={label}
                   label={only.readBatch ? <ReadLabel batch={only.readBatch} kind="did" /> : label}
                   state="done"
                 />

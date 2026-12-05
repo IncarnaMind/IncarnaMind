@@ -646,6 +646,13 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       },
       { kind: "own", action: { kind: "command", value: "rm late.md" }, by: "stopped" },
       { kind: "own", action: { kind: "command", value: "cat ferry.log" }, going: true },
+      {
+        kind: "call",
+        tool: "read_passages",
+        summary: "",
+        readBatch: { names: ["North Pier log"], total: 1 },
+        going: true,
+      },
       { kind: "call", tool: "propose_changes", summary: "Harbour notes", going: true },
     ];
     useNoteTrails.setState({
@@ -698,8 +705,11 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         opens: true,
       },
       { mark: "running", said: "Running", words: "Running a command", opens: true },
+      { mark: "running", said: "Running", words: "Reading “North Pier log”", opens: false },
       { mark: "running", said: "Running", words: "Changing “Harbour notes”", opens: false },
     ]);
+    // A name cut short in the row stays readable on hover.
+    expect(rows.at(-2)?.getAttribute("title")).toBe("Reading “North Pier log”");
 
     await act(async () => {
       setLanguage("zh-CN");
